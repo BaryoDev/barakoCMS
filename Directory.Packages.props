@@ -25,20 +25,20 @@
   </ItemGroup>
 
   <ItemGroup Label="Persistence and storage">
-    <PackageVersion Include="Marten" Version="9.63.0" />
+    <PackageVersion Include="Marten" Version="9.64.0" />
     <!-- Marten 9 already brings JasperFx transitively; referenced explicitly because the host
          calls RunJasperFxCommands for the db-patch / db-assert / db-apply schema commands, and a
          compile-time dependency should not rest on someone else's dependency graph. -->
     <PackageVersion Include="JasperFx" Version="2.102.0" />
     <!-- Durable work behind IDurableOutbox (#965). Used only from barakoCMS/Infrastructure/Jobs/,
          and only switched on by Jobs:Wolverine:Enabled. Brings its Postgres envelope storage. -->
-    <PackageVersion Include="WolverineFx.Marten" Version="6.65.1" />
+    <PackageVersion Include="WolverineFx.Marten" Version="6.66.1" />
     <!-- Wolverine generates its handler code at runtime; since 6.x the compiler is this separate package. -->
-    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.65.1" />
+    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.66.1" />
     <!-- Was floating (3.7.*) before central management, so two builds of the same commit could
          resolve different versions. Pinned to what it last resolved to. -->
-    <PackageVersion Include="AWSSDK.S3" Version="4.1.2.1" />
-    <PackageVersion Include="Talaan" Version="0.4.0" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.3" />
+    <PackageVersion Include="Talaan" Version="0.5.0" />
   </ItemGroup>
 
   <ItemGroup Label="Imaging">
@@ -47,8 +47,8 @@
          Both are pinned together: the managed binding and the native library ship as a pair, and an
          imaging decoder is exactly the dependency where "whatever floats to" is how a CVE arrives
          unannounced. -->
-    <PackageVersion Include="SkiaSharp" Version="4.157.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
+    <PackageVersion Include="SkiaSharp" Version="4.158.0" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.158.0" />
   </ItemGroup>
 
   <ItemGroup Label="Security">
