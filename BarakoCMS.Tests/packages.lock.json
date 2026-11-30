@@ -27,9 +27,9 @@
       },
       "Marten": {
         "type": "Direct",
-        "requested": "[9.63.0, )",
-        "resolved": "9.63.0",
-        "contentHash": "BQSw2bPiFmGpkatWGwvhp5ufIiZMZo5QrxfVHeSN4m6tByW0eXfEaFueJMxGrDtxLpOAP6uoF4Bsz6f1cGO/1Q==",
+        "requested": "[9.64.0, )",
+        "resolved": "9.64.0",
+        "contentHash": "fOfs3+dyAR1enPDRFRbSQQPqhr50X0PNMCGz4lS+NwdtzxiHHG+UwfA9gLDhxC8vwz9AnTJ1IEy+Vyn4yCG3Uw==",
         "dependencies": {
           "JasperFx": "2.102.0",
           "JasperFx.Events": "2.102.0",
@@ -128,12 +128,12 @@
       },
       "SkiaSharp": {
         "type": "Direct",
-        "requested": "[4.157.0, )",
-        "resolved": "4.157.0",
-        "contentHash": "C0PYSs8z0OGihExuIPaCEJnoEmDwiVRTFmDI2TZ44rWr2u7UiQX4rZyEwfVSHEiV5Zn/FYh1WbcO9uMPRxAsbw==",
+        "requested": "[4.158.0, )",
+        "resolved": "4.158.0",
+        "contentHash": "EcQW2hYO9N23HaU3JbuqLJOsowxt9uJBBTUvQK9hNvs+sJOz17IBE6gpd5L8R6RcbvalbuRtI4WslZSfS/edVQ==",
         "dependencies": {
-          "SkiaSharp.NativeAssets.Win32": "4.157.0",
-          "SkiaSharp.NativeAssets.macOS": "4.157.0"
+          "SkiaSharp.NativeAssets.Win32": "4.158.0",
+          "SkiaSharp.NativeAssets.macOS": "4.158.0"
         }
       },
       "System.IdentityModel.Tokens.Jwt": {
@@ -839,13 +839,13 @@
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
-        "resolved": "4.157.0",
-        "contentHash": "s44YB0BMAEudDf/AdcJLCcN6AXxhpKto0ZnJjats1TwNC+SD4mI2FhotDft58M593Ocea1ra6ad5slfJBhxfvg=="
+        "resolved": "4.158.0",
+        "contentHash": "KldVRYCbwIQtAfUyGGKnkPeGYZohvRikZI0sHe9f4QxN0LtKqn70j4GB4diEVcfpO5/Tt3+H/aIqUCZ1wRgTdg=="
       },
       "SkiaSharp.NativeAssets.Win32": {
         "type": "Transitive",
-        "resolved": "4.157.0",
-        "contentHash": "tP54cTnPqGrzf2pBcyupMZWdIUjV34ELdKuh3/c329kRQF4UCVLZvilQZrDMqPJ9P/+AUJC8kDRMBgT/jBvYug=="
+        "resolved": "4.158.0",
+        "contentHash": "7+7mqPOFD8oINjuVHS358PpOX2yERNnBZbQDFhPeHxEYLpOmMEaO+k7XzKdhPEUiPRZtLvf3RmG1xJRaAaEUZw=="
       },
       "Spectre.Console": {
         "type": "Transitive",
@@ -1068,13 +1068,13 @@
         "resolved": "18.1.0",
         "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
       },
-      "barakocms": {
+      "BarakoCMS": {
         "type": "Project",
         "dependencies": {
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",
           "AspNetCore.HealthChecks.System": "[9.0.0, )",
           "BCrypt.Net-Next": "[4.2.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Carom": "[2.1.0, )",
           "Carom.Extensions": "[2.1.0, )",
           "Cronos": "[0.13.0, )",
@@ -1086,7 +1086,7 @@
           "JasperFx": "[2.102.0, )",
           "KubernetesClient": "[21.0.41, )",
           "Markdig": "[1.6.0, )",
-          "Marten": "[9.63.0, )",
+          "Marten": "[9.64.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.15, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
@@ -1108,7 +1108,7 @@
         "dependencies": {
           "FastEndpoints": "[8.3.0, )",
           "JasperFx": "[2.102.0, )",
-          "Marten": "[9.63.0, )",
+          "Marten": "[9.64.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.15, )"
         }
       },
@@ -1116,7 +1116,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1125,7 +1125,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1133,7 +1133,7 @@
       "barakocms.email.smtp": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "MailKit": "[5.0.0, )"
         }
       },
@@ -1141,7 +1141,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1150,7 +1150,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1159,9 +1159,9 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
-          "SkiaSharp": "[4.157.0, )",
+          "SkiaSharp": "[4.158.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.157.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1169,8 +1169,8 @@
       "barakocms.files.s3": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.S3": "[4.1.2.1, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "AWSSDK.S3": "[4.1.3, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "BarakoCMS.Files": "[5.2.5, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
@@ -1180,7 +1180,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )",
           "Talaan": "[0.4.0, )"
@@ -1190,7 +1190,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1199,7 +1199,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -1208,8 +1208,8 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
-          "Marten": "[9.63.0, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
+          "Marten": "[9.64.0, )",
           "Microsoft.AspNetCore.TestHost": "[10.0.15, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )",
           "Testcontainers.PostgreSql": "[4.17.0, )",
@@ -1219,7 +1219,7 @@
       "contractonlyprobe": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS.Abstractions": "[5.9.1, )"
+          "BarakoCMS.Abstractions": "[5.11.0, )"
         }
       },
       "AspNetCore.HealthChecks.NpgSql": {
@@ -1242,9 +1242,9 @@
       },
       "AWSSDK.S3": {
         "type": "CentralTransitive",
-        "requested": "[4.1.2.1, )",
-        "resolved": "4.1.2.1",
-        "contentHash": "5NYXkjBc8uQz5RFtpubw6NcjFahIiVTIq4rucZv6y8q9QSaO33PWsJHnkxrtmXRCXft0Fke1gnv6gvMP5wR1nw==",
+        "requested": "[4.1.3, )",
+        "resolved": "4.1.3",
+        "contentHash": "bVRNcMUNNUcQBjd/H6uZrknMFqdbXsCWbWsPi5WVMgVimagS6bzv4mtpiBXLn9feoMiLOkCBSMqHQkArmI8rVQ==",
         "dependencies": {
           "AWSSDK.Core": "[4.1.1.1, 5.0.0)"
         }
