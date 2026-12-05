@@ -21,9 +21,9 @@ public sealed class BarakoModuleBuilder
     internal IReadOnlyList<UnloadableModuleAssembly> Skipped => _skipped;
 
     /// <summary>
-    /// Libraries discovery scanned that reach only the contract package, hold a module and do not
-    /// carry <see cref="BarakoModuleAssemblyAttribute"/>. Scanned in 5.x and not from 6.0.0, so the
-    /// host names each one in a warning.
+    /// Libraries discovery left out because they reach only the contract package, hold a module and
+    /// do not carry <see cref="BarakoModuleAssemblyAttribute"/>. None of their modules is
+    /// registered, so the host names each one in a warning.
     /// </summary>
     internal IReadOnlyList<Assembly> Unmarked => _unmarked;
 
@@ -126,9 +126,9 @@ public sealed class BarakoModuleBuilder
     /// module does nothing", which is the failure this whole mechanism exists to avoid.
     ///
     /// A library that reaches BarakoCMS is scanned as it always was. A library that reaches only
-    /// BarakoCMS.Abstractions is meant to carry <see cref="BarakoModuleAssemblyAttribute"/>. One
-    /// that does not is still scanned in 5.x, because 5.5.0 to 5.8.0 scanned it without asking, and
-    /// is listed in <see cref="Unmarked"/> for the host to warn about. From 6.0.0 it is not scanned.
+    /// BarakoCMS.Abstractions is scanned when it carries <see cref="BarakoModuleAssemblyAttribute"/>.
+    /// One that does not is left out, and is listed in <see cref="Unmarked"/> when it holds a
+    /// module, for the host to warn about. 5.5.0 to 5.9.0 scanned it without asking.
     ///
     /// No dependency context (a host published without a deps.json) finds nothing. Such a host adds
     /// its modules by hand.
@@ -166,12 +166,16 @@ public sealed class BarakoModuleBuilder
                 }
 
                 if (kind == ModuleReach.ContractOnly
-                    && !assembly.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false)
-                    && !_unmarked.Contains(assembly))
+                    && !assembly.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false))
                 {
                     // A library with no module in it has nothing to mark, so it is not listed.
-                    if (LoadableTypes(assembly).Any(t => IsDiscoverable(t) && !IsRegistered(t)))
+                    if (!_unmarked.Contains(assembly)
+                        && LoadableTypes(assembly).Any(t => IsDiscoverable(t) && !IsRegistered(t)))
+                    {
                         _unmarked.Add(assembly);
+                    }
+
+                    continue;
                 }
 
                 assemblies.Add(assembly);

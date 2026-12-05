@@ -334,9 +334,11 @@ This section lands with #1383 and is not in the code yet.
 
 A module that builds on the contract package alone also needs `[assembly: BarakoModuleAssembly]`
 (`barakoCMS.Modules`). 5.9.0 still scanned a library without it and logged a warning naming it;
-6.0 stops scanning it, so the module is not loaded
-([#1402](https://github.com/BaryoDev/barakoCMS/issues/1402)). This lands with #1402 and is not in
-the code yet.
+6.0 does not scan it, so none of its modules is registered
+([#1402](https://github.com/BaryoDev/barakoCMS/issues/1402)). The startup log names each skipped
+library in one warning and says to add the attribute. A library that references `BarakoCMS` is
+scanned with or without it. A host that cannot rebuild the library can add its module by hand with
+`modules.Add(new TheModule())`.
 
 ### Events, content and workflows (#1384)
 

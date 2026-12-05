@@ -243,13 +243,32 @@ public class ModuleDiscoveryTests
     }
 
     [Fact]
-    public void A_contract_only_library_without_the_attribute_is_still_scanned_and_listed_for_one_warning()
+    public void A_contract_only_library_without_the_attribute_is_not_scanned_and_is_listed_for_one_warning()
     {
-        var (builder, _) = Discover(
+        // The control: the library does hold a module, and scanning it as a library that reaches
+        // core registers that module (the test below), so its absence here is the rule at work.
+        Unmarked.GetTypes().Should().Contain(typeof(DiscoverableProbeModule));
+        Unmarked.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false).Should().BeFalse();
+
+        var (builder, loaded) = Discover(
             new Dictionary<string, Assembly> { ["Acme.Old"] = Unmarked },
             LibraryWithAssembly("Acme.Old", "BarakoCMS.Abstractions"));
 
-        builder.Modules.Should().Contain(m => m is DiscoverableProbeModule, "5.5.0 to 5.8.0 scanned it, so 5.9.0 does too");
+        loaded.Should().Equal("Acme.Old");
+        builder.Modules.Should().BeEmpty("an unmarked contract-only library is not scanned from 6.0.0");
+        builder.Unmarked.Should().ContainSingle().Which.Should().BeSameAs(Unmarked);
+    }
+
+    [Fact]
+    public void An_unmarked_contract_only_library_does_not_stop_a_marked_one_from_loading()
+    {
+        var (builder, _) = Discover(
+            new Dictionary<string, Assembly> { ["Acme.Old"] = Unmarked, ["Acme.Marked"] = Marked },
+            LibraryWithAssembly("Acme.Old", "BarakoCMS.Abstractions"),
+            LibraryWithAssembly("Acme.Marked", "BarakoCMS.Abstractions"));
+
+        builder.Modules.Should().ContainSingle(m => m is ContractOnlyProbeModule);
+        builder.Modules.Should().NotContain(m => m is DiscoverableProbeModule);
         builder.Unmarked.Should().ContainSingle().Which.Should().BeSameAs(Unmarked);
     }
 
@@ -300,8 +319,9 @@ public class ModuleDiscoveryTests
         warning.Level.Should().Be(LogEventLevel.Warning);
         var message = warning.RenderMessage();
         message.Should().Contain(Unmarked.GetName().Name!);
+        message.Should().StartWith("Skipping ");
         message.Should().Contain("BarakoModuleAssembly");
-        message.Should().Contain("6.0.0");
+        message.Should().Contain("no module in it is registered");
     }
 
     [Fact]
@@ -346,7 +366,7 @@ public class ModuleDiscoveryTests
         modules.Should().HaveCountGreaterThan(8, "the suite references every first-party module");
         modules.Where(a => !a.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false))
             .Select(a => a.GetName().Name)
-            .Should().BeEmpty("a module without the attribute is warned about at startup and not scanned from 6.0.0");
+            .Should().BeEmpty("a module without the attribute is not scanned from 6.0.0 if it reaches only the contract");
     }
 
     /// <summary>Warnings written while <see cref="Installed"/> is open, from this test's async flow only.</summary>

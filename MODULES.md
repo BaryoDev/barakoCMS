@@ -51,16 +51,18 @@ modules with an assembly attribute from the contract:
 or, in the project file, `<AssemblyAttribute Include="barakoCMS.Modules.BarakoModuleAssembly" />`.
 The rule:
 
-| The library | Scanned | Warning |
+| The library | Scanned | Startup log |
 | --- | --- | --- |
-| References only the contract and carries the attribute | yes | no |
-| References only the contract and does not carry it | yes, until 6.0.0 | one at startup naming it |
-| Reaches `BarakoCMS` (attribute or not) | yes | no |
-| Reaches neither | never loaded | no |
+| References only the contract and carries the attribute | yes | nothing |
+| References only the contract and does not carry it | no | one warning naming it |
+| Reaches `BarakoCMS` (attribute or not) | yes | nothing |
+| Reaches neither | never loaded | nothing |
 
-Libraries that reach only the contract were scanned without the attribute from 5.5.0 to 5.8.0, so
-5.9.0 keeps scanning them and says so once at startup. From 6.0.0 an unmarked contract-only library
-is not scanned. A library that reaches `BarakoCMS` is not affected. Every first-party module and the
+From 6.0.0 the attribute is required for a library that references only the contract. Without it
+the library is not scanned and none of its modules is registered. 5.5.0 to 5.9.0 scanned it anyway,
+and 5.9.0 warned. The startup log names each skipped library in one warning and says to add
+`[assembly: BarakoModuleAssembly]`. A library with no module in it is left out without a warning.
+A library that reaches `BarakoCMS` is not affected. Every first-party module and the
 `barakocms-module` template carry the attribute.
 
 A module that needs constructor arguments, or a host that wants only the modules it names, adds
@@ -333,7 +335,8 @@ accident. Namespaces are unchanged, so a module already built on `BarakoCMS` nee
 
 A module can compile against `BarakoCMS.Abstractions` alone, with no reference to `BarakoCMS`.
 `BarakoCMS.Email.Smtp` does: its package pulls in 59 packages instead of 148, and the host still maps
-its endpoints and registers its services. Add `[assembly: BarakoModuleAssembly]` (see discovery above).
+its endpoints and registers its services. It must carry `[assembly: BarakoModuleAssembly]` (see
+discovery above), or discovery skips it and the startup log says so.
 What the contract does not hold stays in core: a module that reads content through the
 services in `barakoCMS.Infrastructure.Services`, for example, still references `BarakoCMS`. Two
 contract members came from this work: `IMfaService.CreateChallengeToken` mints the second-factor

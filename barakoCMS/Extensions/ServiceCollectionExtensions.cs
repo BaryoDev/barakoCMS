@@ -342,8 +342,7 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// One warning per library that holds a module, references only the contract package and does
-    /// not carry <see cref="BarakoModuleAssemblyAttribute"/>. Discovery scans it in 5.x and stops
-    /// in 6.0.0.
+    /// not carry <see cref="BarakoModuleAssemblyAttribute"/>. Discovery leaves it out as of 6.0.0.
     /// </summary>
     internal static void WarnUnmarked(IEnumerable<System.Reflection.Assembly> assemblies)
     {
@@ -351,9 +350,9 @@ public static class ServiceCollectionExtensions
         {
             var name = assembly.GetName();
             Log.Warning(
-                "{Assembly} {Version} holds a module and references only BarakoCMS.Abstractions, but is not marked "
-                + "as a module assembly. It is scanned now and will not be from barakoCMS 6.0.0. Add "
-                + "[assembly: BarakoModuleAssembly] to it.",
+                "Skipping {Assembly} {Version}: it references only BarakoCMS.Abstractions and does not carry "
+                + "[assembly: BarakoModuleAssembly], so no module in it is registered. Add the attribute "
+                + "to load it.",
                 name.Name, name.Version);
         }
     }
