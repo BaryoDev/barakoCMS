@@ -166,15 +166,18 @@ public sealed class BarakoModuleBuilder
                 }
 
                 if (kind == ModuleReach.ContractOnly
-                    && !assembly.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false))
+                    && !assembly.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false)
+                    && !_unmarked.Contains(assembly))
                 {
                     // A library with no module in it has nothing to mark, so it is not listed.
-                    if (!_unmarked.Contains(assembly)
-                        && LoadableTypes(assembly).Any(t => IsDiscoverable(t) && !IsRegistered(t)))
-                    {
+                    if (LoadableTypes(assembly).Any(t => IsDiscoverable(t) && !IsRegistered(t)))
                         _unmarked.Add(assembly);
-                    }
+                }
 
+                // Not scanned: from 6.0.0 a contract-only library needs the attribute.
+                if (kind == ModuleReach.ContractOnly
+                    && !assembly.IsDefined(typeof(BarakoModuleAssemblyAttribute), inherit: false))
+                {
                     continue;
                 }
 

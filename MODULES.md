@@ -54,14 +54,16 @@ The rule:
 | The library | Scanned | Startup log |
 | --- | --- | --- |
 | References only the contract and carries the attribute | yes | nothing |
-| References only the contract and does not carry it | no | one warning naming it |
+| References only the contract and does not carry it | no | one warning naming it, when it holds a module |
 | Reaches `BarakoCMS` (attribute or not) | yes | nothing |
 | Reaches neither | never loaded | nothing |
 
 From 6.0.0 the attribute is required for a library that references only the contract. Without it
 the library is not scanned and none of its modules is registered. 5.5.0 to 5.9.0 scanned it anyway,
 and 5.9.0 warned. The startup log names each skipped library in one warning and says to add
-`[assembly: BarakoModuleAssembly]`. A library with no module in it is left out without a warning.
+`[assembly: BarakoModuleAssembly]`. None of its endpoints are mapped either. A library with no
+module in it is left out without a warning. When `BarakoCMS:Modules:Enabled` names a module in such
+a library, startup refuses, and the message names the library, until the attribute is added.
 A library that reaches `BarakoCMS` is not affected. Every first-party module and the
 `barakocms-module` template carry the attribute.
 

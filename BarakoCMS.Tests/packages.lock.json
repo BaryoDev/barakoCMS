@@ -1222,6 +1222,12 @@
           "BarakoCMS.Abstractions": "[5.9.1, )"
         }
       },
+      "contractonlyunmarkedprobe": {
+        "type": "Project",
+        "dependencies": {
+          "BarakoCMS.Abstractions": "[5.9.1, )"
+        }
+      },
       "AspNetCore.HealthChecks.NpgSql": {
         "type": "CentralTransitive",
         "requested": "[9.0.0, )",

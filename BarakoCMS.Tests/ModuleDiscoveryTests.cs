@@ -293,6 +293,26 @@ public class ModuleDiscoveryTests
         builder.Unmarked.Should().BeEmpty("a library that reaches core is scanned as it always was");
     }
 
+    /// <summary>
+    /// A module named in <c>BarakoCMS:Modules:Enabled</c> that sits in a library discovery left out
+    /// is refused, and the message says which library and why instead of only "matches no module".
+    /// </summary>
+    [Fact]
+    public void An_enabled_name_in_a_library_left_out_for_lacking_the_attribute_is_refused_and_names_it()
+    {
+        var services = new ServiceCollection();
+
+        var act = () => Host.AddBarakoCMS(
+            services.AsDevelopmentHost(),
+            Config(("BarakoCMS:Modules:Discover", "true"), ("BarakoCMS:Modules:Enabled", UnmarkedProbeModule.ModuleName)),
+            configureModules: null);
+
+        var message = act.Should().Throw<InvalidOperationException>().Which.Message;
+        message.Should().Contain($"'{UnmarkedProbeModule.ModuleName}'");
+        message.Should().Contain(typeof(UnmarkedProbeModule).Assembly.GetName().Name!);
+        message.Should().Contain("BarakoModuleAssembly");
+    }
+
     [Fact]
     public void An_unrelated_library_is_never_loaded()
     {

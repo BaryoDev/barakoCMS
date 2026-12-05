@@ -152,6 +152,27 @@ public sealed class EnabledModuleEndpointTests(EnabledModuleEndpointTests.Host h
             "a module left off serves no endpoint, so its capability is not one this deployment has");
     }
 
+    /// <summary>
+    /// Discovery loads a library that reaches only the contract and has no module attribute, to look
+    /// inside it, and then leaves it out. FastEndpoints' auto discovery scans every loaded assembly,
+    /// so the host has to leave it out of the endpoint scan too: its route would otherwise be mapped
+    /// with the service its module never registered.
+    /// </summary>
+    [Fact]
+    public async Task A_library_discovery_left_out_for_lacking_the_attribute_maps_none_of_its_endpoints()
+    {
+        AppDomain.CurrentDomain.GetAssemblies().Should().Contain(
+            a => a.GetName().Name == "ContractOnlyUnmarkedProbe",
+            "the control: the library is loaded, so only the host's filter keeps its endpoint out");
+        host.App.Services.GetService<ContractOnlyProbe.UnmarkedProbeService>().Should().BeNull(
+            "the control: its module was not registered, so the endpoint has nothing to resolve");
+
+        var response = await host.App.GetTestClient()
+            .GetAsync(ContractOnlyProbe.UnmarkedPingEndpoint.Route, TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
     private HttpClient Client(string token)
     {
         var client = host.App.GetTestClient();
