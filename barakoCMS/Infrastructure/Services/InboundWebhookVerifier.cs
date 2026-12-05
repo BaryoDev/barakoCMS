@@ -32,14 +32,14 @@ public sealed class InboundWebhookVerifier(IDocumentSession session, ILogger<Inb
         if (BodyOnlyWithoutOptIn(request)
             && BodyOnlyWarned.TryAdd(request.Provider, true))
             logger?.LogWarning(
-                "Inbound webhook {Provider} is configured with a plain HMAC and no timestamp header. Its requests are accepted "
-                + "with no replay window, and 6.0 will refuse them. Name a timestamp header, or set AllowBodyOnlySignature "
+                "Inbound webhook {Provider} was refused: it is configured with a plain HMAC and no timestamp header, "
+                + "and 6.0 refuses a body-only signature. Name a timestamp header, or set AllowBodyOnlySignature "
                 + "for a sender that cannot send one.",
                 request.Provider);
         return outcome;
     }
 
-    // Accepted in 5.x with a warning. 6.0 refuses it in Check.
+    // Refused in Check unless the receiver sets AllowBodyOnlySignature.
     private static bool BodyOnlyWithoutOptIn(InboundWebhookRequest request) =>
         request.Scheme == InboundWebhookScheme.Hmac
         && request.TimestampHeader is null
@@ -52,6 +52,9 @@ public sealed class InboundWebhookVerifier(IDocumentSession session, ILogger<Inb
         try
         {
             if (string.IsNullOrWhiteSpace(request.Secret))
+                return InboundWebhookOutcome.BadSignature;
+
+            if (BodyOnlyWithoutOptIn(request))
                 return InboundWebhookOutcome.BadSignature;
 
             var headers = new Dictionary<string, string>(request.Headers, StringComparer.OrdinalIgnoreCase);

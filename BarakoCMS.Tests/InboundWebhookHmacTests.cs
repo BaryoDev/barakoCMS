@@ -38,9 +38,9 @@ public class InboundWebhookHmacTests
     }
 
     [Fact]
-    public void A_body_only_signature_is_still_accepted_without_the_opt_in()
+    public void A_correct_body_only_signature_is_refused_without_the_opt_in()
     {
-        InboundWebhookVerifier.Check(BodyOnly(), Now).Should().Be(InboundWebhookOutcome.Processed);
+        InboundWebhookVerifier.Check(BodyOnly(), Now).Should().Be(InboundWebhookOutcome.BadSignature);
     }
 
     [Fact]
@@ -52,20 +52,36 @@ public class InboundWebhookHmacTests
     }
 
     [Fact]
-    public void A_body_only_receiver_without_the_opt_in_is_warned_once_per_provider()
+    public void A_refused_body_only_receiver_is_logged_once_per_provider()
     {
         var log = new WarningLog();
         var verifier = new InboundWebhookVerifier(null!, log);
         string first = "warn-" + Guid.NewGuid().ToString("N"), second = "warn-" + Guid.NewGuid().ToString("N");
 
-        verifier.Verify(BodyOnly(provider: first), Now).Should().Be(InboundWebhookOutcome.Processed);
+        verifier.Verify(BodyOnly(provider: first), Now).Should().Be(InboundWebhookOutcome.BadSignature);
         verifier.Verify(BodyOnly(provider: first), Now);
         verifier.Verify(BodyOnly(provider: second), Now);
         verifier.Verify(BodyOnly(allow: true, provider: "warn-" + Guid.NewGuid().ToString("N")), Now);
 
         log.Messages.Should().HaveCount(2);
-        log.Messages[0].Should().Contain(first).And.Contain("6.0 will refuse");
+        log.Messages[0].Should().Contain(first).And.Contain("was refused");
         log.Messages[1].Should().Contain(second);
+    }
+
+    [Fact]
+    public void The_refusal_log_line_holds_no_signature_secret_or_body()
+    {
+        var log = new WarningLog();
+        var verifier = new InboundWebhookVerifier(null!, log);
+        var provider = "leak-" + Guid.NewGuid().ToString("N");
+        var request = BodyOnly(provider: provider);
+
+        verifier.Verify(request, Now).Should().Be(InboundWebhookOutcome.BadSignature);
+
+        var line = log.Messages.Should().ContainSingle().Subject;
+        line.Should().Contain(provider).And.Contain("was refused");
+        line.Should().NotContain(Sign(Body)).And.NotContain(Sign(Body)["sha256=".Length..])
+            .And.NotContain(Secret).And.NotContain(Body).And.NotContain("paid");
     }
 
     private sealed class WarningLog : ILogger<InboundWebhookVerifier>
