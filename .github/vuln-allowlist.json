@@ -384,5 +384,84 @@
     "images": [
       "pgvector/pgvector"
     ]
+  },
+  {
+    "id": "CVE-2026-107494",
+    "package": "libcrypto3",
+    "reason": "openssl in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-107494",
+    "package": "libssl3",
+    "reason": "openssl in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-124709",
+    "package": "libcrypto3",
+    "reason": "openssl in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-124709",
+    "package": "libssl3",
+    "reason": "openssl in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-140044",
+    "package": "busybox",
+    "reason": "busybox in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-140044",
+    "package": "busybox-binsh",
+    "reason": "busybox in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-140044",
+    "package": "ssl_client",
+    "reason": "busybox in the newest postgres:16-alpine (Alpine 3.24, built 2026-11-18) and caddy:alpine (built 2026-11-05) images; Alpine ships the fix but neither image is rebuilt yet. Move the pins when they are.",
+    "expires": "2026-12-20",
+    "images": [
+      "postgres",
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-85091",
+    "package": "zlib1g",
+    "reason": "zlib in the newest pgvector/pgvector:pg16 image (Debian 12, built 2026-11-12); Debian ships the fix but the image is not rebuilt yet. The pg16-trixie variant would change the Debian release and glibc under existing data. Move the pin when it is.",
+    "expires": "2026-12-20",
+    "images": [
+      "pgvector/pgvector"
+    ]
   }
 ]
