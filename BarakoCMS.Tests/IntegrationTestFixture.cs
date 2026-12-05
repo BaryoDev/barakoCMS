@@ -656,10 +656,13 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             //
             // It skips the assemblies core's scan skips. LegacyModuleHostTests loads one that
             // cannot load into this process, and without the filter every later host fails here.
+            // The unmarked probe is left out too: it is loaded by any test that runs discovery, and
+            // its endpoint needs a service no host here registers.
             services.AddFastEndpoints(o =>
             {
                 o.Assemblies = ModuleEndpointAssemblies;
-                o.AssemblyFilter = barakoCMS.Extensions.ServiceCollectionExtensions.LoadsOrIsSkipped;
+                o.AssemblyFilter = a => a != typeof(ContractOnlyProbe.UnmarkedProbeModule).Assembly
+                    && barakoCMS.Extensions.ServiceCollectionExtensions.LoadsOrIsSkipped(a);
             });
         });
     }

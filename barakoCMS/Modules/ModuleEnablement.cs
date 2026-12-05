@@ -71,7 +71,8 @@ internal static class ModuleEnablement
     /// <exception cref="InvalidOperationException">A name matches no module.</exception>
     public static IReadOnlyList<IBarakoModule> Apply(
         IReadOnlyList<IBarakoModule> modules, IReadOnlyList<string> enabled,
-        IReadOnlyList<UnloadableModuleAssembly>? unloadable = null)
+        IReadOnlyList<UnloadableModuleAssembly>? unloadable = null,
+        IReadOnlyList<System.Reflection.Assembly>? unmarked = null)
     {
         ArgumentNullException.ThrowIfNull(modules);
         ArgumentNullException.ThrowIfNull(enabled);
@@ -96,6 +97,11 @@ internal static class ModuleEnablement
                 + (unloadable is { Count: > 0 }
                     ? " Skipped because a type in them cannot load, so a module named here may be in one: "
                       + string.Join("; ", unloadable) + "."
+                    : string.Empty)
+                + (unmarked is { Count: > 0 }
+                    ? " Left out because they reference only BarakoCMS.Abstractions and do not carry "
+                      + "[assembly: BarakoModuleAssembly], so a module named here may be in one: "
+                      + string.Join("; ", unmarked.Select(a => $"{a.GetName().Name} {a.GetName().Version}")) + "."
                     : string.Empty));
         }
 
