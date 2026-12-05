@@ -84,6 +84,35 @@ public class InboundWebhookHmacTests
             .And.NotContain(Secret).And.NotContain(Body).And.NotContain("paid");
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void A_blank_secret_is_refused_without_blaming_the_missing_timestamp(string secret)
+    {
+        var log = new WarningLog();
+        var verifier = new InboundWebhookVerifier(null!, log);
+        var request = BodyOnly(provider: "blank-" + Guid.NewGuid().ToString("N")) with { Secret = secret };
+
+        verifier.Verify(request, Now).Should().Be(InboundWebhookOutcome.BadSignature);
+
+        log.Messages.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_body_only_request_without_the_opt_in_is_refused_before_the_handler_runs()
+    {
+        var verifier = new InboundWebhookVerifier(null!, new WarningLog());
+        var ran = false;
+
+        var outcome = await verifier.ReceiveAsync(
+            BodyOnly(provider: "recv-" + Guid.NewGuid().ToString("N")),
+            _ => { ran = true; return Task.CompletedTask; },
+            CancellationToken.None);
+
+        outcome.Should().Be(InboundWebhookOutcome.BadSignature);
+        ran.Should().BeFalse();
+    }
+
     private sealed class WarningLog : ILogger<InboundWebhookVerifier>
     {
         public List<string> Messages { get; } = [];

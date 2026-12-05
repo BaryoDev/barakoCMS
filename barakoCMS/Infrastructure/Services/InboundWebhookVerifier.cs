@@ -29,7 +29,9 @@ public sealed class InboundWebhookVerifier(IDocumentSession session, ILogger<Inb
     public InboundWebhookOutcome Verify(InboundWebhookRequest request, DateTimeOffset now)
     {
         var outcome = Check(request, now);
-        if (BodyOnlyWithoutOptIn(request)
+        // A blank secret is refused in Check first, so the body-only line would blame the wrong cause.
+        if (!string.IsNullOrWhiteSpace(request.Secret)
+            && BodyOnlyWithoutOptIn(request)
             && BodyOnlyWarned.TryAdd(request.Provider, true))
             logger?.LogWarning(
                 "Inbound webhook {Provider} was refused: it is configured with a plain HMAC and no timestamp header, "
