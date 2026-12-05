@@ -342,6 +342,7 @@ public class ModuleDiscoveryTests
         message.Should().StartWith("Skipping ");
         message.Should().Contain("BarakoModuleAssembly");
         message.Should().Contain("no module in it is registered");
+        message.Should().Contain("none of its endpoints are mapped");
     }
 
     [Fact]
