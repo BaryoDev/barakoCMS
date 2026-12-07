@@ -166,11 +166,12 @@ public class WorkflowRunCountIndexTests
         {
             // The plan has to come from the data this test seeds, and from nothing else. The shared table
             // cannot give that. Postgres costs an index scan from the heap's physical order (the
-            // correlation of the indexed value), and for an index on more than one column it discounts that
-            // correlation. Where earlier tests left free space, new rows land out
-            // of insert order, the status column can line up with the heap, and a status-only index scan
-            // then costs less than any status and tenant index. That plan says nothing about the mapping. So the plan is read from a private copy of the table, in a schema
-            // of its own inside this transaction. The copy gets every index the mapping declares on the
+            // correlation of the indexed value), and for an index on more than one column it discounts
+            // that correlation. Where earlier tests left free space, new rows land out of insert order,
+            // the status column can line up with the heap, and a status-only index scan then costs less
+            // than any status and tenant index. That plan says nothing about the mapping. Seeding the
+            // noise tenant first reproduces it on a fresh table. So the plan is read from a private copy
+            // of the table, in a schema of its own inside this transaction. The copy gets every index the mapping declares on the
             // shared table, built from the shared table's own definitions, and is filled in one insert
             // order into an empty heap, so its layout is the same on every run. No other test, host or
             // autovacuum can touch it, and the ROLLBACK removes the schema, the rows and the statistics.
