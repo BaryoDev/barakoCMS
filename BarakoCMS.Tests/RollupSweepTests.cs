@@ -18,8 +18,8 @@ namespace BarakoCMS.Tests;
 /// </summary>
 /// <remarks>
 /// Each test works in a tenant of its own, except the default partition test, which uses a day no
-/// other test uses. The sweep takes a fixed clock, and the drain jobs it queued are taken out of the
-/// queue before a test reads the marks.
+/// other test uses. The sweep takes a fixed clock. The headers and lines a test writes queue no drain
+/// job, and the jobs the sweep queues are taken out of the queue before a test reads the marks.
 /// </remarks>
 [Collection("Integration1")]
 public class RollupSweepTests
@@ -97,12 +97,15 @@ public class RollupSweepTests
                     SensitivityLevel.Public, DateTime.UtcNow), Ct);
         }
 
+        // 1200 writes take longer than the second the drain job waits, so the job is due when it
+        // commits and the queue's worker counts the headers by the system clock, not the test's.
+        R.WithoutQueuedDrain(session).Should().Be(1, "the first write staged one drain job, and a job left to commit is counted by the system clock");
         await session.SaveChangesAsync(Ct);
         return ids;
     }
 
     private Task<Guid> LineAsync(Setup s, Guid header, DateTime createdAt) =>
-        R.SeedAsync(_fixture, s.Line, new() { ["Teacher"] = header.ToString(), ["Hours"] = 1m }, tenant: Partition(s), createdAt: createdAt);
+        R.SeedAsync(_fixture, s.Line, new() { ["Teacher"] = header.ToString(), ["Hours"] = 1m }, tenant: Partition(s), createdAt: createdAt, queueDrain: false);
 
     /// <summary>Drains until no mark is left, on the clock given.</summary>
     private async Task DrainAllAsync(Setup s, FakeTimeProvider clock)
@@ -131,12 +134,35 @@ public class RollupSweepTests
         }
     }
 
+    /// <summary>
+    /// Sweeps a page at a time and takes the drain job each page queued out of the queue right after
+    /// its commit. A job is due a second after it is queued, and one left until the whole sweep is
+    /// over can be claimed by the queue's worker, which counts by the system clock.
+    /// </summary>
+    /// <param name="pages">Stops after this many pages, as the sweep does. Null runs the day to its end.</param>
+    /// <returns>The headers marked, over every page.</returns>
     private async Task<int> SweepAsync(Setup s, FakeTimeProvider clock, int? pages = null)
     {
-        var marked = await RollupSweep.RunAsync(Store, s.Tenant, new RollupClock(clock), Ct, pages);
-        await R.DropQueuedDrainsAsync(_fixture, Partition(s));
+        var marked = 0;
+        var rollupClock = new RollupClock(clock);
+        for (var page = 0; pages is null || page < pages; page++)
+        {
+            var before = await StateAsync(s);
+            marked += await RollupSweep.RunAsync(Store, s.Tenant, rollupClock, Ct, pages: 1);
+            await R.DropQueuedDrainsAsync(_fixture, Partition(s));
+            var after = await StateAsync(s);
+            if (Cursor(before) == Cursor(after))
+            {
+                // Nothing moved: the day was done already, or another instance holds the lock.
+                break;
+            }
+        }
+
         return marked;
     }
+
+    private static (DateOnly? Day, string? Type, Guid? After, bool Done)? Cursor(RollupSweepState? state) =>
+        state is null ? null : (state.Day, state.HeaderType, state.AfterId, state.Done);
 
     private async Task<RollupSweepState?> StateAsync(Setup s)
     {
