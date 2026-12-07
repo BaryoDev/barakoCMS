@@ -116,15 +116,21 @@ internal static class RollupProbe
     /// after the commit, and a job that is due, or already claimed by the queue's worker, is
     /// counted by the system clock before it can act.
     /// </summary>
-    public static void WithoutQueuedDrain(IDocumentSession session)
+    /// <returns>How many jobs were taken out, so a caller that knows its write stages one can check it.</returns>
+    public static int WithoutQueuedDrain(IDocumentSession session)
     {
+        var name = typeof(RollupDrainCommand).FullName!;
+        var taken = 0;
         foreach (var job in session.PendingChanges.AllChangedFor<JobRecord>().ToList())
         {
-            if (job.CommandType.Contains("RollupDrainCommand"))
+            if (job.CommandType.Contains(name))
             {
                 session.Eject(job);
+                taken++;
             }
         }
+
+        return taken;
     }
 
     /// <summary>
