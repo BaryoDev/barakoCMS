@@ -18,8 +18,8 @@ namespace BarakoCMS.Tests;
 /// </summary>
 /// <remarks>
 /// Each test works in a tenant of its own, except the default partition test, which uses a day no
-/// other test uses. The sweep takes a fixed clock, and the drain jobs it queued are taken out of the
-/// queue before a test reads the marks.
+/// other test uses. The sweep takes a fixed clock. The headers and lines a test writes queue no drain
+/// job, and the jobs the sweep queues are taken out of the queue before a test reads the marks.
 /// </remarks>
 [Collection("Integration1")]
 public class RollupSweepTests
@@ -97,12 +97,15 @@ public class RollupSweepTests
                     SensitivityLevel.Public, DateTime.UtcNow), Ct);
         }
 
+        // 1200 writes take longer than the second the drain job waits, so the job is due when it
+        // commits and the queue's worker counts the headers by the system clock, not the test's.
+        R.WithoutQueuedDrain(session);
         await session.SaveChangesAsync(Ct);
         return ids;
     }
 
     private Task<Guid> LineAsync(Setup s, Guid header, DateTime createdAt) =>
-        R.SeedAsync(_fixture, s.Line, new() { ["Teacher"] = header.ToString(), ["Hours"] = 1m }, tenant: Partition(s), createdAt: createdAt);
+        R.SeedAsync(_fixture, s.Line, new() { ["Teacher"] = header.ToString(), ["Hours"] = 1m }, tenant: Partition(s), createdAt: createdAt, queueDrain: false);
 
     /// <summary>Drains until no mark is left, on the clock given.</summary>
     private async Task DrainAllAsync(Setup s, FakeTimeProvider clock)

@@ -93,7 +93,7 @@ internal static class RollupProbe
     public static async Task<Guid> SeedAsync(
         IntegrationTestFixture fixture, string type, Dictionary<string, object> data,
         ContentStatus status = ContentStatus.Published, SensitivityLevel level = SensitivityLevel.Public,
-        string tenant = Tenant, DateTime? createdAt = null)
+        string tenant = Tenant, DateTime? createdAt = null, bool queueDrain = true)
     {
         using var scope = ScopeOf(fixture, tenant);
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
@@ -101,8 +101,30 @@ internal static class RollupProbe
         var id = Guid.NewGuid();
         await writer.CreateAsync(
             new barakoCMS.Events.ContentCreated(id, type, data, status, Guid.NewGuid(), null, level, createdAt ?? DateTime.UtcNow), Ct);
+        if (!queueDrain)
+        {
+            WithoutQueuedDrain(session);
+        }
+
         await session.SaveChangesAsync(Ct);
         return id;
+    }
+
+    /// <summary>
+    /// Takes the drain job a write staged out of the session before it commits, so the job never
+    /// exists. The marks the write noted are still stored. <see cref="DropQueuedDrainsAsync"/> runs
+    /// after the commit, and a job that is due, or already claimed by the queue's worker, is
+    /// counted by the system clock before it can act.
+    /// </summary>
+    public static void WithoutQueuedDrain(IDocumentSession session)
+    {
+        foreach (var job in session.PendingChanges.AllChangedFor<JobRecord>().ToList())
+        {
+            if (job.CommandType.Contains("RollupDrainCommand"))
+            {
+                session.Eject(job);
+            }
+        }
     }
 
     /// <summary>
