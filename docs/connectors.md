@@ -89,6 +89,12 @@ both directions. The section is optional, and a connector stored without one wor
   update with no `inbound` leaves the section alone. Moving `baseUrl` does not
   ask for `InboundSecret` again, because it is never sent to that address.
 
+From 6.0 an `Hmac` request with no timestamp header, so a signature over the body alone, is refused
+with `BadSignature` unless the receiver sets `AllowBodyOnlySignature` to `true` on the
+`InboundWebhookRequest` it builds. The section has no setting for it. A receiver names a
+`TimestampHeader` instead, and the sender signs `{timestamp}.{body}` inside the five minute window.
+`Svix` is unchanged.
+
 The configuration export (`connectors` section) carries `inbound.scheme` and `inbound.allowedEvents`,
 and `InboundSecret` by name only, the same as every other held secret. A document that puts a
 `secret` in `inbound`, or lists `InboundSecret` in `secrets` with no `inbound` section, is refused.

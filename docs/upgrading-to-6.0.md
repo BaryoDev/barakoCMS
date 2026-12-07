@@ -121,12 +121,13 @@ edit that sends it back unchanged. The API contract moves from 16 to 17, Externa
 2 and Files' from 2 to 3. barakoBrew 1.14.0 accepts 17, so deploy it before or with 6.0.
 
 **Send a timestamp with a plain HMAC inbound webhook
-([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** This lands with #1385 and is not
-in the code yet. 5.8.0 deprecated an `Hmac` inbound webhook with no `TimestampHeader`, and 6.0
-refuses it. Name a `TimestampHeader`, so the sender signs `{timestamp}.{body}` inside the five
-minute window. A sender that cannot send a timestamp needs a receiver that sets
-`AllowBodyOnlySignature` to `true` on the `InboundWebhookRequest` it builds, in code, which keeps
-the body-only check. There is no connector setting for it. Svix is unchanged.
+([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** 5.8.0 deprecated an `Hmac` inbound
+webhook with no `TimestampHeader`, and 6.0 refuses it. The verifier answers `BadSignature`, so the
+receiver answers 401, even when the signature over the body is correct. The log line says the
+request was refused and names the receiver. Name a `TimestampHeader`, so the sender signs
+`{timestamp}.{body}` inside the five minute window. A sender that cannot send a timestamp needs a
+receiver that sets `AllowBodyOnlySignature` to `true` on the `InboundWebhookRequest` it builds, in
+code, which keeps the body-only check. There is no connector setting for it. Svix is unchanged.
 
 ## Limits and checks that start differently
 
