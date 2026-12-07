@@ -46,9 +46,9 @@ public static class ServiceCollectionExtensions
     {
         AddStartupGuards(services, configuration);
 
-        var (seen, enabled, modules, unloadable) = AddModules(services, configuration, configureModules);
+        var (seen, enabled, modules, unloadable, unmarked) = AddModules(services, configuration, configureModules);
 
-        AddModuleEndpoints(services, seen, enabled, modules, unloadable);
+        AddModuleEndpoints(services, seen, enabled, modules, unloadable, unmarked);
 
         AddJobQueue(services);
 
@@ -208,7 +208,7 @@ public static class ServiceCollectionExtensions
         options.Listeners.Add(new barakoCMS.Infrastructure.Envelope.EventEnvelopeListener());
     }
 
-    private static (IReadOnlyList<IBarakoModule> Seen, IReadOnlyList<IBarakoModule> Enabled, IReadOnlyList<IBarakoModule> Ordered, IReadOnlyList<UnloadableModuleAssembly> Unloadable) AddModules(
+    private static (IReadOnlyList<IBarakoModule> Seen, IReadOnlyList<IBarakoModule> Enabled, IReadOnlyList<IBarakoModule> Ordered, IReadOnlyList<UnloadableModuleAssembly> Unloadable, IReadOnlyList<System.Reflection.Assembly> Unmarked) AddModules(
         IServiceCollection services,
         IConfiguration configuration,
         Action<BarakoModuleBuilder>? configureModules)
@@ -242,7 +242,7 @@ public static class ServiceCollectionExtensions
         }
         else
         {
-            enabled = ModuleEnablement.Apply(seen, enabledNames, moduleBuilder.Skipped);
+            enabled = ModuleEnablement.Apply(seen, enabledNames, moduleBuilder.Skipped, moduleBuilder.Unmarked);
         }
 
         // Every module seen and whether it runs, for GET /api/modules. The IBarakoModule singletons
@@ -285,7 +285,7 @@ public static class ServiceCollectionExtensions
             RegisterModule(services, configuration, module, actionRegistry);
         }
 
-        return (seen, enabled, modules, moduleBuilder.Skipped);
+        return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
     }
 
     /// <summary>One module's services, then the workflow actions it adds under its own name.</summary>
@@ -342,8 +342,7 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// One warning per library that holds a module, references only the contract package and does
-    /// not carry <see cref="BarakoModuleAssemblyAttribute"/>. Discovery scans it in 5.x and stops
-    /// in 6.0.0.
+    /// not carry <see cref="BarakoModuleAssemblyAttribute"/>. Discovery leaves it out as of 6.0.0.
     /// </summary>
     internal static void WarnUnmarked(IEnumerable<System.Reflection.Assembly> assemblies)
     {
@@ -351,9 +350,9 @@ public static class ServiceCollectionExtensions
         {
             var name = assembly.GetName();
             Log.Warning(
-                "{Assembly} {Version} holds a module and references only BarakoCMS.Abstractions, but is not marked "
-                + "as a module assembly. It is scanned now and will not be from barakoCMS 6.0.0. Add "
-                + "[assembly: BarakoModuleAssembly] to it.",
+                "Skipping {Assembly} {Version}: it references only BarakoCMS.Abstractions and does not carry "
+                + "[assembly: BarakoModuleAssembly], so no module in it is registered and none of its "
+                + "endpoints are mapped. Add the attribute to load it.",
                 name.Name, name.Version);
         }
     }
@@ -374,7 +373,8 @@ public static class ServiceCollectionExtensions
         IReadOnlyList<IBarakoModule> seen,
         IReadOnlyList<IBarakoModule> enabled,
         IReadOnlyList<IBarakoModule> modules,
-        IReadOnlyList<UnloadableModuleAssembly> unloadable)
+        IReadOnlyList<UnloadableModuleAssembly> unloadable,
+        IReadOnlyList<System.Reflection.Assembly> unmarked)
     {
         // FastEndpoints scans the entry (host) assembly by default; add each module's assembly so
         // endpoints shipped inside a module DLL are discovered too. DisableAutoDiscovery stays false,
@@ -397,7 +397,9 @@ public static class ServiceCollectionExtensions
             .Where(a => a != typeof(ServiceCollectionExtensions).Assembly && a != System.Reflection.Assembly.GetEntryAssembly())
             .ToHashSet();
 
-        var skippedByDiscovery = unloadable.Select(u => u.Assembly).ToHashSet();
+        // Discovery loaded the unmarked ones to look at them, so auto discovery would find them in
+        // the AppDomain and map endpoints whose module registered none of its services.
+        var skippedByDiscovery = unloadable.Select(u => u.Assembly).Concat(unmarked).ToHashSet();
 
         services.AddFastEndpoints(o =>
         {

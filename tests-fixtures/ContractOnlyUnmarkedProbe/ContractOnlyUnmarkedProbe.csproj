@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A library built on the contract package alone that does NOT carry [assembly: BarakoModuleAssembly].
+       It holds a module and an endpoint that needs a service only the module registers. BarakoCMS.Tests
+       references it to prove discovery leaves such a library out and maps none of its endpoints. Not
+       packed, and named outside BarakoCMS.* so the module version check does not treat it as a package. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>ContractOnlyProbe</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\BarakoCMS.Abstractions\BarakoCMS.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>
