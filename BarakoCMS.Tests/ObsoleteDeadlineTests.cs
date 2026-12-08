@@ -43,6 +43,39 @@ public class ObsoleteDeadlineTests
         offenders.Should().BeEmpty(string.Join(Environment.NewLine, offenders));
     }
 
+    /// <summary>
+    /// The first release that removed what 6.0 promised is not the one that reads the assembly
+    /// version, so the 6.0 floor is stated here instead of waiting for the version to move.
+    /// </summary>
+    [Fact]
+    public void No_obsolete_member_in_shipped_code_names_barakoCMS_6_0_as_its_deadline()
+    {
+        const int removedInSix = 6;
+
+        var offenders = SourceFiles()
+            .SelectMany(file => Offenders(File.ReadAllText(file), removedInSix)
+                .Select(problem => $"{Path.GetFileName(file)}: {problem}"))
+            .ToList();
+
+        offenders.Should().BeEmpty(string.Join(Environment.NewLine, offenders));
+    }
+
+    [Theory]
+    [InlineData("[Obsolete(\"Use B. Removal planned for barakoCMS 7.0.\")]")]
+    [InlineData("[Obsolete(\"Moved to B. Removal planned for barakoCMS 7.0.\")]")]
+    public void A_7_0_deadline_is_accepted_while_building_6_x(string source)
+    {
+        Offenders(source, currentMajor: 6).Should().BeEmpty(source);
+    }
+
+    [Theory]
+    [InlineData("[Obsolete(\"Use B. Removal planned for barakoCMS 6.0.\")]")]
+    [InlineData("[Obsolete(\"Use B. \"\n        + \"B is removed in barakoCMS 6.0.\")]")]
+    public void A_6_0_deadline_is_caught_once_6_0_is_the_version(string source)
+    {
+        Offenders(source, currentMajor: 6).Should().ContainSingle(source);
+    }
+
     [Theory]
     [InlineData("[Obsolete(\"Use B. Removal planned for barakoCMS 5.0.\")]")]
     [InlineData("[Obsolete(\"Use B. \"\n        + \"B is removed in barakoCMS 5.0.\")]")]

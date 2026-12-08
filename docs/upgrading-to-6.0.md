@@ -495,8 +495,8 @@ still a test for `BarakoTestHost`.
 ### Events, content and workflows (#1384)
 
 Removed in the code now: the event constructors, the `Apply` overloads, the `IContentWriter`
-members, `IWorkflowAction.ExecuteAsync` and `IWorkflowEngine`. Not in the code yet: the
-`ValidateAsync` overload. It lands with the rest of #1384.
+members, `IWorkflowAction.ExecuteAsync`, `IWorkflowEngine` and the `ValidateAsync` overload without
+`existing`.
 
 A caller of a removed member fails to compile. A module compiled against 5.x that makes such a
 call throws `MissingMethodException` when the method that makes it first runs, before the first
@@ -542,16 +542,22 @@ load.
 - `IWorkflowEngine` (removed), with the internal `WorkflowEngine` behind it: register a trigger and
   fire it through `IWorkflowTriggers`. Nothing in the host called it. Stored workflows and runs are
   unchanged.
-- The `ValidateAsync` overload without `existing` on `IContentValidatorService`: pass `existing`.
-  A compiled module that calls the two argument form, such as `BarakoCMS.Import` 4.0.0, gets a
-  `MissingMethodException`, which is why the contract version move above refuses it at load.
+- The `ValidateAsync` overload without `existing` on `IContentValidatorService` (removed): pass
+  `existing`, the entry being changed, or null on a create. Source that wrote
+  `ValidateAsync(type, data)` still compiles, because the overload with `existing` defaults it to
+  null, and it still means create. Pass the entry on an update, or the singleton cap reads the
+  update as a second entry. A class that implements the interface does not need to change: the
+  removed overload was a default method. A compiled module that calls the two argument form, such
+  as `BarakoCMS.Import` 4.0.0, gets a `MissingMethodException`, which is why the contract version
+  move above refuses it at load. That version overrides the session form of `SeedAsync`, which the
+  host refuses by name.
 
 ### Tenant, roles, files and middleware (#1384)
 
 Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
-`DeliveryCache.PurgeTags`, the portability routes (#1501) and `Tenant.IsActive`. Not in the code
-yet: the other `Tenant` members, the `LegacyRoles` fields, the files changes and the `/api/schemas`
-alias. They land with the rest of #1384.
+`DeliveryCache.PurgeTags`, the portability routes (#1501), `Tenant.IsActive`, the `LegacyRoles`
+fields, `ImageSharpResizer` and the old `ImageVariants` constructor. Not in the code yet: the
+`/api/schemas` alias. It lands with the rest of #1384.
 
 - `Tenant.IsActive` (removed): read and set `Tenant.Status`. A tenant stored by 4.x has the flag and
   no `Status`. When such a document is loaded, a flag of false makes the tenant Suspended, so a
@@ -560,18 +566,24 @@ alias. They land with the rest of #1384.
   never applies the schema reads them correctly but does not rewrite them. The routes keep
   `isActive`.
 - `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email`, `ContactUrl` and
-  `Branding` (not removed yet): they stay, because a tenant with no published site entry holds its
-  profile only on its own document, `GET /api/tenants/{handle}/public` still answers from there,
-  and `branding` is still in the tenant responses. Read the field of the same name on the tenant's
-  site entry. A stored tenant that carries them loads.
+  `Branding` (not removed, now planned for 7.0): they stay through 6.x, because a tenant with no
+  published site entry holds its profile only on its own document,
+  `GET /api/tenants/{handle}/public` still answers from there, and `branding` is still in the
+  tenant responses. They stay marked `[Obsolete]`, and the message names 7.0. Read the field of the
+  same name on the tenant's site entry. A migration that moves the values onto the site entry will
+  ship before they go. A stored tenant that carries them loads.
 - `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId` (removed): the demo HR role and its id stay, and
   stored data is unchanged. Use `DemoHrRoleId` inside core, or the id
   `00000000-0000-0000-0000-000000000003` in a module.
-- `LegacyRoles` in `AiCapabilities`, `DiagnosticsCapabilities`, `FeatureFlagCapabilities`,
-  `FileCapabilities`, `ImportCapabilities` and `PortabilityCapabilities`: read the capability
-  defaults instead.
-- Files: `ImageSharpResizer` becomes `SkiaImageResizer`, and the `ImageVariants` constructor
-  without a `FileStorageResolver` is replaced by the one that takes it.
+- The static `LegacyRoles` field in `AiCapabilities`, `DiagnosticsCapabilities`,
+  `FeatureFlagCapabilities`, `FileCapabilities`, `ImportCapabilities` and `PortabilityCapabilities`
+  (removed): a caller outside the module that read it builds the list itself with
+  `SystemRoles.LegacyNames(SystemRoles.Admin)`, which gives `Admin` then `SuperAdmin`, the list
+  the field held. The module's own gates are unchanged, since they read the list from the
+  module's capability defaults.
+- Files: `ImageSharpResizer` (removed): use `SkiaImageResizer`, which it wrapped. The
+  `ImageVariants` constructor that took an `IFileStorage` (removed): pass a `FileStorageResolver`,
+  so a read follows the provider each file records.
 - Portability: `GET /api/portability/export` and `POST /api/portability/import`, with
   `PortabilityBundle` and `ImportRequest`, are removed, and `ContentRecord` and `ImportReport` are
   no longer public. Use

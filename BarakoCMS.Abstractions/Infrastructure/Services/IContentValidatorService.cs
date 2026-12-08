@@ -13,30 +13,14 @@ public interface IContentValidatorService
     /// the check.
     /// </param>
     /// <remarks>
-    /// Anything implementing or decorating this interface wants to override this member rather than
-    /// only the obsolete two-argument one. Inheriting that default passes null, and null is read as a
-    /// create: the singleton cap then refuses an update of the one entry as a second entry, and the
-    /// slug check refuses an entry its own stored slug on the next edit.
+    /// Pass <c>existing</c> on an update. Null is read as a create: the singleton cap then refuses an
+    /// update of the one entry as a second entry, and the slug check refuses an entry its own stored
+    /// slug on the next edit.
     /// </remarks>
     Task<(bool IsValid, List<string> Errors)> ValidateAsync(
         string contentType,
         Dictionary<string, object> data,
         Models.Content? existing = null);
-
-    /// <summary>Checks a data bag against its content type's schema, as a create.</summary>
-    /// <remarks>
-    /// Kept because BarakoCMS.Import 4.0.0 is published and its compiled call site names this
-    /// member: dropping it means a host that upgrades the core package while keeping that module
-    /// gets a MissingMethodException on POST /api/import/content, with nothing at compile time to
-    /// warn them. A default implementation rather than a second method on the class, so an
-    /// implementor written against the three-argument overload does not have to write this one.
-    /// </remarks>
-    [Obsolete("Use the overload taking existing, so an update of a singleton type's only entry is "
-        + "not read as a second entry. Removal planned for barakoCMS 6.0.")]
-    Task<(bool IsValid, List<string> Errors)> ValidateAsync(
-        string contentType,
-        Dictionary<string, object> data)
-        => ValidateAsync(contentType, data, existing: null);
 
     /// <summary>
     /// Checks a data bag against a schema the caller supplies rather than the stored one, leaving
