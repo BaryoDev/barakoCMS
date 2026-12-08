@@ -920,7 +920,8 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
     /// <summary>
     /// One line per container: the most client connections it held, against its limit, so a run
-    /// shows how much room is left as hosts and collections are added.
+    /// shows how much room is left as hosts and collections are added. See <see cref="ConnectionPeak.Report"/>
+    /// for where the line goes.
     /// </summary>
     private async Task LogConnectionPeakAsync()
     {
@@ -930,9 +931,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         }
 
         await sampler.DisposeAsync();
-        Console.Error.WriteLine(
-            $"IntegrationTestFixture: peak {sampler.Peak} client connections of {MaxConnections} on this container, "
-            + $"{_startedHosts.Count} host(s) built.");
+        sampler.Report(MaxConnections, _startedHosts.Count);
     }
 
     /// <summary>
