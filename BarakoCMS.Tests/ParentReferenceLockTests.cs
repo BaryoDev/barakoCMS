@@ -69,6 +69,18 @@ public class ParentReferenceLockTests
     private static string KeyFor(IDocumentSession session, string type) =>
         $"barakocms:parent-reference:{session.TenantId}:{type.ToLowerInvariant()}:{Field.ToLowerInvariant()}";
 
+    /// <summary>
+    /// The stored entry, read into the writing session the way the update endpoint does, so the session
+    /// holds the committed version and its save is a real edit, not a second insert of the same id.
+    /// The read runs outside any transaction, before the hook opens the write's own.
+    /// </summary>
+    private static async Task<Content> LoadForWriteAsync(IDocumentSession write, Guid id)
+    {
+        var stored = (await write.LoadAsync<Content>(id, Ct))!;
+        write.UpdateExpectedVersion(stored, (await write.MetadataForAsync(stored, Ct)).CurrentVersion);
+        return stored;
+    }
+
     private async Task<(IReadOnlyList<string> Errors, int Backend)> CheckAsync(
         IDocumentSession session, string type, Guid id, Guid parent, bool keepsParent)
     {
@@ -92,13 +104,15 @@ public class ParentReferenceLockTests
         await StoreAsync(setup, type, child, null);
 
         await using var write = store.LightweightSession();
+        var stored = await LoadForWriteAsync(write, child);
         var (errors, backend) = await CheckAsync(write, type, child, parent, keepsParent: false);
 
         errors.Should().BeEmpty();
         (await HeldModesAsync(store, backend, KeyFor(write, type)))
             .Should().BeEquivalentTo(new[] { "ExclusiveLock" }, "a move takes the exclusive lock and nothing else on that key, and holds it after the hook returns");
 
-        write.Store(new Content { Id = child, ContentType = type, Data = new Dictionary<string, object> { [Field] = parent.ToString() } });
+        stored.Data[Field] = parent.ToString();
+        write.Store(stored);
         await write.SaveChangesAsync(Ct);
 
         (await HeldModesAsync(store, backend, KeyFor(write, type)))
@@ -116,13 +130,15 @@ public class ParentReferenceLockTests
         await StoreAsync(setup, type, child, parent);
 
         await using var write = store.LightweightSession();
+        var stored = await LoadForWriteAsync(write, child);
         var (errors, backend) = await CheckAsync(write, type, child, parent, keepsParent: true);
 
         errors.Should().BeEmpty();
         (await HeldModesAsync(store, backend, KeyFor(write, type)))
             .Should().BeEquivalentTo(new[] { "ShareLock" }, "an edit that keeps the committed parent is not walked, so it never asks for the exclusive lock");
 
-        write.Store(new Content { Id = child, ContentType = type, Data = new Dictionary<string, object> { [Field] = parent.ToString() } });
+        stored.Data[Field] = parent.ToString();
+        write.Store(stored);
         await write.SaveChangesAsync(Ct);
 
         (await HeldModesAsync(store, backend, KeyFor(write, type)))
