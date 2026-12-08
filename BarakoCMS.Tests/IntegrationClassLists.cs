@@ -702,6 +702,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.EventCorrelationTests",
         "BarakoCMS.Tests.Features.Accounts.AccountContentTypeTests",
         "BarakoCMS.Tests.Features.Audit.FieldAccessAuditTests",
+        "BarakoCMS.Tests.Features.Config.RollupLockOrderTests",
         "BarakoCMS.Tests.Features.ContentTypes.BlocksFieldTests",
         "BarakoCMS.Tests.Features.ContentTypes.ChangeFieldTests",
         "BarakoCMS.Tests.Features.ContentTypes.ContentLinesTests",
