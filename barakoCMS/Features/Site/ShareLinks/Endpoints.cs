@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
@@ -40,9 +41,9 @@ internal static class ShareLinkKeys
     public static int MaxExpiryDays => (int)Math.Floor(MaxLifetime.TotalDays);
 
     /// <summary>
-    /// Active links per tenant, so the list an editor manages stays short. Redemption looks a key up by
-    /// its hash, so it does not depend on this: two concurrent creates can pass it, and every link
-    /// still redeems.
+    /// Active links per tenant, so the list an editor manages stays short. Redemption checks the key
+    /// itself (its signature, or its stored hash for a key made before keys were signed), so it does
+    /// not depend on this: two concurrent creates can pass it, and every link still redeems.
     /// </summary>
     public const int MaxActive = 100;
 
@@ -63,9 +64,103 @@ internal static class ShareLinkKeys
 
     public static string NewKey() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
 
+    /// <summary>
+    /// The signed link purpose of site, entry and page links. A preview token has its own, so the
+    /// signing key differs and neither validates as the other.
+    /// </summary>
+    public const string Purpose = "site-share";
+
+    /// <summary>
+    /// Makes the key for <paramref name="link"/> as a signed link under <see cref="Purpose"/>, naming
+    /// the row and lasting until its <c>ExpiresAt</c>, and sets the row's hash and signed link id.
+    /// Returns the key.
+    /// </summary>
     /// <remarks>
-    /// An unsalted fast hash is enough because the key is 32 random bytes the API generated, not
-    /// something a person chose, so there is no dictionary to try it against.
+    /// The row stays under the hash of the whole key, the plain one for a link to the site and the
+    /// entry one for the rest, as a random key was. A build from before signed keys, running beside
+    /// this one during a rolling deploy, then still finds the link and opens it as it would any other.
+    /// The key is signed with a key derived from <c>JWT:Key</c>: rotating that key ends every key made
+    /// this way, where a link found by its hash does not depend on it. This build never looks a key
+    /// that holds <c>~</c> up by that hash (see <see cref="IsSigned"/>), so the stored hash is for a
+    /// build that does not know signed keys and is not a second way in.
+    /// </remarks>
+    public static string Issue(ISignedLinkService links, SiteShareLink link, DateTimeOffset now)
+    {
+        var lifetime = link.ExpiresAt - now;
+        var signed = links.Issue(Purpose, link.Id.ToString(), lifetime > TimeSpan.Zero ? lifetime : TimeSpan.FromSeconds(1));
+        link.SignedLinkId = signed.TokenId;
+        link.KeyHash = link.EntryId is null ? Hash(signed.Token) : EntryHash(signed.Token);
+        return signed.Token;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> is in the signed form. A key made before keys were signed is
+    /// base64url and never holds <c>~</c>. A signed key is checked as a signed link only: one the
+    /// signed link service refuses (revoked there, run out, or signed under another <c>JWT:Key</c>)
+    /// is refused, and is not tried as a hash.
+    /// </summary>
+    public static bool IsSigned(string? key) => key is not null && key.Contains('~');
+
+    /// <summary>
+    /// The active link a signed key names in the session's tenant, or null. Any scope, never a preview
+    /// token. The signature, purpose and expiry are checked by the signed link service, which compares
+    /// the signature in constant time; the row is then read for revocation and its own expiry, so a
+    /// key for another tenant finds no row.
+    /// </summary>
+    public static async Task<SiteShareLink?> FindActiveSignedAsync(
+        IQuerySession session, ISignedLinkService links, string? key, DateTimeOffset now, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(key) || key.Length > MaxKeyLength || !IsSigned(key))
+        {
+            return null;
+        }
+
+        var result = await links.ValidateAsync(Purpose, key, ct);
+        if (!result.Succeeded || !Guid.TryParse(result.Subject, out var id))
+        {
+            return null;
+        }
+
+        var link = await session.LoadAsync<SiteShareLink>(id, ct);
+        return link is { Preview: false, RevokedAt: null } && link.ExpiresAt > now ? link : null;
+    }
+
+    /// <summary>
+    /// The active link to the whole site for <paramref name="key"/>: as a signed link when it holds
+    /// <c>~</c>, and otherwise by the stored hash of a key made before keys were signed. Never both.
+    /// Null for an entry or page link.
+    /// </summary>
+    public static async Task<SiteShareLink?> FindActiveSiteLinkAsync(
+        IQuerySession session, ISignedLinkService links, string? key, DateTimeOffset now, CancellationToken ct)
+    {
+        var link = IsSigned(key)
+            ? await FindActiveSignedAsync(session, links, key, now, ct)
+            : await FindActiveAsync(session, key, now, ct);
+        return link is { EntryId: null, Preview: false } ? link : null;
+    }
+
+    /// <summary>
+    /// The active link of any scope for <paramref name="key"/>, never a preview token: as a signed
+    /// link when it holds <c>~</c>, and otherwise by the site hash and then the entry hash of a key
+    /// made before keys were signed. Never both.
+    /// </summary>
+    public static async Task<SiteShareLink?> FindActiveAnyAsync(
+        IQuerySession session, ISignedLinkService links, string? key, DateTimeOffset now, CancellationToken ct)
+    {
+        if (IsSigned(key))
+        {
+            return await FindActiveSignedAsync(session, links, key, now, ct);
+        }
+
+        var site = await FindActiveAsync(session, key, now, ct);
+        var link = site is { EntryId: null } ? site : await FindActiveEntryAsync(session, key, now, ct);
+        return link is { Preview: false } ? link : null;
+    }
+
+    /// <remarks>
+    /// An unsalted fast hash is enough because the key is one the API generated, not something a person
+    /// chose, so there is no dictionary to try it against. A key made before keys were signed is 32
+    /// random bytes. A signed key holds a random token id and a 256 bit signature.
     /// </remarks>
     public static string Hash(string key) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
@@ -112,7 +207,7 @@ internal static class ShareLinkKeys
     /// <remarks>
     /// Looked up by hash through the unique KeyHash index. The lookup is not constant time, and does
     /// not need to be: what it could leak is how much of a SHA-256 matched, which says nothing about
-    /// a key made of 32 random bytes.
+    /// a key the API generated, of either form. Only a key without a <c>~</c> is looked up here.
     /// </remarks>
     public static async Task<SiteShareLink?> FindActiveAsync(IQuerySession session, string? key, DateTimeOffset now, CancellationToken ct)
     {
@@ -226,6 +321,13 @@ internal static class ShareLinkKeys
         session.Patch<SiteShareLink>(link.Id).Set(x => x.RevokedAt, now);
     }
 
+    /// <summary>
+    /// Revokes the signed link behind a row, when it has one. The session commits what it holds, the
+    /// row's patch and audit row among it, so call this after both are queued.
+    /// </summary>
+    public static Task RevokeSignedAsync(ISignedLinkService links, SiteShareLink link, CancellationToken ct) =>
+        link.SignedLinkId is { } id ? links.RevokeAsync(id, ct) : Task.CompletedTask;
+
     /// <summary>Whether the caller may manage share links: update permission on the site type.</summary>
     public static async Task<bool> MayManageAsync(
         IQuerySession session, IPermissionResolver permissions, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
@@ -321,6 +423,7 @@ internal sealed class CreateShareLinkResponse
 internal sealed class CreateShareLinkEndpoint(
     IDocumentSession session,
     IPermissionResolver permissions,
+    ISignedLinkService links,
     TenantContext tenant) : Endpoint<CreateShareLinkRequest, CreateShareLinkResponse>
 {
     public override void Configure()
@@ -347,16 +450,15 @@ internal sealed class CreateShareLinkEndpoint(
             return;
         }
 
-        var key = ShareLinkKeys.NewKey();
         var link = new SiteShareLink
         {
             Id = Guid.NewGuid(),
             Label = req.Label.Trim(),
-            KeyHash = ShareLinkKeys.Hash(key),
             CreatedAt = now,
             CreatedBy = User.FindFirst("Username")?.Value,
             ExpiresAt = req.ExpiresAt?.ToUniversalTime() ?? now.Add(ShareLinkKeys.DefaultLifetime),
         };
+        var key = ShareLinkKeys.Issue(links, link, now);
         session.Store(link);
 
         Guid.TryParse(User.FindFirst("UserId")?.Value, out var actorId);
@@ -424,6 +526,7 @@ internal sealed class ListShareLinksEndpoint(
 internal sealed class RevokeShareLinkEndpoint(
     IDocumentSession session,
     IPermissionResolver permissions,
+    ISignedLinkService links,
     TenantContext tenant) : EndpointWithoutRequest
 {
     public override void Configure()
@@ -460,6 +563,7 @@ internal sealed class RevokeShareLinkEndpoint(
                 User.FindFirst("Username")?.Value, targetType: nameof(SiteShareLink), targetId: link.Id.ToString(),
                 metadata: new Dictionary<string, object> { ["label"] = link.Label }, ct: ct);
 
+            await ShareLinkKeys.RevokeSignedAsync(links, link, ct);
             await session.SaveChangesAsync(ct);
         }
 
@@ -485,7 +589,8 @@ internal sealed class RedeemShareLinkResponse
 /// the whole held site.
 /// </remarks>
 internal sealed class RedeemShareLinkEndpoint(
-    IDocumentSession session) : Endpoint<RedeemShareLinkRequest, RedeemShareLinkResponse>
+    IDocumentSession session,
+    ISignedLinkService links) : Endpoint<RedeemShareLinkRequest, RedeemShareLinkResponse>
 {
     public override void Configure()
     {
@@ -499,8 +604,8 @@ internal sealed class RedeemShareLinkEndpoint(
         HttpContext.Response.Headers.CacheControl = "no-store";
 
         var now = DateTimeOffset.UtcNow;
-        var link = await ShareLinkKeys.FindActiveAsync(session, req.Key, now, ct);
-        if (link is not { EntryId: null })
+        var link = await ShareLinkKeys.FindActiveSiteLinkAsync(session, links, req.Key, now, ct);
+        if (link is null)
         {
             await Send.NotFoundAsync(ct);
             return;

@@ -1,3 +1,4 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Public;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -120,6 +121,7 @@ internal sealed class CreateEntryShareLinkResponse
 internal sealed class CreateEntryShareLinkEndpoint(
     IDocumentSession session,
     IPermissionResolver permissions,
+    ISignedLinkService links,
     TenantContext tenant) : Endpoint<CreateEntryShareLinkRequest, CreateEntryShareLinkResponse>
 {
     public override void Configure()
@@ -161,18 +163,17 @@ internal sealed class CreateEntryShareLinkEndpoint(
             return;
         }
 
-        var key = ShareLinkKeys.NewKey();
         var link = new SiteShareLink
         {
             Id = Guid.NewGuid(),
             Label = req.Label.Trim(),
-            KeyHash = ShareLinkKeys.EntryHash(key),
             CreatedAt = now,
             CreatedBy = User.FindFirst("Username")?.Value,
             ExpiresAt = req.ExpiresAt?.ToUniversalTime() ?? now.Add(ShareLinkKeys.DefaultLifetime),
             EntryId = entryId,
             Path = req.Path,
         };
+        var key = ShareLinkKeys.Issue(links, link, now);
         session.Store(link);
 
         Guid.TryParse(User.FindFirst("UserId")?.Value, out var actorId);
@@ -263,6 +264,7 @@ internal sealed class ListEntryShareLinksEndpoint(
 internal sealed class RevokeEntryShareLinkEndpoint(
     IDocumentSession session,
     IPermissionResolver permissions,
+    ISignedLinkService links,
     TenantContext tenant) : EndpointWithoutRequest
 {
     public override void Configure()
@@ -309,6 +311,7 @@ internal sealed class RevokeEntryShareLinkEndpoint(
                     ["entryId"] = entry.Id.ToString(),
                 }, ct: ct);
 
+            await ShareLinkKeys.RevokeSignedAsync(links, link, ct);
             await session.SaveChangesAsync(ct);
         }
 
@@ -352,7 +355,8 @@ internal sealed class OpenShareLinkResponse
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal sealed class OpenShareLinkEndpoint(
-    IDocumentSession session) : Endpoint<OpenShareLinkRequest, OpenShareLinkResponse>
+    IDocumentSession session,
+    ISignedLinkService links) : Endpoint<OpenShareLinkRequest, OpenShareLinkResponse>
 {
     public override void Configure()
     {
@@ -366,13 +370,11 @@ internal sealed class OpenShareLinkEndpoint(
         HttpContext.Response.Headers.CacheControl = "no-store";
 
         var now = DateTimeOffset.UtcNow;
-        // Two hashes, two lookups. A row found under the site hash that names an entry is not a
-        // site link and is not served as one.
-        var site = await ShareLinkKeys.FindActiveAsync(session, req.Key, now, ct);
-        var link = (site is { EntryId: null })
-            ? site
-            : await ShareLinkKeys.FindActiveEntryAsync(session, req.Key, now, ct);
-        if (link is null || link.Preview)
+        // A key with a ~ is checked as a signed link and nothing else. Any other key is looked up by
+        // the hashes of a key made before keys were signed: the site hash, then the entry hash. A row
+        // found under the site hash that names an entry is not a site link and is not served as one.
+        var link = await ShareLinkKeys.FindActiveAnyAsync(session, links, req.Key, now, ct);
+        if (link is null)
         {
             await Send.NotFoundAsync(ct);
             return;

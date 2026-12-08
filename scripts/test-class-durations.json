@@ -264,6 +264,7 @@
   "BarakoCMS.Tests.Features.Site.PreviewShareLinkTests": 1.89,
   "BarakoCMS.Tests.Features.Site.PrivateSiteModeTests": 4.59,
   "BarakoCMS.Tests.Features.Site.ShareLinkScopeTests": 3.87,
+  "BarakoCMS.Tests.Features.Site.SignedShareLinkTests": 0.0,
   "BarakoCMS.Tests.Features.Site.SiteFieldSchemasTests": 1.47,
   "BarakoCMS.Tests.Features.Site.SiteShareLinkTests": 3.39,
   "BarakoCMS.Tests.Features.Tenants.MemberProfileApiTests": 1.88,

@@ -8,6 +8,10 @@ namespace barakoCMS.Models;
 /// <remarks>
 /// Only the SHA-256 of the key is stored. The key is shown once, when the link is created, and no
 /// response ever returns it or the hash. This is not public settings, so nothing here is delivered.
+///
+/// A key made now is a signed link (see <c>ISignedLinkService</c>) whose subject is <see cref="Id"/>.
+/// This row stays the record of what the link is: label, scope, expiry, revocation and use. A key
+/// made before that is a random string found by its hash alone.
 /// </remarks>
 public class SiteShareLink
 {
@@ -16,9 +20,10 @@ public class SiteShareLink
     public string Label { get; set; } = string.Empty;
 
     /// <summary>
-    /// Lowercase hex SHA-256 of the key, for a link to the site. A link that names an entry is
-    /// stored under the SHA-256 of one 0xFF byte followed by the key, which no lookup by the plain
-    /// hash can reach, so a build from before entry links never takes one for a link to the site.
+    /// Lowercase hex SHA-256 of the key (the whole signed link, for a link made as one), for a link to
+    /// the site. A link that names an entry is stored under the SHA-256 of one 0xFF byte followed by
+    /// the key, which no lookup by the plain hash can reach, so a build from before entry links never
+    /// takes one for a link to the site.
     /// </summary>
     public string KeyHash { get; set; } = string.Empty;
 
@@ -52,4 +57,10 @@ public class SiteShareLink
     /// ends up in access logs. It is accepted nowhere else, and is not listed with the entry's links.
     /// </summary>
     public bool Preview { get; set; }
+
+    /// <summary>
+    /// The id of the signed link issued for this row, so revoking the row can revoke the link as well.
+    /// Null for a key made before keys were signed. Not a secret on its own, and no response returns it.
+    /// </summary>
+    public string? SignedLinkId { get; set; }
 }

@@ -155,6 +155,27 @@ public class PrivateSiteModeTests
     }
 
     [Fact]
+    public async Task A_signed_link_to_the_whole_site_is_served_and_a_signed_entry_link_and_a_revoked_one_are_not()
+    {
+        var (tenant, type) = await PrivateTenantWithEntryAsync();
+        var entryId = await _host.EntryAsync(tenant, type, "other", ContentStatus.Published);
+        var admin = await _host.SuperAdminInAsync(tenant);
+        var siteKey = (await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Whole site")).GetProperty("key").GetString()!;
+        var entryKey = (await ShareLinkTestHost.CreateEntryLinkAsync(admin, entryId, new { label = "One entry" })).GetProperty("key").GetString()!;
+        var revoked = await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Gone");
+        (await admin.DeleteAsync($"/api/site/share-links/{revoked.GetProperty("id").GetGuid()}", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var path = $"/api/public/{type}/hello";
+
+        siteKey.Should().Contain("~");
+        var served = await AnonymousIn(tenant, siteKey).GetAsync(path, Ct);
+        served.StatusCode.Should().Be(HttpStatusCode.OK, await served.Content.ReadAsStringAsync(Ct));
+        foreach (var key in new[] { entryKey, revoked.GetProperty("key").GetString()! })
+        {
+            (await AnonymousIn(tenant, key).GetAsync(path, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, key);
+        }
+    }
+
+    [Fact]
     public async Task A_viewer_who_may_read_the_site_type_is_served_and_one_who_may_not_is_refused()
     {
         var (tenant, type) = await PrivateTenantWithEntryAsync();
