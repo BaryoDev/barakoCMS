@@ -44,13 +44,14 @@ internal sealed record RateLimitSettings(
     IReadOnlyList<NamedRateLimit> Policies,
     RateLimitWindow Lookup,
     RateLimitWindow LookupReference,
-    RateLimitWindow Refresh)
+    RateLimitWindow Refresh,
+    RateLimitWindow AuthRenderer)
 {
     public override string ToString() =>
         $"RateLimitSettings {{ Global = {Global}, Auth = {Auth}, Batch = {Batch}, "
       + $"Registration = {Registration}, RendererKey = {(RendererKey is null ? "unset" : "set")}, Renderer = {Renderer}, SiteShare = {SiteShare}, "
       + $"Delivery = {Delivery?.ToString() ?? "unset"}, ApiKey = {ApiKey?.ToString() ?? "unset"}, Policies = [{string.Join(", ", Policies)}], "
-      + $"Lookup = {Lookup}, LookupReference = {LookupReference} }}";
+      + $"Lookup = {Lookup}, LookupReference = {LookupReference}, AuthRenderer = {AuthRenderer} }}";
 }
 
 /// <summary>
@@ -67,8 +68,15 @@ internal sealed record RateLimitSettings(
 /// The renderer partition exists because one barakoPress container renders every site it serves
 /// from one IP, so all of those sites shared one global bucket. A request carrying the configured
 /// key in <see cref="RendererHeader"/> is counted in its own bucket instead. The global limiter
-/// honours it, and the delivery limit leaves such a request to that bucket. The auth, telemetry and
-/// registration policies stay per IP, since a leaked renderer key must not buy extra password guesses.
+/// honours it, and the delivery limit leaves such a request to that bucket. The telemetry and
+/// registration policies stay per IP, since a leaked renderer key must not buy extra guesses or accounts.
+/// </para>
+/// <para>
+/// The auth policy is the exception, and it carries its own ceiling. A renderer signs viewers in from
+/// its own address, so counting by socket IP put every viewer of its sites in one bucket. A request with
+/// the renderer key and one valid <see cref="VisitorIpHeader"/> is counted per visitor instead, and all
+/// of those together are counted against <c>Auth:Renderer</c>, so a leaked key cannot spread guesses over
+/// invented addresses past that ceiling. Without the key, or without a valid visitor, it is the socket IP.
 /// </para>
 /// <para>
 /// The site share policy is per tenant and per visitor. barakoPress redeems share links server side,
@@ -140,6 +148,13 @@ internal static class RateLimitSetup
 
     public static readonly RateLimitWindow DefaultGlobal = new(100, 60, 10);
     public static readonly RateLimitWindow DefaultAuth = new(5, 15 * 60, 0);
+
+    /// <summary>
+    /// Every sign-in attempt a renderer makes for its visitors, together. The per-visitor bucket is
+    /// <c>Auth</c>; this one bounds what a holder of the renderer key can try across visitor addresses
+    /// it makes up.
+    /// </summary>
+    public static readonly RateLimitWindow DefaultAuthRenderer = new(200, 15 * 60, 0);
     /// <summary>
     /// A refresh cannot be used to guess a password, and the console refreshes silently on every page
     /// load, so it is counted apart from login. A request with no refresh cookie is still counted.
@@ -228,7 +243,8 @@ internal static class RateLimitSetup
             Policies(section),
             Window(section, "Lookup", DefaultLookup),
             Window(section, "LookupReference", DefaultLookupReference),
-            Window(section, "Refresh", DefaultRefresh));
+            Window(section, "Refresh", DefaultRefresh),
+            Window(section, "Auth:Renderer", DefaultAuthRenderer));
     }
 
     /// <summary>
@@ -260,8 +276,7 @@ internal static class RateLimitSetup
             return RateLimitPartition.GetFixedWindowLimiter(partition, _ => Options(window));
         });
 
-        options.AddPolicy(AuthPolicy, context =>
-            RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(settings.Auth)));
+        AddAuthPolicy(options, settings, rendererKeyHash);
 
         options.AddPolicy(RefreshPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter($"refresh-{ClientIp(context)}", _ => Options(settings.Refresh)));
@@ -312,6 +327,14 @@ internal static class RateLimitSetup
             await WithCorsHeaders(context.HttpContext);
             await Reject(context.HttpContext, context.Lease, cancellationToken);
         };
+    }
+
+    private static void AddAuthPolicy(RateLimiterOptions options, RateLimitSettings settings, byte[]? rendererKeyHash)
+    {
+        // One limiter for the whole renderer, shared by every visitor bucket it counts. Only a host
+        // with a renderer key can send a request that reaches it.
+        RateLimiter? ceiling = rendererKeyHash is null ? null : new FixedWindowRateLimiter(Options(settings.AuthRenderer));
+        options.AddPolicy(AuthPolicy, context => AuthPartition(context, settings.Auth, rendererKeyHash, ceiling));
     }
 
     private static void AddRegistrationPolicies(RateLimiterOptions options, RateLimitSettings settings)
@@ -513,6 +536,27 @@ internal static class RateLimitSetup
         return VisitorIp(context) is { } visitor
             ? RateLimitPartition.GetFixedWindowLimiter($"{name}|visitor|{visitor}", _ => Options(window))
             : RateLimitPartition.GetNoLimiter(NotCountedHere);
+    }
+
+    /// <summary>
+    /// Sign-in attempts by the visitor a renderer names, held under the renderer's own ceiling, and
+    /// by socket IP for everyone else.
+    /// </summary>
+    /// <remarks>
+    /// The visitor is counted by its /64 when it is IPv6, as a socket address is, since one subscriber
+    /// holds a whole /64. A visitor's own bucket is spent before the ceiling is, so one visitor's
+    /// retries never use up the ceiling for the rest.
+    /// </remarks>
+    internal static RateLimitPartition<string> AuthPartition(
+        HttpContext context, RateLimitWindow window, byte[]? rendererKeyHash, RateLimiter? rendererCeiling)
+    {
+        if (rendererCeiling is not null && TrustedVisitorIp(context, rendererKeyHash) is { } visitor)
+        {
+            var key = $"auth|visitor|{ClientKey(System.Net.IPAddress.Parse(visitor))}";
+            return RateLimitPartition.Get(key, _ => new UnderCeilingLimiter(new FixedWindowRateLimiter(Options(window)), rendererCeiling));
+        }
+
+        return RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
     }
 
     /// <summary>

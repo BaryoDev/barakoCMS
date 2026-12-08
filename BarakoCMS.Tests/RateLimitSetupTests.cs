@@ -104,6 +104,7 @@ public class RateLimitSetupTests
         settings.Batch.Should().Be(new RateLimitWindow(20, 60, 0));
         settings.Registration.Should().Be(new RateLimitWindow(5, 3600, 0));
         settings.SiteShare.Should().Be(new RateLimitWindow(10, 60, 0));
+        settings.AuthRenderer.Should().Be(new RateLimitWindow(200, 900, 0));
         settings.RendererKey.Should().BeNull("no key configured means no renderer partition");
     }
 
@@ -181,6 +182,8 @@ public class RateLimitSetupTests
     [InlineData("Global:QueueLimit", "-1")]
     [InlineData("Auth:PermitLimit", "0")]
     [InlineData("Auth:WindowSeconds", "-60")]
+    [InlineData("Auth:Renderer:PermitLimit", "0")]
+    [InlineData("Auth:Renderer:WindowSeconds", "0")]
     [InlineData("Batch:PermitLimit", "0")]
     [InlineData("Registration:WindowSeconds", "0")]
     [InlineData("Renderer:PermitLimit", "0")]
@@ -424,6 +427,114 @@ public class RateLimitSetupTests
         (await Redeem(client, null, null, "site-a")).Should().Be(HttpStatusCode.OK);
         (await Redeem(client, null, null, "site-a")).Should().Be(HttpStatusCode.TooManyRequests);
         (await Redeem(client, null, null, "site-b")).Should().Be(HttpStatusCode.OK);
+    }
+
+    private static async Task<HttpStatusCode> SignIn(HttpClient client, string? key, string? visitor)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/auth");
+        request.Headers.Add(IpHeader, ClientIp);
+        if (key is not null)
+            request.Headers.Add(RateLimitSetup.RendererHeader, key);
+        if (visitor is not null)
+            request.Headers.TryAddWithoutValidation(RateLimitSetup.VisitorIpHeader, visitor);
+        using var response = await client.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    private static IConfiguration WithAuthLimitOfTwo(params (string Key, string Value)[] extra) =>
+        WithRenderer(new[] { ("Auth:PermitLimit", "2") }.Concat(extra).ToArray());
+
+    [Fact]
+    public async Task Two_visitors_behind_the_renderer_key_get_their_own_sign_in_buckets()
+    {
+        using var host = await StartHost(WithAuthLimitOfTwo());
+        var client = host.GetTestClient();
+
+        var first = new List<HttpStatusCode>();
+        for (var i = 0; i < 3; i++)
+            first.Add(await SignIn(client, Key, "198.51.100.1"));
+        first.Should().Equal(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.TooManyRequests);
+
+        (await SignIn(client, Key, "198.51.100.2")).Should().Be(HttpStatusCode.OK,
+            "a second visitor behind the same renderer address has its own bucket");
+        (await SignIn(client, Key, null)).Should().Be(HttpStatusCode.OK,
+            "a keyed request that names no visitor is counted against the socket IP, which is unspent");
+    }
+
+    [Fact]
+    public async Task The_renderer_ceiling_refuses_sign_ins_past_its_limit_whatever_the_visitor()
+    {
+        using var host = await StartHost(WithAuthLimitOfTwo(("Auth:Renderer:PermitLimit", "3")));
+        var client = host.GetTestClient();
+
+        var codes = new List<HttpStatusCode>();
+        for (var i = 1; i <= 4; i++)
+            codes.Add(await SignIn(client, Key, $"198.51.100.{i}"));
+
+        codes.Should().Equal(
+            new[] { HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.TooManyRequests },
+            "the fourth invented visitor has a fresh bucket, and the renderer's ceiling of three is spent");
+        (await SignIn(client, null, null)).Should().Be(HttpStatusCode.OK,
+            "a request without the key is counted by its socket IP and is not held by the renderer ceiling");
+    }
+
+    [Fact]
+    public async Task One_visitors_refused_retries_do_not_use_up_the_renderer_ceiling()
+    {
+        using var host = await StartHost(WithAuthLimitOfTwo(("Auth:Renderer:PermitLimit", "3")));
+        var client = host.GetTestClient();
+
+        var retries = new List<HttpStatusCode>();
+        for (var i = 0; i < 6; i++)
+            retries.Add(await SignIn(client, Key, "198.51.100.1"));
+        retries.Should().Equal(new[]
+        {
+            HttpStatusCode.OK, HttpStatusCode.OK,
+            HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests,
+            HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests,
+        });
+
+        (await SignIn(client, Key, "198.51.100.2")).Should().Be(HttpStatusCode.OK,
+            "four refused retries did not spend the ceiling, so one permit of three is still left");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_visitor_header_without_a_valid_key_is_counted_by_socket_ip_for_sign_in(bool wrongKey)
+    {
+        using var host = await StartHost(WithAuthLimitOfTwo());
+        var client = host.GetTestClient();
+        var key = wrongKey ? Key + "x" : null;
+
+        (await SignIn(client, key, "198.51.100.1")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, key, "198.51.100.2")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, key, "198.51.100.3")).Should().Be(HttpStatusCode.TooManyRequests,
+            "without the key every request is counted against the socket IP, whatever visitor it names");
+    }
+
+    [Fact]
+    public async Task A_visitor_header_with_no_renderer_key_configured_is_ignored_for_sign_in()
+    {
+        using var host = await StartHost(Config(("Auth:PermitLimit", "2")));
+        var client = host.GetTestClient();
+
+        (await SignIn(client, Key, "198.51.100.1")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, Key, "198.51.100.2")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, Key, "198.51.100.3")).Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task Visitors_in_one_ipv6_64_share_a_sign_in_bucket()
+    {
+        using var host = await StartHost(WithAuthLimitOfTwo());
+        var client = host.GetTestClient();
+
+        (await SignIn(client, Key, "2001:db8:1:2::1")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, Key, "2001:db8:1:2::2")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, Key, "2001:db8:1:2:ffff::3")).Should().Be(HttpStatusCode.TooManyRequests,
+            "one subscriber holds a whole /64, so rotating inside it does not buy a new bucket");
+        (await SignIn(client, Key, "2001:db8:1:3::1")).Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

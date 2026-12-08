@@ -668,7 +668,8 @@ changes nothing until you set one. Each has `PermitLimit` (requests), `WindowSec
 | Section | Default | Applies to |
 | --- | --- | --- |
 | `RateLimiting:Global` | 100 in 60 seconds, queue 10 | every request, per client IP |
-| `RateLimiting:Auth` | 5 in 900 seconds, queue 0 | login, OTP and MFA, per client IP |
+| `RateLimiting:Auth` | 5 in 900 seconds, queue 0 | login, OTP and MFA, per client IP, or per visitor behind a renderer (see below) |
+| `RateLimiting:Auth:Renderer` | 200 in 900 seconds, queue 0 | the same sign-in routes, for every visitor of one renderer together. Counted only when the renderer key is set |
 | `RateLimiting:Refresh` | 60 in 900 seconds, queue 0 | token refresh, per client IP |
 | `RateLimiting:Batch` | 20 in 60 seconds, queue 0 | anonymous telemetry batches, per client IP |
 | `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP |
@@ -706,8 +707,7 @@ share one global bucket. Give it a key instead:
 A request with the header `X-Barako-Renderer-Key` equal to the key is counted in one renderer bucket
 instead of its IP's bucket. A missing or wrong key is an ordinary request, counted against its IP. The
 key moves a request to the renderer bucket of the global limit, and such a request is not counted by
-the delivery limit below when one is set. `Auth`, `Batch` and `Registration` stay per IP with or
-without it.
+the delivery limit below when one is set. `Batch` and `Registration` stay per IP with or without it.
 The key is compared in constant time and never logged. Keep it in `.env` like the JWT key, and set the
 same value in barakoPress (`CMS_RENDERER_KEY`).
 
@@ -725,11 +725,23 @@ The social sign-in code exchange (`POST /api/auth/social/exchange`) follows the 
 visitor: with the renderer key and a valid `X-Barako-Visitor-IP` it is counted per visitor, and
 otherwise per socket address. See `docs/social-sign-in.md`.
 
+Sign in, OTP and MFA (the routes that use the `Auth` limit) follow the same rule for the visitor, with
+a ceiling of their own. A request with the renderer key and a valid `X-Barako-Visitor-IP` is counted
+per visitor against `RateLimiting:Auth`, so one viewer's retries do not block sign in for the other
+viewers of a site. An IPv6 visitor is counted by its /64, as a socket address is. Every such attempt
+is also counted against `RateLimiting:Auth:Renderer` (200 in 900 seconds by default), shared by all
+visitors of that renderer, so a holder of the key cannot try more than that over made-up addresses.
+A visitor's own bucket is spent first, so one visitor's refused retries do not use up the ceiling.
+Without the key, with no visitor header, or with one that is not a single IP literal, the request is
+counted against its socket IP as before. The lockout on the account itself does not change. Size the
+ceiling to the sign-in attempts your busiest renderer makes in 15 minutes.
+
 A renderer behind a proxy should use the key rather than rely on `X-Forwarded-For`. Trusting another
 proxy's forwarded header widens who can choose the client IP; the key is a secret only the renderer
 holds.
 
-`RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket and a wrong key.
+`RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket, the per-visitor
+sign in buckets with their ceiling, and a wrong key.
 
 ### Limits that are off until you set them
 
