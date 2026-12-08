@@ -25,20 +25,20 @@
   </ItemGroup>
 
   <ItemGroup Label="Persistence and storage">
-    <PackageVersion Include="Marten" Version="9.63.0" />
+    <PackageVersion Include="Marten" Version="9.64.0" />
     <!-- Marten 9 already brings JasperFx transitively; referenced explicitly because the host
          calls RunJasperFxCommands for the db-patch / db-assert / db-apply schema commands, and a
          compile-time dependency should not rest on someone else's dependency graph. -->
     <PackageVersion Include="JasperFx" Version="2.102.0" />
     <!-- Durable work behind IDurableOutbox (#965). Used only from barakoCMS/Infrastructure/Jobs/,
          and only switched on by Jobs:Wolverine:Enabled. Brings its Postgres envelope storage. -->
-    <PackageVersion Include="WolverineFx.Marten" Version="6.65.1" />
+    <PackageVersion Include="WolverineFx.Marten" Version="6.67.1" />
     <!-- Wolverine generates its handler code at runtime; since 6.x the compiler is this separate package. -->
-    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.65.1" />
+    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.67.1" />
     <!-- Was floating (3.7.*) before central management, so two builds of the same commit could
          resolve different versions. Pinned to what it last resolved to. -->
-    <PackageVersion Include="AWSSDK.S3" Version="4.1.2.1" />
-    <PackageVersion Include="Talaan" Version="0.4.0" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.4" />
+    <PackageVersion Include="Talaan" Version="0.5.0" />
   </ItemGroup>
 
   <ItemGroup Label="Imaging">
@@ -47,17 +47,17 @@
          Both are pinned together: the managed binding and the native library ship as a pair, and an
          imaging decoder is exactly the dependency where "whatever floats to" is how a CVE arrives
          unannounced. -->
-    <PackageVersion Include="SkiaSharp" Version="4.157.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
+    <PackageVersion Include="SkiaSharp" Version="4.159.0" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup Label="Security">
     <PackageVersion Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageVersion Include="DnsClient" Version="1.8.0" />
     <PackageVersion Include="IdentityModel" Version="7.0.0" />
-    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
     <PackageVersion Include="Otp.NET" Version="1.4.1" />
-    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
   </ItemGroup>
 
   <ItemGroup Label="Observability">
@@ -71,7 +71,7 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     <PackageVersion Include="prometheus-net.AspNetCore" Version="8.2.1" />
     <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
-    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.2" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
   </ItemGroup>
 
@@ -132,7 +132,7 @@
          xunit.v3, which depends on it. -->
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.3" />
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
 
 </Project>

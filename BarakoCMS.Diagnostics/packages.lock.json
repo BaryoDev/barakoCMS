@@ -4,21 +4,21 @@
     "net10.0": {
       "Microsoft.IdentityModel.JsonWebTokens": {
         "type": "Direct",
-        "requested": "[8.23.0, )",
-        "resolved": "8.23.0",
-        "contentHash": "ePEm+mv5iswzckE3mygh52uFUeQpVlHa1B10nS4jpEyNV5tL1mLgRS9U5sMaRlhsPRsZ1DJP0+FhxSrOIfMGIg==",
+        "requested": "[8.25.0, )",
+        "resolved": "8.25.0",
+        "contentHash": "++8ZR14h98rpr1RLQ2tInp5WQ3l5jYr8FKm2qsl9V4Mjmgsd0oqazo42gWZg280xaXdTkMGBfHNWND14fp/yjg==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.23.0"
+          "Microsoft.IdentityModel.Tokens": "8.25.0"
         }
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "Direct",
-        "requested": "[8.23.0, )",
-        "resolved": "8.23.0",
-        "contentHash": "mUuRjk0KKvF3dlF7CKcnjHn/4TFaWRDGjDRtn1rACitoIflv96apfLD9KPDisyCEuc/0ierocnHCvIXBvCL4Sw==",
+        "requested": "[8.25.0, )",
+        "resolved": "8.25.0",
+        "contentHash": "U+k7OUddECAW1A+6WK4qMMTMIc6oXPlEEgJwT4xFJ9xYzQF56UI/UgWIsBAzWLE8WoNdpyx/mDclkEMjUh9fJg==",
         "dependencies": {
-          "Microsoft.IdentityModel.JsonWebTokens": "8.23.0",
-          "Microsoft.IdentityModel.Tokens": "8.23.0"
+          "Microsoft.IdentityModel.JsonWebTokens": "8.25.0",
+          "Microsoft.IdentityModel.Tokens": "8.25.0"
         }
       },
       "FastEndpoints.Attributes": {
@@ -237,15 +237,15 @@
       },
       "Microsoft.IdentityModel.Abstractions": {
         "type": "Transitive",
-        "resolved": "8.23.0",
-        "contentHash": "JjiBkKj12OKvuWr+kB5sQwb7fmWW5bi03Mq/rd2Fu/7YwZ1RWQO9KhI9lBxki4o1VvY0wzqny8c7nwx1uuZzVg=="
+        "resolved": "8.25.0",
+        "contentHash": "Su5wiPvKLl+KdDKA1X7+Wz7LvFGA+h2c9xoJ1MmeHZ7VET81gn1eTSfgHDYz2FuAMJAAmd03/Nr+Xo//x9oWYw=="
       },
       "Microsoft.IdentityModel.Logging": {
         "type": "Transitive",
-        "resolved": "8.23.0",
-        "contentHash": "wSXXOoV4b4hhRcC492jyNBZkO0LWrcWtWP5Cl5ujrON3vTMlufXDT39gTZfBhFAZCV2XJtNU6DLHMDR6E9YpUg==",
+        "resolved": "8.25.0",
+        "contentHash": "0mvUTes3Ep4GJJV1lEd/IMn8Ymd55YHI4F6KtF9dOYEDVuj8csCoF2PioiiiX8Ng6PFcL9iH1hXBE1C9zVaLhA==",
         "dependencies": {
-          "Microsoft.IdentityModel.Abstractions": "8.23.0"
+          "Microsoft.IdentityModel.Abstractions": "8.25.0"
         }
       },
       "Microsoft.IdentityModel.Protocols": {
@@ -267,11 +267,11 @@
       },
       "Microsoft.IdentityModel.Tokens": {
         "type": "Transitive",
-        "resolved": "8.23.0",
-        "contentHash": "PUowLq8gqICt+oepHWmKBOJmnVmWoQ5dOVn2CgwFMBZZOAEMHgCQLWs8ONYdsjAyjhDHaFy+AAx0OMG/oV06Zw==",
+        "resolved": "8.25.0",
+        "contentHash": "mW6KmgkJlnD6TpHeRzaevgHdpCMsHAqA3/u6E7f/LBMvuzwDzxfvVpp/M0UOZxcF0ozL/6ZuzeMvngqCi9Bdxg==",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.2",
-          "Microsoft.IdentityModel.Logging": "8.23.0"
+          "Microsoft.IdentityModel.Logging": "8.25.0"
         }
       },
       "Microsoft.IO.RecyclableMemoryStream": {
@@ -445,20 +445,6 @@
           "OpenTelemetry.Api": "1.21.0"
         }
       },
-      "Patched.DistributedLock.Core": {
-        "type": "Transitive",
-        "resolved": "1.0.11",
-        "contentHash": "JUDAhM5ca24AxE+3OGFYGQoPszKkEOLX7jykJgglJxam668Cf5aHmB/MOJR7/fWZPWFC0egwQ9S9yQyzrFaECA=="
-      },
-      "Patched.DistributedLock.Postgres": {
-        "type": "Transitive",
-        "resolved": "1.3.3",
-        "contentHash": "dCk328m177iENwX1TpUhoYapIAncPwYbeahz8YPb3IXMalteLl6p2w+cSmhDMptlu9zesjUGBYLmHi4Mu3X5fw==",
-        "dependencies": {
-          "Npgsql": "8.0.6",
-          "Patched.DistributedLock.Core": "[1.0.11, 1.1.0)"
-        }
-      },
       "Polly.Core": {
         "type": "Transitive",
         "resolved": "8.6.5",
@@ -471,8 +457,8 @@
       },
       "Serilog": {
         "type": "Transitive",
-        "resolved": "4.3.0",
-        "contentHash": "+cDryFR0GRhsGOnZSKwaDzRRl4MupvJ42FhCE4zhQRVanX0Jpg6WuCBk59OVhVDPmab1bB+nRykAnykYELA9qQ=="
+        "resolved": "4.4.2",
+        "contentHash": "EHiwlKBDv4JwehMjA9PAFyWVLAuWaxQIwj22mDsBuNC4CQlSWNld7G4b/zI945Im/sgcW+IcBzljCGg8D9kkng=="
       },
       "Serilog.Extensions.Hosting": {
         "type": "Transitive",
@@ -594,37 +580,36 @@
       },
       "Weasel.Core": {
         "type": "Transitive",
-        "resolved": "9.51.0",
-        "contentHash": "BEqn6tFX+3q25gRRQtbz5yRjxmqs3g4Ivb4TSIWhSmqhMvLUzxNUwJRJFexrpIsHtIsa9MAQACI/Tg/l1WhIKA==",
+        "resolved": "9.51.2",
+        "contentHash": "xG90aK/KszywGYv1FRL8Bng7BQiUAmhJUFpvGjdFmy05tzJCnymHjDiP54u0c4iXoBKoVlBrx0BOP+q1h/N2/Q==",
         "dependencies": {
           "JasperFx": "2.101.0"
         }
       },
       "Weasel.Postgresql": {
         "type": "Transitive",
-        "resolved": "9.51.0",
-        "contentHash": "Pu3EbjdrTeY1Kzq/ZjUUv8SerxG5tVzG7jjhYNfAqVEHp2798Ka5eUGLheEtNazGkLPYLdco2OO+ZWApumUUxQ==",
+        "resolved": "9.51.2",
+        "contentHash": "t7SxckIZzwecgg4Wi7Yn8xVPcgh2r2FADwTPQgxtss4wZyyyhBMhtP1bfv+eHYEMZuIPiOV69qRaTO+/5Iz5Iw==",
         "dependencies": {
           "JasperFx.Events": "2.101.0",
           "Npgsql": "9.0.4",
           "Npgsql.NetTopologySuite": "9.0.4",
-          "Patched.DistributedLock.Postgres": "1.3.3",
-          "Weasel.Core": "9.51.0"
+          "Weasel.Core": "9.51.2"
         }
       },
       "Weasel.Storage": {
         "type": "Transitive",
-        "resolved": "9.51.0",
-        "contentHash": "s7iDXPSkmFklvVSYf/Y/NMSt2kcxmm+P+IM3JllH/UAKTg+rqhzBf/QLPaYonGQLALHEHxqwHPsuhn3a7vLoSw==",
+        "resolved": "9.51.2",
+        "contentHash": "/XEOC8U/u6sCmZCYsMqaY/X8LPzSdZX1ktsaSjLA7sIIYgQ0QbWtIhZxF6W0Hhs+9OTAabfAjjvP8T6uy7lSfg==",
         "dependencies": {
           "JasperFx.Events": "2.101.0",
-          "Weasel.Core": "9.51.0"
+          "Weasel.Core": "9.51.2"
         }
       },
       "WolverineFx": {
         "type": "Transitive",
-        "resolved": "6.65.1",
-        "contentHash": "e1QGJy/kn+N5T5L40jJFWvj1pyHiXkVT5w2F4yLvnjiDrQmchO+Cyixgbjfvh08WfLm1iYyhjATos0Q024jKSQ==",
+        "resolved": "6.67.1",
+        "contentHash": "/aKlt17ygM2Awb2ZA/mv054q0AkpKEXfb7Hp4LwZRD06W7G6myljLXwghyDPAxFYC58OyfPQMG/Mi3WmzfO8vA==",
         "dependencies": {
           "Cronos": "0.11.0",
           "JasperFx": "2.102.0",
@@ -635,20 +620,20 @@
       },
       "WolverineFx.Postgresql": {
         "type": "Transitive",
-        "resolved": "6.65.1",
-        "contentHash": "Qlq8G2hVUR4nJc5d60i8mfVpLSNHXxW21xpXAovzQile+quyCRX3+ll3v6XINvIiUWiY35df7GD44xX65sq32A==",
+        "resolved": "6.67.1",
+        "contentHash": "SbNlM4PxLfjziJ7WoKNcN4yqbe1OznK7Vg5YbVfX2zKjRGgeU2c4yuG5UCS5BXDr3T1j9xi9QpPHkF582HdMrg==",
         "dependencies": {
-          "Weasel.Postgresql": "9.50.0",
-          "WolverineFx.RDBMS": "6.65.1"
+          "Weasel.Postgresql": "9.51.2",
+          "WolverineFx.RDBMS": "6.67.1"
         }
       },
       "WolverineFx.RDBMS": {
         "type": "Transitive",
-        "resolved": "6.65.1",
-        "contentHash": "zklh+4haPfQmxYCo5qfXrBe765i5lvjkJ2fY49q8Tk2hdFYiFwrrXxwyKhN8VvG4oQr1r5JSXbBYxaUKu0EJIg==",
+        "resolved": "6.67.1",
+        "contentHash": "1QHfVtB+Hw7m6rltuZXHUVIw3BOuPBIgSHJ5Fjzan/DTCTtKqjvNsWQH+0ndHcm//aAkYAOMmzjMANG0PSU80Q==",
         "dependencies": {
-          "Weasel.Core": "9.50.0",
-          "WolverineFx": "6.65.1"
+          "Weasel.Core": "9.51.2",
+          "WolverineFx": "6.67.1"
         }
       },
       "YamlDotNet": {
@@ -656,13 +641,13 @@
         "resolved": "18.1.0",
         "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
       },
-      "barakocms": {
+      "BarakoCMS": {
         "type": "Project",
         "dependencies": {
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",
           "AspNetCore.HealthChecks.System": "[9.0.0, )",
           "BCrypt.Net-Next": "[4.2.0, )",
-          "BarakoCMS.Abstractions": "[5.9.1, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
           "Carom": "[2.1.0, )",
           "Carom.Extensions": "[2.1.0, )",
           "Cronos": "[0.13.0, )",
@@ -674,20 +659,20 @@
           "JasperFx": "[2.102.0, )",
           "KubernetesClient": "[21.0.41, )",
           "Markdig": "[1.6.0, )",
-          "Marten": "[9.63.0, )",
+          "Marten": "[9.64.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.15, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.21.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.21.0, )",
           "OpenTelemetry.Instrumentation.Http": "[1.21.0, )",
           "Otp.NET": "[1.4.1, )",
           "Serilog.AspNetCore": "[10.0.0, )",
-          "Serilog.Sinks.Console": "[6.1.1, )",
+          "Serilog.Sinks.Console": "[6.1.2, )",
           "Serilog.Sinks.File": "[7.0.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.23.0, )",
-          "WolverineFx.Marten": "[6.65.1, )",
-          "WolverineFx.RuntimeCompilation": "[6.65.1, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
+          "WolverineFx.Marten": "[6.67.1, )",
+          "WolverineFx.RuntimeCompilation": "[6.67.1, )",
           "prometheus-net.AspNetCore": "[8.2.1, )"
         }
       },
@@ -696,7 +681,7 @@
         "dependencies": {
           "FastEndpoints": "[8.3.0, )",
           "JasperFx": "[2.102.0, )",
-          "Marten": "[9.63.0, )",
+          "Marten": "[9.64.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.15, )"
         }
       },
@@ -821,9 +806,9 @@
       },
       "Marten": {
         "type": "CentralTransitive",
-        "requested": "[9.63.0, )",
-        "resolved": "9.63.0",
-        "contentHash": "BQSw2bPiFmGpkatWGwvhp5ufIiZMZo5QrxfVHeSN4m6tByW0eXfEaFueJMxGrDtxLpOAP6uoF4Bsz6f1cGO/1Q==",
+        "requested": "[9.64.0, )",
+        "resolved": "9.64.0",
+        "contentHash": "fOfs3+dyAR1enPDRFRbSQQPqhr50X0PNMCGz4lS+NwdtzxiHHG+UwfA9gLDhxC8vwz9AnTJ1IEy+Vyn4yCG3Uw==",
         "dependencies": {
           "JasperFx": "2.102.0",
           "JasperFx.Events": "2.102.0",
@@ -906,11 +891,11 @@
       },
       "Serilog.Sinks.Console": {
         "type": "CentralTransitive",
-        "requested": "[6.1.1, )",
-        "resolved": "6.1.1",
-        "contentHash": "8jbqgjUyZlfCuSTaJk6lOca465OndqOz3KZP6Cryt/IqZYybyBu7GP0fE/AXBzrrQB3EBmQntBFAvMVz1COvAA==",
+        "requested": "[6.1.2, )",
+        "resolved": "6.1.2",
+        "contentHash": "+TfoBGhzjA8nfC2zvhOC44RuHPHjqNzSQcmlamH0G12T5gu0uRjg3xqwbD4BbYwMkXisK89IVowBnj4R++klwQ==",
         "dependencies": {
-          "Serilog": "4.0.0"
+          "Serilog": "4.4.2"
         }
       },
       "Serilog.Sinks.File": {
@@ -924,23 +909,23 @@
       },
       "WolverineFx.Marten": {
         "type": "CentralTransitive",
-        "requested": "[6.65.1, )",
-        "resolved": "6.65.1",
-        "contentHash": "RL8ZKrc1tHqHkBvq30iVRozugJL4eF+T9ErP2Wuq80Bnwao7g5l6Ni4WY0VOHhOeVBDT2s1v2uh7JR+jmDCzkQ==",
+        "requested": "[6.67.1, )",
+        "resolved": "6.67.1",
+        "contentHash": "F+aQrMcr3DrlZOnzFoRmVRjJaDLvDD9G28Ws2bnfws/CRhf1fLQkTnexDEg2zp5tY2qPRBr2Ue4rz9ttxmMFbA==",
         "dependencies": {
           "Marten": "9.58.0",
-          "Weasel.Storage": "9.50.0",
-          "WolverineFx.Postgresql": "6.65.1"
+          "Weasel.Storage": "9.51.2",
+          "WolverineFx.Postgresql": "6.67.1"
         }
       },
       "WolverineFx.RuntimeCompilation": {
         "type": "CentralTransitive",
-        "requested": "[6.65.1, )",
-        "resolved": "6.65.1",
-        "contentHash": "yCzFgamPXmBRQk1ZPjNdqRIlzHYQZ+/T28GKobEy2WHe1mej2Ty1VvlJYEg/zcBj3Q9jyv81oH9P3p6zUvyP7A==",
+        "requested": "[6.67.1, )",
+        "resolved": "6.67.1",
+        "contentHash": "h/Xqkey7BfF9PuPO+PX+QkCiIr33E9rBLJMLO7OJvPxKBiMzWn6Q/tqq2LbsB+5zPkXr4N0p8I/AZVxxgbypJw==",
         "dependencies": {
           "JasperFx.RuntimeCompiler": "5.1.0",
-          "WolverineFx": "6.65.1"
+          "WolverineFx": "6.67.1"
         }
       }
     }
