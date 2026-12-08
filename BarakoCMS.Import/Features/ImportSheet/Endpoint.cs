@@ -12,8 +12,9 @@ using barakoCMS.Modules;
 namespace BarakoCMS.Import.Features.ImportSheet;
 
 /// <summary>
-/// POST /api/import/spreadsheet. Uploads an .xlsx/CSV with the header row, content type and column
-/// mapping, and creates an entry from every data row, not only the 500 analyze previews.
+/// POST /api/import/spreadsheet. Takes an .xlsx/CSV, or the <c>sheetId</c> analyze returned for one,
+/// with the header row, content type and column mapping, and creates an entry from every data row,
+/// not only the 500 analyze previews.
 /// </summary>
 /// <remarks>
 /// Authorised like the bulk create: the target content type's own create permission, checked for
@@ -23,12 +24,19 @@ namespace BarakoCMS.Import.Features.ImportSheet;
 /// written. A crash or timeout midway rolls the transaction back, so there is no half import. A
 /// second run creates the entries again, so use <c>dryRun</c> first; a uniqueness rule on the type
 /// refuses the repeats.
+///
+/// A kept sheet (<c>sheetId</c>) goes through the same limits, checks and permission as a file, and
+/// only the user who analyzed it can use it. It is deleted when a real run starts, so a crash
+/// midway cannot leave a file that imports twice. A dry run and a refusal before the write, such as
+/// a bad mapping, leave it for the next try. A file sent with the request is used as it always was,
+/// and a <c>sheetId</c> sent beside it is ignored.
 /// </remarks>
 internal sealed class Endpoint(
     IDocumentSession session,
     IPermissionResolver permissions,
     IContentBatchRunner runner,
-    IConfiguration configuration) : Endpoint<Request, Response>
+    IConfiguration configuration,
+    TimeProvider clock) : Endpoint<Request, Response>
 {
     public override void Configure()
     {
@@ -73,16 +81,22 @@ internal sealed class Endpoint(
             return;
         }
 
-        var sheet = await ReadSheetAsync(req, ct);
-        if (sheet is null)
+        var source = await ReadSheetAsync(req, user, ct);
+        if (source is null)
             return;
 
-        var plan = Plan(req, definition, sheet);
+        var plan = Plan(req, definition, source.Sheet);
         if (plan is null)
         {
             await Send.ErrorsAsync(400, ct);
             return;
         }
+
+        // Before the write, not after it: a crash between the commit and a delete that came later
+        // would leave a file that imports a second time. The cost of this order is a lost file, which
+        // the owner replaces by analyzing again.
+        if (source.Kept is not null && !req.DryRun)
+            await SheetKeeper.DiscardAsync(session, source.Kept.Id, ct);
 
         await RunAsync(req, user, definition, plan, status, ct);
     }
@@ -121,32 +135,66 @@ internal sealed class Endpoint(
         await Send.ResponseAsync(response, refused ? 400 : 200, ct);
     }
 
-    private async Task<SheetData?> ReadSheetAsync(Request req, CancellationToken ct)
+    /// <summary>The parsed sheet, and the kept sheet it came from when it was imported by id.</summary>
+    private sealed record SheetSource(SheetData Sheet, StoredSheet? Kept);
+
+    private async Task<SheetSource?> ReadSheetAsync(Request req, User user, CancellationToken ct)
     {
         var file = Files.Count > 0 ? Files[0] : null;
+        if (file is null && !string.IsNullOrWhiteSpace(req.SheetId))
+            return await ReadKeptSheetAsync(req, user, ct);
+
         if (file is null || file.Length == 0)
         {
             await RefuseAsync("An .xlsx or CSV file is required.", ct);
             return null;
         }
 
-        var maxUpload = ImportLimits.MaxUploadBytes(configuration);
-        if (file.Length > maxUpload)
+        if (!await WithinUploadLimitAsync(file.Length, ct))
+            return null;
+
+        var sheet = await SpreadsheetUpload.ReadAsync(
+            file, configuration, GuardFor(req), message => RefuseAsync(message, ct), ct);
+        return sheet is null ? null : new SheetSource(sheet, null);
+    }
+
+    /// <summary>
+    /// The caller's own kept sheet, read again under every limit the upload route applies. An id that
+    /// is not theirs, is another tenant's, has expired or never existed answers one 404 and nothing else.
+    /// </summary>
+    private async Task<SheetSource?> ReadKeptSheetAsync(Request req, User user, CancellationToken ct)
+    {
+        var kept = await SheetKeeper.FindAsync(session, req.SheetId, user.Id, clock.GetUtcNow(), ct);
+        if (kept is null)
         {
-            await RefuseAsync(
-                $"That file is {file.Length / 1024 / 1024} MB, over the {maxUpload / 1024 / 1024} MB "
-              + $"this instance will import. Split it, or raise {ImportLimits.MaxUploadBytesKey}.", ct);
+            await Send.NotFoundAsync(ct);
             return null;
         }
 
-        return await SpreadsheetUpload.ReadAsync(
-            file, configuration,
-            buffer => SpreadsheetGuard.Check(
-                buffer, SpreadsheetLimits.MaxColumns(configuration),
-                (long)ImportLimits.MaxRecords(configuration) + Math.Max(req.HeaderRow, 0) + SpreadsheetGuard.RowMargin),
-            message => RefuseAsync(message, ct),
-            ct);
+        if (!await WithinUploadLimitAsync(kept.Content.Length, ct))
+            return null;
+
+        var sheet = await SpreadsheetUpload.ReadKeptAsync(
+            kept.Content, kept.FileName, configuration, GuardFor(req), message => RefuseAsync(message, ct));
+        return sheet is null ? null : new SheetSource(sheet, kept);
     }
+
+    private async Task<bool> WithinUploadLimitAsync(long length, CancellationToken ct)
+    {
+        var maxUpload = ImportLimits.MaxUploadBytes(configuration);
+        if (length <= maxUpload)
+            return true;
+
+        await RefuseAsync(
+            $"That file is {length / 1024 / 1024} MB, over the {maxUpload / 1024 / 1024} MB "
+          + $"this instance will import. Split it, or raise {ImportLimits.MaxUploadBytesKey}.", ct);
+        return false;
+    }
+
+    private Func<Stream, string?> GuardFor(Request req) =>
+        buffer => SpreadsheetGuard.Check(
+            buffer, SpreadsheetLimits.MaxColumns(configuration),
+            (long)ImportLimits.MaxRecords(configuration) + Math.Max(req.HeaderRow, 0) + SpreadsheetGuard.RowMargin);
 
     /// <summary>The mapped data rows, ready to write, or null after answering 400.</summary>
     private SheetPlan? Plan(Request req, ContentTypeDefinition definition, SheetData sheet)

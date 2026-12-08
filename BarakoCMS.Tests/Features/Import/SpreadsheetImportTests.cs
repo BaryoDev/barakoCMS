@@ -264,7 +264,7 @@ public class SpreadsheetImportTests
     }
 
     /// <summary>A tiny xlsx holding one inline-string cell at each given address.</summary>
-    private static byte[] Xlsx(string[] addresses)
+    internal static byte[] Xlsx(string[] addresses)
     {
         var rows = addresses
             .GroupBy(a => new string(a.SkipWhile(char.IsLetter).ToArray()))

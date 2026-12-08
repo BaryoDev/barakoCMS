@@ -1,14 +1,16 @@
-using Marten;
 using barakoCMS.Modules;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BarakoCMS.Import;
 
 /// <summary>
 /// Optional bulk-import module for barakoCMS. Enable it with:
 /// <code>services.AddBarakoCMS(config, m =&gt; m.Add(new ImportModule()));</code>
-/// It contributes two endpoints: one analyzes an uploaded .xlsx/CSV into a preview grid, the other
-/// bulk-creates content from mapped records. It has no document types of its own, and parsing is
-/// delegated to the zero-dependency Talaan library.
+/// It contributes endpoints that analyze an uploaded .xlsx/CSV into a preview grid, import a sheet
+/// from the file or from the id analyze returned, and bulk-create content from mapped records.
+/// Its one document type is the sheet analyze keeps for 24 hours, and parsing is delegated to the
+/// zero-dependency Talaan library.
 /// </summary>
 public sealed class ImportModule : IBarakoModule
 {
@@ -25,8 +27,21 @@ public sealed class ImportModule : IBarakoModule
     public string? Description => "Bulk-create content from xlsx or CSV";
 
     public string? Glyph => "upload";
-    // Default hooks: no services and no Marten docs. Endpoints live in this assembly and are
-    // discovered via IBarakoModule.EndpointAssemblies (defaulting to this assembly).
+
+    // Endpoints live in this assembly and are discovered via IBarakoModule.EndpointAssemblies
+    // (defaulting to this assembly).
+
+    public void ConfigureServices(IServiceCollection services, IConfiguration configuration) =>
+        services.AddHostedService<StoredSheetSweepService>();
+
+    /// <summary>
+    /// The kept sheet, one per tenant row. A database that existed before this release needs
+    /// migrations/6.0.0/import-stored-sheets.sql, so db-assert passes before the deploy.
+    /// </summary>
+    public void ConfigureSchema(IModuleSchema schema) =>
+        schema.For<StoredSheet>()
+            .DocumentAlias("import_stored_sheets")
+            .MultiTenanted();
 
     /// <summary>
     /// Gives this module's capability to the roles the import tool was meant for.

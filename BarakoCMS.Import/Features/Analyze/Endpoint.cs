@@ -1,5 +1,7 @@
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Modules;
 using FastEndpoints;
+using Marten;
 using Talaan;
 
 namespace BarakoCMS.Import.Features.Analyze;
@@ -11,6 +13,17 @@ public class Response
     /// <summary>Best-effort header row (first row with two or more non-blank cells), or -1.</summary>
     public int SuggestedHeaderRow { get; set; }
     public bool Truncated { get; set; }
+
+    /// <summary>
+    /// The kept file, to import by id with <c>POST /api/import/spreadsheet</c>. Null when the file is
+    /// over <c>Import:MaxUploadBytes</c>, which the import would refuse, or when the caller is not a
+    /// user and so could not import it.
+    /// </summary>
+    public Guid? SheetId { get; set; }
+
+    /// <summary>When the kept file stops being importable and is deleted. Null when no file was kept.</summary>
+    public DateTimeOffset? SheetExpiresAt { get; set; }
+
     public List<List<CellDto>> Rows { get; set; } = new();
 
     public class CellDto
@@ -22,7 +35,8 @@ public class Response
 
 /// <summary>
 /// POST /api/import/analyze, which accepts an .xlsx/CSV upload and return a typed preview grid so a UI can
-/// build a column mapping. Parses only; nothing is stored. Any authenticated user may analyze.
+/// build a column mapping. It keeps the file for 24 hours, private to the caller and their tenant, and
+/// returns its id, so the import can name the file instead of receiving it again.
 /// </summary>
 public class Endpoint(
     Microsoft.Extensions.Configuration.IConfiguration configuration) : EndpointWithoutRequest<Response>
@@ -54,6 +68,11 @@ public class Endpoint(
             return;
         }
 
+        // What the import will accept is what is worth keeping: a larger file is previewed as before,
+        // and has no id because the import would refuse it.
+        var maxUpload = ImportLimits.MaxUploadBytes(configuration);
+        byte[]? kept = null;
+
         var sheet = await SpreadsheetUpload.ReadAsync(
             file, configuration,
             buffer => SpreadsheetGuard.Check(
@@ -63,8 +82,15 @@ public class Endpoint(
                 AddError(message);
                 await Send.ErrorsAsync(400, ct);
             },
-            ct);
+            ct,
+            parsed =>
+            {
+                if (parsed.Length <= maxUpload)
+                    kept = parsed.ToArray();
+            });
         if (sheet is null) return;
+
+        var stored = await KeepAsync(file.FileName, kept, ct);
 
         var take = Math.Min(sheet.RowCount, MaxPreviewRows);
         var rows = new List<List<Response.CellDto>>(take);
@@ -85,8 +111,25 @@ public class Endpoint(
             ColumnCount = sheet.ColumnCount,
             SuggestedHeaderRow = SuggestHeaderRow(sheet),
             Truncated = sheet.RowCount > take,
+            SheetId = stored?.Id,
+            SheetExpiresAt = stored?.ExpiresAt,
             Rows = rows
         }, cancellation: ct);
+    }
+
+    /// <summary>Keeps the file for its owner, or returns null when there is no owner or nothing to keep.</summary>
+    /// <remarks>
+    /// Only a user can import by id, because the import loads the user, so a caller with no user id
+    /// (a key bound to a service principal) gets a preview and nothing is stored on its behalf.
+    /// </remarks>
+    private async Task<StoredSheet?> KeepAsync(string fileName, byte[]? content, CancellationToken ct)
+    {
+        if (content is null || !User.TryGetUserId(out var owner) || owner == Guid.Empty)
+            return null;
+
+        return await SheetKeeper.KeepAsync(
+            Resolve<IDocumentSession>(), owner, fileName, content, ImportLimits.MaxStoredSheets(configuration),
+            Resolve<TimeProvider>().GetUtcNow(), ct);
     }
 
     private static int SuggestHeaderRow(SheetData sheet)
