@@ -8,6 +8,10 @@ namespace BarakoCMS.Tests;
 /// <c>barakoCMS</c>. 4.3.0 moved a hundred of them into BarakoCMS.Abstractions, so each one has to
 /// still resolve through that name, or the module fails to load (#1010). The list covers every 4.x
 /// release through 4.4.0, so a later move without a forwarder fails here too.
+///
+/// A 4.x type that 6.0 removes on purpose stays in <c>barakoCMS-4.x-public-types.txt</c>, which is
+/// what the script generates, and gets one line in <c>barakoCMS-4.x-removed-in-6.0.txt</c> with its
+/// issue. The removed list is exempt from the resolve test and must not resolve at all.
 /// </summary>
 public class TypeForwardingTests
 {
@@ -16,18 +20,45 @@ public class TypeForwardingTests
         .Where(line => line.Length > 0)
         .ToArray();
 
+    // One removed type per line: the metadata name, then the issue that removed it.
+    private static readonly string[] RemovedTypes = File.ReadAllLines(
+            Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyModules", "barakoCMS-4.x-removed-in-6.0.txt"))
+        .Where(line => line.Trim().Length > 0)
+        .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0])
+        .ToArray();
+
     [Fact]
-    public void Every_public_type_barakoCMS_4_x_shipped_still_resolves_from_barakoCMS()
+    public void Every_public_type_barakoCMS_4_x_shipped_and_6_0_did_not_remove_still_resolves_from_barakoCMS()
     {
-        PublishedTypes.Should().HaveCount(231, "that is how many public types the seven 4.x packages hold between them, less PerformanceMiddleware, which 6.0 removed");
+        PublishedTypes.Should().HaveCount(232, "that is how many public types the seven 4.x packages hold between them");
 
         var unresolved = PublishedTypes
+            .Except(RemovedTypes)
             .Where(name => Type.GetType($"{name}, barakoCMS") is null)
             .ToArray();
 
         unresolved.Should().BeEmpty(
             "a module built on any 4.x names these in assembly barakoCMS, so each needs "
           + "to be defined there or forwarded to where it lives now (barakoCMS/TypeForwards.cs)");
+    }
+
+    [Fact]
+    public void Every_4_x_type_6_0_removed_is_gone_from_barakoCMS()
+    {
+        RemovedTypes.Should().HaveCount(1, "each removal adds a line, so a change to this count is deliberate");
+
+        var back = RemovedTypes
+            .Where(name => Type.GetType($"{name}, barakoCMS") is not null)
+            .ToArray();
+
+        back.Should().BeEmpty("6.0 removed these on purpose, so none may come back");
+    }
+
+    [Fact]
+    public void Every_removed_name_is_a_4_x_public_type()
+    {
+        RemovedTypes.Except(PublishedTypes).Should().BeEmpty(
+            "a removed name that is not in the 4.x list is a typo, and a typo would pass the test above");
     }
 
     [Fact]

@@ -362,9 +362,10 @@ This section lands with #1384 and is not in the code yet.
 
 ### Tenant, roles, files and middleware (#1384)
 
-Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware` and
-`DeliveryCache.PurgeTags`. The other lines in this section are not in the code yet. They land with
-the rest of #1384.
+Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
+`DeliveryCache.PurgeTags` and the portability routes (#1501). Not in the code yet: the `Tenant`
+fields, the `LegacyRoles` fields, the files changes and the `/api/schemas` alias. They land with the
+rest of #1384.
 
 - `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email` and `ContactUrl`:
   read the field of the same name on the tenant's site entry. `Tenant.Branding`: put a site's
@@ -379,7 +380,8 @@ the rest of #1384.
 - Files: `ImageSharpResizer` becomes `SkiaImageResizer`, and the `ImageVariants` constructor
   without a `FileStorageResolver` is replaced by the one that takes it.
 - Portability: `GET /api/portability/export` and `POST /api/portability/import`, with
-  `PortabilityBundle`, `ContentRecord`, `ImportRequest` and `ImportReport`, are removed. Use
+  `PortabilityBundle` and `ImportRequest`, are removed, and `ContentRecord` and `ImportReport` are
+  no longer public. Use
   `GET /api/config/export` and `POST /api/config/plan` and `/api/config/apply`, which carry the
   `contentTypes` and `contents` sections in one document. See
   [Exporting and importing content](#exporting-and-importing-content).
