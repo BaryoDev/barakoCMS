@@ -7,6 +7,7 @@ using Prometheus;
 using Marten.Events.Projections;
 using Marten.Events.Daemon;
 using Weasel.Core;
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Models;
 using barakoCMS.Modules;
@@ -64,12 +65,11 @@ public static class ServiceCollectionExtensions
 
         AddHstsAndCors(services, configuration);
         AddPermissionResolution(services);
-        
         AddSecurityServices(services);
-        
         AddCaches(services);
 
         AddMartenStore(services, configuration, modules);
+        TenantDocumentServices.Add(services, configuration);
 
         AddOutboundHttp(services, configuration);
 
@@ -406,6 +406,7 @@ public static class ServiceCollectionExtensions
         // Discovery loaded the unmarked ones to look at them, so auto discovery would find them in
         // the AppDomain and map endpoints whose module registered none of its services.
         var skippedByDiscovery = unloadable.Select(u => u.Assembly).Concat(unmarked).ToHashSet();
+        TenantDocumentServices.AddSkipped(services, unloadable, unmarked);
 
         services.AddFastEndpoints(o =>
         {
@@ -1592,7 +1593,7 @@ public static class ServiceCollectionExtensions
             // types it ships.
             foreach (var module in modules)
             {
-                module.ConfigureSchema(new ModuleSchema(options, module));
+                module.ConfigureSchema(new ModuleSchema(options, module, sp.GetRequiredService<TenantDocumentCatalog>()));
             }
 
             AddCounterTables(options);
@@ -1836,6 +1837,8 @@ public static class ServiceCollectionExtensions
         options.Schema.For<BlockSchema>().MultiTenanted();
         options.Schema.For<UserGroup>().MultiTenanted();
         options.Schema.For<WorkflowDefinition>().MultiTenanted();
+        // Stored by the workflow debugger with no registration, so it was in no list of the stored types.
+        options.Schema.For<WorkflowExecutionLog>().MultiTenanted();
     }
 
     private static void MapPendingCdnPurges(StoreOptions options) =>

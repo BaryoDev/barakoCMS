@@ -31,6 +31,7 @@ public class OnDemandDocumentRegistrationTests
         (typeof(BlockSchema), "mt_doc_blockschema"),
         (typeof(UserGroup), "mt_doc_usergroup"),
         (typeof(WorkflowDefinition), "mt_doc_workflowdefinition"),
+        (typeof(WorkflowExecutionLog), "mt_doc_workflowexecutionlog"),
     ];
 
     [Fact]

@@ -667,6 +667,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.TenancyModeBackgroundTests"] = "TenancyModeBackgroundTests.cs",
         ["BarakoCMS.Tests.TenancyModeResolutionTests"] = "TenancyModeResolutionTests.cs",
         ["BarakoCMS.Tests.TenancyModeTokenTests"] = "TenancyModeTokenTests.cs",
+        ["BarakoCMS.Tests.TenantDocumentWalkerTests"] = "TenantDocumentWalkerTests.cs",
         ["BarakoCMS.Tests.TenantEmailSettingsTests"] = "TenantEmailSettingsTests.cs",
         ["BarakoCMS.Tests.TenantIsolationTests"] = "TenantIsolationTests.cs",
         ["BarakoCMS.Tests.TenantPolicyRestoreMigrationTests"] = "TenantPolicyRestoreMigrationTests.cs",
