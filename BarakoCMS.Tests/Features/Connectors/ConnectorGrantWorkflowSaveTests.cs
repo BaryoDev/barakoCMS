@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A Request step sends what its connector was granted as the system, so a workflow that runs one is
 /// saved only by someone who may read each granted field the request names (#1423).
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -68,6 +68,42 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
         var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
 
         missing.Should().ContainSingle().Which.Should().Contain(subject.Type + ".Ssn").And.NotContain(SsnValue);
+    }
+
+    [Fact]
+    public async Task A_saver_is_still_asked_about_a_granted_field_of_a_deleted_connector()
+    {
+        var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+        await RequestKit.MarkDeletedAsync(fixture, subject);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
+
+        missing.Should().ContainSingle("a restore brings the grant back, so a workflow saved meanwhile is judged against it")
+            .Which.Should().Contain(subject.Type + ".Ssn").And.Contain("the deleted connector '");
+    }
+
+    [Fact]
+    public async Task A_live_connector_is_not_called_deleted_in_the_refusal()
+    {
+        var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
+
+        missing.Should().ContainSingle().Which.Should().Contain("the connector '").And.NotContain("deleted");
+    }
+
+    [Fact]
+    public async Task A_templated_slug_is_still_asked_about_the_granted_fields_of_a_deleted_connector()
+    {
+        var (subject, _) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+        await RequestKit.MarkDeletedAsync(fixture, subject);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, "{{data.Which}}"));
+
+        missing.Should().Contain(m => m.Contains(subject.Type + ".Ssn") && m.Contains("the deleted connector '"));
     }
 
     [Fact]

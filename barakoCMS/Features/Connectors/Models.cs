@@ -38,6 +38,9 @@ internal sealed class ConnectorResponse
     public DateTime CreatedAt { get; init; }
     public DateTime UpdatedAt { get; init; }
 
+    /// <summary>When the connector was deleted. Null on a live connector, which is every one but those the deleted list returns.</summary>
+    public DateTimeOffset? DeletedAt { get; init; }
+
     public static ConnectorResponse From(Connector c, bool showGrants = false) => new()
     {
         Id = c.Id,
@@ -62,6 +65,7 @@ internal sealed class ConnectorResponse
         LastTestResult = c.LastTestResult,
         CreatedAt = c.CreatedAt,
         UpdatedAt = c.UpdatedAt,
+        DeletedAt = c.DeletedAt is { } deleted ? new DateTimeOffset(DateTime.SpecifyKind(deleted, DateTimeKind.Utc)) : null,
     };
 }
 

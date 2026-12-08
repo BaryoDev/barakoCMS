@@ -135,6 +135,8 @@ public class RoleGateTests
         new("PUT", "/api/connectors/{slug}", $"/api/connectors/{NotASlug}"),
         new("DELETE", "/api/connectors/{slug}", $"/api/connectors/{NotASlug}"),
         new("POST", "/api/connectors/{slug}/test", $"/api/connectors/{NotASlug}/test"),
+        new("POST", "/api/connectors/{slug}/restore", $"/api/connectors/{NotASlug}/restore"),
+        new("DELETE", "/api/connectors/{slug}/erase", $"/api/connectors/{NotASlug}/erase"),
         new("GET", "/api/collection-syncs", "/api/collection-syncs"),
         new("POST", "/api/collection-syncs", "/api/collection-syncs"),
         new("GET", "/api/collection-syncs/{slug}", $"/api/collection-syncs/{NotASlug}"),

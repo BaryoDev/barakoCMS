@@ -738,8 +738,16 @@ public class CapabilityGateTests
             Probe("DELETE", $"/api/connectors/{NotASlug}"), TestContext.Current.CancellationToken);
         var probe = await client.SendAsync(
             Probe("POST", $"/api/connectors/{NotASlug}/test"), TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/connectors?deleted=true", TestContext.Current.CancellationToken);
+        var restore = await client.SendAsync(
+            Probe("POST", $"/api/connectors/{NotASlug}/restore"), TestContext.Current.CancellationToken);
+        var erase = await client.SendAsync(
+            Probe("DELETE", $"/api/connectors/{NotASlug}/erase"), TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
+        deleted.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the deleted list names the secrets a connector kept, so it needs the delete capability");
+        restore.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        erase.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         one.StatusCode.Should().Be(HttpStatusCode.BadRequest, "reading one connector is the same grant");
         create.StatusCode.Should().Be(HttpStatusCode.Forbidden, "writing a credential is manage_connectors");
         update.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -977,6 +985,8 @@ public class CapabilityGateTests
         ("PUT", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("POST", $"/api/connectors/{NotASlug}/test", HttpStatusCode.BadRequest),
+        ("POST", $"/api/connectors/{NotASlug}/restore", HttpStatusCode.BadRequest),
+        ("DELETE", $"/api/connectors/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows", HttpStatusCode.OK),
         ("POST", "/api/workflows", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows/actions", HttpStatusCode.OK),

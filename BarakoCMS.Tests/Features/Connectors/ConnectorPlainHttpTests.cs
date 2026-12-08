@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// The stub answers by host whatever the scheme, so without the check each refused call here
 /// would reach it and be counted.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ConnectorPlainHttpTests : IAsyncLifetime
 {
     private const string Secret = "fake-client-secret-for-the-plain-http-tests";

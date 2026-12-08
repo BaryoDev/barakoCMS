@@ -87,8 +87,14 @@ internal static class ConnectorGate
     }
 }
 
+/// <summary>A connector list request. <c>deleted=true</c> lists the deleted connectors instead of the live ones.</summary>
+internal sealed class ListConnectorsRequest : ListRequest
+{
+    public bool? Deleted { get; set; }
+}
+
 internal sealed class ListConnectorsEndpoint(
-    IQuerySession session) : Endpoint<ListRequest, PaginatedResponse<ConnectorResponse>>
+    IQuerySession session) : Endpoint<ListConnectorsRequest, PaginatedResponse<ConnectorResponse>>
 {
     public override void Configure()
     {
@@ -96,10 +102,21 @@ internal sealed class ListConnectorsEndpoint(
         Definition.RequireCapability(SystemCapabilities.ViewConnectors, ConnectorGate.LegacyRoles);
     }
 
-    public override async Task HandleAsync(ListRequest req, CancellationToken ct)
+    public override async Task HandleAsync(ListConnectorsRequest req, CancellationToken ct)
     {
-        var page = await session.Query<Connector>().OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);
         var showGrants = await ConnectorGate.MayManageAsync(HttpContext, ct);
+
+        // The deleted list names the secrets a connector kept and is the way to a restore, so it
+        // needs what the delete needs, where the live list needs only the view capability.
+        if (req.Deleted == true && !showGrants)
+        {
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
+        var all = session.Query<Connector>();
+        var wanted = req.Deleted == true ? all.Where(c => c.DeletedAt != null) : all.Live();
+        var page = await wanted.OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(c => ConnectorResponse.From(c, showGrants)), cancellation: ct);
     }
@@ -123,7 +140,7 @@ internal sealed class GetConnectorEndpoint(IQuerySession session) : EndpointWith
             return;
         }
 
-        var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == slug, ct);
 
         if (connector is null)
         {
@@ -164,7 +181,9 @@ internal sealed class CreateConnectorEndpoint(
             return;
         }
 
-        if (await session.Query<Connector>().AnyAsync(c => c.Slug == req.Slug, ct))
+        await ConnectorLock.TakeAsync(session, req.Slug.Trim(), ct, req.AllowedFields);
+
+        if (await session.Query<Connector>().Live().AnyAsync(c => c.Slug == req.Slug, ct))
         {
             ThrowError($"A connector with the slug '{req.Slug}' already exists.", 409);
             return;
@@ -178,11 +197,17 @@ internal sealed class CreateConnectorEndpoint(
             return;
         }
 
+        var slug = req.Slug.Trim().ToLowerInvariant();
+
+        // A deleted connector still holds its slug. Creating one with that slug erases the deleted
+        // one first, in the same save, which is what a role does with its name.
+        await ConnectorErasure.ReleaseDeletedSlugAsync(session, tenant.Slug, slug, User, null, ct);
+
         var connector = new Connector
         {
             Id = Guid.NewGuid(),
             Name = req.Name.Trim(),
-            Slug = req.Slug.Trim().ToLowerInvariant(),
+            Slug = slug,
             BaseUrl = req.BaseUrl.Trim(),
             Auth = Enum.Parse<ConnectorAuth>(req.Auth, ignoreCase: true),
             Settings = req.Settings,
@@ -247,7 +272,7 @@ internal sealed class UpdateConnectorEndpoint(
             return;
         }
 
-        var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await ConnectorLock.LoadLiveAsync(session, slug, ct, req.AllowedFields);
 
         if (connector is null)
         {
@@ -439,7 +464,7 @@ internal sealed class DeleteConnectorEndpoint(
             return;
         }
 
-        var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await ConnectorLock.LoadLiveAsync(session, slug, ct);
 
         if (connector is null)
         {
@@ -447,17 +472,122 @@ internal sealed class DeleteConnectorEndpoint(
             return;
         }
 
-        // The secrets go with it, in the same transaction. Leaving them behind would keep decryptable
-        // credentials in the database belonging to a connector nobody can see any more, which is the
-        // worst of both: still a liability, no longer visible.
-        var secrets = await session.Query<ConnectorSecret>()
-            .Where(s => s.ConnectorId == connector.Id)
-            .ToListAsync(ct);
-
-        foreach (var secret in secrets) session.Delete(secret);
-        session.Delete(connector);
+        // Marked, not removed. The secrets stay encrypted where they are through the restore window
+        // and every reader skips a deleted connector, so nothing can read or use them. Erase is what
+        // removes them.
+        connector.DeletedAt = DateTime.UtcNow;
+        session.Store(connector);
 
         await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.deleted", connector, User,
+            extra: ConnectorGate.WithGrants(null, connector.AllowedFields, null), ct: ct);
+        await session.SaveChangesAsync(ct);
+
+        await Send.NoContentAsync(ct);
+    }
+}
+
+/// <summary>POST /api/connectors/{slug}/restore: brings a deleted connector back with the secrets it kept.</summary>
+internal sealed class RestoreConnectorEndpoint(
+    IDocumentSession session,
+    ISensitivityService sensitivity,
+    barakoCMS.Infrastructure.Multitenancy.TenantContext tenant) : EndpointWithoutRequest<ConnectorResponse>
+{
+    public override void Configure()
+    {
+        Post("/api/connectors/{slug}/restore");
+        Definition.RequireCapability(SystemCapabilities.ManageConnectors, ConnectorGate.LegacyRoles);
+    }
+
+    public override async Task HandleAsync(CancellationToken ct)
+    {
+        var slug = Route<string>("slug") ?? string.Empty;
+
+        if (!Slugs.IsValid(slug))
+        {
+            ThrowError("That is not a connector slug: lowercase letters, digits and hyphens only.", 400);
+            return;
+        }
+
+        // The grant is read before the lock to know which type locks come first, and read again
+        // under it. It only changes by an erase or a restore, so a difference means the connector
+        // is not what this call meant to restore.
+        var seen = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
+        await ConnectorLock.TakeAsync(session, slug, ct, seen?.AllowedFields);
+
+        var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
+
+        if (connector is null)
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        if (!ConnectorGrants.SetOf(seen?.AllowedFields).SetEquals(ConnectorGrants.SetOf(connector.AllowedFields)))
+        {
+            ThrowError("The connector changed while it was being restored. Try again.", 409);
+            return;
+        }
+
+        // Deleted connectors are skipped by the grant checks on a field change, so what the connector
+        // was granted may have been removed, hidden or put out of this caller's reach since. Each
+        // entry is judged as a new one by the caller restoring it, as an update judges one it adds.
+        var grants = await ConnectorGrantRules.NextAsync(
+            session, sensitivity, ConfigCaller.ForUser(User), connector.AllowedFields, stored: null, moved: false, ct, writer: session);
+        if (grants.Refusal is not null)
+        {
+            ThrowError(grants.Refusal, grants.Forbidden ? 403 : grants.Busy ? 409 : 400);
+            return;
+        }
+
+        connector.DeletedAt = null;
+        connector.UpdatedAt = DateTime.UtcNow;
+        session.Store(connector);
+
+        await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.restored", connector, User,
+            extra: ConnectorGate.WithGrants(null, null, connector.AllowedFields), ct: ct);
+        await session.SaveChangesAsync(ct);
+
+        await Send.ResponseAsync(ConnectorResponse.From(connector, showGrants: true), cancellation: ct);
+    }
+}
+
+/// <summary>
+/// DELETE /api/connectors/{slug}/erase: removes a deleted connector and its secrets for good. It
+/// only takes a connector that is already deleted, so a live one cannot be destroyed in one call.
+/// </summary>
+internal sealed class EraseConnectorEndpoint(
+    IDocumentSession session,
+    barakoCMS.Infrastructure.Multitenancy.TenantContext tenant) : EndpointWithoutRequest
+{
+    public override void Configure()
+    {
+        Delete("/api/connectors/{slug}/erase");
+        Definition.RequireCapability(SystemCapabilities.ManageConnectors, ConnectorGate.LegacyRoles);
+    }
+
+    public override async Task HandleAsync(CancellationToken ct)
+    {
+        var slug = Route<string>("slug") ?? string.Empty;
+
+        if (!Slugs.IsValid(slug))
+        {
+            ThrowError("That is not a connector slug: lowercase letters, digits and hyphens only.", 400);
+            return;
+        }
+
+        await ConnectorLock.TakeAsync(session, slug, ct);
+
+        var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
+
+        if (connector is null)
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        await ConnectorErasure.QueueEraseAsync(session, connector, ct);
+
+        await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.erased", connector, User,
             extra: ConnectorGate.WithGrants(null, connector.AllowedFields, null), ct: ct);
         await session.SaveChangesAsync(ct);
 
@@ -486,7 +616,7 @@ internal sealed class TestConnectorEndpoint(
             return;
         }
 
-        var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == slug, ct);
 
         if (connector is null)
         {
@@ -496,6 +626,16 @@ internal sealed class TestConnectorEndpoint(
 
         var result = await sender.ProbeAsync(connector, ct);
         var described = result.Describe();
+
+        // The probe was out with no lock held. An erase or a delete that committed meanwhile leaves
+        // nothing to patch, and a test recorded for it would be an audit row for a connector that
+        // is gone.
+        connector = await ConnectorLock.LoadLiveAsync(session, slug, ct);
+        if (connector is null)
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
 
         // The two fields a test owns, patched. Storing the document read before the probe would
         // write every field back as it was then, and undo an update that landed while the probe

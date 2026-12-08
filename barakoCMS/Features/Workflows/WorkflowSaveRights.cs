@@ -174,7 +174,7 @@ internal static class WorkflowSaveRights
                     var field = schema.Fields.First(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
                     if (sensitivity is null || !await sensitivity.MayReadFieldAsync(schema.Name, field, null, principal, ct))
                     {
-                        missing.Add($"You cannot read '{schema.Name}.{field.Name}', which the connector '{connector.Slug}' is granted and the request '{slug}' sends, so you cannot save a workflow that runs it.");
+                        missing.Add($"You cannot read '{schema.Name}.{field.Name}', which the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}' is granted and the request '{slug}' sends, so you cannot save a workflow that runs it.");
                     }
                 }
             }
@@ -221,7 +221,7 @@ internal static class WorkflowSaveRights
         if (refusal is not null)
         {
             missing.Add($"You cannot read everything the saved query '{slug}' reads, which the request '{request.Slug}' sends "
-                        + $"through the connector '{connector.Slug}', so you cannot save a workflow that runs it. {refusal}");
+                        + $"through the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}', so you cannot save a workflow that runs it. {refusal}");
         }
 
         return missing;
