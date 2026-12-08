@@ -33,10 +33,6 @@ public static class SystemRoles
     public static readonly Guid SuperAdminRoleId = Guid.Parse("00000000-0000-0000-0000-000000000001");
     public static readonly Guid AdminRoleId = Guid.Parse("00000000-0000-0000-0000-000000000002");
 
-    [Obsolete("HR is a demo role, seeded only with the demo content, and no gate keys on its id. "
-            + "Removal planned for barakoCMS 6.0.")]
-    public static readonly Guid HRRoleId = Guid.Parse(DemoHr);
-
     public static readonly Guid UserRoleId = Guid.Parse("00000000-0000-0000-0000-000000000004");
 
     private static readonly Guid[] Ids =

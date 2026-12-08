@@ -32,4 +32,7 @@ cp "$work/out/library/Barako.Fixture.Library.dll" "$here/"
 
 # barakoCMS-4.x-public-types.txt is every public type in barakoCMS.dll across the 4.0.0, 4.0.1,
 # 4.1.0, 4.2.0, 4.2.1, 4.3.0 and 4.4.0 packages, by metadata name (Outer+Nested, Generic`1), read
-# with System.Reflection.Metadata. Add each new 4.x release's public types to it.
+# with System.Reflection.Metadata. Add each new 4.x release's public types to it. Do not edit a
+# removed type out of it: a type 6.0 removes on purpose gets one line in
+# barakoCMS-4.x-removed-in-6.0.txt (metadata name, two spaces, the issue), and TypeForwardingTests
+# then expects it not to resolve.
