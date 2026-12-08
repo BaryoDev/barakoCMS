@@ -401,9 +401,11 @@ never logged.
 
 **Keys made before signed keys.** A key made before this was 32 random bytes, base64url encoded,
 with no `~` in it. It is found by its stored hash and redeems until its `expiresAt`, 90 days at the
-most, then answers 404 like any other expired link. Redeem tries the signed form first, then the
-hash. A key that holds a `~` is never looked up by hash alone: its signature, purpose and expiry
-are checked first, and the signature is compared in constant time.
+most, then answers 404 like any other expired link. A key that holds a `~` is checked as a signed
+link and nothing else: its signature (compared in constant time), purpose and expiry, then the
+link's row. If the signed link service refuses it (revoked there, run out, or signed under another
+`JWT:Key`) the answer is 404, and the key is not tried as a hash. Only a key without a `~` is
+found by its stored hash.
 
 **Rotating `JWT:Key`.** A signed key is signed with a key derived from `JWT:Key` and the purpose.
 Rotating `JWT:Key` ends every signed key at once: each answers 404 and a new link has to be made.
@@ -444,7 +446,7 @@ deliverable, or the entry is not `Public`) is a 400, since it would open nothing
 most 20 active links, and they do not count toward the site's 100.
 
 **Opening.** The frontend posts `{ "key": "..." }`. The key is in the body, so it is in no URL. Open
-checks the signed form first and then the stored hashes, as redeem does. The answer says what the
+reads the key as redeem does: a key with a `~` as a signed link, any other by its stored hash. The answer says what the
 key is for:
 
 - `scope: "site"`: a link to the whole site. No `entry`. The same meaning as a 200 from redeem.

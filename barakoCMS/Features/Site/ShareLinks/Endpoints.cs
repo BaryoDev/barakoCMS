@@ -80,7 +80,9 @@ internal static class ShareLinkKeys
     /// entry one for the rest, as a random key was. A build from before signed keys, running beside
     /// this one during a rolling deploy, then still finds the link and opens it as it would any other.
     /// The key is signed with a key derived from <c>JWT:Key</c>: rotating that key ends every key made
-    /// this way, where a link found by its hash does not depend on it.
+    /// this way, where a link found by its hash does not depend on it. This build never looks a key
+    /// that holds <c>~</c> up by that hash (see <see cref="IsSigned"/>), so the stored hash is for a
+    /// build that does not know signed keys and is not a second way in.
     /// </remarks>
     public static string Issue(ISignedLinkService links, SiteShareLink link, DateTimeOffset now)
     {
@@ -92,6 +94,14 @@ internal static class ShareLinkKeys
     }
 
     /// <summary>
+    /// Whether <paramref name="key"/> is in the signed form. A key made before keys were signed is
+    /// base64url and never holds <c>~</c>. A signed key is checked as a signed link only: one the
+    /// signed link service refuses (revoked there, run out, or signed under another <c>JWT:Key</c>)
+    /// is refused, and is not tried as a hash.
+    /// </summary>
+    public static bool IsSigned(string? key) => key is not null && key.Contains('~');
+
+    /// <summary>
     /// The active link a signed key names in the session's tenant, or null. Any scope, never a preview
     /// token. The signature, purpose and expiry are checked by the signed link service, which compares
     /// the signature in constant time; the row is then read for revocation and its own expiry, so a
@@ -100,7 +110,7 @@ internal static class ShareLinkKeys
     public static async Task<SiteShareLink?> FindActiveSignedAsync(
         IQuerySession session, ISignedLinkService links, string? key, DateTimeOffset now, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(key) || key.Length > MaxKeyLength || !key.Contains('~'))
+        if (string.IsNullOrEmpty(key) || key.Length > MaxKeyLength || !IsSigned(key))
         {
             return null;
         }
@@ -116,27 +126,30 @@ internal static class ShareLinkKeys
     }
 
     /// <summary>
-    /// The active link to the whole site for <paramref name="key"/>: the signed form first, then the
-    /// stored hash of a key made before keys were signed. Null for an entry or page link.
+    /// The active link to the whole site for <paramref name="key"/>: as a signed link when it holds
+    /// <c>~</c>, and otherwise by the stored hash of a key made before keys were signed. Never both.
+    /// Null for an entry or page link.
     /// </summary>
     public static async Task<SiteShareLink?> FindActiveSiteLinkAsync(
         IQuerySession session, ISignedLinkService links, string? key, DateTimeOffset now, CancellationToken ct)
     {
-        var link = await FindActiveSignedAsync(session, links, key, now, ct)
-                   ?? await FindActiveAsync(session, key, now, ct);
+        var link = IsSigned(key)
+            ? await FindActiveSignedAsync(session, links, key, now, ct)
+            : await FindActiveAsync(session, key, now, ct);
         return link is { EntryId: null, Preview: false } ? link : null;
     }
 
     /// <summary>
-    /// The active link of any scope for <paramref name="key"/>, never a preview token: the signed form
-    /// first, then the site hash, then the entry hash of a key made before keys were signed.
+    /// The active link of any scope for <paramref name="key"/>, never a preview token: as a signed
+    /// link when it holds <c>~</c>, and otherwise by the site hash and then the entry hash of a key
+    /// made before keys were signed. Never both.
     /// </summary>
     public static async Task<SiteShareLink?> FindActiveAnyAsync(
         IQuerySession session, ISignedLinkService links, string? key, DateTimeOffset now, CancellationToken ct)
     {
-        if (await FindActiveSignedAsync(session, links, key, now, ct) is { } signed)
+        if (IsSigned(key))
         {
-            return signed;
+            return await FindActiveSignedAsync(session, links, key, now, ct);
         }
 
         var site = await FindActiveAsync(session, key, now, ct);

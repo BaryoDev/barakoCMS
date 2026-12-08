@@ -68,6 +68,19 @@ public class SignedShareLinkTests
         ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),
     };
 
+    /// <summary>
+    /// A signed link for a stored row, with the row filed under the hash of that very token. A lookup
+    /// by hash would find it, so a refusal of the token is the signature check's and not a missed row.
+    /// </summary>
+    private async Task<string> TokenOnHashedRowAsync(string tenant, ISignedLinkService links, string purpose)
+    {
+        var row = Row();
+        var token = links.Issue(purpose, row.Id.ToString(), TimeSpan.FromMinutes(5)).Token;
+        row.KeyHash = ShareLinkTestHost.Sha256Hex(token);
+        await StoreRowAsync(tenant, row);
+        return token;
+    }
+
     private static string Tampered(string key) => key[..^2] + (key[^2] == 'A' ? "B" : "A") + key[^1];
 
     [Fact]
@@ -145,6 +158,7 @@ public class SignedShareLinkTests
         var (links, session) = LinksFor(tenant);
         await using var _ = session;
 
+        row.KeyHash.Should().Be(ShareLinkTestHost.Sha256Hex(key), "the row is findable by hash, so only the signed check can refuse it");
         await links.RevokeAsync(row.SignedLinkId!, Ct);
 
         (await _host.StoredLinksAsync(tenant)).Single().RevokedAt.Should().BeNull("only the service was told");
@@ -167,9 +181,7 @@ public class SignedShareLinkTests
         // A signature that has run out on a row that has not: issued two hours ago for five minutes.
         var (past, pastSession) = LinksFor(tenant, new FixedClock(DateTimeOffset.UtcNow.AddHours(-2)));
         await using var _ = pastSession;
-        var fresh = Row();
-        await StoreRowAsync(tenant, fresh);
-        var stale = past.Issue(ShareLinkKeys.Purpose, fresh.Id.ToString(), TimeSpan.FromMinutes(5)).Token;
+        var stale = await TokenOnHashedRowAsync(tenant, past, ShareLinkKeys.Purpose);
 
         (await _host.RedeemAsync(tenant, stale)).StatusCode.Should().Be(HttpStatusCode.NotFound, "the signature has run out");
         (await _host.OpenAsync(tenant, stale)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -190,8 +202,8 @@ public class SignedShareLinkTests
         await using var _ = session;
 
         var preview = PreviewToken.Issue(links, tenant, type, "wip", wip).Token;
-        var forgedPreview = links.Issue(PreviewToken.Purpose, row.Id.ToString(), TimeSpan.FromMinutes(5)).Token;
-        var otherPurpose = links.Issue("confirm", row.Id.ToString(), TimeSpan.FromMinutes(5)).Token;
+        var forgedPreview = await TokenOnHashedRowAsync(tenant, links, PreviewToken.Purpose);
+        var otherPurpose = await TokenOnHashedRowAsync(tenant, links, "confirm");
         var asShare = links.Issue(ShareLinkKeys.Purpose, row.Id.ToString(), TimeSpan.FromMinutes(5)).Token;
 
         (await _host.RedeemAsync(tenant, asShare)).StatusCode.Should().Be(HttpStatusCode.OK, "the same row opens under its own purpose");
@@ -273,6 +285,36 @@ public class SignedShareLinkTests
         (await _host.RedeemAsync(tenant, key)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await _host.RedeemAsync(other, key)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await _host.OpenAsync(other, key)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task A_new_key_works_until_JWT_Key_changes_and_is_refused_after_it_rotates()
+    {
+        var tenant = await _host.TenantAsync();
+        var type = await _host.TypeAsync(tenant);
+        var wip = await _host.EntryAsync(tenant, type, "wip");
+        var admin = await _host.SuperAdminInAsync(tenant);
+        var siteKey = KeyOf(await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Whole site"));
+        var entryKey = KeyOf(await ShareLinkTestHost.CreateEntryLinkAsync(admin, wip, new { label = "One entry" }));
+        var olderKey = await _host.StoreLinkAsync(tenant, _ => { });
+        (await _host.StoredLinksAsync(tenant)).Should().Contain(l => l.KeyHash == ShareLinkTestHost.Sha256Hex(siteKey), "a hash lookup would find the row");
+        (await _host.RedeemAsync(tenant, siteKey)).StatusCode.Should().Be(HttpStatusCode.OK, "before the key changes");
+        (await _host.OpenAsync(tenant, entryKey)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // The same database and tenant, a host signing with another JWT:Key.
+        using var rotated = _fixture.WithSetting("JWT:Key", "rotated-jwt-key-for-the-share-link-test");
+        async Task<HttpStatusCode> PostAsync(string path, string key)
+        {
+            var client = rotated.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Tenant", tenant);
+            client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, ShareLinkTestHost.NextIp());
+            return (await client.PostAsJsonAsync(path, new { key }, Ct)).StatusCode;
+        }
+
+        (await PostAsync("/api/public/site/share-links/redeem", siteKey)).Should().Be(HttpStatusCode.NotFound);
+        (await PostAsync("/api/public/site/share-links/open", entryKey)).Should().Be(HttpStatusCode.NotFound);
+        (await PostAsync("/api/public/site/share-links/redeem", olderKey)).Should().Be(HttpStatusCode.OK, "a key made before signed keys does not depend on JWT:Key");
+        (await _host.RedeemAsync(tenant, siteKey)).StatusCode.Should().Be(HttpStatusCode.OK, "the original host still signs with its own key");
     }
 
     [Fact]

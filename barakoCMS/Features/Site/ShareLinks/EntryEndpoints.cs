@@ -370,8 +370,8 @@ internal sealed class OpenShareLinkEndpoint(
         HttpContext.Response.Headers.CacheControl = "no-store";
 
         var now = DateTimeOffset.UtcNow;
-        // The signed form first, then the hashes of a key made before keys were signed: the site
-        // hash, then the entry hash. A row found under the site hash that names an entry is not a
+        // A key with a ~ is checked as a signed link and nothing else. Any other key is looked up by
+        // the hashes of a key made before keys were signed: the site hash, then the entry hash. A row found under the site hash that names an entry is not a
         // site link and is not served as one.
         var link = await ShareLinkKeys.FindActiveAnyAsync(session, links, req.Key, now, ct);
         if (link is null)
