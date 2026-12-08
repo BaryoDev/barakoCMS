@@ -430,13 +430,9 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
 
     public override async Task HandleAsync(TenantWriteRequest req, CancellationToken ct)
     {
-        var reach = await AccountReach.ForAsync(HttpContext, _session, ct);
-        if (reach is null) { await Send.ForbiddenAsync(ct); return; }
-
-        var handle = Route<string>("handle")?.ToLowerInvariant();
-        var tenant = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
-        // A tenant of another account answers as a tenant that does not exist.
-        if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+        var managed = await ManagedTenants.FindAsync(HttpContext, _session, Route<string>("handle"), ct);
+        if (managed.Reach is not { } reach) { await Send.ForbiddenAsync(ct); return; }
+        if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
 
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {

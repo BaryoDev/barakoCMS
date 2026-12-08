@@ -421,6 +421,33 @@ request and returns 403 on a mismatch. It exempts `/api/me/*` (a user has to be 
 switch tenants from anywhere) and routes ending `/public`. A token with no `tenant` claim passes
 through, which is what keeps tokens issued before the claim existed working.
 
+## Setting another tenant's site mode and mail sender
+
+A session is for one tenant, and the API refuses a request whose tenant header differs from the
+token's. A console that edits several tenants from one session cannot write a tenant's site entry or
+its mail override that way, so these routes name the tenant in the path instead. They are gated as
+`PUT /api/tenants/{handle}` is: `manage_tenants` (SuperAdmin by default), or a manager of the
+tenant's account, and a tenant of an account the caller does not manage answers 404.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/tenants/{handle}/site-mode` | the `Mode` the tenant's published `site` entry stores, the entry's id, and its ETag in the `ETag` header. A tenant with no published site entry answers 200 with a null `mode` |
+| `PUT /api/tenants/{handle}/site-mode` | body `{ "mode": "Live" }`, one of `Live`, `Holding`, `Private`. Writes that entry through the same checks as `PUT /api/contents/{id}`, and nothing else on it changes |
+| `GET /api/tenants/{handle}/email` | the tenant's mail override, as `GET /api/tenant-settings/email` answers it. The API key is never returned, only `apiKeySet` |
+| `PUT /api/tenants/{handle}/email` | the body and rules of `PUT /api/tenant-settings/email`. The change is recorded in that tenant's audit log |
+
+The site mode write is held to the entry's version. Send the ETag from `GET` as `If-Match`: a stale
+one answers 412 and a value that is not an ETag answers 400. With no header the write is bound to the
+version it just read, so a racing writer is still refused, and `Content:Concurrency:Require`
+turns a missing header into 428. An event-sourced `site` type takes `version` in the body instead.
+The value is checked as one of the three, then the entry is checked against the tenant's own `site`
+type. The type's save rules and lifecycle hooks do not run. A tenant with no published `site` entry
+answers `PUT` with 404 and a message saying so. The entry is read and written in a session opened
+for the tenant named in the path, so a write for one tenant never reaches another's entry.
+
+The default tenant has no registry row, so `site-mode` answers 404 for it, and `email` answers 400
+with the pointer to `/api/settings/email`, as the route for the caller's own tenant does.
+
 ## Who may join a tenant
 
 A tenant's `signUp` policy decides what registration (`POST /api/auth/register`), social sign-in

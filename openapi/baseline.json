@@ -8055,7 +8055,7 @@
       },
       "BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse": {
         "additionalProperties": false,
-        "description": "The caller's own tenant's mail override. There is no field that could hold the API key.",
+        "description": "A tenant's mail override. There is no field that could hold the API key.",
         "properties": {
           "apiKeySet": {
             "type": "boolean"
@@ -8501,6 +8501,30 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesTenantsEmailSetTenantEmailRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "description": "Null leaves the stored key alone; empty clears it, so the host default applies again.",
+            "maxLength": 2048,
+            "minLength": 0,
+            "nullable": true,
+            "type": "string"
+          },
+          "fromAddress": {
+            "description": "Null leaves it alone; empty clears it, so the host default applies again.",
+            "maxLength": 320,
+            "minLength": 0,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsEmailTenantEmailHandleRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSFeaturesTenantsExportRequest": {
         "additionalProperties": false,
         "type": "object"
@@ -8722,6 +8746,51 @@
           },
           "status": {
             "$ref": "#/components/schemas/BarakoCMSModelsMembershipStatus"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsSiteModeSetSiteModeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "Live, Holding or Private.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The event-sourced entry's stream version, as PUT /api/contents/{id} takes it. Zero\nsends none. A document type is guarded by the If-Match header instead.",
+            "format": "int64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsSiteModeSiteModeHandleRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsSiteModeSiteModeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "entryId": {
+            "description": "The site entry the mode is read from and written to, or null when the tenant has no published one.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
+          "mode": {
+            "description": "The Mode the tenant's site entry stores, or null when it has none or the tenant has no published site entry.",
+            "nullable": true,
+            "type": "string"
+          },
+          "tenant": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The entry's event stream version, to echo back in version on an event-sourced type. Zero when there is none.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -27180,6 +27249,119 @@
         ]
       }
     },
+    "/api/tenants/{handle}/email": {
+      "get": {
+        "description": "The API key is never returned, only whether one is set. The default tenant has no override and\nanswers 400 with where its settings live. A tenant that does not exist, or one of an account\nthe caller does not manage, answers 404.",
+        "operationId": "barakoCMSFeaturesTenantsEmailGetTenantEmailEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose mail override is read.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/email: a named tenant's mail override, as GET /api/tenant-settings/email\nanswers for the caller's own tenant (platform admin, or a manager of the tenant's account).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "put": {
+        "description": "The change is recorded in the named tenant's audit log, under the signed-in caller. The key is\nstored encrypted and never returned.",
+        "operationId": "barakoCMSFeaturesTenantsEmailSetTenantEmailEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose mail override is written.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEmailSetTenantEmailRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "SetTenantEmailRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/tenants/{handle}/email: sets a named tenant's mail override, with the body and rules of\nPUT /api/tenant-settings/email (platform admin, or a manager of the tenant's account).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
     "/api/tenants/{handle}/export": {
       "get": {
         "description": "The configuration comes from the config engine, in the tenant named by the route, for the\ncaller. A section the caller does not hold the read capability for is named under\nconfig.withheld and complete is false, so a bundle cut short says so. The entries\nare read a page at a time and written to the response as they are read, so the size of a tenant\nis not held in memory by the request.\nNot in the bundle: members and their accounts (password hashes included), API keys, mail\nsettings, stored files, redirects and the audit log. See TenantBundle.",
@@ -27254,6 +27436,119 @@
           }
         },
         "summary": "GET /api/tenants/{handle}/public: anonymous public profile for a tenant's landing page.",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/site-mode": {
+      "get": {
+        "description": "The caller's own session is for one tenant, and the API refuses a request whose tenant differs\nfrom the token's. A platform admin who manages other tenants reads them here by handle instead:\nthe entry is read in a session opened for the named tenant, so no other tenant's entry can be\nreturned. A tenant with no published site entry answers 200 with a null mode and no entry.",
+        "operationId": "barakoCMSFeaturesTenantsSiteModeGetSiteModeEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose site mode is read.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSiteModeResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/site-mode: the site mode a named tenant stores, and the ETag to send\nback as If-Match when setting it (platform admin, or a manager of the tenant's account).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "put": {
+        "description": "The entry is read and written in a session opened for the named tenant, and the rest of its data\nis stored as it was. The value is checked as the request (one of the three) and then as the\nentry, against the tenant's own site type, so a tenant that declared more required fields\nor another set of options holds the write to them.\nThe precondition is the entry's ETag, as on the content write: send the one GET returned\nas If-Match, and a stale one answers 412. With none sent the write is bound to the\nversion it just read, so a racing writer is still refused, and Content:Concurrency:Require\nturns a missing header into 428. An event-sourced site type takes version instead.\nThe type's save rules and lifecycle hooks are not run: the write sets one choice field of a\nsettings entry on behalf of a tenant manager, and the route's own policy is what authorises it.",
+        "operationId": "barakoCMSFeaturesTenantsSiteModeSetSiteModeEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose site mode is set.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSetSiteModeRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "SetSiteModeRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSiteModeResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/tenants/{handle}/site-mode: sets the Mode of a named tenant's site entry to\nLive, Holding or Private (platform admin, or a manager of the tenant's\naccount), as a write of that entry under the same checks PUT /api/contents/{id} makes.",
         "tags": [
           "Tenants"
         ]
