@@ -16,6 +16,11 @@ namespace barakoCMS.Infrastructure.Services;
 /// them one set per process. A second host in the same process then expired this host's decisions
 /// whenever it invalidated its own. They live in the container beside the cache they expire, held
 /// outside it on purpose (see the remarks on the resolver).
+///
+/// A replaced source is cancelled and not disposed. A request registering a decision can still hold
+/// the source an invalidation has just replaced, and reading the token of a disposed source throws,
+/// which would turn a permission check during a role change into a 500. A source with no timer or
+/// linked token holds nothing a dispose would release.
 /// </remarks>
 public sealed class PermissionExpiry
 {
@@ -37,7 +42,6 @@ public sealed class PermissionExpiry
         if (_users.TryRemove(userId, out var existing))
         {
             existing.Cancel();
-            existing.Dispose();
         }
     }
 
@@ -46,7 +50,6 @@ public sealed class PermissionExpiry
     {
         var previous = Interlocked.Exchange(ref _everyone, new CancellationTokenSource());
         previous.Cancel();
-        previous.Dispose();
 
         // Per-user sources too. A global invalidation means every decision, and an entry registered
         // against both tokens is only evicted when one of them actually fires.
@@ -55,7 +58,6 @@ public sealed class PermissionExpiry
             if (_users.TryRemove(userId, out var token))
             {
                 token.Cancel();
-                token.Dispose();
             }
         }
     }

@@ -50,16 +50,20 @@ public class HostOwnedPermissionExpiryTests(IntegrationTestFixture factory)
         how(scope.ServiceProvider.GetRequiredService<IPermissionResolver>());
     }
 
+    private static PermissionExpiry ExpiryOf(WebApplicationFactory<Program> host)
+    {
+        using var scope = host.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<PermissionExpiry>();
+    }
+
     [Fact]
     public void Two_hosts_do_not_share_their_expiry_sources_and_a_host_shares_them_across_scopes()
     {
         var first = NewHost("first");
         var second = NewHost("second");
 
-        first.Services.GetRequiredService<PermissionExpiry>()
-            .Should().NotBeSameAs(second.Services.GetRequiredService<PermissionExpiry>());
-        first.Services.GetRequiredService<PermissionExpiry>()
-            .Should().BeSameAs(first.Services.GetRequiredService<PermissionExpiry>());
+        ExpiryOf(first).Should().BeSameAs(ExpiryOf(first), "every scope of a host reaches one set of sources");
+        ExpiryOf(first).Should().NotBeSameAs(ExpiryOf(second));
     }
 
     [Fact]
