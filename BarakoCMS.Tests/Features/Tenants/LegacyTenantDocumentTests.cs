@@ -51,6 +51,8 @@ public class LegacyTenantDocumentTests
         { "5.0 suspended", Suspended },
         { "5.0 archived", Archived },
         { "5.9 suspended with an account", Suspended },
+        { "Suspended with a true flag after it", Suspended },
+        { "Archived with a true flag after it", Archived },
     };
 
     private static string Json(string shape, string slug, Guid id)
@@ -90,6 +92,8 @@ public class LegacyTenantDocumentTests
             "5.0 suspended" => profile + "\"Status\": 1, \"IsActive\": false," + policy,
             "5.0 archived" => profile + "\"Status\": 2, \"IsActive\": false," + policy,
             "5.9 suspended with an account" => profile + "\"Status\": 1, \"IsActive\": false," + account + policy,
+            "Suspended with a true flag after it" => profile + "\"Status\": 1, \"IsActive\": true," + policy,
+            "Archived with a true flag after it" => profile + "\"Status\": 2, \"IsActive\": true," + policy,
             _ => throw new ArgumentOutOfRangeException(nameof(shape)),
         };
 

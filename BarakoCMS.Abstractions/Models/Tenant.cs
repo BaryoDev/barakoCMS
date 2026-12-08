@@ -74,19 +74,16 @@ public class Tenant
     public TenantStatus Status { get; set; } = TenantStatus.Active;
 
     /// <summary>
-    /// Applies the <c>IsActive</c> flag of a stored document: false on an Active tenant makes it
-    /// Suspended, true makes it Active. Read only, so the flag is never written back.
+    /// Applies the <c>IsActive</c> flag of a stored document, and only to suspend: false on an Active
+    /// tenant makes it Suspended. A true flag changes nothing, so it never overrules a stored
+    /// Status. Read only, so the flag is never written back.
     /// </summary>
     [JsonInclude, JsonPropertyName("IsActive")]
     private bool StoredIsActive
     {
         set
         {
-            if (value)
-            {
-                Status = TenantStatus.Active;
-            }
-            else if (Status == TenantStatus.Active)
+            if (!value && Status == TenantStatus.Active)
             {
                 Status = TenantStatus.Suspended;
             }
