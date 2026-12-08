@@ -379,11 +379,18 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
         var (tenant, client) = await TenantClientAsync();
         var host = Api();
         var slug = await CreateAsync(client, host, null);
-        await using var holder = await HoldAsync(tenant, slug);
+        var holder = await HoldAsync(tenant, slug);
 
         var apply = ConfigCallers.ApplyAsync(client, FileWith(slug, host, "From a file"));
-        (await WaitingOnAdvisoryLockAsync(ConnectorLock.Key(tenant, slug))).Should().BeTrue("an apply takes each slug's lock before it reads the connector");
-        await holder.SaveChangesAsync(Ct);
+        try
+        {
+            (await WaitingOnAdvisoryLockAsync(ConnectorLock.Key(tenant, slug))).Should().BeTrue("an apply takes each slug's lock before it reads the connector");
+        }
+        finally
+        {
+            // Disposed, not saved: a save with nothing queued may not commit, and the lock would be held to the end.
+            await holder.DisposeAsync();
+        }
 
         var (response, body) = await apply;
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
@@ -710,15 +717,22 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
         string tenant, string slug, Func<string, Task<HttpResponseMessage>> call, string? type = null)
     {
         type ??= "lockorder" + Guid.NewGuid().ToString("n")[..8];
-        await using var holder = Store.LightweightSession(tenant);
+        var holder = Store.LightweightSession(tenant);
         await FieldChanges.LockTypeAsync(holder, type, Ct);
 
         var pending = call(type);
         var key = $"barakocms:field-change:{tenant}:{ContentTypeName.Normalize(type)}";
-        (await WaitingOnAdvisoryLockAsync(key)).Should().BeTrue("the call asks for the type's lock");
-        (await CountAdvisoryLocksAsync(ConnectorLock.Key(tenant, slug), granted: true)).Should().Be(0,
-            "it asks for the type lock before the slug lock, so it holds the slug's while it waits for nothing");
-        await holder.SaveChangesAsync(Ct);
+        try
+        {
+            (await WaitingOnAdvisoryLockAsync(key)).Should().BeTrue("the call asks for the type's lock");
+            (await CountAdvisoryLocksAsync(ConnectorLock.Key(tenant, slug), granted: true)).Should().Be(0,
+                "it asks for the type lock before the slug lock, so it holds the slug's while it waits for nothing");
+        }
+        finally
+        {
+            // Disposed, not saved: a save with nothing queued may not commit, and the lock would be held to the end.
+            await holder.DisposeAsync();
+        }
 
         (await pending).StatusCode.Should().Be(HttpStatusCode.BadRequest, "the type does not exist, which the grant check says once the lock is free");
     }
