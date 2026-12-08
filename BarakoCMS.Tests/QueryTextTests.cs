@@ -32,6 +32,9 @@ public class QueryTextTests
     [InlineData("from invoice where Status != Archived in createdAt thisMonth group by Status, createdAt month sum Total as Revenue, count as Orders order by Status")]
     [InlineData("from invoice group by Status avg Total as Mean, min Total as Smallest, max Total as Largest")]
     [InlineData("from enrollment sum Student.Credits as Credits")]
+    [InlineData("from teacher without timeEntry.Teacher select Name limit 100")]
+    [InlineData("from teacher where Active = true without timeEntry.Teacher where Date = @data.Day and status != Archived select Name limit 100")]
+    [InlineData("from teacher without \"order.To\" where \"From\" = x select Name limit 5")]
     public void Text_to_definition_to_text_round_trips(string text)
     {
         var parsed = QueryText.Parse(text);
@@ -97,6 +100,38 @@ public class QueryTextTests
 
         again.Ok.Should().BeTrue(again.Error);
         again.Definition!.Measures.Should().ContainSingle().Which.Should().BeEquivalentTo(definition.Measures[0]);
+    }
+
+    [Fact]
+    public void A_without_clause_reads_into_the_type_the_field_and_its_own_filters()
+    {
+        var parsed = QueryText.Parse(
+            "from teacher where Active = true without timeEntry.Teacher where Date = @data.Day select Name limit 7");
+
+        parsed.Ok.Should().BeTrue(parsed.Error);
+        var definition = parsed.Definition!;
+        definition.Filters.Should().ContainSingle().Which.Field.Should().Be("Active");
+        definition.Without.Should().NotBeNull();
+        definition.Without!.ContentType.Should().Be("timeEntry");
+        definition.Without.Field.Should().Be("Teacher");
+        definition.Without.Filters.Should().ContainSingle().Which.Param.Should().Be("data.Day");
+        definition.Fields.Should().Equal("Name");
+        definition.Limit.Should().Be(7);
+    }
+
+    [Theory]
+    [InlineData("from teacher without timeEntry.Teacher without visit.Teacher select Name", "written twice")]
+    [InlineData("from teacher without timeEntry select Name", "Type.Field")]
+    [InlineData("from teacher without timeEntry. select Name", "at most one dot")]
+    [InlineData("from teacher without .Teacher select Name", "at most one dot")]
+    [InlineData("from teacher without a.b.c select Name", "at most one dot")]
+    [InlineData("from teacher without", "ends")]
+    public void A_without_clause_that_is_not_one_type_and_one_field_is_refused_with_a_sentence(string text, string reason)
+    {
+        var parsed = QueryText.Parse(text);
+
+        parsed.Ok.Should().BeFalse();
+        parsed.Error.Should().Contain(reason);
     }
 
     [Fact]

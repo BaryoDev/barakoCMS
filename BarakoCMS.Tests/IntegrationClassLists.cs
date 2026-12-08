@@ -171,6 +171,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Connectors.QueryTests"] = "Features/Connectors/QueryTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.QueryTextEndpointTests"] = "Features/Connectors/QueryTextEndpointTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.QueryTimeoutTests"] = "Features/Connectors/QueryTimeoutTests.cs",
+        ["BarakoCMS.Tests.Features.Connectors.QueryWithoutTests"] = "Features/Connectors/QueryWithoutTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.QueryWorkflowSaveTests"] = "Features/Connectors/QueryWorkflowSaveTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.RequestDeletedReadersTests"] = "Features/Connectors/RequestDeletedReadersTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.RequestEgressTests"] = "Features/Connectors/RequestEgressTests.cs",

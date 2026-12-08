@@ -118,6 +118,7 @@
   "BarakoCMS.Tests.Features.Connectors.ConnectorTests": 0.91,
   "BarakoCMS.Tests.Features.Connectors.QueryDeleteTests": 49.04,
   "BarakoCMS.Tests.Features.Connectors.QueryTests": 0.46,
+  "BarakoCMS.Tests.Features.Connectors.QueryWithoutTests": 0.0,
   "BarakoCMS.Tests.Features.Connectors.RequestTests": 1.66,
   "BarakoCMS.Tests.Features.ContentApi.CallerAttributeAccessTests": 65.77,
   "BarakoCMS.Tests.Features.ContentApi.ContentConcurrencyTests": 7.78,
