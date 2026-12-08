@@ -422,6 +422,7 @@
   "BarakoCMS.Tests.Jobs.JobRunSpanTests": 0.12,
   "BarakoCMS.Tests.Jobs.UrlRedactionTests": 0.0,
   "BarakoCMS.Tests.JwtKeyGuardTests": 0.0,
+  "BarakoCMS.Tests.JwtKeyRegistrationTests": 0.05,
   "BarakoCMS.Tests.KubernetesClientProviderTests": 0.03,
   "BarakoCMS.Tests.KubernetesManifestTests": 0.01,
   "BarakoCMS.Tests.LegacyModuleHostTests": 0.1,

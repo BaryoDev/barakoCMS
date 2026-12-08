@@ -102,7 +102,7 @@ public class NonAsciiJwtKeyTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["JWT:Key"] = key }).Build();
         var logger = new CapturingLogger<JwtKeyWarningCheck>();
-        await new JwtKeyWarningCheck(config, logger).StartAsync(CancellationToken.None);
+        await new JwtKeyWarningCheck(config, logger, JwtKeyFallback.None).StartAsync(CancellationToken.None);
         return logger.Entries;
     }
 

@@ -200,6 +200,13 @@ public class DerivedHostReleaseTests(IntegrationTestFixture fixture)
             // Program writes one last line to the static logger, and closes it right after when it
             // may. A host that took the logger over writes that line somewhere else, so it is not
             // waited for.
+            //
+            // What this wait can prove: some entry point on this process wrote its last line to the
+            // probe, and 500 ms later nothing had closed or replaced the probe. What it cannot: that
+            // the line came from the host started here. The line carries nothing that names a host,
+            // and the entry point's task is not reachable from the test, so another derived host
+            // ending at the same time would satisfy it. The close check is still sound, because
+            // nothing in this process closes the static logger while Program leaves it alone.
             if (ReferenceEquals(whileRunning, installed))
             {
                 await Task.WhenAny(probe.ShutdownLogged, Task.Delay(TimeSpan.FromSeconds(30), ct));

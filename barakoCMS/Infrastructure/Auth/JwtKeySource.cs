@@ -27,7 +27,7 @@ internal static class JwtKeySource
     /// The configured key before any check, or null when none is set. <paramref name="fallback"/> is
     /// what the host registered for a blank <c>JWT:Key</c>.
     /// </summary>
-    public static string? Read(IConfiguration config, JwtKeyFallback? fallback = null)
+    public static string? Read(IConfiguration config, JwtKeyFallback fallback)
     {
         var key = config["JWT:Key"];
         if (!string.IsNullOrWhiteSpace(key))
@@ -35,10 +35,10 @@ internal static class JwtKeySource
             return key;
         }
 
-        return string.IsNullOrWhiteSpace(fallback?.Value) ? null : fallback.Value;
+        return string.IsNullOrWhiteSpace(fallback.Value) ? null : fallback.Value;
     }
 
-    public static string Resolve(IConfiguration config, bool isDevelopment, JwtKeyFallback? fallback = null)
+    public static string Resolve(IConfiguration config, bool isDevelopment, JwtKeyFallback fallback)
     {
         return JwtKeyGuard.Validate(Read(config, fallback), isDevelopment);
     }
@@ -48,4 +48,16 @@ internal static class JwtKeySource
 /// The <c>JWT__Key</c> environment variable as it was when this host was registered, the key used
 /// when the host's configuration holds a blank <c>JWT:Key</c>. One per host, in its own services.
 /// </summary>
-internal sealed record JwtKeyFallback(string? Value);
+/// <remarks>
+/// A class and not a record, and <see cref="ToString"/> prints the type name only, so a log line or
+/// a failed assertion that formats it does not print the key.
+/// </remarks>
+internal sealed class JwtKeyFallback(string? value)
+{
+    /// <summary>No fallback: a host that was not given one, such as a minter built by hand.</summary>
+    public static readonly JwtKeyFallback None = new(null);
+
+    public string? Value { get; } = value;
+
+    public override string ToString() => nameof(JwtKeyFallback);
+}

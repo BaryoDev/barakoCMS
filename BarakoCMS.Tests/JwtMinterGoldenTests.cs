@@ -163,18 +163,10 @@ public class JwtMinterGoldenTests(IntegrationTestFixture factory)
     public void A_minter_with_no_signing_key_refuses_as_JwtBearer_did()
     {
         var unset = new ConfigurationBuilder().AddInMemoryCollection().Build();
-        var before = Environment.GetEnvironmentVariable("JWT__Key");
-        Environment.SetEnvironmentVariable("JWT__Key", null);
-        try
-        {
-            var mint = () => new JwtMinter(unset, TimeProvider.System).Mint("a", DateTime.UtcNow.AddMinutes(1), []);
+        // The minter built by hand has no registered fallback, and reads no process environment.
+        var mint = () => new JwtMinter(unset, TimeProvider.System).Mint("a", DateTime.UtcNow.AddMinutes(1), []);
 
-            mint.Should().Throw<InvalidOperationException>().WithMessage("*JWT:Key must be configured*");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("JWT__Key", before);
-        }
+        mint.Should().Throw<InvalidOperationException>().WithMessage("*JWT:Key must be configured*");
     }
 
     private const string FixedUser = "6f1c2a3e-0000-4000-8000-00000000a001";

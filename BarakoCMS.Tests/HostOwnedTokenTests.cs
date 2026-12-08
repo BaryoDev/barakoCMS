@@ -160,64 +160,6 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
         }
     }
 
-    /// <summary>
-    /// A host whose process environment held <paramref name="registered"/> as <c>JWT__Key</c> when it
-    /// was registered, then has its configuration key blanked and the variable set to
-    /// <paramref name="later"/>. The variable is put back when <paramref name="act"/> returns.
-    /// </summary>
-    private async Task WithKeyRegisteredThenEnvironmentChangedAsync(
-        string registered, string later, IDictionary<string, string?> settings, Func<WebApplicationFactory<Program>, Task> act)
-    {
-        var original = Environment.GetEnvironmentVariable("JWT__Key");
-        try
-        {
-            Environment.SetEnvironmentVariable("JWT__Key", registered);
-            var host = factory.WithSettings(settings);
-            _ = host.Services;
-
-            var config = host.Services.GetRequiredService<IConfiguration>();
-            config["JWT:Key"] = "";
-            Environment.SetEnvironmentVariable("JWT__Key", later);
-
-            await act(host);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("JWT__Key", original);
-        }
-    }
-
-    private static async Task<bool> VerifiesWithAsync(string token, string key)
-    {
-        var result = await new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().ValidateTokenAsync(
-            token,
-            new Microsoft.IdentityModel.Tokens.TokenValidationParameters
-            {
-                IssuerSigningKey = new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(JwtKeySource.Bytes(key)),
-                ValidateIssuer = false,
-                ValidateAudience = false,
-            });
-        return result.IsValid;
-    }
-
-    [Fact]
-    public async Task A_host_signs_and_validates_with_the_key_registered_for_it_and_a_later_change_to_the_process_environment_does_not_reach_it()
-    {
-        await WithKeyRegisteredThenEnvironmentChangedAsync(FirstKey, SecondKey, new Dictionary<string, string?>(), async host =>
-        {
-            var token = MintOn(host, Guid.NewGuid());
-
-            (await VerifiesWithAsync(token, FirstKey)).Should().BeTrue("the key in the process environment when the host was registered signs");
-            (await VerifiesWithAsync(token, SecondKey)).Should().BeFalse("a variable set after that does not");
-
-            var options = host.Services.GetRequiredService<IOptionsFactory<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>>()
-                .Create(Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme);
-            var signingKey = options.TokenValidationParameters.IssuerSigningKey
-                .Should().BeOfType<Microsoft.IdentityModel.Tokens.SymmetricSecurityKey>().Subject;
-            signingKey.Key.Should().Equal(JwtKeySource.Bytes(FirstKey), "bearer validation uses the registered key too");
-        });
-    }
-
     private WebApplicationFactory<Program> ActionLinkHost(string key)
     {
         var host = factory.WithSettings(new Dictionary<string, string?>
@@ -258,28 +200,5 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
         ReadOn(second, secondLink!, now).Should().Be(entry, "a host reads what it issued");
         ReadOn(first, secondLink!, now).Should().BeNull();
         ReadOn(second, firstLink!, now).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task A_host_issues_action_links_from_the_key_registered_for_it_and_a_later_change_to_the_process_environment_does_not_reach_it()
-    {
-        var registeredReader = ActionLinkHost(FirstKey);
-        var laterReader = ActionLinkHost(SecondKey);
-        var now = DateTimeOffset.UtcNow;
-        var entry = Guid.NewGuid();
-
-        await WithKeyRegisteredThenEnvironmentChangedAsync(
-            FirstKey,
-            SecondKey,
-            new Dictionary<string, string?> { [ActionLinkTokenIssuer.EnabledKey] = "true" },
-            host =>
-            {
-                var link = IssueOn(host, entry, now);
-
-                link.Should().NotBeNullOrEmpty("the host still has the key it was registered with");
-                ReadOn(registeredReader, link!, now).Should().Be(entry, "the link is signed with the registered key");
-                ReadOn(laterReader, link!, now).Should().BeNull("it is not signed with a key set in the environment afterwards");
-                return Task.CompletedTask;
-            });
     }
 }

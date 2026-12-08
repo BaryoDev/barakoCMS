@@ -35,7 +35,7 @@ internal sealed record ActionLinkClaims(
 ///
 /// A token is never logged, and nothing here takes a logger.
 /// </remarks>
-internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, TenantContext tenant, JwtKeyFallback? fallback = null)
+internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, TenantContext tenant, JwtKeyFallback fallback)
 {
     public const string EnabledKey = "Workflows:ActionLinks:Enabled";
     public const string ExpiryHoursKey = "Workflows:ActionLinks:ExpiryHours";

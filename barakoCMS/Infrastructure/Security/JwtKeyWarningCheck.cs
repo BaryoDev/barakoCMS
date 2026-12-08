@@ -7,7 +7,7 @@ namespace barakoCMS.Infrastructure.Security;
 /// that hosts core as a package sees it without a process-wide Serilog logger.
 /// </summary>
 internal sealed class JwtKeyWarningCheck(
-    IConfiguration configuration, ILogger<JwtKeyWarningCheck> logger, JwtKeyFallback? fallback = null) : IHostedService
+    IConfiguration configuration, ILogger<JwtKeyWarningCheck> logger, JwtKeyFallback fallback) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {

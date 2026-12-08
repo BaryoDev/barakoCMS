@@ -29,7 +29,7 @@ Where the app answers and how it names itself.
 | `Blueprints:Path` | `Blueprints__Path` | none | A folder path. | Unset or blank: no extra blueprints are loaded. |
 | `Swagger:Enabled` | `Swagger__Enabled` | true in Development, false elsewhere | true or false. | Blank or malformed throws at start. |
 | `Serilog:WriteToFile` | `Serilog__WriteToFile` | false | true or false. | Blank or malformed throws at start. |
-| `Serilog:PreserveStaticLogger` | `Serilog__PreserveStaticLogger` | false | true or false. | For a host built inside a test process. True leaves Serilog's static logger alone: no bootstrap logger is installed and nothing is closed when the host stops. Blank or malformed is read as false. |
+| `Serilog:PreserveStaticLogger` | `Serilog__PreserveStaticLogger` | false | true or false. | For a host built inside a test process, not for a real deployment. True leaves Serilog's static logger alone: no bootstrap logger is installed and nothing is closed when the host stops. In a real process that also silences the message written when start fails, because nothing is logging yet. Blank or malformed is read as false. |
 | `HealthChecksUI:Enabled` | `HealthChecksUI__Enabled` | false | true or false. | No effect. The dashboard was removed, and a true value only logs a warning. Blank or malformed throws on the request or job that reads it. |
 
 ### Database and tenancy
