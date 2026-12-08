@@ -40,20 +40,10 @@ internal static class RetentionSweeper
         CancellationToken ct,
         Func<IDocumentSession, CancellationToken, Task<int>>? beforeDeletes = null)
     {
-        await using var lease = await AdvisoryLease.AcquireAsync(store, lockKey, ct);
+        await using var lease = await TryLeaseAsync(store, config, lockKey, logger, label, ct);
         if (lease is null)
         {
-            logger.LogDebug("Another instance is sweeping {Label}; skipping this tick.", label);
             return new RetentionSweepResult(false, 0, 0, 0);
-        }
-
-        if (lease.PoolerSuspected)
-        {
-            AdvisoryLease.ReportPooler(logger, lockKey);
-            if (AdvisoryLease.RefuseBehindPooler(config))
-            {
-                return new RetentionSweepResult(false, 0, 0, 0);
-            }
         }
 
         var removed = 0;
@@ -89,6 +79,66 @@ internal static class RetentionSweeper
         }
 
         return new RetentionSweepResult(held, removed, swept, skipped);
+    }
+
+    /// <summary>
+    /// Runs one pass over a document type stored once for the deployment, in the default partition, if
+    /// no other node holds <paramref name="lockKey"/>. For rows with no tenant partition of their own,
+    /// where a walk over the tenants would visit the same rows once per tenant.
+    /// </summary>
+    public static async Task<RetentionSweepResult> TrySweepGlobalAsync(
+        IDocumentStore store,
+        IConfiguration config,
+        long lockKey,
+        IReadOnlyList<RetentionDeclaration> declarations,
+        DateTimeOffset nowUtc,
+        ILogger logger,
+        string label,
+        CancellationToken ct)
+    {
+        await using var lease = await TryLeaseAsync(store, config, lockKey, logger, label, ct);
+        if (lease is null)
+        {
+            return new RetentionSweepResult(false, 0, 0, 0);
+        }
+
+        await using var session = store.LightweightSession();
+        if (!await AnyRowsAsync(session, declarations, ct))
+        {
+            return new RetentionSweepResult(true, 0, 0, 1);
+        }
+
+        var removed = await SweepSessionAsync(session, session.TenantId, declarations, nowUtc, ct);
+        if (removed > 0)
+        {
+            logger.LogInformation("{Label} retention removed {Count} row(s)", label, removed);
+        }
+
+        return new RetentionSweepResult(true, removed, 1, 0);
+    }
+
+    /// <summary>The lease, or null when another node holds the lock or this one sits behind a pooler it refuses.</summary>
+    private static async Task<AdvisoryLease?> TryLeaseAsync(
+        IDocumentStore store, IConfiguration config, long lockKey, ILogger logger, string label, CancellationToken ct)
+    {
+        var lease = await AdvisoryLease.AcquireAsync(store, lockKey, ct);
+        if (lease is null)
+        {
+            logger.LogDebug("Another instance is sweeping {Label}; skipping this tick.", label);
+            return null;
+        }
+
+        if (lease.PoolerSuspected)
+        {
+            AdvisoryLease.ReportPooler(logger, lockKey);
+            if (AdvisoryLease.RefuseBehindPooler(config))
+            {
+                await lease.DisposeAsync();
+                return null;
+            }
+        }
+
+        return lease;
     }
 
     /// <summary>Runs every declaration against one session's partition. No lock, no tenant walk.</summary>

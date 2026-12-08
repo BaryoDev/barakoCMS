@@ -155,9 +155,12 @@ connector. One planned as an update that finds the connector deleted since answe
 telling the caller to plan again, and does not erase it. A test that finds the connector erased
 while the probe was out answers 404 and records nothing.
 
-The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. There is no
-automatic purge window yet; that waits for the retention primitive. Erasing a tenant is not built
-yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
+The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. A connector
+deleted longer than `Retention:DeletedObjectDays` (30 days by default) is erased by a timed sweep, with
+its secrets, under the slug's lock and with a `connector.erased` row whose reason is `retention window`
+and whose actor is `retention`. A connector restored first is live and is not touched. `0` or less
+turns the sweep off. See [configuration.md](configuration.md#deleted-objects). Erasing a tenant is not
+built yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
 
 **Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
 and sends through a deleted connector as if it were live. Erase what should stay gone before
@@ -532,9 +535,11 @@ preview, and a request definition that names it reports the query as missing. It
 - Saving a query over a deleted slug replaces the deleted one, as a create after a delete always
   did.
 
-Restore and erase need the same capability as delete (`ManageQueries`). There is no automatic purge
-window yet; that waits for the retention primitive in #622. Roles and user groups behave the same
-way (docs/access-control.md), and so do connectors (above) and request definitions (below).
+Restore and erase need the same capability as delete (`ManageQueries`). Saving, restoring and erasing
+one slug run one after another. A query deleted longer than `Retention:DeletedObjectDays` (30 days by
+default) is erased by the timed sweep, audited as `query.erased` with the reason `retention window`.
+Roles and user groups behave the same way (docs/access-control.md), and so do connectors (above) and
+request definitions (below).
 
 ## Deleting a request definition
 
@@ -573,8 +578,10 @@ a new one, and a restore never brings back what an erase just removed. A save an
 take the lock of the connector they name, after the request's own and before they read it, so a
 request cannot commit live naming a connector that was deleted at that moment.
 
-The audit log records `request.deleted`, `request.restored` and `request.erased`. There is no
-automatic purge window yet; that waits for the retention primitive in #622.
+The audit log records `request.deleted`, `request.restored` and `request.erased`. A request deleted
+longer than `Retention:DeletedObjectDays` (30 days by default) is erased by the timed sweep under the
+slug's lock, audited as `request.erased` with the reason `retention window`. `0` or less turns the
+sweep off. See [configuration.md](configuration.md#deleted-objects).
 
 **Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
 and runs a deleted request as if it were live. Erase what should stay gone before rolling back. No

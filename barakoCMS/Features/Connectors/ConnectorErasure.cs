@@ -22,6 +22,22 @@ internal static class ConnectorErasure
     }
 
     /// <summary>
+    /// The whole erase: the connector and every secret it holds, and the <c>connector.erased</c>
+    /// audit row with the grant it had. The erase route and the retention sweep both call this, so
+    /// the secrets go with the connector either way. The caller holds the slug's lock and saves.
+    /// </summary>
+    internal static async Task EraseAsync(
+        IDocumentSession session, string tenantSlug, Connector connector, ClaimsPrincipal user, string? reason, CancellationToken ct)
+    {
+        await QueueEraseAsync(session, connector, ct);
+
+        var extra = ConnectorGate.WithGrants(null, connector.AllowedFields, null);
+        if (reason is not null) extra["reason"] = reason;
+
+        await ConnectorGate.AuditAsync(session, tenantSlug, "connector.erased", connector, user, extra: extra, ct: ct);
+    }
+
+    /// <summary>
     /// Frees a slug a deleted connector still holds, so a new connector can take it, as it always
     /// could after a delete. Queues the delete of the deleted connector and its secrets and the
     /// audit row, and returns whether there was one. The caller stores the new connector, under a

@@ -691,7 +691,16 @@ roles cannot be deleted so they cannot reach any of this.
 **Rolling back.** A release before this one does not know the deleted marker, so it lists, reads and
 assigns a deleted role or group as if it were live. Erase what should stay gone before rolling back.
 
-There is no automatic purge window yet. That waits for the retention primitive in #622.
+**Purge window.** A timed sweep erases what has been deleted longer than `Retention:DeletedObjectDays`
+(30 by default). It covers roles, user groups, saved queries, connectors and request definitions, and
+it erases through the same code the erase route runs: the same lock, and the audit row `role.erased`,
+`usergroup.erased`, `query.erased`, `connector.erased` or `request.erased` with the reason
+`retention window` and the actor `retention`. An object restored before the sweep reaches it is live
+and is never touched, whatever its old delete date. A restore and the sweep of one object run one after
+another, so one of them wins and the other finds what it left. The sweep erases a deleted role whatever
+its owner. That includes a platform role, which the route refuses to a caller without `manage_platform_roles`. `0` or less
+turns the sweep off and keeps every deleted object until someone erases it. See
+[configuration.md](configuration.md#deleted-objects).
 
 Saved queries, connectors and request definitions delete the same way, with a deleted list, a
 restore and an erase under the capability that deletes them. A connector keeps its encrypted secrets
@@ -1262,7 +1271,7 @@ display prefix.
 | Role changed | `role.updated` | `name`, `nameBefore`, `capabilitiesBefore`, `capabilitiesAfter`, `permissionsBefore`, `permissionsAfter`, `conditionsChanged`; `capabilitiesAdded` and `capabilitiesRemoved` when the lists differ; `conditionsChangedIn` when a condition changed |
 | Role deleted | `role.deleted` | `name`, `capabilities`, `permissions` |
 | Role restored | `role.restored` | `name`, `capabilities`, `permissions` |
-| Role erased | `role.erased` | `name`, `capabilities`, `permissions`; `name`, `reason` when a new role took the name |
+| Role erased | `role.erased` | `name`, `capabilities`, `permissions`; `name`, `reason` when a new role took the name; the same as the route with `reason` `retention window` when the sweep erased it |
 | Global role given to a user | `user.role.assigned` | `roleId`, `roleName` |
 | Global role taken from a user | `user.role.removed` | `roleId`, `roleName` |
 | A user's MFA reset by an administrator | `auth.mfa.reset` | `reason` |

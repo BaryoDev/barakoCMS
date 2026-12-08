@@ -672,6 +672,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.TenantScopedAdminTests"] = "TenantScopedAdminTests.cs",
         ["BarakoCMS.Tests.TenantSettingsTests"] = "TenantSettingsTests.cs",
         ["BarakoCMS.Tests.TestHostMetricsIsolationTests"] = "TestHostMetricsIsolationTests.cs",
+        ["BarakoCMS.Tests.TimedPurgeSweepTests"] = "TimedPurgeSweepTests.cs",
         ["BarakoCMS.Tests.TokenCleanupTests"] = "TokenCleanupTests.cs",
         ["BarakoCMS.Tests.TokenRevocationFailureTests"] = "TokenRevocationFailureTests.cs",
         ["BarakoCMS.Tests.TransactionalEnqueueTests"] = "TransactionalEnqueueTests.cs",

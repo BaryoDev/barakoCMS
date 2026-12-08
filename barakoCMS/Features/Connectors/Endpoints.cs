@@ -585,10 +585,7 @@ internal sealed class EraseConnectorEndpoint(
             return;
         }
 
-        await ConnectorErasure.QueueEraseAsync(session, connector, ct);
-
-        await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.erased", connector, User,
-            extra: ConnectorGate.WithGrants(null, connector.AllowedFields, null), ct: ct);
+        await ConnectorErasure.EraseAsync(session, tenant.Slug, connector, User, reason: null, ct);
         await session.SaveChangesAsync(ct);
 
         await Send.NoContentAsync(ct);

@@ -234,6 +234,22 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | `Webhooks:DeliveryLogRetentionDays` | `Webhooks__DeliveryLogRetentionDays` | 30 | Days. 0 or less keeps the log forever. | Blank or malformed throws on the request or job that reads it. |
 | `Webhooks:ResponseBodyRetentionHours` | `Webhooks__ResponseBodyRetentionHours` | 24 | Hours. 0 or less keeps the bodies forever. | Blank or malformed throws on the request or job that reads it. |
 
+### Deleted objects
+
+A deleted role, user group, saved query, connector or request definition is kept until someone erases
+it or this window passes. The sweep runs once an hour and erases each object through the same code its
+erase route runs, so a connector's secrets go with it and the audit row is `<type>.erased` with the
+reason `retention window`. It takes at most 500 objects of each type per tenant per pass, oldest first,
+and the rest wait for the next pass. It reads the window as days since the object was deleted. An
+object restored before the sweep reaches it is live and is not touched.
+
+| Key | Environment variable | Default | Allowed | Blank or malformed |
+|---|---|---|---|---|
+| `Retention:DeletedObjectDays` | `Retention__DeletedObjectDays` | 30 | Days. 0 or less turns the sweep off and keeps deleted objects until someone erases them. | Blank or malformed throws on the request or job that reads it. |
+
+Zero means off, not erase now, as it does for the other retention windows here: keeping is the mistake
+that can be recovered from.
+
 ### Delivery and caching
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |

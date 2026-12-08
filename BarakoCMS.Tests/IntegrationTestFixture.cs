@@ -534,6 +534,20 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
             services.Remove(idempotencyRetention);
 
+            // The deleted object sweep, for the same reason: it erases what a test deleted on
+            // purpose and is waiting to restore or erase itself, and the tests that cover it run
+            // the sweep on a fixed clock.
+            var deletedObjectRetention = services.SingleOrDefault(d =>
+                d.ImplementationType == typeof(barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService));
+            if (deletedObjectRetention is null)
+            {
+                throw new InvalidOperationException(
+                    "DeletedObjectRetentionService is no longer registered the way this fixture expects, "
+                  + "so the deleted object sweep may still be running in tests.");
+            }
+
+            services.Remove(deletedObjectRetention);
+
             // The startup pass that redacts stored execution logs, for the same reason: it would
             // rewrite a log a test seeded unredacted on purpose, before the test gets to look at it.
             var logRedaction = services.SingleOrDefault(d =>
