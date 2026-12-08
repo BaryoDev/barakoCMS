@@ -105,6 +105,7 @@ public static class ServiceCollectionExtensions
         AddHealthChecksDashboard(configuration);
 
         LegacyEmailKeyCheck.WarnIfIgnored(services, configuration);
+        KubernetesModuleCheck.WarnIfMissing(services, configuration);
 
         return services;
     }
@@ -1860,6 +1861,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<barakoCMS.Infrastructure.Security.SecretRewrapService>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.StoredValidationRulesNotice>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.StoredReferenceConditionsNotice>();
+        services.AddHostedService<barakoCMS.Infrastructure.Services.StoredKubernetesSettingNotice>();
         services.AddHostedService<barakoCMS.Features.Workflows.WorkflowExecutionLogRedactionService>();
         services.AddHostedService<barakoCMS.Features.WebhookDeliveries.WebhookDeliveryRetentionService>();
         services.AddHostedService<barakoCMS.Features.Workflows.Outbox.OutboxSender>();
@@ -1989,7 +1991,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Infrastructure.Services.ILifecycleScanner, barakoCMS.Infrastructure.Services.LifecycleModuleScanner>();
         services.AddScoped<barakoCMS.Infrastructure.Services.LifecycleEditChecks>();
         services.AddScoped<barakoCMS.Features.ContentType.Blueprints.BlueprintCatalog>();
-        services.AddSingleton<IKubernetesMonitorService, KubernetesMonitorService>();
         services.AddSingleton<IMetricsService, MetricsService>();
         // IBackupService and BackupService were removed in 4.0. Both were registered here and
         // called by nothing, repo-wide, so reading the codebase suggested the application backed

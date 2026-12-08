@@ -56,6 +56,9 @@
          content type's public-delivery flag as a result. -->
     <ProjectReference Include="..\BarakoCMS.Portability\BarakoCMS.Portability.csproj" />
     <ProjectReference Include="..\BarakoCMS.Import\BarakoCMS.Import.csproj" />
+    <!-- Referenced so its tests can start a host that runs it. IntegrationTestFixture does not
+         register it, so the core host here is the one without the module. -->
+    <ProjectReference Include="..\BarakoCMS.Kubernetes\BarakoCMS.Kubernetes.csproj" />
     <!-- The packable test host a third-party module tests on. Its own tests run it against
          Portability, so the harness is proved on a real module before anyone outside installs it. -->
     <ProjectReference Include="..\BarakoCMS.Testing\BarakoCMS.Testing.csproj" />

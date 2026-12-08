@@ -676,7 +676,6 @@ public class ApiKeyIntegrationTests
 
     [Theory]
     [InlineData("/api/monitoring/metrics")]
-    [InlineData("/api/monitoring/k8s")]
     public async Task A_monitor_read_key_is_refused_the_other_monitoring_routes(string path)
     {
         var (userId, _) = await SuperAdminAsync();

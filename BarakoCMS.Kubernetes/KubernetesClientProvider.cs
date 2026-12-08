@@ -1,6 +1,7 @@
-using k8s;
+using Microsoft.Extensions.Logging;
+using KubeClient = k8s.Kubernetes;
 
-namespace barakoCMS.Infrastructure.Services;
+namespace BarakoCMS.Kubernetes;
 
 /// <summary>
 /// Hands out a Kubernetes client, rebuilding it after a failure instead of giving up for good.
@@ -9,7 +10,7 @@ namespace barakoCMS.Infrastructure.Services;
 /// The monitor used to build its client once in the constructor and latch a static bool on failure.
 /// The service is a singleton, so one API-server hiccup at pod start disabled Kubernetes monitoring
 /// for the whole process lifetime, with a restart as the only recovery. Blips at pod start are
-/// normal in the environment this feature targets. See issue #264.
+/// normal in the environment this feature targets.
 ///
 /// Two failure kinds, deliberately treated differently:
 ///
@@ -25,17 +26,17 @@ internal sealed class KubernetesClientProvider
     internal static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan UnconfiguredInterval = TimeSpan.FromMinutes(5);
 
-    private readonly Func<Kubernetes?> _factory;
+    private readonly Func<KubeClient?> _factory;
     private readonly Func<DateTimeOffset> _clock;
     private readonly ILogger _logger;
     private readonly object _gate = new();
 
-    private Kubernetes? _client;
+    private KubeClient? _client;
     private DateTimeOffset _nextAttempt = DateTimeOffset.MinValue;
     private TimeSpan _backoff = MinBackoff;
     private bool _loggedUnconfigured;
 
-    public KubernetesClientProvider(Func<Kubernetes?> factory, ILogger logger, Func<DateTimeOffset>? clock = null)
+    public KubernetesClientProvider(Func<KubeClient?> factory, ILogger logger, Func<DateTimeOffset>? clock = null)
     {
         _factory = factory;
         _logger = logger;
@@ -45,7 +46,7 @@ internal sealed class KubernetesClientProvider
     /// <summary>How many times the factory has been called. For tests.</summary>
     internal int Attempts { get; private set; }
 
-    public Kubernetes? GetClient()
+    public KubeClient? GetClient()
     {
         lock (_gate)
         {

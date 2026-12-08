@@ -22,7 +22,7 @@ running the published `4.1.0` image. Claims about a platform's own behaviour are
 | User | Non-root (`app`, uid 1654) |
 | Entrypoint | `dotnet BarakoCMS.Suite.dll` |
 
-`barako-cms` is built from `Dockerfile.suite` and carries every module. `barako-cms-decaf` is built
+`barako-cms` is built from `Dockerfile.suite` and carries every module except `BarakoCMS.Kubernetes`. `barako-cms-decaf` is built
 from `Dockerfile` and carries the core only. Both are published by `.github/workflows/release.yml`,
 which refuses to publish a version tag unless both architectures are in its manifest.
 

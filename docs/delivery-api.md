@@ -875,7 +875,7 @@ Each release attaches `openapi-<version>.json`, the reference for that release w
 instance's content types. The release job starts the Suite host (the host the published image runs)
 against an empty database with Swagger on, so the file covers core plus the modules that host
 carries: Import, Files, Files.S3, Email.Smtp, ExternalAuth, FeatureFlags, Portability, AI, Diagnostics
-and Pages. It has no per-type delivery paths because the database it was taken from has no content
+and Pages. The Kubernetes module is not in that host, so its route is not in the file. It has no per-type delivery paths because the database it was taken from has no content
 types. The job fails when the file differs from `openapi/baseline.json`, when it is empty, or when it
 has no paths. `scripts/openapi-fetch.sh` writes it, and the same script refreshes the baseline. CI makes
 the same byte comparison on every pull request, so a change that adds an endpoint refreshes

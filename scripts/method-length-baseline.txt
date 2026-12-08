@@ -10,6 +10,7 @@
 92 BarakoCMS.ExternalAuth/SocialSignIn.cs::SocialSignIn.IssueForUserAsync
 91 BarakoCMS.Files/Features/Upload/Endpoint.cs::Endpoint.HandleAsync
 124 BarakoCMS.Files/SkiaImageResizer.cs::SkiaImageResizer.ResizeAsync
+87 BarakoCMS.Kubernetes/KubernetesMonitorService.cs::KubernetesMonitorService.GetClusterStatusAsync
 96 barakoCMS/Core/Validation/FieldRules.cs::FieldRules.DefinitionErrors
 90 barakoCMS/Core/Validation/FieldRules.cs::FieldRules.ValueErrors
 82 barakoCMS/Core/Validation/UniquenessRules.cs::UniquenessRules.Problems
@@ -83,7 +84,6 @@
 111 barakoCMS/Infrastructure/Services/ContentTypeValidatorService.cs::ContentTypeValidatorService.Validate
 77 barakoCMS/Infrastructure/Services/ContentUniqueness.cs::ContentUniqueness.TryRead
 73 barakoCMS/Infrastructure/Services/ContentValidatorService.cs::ContentValidatorService.ValidateFieldsAsync
-87 barakoCMS/Infrastructure/Services/KubernetesMonitorService.cs::KubernetesMonitorService.GetClusterStatusAsync
 78 barakoCMS/Infrastructure/Services/PermissionPredicateCompiler.cs::PermissionPredicateCompiler.TryCompileOperator
 121 barakoCMS/Infrastructure/Services/PermissionPredicateCompiler.cs::PermissionPredicateCompiler.TryCompileRule
 88 barakoCMS/Infrastructure/Services/PermissionResolver.References.cs::PermissionResolver.ResolveAsync

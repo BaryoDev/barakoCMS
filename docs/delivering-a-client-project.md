@@ -157,7 +157,7 @@ API on `http://localhost:5005`, health on `http://localhost:5005/health`. The co
 [barakoBrew](https://github.com/BaryoDev/barakoBrew), in its own repository; it runs against this
 same image.
 
-The quickstart image is the full suite, so every module is present and each one stays off or on a
+The quickstart image is the full suite, so every module except Kubernetes is present and each one stays off or on a
 mock until you give it keys. That is the right default while you are still finding out what the
 client needs. Section 9 covers what picking a smaller set costs you later.
 
@@ -744,9 +744,12 @@ Delivery-specific things to get right at this point:
 
 Modules are optional NuGet packages layered on the core. Two ways to run them.
 
-**The suite image** (`ghcr.io/baryodev/barako-cms`) ships every module and each stays off or on a
+**The suite image** (`ghcr.io/baryodev/barako-cms`) ships every module except `BarakoCMS.Kubernetes` and each stays off or on a
 mock until its keys are set. Turning one on is adding environment variables and restarting. This is
 the default and the cheap answer: an empty but valid `.env` boots a working CMS you can grow into.
+`BarakoCMS.Kubernetes` (cluster status at `GET /api/monitoring/k8s`) is not in it, so the cluster
+client stays out of the image. To have it, run your own host as below and add
+`dotnet add package BarakoCMS.Kubernetes`.
 
 **The lean core** (`ghcr.io/baryodev/barako-cms-decaf`) ships nothing, and you reference the modules
 you want from your own host. The package reference plus a restart is the install:

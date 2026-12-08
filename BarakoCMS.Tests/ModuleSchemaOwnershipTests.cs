@@ -129,6 +129,7 @@ public class ModuleSchemaOwnershipTests
             typeof(BarakoCMS.Files.FilesModule),
             typeof(BarakoCMS.Files.S3.S3FilesModule),
             typeof(BarakoCMS.Import.ImportModule),
+            typeof(BarakoCMS.Kubernetes.KubernetesModule),
             typeof(BarakoCMS.Pages.PagesModule),
             typeof(BarakoCMS.Portability.PortabilityModule),
             typeof(BarakoCMS.Testing.Fixture.FixtureModule),

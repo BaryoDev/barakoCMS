@@ -1048,11 +1048,6 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
-      "YamlDotNet": {
-        "type": "Transitive",
-        "resolved": "18.1.0",
-        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
-      },
       "BarakoCMS": {
         "type": "Project",
         "dependencies": {
@@ -1069,7 +1064,6 @@
           "FastEndpoints.Swagger": "[8.3.0, )",
           "IdentityModel": "[7.0.0, )",
           "JasperFx": "[2.102.0, )",
-          "KubernetesClient": "[21.0.41, )",
           "Markdig": "[1.6.0, )",
           "Marten": "[9.64.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.15, )",
@@ -1169,6 +1163,16 @@
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
           "Talaan": "[0.5.0, )"
+        }
+      },
+      "barakocms.kubernetes": {
+        "type": "Project",
+        "dependencies": {
+          "BarakoCMS": "[5.9.0, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
+          "KubernetesClient": "[21.0.41, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
         }
       },
       "barakocms.pages": {
@@ -1496,6 +1500,12 @@
         "dependencies": {
           "xunit.v3.common": "[4.0.3]"
         }
+      },
+      "YamlDotNet": {
+        "type": "CentralTransitive",
+        "requested": "[18.1.0, )",
+        "resolved": "18.1.0",
+        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
       }
     }
   }

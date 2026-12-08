@@ -20,6 +20,8 @@ public class ApiKeyScopeRoutingTests
         ApiKeyScopeProcessor.RequiredScopes(path, isWrite: true).Should().BeNull();
     }
 
+    // The scope rule is core's and runs for every endpoint, including a module's: the Kubernetes
+    // module serves /api/monitoring/k8s, and a monitor:read key must still not reach it.
     [Theory]
     [InlineData("/api/monitoring/health/x")]
     [InlineData("/api/monitoring/metrics")]

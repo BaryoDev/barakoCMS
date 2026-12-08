@@ -11288,56 +11288,6 @@
           "Verified"
         ]
       },
-      "BarakoCMSInfrastructureServicesClusterStatus": {
-        "additionalProperties": false,
-        "properties": {
-          "connectionMethod": {
-            "type": "string"
-          },
-          "deployments": {
-            "items": {
-              "$ref": "#/components/schemas/BarakoCMSInfrastructureServicesDeploymentInfo"
-            },
-            "type": "array"
-          },
-          "error": {
-            "type": "string"
-          },
-          "isConnected": {
-            "type": "boolean"
-          },
-          "isInCluster": {
-            "type": "boolean"
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/BarakoCMSInfrastructureServicesNodeInfo"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "BarakoCMSInfrastructureServicesDeploymentInfo": {
-        "additionalProperties": false,
-        "properties": {
-          "available": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "name": {
-            "type": "string"
-          },
-          "namespace": {
-            "type": "string"
-          },
-          "replicas": {
-            "format": "int32",
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
       "BarakoCMSInfrastructureServicesLifecycleBlocker": {
         "additionalProperties": false,
         "description": "One thing the edit would break, or for a warning, leave dangling.",
@@ -11448,24 +11398,6 @@
           "requests": {
             "format": "int64",
             "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "BarakoCMSInfrastructureServicesNodeInfo": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
           }
         },
         "type": "object"
@@ -22923,34 +22855,6 @@
           },
           "403": {
             "description": "Forbidden"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "tags": [
-          "Monitoring"
-        ]
-      }
-    },
-    "/api/monitoring/k8s": {
-      "get": {
-        "operationId": "barakoCMSFeaturesMonitoringKubernetesEndpoint",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSInfrastructureServicesClusterStatus"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "description": "Unauthorized"
           }
         },
         "security": [

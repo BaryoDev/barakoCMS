@@ -431,6 +431,14 @@ Limits for spreadsheet and CSV import. These keys sit at the root. Every limit h
 | `Import:MaxStoredSheets` | `Import__MaxStoredSheets` | 10 | Greater than 0. | Analyzed sheets one user keeps in one tenant; the oldest go first. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheetsPerTenant` | `Import__MaxStoredSheetsPerTenant` | 100 | Greater than 0. | Unexpired analyzed sheets one tenant holds; past it analyze keeps nothing. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
 
+## Module: Kubernetes
+
+Cluster status for `GET /api/monitoring/k8s`. Neither published image includes this module: reference the package in your own host. The switch can also be stored through `POST /api/settings` as `Kubernetes__Enabled`, and a stored value wins over configuration.
+
+| Key | Environment variable | Default | Allowed | Blank or malformed |
+|---|---|---|---|---|
+| `Kubernetes:Enabled` | `Kubernetes__Enabled` | false | true or false. | Blank or anything but true reads as off. Core logs a warning at start when it is on and the module is not loaded. |
+
 ## Module: Pages
 
 Settings live under Modules:Pages.

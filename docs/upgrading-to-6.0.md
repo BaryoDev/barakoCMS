@@ -130,6 +130,30 @@ request was refused and names the receiver. Name a `TimestampHeader`, so the sen
 receiver that sets `AllowBodyOnlySignature` to `true` on the `InboundWebhookRequest` it builds, in
 code, which keeps the body-only check. There is no connector setting for it. Svix is unchanged.
 
+**Add `BarakoCMS.Kubernetes` if you read cluster status
+([#746](https://github.com/BaryoDev/barakoCMS/issues/746)).** `GET /api/monitoring/k8s` is not part
+of the core any more, so the core carries no Kubernetes client. The route, `KubernetesClientProvider`
+and the monitor moved to the new `BarakoCMS.Kubernetes` package, with the same capability
+(`view_monitoring`), the same response and an HTTP contract version of 1. This is a change to the
+admin API contract, which is 17 in 6.0 either way. Neither published image includes the module, so
+`barako-cms` and `barako-cms-decaf` both answer 404 for the route. If you read cluster status, run
+your own host with the package referenced, the way you add any module that is not in the image
+(section 9 of `docs/delivering-a-client-project.md`), and restart:
+
+```sh
+dotnet add package BarakoCMS.Kubernetes
+```
+
+If `BarakoCMS:Modules:Enabled` is set, add `Kubernetes` to it. The `Kubernetes__Enabled` switch is
+unchanged and still off by default. Without the module, a host that has `Kubernetes:Enabled` set to
+`true`, in configuration or as a setting saved through `POST /api/settings`, logs one warning at startup
+naming the package, and `POST /api/settings` refuses a
+`Kubernetes__` key with a message that names it. Saving `false`, or an empty value, is still
+accepted for a switch that was stored earlier, so it can be turned off. The monitor and the client
+provider log under `BarakoCMS.Kubernetes` now, so move any Serilog override you had for
+`barakoCMS.Infrastructure.Services`. barakoBrew already hides its Kubernetes panel
+on a 404 from the route, so the console needs no change.
+
 ## Limits and checks that start differently
 
 **Kestrel limits are tighter ([#1443](https://github.com/BaryoDev/barakoCMS/pull/1443)).** The

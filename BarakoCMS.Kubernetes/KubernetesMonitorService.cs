@@ -1,37 +1,16 @@
+using barakoCMS.Infrastructure.Services;
 using k8s;
-using k8s.Models;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using KubeClient = k8s.Kubernetes;
 
-namespace barakoCMS.Infrastructure.Services;
+namespace BarakoCMS.Kubernetes;
 
 public interface IKubernetesMonitorService
 {
     Task<ClusterStatus> GetClusterStatusAsync();
-}
-
-public class ClusterStatus
-{
-    public bool IsInCluster { get; set; }
-    public bool IsConnected { get; set; }
-    public string ConnectionMethod { get; set; } = "None";
-    public List<NodeInfo> Nodes { get; set; } = new();
-    public List<DeploymentInfo> Deployments { get; set; } = new();
-    public string Error { get; set; } = string.Empty;
-}
-
-public class NodeInfo
-{
-    public string Name { get; set; } = string.Empty;
-    public string Status { get; set; } = string.Empty;
-    public string Role { get; set; } = string.Empty;
-    public string Version { get; set; } = string.Empty;
-}
-
-public class DeploymentInfo
-{
-    public string Name { get; set; } = string.Empty;
-    public string Namespace { get; set; } = string.Empty;
-    public int Replicas { get; set; }
-    public int Available { get; set; }
 }
 
 public class KubernetesMonitorService : IKubernetesMonitorService
@@ -55,20 +34,20 @@ public class KubernetesMonitorService : IKubernetesMonitorService
     /// Returns null when there is nothing to connect to, and throws when a connection was
     /// configured and could not be built. KubernetesClientProvider retries those two differently.
     /// </summary>
-    private Kubernetes? BuildClient()
+    private KubeClient? BuildClient()
     {
         if (KubernetesClientConfiguration.IsInCluster())
         {
             var config = KubernetesClientConfiguration.InClusterConfig();
             _logger.LogInformation("Kubernetes client initialized using InCluster configuration.");
-            return new Kubernetes(config);
+            return new KubeClient(config);
         }
 
         try
         {
             var localConfig = KubernetesClientConfiguration.BuildConfigFromConfigFile();
             _logger.LogInformation("Kubernetes client initialized using local kubeconfig.");
-            return new Kubernetes(localConfig);
+            return new KubeClient(localConfig);
         }
         catch (Exception localEx)
         {

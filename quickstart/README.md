@@ -1,6 +1,6 @@
 # barakoCMS quickstart
 
-Run the barakoCMS API, the **full suite** (engine + every module), with **Postgres** from prebuilt
+Run the barakoCMS API, the **full suite** (engine + every module except Kubernetes cluster status), with **Postgres** from prebuilt
 images. No build step, no .NET toolchain. You edit one `.env` and start it.
 
 This is the API on its own, and its surface is Swagger. For the API with the console in front of
@@ -19,7 +19,7 @@ puts `ghcr.io/baryodev/barako-brew` in front of it.
   role the API connects as, which has no superuser. After a restore, run `docker compose up -d` so
   it runs again and gives that role the tables back.
 
-Every module is already in the image. Each one stays **off or on a safe mock** until you provide its
+Every module except `BarakoCMS.Kubernetes` is already in the image. Each one stays **off or on a safe mock** until you provide its
 keys, so an empty-but-valid `.env` boots a working CMS you can grow into.
 
 ## Run it

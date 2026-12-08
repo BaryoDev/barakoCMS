@@ -23,6 +23,8 @@
     "Features/ContentTypes/UniquenessExistingEntriesTests.cs": "raises a field's sensitivity, which queues a field change job through the process-wide JobQueues static, which every host start overwrites",
     "Features/Diagnostics/ClientErrorForwardingTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "Features/ExternalAuth/ExternalRoleMapTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
+    "Features/Kubernetes/KubernetesLegacyRoleTests.cs": "starts hosts of its own or checks the fixture itself, which a second live fixture would disturb",
+    "Features/Kubernetes/KubernetesStatusEndpointTests.cs": "starts hosts of its own or checks the fixture itself, which a second live fixture would disturb",
     "Features/Public/PublicListRoundTripTests.cs": "asserts on process-wide metrics or trace listeners that any parallel host would feed",
     "Features/Site/PrivateSiteCacheTests.cs": "asserts on process-wide metrics or trace listeners that any parallel host would feed",
     "Features/Site/PrivateSiteModeTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
