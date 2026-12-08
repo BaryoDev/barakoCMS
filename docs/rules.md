@@ -190,7 +190,9 @@ For a map, the inner conditions of `each` can check the keys:
 `state` reads the lifecycle state the entry is leaving (the stored state on an update, the `from`
 state on a transition, empty on a create), or the `ref` entry's state. An entry with no stored
 state, one that was never moved, reads as the initial state of its own type. A type with no
-lifecycle has no initial state, so such an entry reads empty.
+lifecycle has no initial state, so such an entry reads empty. Only the tenant's own content types are read, so an entry of an
+account-owned type with no stored state has no state for a rule, the same as for the schedule
+sweep and transitions.
 
 ```json
 { "kind": "state", "op": "in", "value": "Draft,Open" }

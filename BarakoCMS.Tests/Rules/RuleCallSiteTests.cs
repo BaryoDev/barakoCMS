@@ -408,6 +408,87 @@ public class RuleCallSiteTests(IntegrationTestFixture host)
         (await LoadAsync(id)).Data["Name"].ToString().Should().Be("Pills");
     }
 
+    private const string DraftRefusal = "A note is needed while in draft.";
+
+    /// <summary>A type whose save rule needs a Note while the entry is in its initial state, Draft.</summary>
+    private async Task<string> DraftRuleTypeAsync()
+    {
+        var rule = Rule("note", Cond("Note", "notEmpty"));
+        rule.InState = "Draft";
+        rule.Message = DraftRefusal;
+
+        var name = $"rcs{Guid.NewGuid():n}"[..20];
+        using var scope = host.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            DisplayName = "Memo",
+            Fields =
+            [
+                new FieldDefinition { Name = "Title", Type = "string", IsRequired = true },
+                new FieldDefinition { Name = "Note", Type = "string" },
+            ],
+            Lifecycle = new LifecycleDefinition { States = ["Draft", "Closed"], InitialState = "Draft" },
+            Rules = [rule],
+        });
+        await session.SaveChangesAsync();
+        return name;
+    }
+
+    /// <summary>
+    /// An entry made through the API, so it has its event stream, with its stored state then
+    /// replaced on the document. The create stamps the initial state, so a never-moved entry
+    /// cannot be made any other way.
+    /// </summary>
+    private async Task<Guid> MemoWithStateAsync(HttpClient admin, string type, string? state)
+    {
+        var res = await CreateAsync(admin, type, new() { ["Title"] = "a memo" });
+        res.IsSuccessStatusCode.Should().BeTrue(await res.Content.ReadAsStringAsync());
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var id = doc.RootElement.GetProperty("id").GetGuid();
+
+        using var scope = host.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var entry = (await session.LoadAsync<Content>(id))!;
+        entry.LifecycleState = state;
+        session.Store(entry);
+        await session.SaveChangesAsync();
+        (await LoadAsync(id)).LifecycleState.Should().Be(state);
+        return id;
+    }
+
+    [Fact]
+    public async Task Update_applies_a_rule_in_the_initial_state_to_an_entry_that_was_never_moved()
+    {
+        var admin = await AdminAsync();
+        var type = await DraftRuleTypeAsync();
+        var id = await MemoWithStateAsync(admin, type, null);
+
+        var res = await UpdateAsync(admin, id, new() { ["Title"] = "renamed" });
+
+        res.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await res.Content.ReadAsStringAsync());
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("errors")[0];
+        error.GetProperty("name").GetString().Should().Be("rules");
+        error.GetProperty("reason").GetString().Should().Be(DraftRefusal);
+        (await LoadAsync(id)).Data["Title"].ToString().Should().Be("a memo");
+    }
+
+    [Fact]
+    public async Task Update_does_not_apply_a_rule_in_the_initial_state_to_an_entry_in_another_state()
+    {
+        var admin = await AdminAsync();
+        var type = await DraftRuleTypeAsync();
+        var id = await MemoWithStateAsync(admin, type, "Closed");
+
+        var res = await UpdateAsync(admin, id, new() { ["Title"] = "renamed" });
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        (await LoadAsync(id)).Data["Title"].ToString().Should().Be("renamed");
+    }
+
     [Fact]
     public async Task Update_dry_run_reports_the_rule_failure()
     {
