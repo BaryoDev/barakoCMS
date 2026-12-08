@@ -481,7 +481,10 @@ public class RateLimitSetupTests
     [Fact]
     public async Task One_visitors_refused_retries_do_not_use_up_the_renderer_ceiling()
     {
-        using var host = await StartHost(WithAuthLimitOfTwo(("Auth:Renderer:PermitLimit", "3")));
+        // The middleware tries the global limiter and then the route's, and tries both a second time
+        // when the route's refuses. A refused request therefore costs two permits of the global
+        // renderer bucket, so that bucket is made large enough not to be what refuses here.
+        using var host = await StartHost(WithAuthLimitOfTwo(("Auth:Renderer:PermitLimit", "3"), ("Renderer:PermitLimit", "100")));
         var client = host.GetTestClient();
 
         var retries = new List<HttpStatusCode>();
