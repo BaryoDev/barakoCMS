@@ -8,6 +8,32 @@ Any signed-in caller may ask, and so may a `monitor:read` key (it acts as its ow
 capabilities decide the parts). A part the caller cannot read is `null`, never zero. Everything is
 for the caller's tenant, and every number is a count or a capped list.
 
+## Range
+
+`GET /api/overview?range=24h|7d|30d|90d` sets how far back the three counts that look back go:
+`counts.failedRuns`, `counts.bounces` and `counts.signIns`. Each is `{ current, prior }`, where
+`current` covers the range up to now and `prior` the same length before it. With no `range` the
+answer is the `24h` one, exactly as before. Any other value, including `7D` or an empty string,
+answers 400 with `Range must be one of: 24h, 7d, 30d, 90d.` on `range`.
+
+A row created exactly at the start of the range counts as current, not prior.
+
+The rest does not move with the range, because it says what is true now: `workflows` (`runs24h` and
+the success rate stay the last 24 hours), `health`, `needsYou` (the `workflows.failing` item still
+reads the last 24 hours) and `counts.publishesDue` (the next 24 hours).
+
+What a long range costs: `failedRuns` counts runs by status and creation time, `signIns` counts the
+tenant's `auth.login.succeeded` audit events by creation time (the tenant and time index finds the
+rows, the action is checked on each), and
+`bounces` is the email module's own count. All three are counts, never loaded rows, and none is
+capped. At `90d` the prior period reaches back 180 days. Two limits on what the prior period can
+show:
+
+- `WorkflowRunRetentionService` removes runs, failed ones after 90 days by default, so on a
+  deployment with retention on, a `90d` `prior` for `failedRuns` is short or zero.
+- Audit events have no retention, so `signIns` reads as far back as the tenant has them, and a busy
+  tenant pays for 180 days of that tenant's audit events at `90d`.
+
 ## Response
 
 | Field | Needs | Meaning |
@@ -16,9 +42,9 @@ for the caller's tenant, and every number is a count or a capped list.
 | `headline` | | `All systems normal`, or `1 warning` (`1 problem` when any is bad) |
 | `generatedAt` | | when it was read |
 | `counts.publishesDue` | content read | scheduled entries due in the next 24 hours, overdue ones included. `prior` is null, since a publish clears its time when it runs |
-| `counts.failedRuns` | `view_workflow_runs` | failed and partially failed runs in the last 24 hours, and the 24 before |
-| `counts.bounces` | `manage_email_settings` and an email module | bounces in the last 24 hours, and the 24 before |
-| `counts.signIns` | `view_audit_log` | successful sign-ins to the tenant, last 24 hours and the 24 before |
+| `counts.failedRuns` | `view_workflow_runs` | failed and partially failed runs in the range (24 hours by default), and the same length before it |
+| `counts.bounces` | `manage_email_settings` and an email module | bounces in the range, and the same length before it |
+| `counts.signIns` | `view_audit_log` | successful sign-ins to the tenant in the range, and the same length before it |
 | `workflows` | `view_workflow_runs` | `runs24h`, `successRate`, `verdict` and `summary`, the same facts as `GET /api/workflows/health` |
 | `health` | `view_monitoring` | `verdict` and `items`: API (with `version`, left out for an API key), Database (with `ms`), Storage, Runner, and Mail (only with `manage_email_settings` as well) |
 | `needsYou` | | items the caller may see, worst first then by id: `id`, `severity`, `text`, `ref`, `resolvable` |

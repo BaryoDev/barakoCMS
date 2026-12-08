@@ -6410,6 +6410,10 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesOverviewGetOverviewRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSFeaturesOverviewGetOverviewResponse": {
         "additionalProperties": false,
         "properties": {
@@ -6458,7 +6462,7 @@
       },
       "BarakoCMSFeaturesOverviewGetPeriodCount": {
         "additionalProperties": false,
-        "description": "A count for the last 24 hours and the same count for the 24 hours before, for \"+12% vs prior\".",
+        "description": "A count for the range asked for and the same count for the range of the same length before it, for \"+12% vs prior\".",
         "properties": {
           "current": {
             "format": "int32",
@@ -23088,6 +23092,17 @@
       "get": {
         "description": "Any signed-in caller may ask. Each part is left null for a caller who lacks what reads it, using\nthe same capabilities the routes behind it ask for: view_workflow_runs for the workflow\npart, view_monitoring for the health strip, view_audit_log for sign-ins,\nmanage_email_settings for bounces, and content read for the publish counts. The verdict\nis the worst of the parts the caller sees, so two callers can see different verdicts.\nEverything is a count or a capped list read for the caller's tenant, never a loaded document set.\nThe rules are in OverviewRules. The route is open to a monitor:read key.",
         "operationId": "barakoCMSFeaturesOverviewGetEndpoint",
+        "parameters": [
+          {
+            "description": "How far back the counts and their prior period go: 24h, 7d, 30d or 90d. Left out, it is 24h.",
+            "in": "query",
+            "name": "range",
+            "schema": {
+              "nullable": true,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -23098,6 +23113,9 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "description": "Bad Request"
           },
           "401": {
             "description": "Unauthorized"

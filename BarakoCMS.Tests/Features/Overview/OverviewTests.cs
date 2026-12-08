@@ -192,9 +192,9 @@ public class OverviewTests
         UpdatedAt = DateTime.UtcNow,
     };
 
-    private static async Task<JsonElement> ReadAsync(HttpClient client)
+    private static async Task<JsonElement> ReadAsync(HttpClient client, string query = "")
     {
-        var response = await client.GetAsync(Route, Ct);
+        var response = await client.GetAsync(Route + query, Ct);
         var body = await response.Content.ReadAsStringAsync(Ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
@@ -239,6 +239,164 @@ public class OverviewTests
         counts.GetProperty("signIns").GetProperty("prior").GetInt32().Should().Be(7);
         counts.GetProperty("bounces").GetProperty("current").GetInt32().Should().Be(2);
         counts.GetProperty("bounces").GetProperty("prior").GetInt32().Should().Be(1);
+    }
+
+    // ---- the range ----
+
+    private static readonly string[] AllCounts =
+        [SystemCapabilities.ViewWorkflowRuns, SystemCapabilities.ViewAuditLog, SystemCapabilities.ManageEmailSettings];
+
+    private static JsonElement Count(JsonElement overview, string name) => overview.GetProperty("counts").GetProperty(name);
+
+    private async Task SeedAcrossAsync(string tenant, FakeBounces bounces, TimeSpan range)
+    {
+        // Half a range back is inside it, one and a half back is in the range before it, and just
+        // past two is in neither.
+        foreach (var (age, runs, signIns, bounced) in new[]
+                 {
+                     (range * 0.5, 3, 4, 2),
+                     (range * 1.5, 2, 1, 1),
+                     (range * 2 + TimeSpan.FromHours(12), 5, 6, 7),
+                 })
+        {
+            await SeedRunsAsync(tenant, RunStatus.Failed, runs, age);
+            await SeedSignInsAsync(tenant, signIns, age);
+            bounces.Add(tenant, DateTimeOffset.UtcNow - age, bounced);
+        }
+    }
+
+    [Theory]
+    [InlineData("24h", 1)]
+    [InlineData("7d", 7)]
+    [InlineData("30d", 30)]
+    [InlineData("90d", 90)]
+    public async Task A_range_counts_that_many_days_and_the_same_length_before(string range, int days)
+    {
+        var tenant = await TenantAsync();
+        var bounces = new FakeBounces();
+        await SeedAcrossAsync(tenant, bounces, TimeSpan.FromDays(days));
+        var (client, _) = await CallerAsync(tenant, AllCounts, create: HostWith(bounces));
+
+        var overview = await ReadAsync(client, $"?range={range}");
+
+        Count(overview, "failedRuns").GetProperty("current").GetInt32().Should().Be(3);
+        Count(overview, "failedRuns").GetProperty("prior").GetInt32().Should().Be(2);
+        Count(overview, "signIns").GetProperty("current").GetInt32().Should().Be(4);
+        Count(overview, "signIns").GetProperty("prior").GetInt32().Should().Be(1);
+        Count(overview, "bounces").GetProperty("current").GetInt32().Should().Be(2);
+        Count(overview, "bounces").GetProperty("prior").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task No_range_answers_what_a_range_of_24h_answers()
+    {
+        var tenant = await TenantAsync();
+        var bounces = new FakeBounces();
+        await SeedAcrossAsync(tenant, bounces, TimeSpan.FromHours(24));
+        await SeedRunsAsync(tenant, RunStatus.Failed, 4, TimeSpan.FromDays(3));
+        var (client, _) = await CallerAsync(tenant, AllCounts, create: HostWith(bounces));
+
+        var none = await ReadAsync(client);
+        var day = await ReadAsync(client, "?range=24h");
+
+        none.GetProperty("counts").GetRawText().Should().Be(day.GetProperty("counts").GetRawText());
+        Count(none, "failedRuns").GetProperty("current").GetInt32().Should().Be(3);
+        Count(none, "failedRuns").GetProperty("prior").GetInt32().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_row_just_inside_the_range_is_this_period_and_just_outside_is_the_one_before()
+    {
+        var tenant = await TenantAsync();
+        var bounces = new FakeBounces();
+        var week = TimeSpan.FromDays(7);
+        var edge = TimeSpan.FromMinutes(2);
+        foreach (var age in new[] { week - edge, week + edge, 2 * week - edge, 2 * week + edge })
+        {
+            await SeedRunsAsync(tenant, RunStatus.Failed, 1, age);
+            await SeedSignInsAsync(tenant, 1, age);
+            bounces.Add(tenant, DateTimeOffset.UtcNow - age);
+        }
+
+        var (client, _) = await CallerAsync(tenant, AllCounts, create: HostWith(bounces));
+
+        var overview = await ReadAsync(client, "?range=7d");
+
+        foreach (var name in new[] { "failedRuns", "signIns", "bounces" })
+        {
+            Count(overview, name).GetProperty("current").GetInt32().Should().Be(1, name);
+            Count(overview, name).GetProperty("prior").GetInt32().Should().Be(2, name);
+        }
+    }
+
+    [Theory]
+    [InlineData("1h")]
+    [InlineData("1y")]
+    [InlineData("7D")]
+    [InlineData("90")]
+    [InlineData("week")]
+    public async Task A_range_that_is_not_one_of_the_four_is_refused_with_400_naming_them(string range)
+    {
+        var tenant = await TenantAsync();
+        var (client, _) = await CallerAsync(tenant, AllCounts);
+
+        var response = await client.GetAsync($"{Route}?range={range}", Ct);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("Range must be one of: 24h, 7d, 30d, 90d.");
+        JsonDocument.Parse(body).RootElement.GetProperty("errors").EnumerateArray()
+            .Select(e => e.GetProperty("name").GetString())
+            .Should().ContainSingle(name => string.Equals(name, "range", StringComparison.OrdinalIgnoreCase),
+                "the error is on the range, as the other validation answers are on their field");
+    }
+
+    [Fact]
+    public async Task The_counts_stay_with_the_tenant_at_90_days()
+    {
+        var mine = await TenantAsync();
+        var theirs = await TenantAsync();
+        var bounces = new FakeBounces();
+        var age = TimeSpan.FromDays(60);
+        await SeedRunsAsync(mine, RunStatus.Failed, 2, age);
+        await SeedRunsAsync(theirs, RunStatus.Failed, 9, age);
+        await SeedRunsAsync(mine, RunStatus.Failed, 1, age * 2);
+        await SeedRunsAsync(theirs, RunStatus.Failed, 8, age * 2);
+        await SeedSignInsAsync(mine, 3, age);
+        await SeedSignInsAsync(theirs, 6, age);
+        await SeedSignInsAsync(mine, 1, age * 2);
+        await SeedSignInsAsync(theirs, 5, age * 2);
+        bounces.Add(mine, DateTimeOffset.UtcNow - age, 1);
+        bounces.Add(theirs, DateTimeOffset.UtcNow - age, 7);
+        bounces.Add(mine, DateTimeOffset.UtcNow - age * 2, 2);
+        bounces.Add(theirs, DateTimeOffset.UtcNow - age * 2, 4);
+        var (client, _) = await CallerAsync(mine, AllCounts, create: HostWith(bounces));
+
+        var overview = await ReadAsync(client, "?range=90d");
+
+        Count(overview, "failedRuns").GetProperty("current").GetInt32().Should().Be(2);
+        Count(overview, "failedRuns").GetProperty("prior").GetInt32().Should().Be(1);
+        Count(overview, "signIns").GetProperty("current").GetInt32().Should().Be(3);
+        Count(overview, "signIns").GetProperty("prior").GetInt32().Should().Be(1);
+        Count(overview, "bounces").GetProperty("current").GetInt32().Should().Be(1);
+        Count(overview, "bounces").GetProperty("prior").GetInt32().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task The_workflow_day_and_publishes_due_keep_their_own_window_whatever_the_range()
+    {
+        var tenant = await TenantAsync();
+        await SeedRunsAsync(tenant, RunStatus.Failed, 3, TimeSpan.FromHours(1));
+        await SeedRunsAsync(tenant, RunStatus.Failed, 2, TimeSpan.FromDays(3));
+        var (type, _) = await SeedScheduledAsync(tenant, TimeSpan.FromHours(3));
+        await StoreAsync(tenant, ScheduledEntry(Guid.NewGuid(), type, TimeSpan.FromDays(5)));
+        var (client, _) = await CallerAsync(tenant, [SystemCapabilities.ViewWorkflowRuns], type);
+
+        var overview = await ReadAsync(client, "?range=90d");
+
+        overview.GetProperty("workflows").GetProperty("runs24h").GetInt32().Should().Be(3);
+        Count(overview, "failedRuns").GetProperty("current").GetInt32().Should().Be(5);
+        Count(overview, "publishesDue").GetProperty("current").GetInt32().Should().Be(1);
     }
 
     [Fact]

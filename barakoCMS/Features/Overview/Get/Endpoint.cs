@@ -36,19 +36,27 @@ internal sealed class Endpoint(
     HealthCheckService healthCheckService,
     TenantContext tenant,
     IServiceProvider services)
-    : EndpointWithoutRequest<OverviewResponse>
+    : Endpoint<OverviewRequest, OverviewResponse>
 {
     public override void Configure()
     {
         Get("/api/overview"); // authenticated by default, each part checks its own capability
         Description(b => b
             .Produces<OverviewResponse>(200)
+            .Produces(400)
             .Produces(401)
             .WithTags("Monitoring"));
     }
 
-    public override async Task HandleAsync(CancellationToken ct)
+    public override async Task HandleAsync(OverviewRequest req, CancellationToken ct)
     {
+        if (OverviewRange.Parse(req.Range) is not { } range)
+        {
+            AddError(r => r.Range, OverviewRange.Refusal);
+            ThrowIfAnyErrors();
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
         var results = new List<RuleResult>();
 
@@ -72,21 +80,21 @@ internal sealed class Endpoint(
 
         if (mayRuns)
         {
-            (failedRuns, workflows) = await ReadWorkflowsAsync(now, results, ct);
+            (failedRuns, workflows) = await ReadWorkflowsAsync(now, range, results, ct);
         }
 
         if (mayAudit)
         {
-            signIns = await SignInsAsync(now, ct);
+            signIns = await SignInsAsync(now, range, ct);
         }
 
         if (mayReadMail)
         {
             bounceCount = new PeriodCount
             {
-                Current = await bounces!.CountAsync(tenant.Slug, now.AddHours(-OverviewRules.PeriodHours), now, ct),
+                Current = await bounces!.CountAsync(tenant.Slug, now.AddHours(-range.Hours), now, ct),
                 Prior = await bounces!.CountAsync(
-                    tenant.Slug, now.AddHours(-2 * OverviewRules.PeriodHours), now.AddHours(-OverviewRules.PeriodHours), ct),
+                    tenant.Slug, now.AddHours(-2 * range.Hours), now.AddHours(-range.Hours), ct),
             };
             results.Add(OverviewRules.Bounces(unresolved));
         }
@@ -133,14 +141,20 @@ internal sealed class Endpoint(
     }
 
     private async Task<(PeriodCount Failed, WorkflowOverview Workflows)> ReadWorkflowsAsync(
-        DateTimeOffset now, List<RuleResult> results, CancellationToken ct)
+        DateTimeOffset now, OverviewRange range, List<RuleResult> results, CancellationToken ct)
     {
         var (day, failedRule) = await OverviewReads.FailedRunsAsync(session, now, ct);
 
-        var failedDay = day.Finished - day.Succeeded;
+        var dayStart = now.AddHours(-range.Hours);
+        var priorStart = now.AddHours(-2 * range.Hours);
 
-        var dayStart = now.AddHours(-OverviewRules.PeriodHours);
-        var priorStart = now.AddHours(-2 * OverviewRules.PeriodHours);
+        // The day is already counted for the workflow part, so the default range reuses it.
+        var failedDay = range == OverviewRange.Day
+            ? day.Finished - day.Succeeded
+            : await session.Query<WorkflowRun>()
+                .Where(r => (r.Status == RunStatus.Failed || r.Status == RunStatus.PartiallyFailed)
+                    && r.CreatedAt >= dayStart)
+                .CountAsync(ct);
         var priorFailed = await session.Query<WorkflowRun>()
             .Where(r => (r.Status == RunStatus.Failed || r.Status == RunStatus.PartiallyFailed)
                 && r.CreatedAt >= priorStart && r.CreatedAt < dayStart)
@@ -153,12 +167,12 @@ internal sealed class Endpoint(
             new WorkflowOverview { Runs24h = day.Runs24h, SuccessRate = day.SuccessRate, Verdict = day.Verdict, Summary = day.Summary });
     }
 
-    private async Task<PeriodCount> SignInsAsync(DateTimeOffset now, CancellationToken ct)
+    private async Task<PeriodCount> SignInsAsync(DateTimeOffset now, OverviewRange range, CancellationToken ct)
     {
         // AuditEvent is one table for the deployment, so the tenant is filtered here and not by the session.
         var slug = tenant.Slug;
-        var from = now.UtcDateTime.AddHours(-OverviewRules.PeriodHours);
-        var before = now.UtcDateTime.AddHours(-2 * OverviewRules.PeriodHours);
+        var from = now.UtcDateTime.AddHours(-range.Hours);
+        var before = now.UtcDateTime.AddHours(-2 * range.Hours);
         var current = await session.Query<AuditEvent>()
             .Where(e => e.TenantSlug == slug && e.Action == "auth.login.succeeded" && e.CreatedAt >= from)
             .CountAsync(ct);
