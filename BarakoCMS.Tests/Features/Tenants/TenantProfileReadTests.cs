@@ -270,7 +270,7 @@ public class TenantProfileReadTests
         var slug = await TenantProfileSeed.TenantAsync(_fixture, Ct, t =>
         {
             OldProfile(t);
-            t.IsActive = false;
+            t.Status = TenantStatus.Suspended;
         });
 
         var response = await TenantProfileSeed.Anonymous(_fixture).GetAsync($"/api/tenants/{slug}/public", Ct);

@@ -337,29 +337,7 @@ public class TenantStatusTests
 
         var stored = await StoredJsonAsync(written.Id);
         stored.GetProperty("Status").GetInt32().Should().Be((int)TenantStatus.Suspended);
-        stored.GetProperty("IsActive").GetBoolean().Should().BeFalse("IsActive is still written, for a release that reads only it");
-    }
-
-    [Fact]
-    public async Task A_tenant_stored_by_an_earlier_release_as_inactive_is_refused_before_the_migration_runs()
-    {
-        var slug = await TenantWithSiteAsync();
-        await ShouldServeTheSiteAsync(await DeliverByHeaderAsync(slug), "the control: the tenant is active");
-
-        await using (var connection = new NpgsqlConnection(_fixture.ConnectionString))
-        {
-            await connection.OpenAsync(Ct);
-            await using var command = new NpgsqlCommand(
-                "update public.mt_doc_tenants set data = (data - 'Status') || '{\"IsActive\": false}'::jsonb where data ->> 'Slug' = @slug",
-                connection);
-            command.Parameters.AddWithValue("slug", slug);
-            (await command.ExecuteNonQueryAsync(Ct)).Should().Be(1);
-        }
-
-        _fixture.Services.GetRequiredService<ITenantDomainSource>().Invalidate();
-
-        (await DeliverByHeaderAsync(slug)).StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "IsActive false with no Status reads as Suspended");
+        stored.TryGetProperty("IsActive", out _).Should().BeFalse("the model has no flag to write beside Status");
     }
 
     private async Task<(string Slug, IDocumentStore Store)> TenantWithStoreAsync()

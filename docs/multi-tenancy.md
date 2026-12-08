@@ -217,10 +217,11 @@ straight to `Archived`, where the two would have left it, without being publishe
 are cleared, so no `Published` workflow runs for an entry that is already over. The same rule holds
 for an entry whose whole window passed while the service was down.
 
-`migrations/5.0.0/tenant-status.sql` writes `Status` onto tenant documents stored before it existed.
-The API does not need it: a document with only `IsActive` reads back with the right status. Its
-rollback, `rollback-tenant-status.sql`, changes nothing, since `IsActive` is kept as a copy of
-`Status` for a release that reads only that.
+`migrations/5.0.0/tenant-status.sql` writes `Status` onto tenant documents stored before it existed,
+and the host does the same on every start, so a document with only the old `IsActive` flag (false is
+Suspended, anything else Active) reads back with the right status whether or not the file was run.
+A tenant saved by 6.0 is written without `IsActive`. The file's rollback,
+`rollback-tenant-status.sql`, changes nothing.
 
 ## Tenancy mode
 

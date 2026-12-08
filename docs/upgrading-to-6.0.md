@@ -394,14 +394,19 @@ overload. They land with the rest of #1384.
 ### Tenant, roles, files and middleware (#1384)
 
 Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
-`DeliveryCache.PurgeTags` and the portability routes (#1501). Not in the code yet: the `Tenant`
-fields, the `LegacyRoles` fields, the files changes and the `/api/schemas` alias. They land with the
-rest of #1384.
+`DeliveryCache.PurgeTags`, `Tenant.IsActive` and the portability routes (#1501). Not in the code
+yet: the other `Tenant` members, the `LegacyRoles` fields, the files changes and the `/api/schemas`
+alias. They land with the rest of #1384.
 
-- `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email` and `ContactUrl`:
-  read the field of the same name on the tenant's site entry. `Tenant.Branding`: put a site's
-  colours and theme in the tenant's site entry. `Tenant.IsActive`: read `Tenant.Status`. A stored
-  tenant that still carries those fields loads.
+- `Tenant.IsActive` (removed): read and set `Tenant.Status`. A tenant stored by 4.x has the flag and
+  no `Status`, and every start writes a `Status` onto such a document (false is Suspended, anything
+  else Active), so a tenant an earlier release switched off stays off. This does not need
+  `migrations/5.0.0/tenant-status.sql` to have been run. The routes keep `isActive`.
+- `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email`, `ContactUrl` and
+  `Branding` (not removed yet): they stay, because a tenant with no published site entry holds its
+  profile only on its own document, `GET /api/tenants/{handle}/public` still answers from there,
+  and `branding` is still in the tenant responses. Read the field of the same name on the tenant's
+  site entry. A stored tenant that carries them loads.
 - `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId` (removed): the demo HR role and its id stay, and
   stored data is unchanged. Use `DemoHrRoleId` inside core, or the id
   `00000000-0000-0000-0000-000000000003` in a module.

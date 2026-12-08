@@ -67,33 +67,10 @@ public class Tenant
 
     /// <summary>
     /// Whether the tenant is served. Read once, when a request is resolved to this tenant, and by
-    /// every background pass that visits tenants.
+    /// every background pass that visits tenants. A document stored before 5.0.0 has no Status, and
+    /// the host writes one from the document's <c>IsActive</c> flag each time it starts.
     /// </summary>
     public TenantStatus Status { get; set; } = TenantStatus.Active;
-
-    /// <summary>True when <see cref="Status"/> is <see cref="TenantStatus.Active"/>.</summary>
-    /// <remarks>
-    /// Still stored, as a copy of <see cref="Status"/>, so a document written by this release reads
-    /// correctly in a release that knows only this flag, and one written by such a release reads
-    /// correctly here: with no <c>Status</c> in it, false comes back as Suspended. Setting false
-    /// leaves an Archived tenant Archived, so the order the two are read in does not matter.
-    /// </remarks>
-    [Obsolete("Read Status. Removal planned for barakoCMS 6.0.")]
-    public bool IsActive
-    {
-        get => Status == TenantStatus.Active;
-        set
-        {
-            if (value)
-            {
-                Status = TenantStatus.Active;
-            }
-            else if (Status == TenantStatus.Active)
-            {
-                Status = TenantStatus.Suspended;
-            }
-        }
-    }
 
     /// <summary>Who may join this tenant by signing themselves up. <see cref="TenantSignUp.NotSet"/> keeps the behaviour from before the policy existed.</summary>
     public TenantSignUp SignUp { get; set; } = TenantSignUp.NotSet;

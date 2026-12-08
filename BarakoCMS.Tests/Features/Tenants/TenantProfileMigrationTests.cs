@@ -125,7 +125,7 @@ public class TenantProfileMigrationTests
 
         var tenant = await TenantProfileSeed.StoredAsync(_fixture, slug, Ct);
         tenant.Name.Should().Be($"Name of {slug}");
-        tenant.IsActive.Should().BeTrue();
+        tenant.Status.Should().Be(TenantStatus.Active);
         new[] { tenant.LogoUrl, tenant.About, tenant.Location, tenant.LocationUrl, tenant.SocialHandle, tenant.Email, tenant.ContactUrl }
             .Should().HaveCount(7).And.OnlyContain(v => v == null, "a moved value is blanked on the tenant record");
 
