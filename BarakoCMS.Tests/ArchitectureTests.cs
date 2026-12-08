@@ -180,7 +180,7 @@ public class ArchitectureTests
         ["BarakoCMS.Suite/Program.cs"] =
             (1, "SKIP_SEEDER, read once as the host starts"),
         ["barakoCMS/Extensions/ServiceCollectionExtensions.cs"] =
-            (1, "BARAKO_BUILD_SHA, read once as the pipeline is built"),
+            (2, "JWT__Key, read once as the host is registered and kept on the host for a blank JWT:Key, and BARAKO_BUILD_SHA, read once as the pipeline is built"),
         ["barakoCMS/Infrastructure/Security/SecretFiles.cs"] =
             (1, "the secrets folder, read before configuration is"),
         ["barakoCMS/Infrastructure/Security/DatabasePasswordGuard.cs"] =

@@ -34,9 +34,15 @@ public interface IJwtMinter
 public sealed class JwtMinter(IConfiguration config, TimeProvider clock, Microsoft.Extensions.Hosting.IHostEnvironment? environment = null)
     : IJwtMinter
 {
+    private readonly JwtKeyFallback? _fallback;
+
+    /// <summary>The host's own, which also holds the key registered for a blank <c>JWT:Key</c>.</summary>
+    internal JwtMinter(IConfiguration config, TimeProvider clock, Microsoft.Extensions.Hosting.IHostEnvironment? environment, JwtKeyFallback? fallback)
+        : this(config, clock, environment) => _fallback = fallback;
+
     public string Mint(string? audience, DateTime expiresAt, IEnumerable<Claim> claims)
     {
-        var key = JwtKeySource.Resolve(config, Security.DevelopmentHost.Of(environment));
+        var key = JwtKeySource.Resolve(config, Security.DevelopmentHost.Of(environment), _fallback);
 
         // The same descriptor JwtBearer.CreateToken builds in FastEndpoints.Security 8.3.0: the key
         // as ASCII bytes (the encoding bearer validation uses), HS256, the claims in the order

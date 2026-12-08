@@ -35,7 +35,7 @@ internal sealed record ActionLinkClaims(
 ///
 /// A token is never logged, and nothing here takes a logger.
 /// </remarks>
-internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, TenantContext tenant)
+internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, TenantContext tenant, JwtKeyFallback? fallback = null)
 {
     public const string EnabledKey = "Workflows:ActionLinks:Enabled";
     public const string ExpiryHoursKey = "Workflows:ActionLinks:ExpiryHours";
@@ -110,7 +110,7 @@ internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, Tenant
         HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(payload));
 
     private byte[]? Key() =>
-        JwtKeySource.Read(configuration) is { } jwt
+        JwtKeySource.Read(configuration, fallback) is { } jwt
             ? HMACSHA256.HashData(Encoding.UTF8.GetBytes(jwt), Encoding.UTF8.GetBytes(Label))
             : null;
 }

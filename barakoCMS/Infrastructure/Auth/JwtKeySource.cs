@@ -7,13 +7,12 @@ namespace barakoCMS.Infrastructure.Auth;
 /// the same key and both refuse a weak one.
 /// </summary>
 /// <remarks>
-/// The key is <c>JWT:Key</c> from the configuration given, with a blank value counting as unset,
-/// then <see cref="JwtKeyGuard.Validate"/>. The <c>JWT__Key</c> environment variable is in that
-/// configuration already, under the same name, through the environment provider every host
-/// carries, and it ranks below the command line and secret files the same way as any other key. It
-/// is read from the host's own <see cref="IConfiguration"/> each time it is needed, so a key added
-/// to that configuration after <c>AddBarakoCMS</c> ran is checked as well, and a second host in the
-/// process never reads the first one's.
+/// The key is <c>JWT:Key</c> from the configuration given, else the <c>JWT__Key</c> environment
+/// variable, with a blank value counting as unset, then <see cref="JwtKeyGuard.Validate"/>. The
+/// variable is read once, when the host is registered, and kept on the host as a
+/// <see cref="JwtKeyFallback"/>, so a later change to the process environment, or a second host
+/// started with another one, never reaches this host. The configuration is read each time the key
+/// is needed, so a key added to it after <c>AddBarakoCMS</c> ran is checked as well.
 /// </remarks>
 internal static class JwtKeySource
 {
@@ -24,15 +23,29 @@ internal static class JwtKeySource
     /// </summary>
     public static byte[] Bytes(string key) => System.Text.Encoding.ASCII.GetBytes(key);
 
-    /// <summary>The configured key before any check, or null when none is set.</summary>
-    public static string? Read(IConfiguration config)
+    /// <summary>
+    /// The configured key before any check, or null when none is set. <paramref name="fallback"/> is
+    /// what the host registered for a blank <c>JWT:Key</c>.
+    /// </summary>
+    public static string? Read(IConfiguration config, JwtKeyFallback? fallback = null)
     {
         var key = config["JWT:Key"];
-        return string.IsNullOrWhiteSpace(key) ? null : key;
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            return key;
+        }
+
+        return string.IsNullOrWhiteSpace(fallback?.Value) ? null : fallback.Value;
     }
 
-    public static string Resolve(IConfiguration config, bool isDevelopment)
+    public static string Resolve(IConfiguration config, bool isDevelopment, JwtKeyFallback? fallback = null)
     {
-        return JwtKeyGuard.Validate(Read(config), isDevelopment);
+        return JwtKeyGuard.Validate(Read(config, fallback), isDevelopment);
     }
 }
+
+/// <summary>
+/// The <c>JWT__Key</c> environment variable as it was when this host was registered, the key used
+/// when the host's configuration holds a blank <c>JWT:Key</c>. One per host, in its own services.
+/// </summary>
+internal sealed record JwtKeyFallback(string? Value);

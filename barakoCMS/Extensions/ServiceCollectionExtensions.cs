@@ -753,9 +753,9 @@ public static class ServiceCollectionExtensions
         // from this host's configuration when the options are first built.
         services.AddOptions<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(
                 Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme)
-            .PostConfigure<IConfiguration>((o, config) =>
+            .PostConfigure<IConfiguration, barakoCMS.Infrastructure.Auth.JwtKeyFallback>((o, config, fallback) =>
             {
-                var key = barakoCMS.Infrastructure.Auth.JwtKeySource.Resolve(config, developmentHost);
+                var key = barakoCMS.Infrastructure.Auth.JwtKeySource.Resolve(config, developmentHost, fallback);
 
                 o.TokenValidationParameters.IssuerSigningKeyResolver = null;
                 o.TokenValidationParameters.IssuerSigningKey =
@@ -765,19 +765,33 @@ public static class ServiceCollectionExtensions
         // The one place this host's tokens are signed. See IJwtMinter.
         services.TryAddSingleton(TimeProvider.System);
         services.AddHostedService<barakoCMS.Infrastructure.Security.JwtKeyWarningCheck>();
-        services.AddSingleton<barakoCMS.Infrastructure.Auth.IJwtMinter, barakoCMS.Infrastructure.Auth.JwtMinter>();
+        services.AddSingleton<barakoCMS.Infrastructure.Auth.IJwtMinter>(sp => new barakoCMS.Infrastructure.Auth.JwtMinter(
+            sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
+            sp.GetRequiredService<barakoCMS.Infrastructure.Auth.JwtKeyFallback>()));
+    }
+
+    // The one read of the JWT__Key environment variable, kept on this host for a blank JWT:Key
+    // so no later mint or validation reaches into the process environment, which another host
+    // in the process may have changed. See JwtKeySource.
+    private static barakoCMS.Infrastructure.Auth.JwtKeyFallback RegisterJwtKeyFallback(IServiceCollection services)
+    {
+        var fallback = new barakoCMS.Infrastructure.Auth.JwtKeyFallback(Environment.GetEnvironmentVariable("JWT__Key"));
+        services.TryAddSingleton(fallback);
+        return fallback;
     }
 
     internal static void AddJwtAndApiKeyAuth(IServiceCollection services, IConfiguration configuration)
     {
+        var fallback = RegisterJwtKeyFallback(services);
+
         // Validate JWT key exists and has minimum length for security. Fail fast rather than
-        // booting with broken or insecure auth. The key is read the one way every later use reads
-        // it, from the configuration, which carries the JWT__Key environment variable by name.
-        //
-        // Fail fast on a missing, too-short, or placeholder key. See JwtKeyGuard for why a length
-        // check alone is not enough (the shipped k8s manifest carries a length-valid placeholder).
+        // booting with broken or insecure auth. Fail fast on a missing, too-short, or placeholder
+        // key. See JwtKeyGuard for why a length check alone is not enough (the shipped k8s manifest
+        // carries a length-valid placeholder).
         var jwtKey = barakoCMS.Infrastructure.Security.JwtKeyGuard.Validate(
-            barakoCMS.Infrastructure.Auth.JwtKeySource.Read(configuration),
+            barakoCMS.Infrastructure.Auth.JwtKeySource.Read(configuration, fallback),
             barakoCMS.Infrastructure.Security.DevelopmentHost.Of(services));
 
         services.AddAuthenticationJwtBearer(
