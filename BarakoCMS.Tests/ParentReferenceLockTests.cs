@@ -60,7 +60,7 @@ public class ParentReferenceLockTests
     {
         await using var watcher = store.LightweightSession();
         var modes = await watcher.QueryAsync<string>(
-            "select mode from pg_locks where locktype = 'advisory' and granted and pid = ? "
+            "select mode from pg_locks where locktype = 'advisory' and objsubid = 1 and granted and pid = ? "
             + "and ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0) order by mode",
             Ct, backend, key);
         return modes.ToList();
@@ -156,5 +156,43 @@ public class ParentReferenceLockTests
         copy.ContentType.Should().Be(original.ContentType);
         copy.UserId.Should().Be(original.UserId);
         copy.Transition.Should().Be(original.Transition).And.NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_context_for_another_entry_id_copies_every_settable_property_but_the_id()
+    {
+        var store = _factory.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession();
+        var original = ContextFor(session, NewType(), Guid.NewGuid(), Guid.NewGuid(), keepsParent: true);
+
+        var copy = original.WithEntryId(Guid.NewGuid());
+
+        var settable = typeof(ContentLifecycleContext)
+            .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.SetMethod is { IsPublic: true })
+            .ToList();
+        settable.Should().NotBeEmpty();
+        foreach (var property in settable)
+        {
+            var value = property.GetValue(original);
+            value.Should().NotBeNull($"{property.Name} must be given a value in ContextFor, or this test cannot see it dropped");
+            if (value is Guid guid)
+            {
+                guid.Should().NotBe(Guid.Empty, $"{property.Name} must be given a value in ContextFor");
+            }
+
+            if (property.Name == nameof(ContentLifecycleContext.EntryId))
+            {
+                property.GetValue(copy).Should().NotBe(value, "the copy exists to carry another id");
+            }
+            else if (property.PropertyType.IsValueType)
+            {
+                property.GetValue(copy).Should().Be(value, $"{property.Name} is carried over");
+            }
+            else
+            {
+                property.GetValue(copy).Should().BeSameAs(value, $"{property.Name} is carried over, not rebuilt");
+            }
+        }
     }
 }

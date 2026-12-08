@@ -1,4 +1,3 @@
-#pragma warning error CS0618 // an obsolete member of the hook context is an error in this file (issue #1383)
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
