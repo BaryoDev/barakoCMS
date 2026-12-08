@@ -1,4 +1,4 @@
-#pragma warning disable CS0618 // takes an advisory lock and walks the ancestor chain inside the write transaction, which needs the session itself
+#pragma warning error CS0618 // an obsolete member of the hook context is an error in this file (issue #1383)
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
@@ -99,36 +99,38 @@ public sealed class ParentReferenceHook : IContentLifecycleHook
             return [];
         }
 
+        var session = context.WriteSession;
+
         if (parent == self)
         {
-            return [$"Field '{await DisplayNameAsync(context.Session, ct)}' cannot point at the entry itself."];
+            return [$"Field '{await DisplayNameAsync(session, ct)}' cannot point at the entry itself."];
         }
 
-        await context.Session.BeginTransactionAsync(ct);
-        var lockKey = $"barakocms:parent-reference:{context.Session.TenantId}:{ContentType.ToLowerInvariant()}:{ParentField.ToLowerInvariant()}";
+        await session.BeginTransactionAsync(ct);
+        var lockKey = $"barakocms:parent-reference:{session.TenantId}:{ContentType.ToLowerInvariant()}:{ParentField.ToLowerInvariant()}";
 
         if (context.Existing is { } existing && ReadParent(existing) == parent)
         {
-            await context.Session.QueryAsync<int>("select 1 from pg_advisory_xact_lock_shared(hashtextextended(?, 0))", ct, lockKey);
-            if (await CommittedParentAsync(context.Session, self, ct) == parent)
+            await session.QueryAsync<int>("select 1 from pg_advisory_xact_lock_shared(hashtextextended(?, 0))", ct, lockKey);
+            if (await CommittedParentAsync(session, self, ct) == parent)
             {
                 return [];
             }
         }
 
-        await context.Session.QueryAsync<int>("select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, lockKey);
+        await session.QueryAsync<int>("select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, lockKey);
 
-        var (error, ancestors) = await WalkAsync(context.Session, self, parent, ct);
+        var (error, ancestors) = await WalkAsync(session, self, parent, ct);
 
         // An entry that is not stored yet (PageTreeHook walks a create under a minted id) has nothing
         // below it, so there is no subtree to measure.
         if (error is null && context.Existing is not null
-            && await SubtreeHeightAsync(context.Session, self, MaxDepth - ancestors + 1, ct) > MaxDepth - ancestors)
+            && await SubtreeHeightAsync(session, self, MaxDepth - ancestors + 1, ct) > MaxDepth - ancestors)
         {
             error = $"would put an entry below this one more than {MaxDepth} levels deep.";
         }
 
-        return error is null ? [] : [$"Field '{await DisplayNameAsync(context.Session, ct)}' {error}"];
+        return error is null ? [] : [$"Field '{await DisplayNameAsync(session, ct)}' {error}"];
     }
 
     /// <summary>
