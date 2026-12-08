@@ -69,7 +69,7 @@ internal sealed partial class RuleScan
     {
         if (c.Kind.Equals("related", StringComparison.OrdinalIgnoreCase))
         {
-            if (c.Ref is not null) return new(await RefAsync(c, ct) is { } entry && InStates(c, entry.LifecycleState), null);
+            if (c.Ref is not null) return new(await RefAsync(c, ct) is { } entry && await InStatesAsync(c, entry, ct), null);
             var (rows, error) = await RowsAsync(c, ct);
             return error is not null ? new(false, error) : new(rows.Count > 0, null);
         }
@@ -117,8 +117,10 @@ internal sealed partial class RuleScan
         }
         if (c.State is not null)
         {
-            // Ignoring case, like the eq op; State is a comma list.
-            sql.Add("lower(d.data ->> 'LifecycleState') = ANY(?)");
+            // Ignoring case, like the eq op; State is a comma list. An entry with no stored state is
+            // read as being in the type's initial state, bound as a parameter.
+            sql.Add("lower(coalesce(d.data ->> 'LifecycleState', ?)) = ANY(?)");
+            args.Add(await InitialStates.ForAsync(type, ct));
             args.Add(States(c.State).Select(s => s.ToLowerInvariant()).ToArray());
         }
 

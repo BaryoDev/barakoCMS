@@ -7,13 +7,16 @@ namespace barakoCMS.Infrastructure.Rules;
 /// <summary>Evaluates one rule's conditions against a context, sharing the lookups it resolved.</summary>
 internal sealed partial class RuleScan(
     RuleContext ctx, IEnumerable<IRuleLookup> lookups, Dictionary<string, RuleLookupValue> resolved,
-    int cap = 5000, TimeSpan? regexTimeout = null, RuleValues? values = null)
+    int cap = 5000, TimeSpan? regexTimeout = null, RuleValues? values = null, RuleInitialStates? initialStates = null)
 {
     /// <summary>Whether a condition held, or the error that stops the rule.</summary>
     internal readonly record struct Held(bool Passed, string? Error);
 
     /// <summary>The clock, zone, lets and outer entry this scan reads.</summary>
     internal RuleValues Values { get; } = values ?? RuleValues.Utc(TimeProvider.System);
+
+    /// <summary>The initial state of each type this scan reads a state of, looked up once per type.</summary>
+    private RuleInitialStates InitialStates { get; } = initialStates ?? new(ctx.Session);
 
     /// <summary>A template filled from this entry, the lookups, the lets and the clock.</summary>
     public string? Fill(string? template) =>
@@ -65,7 +68,7 @@ internal sealed partial class RuleScan(
 
         foreach (var item in items)
         {
-            var child = new RuleScan(ctx with { Data = item }, lookups, resolved, cap, regexTimeout, Values with { Parent = ctx.Data });
+            var child = new RuleScan(ctx with { Data = item }, lookups, resolved, cap, regexTimeout, Values with { Parent = ctx.Data }, InitialStates);
             foreach (var inner in c.Each ?? [])
             {
                 var held = await child.HoldsAsync(inner, ct);

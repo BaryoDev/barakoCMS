@@ -28,7 +28,7 @@ rest of the type when you create or update the type. `When` is `Save` or `Transi
 | `name` | Reported in the default refusal text. |
 | `when` | `Save` (create and update, the default) or `Transition`. |
 | `transition` | For `Transition` rules: only this transition (ignoring case). Null means every transition. |
-| `inState` | Only when the entry is in this state (ignoring case). On a save it is the stored entry's state, so it never matches a create. On a transition it is the state being left. Null means any state. |
+| `inState` | Only when the entry is in this state (ignoring case). On a save it is the stored entry's state, so it never matches a create. An entry that was never moved has no stored state and counts as being in the type's initial state. On a transition it is the state being left. Null means any state. |
 | `timeZone` | IANA zone for `$NOW` and `$TODAY`. |
 | `if` | Preconditions. See [Preconditions](#preconditions-and-messages). |
 | `let` | Named values worked out first. See [Lets](#lets). |
@@ -188,7 +188,9 @@ For a map, the inner conditions of `each` can check the keys:
 ```
 
 `state` reads the lifecycle state the entry is leaving (the stored state on an update, the `from`
-state on a transition, empty on a create), or the `ref` entry's state.
+state on a transition, empty on a create), or the `ref` entry's state. An entry with no stored
+state, one that was never moved, reads as the initial state of its own type. A type with no
+lifecycle has no initial state, so such an entry reads empty.
 
 ```json
 { "kind": "state", "op": "in", "value": "Draft,Open" }
@@ -351,7 +353,9 @@ These kinds read entries of `contentType` (this entry's own type when it is left
 
 `where` filters by field values: `Field=value;Field2={{x}}`. Values are filled as templates and
 compared ignoring case. A field name may hold only letters, digits and `_`, or the rule refuses
-with `Field '<name>' is not a valid field name.` `state` is a comma list of lifecycle states. A
+with `Field '<name>' is not a valid field name.` `state` is a comma list of lifecycle states, matched
+ignoring case. An entry with no stored state reads as the initial state of its type, which is read
+once per evaluation, so a type with no lifecycle matches no `state`. A
 scan over more than 5000 entries refuses with `Rule scan is too large (over 5000 entries).`
 
 `ref` is a template giving one entry id (the 36-character form). `field`, `state`, `related`,

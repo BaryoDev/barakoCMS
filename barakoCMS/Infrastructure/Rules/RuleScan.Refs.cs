@@ -34,8 +34,16 @@ internal sealed partial class RuleScan
     private static string[] States(string? state) =>
         (state ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    private static bool InStates(RuleCondition c, string? state) =>
-        c.State is null || States(c.State).Contains(state ?? "", StringComparer.OrdinalIgnoreCase);
+    /// <summary>The state an entry is in: the stored one, else its own type's initial state, else empty.</summary>
+    private async Task<string> StateOfAsync(Content entry, CancellationToken ct) =>
+        entry.LifecycleState ?? await InitialStates.ForAsync(entry.ContentType, ct);
+
+    private async Task<bool> InStatesAsync(RuleCondition c, Content entry, CancellationToken ct)
+    {
+        if (c.State is null) return true;
+        var state = await StateOfAsync(entry, ct);
+        return States(c.State).Contains(state, StringComparer.OrdinalIgnoreCase);
+    }
 
     /// <summary>The value at Field of this entry, or of the Ref entry when one is named (empty when it is missing).</summary>
     private async Task<string?> FieldValueAsync(RuleCondition c, CancellationToken ct)
@@ -45,16 +53,17 @@ internal sealed partial class RuleScan
     }
 
     /// <summary>The state a state condition reads: the Ref entry's, else the one the entry is leaving.</summary>
-    private async Task<string> StateAsync(RuleCondition c, CancellationToken ct) =>
-        c.Ref is not null
-            ? (await RefAsync(c, ct))?.LifecycleState ?? ""
-            : ctx.FromState ?? ctx.Existing?.LifecycleState ?? "";
+    private async Task<string> StateAsync(RuleCondition c, CancellationToken ct)
+    {
+        if (c.Ref is null) return await InitialStates.CurrentAsync(ctx, ct) ?? "";
+        return await RefAsync(c, ct) is { } entry ? await StateOfAsync(entry, ct) : "";
+    }
 
     /// <summary>The entries a condition reads: the Ref entry, else the matching rows, else (when ownWhenBare) this entry.</summary>
     private async Task<(List<IDictionary<string, object?>> Data, string? Error)> SourcesAsync(RuleCondition c, bool ownWhenBare, CancellationToken ct)
     {
         if (c.Ref is not null)
-            return (await RefAsync(c, ct) is { } entry && InStates(c, entry.LifecycleState) ? [Plain(entry)] : [], null);
+            return (await RefAsync(c, ct) is { } entry && await InStatesAsync(c, entry, ct) ? [Plain(entry)] : [], null);
         if (ownWhenBare && c.ContentType is null && c.Where is null && c.State is null) return ([ctx.Data], null);
         var (rows, error) = await RowsAsync(c, ct);
         return (rows.Select(Plain).ToList(), error);

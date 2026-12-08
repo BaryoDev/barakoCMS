@@ -121,4 +121,91 @@ public class RuleEngineTests(IntegrationTestFixture host)
         result.RuleName.Should().Be("first");
         data.Should().NotContainKey("Stamp");
     }
+
+    private static RuleDefinition NoteInState(string state)
+    {
+        var rule = Rule("note-while-open", Cond("Note", "notEmpty"));
+        rule.InState = state;
+        return rule;
+    }
+
+    private static Content NeverMoved(string type) => new() { Id = Guid.NewGuid(), ContentType = type, LifecycleState = null };
+
+    [Fact]
+    public async Task A_rule_in_the_initial_state_applies_to_an_entry_that_was_never_moved()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", NoteInState("Open"));
+
+        var result = await RunAsync(host, type, Data(), existing: NeverMoved(type));
+
+        result.Passed.Should().BeFalse();
+        result.RuleName.Should().Be("note-while-open");
+    }
+
+    [Fact]
+    public async Task The_initial_state_of_a_rule_matches_ignoring_case()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", NoteInState("OPEN"));
+
+        (await RunAsync(host, type, Data(), existing: NeverMoved(type))).Passed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_rule_in_another_state_does_not_apply_to_an_entry_that_was_never_moved()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", NoteInState("Closed"));
+
+        (await RunAsync(host, type, Data(), existing: NeverMoved(type))).Passed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_stored_state_is_read_as_it_is_not_as_the_initial_state()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", NoteInState("Open"));
+        var closed = new Content { Id = Guid.NewGuid(), ContentType = type, LifecycleState = "Closed" };
+
+        (await RunAsync(host, type, Data(), existing: closed)).Passed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_rule_in_the_initial_state_still_does_not_apply_to_a_create()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", NoteInState("Open"));
+
+        (await RunAsync(host, type, Data())).Passed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_type_with_no_lifecycle_gives_a_never_moved_entry_no_state()
+    {
+        var type = await TypeAsync(host, NoteInState(""));
+
+        (await RunAsync(host, type, Data(), existing: NeverMoved(type))).Passed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_state_kind_reads_a_never_moved_entry_as_the_initial_state()
+    {
+        var type = await LifecycleTypeAsync(host, "Open",
+            Rule("in-open", Cond("", "eq", "open", kind: "state")),
+            Rule("not-closed", Cond("", "eq", "Closed", kind: "state", negate: true)));
+
+        (await RunAsync(host, type, Data(), existing: NeverMoved(type))).Passed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_state_kind_does_not_read_a_never_moved_entry_as_another_state()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", Rule("in-closed", Cond("", "eq", "Closed", kind: "state")));
+
+        (await RunAsync(host, type, Data(), existing: NeverMoved(type))).RuleName.Should().Be("in-closed");
+    }
+
+    [Fact]
+    public async Task The_state_kind_still_reads_empty_on_a_create()
+    {
+        var type = await LifecycleTypeAsync(host, "Open", Rule("empty", Cond("", "empty", kind: "state")));
+
+        (await RunAsync(host, type, Data())).Passed.Should().BeTrue();
+    }
 }
