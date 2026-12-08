@@ -34,9 +34,4 @@ public static class ImportCapabilities
     /// else grants them the capability.
     /// </remarks>
     internal static readonly CapabilityDefaults Defaults = CapabilityDefaults.For(All).GrantedTo(SystemRoles.Admin);
-
-    /// <summary>The role names the gate honours while <c>Auth:LegacyRoleFallback</c> is on.</summary>
-    [Obsolete("The gate takes its legacy list from the module's own capability defaults, so nothing "
-            + "outside the module needs this. Removal planned for barakoCMS 6.0.")]
-    public static readonly string[] LegacyRoles = [.. Defaults.LegacyRoles];
 }
