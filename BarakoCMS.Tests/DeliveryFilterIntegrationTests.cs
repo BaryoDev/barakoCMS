@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// would be the same class of leak as filtering on a Sensitive field, arrived at from the other
 /// direction.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class DeliveryFilterIntegrationTests
 {
     private readonly IntegrationTestFixture _factory;

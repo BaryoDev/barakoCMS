@@ -12,7 +12,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class BuildHookSweepIsolationTests
 {
     private const string HookUrl = "https://hook.example/build_hooks/isolation";

@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// filled, so every domain a tenant listed before this release would stop routing. The file is run
 /// into a scratch schema, so the shared tables are not touched.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TenantDomainMigrationTests
 {
     private const string Table = "mt_doc_tenant_domains";

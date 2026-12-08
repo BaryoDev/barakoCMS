@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Portability;
 /// may see the field has to get it whole, or the document stops being a backup. Each test works in a
 /// tenant of its own, so what an export holds is only what the test stored.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ExportMaskingTests
 {
     private const string Secret = "PLAINTEXT-SALARY-918273";

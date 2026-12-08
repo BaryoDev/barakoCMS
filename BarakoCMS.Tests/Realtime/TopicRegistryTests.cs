@@ -133,7 +133,7 @@ public class TopicRegistryTests
     }
 }
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TopicVocabularyTests(SampleProbeHost host) : IClassFixture<SampleProbeHost>
 {
     [Fact]

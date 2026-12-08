@@ -380,7 +380,7 @@ public class ContentTypeCaseTests
 /// Two stored types that differ only by case (legacy data: a module-seeded "PurchaseOrder" beside a
 /// config "purchaseorder"). A name that is neither exact is a guess, and a guess is refused.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentTypeAmbiguousCaseTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _factory;

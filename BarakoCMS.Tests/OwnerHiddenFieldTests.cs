@@ -14,7 +14,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public sealed class OwnerHiddenFieldTests : IDisposable
 {
     private readonly IServiceScope _scope;

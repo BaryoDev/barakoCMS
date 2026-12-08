@@ -459,6 +459,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.GroupMemberIdTests"] = "GroupMemberIdTests.cs",
         ["BarakoCMS.Tests.HealthChecksUiRemovalTests"] = "HealthChecksUiRemovalTests.cs",
         ["BarakoCMS.Tests.HealthProbeTests"] = "HealthProbeTests.cs",
+        ["BarakoCMS.Tests.HostOwnedPermissionExpiryTests"] = "HostOwnedPermissionExpiryTests.cs",
         ["BarakoCMS.Tests.HostOwnedTokenTests"] = "HostOwnedTokenTests.cs",
         ["BarakoCMS.Tests.HostStartupExitCodeTests"] = "HostStartupExitCodeTests.cs",
         ["BarakoCMS.Tests.HstsTests"] = "HstsTests.cs",
@@ -696,6 +697,7 @@ internal static class IntegrationClassLists
     /// <summary>The classes in the files the serial list names.</summary>
     public static readonly IReadOnlySet<string> Serial = new HashSet<string>
     {
+        "BarakoCMS.Tests.AdvisoryLeaseTests",
         "BarakoCMS.Tests.BarakoTestHostTests",
         "BarakoCMS.Tests.BuildIdentityEndpointTests",
         "BarakoCMS.Tests.ComputedExpressionSchemaTests",
@@ -734,6 +736,8 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.LegacyModuleHostTests",
         "BarakoCMS.Tests.LockedAccountResponseTests",
         "BarakoCMS.Tests.MetricsSeriesGoldenTests",
+        "BarakoCMS.Tests.MigrationCommandTests",
+        "BarakoCMS.Tests.MigrationLedgerTests",
         "BarakoCMS.Tests.ModuleConfigureAppTests",
         "BarakoCMS.Tests.ModuleSchemaPreflightTests",
         "BarakoCMS.Tests.NpgsqlSpanScrubTests",
@@ -748,6 +752,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.RollupWriteTests",
         "BarakoCMS.Tests.SensitivityByCapabilityTests",
         "BarakoCMS.Tests.StorageSettingsTests",
+        "BarakoCMS.Tests.SweepLockLossTests",
         "BarakoCMS.Tests.TransactionalEnqueueTests",
         "BarakoCMS.Tests.UnhandledExceptionResponseTests",
     };

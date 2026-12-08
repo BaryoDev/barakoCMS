@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Numbering;
 /// A content type declares a numbering rule and a created entry gets the next number, by the
 /// strategy the rule names.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class NumberingRuleTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;

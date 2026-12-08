@@ -29,7 +29,7 @@ namespace BarakoCMS.Tests;
 /// Types are stored straight into the database, so a formula needs no save-time check to be under
 /// test here. A path that works the value out is shown by a stored value that is not the one sent.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class ComputedExpressionWriterTests
 {
     /// <summary>Qty 3 and Cost 4 under the formula the order type starts with.</summary>

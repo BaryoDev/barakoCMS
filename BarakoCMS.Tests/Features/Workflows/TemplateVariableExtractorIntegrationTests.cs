@@ -5,7 +5,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TemplateVariableExtractorIntegrationTests
 {
     private readonly IntegrationTestFixture _fixture;

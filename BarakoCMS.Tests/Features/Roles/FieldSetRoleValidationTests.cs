@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.Roles;
 /// protect something, since a console that does not know the members would otherwise drop every
 /// set each time it saved the role.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FieldSetRoleValidationTests
 {
     private readonly IntegrationTestFixture _fixture;

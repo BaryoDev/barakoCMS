@@ -210,6 +210,9 @@ jobs:
         env:
           # TestContainers needs Docker to be available
           DOCKER_HOST: unix:///var/run/docker.sock
+          # Each test container writes the most client connections it held here, so a green run shows
+          # how close it came to max_connections. Uploaded with the reports below.
+          BARAKO_TEST_REPORT_DIR: ${{ github.workspace }}/testresults
 
       # dotnet test exits 0 when it discovers nothing, so a green step is not evidence that a shard
       # checked anything. A shard that ran no test fails here. The floor of 500 across all shards is
@@ -234,7 +237,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: backend-trx-${{ matrix.shard }}
-          path: testresults/*.trx
+          path: |
+            testresults/*.trx
+            testresults/connections-*.txt
           if-no-files-found: ignore
           retention-days: 14
 

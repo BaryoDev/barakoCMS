@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests;
 /// What the first-party modules grant at seed. <see cref="ModuleCapabilityDefaultsTests"/> covers
 /// the declaration keyed on seeded role ids that the modules use.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ModuleCapabilityGrantTests
 {
     private readonly IntegrationTestFixture _factory;

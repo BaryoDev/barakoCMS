@@ -27,7 +27,7 @@ namespace BarakoCMS.Tests.Infrastructure;
 /// does not exist when the host starts.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class JobWorkerSchemaOrderTests
 {
     private readonly IntegrationTestFixture _fixture;

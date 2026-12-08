@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests;
 /// drain recomputes the header from the entries that count. The tests run the drain themselves, so
 /// they never wait on the queue.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupWriteTests
 {
     private readonly IntegrationTestFixture _fixture;

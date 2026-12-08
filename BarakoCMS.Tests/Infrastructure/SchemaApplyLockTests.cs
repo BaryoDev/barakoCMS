@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests.Infrastructure;
 /// worked or not.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SchemaApplyLockTests
 {
     private readonly IntegrationTestFixture _fixture;
