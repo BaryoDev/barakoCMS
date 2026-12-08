@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests;
 /// Every test runs the sweep on a fixed clock, scoped to the tenants it made, so a pass cannot touch
 /// what another test owns. Every assertion about what is gone first asserts that it existed.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TimedPurgeSweepTests(IntegrationTestFixture fixture)
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 2, 12, 0, 0, TimeSpan.Zero);
