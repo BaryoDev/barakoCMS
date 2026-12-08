@@ -3,7 +3,7 @@
 `GET /api/auth/methods` is anonymous and answers with the ids of the ways in this instance offers:
 
 ```json
-{ "methods": ["password", "email-code"] }
+{ "methods": ["password", "email-code", "magic-link"] }
 ```
 
 A client draws its sign-in choices from the list. It returns ids only. Labels belong to the client.
@@ -15,10 +15,11 @@ Social providers are still listed by `GET /api/auth/providers`.
 |---|---|
 | `password` | The tenant's sign-in policy allows `password` (always, unless the tenant names methods and leaves it out). |
 | `email-code` | The tenant's policy allows `otp` and the registered email provider delivers (it is not the mock). SMTP needs no API key, so a key is not the test. |
+| `magic-link` | The tenant's policy allows `magic-link`, or names `otp` and leaves `magic-link` out (links were gated by `otp` before they had an id), and the registered email provider delivers. |
 | any other id | A module registered an `ISignInMethod` with that `Name`. |
 
 A module announces a method with `services.AddSingleton<ISignInMethod>(new MyMethod())`. The `Name`
-is the id. It is lower case. The built-in ids (`password`, `email-code`, `otp`, `social`) are
+is the id. It is lower case. The built-in ids (`password`, `email-code`, `otp`, `social`, `magic-link`) are
 reserved, and a module announcing one is ignored.
 
 On the default tenant every announced module method is listed. On any other tenant a module method
@@ -34,4 +35,12 @@ every page load.
 ## Stability
 
 The ids are public API and follow the package version (DECISIONS.md D14). An id is not renamed or
-removed within a major version. Adding an id is not a breaking change.
+removed within a major version. Adding an id is not a breaking change. `magic-link` was added this
+way: a client that does not know it can ignore it, and a tenant's stored list needs no change.
+
+## Tenant policy
+
+A tenant's `signIn.methods` names the ways in it allows: `password`, `otp`, `social` and `magic-link`,
+plus any id a module announces. An empty list allows every built-in method. `magic-link` and `otp`
+are separate: a tenant that names `magic-link` and not `otp` gets links and no codes. A tenant that
+names `otp` and not `magic-link` keeps its links, and `magic-link` is listed for it.

@@ -158,9 +158,10 @@ public class TenantSignInPolicy
     public const string Password = "password";
     public const string Otp = "otp";
     public const string Social = "social";
+    public const string MagicLink = "magic-link";
 
     /// <summary>The methods <see cref="Methods"/> may name.</summary>
-    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social];
+    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink];
 
     /// <summary>Every member needs a second factor here, whatever their roles.</summary>
     public bool RequireMfa { get; set; }
@@ -184,6 +185,13 @@ public class TenantSignInPolicy
     /// <summary>Whether <paramref name="method"/> may start a sign-in here.</summary>
     public bool Allows(string method) =>
         Methods.Count == 0 || Methods.Contains(method, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether an emailed sign-in link may start a sign-in here. Links were gated by <c>otp</c> before
+    /// they had an id of their own, so a stored list that names <c>otp</c> and not <c>magic-link</c>
+    /// keeps working. A tenant that names neither refuses links, and an empty list allows them.
+    /// </summary>
+    public bool AllowsMagicLink() => Allows(MagicLink) || Allows(Otp);
 
     /// <summary>Whether <paramref name="method"/> is named in <see cref="Methods"/>. An empty list names nothing.</summary>
     public bool AllowsExplicitly(string method) =>

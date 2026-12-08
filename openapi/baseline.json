@@ -16666,7 +16666,7 @@
             "description": "Bad Request"
           }
         },
-        "summary": "GET /api/auth/magic-link/confirm: the page the emailed link opens. It shows a confirm button and\nchanges nothing. Mail scanners and link previews fetch links with GET, so a GET that signed\nsomebody in, or spent the link, would let them do it for the user.",
+        "summary": "GET /api/auth/magic-link/confirm: the page the emailed link opens. It shows a confirm button and\nchanges nothing. Mail scanners and link previews fetch links with GET, so a GET that signed\nsomebody in, or spent the link, would let them do it for the user. A tenant that refuses links\nanswers 200 with a page that says so, and no button.",
         "tags": [
           "Auth"
         ]
@@ -16716,7 +16716,7 @@
     },
     "/api/auth/magic-link/request": {
       "post": {
-        "description": "Gated by the same tenant sign-in method as codes (otp), since both prove the mailbox.\nRate limited by the same \"auth\" policy as the code request.",
+        "description": "Gated by the tenant's magic-link sign-in method. A list that names otp also allows links.\nRate limited by the same \"auth\" policy as the code request.",
         "operationId": "barakoCMSFeaturesAuthMagicLinkRequestEndpoint",
         "requestBody": {
           "content": {
@@ -16761,7 +16761,7 @@
     },
     "/api/auth/methods": {
       "get": {
-        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. Any other id comes from an ISignInMethod\na module registers. /api/auth/providers still lists social providers.",
+        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
         "operationId": "barakoCMSFeaturesAuthMethodsEndpoint",
         "responses": {
           "200": {
