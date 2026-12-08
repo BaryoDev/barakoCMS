@@ -2,7 +2,9 @@ using FastEndpoints;
 using Marten;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Security;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
+using barakoCMS.Modules;
 
 namespace barakoCMS.Features.Settings;
 
@@ -18,7 +20,8 @@ internal class UpdateSettingResponse
     public string Message { get; set; } = string.Empty;
 }
 
-internal class UpdateSettingEndpoint(IDocumentSession session, IConfiguration configuration)
+internal class UpdateSettingEndpoint(
+    IDocumentSession session, IConfiguration configuration, IEnumerable<IBarakoModule> modules)
     : Endpoint<UpdateSettingRequest, UpdateSettingResponse>
 {
     public override void Configure()
@@ -36,6 +39,8 @@ internal class UpdateSettingEndpoint(IDocumentSession session, IConfiguration co
         {
             ThrowError(PlatformScope.DeploymentWideMessage, 403);
         }
+
+        RefuseUnloadedModuleSetting(req);
 
         // Nothing makes a key unique, so the read and the insert share one transaction under a lock
         // on the key, and two first saves of one key cannot both find nothing.
@@ -94,6 +99,20 @@ internal class UpdateSettingEndpoint(IDocumentSession session, IConfiguration co
             Success = true,
             Message = "Setting updated successfully"
         }, cancellation: ct);
+    }
+
+    // A setting of a module that is not loaded changes nothing, and saving it would read as if it
+    // had. Refused before anything is stored, naming the package that makes it work. Clearing a
+    // value, or saving false, still goes through: a row stored while the module was loaded has no
+    // other way out once it is gone.
+    private void RefuseUnloadedModuleSetting(UpdateSettingRequest req)
+    {
+        if (KubernetesModuleCheck.IsModuleSetting(req.Key)
+            && !KubernetesModuleCheck.TurnsOff(req.Value)
+            && !KubernetesModuleCheck.IsLoaded(modules))
+        {
+            ThrowError(KubernetesModuleCheck.RefusalFor(req.Key), 400);
+        }
     }
 
     private static SettingCategory DetermineCategory(string key)

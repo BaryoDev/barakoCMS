@@ -67,6 +67,7 @@ public class SuiteCompositionTests
             "Files",
             "Files.S3",
             "Import",
+            "Kubernetes",
             "Pages",
             "Portability",
             "Fixture",

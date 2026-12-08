@@ -606,7 +606,8 @@ public class CapabilityGateTests
     private const string NotASlug = "NOT_A_SLUG";
 
     /// <summary>
-    /// The three monitoring routes are one capability, and it is read-only.
+    /// The monitoring routes are one capability, and it is read-only. The cluster route is the
+    /// Kubernetes module's and is held to it in <c>KubernetesStatusEndpointTests</c>.
     /// </summary>
     /// <remarks>
     /// They are not folded into <see cref="barakoCMS.Models.SystemCapabilities.ManageSettings"/>:
@@ -620,12 +621,10 @@ public class CapabilityGateTests
             "Dashboard Watcher", barakoCMS.Models.SystemCapabilities.ViewMonitoring);
 
         var health = await client.GetAsync("/api/monitoring/health", TestContext.Current.CancellationToken);
-        var k8s = await client.GetAsync("/api/monitoring/k8s", TestContext.Current.CancellationToken);
         var metrics = await client.GetAsync("/api/monitoring/metrics", TestContext.Current.CancellationToken);
         var settings = await client.GetAsync("/api/settings", TestContext.Current.CancellationToken);
 
         health.StatusCode.Should().Be(HttpStatusCode.OK);
-        k8s.StatusCode.Should().Be(HttpStatusCode.OK);
         metrics.StatusCode.Should().Be(HttpStatusCode.OK);
         settings.StatusCode.Should().Be(HttpStatusCode.Forbidden,
             "watching the dashboard is not reading or writing the settings");
@@ -954,7 +953,6 @@ public class CapabilityGateTests
     private static readonly (string Verb, string Path, HttpStatusCode Expected)[] MigratedRoutes =
     [
         ("GET", "/api/monitoring/health", HttpStatusCode.OK),
-        ("GET", "/api/monitoring/k8s", HttpStatusCode.OK),
         ("GET", "/api/monitoring/metrics", HttpStatusCode.OK),
         ("GET", "/api/redirects", HttpStatusCode.OK),
         ("POST", "/api/redirects", HttpStatusCode.BadRequest),

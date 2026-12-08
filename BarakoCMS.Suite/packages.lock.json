@@ -691,7 +691,6 @@
           "FastEndpoints.Swagger": "[8.3.0, )",
           "IdentityModel": "[7.0.0, )",
           "JasperFx": "[2.102.0, )",
-          "KubernetesClient": "[21.0.41, )",
           "Markdig": "[1.6.0, )",
           "Marten": "[9.64.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.15, )",
@@ -791,6 +790,16 @@
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
           "Talaan": "[0.5.0, )"
+        }
+      },
+      "barakocms.kubernetes": {
+        "type": "Project",
+        "dependencies": {
+          "BarakoCMS": "[5.9.0, )",
+          "BarakoCMS.Abstractions": "[5.11.0, )",
+          "KubernetesClient": "[21.0.41, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
         }
       },
       "barakocms.pages": {

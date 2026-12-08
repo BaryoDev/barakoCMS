@@ -1018,7 +1018,7 @@ says.
 | `Features/Modules/*` | `view_modules` | `GET /api/modules` | SuperAdmin, Admin |
 | `Features/Modules/Configuration/*` | `view_module_configuration` | `GET /api/modules/{name}/configuration` | SuperAdmin |
 | `Features/ContentType/*` | `manage_public_delivery` | `PUT /api/content-types/{name}/public-delivery`, `PUT /api/content-types/{name}/fields/{field}/sensitivity` | SuperAdmin, Admin |
-| `Features/Monitoring/*` | `view_monitoring` | `GET /api/monitoring/health`, `/k8s`, `/metrics` | SuperAdmin, Admin |
+| `Features/Monitoring/*` | `view_monitoring` | `GET /api/monitoring/health`, `/metrics` (`/k8s` is the Kubernetes module's, below) | SuperAdmin, Admin |
 | `Features/Redirects/*` | `manage_redirects` | `/api/redirects`, `DELETE /api/redirects/{id}`, `POST /api/redirects/import` | SuperAdmin, Admin |
 | `Features/Queries/*` | `manage_queries` | `/api/queries`, `/api/queries/{slug}`, `POST /api/queries/{slug}/preview` (optional `parameters` body), `POST /api/queries/{slug}/run` | SuperAdmin, Admin |
 | `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}` | SuperAdmin, Admin |
@@ -1137,6 +1137,7 @@ it on the routing table, which is where `GET /api/capabilities` and the role wri
 | Files | `upload_files` | `POST /api/files`, `GET /api/files`, `GET /api/files/{id}/meta`, `PATCH /api/files/{id}`, `GET /api/files/{id}/usage`, `DELETE /api/files/{id}` |
 | Files | `manage_all_files` | no route of its own: `GET /api/files/{id}` and `DELETE /api/files/{id}` for a private file somebody else uploaded |
 | Import | `analyze_spreadsheets` | `POST /api/import/analyze` |
+| Kubernetes | `view_monitoring` | `GET /api/monitoring/k8s`; the capability is core's, so the module declares none |
 | Portability | `export_content` | no route of its own: the `contents` section of `GET /api/config/export`, `POST /api/config/plan` and `POST /api/config/apply` |
 | Portability | `import_content` | no route of its own: the same section, written by `POST /api/config/apply`, which needs this and not `export_content`; a plan takes either |
 

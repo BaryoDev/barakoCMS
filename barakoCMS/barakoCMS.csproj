@@ -69,7 +69,6 @@
     <PackageReference Include="FastEndpoints.Swagger" />
     <PackageReference Include="FastEndpoints.Security" />
     <PackageReference Include="JasperFx" />
-    <PackageReference Include="KubernetesClient" />
     <PackageReference Include="Markdig" />
     <PackageReference Include="Marten" />
     <PackageReference Include="Microsoft.Extensions.DependencyModel" />

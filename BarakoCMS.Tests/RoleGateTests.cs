@@ -88,7 +88,6 @@ public class RoleGateTests
         new("GET", "/api/content-types/blueprints", "/api/content-types/blueprints"),
         new("POST", "/api/content-types/blueprints/{name}", "/api/content-types/blueprints/no-such-blueprint"),
         new("GET", "/api/monitoring/health", "/api/monitoring/health"),
-        new("GET", "/api/monitoring/k8s", "/api/monitoring/k8s"),
         new("GET", "/api/monitoring/metrics", "/api/monitoring/metrics"),
         new("GET", "/api/modules", "/api/modules"),
         new("GET", "/api/modules/{name}/configuration", $"/api/modules/{TooLongForAModuleName}/configuration"),

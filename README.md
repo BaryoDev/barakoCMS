@@ -134,6 +134,7 @@ project, through the same `IBarakoModule` contract you can implement yourself.
 | **FeatureFlags** | [`BarakoCMS.FeatureFlags`](https://www.nuget.org/packages/BarakoCMS.FeatureFlags) | Create, toggle, and target flags by tenant, user, or percentage: viewable/toggleable in the admin. |
 | **Portability** | [`BarakoCMS.Portability`](https://www.nuget.org/packages/BarakoCMS.Portability) | Adds content entries to config export, plan and apply, so content types and data move as one JSON document, for backup, migration, and seeding. |
 | **Diagnostics** | [`BarakoCMS.Diagnostics`](https://www.nuget.org/packages/BarakoCMS.Diagnostics) | Captures client-side (browser) errors and shows a deduped, resolvable **error log** in the admin. |
+| **Kubernetes** | [`BarakoCMS.Kubernetes`](https://www.nuget.org/packages/BarakoCMS.Kubernetes) | **Cluster status** for the monitoring surface: `GET /api/monitoring/k8s` reports nodes and deployments when the API runs in Kubernetes. Kept out of the core so hosts that do not run in a cluster do not carry the client. |
 | **Pages** | [`BarakoCMS.Pages`](https://www.nuget.org/packages/BarakoCMS.Pages) | A **page tree** over a content type: refuses parent loops, over-deep pages and reserved top-level slugs, and serves the nested menu, path resolution with breadcrumbs, and a drafts-included tree for the console. |
 | **AI** | [`BarakoCMS.AI`](https://www.nuget.org/packages/BarakoCMS.AI) | **Semantic search** over published content using a self-hosted embedding model ([Ollama](https://ollama.com) by default), with no third-party API key. Indexes only public fields; results are re-checked as published + public at query time. |
 
@@ -226,7 +227,7 @@ BarakoCMS is headless, so you build the frontend. These BaryoDev packages help:
               FeatureFlags                  Files <-- Files.S3        AI
               Portability                   Import                    Diagnostics
               Pages                         Email.Smtp
-              ExternalAuth
+              ExternalAuth                  Kubernetes
                     |                         |                         |
                     +-------------------------+-------------------------+
                                               v

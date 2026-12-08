@@ -1,2 +1,7 @@
 barakoCMS.Infrastructure.Middleware.PerformanceMiddleware  #1384
 barakoCMS.Features.Workflows.IWorkflowEngine  #1384
+barakoCMS.Infrastructure.Services.IKubernetesMonitorService  #746
+barakoCMS.Infrastructure.Services.KubernetesMonitorService  #746
+barakoCMS.Infrastructure.Services.ClusterStatus  #746
+barakoCMS.Infrastructure.Services.NodeInfo  #746
+barakoCMS.Infrastructure.Services.DeploymentInfo  #746

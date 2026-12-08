@@ -2,6 +2,7 @@
 """Regenerate barakoCMS module logos in a flat multicolor (icons8 "Color") style:
 flat solid rounded-square badge per module, chunky filled glyphs in white plus a
 bright gold accent, softly rounded, no gradients, no outlines-as-shapes, no shadows."""
+import math
 import os
 
 GOLD = "#FFC53D"
@@ -64,6 +65,15 @@ ICONS["BarakoCMS.Files.S3"] = ("BarakoCMS.Files.S3", "#0277BD", f'''  <path d="M
 # Import: arrow down into a tray.
 ICONS["BarakoCMS.Import"] = ("BarakoCMS.Import", "#2B5B8A", f'''  <path d="M64 28 V66 M50 52 L64 68 L78 52" fill="none" stroke="{GOLD}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M32 74 V92 C32 96 35 99 39 99 H89 C93 99 96 96 96 92 V74" fill="none" stroke="{WHITE}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>''')
+
+# Kubernetes: ship's wheel, white rim and spokes around a gold hub.
+_SPOKES = "".join(
+    f'<path d="M64 64 L{64 + 40 * math.cos(math.radians(a)):.1f} {64 + 40 * math.sin(math.radians(a)):.1f}"/>'
+    for a in (-90 + k * 360 / 7 for k in range(7))
+)
+ICONS["BarakoCMS.Kubernetes"] = ("BarakoCMS.Kubernetes", "#1565C0", f'''  <circle cx="64" cy="64" r="27" fill="none" stroke="{WHITE}" stroke-width="9"/>
+  <g stroke="{WHITE}" stroke-width="8" stroke-linecap="round">{_SPOKES}</g>
+  <circle cx="64" cy="64" r="11" fill="{GOLD}"/>''')
 
 # Portability: box with up + down arrows.
 ICONS["BarakoCMS.Portability"] = ("BarakoCMS.Portability", "#5D4037", f'''  <rect x="40" y="46" width="48" height="44" rx="10" fill="{WHITE}"/>
