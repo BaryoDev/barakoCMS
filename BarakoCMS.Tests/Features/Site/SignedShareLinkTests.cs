@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Site.ShareLinks;
+using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Links;
 using barakoCMS.Infrastructure.Preview;
 using barakoCMS.Models;
@@ -262,10 +263,11 @@ public class SignedShareLinkTests
         var admin = await _host.SuperAdminInAsync(tenant);
         var siteKey = KeyOf(await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Whole site"));
         var entryKey = KeyOf(await ShareLinkTestHost.CreateEntryLinkAsync(admin, wip, new { label = "One entry" }));
-        (await _host.StoredLinksAsync(tenant)).Should().OnlyContain(l => l.LastUsedAt == null);
+        (await _host.StoredLinksAsync(tenant)).Should().HaveCount(2).And.OnlyContain(l => l.LastUsedAt == null);
 
         (await _host.RedeemAsync(tenant, Tampered(siteKey))).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await _host.StoredLinksAsync(tenant)).Should().OnlyContain(l => l.LastUsedAt == null, "a refused key records no use");
+        (await _host.StoredLinksAsync(tenant)).Should().HaveCount(2)
+            .And.OnlyContain(l => l.LastUsedAt == null, "a refused key records no use");
 
         (await _host.RedeemAsync(tenant, siteKey)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await _host.OpenAsync(tenant, entryKey)).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -302,7 +304,7 @@ public class SignedShareLinkTests
         (await _host.OpenAsync(tenant, entryKey)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         // The same database and tenant, a host signing with another JWT:Key.
-        using var rotated = _fixture.WithSetting("JWT:Key", "rotated-jwt-key-for-the-share-link-test");
+        var rotated = _fixture.WithSetting("JWT:Key", "rotated-jwt-key-for-the-share-link-test");
         async Task<HttpStatusCode> PostAsync(string path, string key)
         {
             var client = rotated.CreateClient();
@@ -315,6 +317,60 @@ public class SignedShareLinkTests
         (await PostAsync("/api/public/site/share-links/open", entryKey)).Should().Be(HttpStatusCode.NotFound);
         (await PostAsync("/api/public/site/share-links/redeem", olderKey)).Should().Be(HttpStatusCode.OK, "a key made before signed keys does not depend on JWT:Key");
         (await _host.RedeemAsync(tenant, siteKey)).StatusCode.Should().Be(HttpStatusCode.OK, "the original host still signs with its own key");
+    }
+
+    [Fact]
+    public async Task A_link_revoked_on_its_row_alone_is_refused_though_its_signature_holds()
+    {
+        var tenant = await _host.TenantAsync();
+        var admin = await _host.SuperAdminInAsync(tenant);
+        var key = KeyOf(await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Whole site"));
+        var row = (await _host.StoredLinksAsync(tenant)).Single();
+        row.RevokedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await StoreRowAsync(tenant, row);
+        var (links, session) = LinksFor(tenant);
+        await using var _ = session;
+
+        (await links.ValidateAsync(ShareLinkKeys.Purpose, key, Ct)).Succeeded.Should().BeTrue("the service was not told");
+        (await _host.RedeemAsync(tenant, key)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task A_new_entry_link_stops_opening_once_its_entry_is_erased()
+    {
+        var tenant = await _host.TenantAsync();
+        var type = await _host.TypeAsync(tenant);
+        var wip = await _host.EntryAsync(tenant, type, "wip");
+        var admin = await _host.SuperAdminInAsync(tenant);
+        var key = KeyOf(await ShareLinkTestHost.CreateEntryLinkAsync(admin, wip, new { label = "One entry" }));
+        (await _host.OpenAsync(tenant, key)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await admin.DeleteAsync($"/api/contents/{wip}/erase", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await _host.StoredLinksAsync(tenant)).Should().BeEmpty("the link goes with its entry");
+        var (links, session) = LinksFor(tenant);
+        await using var _ = session;
+        (await links.ValidateAsync(ShareLinkKeys.Purpose, key, Ct)).Succeeded.Should().BeTrue("the signature still holds");
+        (await _host.OpenAsync(tenant, key)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private static readonly JwtKeyFallback FromEnvironment = new("environment-held-signing-key-at-least-32-chars"); // allow-secret
+
+    [Fact]
+    public async Task A_host_signing_with_the_JWT__Key_fallback_issues_and_validates_links()
+    {
+        var blank = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["JWT:Key"] = "" }).Build();
+        var session = _fixture.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        await using var _ = session;
+        var withFallback = new SignedLinkService(session, blank, TimeProvider.System, FromEnvironment);
+        var without = new SignedLinkService(session, blank, TimeProvider.System, JwtKeyFallback.None);
+
+        var link = withFallback.Issue(ShareLinkKeys.Purpose, "subject", TimeSpan.FromMinutes(5));
+
+        (await withFallback.ValidateAsync(ShareLinkKeys.Purpose, link.Token, Ct)).Subject.Should().Be("subject");
+        (await without.ValidateAsync(ShareLinkKeys.Purpose, link.Token, Ct)).Failure.Should().Be(SignedLinkFailure.Invalid);
+        var issue = () => without.Issue(ShareLinkKeys.Purpose, "subject", TimeSpan.FromMinutes(5));
+        issue.Should().Throw<InvalidOperationException>("no key is set and no fallback was registered");
     }
 
     [Fact]

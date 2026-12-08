@@ -129,7 +129,7 @@ Keys marked secret have no default and must not be committed. Each key must be a
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|
-| `JWT:Key` | `JWT__Key` | none | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset or short: start is refused. The `JWT__Key` variable is read once, when the host is registered, and only when `JWT:Key` is blank; changing it afterwards has no effect on a running host. |
+| `JWT:Key` | `JWT__Key` | none | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset or short: start is refused. The `JWT__Key` variable is read once, when the host is registered, and only when `JWT:Key` is blank; changing it afterwards has no effect on a running host. Rotating it signs out every session and viewer and ends every share link key made as a signed link; share link keys made before that are found by their stored hash and keep working until they expire. |
 | `JWT:Issuer` | `JWT__Issuer` | none | Any text. | Unset: the token issuer check uses the app default. Blank is treated as unset. |
 | `JWT:Audience` | `JWT__Audience` | none | Any text. | Unset: the token audience check uses the app default. Blank is treated as unset. |
 | `Secrets:Key` | `Secrets__Key` | none (derived from JWT:Key) | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset: material derived from JWT:Key is used. Short throws at start. |

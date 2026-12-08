@@ -20,9 +20,10 @@ public class SiteShareLink
     public string Label { get; set; } = string.Empty;
 
     /// <summary>
-    /// Lowercase hex SHA-256 of the key (the whole signed link, for a link made as one), for a link to the site. A link that names an entry is
-    /// stored under the SHA-256 of one 0xFF byte followed by the key, which no lookup by the plain
-    /// hash can reach, so a build from before entry links never takes one for a link to the site.
+    /// Lowercase hex SHA-256 of the key (the whole signed link, for a link made as one), for a link to
+    /// the site. A link that names an entry is stored under the SHA-256 of one 0xFF byte followed by
+    /// the key, which no lookup by the plain hash can reach, so a build from before entry links never
+    /// takes one for a link to the site.
     /// </summary>
     public string KeyHash { get; set; } = string.Empty;
 

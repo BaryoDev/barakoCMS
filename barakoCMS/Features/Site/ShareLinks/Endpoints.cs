@@ -41,9 +41,9 @@ internal static class ShareLinkKeys
     public static int MaxExpiryDays => (int)Math.Floor(MaxLifetime.TotalDays);
 
     /// <summary>
-    /// Active links per tenant, so the list an editor manages stays short. Redemption looks a key up by
-    /// its hash, so it does not depend on this: two concurrent creates can pass it, and every link
-    /// still redeems.
+    /// Active links per tenant, so the list an editor manages stays short. Redemption checks the key
+    /// itself (its signature, or its stored hash for a key made before keys were signed), so it does
+    /// not depend on this: two concurrent creates can pass it, and every link still redeems.
     /// </summary>
     public const int MaxActive = 100;
 
@@ -158,8 +158,9 @@ internal static class ShareLinkKeys
     }
 
     /// <remarks>
-    /// An unsalted fast hash is enough because the key is 32 random bytes the API generated, not
-    /// something a person chose, so there is no dictionary to try it against.
+    /// An unsalted fast hash is enough because the key is one the API generated, not something a person
+    /// chose, so there is no dictionary to try it against. A key made before keys were signed is 32
+    /// random bytes. A signed key holds a random token id and a 256 bit signature.
     /// </remarks>
     public static string Hash(string key) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
@@ -206,7 +207,7 @@ internal static class ShareLinkKeys
     /// <remarks>
     /// Looked up by hash through the unique KeyHash index. The lookup is not constant time, and does
     /// not need to be: what it could leak is how much of a SHA-256 matched, which says nothing about
-    /// a key made of 32 random bytes.
+    /// a key the API generated, of either form. Only a key without a <c>~</c> is looked up here.
     /// </remarks>
     public static async Task<SiteShareLink?> FindActiveAsync(IQuerySession session, string? key, DateTimeOffset now, CancellationToken ct)
     {

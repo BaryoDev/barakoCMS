@@ -1805,7 +1805,11 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<barakoCMS.Features.Public.Events.ContentChangeBus>());
         services.AddSingleton<barakoCMS.Infrastructure.Multitenancy.PrivateSiteCache>();
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddScoped<barakoCMS.Core.Interfaces.ISignedLinkService, barakoCMS.Infrastructure.Links.SignedLinkService>();
+        services.TryAddScoped<barakoCMS.Core.Interfaces.ISignedLinkService>(sp => new barakoCMS.Infrastructure.Links.SignedLinkService(
+            sp.GetRequiredService<IDocumentSession>(),
+            sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<barakoCMS.Infrastructure.Auth.JwtKeyFallback>() ?? barakoCMS.Infrastructure.Auth.JwtKeyFallback.None));
         services.AddSingleton<barakoCMS.Core.Interfaces.INumberAllocator, barakoCMS.Infrastructure.Numbering.GaplessNumberAllocator>();
         services.AddSingleton<barakoCMS.Infrastructure.Numbering.SequenceNumberAllocator>();
         services.AddSingleton<barakoCMS.Infrastructure.Numbering.HiLoNumberAllocator>();
