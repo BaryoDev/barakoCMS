@@ -166,9 +166,10 @@ When deploying BarakoCMS:
 
 ## Known advisories we accept
 
-Until 2026-12-20: Go stdlib findings in the gosu helper of the postgres and pgvector images, an
+Until 2027-01-15: Go stdlib findings in the gosu helper of the postgres and pgvector images, an
 x/net finding in caddy, libxml2 in postgres, openssl and busybox in postgres and caddy, and PAM,
-zstd and zlib in pgvector. No newer image of the pinned tag ships the fix. The accepted advisories live in `.github/vuln-allowlist.json`, one entry each with the
+zstd and zlib in pgvector. A rescan on 2026-12-08 found no rebuilt image upstream, so the
+exceptions run to 2027-01-15. The accepted advisories live in `.github/vuln-allowlist.json`, one entry each with the
 advisory id, the package, the reason, an expiry date and optionally `images`, the image
 repositories (such as `postgres`) the entry applies to. An entry without `images` applies to every
 image. CI and the nightly run read the same file for NuGet packages and container images. A Critical or High finding that has a fix fails the
