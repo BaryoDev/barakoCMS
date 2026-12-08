@@ -80,7 +80,18 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
         var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
 
         missing.Should().ContainSingle("a restore brings the grant back, so a workflow saved meanwhile is judged against it")
-            .Which.Should().Contain(subject.Type + ".Ssn");
+            .Which.Should().Contain(subject.Type + ".Ssn").And.Contain("the deleted connector '");
+    }
+
+    [Fact]
+    public async Task A_live_connector_is_not_called_deleted_in_the_refusal()
+    {
+        var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
+
+        missing.Should().ContainSingle().Which.Should().Contain("the connector '").And.NotContain("deleted");
     }
 
     [Fact]
@@ -92,7 +103,7 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
 
         var missing = await MissingAsync(saver, Workflow(subject.Type, "{{data.Which}}"));
 
-        missing.Should().Contain(m => m.Contains(subject.Type + ".Ssn"));
+        missing.Should().Contain(m => m.Contains(subject.Type + ".Ssn") && m.Contains("the deleted connector '"));
     }
 
     [Fact]

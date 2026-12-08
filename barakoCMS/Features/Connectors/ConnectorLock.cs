@@ -18,17 +18,29 @@ namespace barakoCMS.Features.Connectors;
 /// </remarks>
 internal static class ConnectorLock
 {
-    internal static async Task TakeAsync(IDocumentSession session, string slug, CancellationToken ct)
+    /// <summary>
+    /// Takes the slug's lock. A save that grants fields passes the list it sends, and the field change
+    /// lock of each type it names is taken first.
+    /// </summary>
+    /// <remarks>
+    /// A config apply holds the type locks of its types section and then asks for connector locks, so
+    /// a route that took the connector lock first and the type locks second would wait on an apply
+    /// that waits on it. Every path takes type locks, lowest name first, and then connector locks.
+    /// </remarks>
+    internal static async Task TakeAsync(
+        IDocumentSession session, string slug, CancellationToken ct, IEnumerable<string>? grants = null)
     {
+        await ConnectorGrantRules.LockTypesAsync(session, grants, ct);
         await session.BeginTransactionAsync(ct);
         await session.QueryAsync<int>(
             "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, Key(session.TenantId, slug));
     }
 
     /// <summary>Takes the slug's lock, then reads the live connector, so the read sees what the writer ahead left.</summary>
-    internal static async Task<Connector?> LoadLiveAsync(IDocumentSession session, string slug, CancellationToken ct)
+    internal static async Task<Connector?> LoadLiveAsync(
+        IDocumentSession session, string slug, CancellationToken ct, IEnumerable<string>? grants = null)
     {
-        await TakeAsync(session, slug, ct);
+        await TakeAsync(session, slug, ct, grants);
         return await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == slug, ct);
     }
 

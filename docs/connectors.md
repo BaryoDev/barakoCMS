@@ -148,6 +148,12 @@ audited as `connector.erased` with the reason `slug reused`. A live slug is stil
 
 Create, update, delete, restore, erase and a configuration apply of one slug take a lock on that
 tenant and slug and run one after another, so a `PUT` that arrives after a delete answers 404.
+A save that names `allowedFields` takes the field change lock of each type it names first, lowest
+name first, and the slug lock after, the order a configuration apply holds them in, so the two
+cannot wait on each other. A configuration apply takes every slug's lock before it reads any
+connector. One planned as an update that finds the connector deleted since answers with an error
+telling the caller to plan again, and does not erase it. A test that finds the connector erased
+while the probe was out answers 404 and records nothing.
 
 The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. There is no
 automatic purge window yet; that waits for the retention primitive. Erasing a tenant is not built

@@ -212,6 +212,23 @@ internal static class ConnectorGrantRules
         return new(next, null);
     }
 
+    /// <summary>
+    /// Takes the field change lock on each type a list names, lowest name first, before any
+    /// connector lock. <see cref="NextAsync"/> takes the same locks later, which the session
+    /// already holds, so asking early only fixes the order. A list over the limit takes none: the
+    /// save refuses it before it locks anything.
+    /// </summary>
+    public static async Task LockTypesAsync(IDocumentSession writer, IEnumerable<string>? requested, CancellationToken ct)
+    {
+        var list = requested?.ToList() ?? [];
+        if (list.Count == 0 || list.Count > ConnectorGrants.MaxEntries) return;
+
+        var types = list
+            .Where(raw => ConnectorGrants.TryParse(raw, out _, out _))
+            .Select(raw => { ConnectorGrants.TryParse(raw, out var type, out _); return type; });
+        await FieldChanges.LockTypesExclusiveAsync(writer, types, ct);
+    }
+
     private static GrantOutcome Refused(string reason) => new(null, reason);
 
     /// <summary>

@@ -181,7 +181,7 @@ internal sealed class CreateConnectorEndpoint(
             return;
         }
 
-        await ConnectorLock.TakeAsync(session, req.Slug.Trim(), ct);
+        await ConnectorLock.TakeAsync(session, req.Slug.Trim(), ct, req.AllowedFields);
 
         if (await session.Query<Connector>().Live().AnyAsync(c => c.Slug == req.Slug, ct))
         {
@@ -272,7 +272,7 @@ internal sealed class UpdateConnectorEndpoint(
             return;
         }
 
-        var connector = await ConnectorLock.LoadLiveAsync(session, slug, ct);
+        var connector = await ConnectorLock.LoadLiveAsync(session, slug, ct, req.AllowedFields);
 
         if (connector is null)
         {
@@ -508,13 +508,23 @@ internal sealed class RestoreConnectorEndpoint(
             return;
         }
 
-        await ConnectorLock.TakeAsync(session, slug, ct);
+        // The grant is read before the lock to know which type locks come first, and read again
+        // under it. It only changes by an erase or a restore, so a difference means the connector
+        // is not what this call meant to restore.
+        var seen = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
+        await ConnectorLock.TakeAsync(session, slug, ct, seen?.AllowedFields);
 
         var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
 
         if (connector is null)
         {
             await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        if (!ConnectorGrants.SetOf(seen?.AllowedFields).SetEquals(ConnectorGrants.SetOf(connector.AllowedFields)))
+        {
+            ThrowError("The connector changed while it was being restored. Try again.", 409);
             return;
         }
 
@@ -616,6 +626,16 @@ internal sealed class TestConnectorEndpoint(
 
         var result = await sender.ProbeAsync(connector, ct);
         var described = result.Describe();
+
+        // The probe was out with no lock held. An erase or a delete that committed meanwhile leaves
+        // nothing to patch, and a test recorded for it would be an audit row for a connector that
+        // is gone.
+        connector = await ConnectorLock.LoadLiveAsync(session, slug, ct);
+        if (connector is null)
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
 
         // The two fields a test owns, patched. Storing the document read before the probe would
         // write every field back as it was then, and undo an update that landed while the probe

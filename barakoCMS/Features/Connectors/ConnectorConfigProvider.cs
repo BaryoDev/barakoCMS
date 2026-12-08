@@ -181,28 +181,28 @@ internal sealed class ConnectorConfigProvider(
         var actor = caller.Principal ?? new System.Security.Claims.ClaimsPrincipal();
         var actorName = caller.IsSystem ? $"config:{FileName()}" : null;
 
+        await LockAllAsync(plan, ct);
+
         foreach (var change in plan.Changes)
         {
-            await ConnectorLock.TakeAsync(session, change.Key, ct);
             var current = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == change.Key, ct);
 
             if (change.Desired is not { } document)
             {
-                if (current is not null)
-                {
-                    // Marked deleted with its secrets kept, as the delete route does, so a document
-                    // that left a connector out by mistake can be put right with a restore.
-                    current.DeletedAt = DateTime.UtcNow;
-                    session.Store(current);
-                    await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.deleted", current, actor,
-                        extra: ConnectorGate.WithGrants(null, current.AllowedFields, null), ct: ct, actorName: actorName);
-                }
-
+                await DeleteAsync(current, actor, actorName, ct);
                 continue;
             }
 
             if (Read(change.Key, document, errors) is not { } config)
             {
+                continue;
+            }
+
+            if (current is null && change.Kind != ConfigChangeKind.Create)
+            {
+                // Planned as a change to a live connector, and it is not live now: deleted or erased
+                // since. Creating it here would erase what a delete just kept.
+                errors.Add($"'{change.Key}': the connector was deleted since this was planned. Plan again.");
                 continue;
             }
 
@@ -243,6 +243,44 @@ internal sealed class ConnectorConfigProvider(
 
         return errors;
     }
+
+    /// <summary>
+    /// Marked deleted with its secrets kept, as the delete route does, so a document that left a
+    /// connector out by mistake can be put right with a restore.
+    /// </summary>
+    private async Task DeleteAsync(Connector? current, System.Security.Claims.ClaimsPrincipal actor, string? actorName, CancellationToken ct)
+    {
+        if (current is null) return;
+
+        current.DeletedAt = DateTime.UtcNow;
+        session.Store(current);
+        await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.deleted", current, actor,
+            extra: ConnectorGate.WithGrants(null, current.AllowedFields, null), ct: ct, actorName: actorName);
+    }
+
+    /// <summary>
+    /// Takes every lock the apply needs before it reads anything: the type locks of the grants the
+    /// documents name, then the connector locks, each lowest name first. Two applies, or an apply
+    /// and a route, then ask in one order and cannot wait on each other.
+    /// </summary>
+    private async Task LockAllAsync(ConfigSectionPlan plan, CancellationToken ct)
+    {
+        await ConnectorGrantRules.LockTypesAsync(session, plan.Changes.SelectMany(c => GrantsOf(c.Desired)), ct);
+        foreach (var slug in plan.Changes.Select(c => c.Key).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            await ConnectorLock.TakeAsync(session, slug, ct);
+        }
+    }
+
+    /// <summary>The allowedFields a document names, read the way the config reader binds them: any case, strings only.</summary>
+    private static IEnumerable<string> GrantsOf(JsonElement? document) =>
+        document is { ValueKind: JsonValueKind.Object } d
+            ? d.EnumerateObject()
+                .Where(p => string.Equals(p.Name, "allowedFields", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Array)
+                .SelectMany(p => p.Value.EnumerateArray())
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!)
+            : [];
 
     /// <summary>Copies the document's own fields onto the connector. The grant and the audit are the caller's.</summary>
     private static void Assign(Connector connector, ConnectorConfig config, HashSet<string> cleared)
