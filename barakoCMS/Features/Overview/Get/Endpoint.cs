@@ -69,14 +69,13 @@ internal sealed class Endpoint(
         var mayReadMail = mayMail && bounces is not null;
         var unresolved = mayReadMail ? await bounces!.CountUnresolvedAsync(tenant.Slug, ct) : 0;
 
-        PeriodCount? publishesDue;
         PeriodCount? failedRuns = null;
         PeriodCount? bounceCount = null;
         PeriodCount? signIns = null;
         WorkflowOverview? workflows = null;
         HealthStripResponse? health = null;
 
-        publishesDue = await ReadContentAsync(now, results, ct);
+        var publishesDue = await ReadContentAsync(now, results, ct);
 
         if (mayRuns)
         {
@@ -90,13 +89,7 @@ internal sealed class Endpoint(
 
         if (mayReadMail)
         {
-            bounceCount = new PeriodCount
-            {
-                Current = await bounces!.CountAsync(tenant.Slug, now.AddHours(-range.Hours), now, ct),
-                Prior = await bounces!.CountAsync(
-                    tenant.Slug, now.AddHours(-2 * range.Hours), now.AddHours(-range.Hours), ct),
-            };
-            results.Add(OverviewRules.Bounces(unresolved));
+            bounceCount = await ReadBouncesAsync(bounces!, unresolved, now, range, results, ct);
         }
 
         if (mayMonitor)
@@ -165,6 +158,20 @@ internal sealed class Endpoint(
         return (
             new PeriodCount { Current = failedDay, Prior = priorFailed },
             new WorkflowOverview { Runs24h = day.Runs24h, SuccessRate = day.SuccessRate, Verdict = day.Verdict, Summary = day.Summary });
+    }
+
+    private async Task<PeriodCount> ReadBouncesAsync(
+        IMailBounceSource bounces, int unresolved, DateTimeOffset now, OverviewRange range,
+        List<RuleResult> results, CancellationToken ct)
+    {
+        var count = new PeriodCount
+        {
+            Current = await bounces.CountAsync(tenant.Slug, now.AddHours(-range.Hours), now, ct),
+            Prior = await bounces.CountAsync(
+                tenant.Slug, now.AddHours(-2 * range.Hours), now.AddHours(-range.Hours), ct),
+        };
+        results.Add(OverviewRules.Bounces(unresolved));
+        return count;
     }
 
     private async Task<PeriodCount> SignInsAsync(DateTimeOffset now, OverviewRange range, CancellationToken ct)
