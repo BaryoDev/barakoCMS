@@ -70,11 +70,11 @@ cannot set it.
 | Scheduled publish and unpublish, status changes | no data is written | unchanged |
 
 The rule lives in the content writer, which every one of these ends at, so a route added later gets
-it without asking. Two ways around the writer exist: code that stores a `Content` document through
-the session itself, and the obsolete synchronous `IContentWriter.Create` and `Append`, which cannot
-read a content type. Entries written either way get no token and keep whatever they were given. A module that stores entries the first way and replaces their data
-whole does not fill a token field, and an upsert would remove a stored one, so the next save through the writer would issue a
-different token. Do not put a token field on a type such a module writes.
+it without asking. One way around the writer exists: code that stores a `Content` document through
+the session itself. Entries written that way get no token and keep whatever they were given. A
+module that stores entries that way and replaces their data whole does not fill a token field, and
+an upsert would remove a stored one, so the next save through the writer would issue a different
+token. Do not put a token field on a type such a module writes.
 
 ## Entries that predate the field
 

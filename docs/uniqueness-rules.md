@@ -199,4 +199,3 @@ writes the rules, so an export applied to an empty tenant creates the type with 
   a rule and only those.
 - A write waits at most five seconds for another write of the same values, polling the lock.
 - `whenState` names a lifecycle state. Draft, Published and Archived are not states for this.
-- The obsolete synchronous `IContentWriter.Create` and `Append` do not apply rules.

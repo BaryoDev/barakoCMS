@@ -44,11 +44,11 @@ public class ReadModelConcurrencyTests
             ContentStatus.Draft,
             Guid.NewGuid(),
             title,
-            SensitivityLevel.Public), default);
+            SensitivityLevel.Public, DateTime.UtcNow), default);
 
         if (publishAt is not null)
         {
-            await writer.AppendAsync(content, new ContentScheduled(id, publishAt, null, Guid.NewGuid()), default);
+            await writer.AppendAsync(content, new ContentScheduled(id, publishAt, null, Guid.NewGuid(), DateTime.UtcNow), default);
         }
 
         await session.SaveChangesAsync();
@@ -111,7 +111,7 @@ public class ReadModelConcurrencyTests
             var content = (await session.LoadAsync<Content>(id))!;
             await writer.AppendOptimisticAsync(
                 content,
-                new object[] { new ContentStatusChanged(id, ContentStatus.Published, Guid.Empty) },
+                new object[] { new ContentStatusChanged(id, ContentStatus.Published, Guid.Empty, DateTime.UtcNow) },
                 default);
             await session.SaveChangesAsync();
         }
@@ -120,7 +120,7 @@ public class ReadModelConcurrencyTests
         // status event at all.
         await editorWriter.AppendOptimisticAsync(
             loadedByEditor,
-            new object[] { new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "v2" }, Guid.NewGuid(), "v2") },
+            new object[] { new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "v2" }, Guid.NewGuid(), "v2", DateTime.UtcNow) },
             default);
         await editorSession.SaveChangesAsync();
 
@@ -157,14 +157,14 @@ public class ReadModelConcurrencyTests
             var content = (await session.LoadAsync<Content>(id))!;
             await writer.AppendOptimisticAsync(
                 content,
-                new object[] { new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "v2" }, Guid.NewGuid(), "v2") },
+                new object[] { new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "v2" }, Guid.NewGuid(), "v2", DateTime.UtcNow) },
                 default);
             await session.SaveChangesAsync();
         }
 
         await sweepWriter.AppendOptimisticAsync(
             loadedBySweep,
-            new object[] { new ContentStatusChanged(id, ContentStatus.Published, Guid.Empty) },
+            new object[] { new ContentStatusChanged(id, ContentStatus.Published, Guid.Empty, DateTime.UtcNow) },
             default);
         await sweepSession.SaveChangesAsync();
 
@@ -195,8 +195,8 @@ public class ReadModelConcurrencyTests
             content,
             new object[]
             {
-                new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "only" }, Guid.NewGuid(), "only"),
-                new ContentStatusChanged(id, ContentStatus.Archived, Guid.NewGuid()),
+                new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "only" }, Guid.NewGuid(), "only", DateTime.UtcNow),
+                new ContentStatusChanged(id, ContentStatus.Archived, Guid.NewGuid(), DateTime.UtcNow),
             },
             default);
         await session.SaveChangesAsync();
@@ -261,7 +261,7 @@ public class ReadModelConcurrencyTests
                     var content = (await session.LoadAsync<barakoCMS.Models.Content>(id, ct))!;
                     await writer.AppendOptimisticAsync(
                         content,
-                        new object[] { new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "v2" }, Guid.NewGuid(), "v2") },
+                        new object[] { new ContentUpdated(id, new Dictionary<string, object> { ["Title"] = "v2" }, Guid.NewGuid(), "v2", DateTime.UtcNow) },
                         ct);
                     await session.SaveChangesAsync(ct);
                     edited = true;

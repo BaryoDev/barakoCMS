@@ -49,7 +49,7 @@ public class EventSourcedVersionBindingTests
         await writer.CreateAsync(new ContentCreated(
             id, type,
             new Dictionary<string, object> { ["Title"] = "first" },
-            ContentStatus.Draft, Guid.NewGuid(), "first", SensitivityLevel.Public), default);
+            ContentStatus.Draft, Guid.NewGuid(), "first", SensitivityLevel.Public, DateTime.UtcNow), default);
 
         await session.SaveChangesAsync();
 
@@ -63,7 +63,7 @@ public class EventSourcedVersionBindingTests
         id,
         new Dictionary<string, object> { ["Title"] = title },
         Guid.NewGuid(),
-        title);
+        title, DateTime.UtcNow);
 
     [Fact]
     public async Task A_write_whose_version_was_overtaken_after_the_check_is_refused_at_commit()
@@ -149,7 +149,7 @@ public class EventSourcedVersionBindingTests
         session.Events.StartStream<Content>(id, new ContentCreated(
             id, type.ToUpperInvariant(),
             new Dictionary<string, object> { ["Title"] = "shouted" },
-            ContentStatus.Draft, Guid.NewGuid(), "shouted", SensitivityLevel.Public));
+            ContentStatus.Draft, Guid.NewGuid(), "shouted", SensitivityLevel.Public, DateTime.UtcNow));
 
         await session.SaveChangesAsync();
 

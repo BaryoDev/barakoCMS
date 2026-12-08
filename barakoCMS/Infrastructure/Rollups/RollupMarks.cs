@@ -128,10 +128,6 @@ internal static class RollupMarks
         await WakeAsync(session, ct);
     }
 
-    /// <summary>The same note from code that cannot await. Only the obsolete synchronous writers use it.</summary>
-    public static void Note(IDocumentSession session, EntryFacts? before, Content? after) =>
-        NoteAsync(session, before, after, CancellationToken.None).GetAwaiter().GetResult();
-
     /// <summary>The time a mark carries, to the microsecond Postgres keeps, so the drain can match it exactly.</summary>
     internal static DateTimeOffset Now()
     {

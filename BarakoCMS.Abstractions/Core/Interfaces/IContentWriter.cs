@@ -19,43 +19,22 @@ namespace barakoCMS.Core.Interfaces;
 /// always had, written straight from the change. Both modes append the same events, so history and
 /// the audit trail are unchanged for a type that opts out.
 ///
-/// It is also where a type's uniqueness rules are applied: the asynchronous members throw
+/// It is also where a type's uniqueness rules are applied: the members throw
 /// <see cref="ContentUniquenessException"/> for a write that would leave two entries holding values
-/// a rule allows one entry to hold. The obsolete synchronous members cannot take the lock the rule
-/// needs and do not apply them.
+/// a rule allows one entry to hold.
 ///
 /// A module cannot replace this. Core's registration wins, and a module that registers one is named in a startup warning.
 /// </remarks>
 public interface IContentWriter
 {
     /// <summary>
-    /// Records the creation of content, starting its stream and its document.
-    /// </summary>
-    /// <returns>The document, so the caller can read back what was applied.</returns>
-    [Obsolete("Use CreateAsync, which can read the content type's sourcing policy. This one cannot, "
-        + "so it always takes the document path. Removal planned for barakoCMS 6.0.")]
-    Content Create(Events.ContentCreated @event);
-
-    /// <summary>
-    /// Records a change to existing content, appending to its stream and updating its document.
-    /// </summary>
-    /// <param name="content">The document to update, already loaded by the caller.</param>
-    /// <param name="event">
-    /// The event describing the change. It must have a matching <c>Content.Apply</c> overload, or
-    /// this throws rather than appending an event the document will silently ignore.
-    /// </param>
-    [Obsolete("Use AppendAsync, which can read the content type's sourcing policy. This one cannot, "
-        + "so it always takes the document path. Removal planned for barakoCMS 6.0.")]
-    void Append(Content content, object @event);
-
-    /// <summary>
     /// Records several changes at once under an expected-version check, failing if the stream moved
     /// since it was read.
     /// </summary>
     /// <remarks>
-    /// Separate from <see cref="Append"/> because the concurrency guarantee differs and that
-    /// difference is deliberate: an edit made against a stale read should be rejected rather than
-    /// silently overwriting someone else's.
+    /// Separate from <see cref="AppendAsync(Content, object, CancellationToken)"/> because the
+    /// concurrency guarantee differs and that difference is deliberate: an edit made against a
+    /// stale read should be rejected rather than silently overwriting someone else's.
     ///
     /// The document is refreshed before the events are applied, so what is stored reflects
     /// everything already recorded and not just the caller's load. Expect <paramref name="content"/>
@@ -67,32 +46,16 @@ public interface IContentWriter
     /// Records the creation of content, honouring the content type's sourcing policy.
     /// </summary>
     /// <returns>The document, so the caller can read back what was applied.</returns>
-    /// <remarks>
-    /// The default implementation delegates to the older synchronous member so an implementor
-    /// written before the policy still compiles. It does <b>not</b> consult the policy, because an
-    /// interface default has no way to read it. Override this to get event-sourced behaviour.
-    /// </remarks>
-    Task<Content> CreateAsync(Events.ContentCreated @event, CancellationToken cancellationToken)
-    {
-#pragma warning disable CS0618 // the default exists so an implementor written before the policy still compiles
-        return Task.FromResult(Create(@event));
-#pragma warning restore CS0618
-    }
+    Task<Content> CreateAsync(Events.ContentCreated @event, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records a change to existing content, honouring the content type's sourcing policy.
     /// </summary>
     /// <remarks>
-    /// As with <see cref="CreateAsync"/>, the default delegates to the older synchronous member and
-    /// does not consult the policy. Override it to get event-sourced behaviour.
+    /// The event must have a matching <c>Content.Apply</c> overload, or this throws rather than
+    /// appending an event the document will silently ignore.
     /// </remarks>
-    Task AppendAsync(Content content, object @event, CancellationToken cancellationToken)
-    {
-#pragma warning disable CS0618
-        Append(content, @event);
-#pragma warning restore CS0618
-        return Task.CompletedTask;
-    }
+    Task AppendAsync(Content content, object @event, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records several changes under the concurrency rule the content type's sourcing policy sets.
@@ -106,11 +69,10 @@ public interface IContentWriter
     /// exactly as <see cref="AppendOptimisticAsync"/> does, which is what it did before this
     /// existed.
     ///
-    /// There is no default. The other two members above can delegate to their older synchronous
-    /// forms and be merely incomplete, but this one takes a concurrency token: a default that
-    /// forwarded to <see cref="AppendOptimisticAsync"/> would discard <paramref name="expectedVersion"/>
-    /// and hand back last-write-wins while the caller believed a stale write had been refused. That
-    /// is the failure this member exists to prevent, so an implementor has to write it.
+    /// There is no default. This one takes a concurrency token: a default that forwarded to
+    /// <see cref="AppendOptimisticAsync"/> would discard <paramref name="expectedVersion"/> and hand
+    /// back last-write-wins while the caller believed a stale write had been refused. That is the
+    /// failure this member exists to prevent, so an implementor has to write it.
     /// </remarks>
     Task AppendAsync(Content content, IReadOnlyList<object> events, long? expectedVersion, CancellationToken cancellationToken);
 }

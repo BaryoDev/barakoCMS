@@ -181,9 +181,9 @@ public class ErasureTests
         var content = await writer.CreateAsync(new barakoCMS.Events.ContentCreated(
             id, "erasure-probe", new Dictionary<string, object> { ["FullName"] = needle },
             barakoCMS.Models.ContentStatus.Draft, Guid.NewGuid(), needle,
-            barakoCMS.Models.SensitivityLevel.Public), default);
+            barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow), default);
         await writer.AppendAsync(content, new barakoCMS.Events.ContentUpdated(
-            id, new Dictionary<string, object> { ["FullName"] = needle }, Guid.NewGuid(), needle), default);
+            id, new Dictionary<string, object> { ["FullName"] = needle }, Guid.NewGuid(), needle, DateTime.UtcNow), default);
 
         await session.SaveChangesAsync();
         return id;

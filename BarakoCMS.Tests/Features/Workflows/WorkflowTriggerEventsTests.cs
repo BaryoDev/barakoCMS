@@ -495,7 +495,7 @@ public class WorkflowTriggerEventsTests
 
         await writer.CreateAsync(new barakoCMS.Events.ContentCreated(
             id, contentType, new Dictionary<string, object> { ["FullName"] = needle },
-            ContentStatus.Draft, Guid.NewGuid(), needle, SensitivityLevel.Public), default);
+            ContentStatus.Draft, Guid.NewGuid(), needle, SensitivityLevel.Public, DateTime.UtcNow), default);
 
         await session.SaveChangesAsync();
         return id;

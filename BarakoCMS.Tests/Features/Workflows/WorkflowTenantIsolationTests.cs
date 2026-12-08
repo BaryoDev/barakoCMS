@@ -212,7 +212,7 @@ public class WorkflowTenantIsolationTests
 
         var envelope = Substitute.For<IEvent<barakoCMS.Events.ContentStatusChanged>>();
         envelope.Data.Returns(new barakoCMS.Events.ContentStatusChanged(
-            contentId, ContentStatus.Published, Guid.NewGuid()));
+            contentId, ContentStatus.Published, Guid.NewGuid(), DateTime.UtcNow));
         envelope.TenantId.Returns(tenant);
 
         await using var ops = store.LightweightSession(tenant);

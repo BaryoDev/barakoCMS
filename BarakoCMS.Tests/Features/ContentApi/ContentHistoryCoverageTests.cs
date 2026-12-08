@@ -76,7 +76,7 @@ public class ContentHistoryCoverageTests
             var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
             var writer = scope.ServiceProvider.GetRequiredService<IContentWriter>();
             var content = (await session.LoadAsync<barakoCMS.Models.Content>(id))!;
-            await writer.AppendAsync(content, new ContentSensitivityChanged(id, SensitivityLevel.Sensitive, Guid.NewGuid()), default);
+            await writer.AppendAsync(content, new ContentSensitivityChanged(id, SensitivityLevel.Sensitive, Guid.NewGuid(), DateTime.UtcNow), default);
             await session.SaveChangesAsync();
         }
 

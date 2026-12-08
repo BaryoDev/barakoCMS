@@ -34,22 +34,7 @@ public record ContentCreated(
     Guid CreatedBy,
     string? SearchText,
     Models.SensitivityLevel Sensitivity,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentCreated(
-        Guid id,
-        string contentType,
-        Dictionary<string, object> data,
-        Models.ContentStatus status,
-        Guid createdBy,
-        string? searchText,
-        Models.SensitivityLevel sensitivity)
-        : this(id, contentType, data, status, createdBy, searchText, sensitivity, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
 [method: JsonConstructor]
 public record ContentUpdated(
@@ -57,32 +42,14 @@ public record ContentUpdated(
     Dictionary<string, object> Data,
     Guid UpdatedBy,
     string? SearchText,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentUpdated(Guid id, Dictionary<string, object> data, Guid updatedBy, string? searchText)
-        : this(id, data, updatedBy, searchText, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
-// Marked because the obsolete constructor below gives this record two, and the serializer will not
-// choose between them. It needed no attribute while there was only one.
 [method: JsonConstructor]
 public record ContentStatusChanged(
     Guid Id,
     Models.ContentStatus NewStatus,
     Guid UpdatedBy,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentStatusChanged(Guid id, Models.ContentStatus newStatus, Guid updatedBy)
-        : this(id, newStatus, updatedBy, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
 /// <summary>
 /// Publication scheduling changed for a content item.
@@ -98,16 +65,7 @@ public record ContentScheduled(
     DateTime? ScheduledPublishAt,
     DateTime? ScheduledUnpublishAt,
     Guid UpdatedBy,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentScheduled(
-        Guid id, DateTime? scheduledPublishAt, DateTime? scheduledUnpublishAt, Guid updatedBy)
-        : this(id, scheduledPublishAt, scheduledUnpublishAt, updatedBy, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
 /// <summary>
 /// A sensitivity change armed for a moment in the future, or cleared.
@@ -140,15 +98,7 @@ public record ContentSensitivityChanged(
     Guid Id,
     Models.SensitivityLevel Sensitivity,
     Guid UpdatedBy,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentSensitivityChanged(Guid id, Models.SensitivityLevel sensitivity, Guid updatedBy)
-        : this(id, sensitivity, updatedBy, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
 /// <summary>
 /// An entry moved through a named transition in its content type's own lifecycle.
@@ -171,16 +121,7 @@ public record ContentTransitioned(
     string FromState,
     string ToState,
     Guid UpdatedBy,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentTransitioned(
-        Guid id, string transition, string fromState, string toState, Guid updatedBy)
-        : this(id, transition, fromState, toState, updatedBy, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
 /// A field's sensitivity changed on the content type, so this entry's derived
 /// <see cref="Models.Content.SearchText"/> was rebuilt.
@@ -202,21 +143,7 @@ public record ContentFieldSensitivityChanged(
     Models.SensitivityLevel To,
     string? SearchText,
     Guid ChangedBy,
-    DateTime OccurredAt) : IContentEvent
-{
-    /// <summary>The shape before <see cref="OccurredAt"/>, kept so existing callers compile.</summary>
-    [Obsolete("Pass OccurredAt, so a rebuild reproduces the timestamps. Removal planned for barakoCMS 6.0.")]
-    public ContentFieldSensitivityChanged(
-        Guid id,
-        string field,
-        Models.SensitivityLevel from,
-        Models.SensitivityLevel to,
-        string? searchText,
-        Guid changedBy)
-        : this(id, field, from, to, searchText, changedBy, DateTime.UtcNow)
-    {
-    }
-}
+    DateTime OccurredAt) : IContentEvent;
 
 /// <summary>
 /// A change to one field of the entry's type rewrote the entry's data: a rename moved a value, a

@@ -176,9 +176,13 @@ public class UpdateRequest
 
 **Content Creation:**
 ```csharp
-// From: barakoCMS/Features/Content/Create/Endpoint.cs
-var contentId = Guid.NewGuid();
-var @event = new ContentCreated(contentId, req.ContentType, req.Data, req.Status, userId);
+// From: barakoCMS/Infrastructure/Services/ContentCreator.cs
+var entryId = request.Id ?? Guid.NewGuid();
+var searchText = SearchTextBuilder.Build(request.Data, publicFields);
+var @event = new ContentCreated(
+    entryId, request.ContentType, request.Data, request.Status, userId, searchText,
+    request.Sensitivity, DateTime.UtcNow);
+var created = await writer.CreateAsync(@event, ct);
 ```
 
 **Content Type Creation:**

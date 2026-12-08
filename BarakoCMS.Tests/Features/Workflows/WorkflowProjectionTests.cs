@@ -49,7 +49,7 @@ public class WorkflowProjectionTests
         // Arrange
         var contentId = Guid.NewGuid();
         var streamId = Guid.NewGuid();
-        var updatedEvent = new barakoCMS.Events.ContentUpdated(contentId, new Dictionary<string, object>(), Guid.NewGuid(), String.Empty);
+        var updatedEvent = new barakoCMS.Events.ContentUpdated(contentId, new Dictionary<string, object>(), Guid.NewGuid(), String.Empty, DateTime.UtcNow);
 
         // Mock Event Envelope
         var eventEnvelope = Substitute.For<IEvent<barakoCMS.Events.ContentUpdated>>();
@@ -200,7 +200,7 @@ public class WorkflowProjectionTests
         var contentId = Guid.NewGuid();
         var eventEnvelope = Substitute.For<IEvent<barakoCMS.Events.ContentUpdated>>();
         eventEnvelope.Data.Returns(new barakoCMS.Events.ContentUpdated(
-            contentId, new Dictionary<string, object>(), Guid.NewGuid(), String.Empty));
+            contentId, new Dictionary<string, object>(), Guid.NewGuid(), String.Empty, DateTime.UtcNow));
         eventEnvelope.TenantId.Returns(eventTenantId);
 
         var queue = Substitute.For<IWorkflowRunQueue>();

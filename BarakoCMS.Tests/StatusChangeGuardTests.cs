@@ -32,12 +32,6 @@ internal sealed class SingleAppendAdvancingContentWriter : IContentWriter
         _advancer = advancer;
     }
 
-#pragma warning disable CS0618 // the interface still declares them until 5.0, so a decorator still has to
-    public Content Create(barakoCMS.Events.ContentCreated @event) => _inner.Create(@event);
-
-    public void Append(Content content, object @event) => _inner.Append(content, @event);
-#pragma warning restore CS0618
-
     public Task<Content> CreateAsync(barakoCMS.Events.ContentCreated @event, CancellationToken ct)
         => _inner.CreateAsync(@event, ct);
 

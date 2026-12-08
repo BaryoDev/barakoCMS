@@ -58,12 +58,12 @@ public class DocumentTypeAppendFlagTests
         var content = await writer.CreateAsync(new ContentCreated(
             id, type,
             new Dictionary<string, object> { ["Title"] = "first" },
-            ContentStatus.Draft, Guid.NewGuid(), "first", SensitivityLevel.Public), default);
+            ContentStatus.Draft, Guid.NewGuid(), "first", SensitivityLevel.Public, DateTime.UtcNow), default);
 
         await session.SaveChangesAsync();
 
         await writer.AppendAsync(content, new ContentUpdated(
-            id, new Dictionary<string, object> { ["Title"] = "second" }, Guid.NewGuid(), "second"), default);
+            id, new Dictionary<string, object> { ["Title"] = "second" }, Guid.NewGuid(), "second", DateTime.UtcNow), default);
 
         await session.SaveChangesAsync();
 

@@ -168,7 +168,7 @@ public class ApiKeyIntegrationTests
         await writer.CreateAsync(new barakoCMS.Events.ContentCreated(
             id, "apikey-probe", new Dictionary<string, object> { ["Title"] = "keep me" },
             ContentStatus.Draft, Guid.NewGuid(), $"apikey-probe-{id:n}",
-            SensitivityLevel.Public), default);
+            SensitivityLevel.Public, DateTime.UtcNow), default);
 
         await session.SaveChangesAsync();
         return id;

@@ -462,7 +462,7 @@ public class ContentSourcingTests
             var writer = new ContentWriter(session, policy, new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             await writer.CreateAsync(new ContentCreated(
                 id, type, new Dictionary<string, object> { ["Title"] = title },
-                ContentStatus.Published, Guid.NewGuid(), title, SensitivityLevel.Public), default);
+                ContentStatus.Published, Guid.NewGuid(), title, SensitivityLevel.Public, DateTime.UtcNow), default);
 
             await session.SaveChangesAsync();
         }
