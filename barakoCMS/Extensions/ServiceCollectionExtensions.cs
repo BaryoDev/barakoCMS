@@ -262,10 +262,7 @@ public static class ServiceCollectionExtensions
         // version core cannot honour is refused here rather than allowed to half-configure and fail
         // somewhere that does not name it. Discovered modules go through the same check as added
         // ones, and only the enabled ones are checked: a module switched off cannot fail anything.
-        if (ContractRefusal(modules) is { } refusal)
-        {
-            throw new InvalidOperationException(refusal);
-        }
+        ModuleContractCheck.Enforce(modules);
 
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
         foreach (var module in modules)
@@ -274,41 +271,6 @@ public static class ServiceCollectionExtensions
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
-    }
-
-    /// <summary>
-    /// The message that refuses the modules whose declared contract version this core cannot honour,
-    /// or null when there are none. A module built against an older contract is told what to do,
-    /// because it was written against members this core no longer has and would otherwise fail at
-    /// its first call to one of them.
-    /// </summary>
-    internal static string? ContractRefusal(IReadOnlyList<IBarakoModule> modules)
-    {
-        var unsupported = modules
-            .Where(m => m.ContractVersion != 0
-                        && (m.ContractVersion < ModuleContract.MinimumSupported
-                            || m.ContractVersion > ModuleContract.Version))
-            .Select(m => $"{m.Name} (declares contract v{m.ContractVersion})")
-            .ToList();
-
-        if (unsupported.Count == 0)
-        {
-            return null;
-        }
-
-        var tooOld = modules.Any(m => m.ContractVersion != 0 && m.ContractVersion < ModuleContract.MinimumSupported);
-        var advice = tooOld
-            ? ". A module built against an older contract has to be rebuilt against the "
-              + "BarakoCMS.Abstractions package this core ships with: contract v2 removed "
-              + "ConfigureMarten, the Marten-typed SeedAsync, the session overloads of "
-              + "CapabilityDefaults.GrantAsync and the session on the content hook context "
-              + "(see docs/upgrading-to-6.0.md). Or run a core that implements its contract version."
-            : ". Update the module, or run a core that implements its contract version.";
-
-        return $"This barakoCMS implements module contract v{ModuleContract.Version} and supports "
-               + $"v{ModuleContract.MinimumSupported} through v{ModuleContract.Version}. Refusing to load: "
-               + string.Join(", ", unsupported)
-               + advice;
     }
 
     /// <summary>One module's services, then the workflow actions it adds under its own name.</summary>
@@ -395,20 +357,20 @@ public static class ServiceCollectionExtensions
             Log.Warning(
                 "Skipping {Assembly} {Version}: it references only BarakoCMS.Abstractions and does not carry "
                 + "[assembly: BarakoModuleAssembly], so no module in it is registered and none of its "
-                + "endpoints are mapped. Add the attribute to load it.",
-                name.Name, name.Version);
+                + "endpoints are mapped. Add the attribute to load it.{Advice}",
+                name.Name, name.Version, ModuleContractCheck.SkippedAdvice(assembly));
         }
     }
 
-    private static void WarnUnloadable(System.Reflection.Assembly assembly, IReadOnlyList<string> missing)
+    internal static void WarnUnloadable(System.Reflection.Assembly assembly, IReadOnlyList<string> missing)
     {
         var name = assembly.GetName();
         Log.Warning(
             "Skipping {Assembly} {Version}: it names or holds types this barakoCMS {CoreVersion} cannot load ({Missing}). "
             + "No module in it is registered and none of its endpoints are mapped. Update the package to a "
-            + "version built for this barakoCMS.",
+            + "version built for this barakoCMS.{Advice}",
             name.Name, name.Version, typeof(ServiceCollectionExtensions).Assembly.GetName().Version,
-            string.Join("; ", missing));
+            string.Join("; ", missing), ModuleContractCheck.SkippedAdvice(assembly));
     }
 
     private static void AddModuleEndpoints(

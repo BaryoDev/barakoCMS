@@ -27,14 +27,18 @@ public interface IBarakoModule
     /// Declare it:
     /// <code>public int ContractVersion => ModuleContract.Version;</code>
     ///
-    /// The default is <c>0</c>, meaning unstated, and unstated is accepted. A first-party module in
-    /// this repository is compiled against the same core it runs on, so the number can only tell a
-    /// third-party module apart from the core it was built for, and refusing modules for not
-    /// answering a question core only started asking in 3.21 would break every module that exists.
+    /// The default is <c>0</c>, meaning unstated. Core does not refuse a module for stating nothing,
+    /// because a module written before 3.21 could not have known to. It reads the assembly instead:
+    /// an unstated module whose assembly references <c>BarakoCMS.Abstractions</c> below 6.0.0 was
+    /// built against a contract that has since lost members, and the host refuses it at start, by
+    /// name, the same way it refuses one that declares version 1. A module built before the contract
+    /// package existed is refused only if it overrides a member that was removed. Any other unstated
+    /// module loads, and core logs one line at start naming it, so an author can see that the module
+    /// says nothing about what it was built against. State the version when you rebuild.
     ///
-    /// Core logs which modules stated a version and which did not, and refuses one that states a
-    /// version it cannot support. That is the whole enforcement, deliberately: the point is that an
-    /// author can find out they are on the wrong side of a change, not that core polices them.
+    /// A module that states a version core cannot support is refused. First-party modules are
+    /// compiled against the core they run on, so the number tells a third-party module apart from
+    /// the core it was built for.
     /// </remarks>
     int ContractVersion => 0;
 

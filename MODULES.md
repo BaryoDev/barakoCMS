@@ -291,16 +291,24 @@ so a major does not force every module to rebuild. From 6.0, a change that moves
 for a major. A minor only adds members with a default implementation, which leaves the number where
 it is (see [docs/versioning.md](docs/versioning.md)).
 
-**Unstated is accepted.** The default is `0`, meaning the module did not say. Every module written
-before this existed declares nothing, and refusing them to enforce a field they could not have known
-about would break the ecosystem to make a point. What core will not do is load a module that states
-a version core cannot honour: that is refused at startup, by name, before anything is registered.
-A module that declared `ContractVersion => ModuleContract.Version` against 5.x states 1, because the
-constant is read at compile time, so it is refused, and the message lists the members that were
-removed and points at the upgrade guide.
-A module that states nothing is not refused, and one built before 6.0 that still overrides a
-removed member does not have it called: its `ConfigureMarten` and its session `SeedAsync` are
-plain methods now. Rebuild every module against 6.0, and declare `ContractVersion`.
+**Unstated is accepted, unless the assembly says it is old.** The default is `0`, meaning the module
+did not say. Every module written before the field existed declares nothing, so core does not refuse
+a module for stating no version. It reads the assembly instead. A module is refused at startup, by
+name, before anything is registered, when it states a version core cannot honour, and also when it
+states none and its assembly references `BarakoCMS.Abstractions` below 6.0.0, which is every module
+built for 5.x. A module that declared `ContractVersion => ModuleContract.Version` against 5.x states
+1, because the constant is read at compile time, so it is refused the same way. The message lists
+the members that were removed and links the upgrade guide. A module built before the contract
+package existed references `barakoCMS` alone and is refused only if it overrides a removed member,
+`ConfigureMarten(StoreOptions)` or the session `SeedAsync`, because those would never be called.
+Core logs one line at start naming the modules that stated no version.
+
+A library that cannot load at all is not refused, because discovery has already skipped it: a hook
+with only the old `OnBeforeSaveAsync` fails with a `TypeLoadException`, and so does a class that
+implements `ConfigureMarten` explicitly. The host warns once per such assembly, and when it was built
+against an older module contract the warning says so, says to rebuild it and links the upgrade guide.
+The module is left out, and the host refuses to start only if the enabled list names it. Rebuild every
+module against 6.0, and declare `ContractVersion`.
 
 **Checking what an instance loaded.** `GET /api/modules` lists the modules a running instance
 saw, each with the contract version it declared and whether it is enabled, so an author can confirm

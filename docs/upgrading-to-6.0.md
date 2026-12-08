@@ -333,9 +333,18 @@ Marten type and [#1384](https://github.com/BaryoDev/barakoCMS/issues/1384) for t
 
 The module contract is version 2. `ModuleContract.Version` and `ModuleContract.MinimumSupported`
 are both 2, so a module that declares contract version 1 is refused at start, by name, with a
-message that lists what was removed. Rebuild it against the 6.0 `BarakoCMS.Abstractions` package.
-A module that declares no `ContractVersion` is not refused, and its overrides of a removed member
-are never called: add `public int ContractVersion => ModuleContract.Version;` when you rebuild.
+message that lists what was removed. A module that declares no `ContractVersion` is refused the same
+way when its assembly references `BarakoCMS.Abstractions` below 6.0.0, which is every module built
+for 5.x. A module built before the contract package existed is refused only if it overrides
+`ConfigureMarten(StoreOptions)` or the session `SeedAsync`, since those would never be called.
+Rebuild it against the 6.0 `BarakoCMS.Abstractions` package and add
+`public int ContractVersion => ModuleContract.Version;`.
+
+A library that cannot load at all is not refused, because discovery skips it first: a hook with only
+`OnBeforeSaveAsync`, or an explicit `ConfigureMarten`, is a type the 6.0 contract cannot load. The
+host logs one warning for the assembly. It says the assembly was built against an older module
+contract and has to be rebuilt, and links this page. The module is left out, and the host stops only
+if `BarakoCMS:Modules:Enabled` names it.
 
 No public member of `IBarakoModule`, `IContentLifecycleHook`, `IContentHookContext`,
 `IModuleSeedContext` or `CapabilityDefaults` names a Marten type now.
@@ -410,6 +419,8 @@ instead of running as a hook that checks nothing.
 Read other entries with `context.Reader`. Take a lock with `LockAsync`, load your own documents
 with `LoadAsync<T>` and store them with `Store<T>` (all added in 5.9.0). `ContentLifecycleContext`
 has no public constructor now, so a unit test of a hook passes its own `IContentHookContext`.
+`BarakoCMS.Testing` has one, `InMemoryContentHookContext`, and `InMemoryModuleSeedContext` for a
+`SeedAsync` (see [below](#testing-a-hook-or-a-seed-without-a-host)).
 `ParentReferenceHook.OnBeforeSaveAsync` is removed the same way: call `BeforeSaveAsync`, or
 `CheckAsync` for a walk under another entry id. `PageTreeHook.OnBeforeSaveAsync` is gone too.
 
@@ -421,6 +432,30 @@ library in one warning and says to add the attribute, and none of its endpoints 
 `BarakoCMS:Modules:Enabled` names a module in such a library, startup refuses, naming the library,
 until the attribute is added. A library that references `BarakoCMS` is scanned with or without it. A host that cannot rebuild the library can add its module by hand with
 `modules.Add(new TheModule())`.
+
+### Testing a hook or a seed without a host
+
+`ContentLifecycleContext` and the seed context are built by the host, so a module cannot construct
+them in a unit test. `BarakoCMS.Testing` has an in-memory version of each, in
+`BarakoCMS.Testing.Doubles`:
+
+```csharp
+var context = new InMemoryContentHookContext("note") { Data = new() { ["Title"] = "Draft" } };
+context.Reader.Add("note", new() { ["Title"] = "Draft" });
+
+var errors = await new NoteHook().BeforeSaveAsync(context, ct);
+
+errors.Should().ContainSingle();
+```
+
+`InMemoryContentHookContext` holds what the hook is told. Set `Data`, `EntryId`, `Existing` and
+`IsCreate` to say which write it is, and add the entries the hook reads to `Reader`.
+`LockAsync` records its key in `Locks` and does not wait, and `Store` and `LoadAsync` keep documents
+in memory. `InMemoryModuleSeedContext` is the same for `SeedAsync`: it keeps the content types, roles
+and content the seed adds, and answers false from `EnsureContentTypeAsync` and `EnsureRoleAsync`
+when the seed runs a second time, so idempotence is one assertion. Neither takes a database or a
+container. A write that has to be serialised against another one, or a seed that has to commit, is
+still a test for `BarakoTestHost`.
 
 ### Events, content and workflows (#1384)
 

@@ -69,6 +69,21 @@ says what to avoid.
 Settings you pass override the host's own. The host sets the connection string, a fresh JWT key,
 `InitialAdmin`, `Swagger:Enabled=true` and `Seed:DemoContent=false`.
 
+## Without a host
+
+A hook or a seeder that only reads and checks does not need a container. `BarakoCMS.Testing.Doubles`
+has `InMemoryContentHookContext` for `BeforeSaveAsync` and `InMemoryModuleSeedContext` for `SeedAsync`,
+each over an `InMemoryContentReader` you fill with the entries the code reads. The host builds the
+real contexts from a database session, so a module cannot construct them itself.
+
+```csharp
+var context = new InMemoryContentHookContext("note") { Data = new() { ["Title"] = "Draft" } };
+var errors = await new NoteHook().BeforeSaveAsync(context, ct);
+```
+
+`LockAsync` records its key in `Locks` and does not wait. A write that has to be serialised against
+another one is a test for `BarakoTestHost`.
+
 ## Needs
 
 Docker, for the container. `dotnet new barakocms-module` (the `BarakoCMS.Templates` package) produces

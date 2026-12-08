@@ -108,7 +108,7 @@ public class ModuleContractTests
             .WithMessage("*BuiltAgainstOne*", "the message has to name the module")
             .WithMessage("*declares contract v1*", "and the version it declared")
             .WithMessage("*ConfigureMarten*", "and say which members went, so the author knows it is not a mistake")
-            .WithMessage("*docs/upgrading-to-6.0.md*", "and where the replacements are")
+            .WithMessage("*https://github.com/BaryoDev/barakoCMS/blob/master/docs/upgrading-to-6.0.md*", "and where the replacements are, as a link that works outside a checkout")
             .WithMessage("*BarakoCMS.Abstractions*", "and what to rebuild against");
     }
 
