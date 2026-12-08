@@ -14,7 +14,8 @@ namespace BarakoCMS.Import;
 /// what makes the id stop working. Deleting what is past its time is safe to run on two nodes at
 /// once, so there is no lock: the second delete finds nothing.
 ///
-/// Each tenant is swept through a session of its own. Under database tenancy a bare connection sees
+/// A tenant that fails to sweep is logged and skipped, so one bad partition does not stop the rest
+/// from being swept. Each tenant is swept through a session of its own. Under database tenancy a bare connection sees
 /// no rows at all, and the partitions come from <see cref="TenantPartitions"/> for that reason.
 /// </remarks>
 internal sealed class StoredSheetSweepService(
@@ -40,11 +41,12 @@ internal sealed class StoredSheetSweepService(
             {
                 try
                 {
-                    var removed = await SweepAllTenantsAsync(store, configuration, clock.GetUtcNow(), stoppingToken);
+                    var removed = await SweepAllTenantsAsync(
+                        store, configuration, clock.GetUtcNow(), stoppingToken, logger);
                     if (removed > 0)
                         logger.LogInformation("Removed {Count} kept spreadsheet(s) whose time was up", removed);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
                     logger.LogError(ex, "The kept spreadsheet sweep failed; it runs again next interval");
                 }
@@ -52,22 +54,38 @@ internal sealed class StoredSheetSweepService(
                 await Task.Delay(Interval, stoppingToken);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Stopping.
+            // Stopping. A cancellation that is not the host stopping is not swallowed here.
         }
     }
 
-    /// <summary>One pass over every tenant. Public to the tests so they drive it without the timer.</summary>
+    /// <summary>
+    /// One pass over every tenant. Public to the tests so they drive it without the timer, and
+    /// <paramref name="sweepTenant"/> is theirs too, to make one tenant fail.
+    /// </summary>
     /// <returns>How many sheets were removed.</returns>
     public static async Task<int> SweepAllTenantsAsync(
-        IDocumentStore store, IConfiguration configuration, DateTimeOffset now, CancellationToken ct)
+        IDocumentStore store, IConfiguration configuration, DateTimeOffset now, CancellationToken ct,
+        ILogger? logger = null, Func<string, Task<int>>? sweepTenant = null)
     {
+        sweepTenant ??= async tenantId =>
+        {
+            await using var session = store.LightweightSession(tenantId);
+            return await SweepTenantAsync(session, now, ct);
+        };
+
         var removed = 0;
         foreach (var tenantId in await TenantPartitions.ListAsync(store, configuration, PartitionsWithSheetsSql, ct))
         {
-            await using var session = store.LightweightSession(tenantId);
-            removed += await SweepTenantAsync(session, now, ct);
+            try
+            {
+                removed += await sweepTenant(tenantId);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger?.LogError(ex, "Kept spreadsheets in tenant {Tenant} were not swept; the other tenants go on", tenantId);
+            }
         }
 
         return removed;

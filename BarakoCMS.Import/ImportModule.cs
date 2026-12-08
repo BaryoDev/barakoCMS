@@ -41,7 +41,17 @@ public sealed class ImportModule : IBarakoModule
     public void ConfigureSchema(IModuleSchema schema) =>
         schema.For<StoredSheet>()
             .DocumentAlias("import_stored_sheets")
-            .MultiTenanted();
+            .MultiTenanted()
+            // The sweep reads what is past its time, and a tenant's count reads what is not.
+            .Index(x => x.ExpiresAt, PerTenantIndex("mt_doc_import_stored_sheets_idx_expires_at_tenant"))
+            // The owner's own sheets, newest first, which is what the per owner limit evicts from.
+            .Index(x => new { x.OwnerUserId, x.CreatedAt }, PerTenantIndex("mt_doc_import_stored_sheets_idx_owner_created_at_tenant"));
+
+    private static Action<Marten.Schema.ComputedIndex> PerTenantIndex(string name) => idx =>
+    {
+        idx.Name = name;
+        idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+    };
 
     /// <summary>
     /// Gives this module's capability to the roles the import tool was meant for.

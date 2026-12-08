@@ -50,6 +50,8 @@ public class StoredSheetMigrationTests
 
             var declared = await ShapeAsync(connection, "public");
             declared.Should().NotBeEmpty("the host created the table, so there is something to compare with");
+            declared.Should().Contain(line => line.StartsWith("mt_doc_import_stored_sheets_idx_expires_at_tenant "));
+            declared.Should().Contain(line => line.StartsWith("mt_doc_import_stored_sheets_idx_owner_created_at_tenant "));
             (await ShapeAsync(connection, scratch)).Should().Equal(declared);
             (await StateAsync(connection, scratch)).Should().Be("enabled=false forced=false policies=0",
                 "with tenancy not enforced at the database this is what db-assert expects");
@@ -123,7 +125,7 @@ public class StoredSheetMigrationTests
         return scoped;
     }
 
-    /// <summary>Each column with its type, nullability and default, then the primary key.</summary>
+    /// <summary>Each column with its type, nullability and default, then the primary key, then the indexes.</summary>
     private static async Task<List<string>> ShapeAsync(NpgsqlConnection connection, string schema)
     {
         var shape = new List<string>();
@@ -151,6 +153,19 @@ public class StoredSheetMigrationTests
         if (await key.ExecuteScalarAsync(Ct) is string primary)
         {
             shape.Add(primary);
+        }
+
+        // The table name is taken out of the definition, so a scratch schema compares with public.
+        await using var indexes = new NpgsqlCommand(
+            "select indexname || ' ' || regexp_replace(indexdef, ' ON \\S+ USING', ' ON t USING') "
+          + "from pg_indexes where schemaname = @schema and tablename = @table and indexname not like 'pkey_%' order by indexname",
+            connection);
+        indexes.Parameters.AddWithValue("schema", schema);
+        indexes.Parameters.AddWithValue("table", Table);
+        await using var found = await indexes.ExecuteReaderAsync(Ct);
+        while (await found.ReadAsync(Ct))
+        {
+            shape.Add(found.GetString(0));
         }
 
         return shape;

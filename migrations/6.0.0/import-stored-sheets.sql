@@ -3,7 +3,7 @@
 -- Analyze keeps the uploaded file for 24 hours under a random id, so the import can name it instead of
 -- receiving it again. One row per kept file, in the tenant that analyzed it: tenant_id leads the
 -- primary key, and the file is in the data column. The module's own sweep deletes a row once its time
--- is up, and an import deletes it when a real run starts. The document is registered, so db-assert
+-- is up, and an import deletes it in the transaction that commits its rows. The document is registered, so db-assert
 -- expects the table before the deploy. The table starts empty.
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/import-stored-sheets.sql
@@ -20,6 +20,14 @@ CREATE TABLE IF NOT EXISTS public.mt_doc_import_stored_sheets (
     mt_dotnet_type      varchar                     NULL,
     CONSTRAINT pkey_mt_doc_import_stored_sheets_tenant_id_id PRIMARY KEY (tenant_id, id)
 );
+
+-- The sweep and a tenant's count read by ExpiresAt, and the per owner limit reads one owner's sheets
+-- newest first. tenant_id comes last, as it does for the other per tenant indexes.
+CREATE INDEX IF NOT EXISTS mt_doc_import_stored_sheets_idx_expires_at_tenant
+    ON public.mt_doc_import_stored_sheets USING btree ((public.mt_immutable_timestamptz(data ->> 'ExpiresAt')), tenant_id);
+
+CREATE INDEX IF NOT EXISTS mt_doc_import_stored_sheets_idx_owner_created_at_tenant
+    ON public.mt_doc_import_stored_sheets USING btree ((CAST(data ->> 'OwnerUserId' as uuid)), (public.mt_immutable_timestamptz(data ->> 'CreatedAt')), tenant_id);
 
 -- Row level security follows the database. Tenancy at the database is opt in (see
 -- migrations/tenancy/001-app-role.sql), and this file is rerunnable, so db-migrate can run it on a

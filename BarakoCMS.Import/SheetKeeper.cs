@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using barakoCMS.Modules;
 using Marten;
 
 namespace BarakoCMS.Import;
@@ -14,24 +16,64 @@ internal static class SheetKeeper
     private const int MaxFileNameLength = 255;
 
     /// <summary>
-    /// Stores the sheet in the session's tenant and saves. The owner keeps at most
-    /// <paramref name="maxPerOwner"/> sheets: the oldest go first, so a loop of analyze calls cannot
-    /// fill the table with files nobody imports.
+    /// The user a kept sheet would belong to. False for a caller with no user id, such as a key bound
+    /// to a service principal: the import loads a user, so such a caller could never use the id.
     /// </summary>
-    public static async Task<StoredSheet> KeepAsync(
-        IDocumentSession session, Guid owner, string fileName, byte[] content, int maxPerOwner,
-        DateTimeOffset now, CancellationToken ct)
+    public static bool TryOwner(ClaimsPrincipal caller, out Guid owner) =>
+        caller.TryGetUserId(out owner) && owner != Guid.Empty;
+
+    /// <summary>
+    /// The name cut to the stored length, keeping the extension, which is what tells the parser CSV
+    /// from xlsx. The stem is what gives way.
+    /// </summary>
+    public static string BoundName(string fileName)
     {
+        if (fileName.Length <= MaxFileNameLength)
+            return fileName;
+
+        var extension = Path.GetExtension(fileName);
+        if (extension.Length is 0 or > 16)
+            return fileName[..MaxFileNameLength];
+
+        return fileName[..(MaxFileNameLength - extension.Length)] + extension;
+    }
+
+    /// <summary>
+    /// Stores the sheet in <paramref name="tenantId"/> and commits, or returns null when the tenant
+    /// already holds <paramref name="maxPerTenant"/> unexpired sheets. The owner keeps at most
+    /// <paramref name="maxPerOwner"/>: the oldest go first, so a loop of analyze calls cannot fill the
+    /// table with files nobody imports.
+    /// </summary>
+    /// <remarks>
+    /// Counting and then inserting is a race between two analyzes, so the whole of it runs in one
+    /// transaction holding a transaction-scoped advisory lock keyed on the tenant. It is released at
+    /// the commit or the rollback, and the lock is held for a count and an insert, not for the parse.
+    /// A session of its own, so a refusal rolls back whatever was queued.
+    /// </remarks>
+    public static async Task<StoredSheet?> KeepAsync(
+        IDocumentStore store, string tenantId, Guid owner, string fileName, byte[] content,
+        int maxPerOwner, int maxPerTenant, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession(tenantId);
+        await session.BeginTransactionAsync(ct);
+        await session.QueryAsync<int>(
+            "select count(*)::int from (select pg_advisory_xact_lock(hashtextextended(?, 0))) held",
+            ct, $"import-sheets:{tenantId}");
+
+        if (await session.Query<StoredSheet>().CountAsync(s => s.ExpiresAt > now, ct) >= maxPerTenant)
+            return null;
+
         var sheet = new StoredSheet
         {
             Id = Guid.NewGuid(),
             OwnerUserId = owner,
-            FileName = fileName.Length > MaxFileNameLength ? fileName[..MaxFileNameLength] : fileName,
+            FileName = BoundName(fileName),
             Content = content,
             CreatedAt = now,
             ExpiresAt = now + Lifetime,
         };
 
+        // Ids only, so the bytes of the sheets being replaced are not read.
         var evicted = await session.Query<StoredSheet>()
             .Where(s => s.OwnerUserId == owner)
             .OrderByDescending(s => s.CreatedAt)
@@ -61,10 +103,18 @@ internal static class SheetKeeper
         return sheet is not null && sheet.OwnerUserId == owner && sheet.ExpiresAt > now ? sheet : null;
     }
 
-    /// <summary>Removes the sheet from the session's tenant. Deleting one already gone is not an error.</summary>
-    public static async Task DiscardAsync(IDocumentSession session, Guid id, CancellationToken ct)
+    /// <summary>
+    /// Deletes the sheet in the session's own transaction and says whether this call deleted it. Run
+    /// inside the import's batch, so the delete commits with the rows or rolls back with them. The
+    /// delete takes the row lock: a second run naming the same id waits for the first to finish and
+    /// then finds nothing, so only one of two runs imports, and a run that fails leaves the file.
+    /// </summary>
+    public static async Task<bool> ClaimAsync(IDocumentSession session, Guid id, CancellationToken ct)
     {
-        session.Delete<StoredSheet>(id);
-        await session.SaveChangesAsync(ct);
+        var table = $"{session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets";
+        var deleted = await session.QueryAsync<int>(
+            $"with gone as (delete from {table} where tenant_id = ? and id = ? returning 1) select count(*)::int from gone",
+            ct, session.TenantId, id);
+        return deleted.Count == 1 && deleted[0] == 1;
     }
 }

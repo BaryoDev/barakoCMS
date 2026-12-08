@@ -92,19 +92,20 @@ internal sealed class Endpoint(
             return;
         }
 
-        // Before the write, not after it: a crash between the commit and a delete that came later
-        // would leave a file that imports a second time. The cost of this order is a lost file, which
-        // the owner replaces by analyzing again.
-        if (source.Kept is not null && !req.DryRun)
-            await SheetKeeper.DiscardAsync(session, source.Kept.Id, ct);
-
-        await RunAsync(req, user, definition, plan, status, ct);
+        await RunAsync(req, user, definition, plan, status, source.Kept, ct);
     }
 
     private async Task RunAsync(
         Request req, User user, ContentTypeDefinition definition, SheetPlan plan,
-        ContentStatus status, CancellationToken ct)
+        ContentStatus status, StoredSheet? kept, CancellationToken ct)
     {
+        // A real run on a kept sheet takes the file inside the batch's transaction. It is gone when
+        // the rows commit and back when they do not, and a second run on the same id waits for this
+        // one and then finds nothing, so the file imports once.
+        Func<IDocumentSession, CancellationToken, Task<bool>>? claim = kept is not null && !req.DryRun
+            ? (batchSession, token) => SheetKeeper.ClaimAsync(batchSession, kept.Id, token)
+            : null;
+
         var loopLimit = TimeSpan.FromSeconds(ImportLimits.MaxSeconds(configuration));
 
         BatchResult result;
@@ -112,11 +113,17 @@ internal sealed class Endpoint(
         {
             result = await RecordBatchWriter.WriteAsync(
                 runner, permissions, user, definition, definition.Name, status, plan.Records, plan.RowNumbers,
-                req.ContinueOnError, req.DryRun, loopLimit, HttpContext, ct);
+                req.ContinueOnError, req.DryRun, loopLimit, HttpContext, ct, claim);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             await Send.ResponseAsync(new Response(), 408, ct);
+            return;
+        }
+
+        if (!result.Claimed)
+        {
+            await Send.NotFoundAsync(ct);
             return;
         }
 

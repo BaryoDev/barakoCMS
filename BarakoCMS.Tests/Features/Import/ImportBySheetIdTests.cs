@@ -144,17 +144,68 @@ public class ImportBySheetIdTests
     }
 
     [Fact]
-    public async Task A_caller_without_create_permission_on_the_type_is_refused_even_with_their_own_sheet()
+    public async Task A_caller_without_create_permission_is_refused_before_the_sheet_is_looked_up()
     {
         var type = await ContentTypeAsync();
         var plain = await UserAsync(SystemRoles.UserRoleId);
-        var sheet = await KeepDirectAsync(plain, Csv(3));
+        var admin = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var someoneElses = (await AnalyzeOkAsync(ClientFor(admin), Csv(3))).GetProperty("sheetId").GetGuid();
+        var client = ClientFor(plain, role: "User");
 
-        var response = await ImportByIdAsync(ClientFor(plain, role: "User"), type, sheet.ToString());
+        var known = await ImportByIdAsync(client, type, someoneElses.ToString());
+        var unknown = await ImportByIdAsync(client, type, Guid.NewGuid().ToString());
+        var malformed = await ImportByIdAsync(client, type, "not-a-guid");
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the sheet is theirs, and the type is still not");
+        // One answer for all three, and it is not the 404 that would say whether the id exists.
+        known.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        unknown.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        malformed.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await CountAsync(type)).Should().Be(0);
-        (await StoredAsync(sheet)).Should().NotBeNull("a refusal before the write leaves the file for the next try");
+        (await StoredAsync(someoneElses)).Should().NotBeNull("a refusal before the write leaves the file for its owner");
+    }
+
+    [Fact]
+    public async Task A_caller_without_a_user_id_gets_the_preview_and_nothing_is_kept()
+    {
+        var caller = Guid.Empty;
+        var client = ClientFor(caller);
+        var before = await KeptCountAsync(caller);
+
+        var body = await AnalyzeOkAsync(client, Csv(3));
+
+        body.GetProperty("rowCount").GetInt32().Should().Be(4);
+        IsNullOrAbsent(body, "sheetId").Should().BeTrue("the import loads a user, so such a caller could not use the id");
+        (await KeptCountAsync(caller)).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task A_long_file_name_keeps_its_extension_and_the_sheet_still_imports_by_id()
+    {
+        var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId));
+        var type = await ContentTypeAsync();
+        var name = new string('a', 300) + ".csv";
+
+        var id = (await AnalyzeOkAsync(client, Csv(3), name)).GetProperty("sheetId").GetGuid();
+
+        var stored = await StoredAsync(id);
+        stored!.FileName.Should().HaveLength(255).And.EndWith(".csv", "the extension is what tells CSV from xlsx");
+        var response = await ImportByIdAsync(client, type, id.ToString());
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        (await CountAsync(type)).Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData("a.csv", "a.csv")]
+    [InlineData("noextension", "noextension")]
+    public void A_short_name_is_kept_as_it_is(string name, string expected) =>
+        SheetKeeper.BoundName(name).Should().Be(expected);
+
+    [Fact]
+    public void A_name_with_a_very_long_extension_is_cut_at_the_end_so_the_bound_holds()
+    {
+        var name = "a" + "." + new string('x', 400);
+
+        SheetKeeper.BoundName(name).Should().HaveLength(255);
     }
 
     // ---- an id that does not answer ---------------------------------------------------------
@@ -274,18 +325,41 @@ public class ImportBySheetIdTests
     }
 
     [Fact]
-    public async Task A_real_import_that_the_rows_refuse_removes_the_kept_sheet_too()
+    public async Task A_run_the_rows_refuse_rolls_the_claim_back_and_the_sheet_imports_on_the_next_try()
     {
         var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId));
         var type = await ContentTypeAsync();
         var id = (await AnalyzeOkAsync(client, Csv(10, blankTitleRow: 5))).GetProperty("sheetId").GetGuid();
 
-        var response = await ImportByIdAsync(client, type, id.ToString());
+        var refused = await ImportByIdAsync(client, type, id.ToString());
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await JsonAsync(response)).GetProperty("errors").GetArrayLength().Should().Be(1, "the run happened and the row was refused");
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await JsonAsync(refused)).GetProperty("errors").GetArrayLength().Should().Be(1, "the run started and the row was refused");
         (await CountAsync(type)).Should().Be(0);
-        (await StoredAsync(id)).Should().BeNull("success or failure, a run that started is the end of the file");
+        (await StoredAsync(id)).Should().NotBeNull("the claim was taken inside the batch, so the rollback gave the file back");
+
+        var retry = await ImportByIdAsync(client, type, id.ToString(), continueOnError: true);
+
+        retry.StatusCode.Should().Be(HttpStatusCode.OK, await retry.Content.ReadAsStringAsync(Ct));
+        (await CountAsync(type)).Should().Be(9);
+        (await StoredAsync(id)).Should().BeNull("the commit that wrote the rows took the file with it");
+    }
+
+    [Fact]
+    public async Task Two_runs_at_once_on_the_same_id_import_it_once()
+    {
+        var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId));
+        var type = await ContentTypeAsync();
+        var id = (await AnalyzeOkAsync(client, Csv(300))).GetProperty("sheetId").GetGuid();
+
+        var both = await Task.WhenAll(
+            ImportByIdAsync(client, type, id.ToString()),
+            ImportByIdAsync(client, type, id.ToString()));
+
+        both.Select(r => r.StatusCode).Should().BeEquivalentTo(
+            [HttpStatusCode.OK, HttpStatusCode.NotFound], "one run took the file and the other found nothing");
+        (await CountAsync(type)).Should().Be(300, "the rows went in once, not twice");
+        (await StoredAsync(id)).Should().BeNull();
     }
 
     [Fact]
@@ -351,6 +425,194 @@ public class ImportBySheetIdTests
         await StoredSheetSweepService.SweepAllTenantsAsync(
             Store, _fixture.Services.GetRequiredService<IConfiguration>(), DateTimeOffset.UtcNow, Ct);
         (await StoredAsync(id)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Analyze_still_answers_the_preview_when_keeping_the_file_fails()
+    {
+        // The only call to the clock in analyze's keep step, so the failure lands where the store would fail.
+        var host = _fixture.WithWebHostBuilder(b => b.ConfigureServices(
+            services => services.AddSingleton<TimeProvider>(new ThrowsInAnalyzeKeep())));
+        var user = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var before = await KeptCountAsync(user);
+
+        var body = await AnalyzeOkAsync(ClientFor(user, host: host), Csv(3));
+
+        body.GetProperty("rowCount").GetInt32().Should().Be(4, "the preview is what the call is for");
+        IsNullOrAbsent(body, "sheetId").Should().BeTrue("there is nothing to import by");
+        (await KeptCountAsync(user)).Should().Be(before);
+    }
+
+    private sealed class ThrowsInAnalyzeKeep : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() =>
+            new System.Diagnostics.StackTrace().ToString().Contains("Features.Analyze.Endpoint")
+                ? throw new InvalidOperationException("the store is down")
+                : base.GetUtcNow();
+    }
+
+    [Fact]
+    public async Task With_keeping_switched_off_analyze_answers_the_preview_with_no_id_and_stores_nothing()
+    {
+        var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.KeepSheetsKey] = "false" });
+        var user = await UserAsync(SystemRoles.SuperAdminRoleId);
+
+        var body = await AnalyzeOkAsync(ClientFor(user, host: host), Csv(3));
+
+        body.GetProperty("rowCount").GetInt32().Should().Be(4);
+        IsNullOrAbsent(body, "sheetId").Should().BeTrue();
+        IsNullOrAbsent(body, "sheetExpiresAt").Should().BeTrue();
+        (await KeptCountAsync(user)).Should().Be(0);
+    }
+
+    [Fact]
+    public void Keeping_is_on_unless_the_setting_says_false()
+    {
+        IConfiguration With(string? value) => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [ImportLimits.KeepSheetsKey] = value })
+            .Build();
+
+        ImportLimits.KeepSheets(With(null)).Should().BeTrue();
+        ImportLimits.KeepSheets(With("true")).Should().BeTrue();
+        ImportLimits.KeepSheets(With("false")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_tenant_limit_is_configurable_and_a_missing_or_bad_value_gives_the_default()
+    {
+        IConfiguration With(string? value) => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [ImportLimits.MaxStoredSheetsPerTenantKey] = value })
+            .Build();
+
+        ImportLimits.MaxStoredSheetsPerTenant(With(null)).Should().Be(ImportLimits.DefaultMaxStoredSheetsPerTenant);
+        ImportLimits.MaxStoredSheetsPerTenant(With("-1")).Should().Be(ImportLimits.DefaultMaxStoredSheetsPerTenant);
+        ImportLimits.MaxStoredSheetsPerTenant(With("7")).Should().Be(7);
+    }
+
+    [Fact]
+    public async Task A_tenant_at_its_limit_gets_the_preview_with_no_id_and_another_tenant_is_not_affected()
+    {
+        var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.MaxStoredSheetsPerTenantKey] = "2" });
+        var crowded = await TenantAsync();
+        var quiet = await TenantAsync();
+        var a = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: crowded, host: host);
+        var b = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: crowded, host: host);
+        var elsewhere = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: quiet, host: host);
+
+        var first = await AnalyzeOkAsync(a, Csv(2));
+        var second = await AnalyzeOkAsync(b, Csv(2));
+        var third = await AnalyzeOkAsync(a, Csv(2));
+        var other = await AnalyzeOkAsync(elsewhere, Csv(2));
+
+        first.GetProperty("sheetId").ValueKind.Should().Be(JsonValueKind.String);
+        second.GetProperty("sheetId").ValueKind.Should().Be(JsonValueKind.String);
+        third.GetProperty("rowCount").GetInt32().Should().Be(3, "the preview is still answered");
+        IsNullOrAbsent(third, "sheetId").Should().BeTrue("the tenant holds two already");
+        other.GetProperty("sheetId").ValueKind.Should().Be(JsonValueKind.String, "the limit is per tenant");
+    }
+
+    [Fact]
+    public async Task Analyses_at_the_same_moment_cannot_take_a_tenant_past_its_limit()
+    {
+        var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.MaxStoredSheetsPerTenantKey] = "3" });
+        var tenant = await TenantAsync();
+        var clients = new List<HttpClient>();
+        for (var i = 0; i < 4; i++)
+            clients.Add(ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: tenant, host: host));
+
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(i => AnalyzeOkAsync(clients[i % 4], Csv(2))));
+
+        await using var session = Store.QuerySession(tenant);
+        (await session.Query<StoredSheet>().CountAsync(Ct)).Should().Be(3, "counting and storing is one step under the tenant's lock");
+    }
+
+    [Fact]
+    public async Task Analyses_at_the_same_moment_leave_a_user_with_no_more_than_their_limit()
+    {
+        var tenant = await TenantAsync();
+        var user = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var client = ClientFor(user, tenant: tenant);
+
+        await Task.WhenAll(Enumerable.Range(0, ImportLimits.DefaultMaxStoredSheets + 5).Select(_ => AnalyzeOkAsync(client, Csv(2))));
+
+        await using var session = Store.QuerySession(tenant);
+        (await session.Query<StoredSheet>().CountAsync(s => s.OwnerUserId == user, Ct))
+            .Should().Be(ImportLimits.DefaultMaxStoredSheets);
+    }
+
+    [Fact]
+    public async Task The_sweep_removes_more_than_one_batch_of_expired_sheets_and_leaves_the_live_ones()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using (var session = Store.LightweightSession(tenant))
+        {
+            for (var i = 0; i < 450; i++)
+                session.Store(new StoredSheet
+                {
+                    Id = Guid.NewGuid(), OwnerUserId = owner, FileName = "a.csv", Content = [1],
+                    CreatedAt = clock.GetUtcNow().AddHours(-30), ExpiresAt = clock.GetUtcNow().AddHours(-6),
+                });
+            session.Store(new StoredSheet
+            {
+                Id = Guid.NewGuid(), OwnerUserId = owner, FileName = "b.csv", Content = [1],
+                CreatedAt = clock.GetUtcNow(), ExpiresAt = clock.GetUtcNow().AddHours(1),
+            });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var removed = await StoredSheetSweepService.SweepAllTenantsAsync(
+            Store, _fixture.Services.GetRequiredService<IConfiguration>(), clock.GetUtcNow(), Ct);
+
+        removed.Should().BeGreaterThanOrEqualTo(450);
+        await using var check = Store.QuerySession(tenant);
+        (await check.Query<StoredSheet>().CountAsync(Ct)).Should().Be(1, "only the one that has not expired is left");
+    }
+
+    [Fact]
+    public async Task A_tenant_that_fails_to_sweep_does_not_stop_the_tenants_after_it()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var owner = Guid.NewGuid();
+        var broken = await TenantAsync();
+        var fine = await TenantAsync();
+        var bytes = Encoding.UTF8.GetBytes(Csv(2));
+        await KeepAtAsync(broken, owner, bytes, clock.GetUtcNow());
+        var kept = await KeepAtAsync(fine, owner, bytes, clock.GetUtcNow());
+        clock.Advance(SheetKeeper.Lifetime + TimeSpan.FromMinutes(1));
+        var errors = new List<string>();
+
+        var removed = await StoredSheetSweepService.SweepAllTenantsAsync(
+            Store, _fixture.Services.GetRequiredService<IConfiguration>(), clock.GetUtcNow(), Ct,
+            new CollectingLogger(errors),
+            async tenantId =>
+            {
+                if (tenantId == broken)
+                    throw new InvalidOperationException("this tenant cannot be swept");
+
+                await using var session = Store.LightweightSession(tenantId);
+                return await StoredSheetSweepService.SweepTenantAsync(session, clock.GetUtcNow(), Ct);
+            });
+
+        removed.Should().BeGreaterThanOrEqualTo(1);
+        (await StoredAsync(kept, fine)).Should().BeNull("the tenant after the failing one was still swept");
+        errors.Should().ContainSingle(e => e.Contains(broken));
+    }
+
+    private sealed class CollectingLogger(List<string> errors) : Microsoft.Extensions.Logging.ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Error)
+                errors.Add(formatter(state, exception));
+        }
     }
 
     [Fact]
@@ -438,12 +700,12 @@ public class ImportBySheetIdTests
     private static bool IsNullOrAbsent(JsonElement body, string name) =>
         !body.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null;
 
-    private static async Task<JsonElement> AnalyzeOkAsync(HttpClient client, string csv)
+    private static async Task<JsonElement> AnalyzeOkAsync(HttpClient client, string csv, string fileName = "rows.csv")
     {
         using var form = new MultipartFormDataContent();
         var file = new ByteArrayContent(Encoding.UTF8.GetBytes(csv));
         file.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
-        form.Add(file, "file", "rows.csv");
+        form.Add(file, "file", fileName);
 
         var response = await client.PostAsync("/api/import/analyze", form, Ct);
 
@@ -452,7 +714,8 @@ public class ImportBySheetIdTests
     }
 
     private static Task<HttpResponseMessage> ImportByIdAsync(
-        HttpClient client, string type, string sheetId, bool dryRun = false, string mapping = "{\"Title\":0,\"Body\":1}")
+        HttpClient client, string type, string sheetId, bool dryRun = false, string mapping = "{\"Title\":0,\"Body\":1}",
+        bool continueOnError = false)
     {
         var form = new MultipartFormDataContent
         {
@@ -461,6 +724,7 @@ public class ImportBySheetIdTests
             { new StringContent("0"), "headerRow" },
             { new StringContent(mapping), "mapping" },
             { new StringContent(dryRun ? "true" : "false"), "dryRun" },
+            { new StringContent(continueOnError ? "true" : "false"), "continueOnError" },
         };
         return client.PostAsync("/api/import/spreadsheet", form, Ct);
     }
@@ -496,6 +760,12 @@ public class ImportBySheetIdTests
         return entries.Select(c => c.Data["Title"]?.ToString()).ToList();
     }
 
+    private async Task<int> KeptCountAsync(Guid owner)
+    {
+        await using var session = Store.QuerySession();
+        return await session.Query<StoredSheet>().CountAsync(s => s.OwnerUserId == owner, Ct);
+    }
+
     private async Task<StoredSheet?> StoredAsync(Guid id, string? tenant = null)
     {
         await using var session = tenant is null ? Store.QuerySession() : Store.QuerySession(tenant);
@@ -527,8 +797,8 @@ public class ImportBySheetIdTests
 
     private async Task<Guid> KeepAtAsync(string? tenant, Guid owner, byte[] content, DateTimeOffset now)
     {
-        await using var session = tenant is null ? Store.LightweightSession() : Store.LightweightSession(tenant);
         return (await SheetKeeper.KeepAsync(
-            session, owner, "rows.csv", content, ImportLimits.DefaultMaxStoredSheets, now, Ct)).Id;
+            Store, tenant ?? JasperFx.StorageConstants.DefaultTenantId, owner, "rows.csv", content,
+            ImportLimits.DefaultMaxStoredSheets, ImportLimits.DefaultMaxStoredSheetsPerTenant, now, Ct))!.Id;
     }
 }

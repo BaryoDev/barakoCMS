@@ -2,6 +2,7 @@ using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Modules;
 using FastEndpoints;
 using Marten;
+using Microsoft.Extensions.Logging;
 using Talaan;
 
 namespace BarakoCMS.Import.Features.Analyze;
@@ -71,6 +72,7 @@ public class Endpoint(
         // What the import will accept is what is worth keeping: a larger file is previewed as before,
         // and has no id because the import would refuse it.
         var maxUpload = ImportLimits.MaxUploadBytes(configuration);
+        var keeping = ImportLimits.KeepSheets(configuration);
         byte[]? kept = null;
 
         var sheet = await SpreadsheetUpload.ReadAsync(
@@ -85,7 +87,7 @@ public class Endpoint(
             ct,
             parsed =>
             {
-                if (parsed.Length <= maxUpload)
+                if (keeping && parsed.Length <= maxUpload)
                     kept = parsed.ToArray();
             });
         if (sheet is null) return;
@@ -120,16 +122,27 @@ public class Endpoint(
     /// <summary>Keeps the file for its owner, or returns null when there is no owner or nothing to keep.</summary>
     /// <remarks>
     /// Only a user can import by id, because the import loads the user, so a caller with no user id
-    /// (a key bound to a service principal) gets a preview and nothing is stored on its behalf.
+    /// (a key bound to a service principal) gets a preview and nothing is stored on its behalf. The
+    /// preview is what this call is for, so a store that fails or is full costs the id and not the
+    /// preview.
     /// </remarks>
     private async Task<StoredSheet?> KeepAsync(string fileName, byte[]? content, CancellationToken ct)
     {
-        if (content is null || !User.TryGetUserId(out var owner) || owner == Guid.Empty)
+        if (content is null || !SheetKeeper.TryOwner(User, out var owner))
             return null;
 
-        return await SheetKeeper.KeepAsync(
-            Resolve<IDocumentSession>(), owner, fileName, content, ImportLimits.MaxStoredSheets(configuration),
-            Resolve<TimeProvider>().GetUtcNow(), ct);
+        try
+        {
+            return await SheetKeeper.KeepAsync(
+                Resolve<IDocumentStore>(), Resolve<IDocumentSession>().TenantId, owner, fileName, content,
+                ImportLimits.MaxStoredSheets(configuration), ImportLimits.MaxStoredSheetsPerTenant(configuration),
+                Resolve<TimeProvider>().GetUtcNow(), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "The analyzed sheet was not kept, so the preview has no sheet id.");
+            return null;
+        }
     }
 
     private static int SuggestHeaderRow(SheetData sheet)

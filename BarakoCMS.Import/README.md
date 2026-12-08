@@ -32,8 +32,10 @@ one warning saying so. To name it by hand instead, put
 in the `AddBarakoCMS` callback; discovery skips a type the host already added. See `MODULES.md` in
 the repository.
 
-No services to configure. The module keeps the file analyze receives in one document of its own, so a
-database that existed before 6.0 takes `migrations/6.0.0/import-stored-sheets.sql` with `db-migrate`.
+The module keeps the file analyze receives in one document of its own, so a database that existed
+before 6.0 takes `migrations/6.0.0/import-stored-sheets.sql` with `db-migrate`. It starts a sweep that
+removes files past their 24 hours. `Import:KeepSheets=false` keeps nothing and analyze then answers
+with no `sheetId`; `Import:MaxStoredSheets` and `Import:MaxStoredSheetsPerTenant` bound what is kept.
 
 ## The two-step flow
 

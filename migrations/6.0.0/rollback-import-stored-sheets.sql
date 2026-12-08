@@ -1,6 +1,7 @@
 -- Undoes migrations/6.0.0/import-stored-sheets.sql, for a rollback to a release before analyze kept files.
 --
--- An earlier release does not declare this table and nothing in it reads the rows.
+-- An earlier release does not declare this table and nothing in it reads the rows. Its two indexes go
+-- with the table.
 --
 -- WHAT IS LOST: every spreadsheet analyze kept and nobody has imported yet, at most the last 24 hours
 -- of analyses. Nothing else is touched. After the rollback an analyze answers without an id, and a
