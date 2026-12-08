@@ -194,11 +194,10 @@ public class ActivityEventIndexTests
                 (await copy.IndexesAsync()).Should().ContainKey(IndexName, "the file under test has to build the index the plan reads");
             }
 
-            // Four thousand events in sequence order, a minute apart, all inside the feed's window. Every
-            // fourth one belongs to the second tenant, so tenants are mixed through the heap the way
-            // writes from several tenants are, and the tenant filter has rows to leave out. The plan does
-            // not depend on this order (grouped by tenant and reversed gave the same plan). It is fixed
-            // so every run reads the same table. Each event has its own stream, as one event per stream.
+            // Four thousand events in sequence order, a minute apart, all inside the feed's window.
+            // Every fourth one belongs to the second tenant, so tenants are mixed through the heap the
+            // way writes from several tenants are, and the tenant filter has rows to leave out. The
+            // order is fixed so every run reads the same table. Each event has its own stream.
             await ScratchTable.ExecuteAsync(copy.Connection,
                 $"INSERT INTO {copy.Table} (seq_id, id, stream_id, version, data, type, \"timestamp\", tenant_id) " +
                 "SELECT n, md5('plan-event-' || n)::uuid, md5('plan-stream-' || n)::uuid, 1, '{}'::jsonb, 'content_created', " +
@@ -225,7 +224,10 @@ public class ActivityEventIndexTests
         var sql = (await MigrationAsync(file)).Replace($"public.{TableName}", $"{scratch}.{TableName}");
         var statements = string.Join('\n', sql.Split('\n').Where(l => !l.TrimStart().StartsWith("--", StringComparison.Ordinal)));
         statements.Should().Contain($"{scratch}.{TableName}", "the file should name public.{0}, so the copy takes its place", TableName);
-        statements.Should().NotContain("public.", "no statement of the file may reach the shared table");
+        // Any spelling of the schema: public., PUBLIC., "public". and the like.
+        System.Text.RegularExpressions.Regex.IsMatch(
+            statements, "\"?\\bpublic\"?\\s*\\.", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            .Should().BeFalse("no statement of the file may reach the shared table");
         return sql;
     }
 
@@ -265,6 +267,10 @@ public class ActivityEventIndexTests
                 {
                     await ScratchTable.ExecuteAsync(connection, $"DROP SCHEMA IF EXISTS {schema} CASCADE");
                 }
+            }
+            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException)
+            {
+                // The database is a throwaway container. A failed drop must not hide the test's failure.
             }
             finally
             {
