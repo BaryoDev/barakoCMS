@@ -4,7 +4,7 @@
     "BuildIdentityEndpointTests.cs": "sets process-wide environment variables or switches",
     "ComputedExpressionSchemaTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "DataSeederTests.cs": "sets process-wide environment variables or switches",
-    "DerivedHostReleaseTests.cs": "starts hosts of its own or checks the fixture itself, which a second live fixture would disturb",
+    "DerivedHostReleaseTests.cs": "starts hosts of its own or checks the fixture itself, which a second live fixture would disturb, and swaps Serilog's process-wide Log.Logger",
     "EnabledModuleEndpointTests.cs": "sets process-wide environment variables or switches",
     "EventCorrelationTests.cs": "asserts on process-wide metrics or trace listeners that any parallel host would feed",
     "Features/ContentTypes/BlocksFieldTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",

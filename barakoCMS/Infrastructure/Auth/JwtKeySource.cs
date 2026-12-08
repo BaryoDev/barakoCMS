@@ -7,10 +7,13 @@ namespace barakoCMS.Infrastructure.Auth;
 /// the same key and both refuse a weak one.
 /// </summary>
 /// <remarks>
-/// The key is <c>JWT:Key</c> from the configuration given, else the <c>JWT__Key</c> environment
-/// variable, with a blank value counting as unset, then <see cref="JwtKeyGuard.Validate"/>. It is
-/// read from the host's own <see cref="IConfiguration"/> each time it is needed, so a key added to
-/// that configuration after <c>AddBarakoCMS</c> ran is checked as well.
+/// The key is <c>JWT:Key</c> from the configuration given, with a blank value counting as unset,
+/// then <see cref="JwtKeyGuard.Validate"/>. The <c>JWT__Key</c> environment variable is in that
+/// configuration already, under the same name, through the environment provider every host
+/// carries, and it ranks below the command line and secret files the same way as any other key. It
+/// is read from the host's own <see cref="IConfiguration"/> each time it is needed, so a key added
+/// to that configuration after <c>AddBarakoCMS</c> ran is checked as well, and a second host in the
+/// process never reads the first one's.
 /// </remarks>
 internal static class JwtKeySource
 {
@@ -25,7 +28,7 @@ internal static class JwtKeySource
     public static string? Read(IConfiguration config)
     {
         var key = config["JWT:Key"];
-        return string.IsNullOrWhiteSpace(key) ? Environment.GetEnvironmentVariable("JWT__Key") : key;
+        return string.IsNullOrWhiteSpace(key) ? null : key;
     }
 
     public static string Resolve(IConfiguration config, bool isDevelopment)

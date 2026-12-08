@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Multitenancy;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -108,14 +109,8 @@ internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, Tenant
     private static byte[] Sign(byte[] key, string payload) =>
         HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(payload));
 
-    private byte[]? Key()
-    {
-        var jwt = configuration["JWT:Key"];
-        if (string.IsNullOrWhiteSpace(jwt))
-            jwt = Environment.GetEnvironmentVariable("JWT__Key");
-
-        return string.IsNullOrWhiteSpace(jwt)
-            ? null
-            : HMACSHA256.HashData(Encoding.UTF8.GetBytes(jwt), Encoding.UTF8.GetBytes(Label));
-    }
+    private byte[]? Key() =>
+        JwtKeySource.Read(configuration) is { } jwt
+            ? HMACSHA256.HashData(Encoding.UTF8.GetBytes(jwt), Encoding.UTF8.GetBytes(Label))
+            : null;
 }

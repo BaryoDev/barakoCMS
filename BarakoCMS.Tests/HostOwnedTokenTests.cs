@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FastEndpoints.Security;
 using FluentAssertions;
@@ -152,6 +153,101 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
             var build = () => host.Services.GetRequiredService<IOptionsFactory<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>>()
                 .Create(Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme);
             build.Should().Throw<InvalidOperationException>().WithMessage("*JWT:Key*");
+        }
+        finally
+        {
+            config["JWT:Key"] = original;
+        }
+    }
+
+    [Fact]
+    public void A_host_with_no_key_of_its_own_does_not_mint_with_the_process_environments()
+    {
+        var keyed = HostWithKey(FirstKey);
+        var unkeyed = HostWithKey(SecondKey);
+        Environment.GetEnvironmentVariable("JWT__Key").Should().NotBeNullOrWhiteSpace(
+            "the process holds a key, which is what a host with none of its own could wrongly borrow");
+
+        var config = unkeyed.Services.GetRequiredService<IConfiguration>();
+        var original = config["JWT:Key"];
+        try
+        {
+            config["JWT:Key"] = "";
+
+            var mint = () => MintOn(unkeyed, Guid.NewGuid());
+            mint.Should().Throw<InvalidOperationException>().WithMessage("*JWT:Key*");
+            MintOn(keyed, Guid.NewGuid()).Should().NotBeNullOrEmpty("the host that has a key is not affected");
+        }
+        finally
+        {
+            config["JWT:Key"] = original;
+        }
+    }
+
+    private WebApplicationFactory<Program> ActionLinkHost(string key)
+    {
+        var host = factory.WithSettings(new Dictionary<string, string?>
+        {
+            ["JWT:Key"] = key,
+            [ActionLinkTokenIssuer.EnabledKey] = "true",
+        });
+        _ = host.Services;
+        return host;
+    }
+
+    private static string? IssueOn(WebApplicationFactory<Program> host, Guid entry, DateTimeOffset now)
+    {
+        using var scope = host.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<ActionLinkTokenIssuer>()
+            .Issue(entry, "Approve", Guid.NewGuid(), "Submitted", now);
+    }
+
+    private static Guid? ReadOn(WebApplicationFactory<Program> host, string token, DateTimeOffset now)
+    {
+        using var scope = host.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<ActionLinkTokenIssuer>().Read(token, now)?.ContentId;
+    }
+
+    [Fact]
+    public void Two_hosts_with_different_signing_keys_each_read_only_their_own_action_links()
+    {
+        var first = ActionLinkHost(FirstKey);
+        var second = ActionLinkHost(SecondKey);
+        var now = DateTimeOffset.UtcNow;
+        var entry = Guid.NewGuid();
+        var firstLink = IssueOn(first, entry, now);
+        var secondLink = IssueOn(second, entry, now);
+
+        firstLink.Should().NotBeNullOrEmpty();
+        secondLink.Should().NotBeNullOrEmpty();
+        ReadOn(first, firstLink!, now).Should().Be(entry, "a host reads what it issued");
+        ReadOn(second, secondLink!, now).Should().Be(entry, "a host reads what it issued");
+        ReadOn(first, secondLink!, now).Should().BeNull();
+        ReadOn(second, firstLink!, now).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_host_with_no_key_of_its_own_issues_no_action_link_from_the_process_environments()
+    {
+        var keyed = ActionLinkHost(FirstKey);
+        var unkeyed = ActionLinkHost(SecondKey);
+        var now = DateTimeOffset.UtcNow;
+        var link = IssueOn(keyed, Guid.NewGuid(), now);
+        link.Should().NotBeNullOrEmpty("the host with a key issues one, which is what the other must not be able to read");
+        Environment.GetEnvironmentVariable("JWT__Key").Should().NotBeNullOrWhiteSpace(
+            "the process holds a key, which is what a host with none of its own could wrongly borrow");
+
+        var config = unkeyed.Services.GetRequiredService<IConfiguration>();
+        var original = config["JWT:Key"];
+        try
+        {
+            config["JWT:Key"] = "";
+
+            using var scope = unkeyed.Services.CreateScope();
+            var issuer = scope.ServiceProvider.GetRequiredService<ActionLinkTokenIssuer>();
+            issuer.Enabled.Should().BeFalse("action links are signed from the host's own key and this host has none");
+            issuer.Issue(Guid.NewGuid(), "Approve", Guid.NewGuid(), "Submitted", now).Should().BeNull();
+            issuer.Read(link, now).Should().BeNull();
         }
         finally
         {

@@ -73,6 +73,7 @@
   "BarakoCMS.Tests.DeliveryRateLimitWiringTests": 1.67,
   "BarakoCMS.Tests.DerivedHostReleaseTests": 8.32,
   "BarakoCMS.Tests.DescribeDocumentTests": 0.08,
+  "BarakoCMS.Tests.EmailSettingsProviderTests": 0.05,
   "BarakoCMS.Tests.EmailSettingsTests": 50.61,
   "BarakoCMS.Tests.EmailVerificationOptionsTests": 0.0,
   "BarakoCMS.Tests.EmailVerificationTests": 3.45,

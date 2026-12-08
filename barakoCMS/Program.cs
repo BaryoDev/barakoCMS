@@ -35,11 +35,23 @@ catch (InvalidOperationException ex)
 }
 
 // 1. Configure Serilog
-Log.Logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console()
-    .CreateLogger();
+//
+// The static logger is one object for the whole process. A real process owns it: the bootstrap
+// logger below carries startup failures to the console until the host's own logger replaces it, and
+// the host closes it on the way out. A host built inside a test process shares the process with
+// other hosts, so Serilog:PreserveStaticLogger set to true leaves the static logger alone: no
+// bootstrap logger, the host logs through its own, and nothing is closed when it stops. Unset, blank
+// or anything but true is a real process.
+var preserveStaticLogger = bool.TryParse(builder.Configuration["Serilog:PreserveStaticLogger"], out var preserve) && preserve;
+
+if (!preserveStaticLogger)
+{
+    Log.Logger = new LoggerConfiguration()
+        .ReadFrom.Configuration(builder.Configuration)
+        .Enrich.FromLogContext()
+        .WriteTo.Console()
+        .CreateLogger();
+}
 
 builder.Host.UseSerilog((context, services, configuration) =>
 {
@@ -53,7 +65,7 @@ builder.Host.UseSerilog((context, services, configuration) =>
     {
         configuration.WriteTo.File("logs/log-.txt", rollingInterval: RollingInterval.Day);
     }
-});
+}, preserveStaticLogger: preserveStaticLogger);
 
 // Registration and pipeline setup are inside the try, not ahead of it. AddBarakoCMS is where a
 // missing connection string or JWT key throws, and an exception left to the runtime ends in
@@ -139,7 +151,10 @@ catch (Exception ex)
 finally
 {
     Log.Information("BarakoCMS Host Shutting Down...");
-    Log.CloseAndFlush();
+    if (!preserveStaticLogger)
+    {
+        Log.CloseAndFlush();
+    }
 }
 // Stays public. WebApplicationFactory<Program> is the test host's entry point, and a public test
 // class cannot implement IClassFixture over an internal one, so internalising this would make forty

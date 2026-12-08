@@ -771,16 +771,14 @@ public static class ServiceCollectionExtensions
     internal static void AddJwtAndApiKeyAuth(IServiceCollection services, IConfiguration configuration)
     {
         // Validate JWT key exists and has minimum length for security. Fail fast rather than
-        // booting with broken or insecure auth. Check both config and the JWT__Key env var.
-        var jwtKey = configuration["JWT:Key"];
-        if (string.IsNullOrWhiteSpace(jwtKey))
-        {
-            jwtKey = Environment.GetEnvironmentVariable("JWT__Key");
-        }
+        // booting with broken or insecure auth. The key is read the one way every later use reads
+        // it, from the configuration, which carries the JWT__Key environment variable by name.
+        //
         // Fail fast on a missing, too-short, or placeholder key. See JwtKeyGuard for why a length
         // check alone is not enough (the shipped k8s manifest carries a length-valid placeholder).
-        jwtKey = barakoCMS.Infrastructure.Security.JwtKeyGuard.Validate(
-            jwtKey, barakoCMS.Infrastructure.Security.DevelopmentHost.Of(services));
+        var jwtKey = barakoCMS.Infrastructure.Security.JwtKeyGuard.Validate(
+            barakoCMS.Infrastructure.Auth.JwtKeySource.Read(configuration),
+            barakoCMS.Infrastructure.Security.DevelopmentHost.Of(services));
 
         services.AddAuthenticationJwtBearer(
             s => s.SigningKey = jwtKey,
