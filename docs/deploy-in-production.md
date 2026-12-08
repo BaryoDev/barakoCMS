@@ -388,7 +388,8 @@ default.
 
 ## Modules
 
-Every module ships in the `barako-cms` image and stays off or mocked until you configure it. To turn
+Every module except `BarakoCMS.Kubernetes` ships in the `barako-cms` image and stays off or mocked
+until you configure it. To turn
 one on, add its variables to the `app` service's `environment:` block.
 `quickstart/docker-compose.yml` lists all of them with a note on what each does.
 

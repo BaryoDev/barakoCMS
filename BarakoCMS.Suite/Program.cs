@@ -3,7 +3,7 @@ using Serilog;
 using barakoCMS.Extensions;
 using barakoCMS.Infrastructure.Security;
 
-// "Barako" — the full-suite barakoCMS host: the core engine with every module on. Configure it with
+// "Barako", the full-suite barakoCMS host: the core engine with every module on except Kubernetes. Configure it with
 // just a DATABASE_URL (or ConnectionStrings__DefaultConnection) and a 32+ char JWT__Key; every
 // module's own config (SMTP email, OAuth, etc.) stays optional.
 
@@ -59,8 +59,9 @@ try
 
     // No module list. Discovery reads this project's dependency context and finds every referenced
     // module: Import, Files, Files.S3, Email.Smtp, ExternalAuth, FeatureFlags, Portability, AI,
-    // Diagnostics, Pages and Kubernetes. BarakoCMS:Modules:Enabled decides which of them
-    // run; unset, all of them do. Files.S3, AI and Email.Smtp stay dormant until their own section is
+    // Diagnostics and Pages. BarakoCMS.Kubernetes is left out on purpose, so the image does not
+    // carry the cluster client; SuiteCompositionTests holds that. BarakoCMS:Modules:Enabled decides
+    // which of them run; unset, all of them do. Files.S3, AI and Email.Smtp stay dormant until their own section is
     // configured (Modules:Files.S3:Bucket, Modules:AI:Enabled, Modules:Email.Smtp:Host), which
     // SuiteCompositionTests holds. Adding a module is now a package reference and a restart.
     builder.Services.AddBarakoCMS(builder.Configuration);

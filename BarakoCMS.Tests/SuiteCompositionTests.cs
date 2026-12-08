@@ -23,8 +23,8 @@ namespace BarakoCMS.Tests;
 /// <remarks>
 /// The Suite used to add thirteen modules by hand, two of them with a comment saying they stay
 /// dormant until configured. That list is gone, so the claims it carried are pinned here instead,
-/// against this process's dependency context, which references the same module projects the Suite
-/// does. Nothing here boots the Suite: the claim is about what <c>AddBarakoCMS</c> registers.
+/// against this process's dependency context, which references the Suite's module projects and the
+/// Kubernetes module the Suite leaves out. Nothing here boots the Suite: the claim is about what <c>AddBarakoCMS</c> registers.
 /// </remarks>
 public class SuiteCompositionTests
 {
@@ -46,9 +46,10 @@ public class SuiteCompositionTests
         services.Where(d => d.ServiceType == typeof(TService)).ToList();
 
     /// <summary>
-    /// The modules the Suite project references, plus the Testing fixture module and this
-    /// project's own probes (one reaches core, one is contract-only), which the test process references too. A module project added to
-    /// the Suite without being added here fails this test, which is the point: the set is pinned.
+    /// The modules this test process references: the Suite's, the Kubernetes module (which the Suite
+    /// leaves out, see the next test, but this project references to test it), the Testing fixture
+    /// module and this project's own probes (one reaches core, one is contract-only). A module project
+    /// added here without being added to this list fails this test, which is the point: the set is pinned.
     /// </summary>
     [Fact]
     public void Discovery_finds_every_first_party_module_the_process_references()
@@ -74,6 +75,39 @@ public class SuiteCompositionTests
             DiscoverableProbeModule.ModuleName,
             ContractOnlyProbe.ContractOnlyProbeModule.ModuleName,
         ]);
+    }
+
+    /// <summary>
+    /// Modules that exist as projects and are published as packages, and that the Suite leaves out so
+    /// the <c>barako-cms</c> image does not carry what they bring. Adding a module here is a decision
+    /// about image weight, so it is listed with its reason.
+    /// </summary>
+    private static readonly Dictionary<string, string> LeftOutOfTheSuite = new()
+    {
+        // The Kubernetes client and its dependencies are the weight. A host that wants the cluster
+        // view adds the package to its own host or its own image.
+        ["BarakoCMS.Kubernetes"] = "the Suite image stays without the cluster client",
+    };
+
+    [Fact]
+    public void The_suite_references_every_module_project_except_the_ones_left_out_on_purpose()
+    {
+        var modules = Directory.EnumerateDirectories(RepoPaths.Root, "BarakoCMS.*")
+            .Select(dir => Path.Combine(dir, Path.GetFileName(dir) + ".csproj"))
+            .Where(File.Exists)
+            .Where(csproj => File.ReadAllText(csproj).Contains("BarakoModuleAssembly"))
+            .Select(csproj => Path.GetFileNameWithoutExtension(csproj))
+            .ToList();
+        var suite = File.ReadAllText(Path.Combine(RepoPaths.Root, "BarakoCMS.Suite", "BarakoCMS.Suite.csproj"));
+        var referenced = Regex.Matches(suite, @"<ProjectReference\s+Include=""[^""]*?([^\\/""]+)\.csproj""")
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+
+        referenced.Where(LeftOutOfTheSuite.ContainsKey).Should().BeEmpty(
+            "these are left out of the Suite on purpose: " + string.Join("; ", LeftOutOfTheSuite.Select(kv => $"{kv.Key} ({kv.Value})")));
+        modules.Where(m => !LeftOutOfTheSuite.ContainsKey(m)).Should().BeSubsetOf(referenced,
+            "a module project is in the Suite, or is listed in LeftOutOfTheSuite with a reason");
+        LeftOutOfTheSuite.Keys.Should().BeSubsetOf(modules, "an entry for a project that is not a module is stale");
     }
 
     [Fact]

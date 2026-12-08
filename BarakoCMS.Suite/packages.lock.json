@@ -77,11 +77,6 @@
         "resolved": "12.1.1",
         "contentHash": "EPpkIe1yh1a0OXyC100oOA8WMbZvqUu5plwhvYcb7oSELfyUZzfxV48BLhvs3kKo4NwG7MGLNgy1RJiYtT8Dpw=="
       },
-      "Fractions": {
-        "type": "Transitive",
-        "resolved": "8.3.2",
-        "contentHash": "q0Xzg9nmBd1Y0fTn/EEG84dWqd02EogojtdBh/MUmtHhwIJBMJk3jo+4MRDCdLfi6lVDXD8UZBA0QkBH3FUh8A=="
-      },
       "Humanizer.Core": {
         "type": "Transitive",
         "resolved": "2.14.1",
@@ -672,8 +667,8 @@
       },
       "YamlDotNet": {
         "type": "Transitive",
-        "resolved": "18.1.0",
-        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
+        "resolved": "16.3.0",
+        "contentHash": "SgMOdxbz8X65z8hraIs6hOEdnkH6hESTAIUa7viEngHOYaH+6q5XJmwr1+yb9vJpNQ19hCQY69xbFsLtXpobQA=="
       },
       "BarakoCMS": {
         "type": "Project",
@@ -790,16 +785,6 @@
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
           "Talaan": "[0.5.0, )"
-        }
-      },
-      "barakocms.kubernetes": {
-        "type": "Project",
-        "dependencies": {
-          "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.11.0, )",
-          "KubernetesClient": "[21.0.41, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
         }
       },
       "barakocms.pages": {
@@ -930,16 +915,6 @@
           "Polly.Core": "8.6.5",
           "Spectre.Console": "0.55.0",
           "System.Linq.Dynamic.Core": "1.7.4"
-        }
-      },
-      "KubernetesClient": {
-        "type": "CentralTransitive",
-        "requested": "[21.0.41, )",
-        "resolved": "21.0.41",
-        "contentHash": "PMf2gothjvOhnby/ihpZXkex/OiKtOJobTTd2VVYENvzexwoi9fHy65Wjxg4hYSEO+W/GSYU7MmtxZEV+CQN+Q==",
-        "dependencies": {
-          "Fractions": "8.3.2",
-          "YamlDotNet": "18.1.0"
         }
       },
       "MailKit": {

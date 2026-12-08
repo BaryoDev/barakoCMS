@@ -131,12 +131,13 @@ code, which keeps the body-only check. There is no connector setting for it. Svi
 
 **Add `BarakoCMS.Kubernetes` if you read cluster status
 ([#746](https://github.com/BaryoDev/barakoCMS/issues/746)).** `GET /api/monitoring/k8s` is not part
-of the core any more, so the core and `barako-cms-decaf` answer 404 for it and carry no Kubernetes
-client. The route, `KubernetesClientProvider` and the monitor moved to the new `BarakoCMS.Kubernetes`
-package, with the same capability (`view_monitoring`), the same response and an HTTP contract version
-of 1. This is a change to the admin API contract, which is 17 in 6.0 either way. The `barako-cms`
-image and `BarakoCMS.Suite` reference the module, so a deployment on those needs nothing. A host you
-build yourself, or one on `barako-cms-decaf`, adds the package and restarts:
+of the core any more, so the core carries no Kubernetes client. The route, `KubernetesClientProvider`
+and the monitor moved to the new `BarakoCMS.Kubernetes` package, with the same capability
+(`view_monitoring`), the same response and an HTTP contract version of 1. This is a change to the
+admin API contract, which is 17 in 6.0 either way. Neither published image includes the module, so
+`barako-cms` and `barako-cms-decaf` both answer 404 for the route. If you read cluster status, run
+your own host with the package referenced, the way you add any module that is not in the image
+(section 9 of `docs/delivering-a-client-project.md`), and restart:
 
 ```sh
 dotnet add package BarakoCMS.Kubernetes

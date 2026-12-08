@@ -29,8 +29,12 @@ application's dependency context, and `BarakoCMS:Modules:Enabled` decides which 
 (`BarakoCMS__Modules__Enabled=Kubernetes`). Unset, every referenced module runs and the API logs
 one warning saying so. To name it by hand instead, put
 `modules.Add(new BarakoCMS.Kubernetes.KubernetesModule())` in the `AddBarakoCMS` callback;
-discovery skips a type the host already added. `BarakoCMS.Suite`, the host the published image
-runs, already references it.
+discovery skips a type the host already added.
+
+Neither published image includes it (`ghcr.io/baryodev/barako-cms` and `barako-cms-decaf`), so the
+cluster client stays out of them. Run your own host, the way the lean core is run for any module
+(see section 9 of `docs/delivering-a-client-project.md`), with this package referenced from
+it.
 
 The module only reads the cluster when it is switched on. Set `Kubernetes__Enabled=true`, or save
 `Kubernetes__Enabled` as `true` through `POST /api/settings` (a saved value wins over the
@@ -62,7 +66,7 @@ it.
 
 ## Without the module
 
-On a host that does not run it, the route answers 404, and `POST /api/settings` refuses a
+On a host that does not run it, which includes both published images, the route answers 404, and `POST /api/settings` refuses a
 `Kubernetes__` key with a message naming this package (saving `false` or an empty value is still
 accepted, so a stored switch can be turned off). If `Kubernetes:Enabled` is `true` and the module is
 not loaded, the API logs one warning at startup that names this package.
