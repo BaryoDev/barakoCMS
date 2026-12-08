@@ -69,7 +69,7 @@ internal static class OverviewRules
     /// <summary>A scheduled publish this many minutes past its time, and still waiting, is overdue.</summary>
     internal const int OverdueGraceMinutes = 5;
 
-    /// <summary>The window every count and its prior period cover, in hours.</summary>
+    /// <summary>The default range, and how far ahead publishes due and the workflow day look, in hours.</summary>
     internal const int PeriodHours = 24;
 
     internal const string BouncesItemId = "mail.bounces";

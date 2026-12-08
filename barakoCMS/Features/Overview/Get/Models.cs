@@ -1,6 +1,6 @@
 namespace barakoCMS.Features.Overview.Get;
 
-/// <summary>A count for the last 24 hours and the same count for the 24 hours before, for "+12% vs prior".</summary>
+/// <summary>A count for the range asked for and the same count for the range of the same length before it, for "+12% vs prior".</summary>
 internal sealed class PeriodCount
 {
     public int Current { get; init; }
@@ -49,6 +49,12 @@ internal sealed class HealthStripResponse
 
     /// <summary>API, Database, Storage and Runner, and Mail when an email module reports bounces.</summary>
     public List<StripItem> Items { get; init; } = new();
+}
+
+internal sealed class OverviewRequest
+{
+    /// <summary>How far back the counts and their prior period go: <c>24h</c>, <c>7d</c>, <c>30d</c> or <c>90d</c>. Left out, it is <c>24h</c>.</summary>
+    public string? Range { get; set; }
 }
 
 internal sealed class OverviewResponse
