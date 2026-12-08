@@ -210,9 +210,9 @@ public sealed class ModuleContractCheckTests
         var warning = sink.Events
             .Where(e => e.Level == LogEventLevel.Warning)
             .Select(e => e.RenderMessage())
-            // The trailing space matters: Barako.Fixture.OldActionBoth, loaded by another test in this
-            // process, is skipped by the endpoint scan with a warning of its own.
-            .Single(m => m.StartsWith("Skipping Barako.Fixture.OldAction ", StringComparison.Ordinal));
+            // Serilog renders the name in quotes. The closing quote keeps out Barako.Fixture.OldActionBoth,
+            // which another test loads into this process and the endpoint scan warns about too.
+            .Single(m => m.StartsWith("Skipping \"Barako.Fixture.OldAction\" ", StringComparison.Ordinal));
 
         warning.Should().Contain("BarakoCMS.Abstractions 5.10.0");
         warning.Should().Contain("older module contract");
@@ -231,7 +231,7 @@ public sealed class ModuleContractCheckTests
 
         sink.Events.Where(e => e.Level == LogEventLevel.Warning)
             .Select(e => e.RenderMessage())
-            .Single(m => m.StartsWith("Skipping Barako.Fixture.Broken ", StringComparison.Ordinal))
+            .Single(m => m.StartsWith("Skipping \"Barako.Fixture.Broken\" ", StringComparison.Ordinal))
             .Should().Contain("barakoCMS 4.2.0").And.Contain("has to be rebuilt").And.Contain(Guide);
     }
 
