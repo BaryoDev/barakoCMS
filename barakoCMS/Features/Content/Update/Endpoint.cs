@@ -29,26 +29,14 @@ internal class Endpoint(
     /// </summary>
     private async Task<bool> RulesAllowAsync(User user, barakoCMS.Models.Content existing, Request req, Guid userId, CancellationToken ct)
     {
-        // Copied key by key: a field sent under two spellings is the validator's to refuse, not a crash.
-        var working = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in req.Data) working[key] = value;
-        var before = new Dictionary<string, object?>(working, StringComparer.OrdinalIgnoreCase);
-
-        var result = await Resolve<IRuleEngine>().EvaluateAsync(RuleWhen.Save,
-            new RuleContext(existing.ContentType, existing.Id, working, existing, null, null, null, userId, session), ct);
-        if (!result.Passed)
+        var outcome = await ContentSaveChecks.RunRulesAsync(Resolve<IRuleEngine>(), existing, req.Data, userId, session, ct);
+        if (outcome.Refusal is { } refusal)
         {
-            AddError(new FluentValidation.Results.ValidationFailure("rules", result.Message ?? "A rule failed."));
+            AddError(new FluentValidation.Results.ValidationFailure("rules", refusal));
             ThrowIfAnyErrors(422);
         }
 
-        var derived = working
-            .Where(p => p.Value is not null && (!before.TryGetValue(p.Key, out var old) || !Equals(old, p.Value)))
-            .ToList();
-        foreach (var (key, value) in derived)
-            req.Data[req.Data.Keys.FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) ?? key] = value!;
-
-        return derived.Count == 0 || await permissionResolver.AllowsWrittenEntryAsync(user, existing, "update", req.Data, ct);
+        return outcome.Derived == 0 || await permissionResolver.AllowsWrittenEntryAsync(user, existing, "update", req.Data, ct);
     }
 
     /// <summary>
@@ -57,7 +45,8 @@ internal class Endpoint(
     /// </summary>
     private async Task RefuseOnHooksAsync(barakoCMS.Models.Content existing, Request req, Guid userId, CancellationToken ct)
     {
-        var hookErrors = await BeforeSaveErrorsAsync(existing, req.Data, userId, ct);
+        var hookErrors = await ContentSaveChecks.BeforeSaveErrorsAsync(
+            Resolve<barakoCMS.Infrastructure.Services.IContentLifecycleRunner>(), session, existing, req.Data, userId, ct);
         foreach (var error in hookErrors)
         {
             AddError(error);
@@ -206,20 +195,6 @@ internal class Endpoint(
             Id = req.Id,
             Version = committed.Version,
         });
-    }
-
-    /// <summary>
-    /// The type's before-save hooks, then the total held to its lines, which runs after them on the
-    /// data that will be stored: a total could otherwise be edited out of step from either side.
-    /// </summary>
-    private async Task<List<string>> BeforeSaveErrorsAsync(
-        barakoCMS.Models.Content existing, Dictionary<string, object> data, Guid userId, CancellationToken ct)
-    {
-        var errors = (await Resolve<barakoCMS.Infrastructure.Services.IContentLifecycleRunner>()
-            .RunBeforeSaveAsync(existing.ContentType, existing.Id, data, existing.Data, userId, ct)).ToList();
-        if (errors.Count == 0)
-            errors.AddRange(await barakoCMS.Features.Content.LineTotals.CheckUpdateAsync(session, existing, data, ct));
-        return errors;
     }
 
     /// <summary>The text anonymous search matches: the entry's Public values, as stored with the write.</summary>

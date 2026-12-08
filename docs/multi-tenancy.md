@@ -431,22 +431,44 @@ tenant's account, and a tenant of an account the caller does not manage answers 
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/tenants/{handle}/site-mode` | the `Mode` the tenant's published `site` entry stores, the entry's id, and its ETag in the `ETag` header. A tenant with no published site entry answers 200 with a null `mode` |
-| `PUT /api/tenants/{handle}/site-mode` | body `{ "mode": "Live" }`, one of `Live`, `Holding`, `Private`. Writes that entry through the same checks as `PUT /api/contents/{id}`, and nothing else on it changes |
+| `GET /api/tenants/{handle}/site-mode` | the `Mode` the tenant's published `site` entry stores, the entry's id, and its ETag in the `ETag` header. A tenant with no published site entry answers 200 with a null `mode`. The read runs under the route's policy alone and makes no per-type read check on the entry |
+| `PUT /api/tenants/{handle}/site-mode` | body `{ "mode": "Live" }`, one of `Live`, `Holding`, `Private`. Writes that entry with the checks listed below, and nothing else on it changes. The new ETag is in the `ETag` header |
 | `GET /api/tenants/{handle}/email` | the tenant's mail override, as `GET /api/tenant-settings/email` answers it. The API key is never returned, only `apiKeySet` |
 | `PUT /api/tenants/{handle}/email` | the body and rules of `PUT /api/tenant-settings/email`. The change is recorded in that tenant's audit log |
 
-The site mode write is held to the entry's version. Send the ETag from `GET` as `If-Match`: a stale
-one answers 412 and a value that is not an ETag answers 400. With no header the write is bound to the
-version it just read, so a racing writer is still refused, and `Content:Concurrency:Require`
-turns a missing header into 428. An event-sourced `site` type takes `version` in the body instead.
-The value is checked as one of the three, then the entry is checked against the tenant's own `site`
-type. The type's save rules and lifecycle hooks do not run. A tenant with no published `site` entry
-answers `PUT` with 404 and a message saying so. The entry is read and written in a session opened
-for the tenant named in the path, so a write for one tenant never reaches another's entry.
+What the site mode write runs, in order, in a session opened for the tenant named in the path:
 
-The default tenant has no registry row, so `site-mode` answers 404 for it, and `email` answers 400
-with the pointer to `/api/settings/email`, as the route for the caller's own tenant does.
+1. The write rule for fields. A field the caller may not see keeps its stored value, and if that leaves
+   a mode other than the one asked for the write answers 403.
+2. The `site` type's save rules. A refusal answers 422, as on `PUT /api/contents/{id}`.
+3. The entry's schema checks against the tenant's own `site` type, so a tenant that declared more
+   required fields or another set of options holds the write to them. A refusal answers 400.
+4. The type's before-save hooks, then the totals held to its lines. A refusal answers 400.
+
+What it does not run is the per-role Update permission on the entry. The caller is a platform admin or
+an account manager and holds no role in the tenant, so the route's policy authorises the write in its
+place. Before 1, the value is checked as one of the three, and a refusal there answers 400.
+
+The write is held to the entry's version. Send the ETag from `GET` as `If-Match`: a stale one answers
+412 and a value that is not an ETag answers 400. With no header the write is bound to the version read
+before the entry was, so a writer that commits in between is refused with 412 and never overwritten,
+and `Content:Concurrency:Require` turns a missing header into 428. An event-sourced `site` type takes
+`version` in the body instead.
+
+Three more answers. A tenant with no published `site` entry answers `PUT` with 404 and a message
+saying so. A tenant with more than one published `site` entry answers `PUT` with 409, because
+delivery reads `Private` from any of them, so no one entry's mode is the tenant's. `GET` reports that
+with `multiplePublished: true`, answers the `Private` entry if there is one and otherwise the oldest,
+and sends no ETag. And a `PUT` of the mode the entry already stores answers 200 with the current ETag
+and writes nothing, so its version, webhooks, CDN purge and audit log stay as they were.
+
+The default tenant has no registry row. `email` answers 400 for it with the pointer to
+`/api/settings/email`, as the route for the caller's own tenant does, and `site-mode` answers 400 with
+a pointer to its own site entry under `/api/contents`. A handle no tenant can have answers 400.
+
+The mail row is one document per tenant and its write loads the row, changes it and stores it. Two
+callers writing the same tenant's row at the same moment are not held against each other: the last
+save wins, the same as `PUT /api/tenant-settings/email` on its own.
 
 ## Who may join a tenant
 

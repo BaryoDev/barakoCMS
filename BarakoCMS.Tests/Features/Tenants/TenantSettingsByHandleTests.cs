@@ -3,11 +3,16 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Content;
+using barakoCMS.Features.Tenants.SiteMode;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Tenants;
@@ -146,6 +151,65 @@ public class TenantSettingsByHandleTests
             .LoadAsync<EmailSettings>(EmailSettings.IdForTenant(slug), Ct);
     }
 
+    private async Task EditSiteTypeAsync(string slug, Action<ContentTypeDefinition> edit)
+    {
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(slug);
+        var site = await session.Query<ContentTypeDefinition>().SingleAsync(d => d.Name == "site", Ct);
+        edit(site);
+        session.Store(site);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task<int> AuditCountAsync(string action, string slug)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+        return await session.Query<AuditEvent>().CountAsync(e => e.Action == action && e.TenantSlug == slug, Ct);
+    }
+
+    private async Task StoreSecondPublishedSiteAsync(string slug, string mode)
+    {
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(slug);
+        var second = new Content
+        {
+            Id = Guid.NewGuid(), ContentType = "site", Status = ContentStatus.Published, Sensitivity = SensitivityLevel.Public,
+            Data = new Dictionary<string, object> { ["Name"] = "Second", ["Mode"] = mode },
+        };
+        session.Store(second);
+        await session.SaveChangesAsync(Ct);
+        _secondEntry = second.Id;
+    }
+
+    private Guid _secondEntry;
+
+    private static readonly Lock HookGate = new();
+    private static WebApplicationFactory<Program>? _hookHost;
+
+    /// <summary>One host carrying a hook on the site type, which refuses a mode of Holding. The fixture disposes it.</summary>
+    private WebApplicationFactory<Program> HookHost()
+    {
+        lock (HookGate)
+        {
+            return _hookHost ??= _fixture.WithWebHostBuilder(builder => builder.ConfigureServices(
+                services => services.AddScoped<IContentLifecycleHook, HoldingRefusedHook>()));
+        }
+    }
+
+    private const string HookRefusal = "Holding is refused by a hook on the site type.";
+
+    private sealed class HoldingRefusedHook : IContentLifecycleHook
+    {
+        public string ContentType => "site";
+
+        public Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>>(
+                context.Data.TryGetValue("Mode", out var mode) && string.Equals(mode?.ToString(), "Holding", StringComparison.Ordinal)
+                    ? [HookRefusal]
+                    : []);
+    }
+
     // Site mode
 
     [Fact]
@@ -271,6 +335,180 @@ public class TenantSettingsByHandleTests
         (await write.Content.ReadAsStringAsync(Ct)).Should().Contain("no published site entry");
     }
 
+    [Theory]
+    [InlineData("Maintenance")]
+    [InlineData("live")]
+    [InlineData("")]
+    public async Task An_invalid_mode_is_refused_with_the_request_validators_own_message(string mode)
+    {
+        var (b, _) = await TenantWithSiteAsync("Live");
+        var admin = await PlatformAdminAsync();
+
+        var response = await PutModeAsync(admin, b, mode);
+
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("Mode is one of: Live, Holding, Private.");
+    }
+
+    [Fact]
+    public async Task A_save_rule_on_the_site_type_refuses_the_mode_write_as_it_refuses_a_content_write()
+    {
+        var (b, entryB) = await TenantWithSiteAsync("Live");
+        await EditSiteTypeAsync(b, site => site.Rules =
+        [
+            new RuleDefinition
+            {
+                Name = "not-private", When = RuleWhen.Save, Message = "Private is held back by a rule.",
+                All = [new RuleCondition { Kind = "field", Field = "Mode", Op = "ne", Value = "Private" }],
+            },
+        ]);
+        var admin = await PlatformAdminAsync();
+        var tenantAdmin = await TenantProfileSeed.AdminInAsync(_fixture, b, Ct);
+
+        var viaContent = await tenantAdmin.PutAsJsonAsync($"/api/contents/{entryB}",
+            new { id = entryB, data = new Dictionary<string, object> { ["Name"] = $"Site of {b}", ["Mode"] = "Private" } }, Ct);
+        var viaRoute = await PutModeAsync(admin, b, "Private");
+
+        viaContent.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await viaContent.Content.ReadAsStringAsync(Ct));
+        viaRoute.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await viaRoute.Content.ReadAsStringAsync(Ct));
+        using var content = JsonDocument.Parse(await viaContent.Content.ReadAsStringAsync(Ct));
+        using var route = JsonDocument.Parse(await viaRoute.Content.ReadAsStringAsync(Ct));
+        route.RootElement.GetProperty("errors")[0].GetProperty("name").GetString()
+            .Should().Be(content.RootElement.GetProperty("errors")[0].GetProperty("name").GetString());
+        route.RootElement.GetProperty("errors")[0].GetProperty("reason").GetString()
+            .Should().Be("Private is held back by a rule.");
+        (await StoredModeAsync(b, entryB)).Should().Be("Live");
+
+        (await PutModeAsync(admin, b, "Holding")).StatusCode.Should().Be(HttpStatusCode.OK, "the rule refuses Private only");
+    }
+
+    [Fact]
+    public async Task A_before_save_hook_on_the_site_type_refuses_the_mode_write()
+    {
+        var (b, entryB) = await TenantWithSiteAsync("Live");
+        var admin = await PlatformAdminAsync();
+        var hooked = HookHost().CreateClient();
+        hooked.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
+        hooked.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
+
+        var refused = await PutModeAsync(hooked, b, "Holding");
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, await refused.Content.ReadAsStringAsync(Ct));
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain(HookRefusal);
+        (await StoredModeAsync(b, entryB)).Should().Be("Live");
+        (await PutModeAsync(hooked, b, "Private")).StatusCode.Should().Be(HttpStatusCode.OK, "the hook refuses Holding only");
+    }
+
+    [Fact]
+    public async Task A_caller_who_may_not_see_the_Mode_field_cannot_set_it()
+    {
+        var account = await AccountAsync();
+        var (inAccount, entry) = await TenantWithSiteAsync("Live", t => t.AccountId = account);
+        await EditSiteTypeAsync(inAccount, site => site.Fields.Single(f => f.Name == "Mode").Sensitivity = SensitivityLevel.Sensitive);
+        var manager = await ManagerOfAsync(account);
+
+        var response = await PutModeAsync(manager, inAccount, "Private");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync(Ct));
+        (await StoredModeAsync(inAccount, entry)).Should().Be("Live");
+        (await PutModeAsync(await PlatformAdminAsync(), inAccount, "Private")).StatusCode
+            .Should().Be(HttpStatusCode.OK, "a platform admin sees every field");
+    }
+
+    [Fact]
+    public async Task With_two_published_site_entries_a_write_is_refused_with_409_and_the_read_says_so()
+    {
+        var (b, firstEntry) = await TenantWithSiteAsync("Live");
+        await StoreSecondPublishedSiteAsync(b, "Private");
+        var admin = await PlatformAdminAsync();
+
+        var read = await admin.GetAsync($"/api/tenants/{b}/site-mode", Ct);
+        var write = await PutModeAsync(admin, b, "Live");
+
+        read.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await read.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        body.GetProperty("multiplePublished").GetBoolean().Should().BeTrue();
+        body.GetProperty("mode").GetString().Should().Be("Private", "delivery fails closed on the Private entry");
+        body.GetProperty("entryId").GetGuid().Should().Be(_secondEntry);
+        read.Headers.ETag.Should().BeNull("a write is refused until one entry is left");
+        write.StatusCode.Should().Be(HttpStatusCode.Conflict, await write.Content.ReadAsStringAsync(Ct));
+        (await write.Content.ReadAsStringAsync(Ct)).Should().Contain("more than one published site entry");
+        (await StoredModeAsync(b, firstEntry)).Should().Be("Live");
+    }
+
+    [Fact]
+    public async Task Setting_the_mode_the_entry_already_has_answers_the_current_etag_and_writes_nothing()
+    {
+        var (b, entryB) = await TenantWithSiteAsync("Live");
+        var admin = await PlatformAdminAsync();
+        var etag = (await admin.GetAsync($"/api/tenants/{b}/site-mode", Ct)).Headers.ETag!.Tag;
+        var version = await StreamVersionAsync(b, entryB);
+
+        var response = await PutModeAsync(admin, b, "Live");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        response.Headers.ETag?.Tag.Should().Be(etag, "nothing moved");
+        (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("mode").GetString().Should().Be("Live");
+        (await StreamVersionAsync(b, entryB)).Should().Be(version, "no event was appended");
+        (await AuditCountAsync("tenant.site_mode_changed", b)).Should().Be(0, "nothing changed to record");
+    }
+
+    [Fact]
+    public async Task A_mode_write_answers_the_new_etag_in_the_header()
+    {
+        var (b, _) = await TenantWithSiteAsync("Live");
+        var admin = await PlatformAdminAsync();
+        var before = (await admin.GetAsync($"/api/tenants/{b}/site-mode", Ct)).Headers.ETag!.Tag;
+
+        var response = await PutModeAsync(admin, b, "Private", before);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var returned = response.Headers.ETag?.Tag;
+        returned.Should().NotBeNullOrEmpty().And.NotBe(before);
+        (await admin.GetAsync($"/api/tenants/{b}/site-mode", Ct)).Headers.ETag!.Tag.Should().Be(returned);
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("PUT")]
+    public async Task The_default_tenant_has_no_site_mode_here_and_is_told_where_it_lives(string method)
+    {
+        var admin = await PlatformAdminAsync();
+        var request = new HttpRequestMessage(new HttpMethod(method), "/api/tenants/default/site-mode");
+        if (method == "PUT")
+            request.Content = JsonContent.Create(new { mode = "Live" });
+
+        var response = await admin.SendAsync(request, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("/api/contents");
+    }
+
+    [Fact]
+    public async Task A_write_with_no_If_Match_is_refused_when_the_entry_moved_after_its_version_was_read()
+    {
+        var (b, entryB) = await TenantWithSiteAsync("Live");
+        var admin = await PlatformAdminAsync();
+        using var scope = _fixture.Services.CreateScopeForTenant(b);
+        var provider = scope.ServiceProvider;
+        var session = provider.GetRequiredService<IDocumentSession>();
+        var found = (await SiteEntries.FindAsync(session, Ct)).Entry!;
+        var versionAtLoad = await ContentUpdateCommit.VersionOfAsync(session, found, Ct);
+        var entry = (await session.LoadAsync<Content>(found.Id, Ct))!;
+
+        // Another writer commits after this one read the data and before it commits.
+        (await PutModeAsync(admin, b, "Holding")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var committed = await ContentUpdateCommit.CommitAsync(
+            session, provider.GetRequiredService<IContentWriter>(), provider.GetRequiredService<IContentSourcingPolicy>(),
+            provider.GetRequiredService<IConfiguration>(), NullLogger.Instance, entry,
+            [new barakoCMS.Events.ContentUpdated(entry.Id, SiteEntries.WithMode(entry, "Private"), Guid.NewGuid(), string.Empty, DateTime.UtcNow)],
+            0, null, Ct, versionAtLoad);
+
+        committed.Refusal.Should().NotBeNull("the write was bound to the version read before the data");
+        committed.Refusal!.Status.Should().Be(412);
+        (await StoredModeAsync(b, entryB)).Should().Be("Holding", "the other writer's change was not overwritten");
+    }
+
     // Mail sender
 
     [Fact]
@@ -359,6 +597,20 @@ public class TenantSettingsByHandleTests
         (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("/api/settings/email");
     }
 
+    [Fact]
+    public async Task A_sender_write_is_recorded_in_the_named_tenants_audit_log()
+    {
+        var a = await TenantProfileSeed.TenantAsync(_fixture, Ct);
+        var b = await TenantProfileSeed.TenantAsync(_fixture, Ct);
+        var admin = await PlatformAdminAsync();
+
+        (await admin.PutAsJsonAsync($"/api/tenants/{b}/email", new { fromAddress = "hello@tenant-b.example" }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await AuditCountAsync("settings.email.tenant.changed", b)).Should().Be(1);
+        (await AuditCountAsync("settings.email.tenant.changed", a)).Should().Be(0);
+    }
+
     // Who may
 
     [Theory]
@@ -376,6 +628,23 @@ public class TenantSettingsByHandleTests
         var response = await admin.SendAsync(request, Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("GET", "site-mode")]
+    [InlineData("PUT", "site-mode")]
+    [InlineData("GET", "email")]
+    [InlineData("PUT", "email")]
+    public async Task A_handle_no_tenant_can_have_is_refused_with_400(string method, string route)
+    {
+        var admin = await PlatformAdminAsync();
+        var request = new HttpRequestMessage(new HttpMethod(method), $"/api/tenants/NOT_A_SLUG/{route}");
+        if (method == "PUT")
+            request.Content = JsonContent.Create(route == "email" ? (object)new { fromAddress = "t@x.example" } : new { mode = "Live" });
+
+        var response = await admin.SendAsync(request, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Theory]
@@ -427,6 +696,7 @@ public class TenantSettingsByHandleTests
         (await manager.GetAsync($"/api/tenants/{inTheirs}/site-mode", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await manager.PutAsJsonAsync($"/api/tenants/{inTheirs}/email", new { fromAddress = "m@theirs.example" }, Ct))
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await manager.GetAsync($"/api/tenants/{inTheirs}/email", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         (await StoredModeAsync(inMine, entryMine)).Should().Be("Holding");
         (await StoredModeAsync(inTheirs, entryTheirs)).Should().Be("Live");

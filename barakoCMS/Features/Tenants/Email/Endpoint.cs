@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Features.Settings.TenantEmail;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Security;
@@ -31,11 +32,13 @@ internal sealed class GetTenantEmailEndpoint(IQuerySession session)
         var managed = await ManagedTenants.FindAsync(HttpContext, session, req.Handle, ct);
         if (managed.Reach is null) { await Send.ForbiddenAsync(ct); return; }
 
-        // The default tenant has no registry row, so it is answered before the lookup that would 404 it.
-        if (TenantHandle.IsDefault(req.Handle))
+        // The default tenant has no registry row, and a handle no tenant can have is not worth a lookup,
+        // so both are answered before the lookup that would 404 them.
+        if (TenantHandle.ProblemWith(req.Handle, TenantEmailSettingsMap.DefaultTenantMessage) is { } problem)
         {
-            ThrowError(TenantEmailSettingsMap.DefaultTenantMessage, 400);
+            ThrowError(problem, 400);
         }
+
         if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
 
         await Send.OkAsync(await TenantEmailSettingsMap.ReadAsync(session, tenant.Slug, ct), ct);
@@ -65,11 +68,13 @@ internal sealed class SetTenantEmailEndpoint(IDocumentSession session, ISecretPr
         var managed = await ManagedTenants.FindAsync(HttpContext, session, req.Handle, ct);
         if (managed.Reach is null) { await Send.ForbiddenAsync(ct); return; }
 
-        // The default tenant has no registry row, so it is answered before the lookup that would 404 it.
-        if (TenantHandle.IsDefault(req.Handle))
+        // The default tenant has no registry row, and a handle no tenant can have is not worth a lookup,
+        // so both are answered before the lookup that would 404 them.
+        if (TenantHandle.ProblemWith(req.Handle, TenantEmailSettingsMap.DefaultTenantMessage) is { } problem)
         {
-            ThrowError(TenantEmailSettingsMap.DefaultTenantMessage, 400);
+            ThrowError(problem, 400);
         }
+
         if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
 
         await Send.OkAsync(
@@ -77,9 +82,27 @@ internal sealed class SetTenantEmailEndpoint(IDocumentSession session, ISecretPr
     }
 }
 
-/// <summary>Whether a route handle names the default tenant, which is implicit and has no registry row.</summary>
+/// <summary>What a route handle can be told before any tenant is looked up.</summary>
 internal static class TenantHandle
 {
+    /// <summary>Whether a route handle names the default tenant, which is implicit and has no registry row.</summary>
     public static bool IsDefault(string handle) =>
         string.Equals(handle.Trim(), Tenant.DefaultSlug, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Why a handle cannot name a tenant a route can act on, or null when a lookup is worth making:
+    /// the default tenant gets <paramref name="defaultMessage"/>, and a handle no tenant can have is
+    /// refused as one, as the export route refuses it.
+    /// </summary>
+    public static string? ProblemWith(string handle, string defaultMessage)
+    {
+        if (IsDefault(handle))
+        {
+            return defaultMessage;
+        }
+
+        return TenantHandles.IsValidHandle(handle.Trim().ToLowerInvariant())
+            ? null
+            : "A tenant handle is lowercase letters, digits and hyphens, three to forty characters.";
+    }
 }

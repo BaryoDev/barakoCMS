@@ -28,6 +28,9 @@ internal sealed record ContentCommitResult(long Version, string? ETag, ContentCo
 /// refused with 409, because moving a type from last-write-wins to expected-version later is a
 /// break clients never handled, and moving the other way breaks nothing (docs/event-sourced-content-types.md).
 ///
+/// A route that read the entry's version before it read the entry (<see cref="VersionOfAsync"/>)
+/// passes it as <c>versionAtLoad</c>, and a caller with no <c>If-Match</c> is held to that version.
+///
 /// Every service passed in must come from the tenant the entry belongs to: the session it reads and
 /// writes through is that tenant's partition.
 /// </remarks>
@@ -45,7 +48,8 @@ internal static class ContentUpdateCommit
         IReadOnlyList<object> events,
         long requestVersion,
         string? ifMatch,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? versionAtLoad = null)
     {
         var eventSourced = await sourcing.IsEventSourcedAsync(existing.ContentType, ct);
 
@@ -61,7 +65,7 @@ internal static class ContentUpdateCommit
         Guid? expectedDocVersion = null;
         if (!eventSourced)
         {
-            var precondition = await CheckIfMatchAsync(session, configuration, logger, existing, ifMatch, ct);
+            var precondition = await CheckIfMatchAsync(session, configuration, logger, existing, ifMatch, versionAtLoad, ct);
             if (precondition.Refusal is not null)
             {
                 return precondition.Refusal;
@@ -74,6 +78,14 @@ internal static class ContentUpdateCommit
             session, writer, existing, events, requestVersion, expectedDocVersion, state?.Version ?? 0, eventSourced, ct);
     }
 
+    /// <summary>
+    /// The document version of a stored entry. A route that reads it before it reads the entry's data
+    /// can pass it as <c>versionAtLoad</c>: a write that lands in between makes the data newer than
+    /// the version, which is refused at save, and never older, which would be overwritten.
+    /// </summary>
+    public static async Task<Guid?> VersionOfAsync(IQuerySession session, barakoCMS.Models.Content entry, CancellationToken ct) =>
+        (await session.MetadataForAsync(entry, ct))?.CurrentVersion;
+
     private sealed record IfMatchOutcome(Guid? Expected, ContentCommitResult? Refusal);
 
     /// <summary>
@@ -83,7 +95,7 @@ internal static class ContentUpdateCommit
     /// </summary>
     private static async Task<IfMatchOutcome> CheckIfMatchAsync(
         IDocumentSession session, IConfiguration configuration, ILogger logger,
-        barakoCMS.Models.Content existing, string? ifMatch, CancellationToken ct)
+        barakoCMS.Models.Content existing, string? ifMatch, Guid? versionAtLoad, CancellationToken ct)
     {
         Guid? claimedVersion = null;
         if (!string.IsNullOrEmpty(ifMatch))
@@ -118,6 +130,15 @@ internal static class ContentUpdateCommit
             logger.LogWarning(
                 "Content:Concurrency:Require is off and accepted a write to {ContentId} with no If-Match.",
                 existing.Id);
+        }
+
+        // A caller that sent nothing and a route that read the version before it read the entry:
+        // the write is bound to that version. MetadataForAsync reads the row again, so the version
+        // it answers can be newer than the data this request holds, and binding to it would let a
+        // write that landed in between be overwritten without a refusal.
+        if (claimedVersion is null && versionAtLoad is { } loaded)
+        {
+            return new IfMatchOutcome(loaded, null);
         }
 
         // Bound to what was just read, not to the claimed version. By this point the two are
