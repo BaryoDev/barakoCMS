@@ -1,5 +1,4 @@
 using System.Reflection;
-using Marten;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,14 +27,18 @@ public interface IBarakoModule
     /// Declare it:
     /// <code>public int ContractVersion => ModuleContract.Version;</code>
     ///
-    /// The default is <c>0</c>, meaning unstated, and unstated is accepted. A first-party module in
-    /// this repository is compiled against the same core it runs on, so the number can only tell a
-    /// third-party module apart from the core it was built for, and refusing modules for not
-    /// answering a question core only started asking in 3.21 would break every module that exists.
+    /// The default is <c>0</c>, meaning unstated. Core does not refuse a module for stating nothing,
+    /// because a module written before 3.21 could not have known to. It reads the assembly instead:
+    /// an unstated module whose assembly references <c>BarakoCMS.Abstractions</c> below 6.0.0 was
+    /// built against a contract that has since lost members, and the host refuses it at start, by
+    /// name, the same way it refuses one that declares version 1. A module built before the contract
+    /// package existed is refused only if it overrides a member that was removed. Any other unstated
+    /// module loads, and core logs one line at start naming it, so an author can see that the module
+    /// says nothing about what it was built against. State the version when you rebuild.
     ///
-    /// Core logs which modules stated a version and which did not, and refuses one that states a
-    /// version it cannot support. That is the whole enforcement, deliberately: the point is that an
-    /// author can find out they are on the wrong side of a change, not that core polices them.
+    /// A module that states a version core cannot support is refused. First-party modules are
+    /// compiled against the core they run on, so the number tells a third-party module apart from
+    /// the core it was built for.
     /// </remarks>
     int ContractVersion => 0;
 
@@ -222,21 +225,6 @@ public interface IBarakoModule
     void ConfigureWorkflowActions(IModuleWorkflowActions actions) { }
 
     /// <summary>
-    /// Register document types directly on the shared Marten store.
-    /// </summary>
-    /// <remarks>
-    /// Superseded by <see cref="ConfigureSchema"/>. This receives the same <see cref="StoreOptions"/>
-    /// core configured, so it can re-map core documents, change tenancy or alter the event store.
-    /// That was never intended and is not something a module needs.
-    ///
-    /// Still called, so existing modules keep working, and the host logs a warning naming any module
-    /// that overrides it.
-    /// </remarks>
-    [Obsolete("Use ConfigureSchema(IModuleSchema), which restricts a module to its own document types. "
-              + "ConfigureMarten will be removed in barakoCMS 6.0.")]
-    void ConfigureMarten(StoreOptions options) { }
-
-    /// <summary>
     /// Add middleware to the request pipeline, at the one position core gives modules.
     /// </summary>
     /// <remarks>
@@ -292,46 +280,21 @@ public interface IBarakoModule
     IEnumerable<Assembly> SchemaAssemblies => new[] { GetType().Assembly };
 
     /// <summary>
-    /// Seed idempotent baseline data (roles, reference data). Runs only when the host invokes
-    /// <c>RunBarakoModuleSeedersAsync</c>.
-    ///
-    /// The session is yours alone and the host commits it. Do not call <c>SaveChangesAsync</c>
+    /// Seed idempotent baseline data (roles, reference data, content types) through barakoCMS types
+    /// only. Runs only when the host invokes <c>RunBarakoModuleSeedersAsync</c>.
+    /// </summary>
+    /// <remarks>
+    /// The context is yours alone and the host commits it. Do not call <c>SaveChangesAsync</c>
     /// yourself: the host does it once your seed returns, and committing early gives up the
     /// all-or-nothing property your own seed relies on.
     ///
     /// You cannot see another module's seed data here, committed or not, and it cannot see yours.
-    /// <see cref="DependsOn"/> does order seeding as well as configuration, but the sessions are
+    /// <see cref="DependsOn"/> does order seeding as well as configuration, but the contexts are
     /// isolated, so a module that ran earlier has committed data you still cannot read from here.
     /// Seed only what your own module owns.
     ///
     /// Throwing fails your module's seed and nobody else's. It is logged against your module name
     /// and rethrown to the host once every module has had its turn.
-    /// </summary>
-    [Obsolete("Override SeedAsync(IModuleSeedContext, CancellationToken), which names no Marten type. "
-              + "Removal planned for barakoCMS 6.0.0.")]
-    Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct) => Task.CompletedTask;
-
-    /// <summary>
-    /// Seed idempotent baseline data (roles, reference data, content types) through barakoCMS types
-    /// only. Runs only when the host invokes <c>RunBarakoModuleSeedersAsync</c>.
-    /// </summary>
-    /// <remarks>
-    /// Same rules as the session overload: the context is yours alone, the host commits it once
-    /// this returns, and throwing fails your module's seed and nobody else's. This is the member
-    /// the host calls. The default hands a module that only overrides the older, Marten-typed
-    /// overload its session, so existing modules behave as before.
     /// </remarks>
-    Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        if (context is not ModuleSeedContext host)
-        {
-            throw new NotSupportedException(
-                "This module seeds through the Marten-typed SeedAsync, which needs the host's own seed context.");
-        }
-
-#pragma warning disable CS0618 // the default exists so a module written before the seed context still seeds
-        return SeedAsync(host.Session, host.Services, ct);
-#pragma warning restore CS0618
-    }
+    Task SeedAsync(IModuleSeedContext context, CancellationToken ct) => Task.CompletedTask;
 }

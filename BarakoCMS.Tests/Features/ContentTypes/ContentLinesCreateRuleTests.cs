@@ -35,7 +35,7 @@ public class ContentLinesCreateRuleTests
     {
         public string ContentType => Header;
 
-        public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
+        public Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
             if (context.Data.ContainsKey("Flip"))
             {

@@ -239,10 +239,9 @@ out: apply the change first with `db-patch`
 `AutoCreate.CreateOrUpdate`, which this host uses when `ASPNETCORE_ENVIRONMENT` is `Development`.
 Core's own deltas are logged and then left to Marten, whose message that document already covers.
 
-The one way a module reaches an object it does not own is the deprecated `ConfigureMarten`, which
-hands over the raw `StoreOptions`. A change to a core object is therefore attributed to every
-enabled module that overrides that hook; Marten stores schema alterations on deferred builders, so
-two such modules cannot be told apart, and both are named.
+A module has no way to reach an object it does not own: `ConfigureSchema` refuses a document type
+from an assembly the module did not declare. A change to a core object is therefore never
+attributed to a module, and a change reported against a module is always to a table that module owns.
 
 `BarakoCMS:Modules:SchemaPreflight` switches it. Unset means on for a `CreateOnly` store and off
 otherwise, so a development store that applies the change anyway behaves as before. `false` keeps
@@ -257,8 +256,8 @@ refuse before deploying: `GET /api/modules` reports it as `needs-migration` with
 Core states which version of the module contract it implements:
 
 ```csharp
-ModuleContract.Version           // 1
-ModuleContract.MinimumSupported  // 1
+ModuleContract.Version           // 2
+ModuleContract.MinimumSupported  // 2
 ```
 
 Declare what your module was written against:
@@ -271,6 +270,17 @@ public int ContractVersion => ModuleContract.Version;
 order in which core calls them. Nothing else. A module that reaches past those into core's own
 services is not using the contract, and the version says nothing about it.
 
+**Where it stands.** Version 1 is every release before 6.0. Version 2 is 6.0, which removed the
+members that named a Marten type: `IBarakoModule.ConfigureMarten`, the session form of
+`IBarakoModule.SeedAsync`, `ModuleSeedContexts`, `IContentLifecycleHook.OnBeforeSaveAsync`, the
+session on the hook context, `CapabilityDefaults.GrantAsync(IDocumentSession, ...)` and
+`ModuleCapabilities`. `MinimumSupported` moved with it, because a module built against version 1
+overrides members core no longer calls. [docs/upgrading-to-6.0.md](docs/upgrading-to-6.0.md) gives
+the replacement for each. `ModuleContractArchitectureTests` holds that no public member of
+`IBarakoModule`, `IContentLifecycleHook`, `IContentHookContext`, `IModuleSeedContext` and
+`CapabilityDefaults` names a Marten type, and lists the helpers outside them that still do, each
+with its reason.
+
 **What moves the number.** Removing a member, changing a signature, changing when core calls a
 hook relative to the others, or moving the place in the request pipeline where `ConfigureApp`
 middleware runs (see [Middleware](#middleware)). Adding a member with a default implementation does
@@ -281,10 +291,24 @@ so a major does not force every module to rebuild. From 6.0, a change that moves
 for a major. A minor only adds members with a default implementation, which leaves the number where
 it is (see [docs/versioning.md](docs/versioning.md)).
 
-**Unstated is accepted.** The default is `0`, meaning the module did not say. Every module written
-before this existed declares nothing, and refusing them to enforce a field they could not have known
-about would break the ecosystem to make a point. What core will not do is load a module that states
-a version core cannot honour: that is refused at startup, by name, before anything is registered.
+**Unstated is accepted, unless the assembly says it is old.** The default is `0`, meaning the module
+did not say. Every module written before the field existed declares nothing, so core does not refuse
+a module for stating no version. It reads the assembly instead. A module is refused at startup, by
+name, before anything is registered, when it states a version core cannot honour, and also when it
+states none and its assembly references `BarakoCMS.Abstractions` below 6.0.0, which is every module
+built for 5.x. A module that declared `ContractVersion => ModuleContract.Version` against 5.x states
+1, because the constant is read at compile time, so it is refused the same way. The message lists
+the members that were removed and links the upgrade guide. A module built before the contract
+package existed references `barakoCMS` alone and is refused only if it overrides a removed member,
+`ConfigureMarten(StoreOptions)` or the session `SeedAsync`, because those would never be called.
+Core logs one line at start naming the modules that stated no version.
+
+A library that cannot load at all is not refused, because discovery has already skipped it: a hook
+with only the old `OnBeforeSaveAsync` fails with a `TypeLoadException`, and so does a class that
+implements `ConfigureMarten` explicitly. The host warns once per such assembly, and when it was built
+against an older module contract the warning says so, says to rebuild it and links the upgrade guide.
+The module is left out, and the host refuses to start only if the enabled list names it. Rebuild every
+module against 6.0, and declare `ContractVersion`.
 
 **Checking what an instance loaded.** `GET /api/modules` lists the modules a running instance
 saw, each with the contract version it declared and whether it is enabled, so an author can confirm
@@ -430,9 +454,9 @@ endpoint scanning also widens what you may configure, so listing an assembly to 
 found would grant permission to re-map that assembly's documents.
 
 The older `ConfigureMarten(StoreOptions)` received the same options object core configured, so a
-module could re-map core documents, change tenancy or alter the event store. It still runs so
-existing modules keep working, it is `[Obsolete]`, the host logs a warning naming any module using
-it, and it is removed in barakoCMS 6.0.
+module could re-map core documents, change tenancy or alter the event store. It is removed in
+barakoCMS 6.0 with module contract version 2: the host no longer calls it, and a module that
+declares contract version 1 is refused at start (see [Contract version](#contract-version)).
 
 Migrating is two edits:
 
@@ -616,7 +640,7 @@ once your seed returns.
   the next start. For a role your own module seeds, pass `new SeededRole(id, name)`. A gate that
   still honours role names under `Auth:LegacyRoleFallback` takes them from the same declaration:
   `Definition.RequireCapability(ReadNotes, Defaults.LegacyRoles)`. `ModuleCapabilities.GrantAsync`,
-  which takes role names, still works and is obsolete.
+  which took role names and a session, is removed in 6.0.
 - **A content type you seed needs rights declared too.** Seeding a type gives no role any right on
   it, and only SuperAdmin passes a content check without a rule. Override `ContentPermissions`
   (a default member, so existing modules compile) and the host grants them right after your
@@ -811,9 +835,7 @@ Under the hood `AddBarakoCMS` collects the modules and:
 
 The Marten store is built on first use, and building it:
 
-- calls each `ConfigureSchema` with an `IModuleSchema` restricted to the module's own document types,
-- calls each `ConfigureMarten` as well, for modules written before `ConfigureSchema` existed, logging
-  a warning naming any module that still uses it.
+- calls each `ConfigureSchema` with an `IModuleSchema` restricted to the module's own document types.
 
 `UseBarakoCMS` builds the store first, if nothing has yet, and then calls each `ConfigureApp`, in
 the same module order, at the position described under [Middleware](#middleware).
@@ -1021,8 +1043,9 @@ into FastEndpoints internals; it is a workaround for this repository, not an API
 Checked, in this order, before any request is served:
 
 1. **The contract version.** A module stating a `ContractVersion` outside
-   `ModuleContract.MinimumSupported` through `ModuleContract.Version` is refused by name. Unstated
-   (`0`) is accepted. Only enabled modules are checked.
+   `ModuleContract.MinimumSupported` through `ModuleContract.Version` is refused by name, and one
+   older than the minimum is told which members were removed. Unstated (`0`) is accepted. Only
+   enabled modules are checked.
 2. **Registration.** The same module class added twice is refused, and so are two modules sharing a
    `Name`.
 3. **Ordering.** A `DependsOn` naming a module that is not registered is refused by name; a cycle is

@@ -257,9 +257,13 @@ your module declares. A hook that keeps its state as
 ordinary content entries needs none of them: write the entry through the content endpoints and read
 it with `context.Reader`.
 
-The older `OnBeforeSaveAsync(ContentLifecycleContext, ...)` and its `context.Session` are obsolete
-and removed in 6.0.0. `BarakoCMS.Pages` has moved off them: its `PageTreeHook` reads its settings
-with `LoadAsync` and the page type's definition with `context.Reader.GetContentTypeAsync`.
+The older `OnBeforeSaveAsync(ContentLifecycleContext, ...)` and its `context.Session` are removed in
+6.0.0, and `BeforeSaveAsync` has no default body, so a hook has to implement it. To test a hook
+without a host, pass it an `InMemoryContentHookContext` from `BarakoCMS.Testing.Doubles`, with the
+entries it reads added to `Reader`; `InMemoryModuleSeedContext` does the same for `SeedAsync`. See
+[Testing a hook or a seed without a host](upgrading-to-6.0.md#testing-a-hook-or-a-seed-without-a-host).
+`BarakoCMS.Pages` is the worked example: its `PageTreeHook` reads its settings with `LoadAsync` and
+the page type's definition with `context.Reader.GetContentTypeAsync`.
 
 One rule ships ready made. A reference to the entry's own type is not a parent just because it
 points at its own type (a related post pointing back is fine), so core cannot refuse loops for every

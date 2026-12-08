@@ -336,36 +336,104 @@ stops being true once 6.0 has saved a tenant.
 ## Code that stops compiling
 
 The members below were marked `[Obsolete]` with "removal planned for barakoCMS 6.0" in 5.x and
-are gone in 6.0, once #1383 and #1384 land. Each line says what to move to. The groups follow the two issues that remove
+are gone in 6.0. Each line says what to move to. The groups follow the two issues that remove
 them: [#1383](https://github.com/BaryoDev/barakoCMS/issues/1383) for the members that name a
 Marten type and [#1384](https://github.com/BaryoDev/barakoCMS/issues/1384) for the rest.
 
 ### Module contract, no Marten types (#1383)
 
-This section lands with #1383 and is not in the code yet.
+The module contract is version 2. `ModuleContract.Version` and `ModuleContract.MinimumSupported`
+are both 2, so a module that declares contract version 1 is refused at start, by name, with a
+message that lists what was removed. A module that declares no `ContractVersion` is refused the same
+way when its assembly references `BarakoCMS.Abstractions` below 6.0.0, which is every module built
+for 5.x. A module built before the contract package existed is refused only if it overrides
+`ConfigureMarten(StoreOptions)` or the session `SeedAsync`, since those would never be called.
+Rebuild it against the 6.0 `BarakoCMS.Abstractions` package and add
+`public int ContractVersion => ModuleContract.Version;`.
 
-- `IBarakoModule.SeedAsync(IDocumentSession, IServiceProvider, CancellationToken)`: override
-  `SeedAsync(IModuleSeedContext, CancellationToken)`. `ModuleSeedContexts.Over`, which forwarded
-  the old form, is removed.
-- The first-party modules and `BarakoCMS.Testing` no longer carry that forwarder: `AiModule`,
-  `DiagnosticsModule`, `FeatureFlagsModule`, `FilesModule`, `ImportModule`, `PagesModule`,
-  `PortabilityModule` and `FixtureModule`. Calling the old overload on one, through the class or
-  through `IBarakoModule`, no longer seeds anything. A host is not affected, since it has called the
-  context overload since 5.2.0. `PageTreeHook.OnBeforeSaveAsync` is gone the same way: call
-  `BeforeSaveAsync`.
-- `IBarakoModule.ConfigureMarten(StoreOptions)`: override `ConfigureSchema(IModuleSchema)`. The
-  host no longer calls the old member or warns about it.
-- `CapabilityDefaults.GrantAsync(IDocumentSession, ...)` and
-  `ModuleCapabilities.GrantAsync(IDocumentSession, ...)`: call the overloads that take the seed
-  context.
-- `IContentLifecycleHook.Session` on `ContentLifecycleContext`, and the Marten-typed
-  `OnBeforeSaveAsync(ContentLifecycleContext, CancellationToken)`: implement
-  `BeforeSaveAsync(IContentHookContext, CancellationToken)` and read through
-  `IContentHookContext.Reader`. Take a lock with `LockAsync`, load with `LoadAsync<T>` and store
-  with `Store<T>` (added in 5.9.0).
-- `ModuleContract.Version` and `ModuleContract.MinimumSupported` move past 1. A module that
-  declares contract version 1 is refused at load. Rebuild it against the 6.0 `BarakoCMS.Abstractions`
-  package.
+A library that cannot load at all is not refused, because discovery skips it first: a hook with only
+`OnBeforeSaveAsync`, or an explicit `ConfigureMarten`, is a type the 6.0 contract cannot load. The
+host logs one warning for the assembly. It says the assembly was built against an older module
+contract and has to be rebuilt, and links this page. The module is left out, and the host stops only
+if `BarakoCMS:Modules:Enabled` names it.
+
+No public member of `IBarakoModule`, `IContentLifecycleHook`, `IContentHookContext`,
+`IModuleSeedContext` or `CapabilityDefaults` names a Marten type now.
+`ModuleContractArchitectureTests` holds that.
+
+**`IBarakoModule.ConfigureMarten(StoreOptions)`.** Removed. The host no longer calls it or warns
+about it. Register your own document types through `ConfigureSchema`:
+
+```diff
+- public void ConfigureMarten(StoreOptions options)
++ public void ConfigureSchema(IModuleSchema schema)
+  {
+-     options.Schema.For<Note>().Index(x => x.Title);
++     schema.For<Note>().Index(x => x.Title);
+  }
+```
+
+A module that used `ConfigureMarten` to change a core document, tenancy or the event store has no
+replacement: `ConfigureSchema` refuses a type from an assembly the module did not declare.
+
+**`IBarakoModule.SeedAsync(IDocumentSession, IServiceProvider, CancellationToken)` and
+`ModuleSeedContexts.Over`.** Removed. Override the context form. The context reads and writes
+through barakoCMS types, and the host commits it once the seed returns:
+
+```diff
+- public async Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
++ public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
+  {
+-     if (!await session.Query<ContentTypeDefinition>().AnyAsync(t => t.Name == "note", ct))
+-         session.Store(new ContentTypeDefinition { Name = "note", /* ... */ });
++     await context.EnsureContentTypeAsync(new ContentTypeDefinition { Name = "note", /* ... */ }, ct);
++     await context.EnsureRoleAsync(NoteEditorId, "Note editor", "Edits notes", ct);
+  }
+```
+
+`IModuleSeedContext.Services` is the module's scope, and `Reader` and `Writer` read and write
+content. A seed that stored its own documents on the session has no direct replacement yet, and
+that stays the module's to raise.
+
+The first-party modules and `BarakoCMS.Testing` do not carry the old forwarder any more:
+`AiModule`, `DiagnosticsModule`, `FeatureFlagsModule`, `FilesModule`, `ImportModule`,
+`PagesModule`, `PortabilityModule` and `FixtureModule`. A host is not affected, since it has
+called the context overload since 5.2.0.
+
+**`CapabilityDefaults.GrantAsync(IDocumentSession, ...)` and `ModuleCapabilities`.** Removed.
+`ModuleCapabilities` had one member, `GrantAsync(session, roleNames, capabilities)`, and the type is
+gone with it. Declare the defaults once and grant from the seed context:
+
+```diff
+- await ModuleCapabilities.GrantAsync(session, ["Admin"], [ReadNotes], ct);
++ await CapabilityDefaults.For(ReadNotes).GrantedTo(SystemRoles.Admin).GrantAsync(context, ct);
+```
+
+A role is found by its seeded id first, so a renamed role keeps its defaults.
+
+**`IContentLifecycleHook.OnBeforeSaveAsync` and `ContentLifecycleContext.Session`.** Removed.
+`BeforeSaveAsync(IContentHookContext, CancellationToken)` is the one hook member and has no default
+body: a hook that only has the old member fails to compile, and a compiled one fails to load,
+instead of running as a hook that checks nothing.
+
+```diff
+- public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
++ public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
+  {
+-     var taken = await context.Session.Query<Content>().AnyAsync(c => c.ContentType == "note", ct);
++     await context.LockAsync("notes:title", ct);
++     var taken = (await context.Reader.ListAsync("note", 0, 1, ct)).Any();
+      ...
+  }
+```
+
+Read other entries with `context.Reader`. Take a lock with `LockAsync`, load your own documents
+with `LoadAsync<T>` and store them with `Store<T>` (all added in 5.9.0). `ContentLifecycleContext`
+has no public constructor now, so a unit test of a hook passes its own `IContentHookContext`.
+`BarakoCMS.Testing` has one, `InMemoryContentHookContext`, and `InMemoryModuleSeedContext` for a
+`SeedAsync` (see [below](#testing-a-hook-or-a-seed-without-a-host)).
+`ParentReferenceHook.OnBeforeSaveAsync` is removed the same way: call `BeforeSaveAsync`, or
+`CheckAsync` for a walk under another entry id. `PageTreeHook.OnBeforeSaveAsync` is gone too.
 
 A module that builds on the contract package alone also needs `[assembly: BarakoModuleAssembly]`
 (`barakoCMS.Modules`). 5.9.0 still scanned a library without it and logged a warning naming it;
@@ -375,6 +443,30 @@ library in one warning and says to add the attribute, and none of its endpoints 
 `BarakoCMS:Modules:Enabled` names a module in such a library, startup refuses, naming the library,
 until the attribute is added. A library that references `BarakoCMS` is scanned with or without it. A host that cannot rebuild the library can add its module by hand with
 `modules.Add(new TheModule())`.
+
+### Testing a hook or a seed without a host
+
+`ContentLifecycleContext` and the seed context are built by the host, so a module cannot construct
+them in a unit test. `BarakoCMS.Testing` has an in-memory version of each, in
+`BarakoCMS.Testing.Doubles`:
+
+```csharp
+var context = new InMemoryContentHookContext("note") { Data = new() { ["Title"] = "Draft" } };
+context.Reader.Add("note", new() { ["Title"] = "Draft" });
+
+var errors = await new NoteHook().BeforeSaveAsync(context, ct);
+
+errors.Should().ContainSingle();
+```
+
+`InMemoryContentHookContext` holds what the hook is told. Set `Data`, `EntryId`, `Existing` and
+`IsCreate` to say which write it is, and add the entries the hook reads to `Reader`.
+`LockAsync` records its key in `Locks` and does not wait, and `Store` and `LoadAsync` keep documents
+in memory. `InMemoryModuleSeedContext` is the same for `SeedAsync`: it keeps the content types, roles
+and content the seed adds, and answers false from `EnsureContentTypeAsync` and `EnsureRoleAsync`
+when the seed runs a second time, so idempotence is one assertion. Neither takes a database or a
+container. A write that has to be serialised against another one, or a seed that has to commit, is
+still a test for `BarakoTestHost`.
 
 ### Events, content and workflows (#1384)
 
@@ -386,8 +478,8 @@ A caller of a removed member fails to compile. A module compiled against 5.x tha
 call throws `MissingMethodException` when the method that makes it first runs, before the first
 line of that method, and the message names the member (`Method not found: 'Void
 barakoCMS.Events.ContentCreated..ctor(...)'`). The call alone does not stop the module loading,
-unless the module declares contract version 1 and the module contract move above has landed, which
-refuses it at load.
+unless the module declares contract version 1, which the module contract move above refuses at
+load.
 
 - The seven content event constructors without `OccurredAt` (`ContentCreated`, `ContentUpdated`,
   `ContentStatusChanged`, `ContentScheduled`, `ContentSensitivityChanged`, `ContentTransitioned`

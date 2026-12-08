@@ -45,7 +45,7 @@ public class TypeForwardingTests
     [Fact]
     public void Every_4_x_type_6_0_removed_is_gone_from_barakoCMS()
     {
-        RemovedTypes.Should().HaveCount(2, "each removal adds a line, so a change to this count is deliberate");
+        RemovedTypes.Should().HaveCount(3, "each removal adds a line, so a change to this count is deliberate");
 
         var back = RemovedTypes
             .Where(name => Type.GetType($"{name}, barakoCMS") is not null)

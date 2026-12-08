@@ -19,12 +19,7 @@ namespace barakoCMS.Modules;
 /// would refuse the change anyway.
 ///
 /// Attribution is by the assembly the document type ships in: a module owns the types in its own
-/// assembly and in <see cref="IBarakoModule.SchemaAssemblies"/>, and everything else is core. The
-/// one way a module reaches an object it does not own is the deprecated
-/// <see cref="IBarakoModule.ConfigureMarten"/>, which hands over the raw <see cref="StoreOptions"/>,
-/// so a change to an object nobody owns is attributed to every enabled module that overrides it.
-/// Marten stores schema alterations on deferred builders, so which of two such modules made the
-/// change cannot be told apart here; both are named.
+/// assembly and in <see cref="IBarakoModule.SchemaAssemblies"/>, and everything else is core.
 /// </remarks>
 internal static class ModuleSchemaPreflight
 {
@@ -55,7 +50,6 @@ internal static class ModuleSchemaPreflight
         ArgumentNullException.ThrowIfNull(modules);
 
         var owners = modules.Select(Owner.Of).ToList();
-        var direct = owners.Where(o => o.ConfiguresStoreDirectly).ToList();
 
         var findings = new Dictionary<string, FindingBuilder>(StringComparer.Ordinal)
         {
@@ -83,19 +77,7 @@ internal static class ModuleSchemaPreflight
                 var storageType = storageTypes.GetValueOrDefault(delta.SchemaObject.Identifier.QualifiedName);
                 var owner = storageType is null ? null : owners.FirstOrDefault(o => o.Owns(storageType));
 
-                if (owner is not null)
-                {
-                    findings[owner.Name].Add(name, delta.Difference, reachedThroughConfigureMarten: false);
-                }
-                else if (delta.Difference != SchemaPatchDifference.Create && direct.Count > 0)
-                {
-                    foreach (var suspect in direct)
-                        findings[suspect.Name].Add(name, delta.Difference, reachedThroughConfigureMarten: true);
-                }
-                else
-                {
-                    findings[CoreName].Add(name, delta.Difference, reachedThroughConfigureMarten: false);
-                }
+                findings[owner?.Name ?? CoreName].Add(name, delta.Difference);
             }
         }
 
@@ -131,7 +113,7 @@ internal static class ModuleSchemaPreflight
             return;
 
         var lines = refused.Select(f =>
-            $"{f.Owner}: {string.Join(", ", f.Objects.Select(o => o.ReachedThroughConfigureMarten ? $"{o.Name} (owned by core, reached through ConfigureMarten)" : o.Name))}");
+            $"{f.Owner}: {string.Join(", ", f.Objects.Select(o => o.Name))}");
 
         var pending = refused
             .Select(f => (f.Owner, Ids: pendingMigrations?.GetValueOrDefault(f.Owner)))
@@ -182,7 +164,7 @@ internal static class ModuleSchemaPreflight
         return map;
     }
 
-    private sealed record Owner(string Name, HashSet<Assembly> Assemblies, bool ConfiguresStoreDirectly)
+    private sealed record Owner(string Name, HashSet<Assembly> Assemblies)
     {
         public static Owner Of(IBarakoModule module)
         {
@@ -190,10 +172,7 @@ internal static class ModuleSchemaPreflight
             foreach (var assembly in module.SchemaAssemblies)
                 assemblies.Add(assembly);
 
-            return new Owner(
-                module.Name,
-                assemblies,
-                barakoCMS.Extensions.ServiceCollectionExtensions.OverridesConfigureMarten(module));
+            return new Owner(module.Name, assemblies);
         }
 
         public bool Owns(Type storageType) => Assemblies.Contains(storageType.Assembly);
@@ -204,12 +183,12 @@ internal static class ModuleSchemaPreflight
         private readonly List<string> _new = new();
         private readonly List<ModuleSchemaChange> _changes = new();
 
-        public void Add(string name, SchemaPatchDifference difference, bool reachedThroughConfigureMarten)
+        public void Add(string name, SchemaPatchDifference difference)
         {
             if (difference == SchemaPatchDifference.Create)
                 _new.Add(name);
             else
-                _changes.Add(new ModuleSchemaChange(name, difference, reachedThroughConfigureMarten));
+                _changes.Add(new ModuleSchemaChange(name, difference));
         }
 
         public ModuleSchemaFinding Build() => new(owner, _new.ToArray(), _changes.ToArray());
@@ -230,11 +209,7 @@ internal sealed record ModuleSchemaFinding(
 
 /// <param name="Name">The qualified object name, prefixed by the database identifier when the store spans more than one.</param>
 /// <param name="Difference">Marten's classification: an update, or a change it cannot express in place.</param>
-/// <param name="ReachedThroughConfigureMarten">
-/// True when the object belongs to core and this module is named because it overrides
-/// <see cref="IBarakoModule.ConfigureMarten"/>, which is the only hook that can reach it.
-/// </param>
-internal sealed record ModuleSchemaChange(string Name, SchemaPatchDifference Difference, bool ReachedThroughConfigureMarten);
+internal sealed record ModuleSchemaChange(string Name, SchemaPatchDifference Difference);
 
 /// <summary>The values <c>GET /api/modules</c> reports in <c>schemaState</c>.</summary>
 internal static class ModuleSchemaState

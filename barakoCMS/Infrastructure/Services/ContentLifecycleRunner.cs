@@ -40,18 +40,15 @@ public class ContentLifecycleRunner(
                 || string.Equals(h.ContentType, contentType, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-#pragma warning disable CS0618 // the host still fills the Marten session for hooks written before the reader
-        var context = new ContentLifecycleContext
+        var context = new ContentLifecycleContext(session)
         {
             ContentType = contentType,
             EntryId = entryId,
             Data = data,
             Existing = existing,
-            Session = session,
             UserId = userId,
             Transition = transition,
         };
-#pragma warning restore CS0618
 
         var errors = new List<string>();
         foreach (var hook in matching)

@@ -1,6 +1,4 @@
-using barakoCMS.Models;
 using barakoCMS.Modules;
-using Marten;
 
 namespace BarakoCMS.Tests;
 
@@ -15,8 +13,8 @@ namespace BarakoCMS.Tests;
 ///
 /// It does nothing unless a test asks, so a host that discovers it by accident (any test that calls
 /// <c>AddBarakoCMS</c> without turning discovery off) runs one more no-op module.
-/// <see cref="ReachForCoreTable"/> makes it index a core table for the current async flow only, so
-/// the schema preflight has a discovered module with something to refuse.
+/// <see cref="IndexItsOwnExistingTable"/> makes it index a table it owns for the current async flow
+/// only, so the schema preflight has a discovered module with something to refuse.
 /// </remarks>
 public sealed class DiscoverableProbeModule : IBarakoModule
 {
@@ -26,20 +24,22 @@ public sealed class DiscoverableProbeModule : IBarakoModule
 
     private static readonly AsyncLocal<bool> Reaching = new();
 
-    /// <summary>Until disposed, hosts built in this async flow get a module that indexes a core table.</summary>
-    public static IDisposable ReachForCoreTable()
+    /// <summary>Until disposed, hosts built in this async flow get a module that indexes its own table.</summary>
+    public static IDisposable IndexItsOwnExistingTable()
     {
         Reaching.Value = true;
         return new Reset();
     }
 
-#pragma warning disable CS0618 // the deprecated hook is the only one that can reach a core table
-    public void ConfigureMarten(StoreOptions options)
+    public void ConfigureSchema(IModuleSchema schema)
     {
         if (Reaching.Value)
-            options.Schema.For<Content>().Index(x => x.LastModifiedBy);
+        {
+            schema.For<ModuleSchemaPreflightTests.PreflightExistingDocument>()
+                .DocumentAlias(ModuleSchemaPreflightTests.ExistingTableAlias)
+                .Index(x => x.Label);
+        }
     }
-#pragma warning restore CS0618
 
     private sealed class Reset : IDisposable
     {

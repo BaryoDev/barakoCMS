@@ -110,21 +110,6 @@ public class ModuleSchemaOwnershipTests
         }
     }
 
-    [Fact]
-    public void No_first_party_module_still_uses_the_deprecated_hook()
-    {
-        // ConfigureMarten stays for one major so third-party modules keep working. Ours should not
-        // be relying on it, and this is what notices if one starts.
-        var modules = ReferencedModules();
-
-        foreach (var module in modules)
-        {
-            barakoCMS.Extensions.ServiceCollectionExtensions
-                .OverridesConfigureMarten(module)
-                .Should().BeFalse($"{module.Name} should have moved to ConfigureSchema");
-        }
-    }
-
     /// <summary>
     /// A first-party module or hook that implements one of the contract's obsolete members. The
     /// build refuses a call to such a member, but not an implementation of one, so this is what

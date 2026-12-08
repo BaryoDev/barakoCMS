@@ -235,7 +235,7 @@ public class ModuleCapabilityDefaultsTests
 
             var changed = await CapabilityDefaults.For("cap_one")
                 .GrantedTo(new SeededRole(role.Id, role.Name))
-                .GrantAsync(session, Ct);
+                .GrantAsync(new ModuleSeedContext(session, scope.ServiceProvider), Ct);
             await session.SaveChangesAsync(Ct);
 
             changed.Should().Be(1);
@@ -270,22 +270,6 @@ public class ModuleCapabilityDefaultsTests
     }
 
     [Fact]
-    public async Task The_obsolete_name_grant_skips_a_role_another_tenant_owns()
-    {
-        var name = NewName("Legacy Role");
-        var tenants = await StoreRoleInAsync($"mc-{Guid.NewGuid():N}"[..16], name);
-
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-#pragma warning disable CS0618
-        var changed = await ModuleCapabilities.GrantAsync(session, [name], ["cap_one"], Ct);
-        await session.SaveChangesAsync(Ct);
-
-        changed.Should().Be(0);
-        (await LoadAsync(tenants.Id))!.SystemCapabilities.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task A_deleted_role_holding_the_seeded_id_is_granted_nothing()
     {
         var deleted = await StoreRoleAsync(NewName("Deleted Seeded"), "held_before");
@@ -314,7 +298,7 @@ public class ModuleCapabilityDefaultsTests
         using var scope = _factory.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
 
-        var changed = await defaults.GrantAsync(session, Ct);
+        var changed = await defaults.GrantAsync(new ModuleSeedContext(session, scope.ServiceProvider), Ct);
         await session.SaveChangesAsync(Ct);
         return changed;
     }

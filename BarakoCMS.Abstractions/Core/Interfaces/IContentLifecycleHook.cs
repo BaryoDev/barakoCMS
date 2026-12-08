@@ -22,23 +22,11 @@ public sealed class ContentLifecycleContext : IContentHookContext
     /// </summary>
     public Guid? EntryId { get; init; }
 
-    /// <summary>
-    /// The request's Marten session — the same scoped instance the endpoint will commit. Rules use it
-    /// to read other documents ("does this account exist?"), and anything a hook stores through it
-    /// commits atomically with the content write, which is what lets a hook safely allocate a
-    /// sequence number without a second transaction that could leave a gap.
-    /// </summary>
-    [Obsolete("Use IContentHookContext.Reader, which names no Marten type. Removal planned for barakoCMS 6.0.0.")]
-    public required IDocumentSession Session { get; init; }
-
     public required Guid UserId { get; init; }
 
     public bool IsCreate => Existing is null;
 
-    IContentReader IContentHookContext.Reader =>
-#pragma warning disable CS0618
-        _reader ??= new SessionContentReader(Session);
-#pragma warning restore CS0618
+    IContentReader IContentHookContext.Reader => _reader ??= new SessionContentReader(WriteSession);
 
     private IContentReader? _reader;
 
@@ -48,25 +36,28 @@ public sealed class ContentLifecycleContext : IContentHookContext
     /// write commits, which <see cref="IContentHookContext.LockAsync"/> (exclusive only, its own key)
     /// and the reader (no tree queries) do not express. Internal, so a module cannot reach it.
     /// </summary>
-    internal IDocumentSession WriteSession =>
-#pragma warning disable CS0618
-        Session;
-#pragma warning restore CS0618
+    internal IDocumentSession WriteSession { get; }
+
+    /// <summary>
+    /// Only the host makes a context: it is the one that holds the session the write commits.
+    /// </summary>
+    internal ContentLifecycleContext(IDocumentSession writeSession)
+    {
+        ArgumentNullException.ThrowIfNull(writeSession);
+        WriteSession = writeSession;
+    }
 
     /// <summary>
     /// The same write under another entry id, on the same session, for a walk that checks a create
     /// under an id minted for the purpose.
     /// </summary>
     internal ContentLifecycleContext WithEntryId(Guid entryId) =>
-        new()
+        new(WriteSession)
         {
             ContentType = ContentType,
             Data = Data,
             Existing = Existing,
             EntryId = entryId,
-#pragma warning disable CS0618
-            Session = Session,
-#pragma warning restore CS0618
             UserId = UserId,
             Transition = Transition,
         };
@@ -75,9 +66,7 @@ public sealed class ContentLifecycleContext : IContentHookContext
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
 
-#pragma warning disable CS0618
-        var session = Session;
-#pragma warning restore CS0618
+        var session = WriteSession;
 
         // The transaction is the one SaveChangesAsync commits, so the lock lives exactly as long as
         // the write. The tenant is length-prefixed so no tenant and key pair can spell another's.
@@ -92,9 +81,7 @@ public sealed class ContentLifecycleContext : IContentHookContext
     {
         RefuseCoreType(typeof(T));
 
-#pragma warning disable CS0618
-        var session = Session;
-#pragma warning restore CS0618
+        var session = WriteSession;
 
         // A document stored earlier in this unit of work is only staged, and the database has not seen
         // it. The session knows what is staged, so every context on it, whichever entry's hooks it
@@ -123,9 +110,7 @@ public sealed class ContentLifecycleContext : IContentHookContext
             throw new ArgumentException($"{typeof(T).Name} needs a readable Guid Id property.", nameof(document));
         }
 
-#pragma warning disable CS0618
-        Session.Store(document);
-#pragma warning restore CS0618
+        WriteSession.Store(document);
     }
 
     private static System.Reflection.PropertyInfo? IdProperty(Type type)
@@ -187,32 +172,13 @@ public interface IContentLifecycleHook
     const string AnyType = "*";
 
     /// <summary>
-    /// Validate and optionally enrich <see cref="ContentLifecycleContext.Data"/>. Return an empty
-    /// list to allow the write; any returned message rejects it and is surfaced to the caller.
-    /// </summary>
-    [Obsolete("Override BeforeSaveAsync(IContentHookContext, CancellationToken), which names no Marten type. "
-              + "Removal planned for barakoCMS 6.0.0.")]
-    Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
-
-    /// <summary>
-    /// The same check through barakoCMS types only. This is the member the host calls.
+    /// Validate and optionally enrich <see cref="IContentHookContext.Data"/>. Return an empty list
+    /// to allow the write; any returned message rejects it and is surfaced to the caller.
     /// </summary>
     /// <remarks>
-    /// The default calls <see cref="OnBeforeSaveAsync"/>, so a hook written before this existed runs
-    /// unchanged. A new hook overrides this one and leaves the other alone.
+    /// The context reads through barakoCMS types only. A hook that needs a lock, or a document of
+    /// its own, takes it through <see cref="IContentHookContext.LockAsync"/>,
+    /// <see cref="IContentHookContext.LoadAsync{T}"/> and <see cref="IContentHookContext.Store{T}"/>.
     /// </remarks>
-    Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        if (context is not ContentLifecycleContext host)
-        {
-            throw new NotSupportedException(
-                "This hook implements the Marten-typed OnBeforeSaveAsync, which needs the host's own context.");
-        }
-
-#pragma warning disable CS0618 // the default exists so a hook written before this member still runs
-        return OnBeforeSaveAsync(host, ct);
-#pragma warning restore CS0618
-    }
+    Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct);
 }

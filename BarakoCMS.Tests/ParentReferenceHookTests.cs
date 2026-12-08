@@ -155,7 +155,7 @@ public class ParentReferenceHookTests
 
         public string ContentType => TypeName;
 
-        public async Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
+        public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
             if (context.Data.TryGetValue("Title", out var title) && title?.ToString() is { } t && t.StartsWith("race-"))
             {

@@ -685,7 +685,7 @@
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",
           "AspNetCore.HealthChecks.System": "[9.0.0, )",
           "BCrypt.Net-Next": "[4.2.0, )",
-          "BarakoCMS.Abstractions": "[5.11.0, )",
+          "BarakoCMS.Abstractions": "[6.0.0, )",
           "Carom": "[2.1.0, )",
           "Carom.Extensions": "[2.1.0, )",
           "Cronos": "[0.13.0, )",
@@ -727,7 +727,7 @@
         "type": "Project",
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
-          "BarakoCMS.Abstractions": "[5.11.0, )",
+          "BarakoCMS.Abstractions": "[6.0.0, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.159.0, )",
