@@ -41,6 +41,26 @@ public class KubernetesModuleRemovalTests
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    /// <summary>
+    /// A test that touches the module's assembly loads it, and the shared host scans every loaded
+    /// assembly for endpoints. A host built after that must still start, and still not serve the
+    /// route, because the module is not one of its modules.
+    /// </summary>
+    [Fact]
+    public async Task A_host_started_after_the_module_assembly_is_loaded_starts_and_does_not_serve_the_route()
+    {
+        _ = typeof(BarakoCMS.Kubernetes.KubernetesModule).Assembly;
+        var host = _factory.WithWebHostBuilder(_ => { });
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", await _factory.StoredUserTokenAsync("SuperAdmin"));
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
+
+        var response = await client.GetAsync("/api/monitoring/k8s", Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     [Fact]
     public async Task The_other_monitoring_routes_are_still_served_by_the_core()
     {
