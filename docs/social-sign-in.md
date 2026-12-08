@@ -60,7 +60,8 @@ The frontend then calls, anonymously:
 
 ```
 POST /api/auth/social/exchange
-Cookie: social_device=...
+Cookie: __Host-social_device=...
+X-Tenant: {club}
 Content-Type: application/json
 
 { "code": "..." }
@@ -76,19 +77,56 @@ A code:
 - lives 60 seconds,
 - works once. A second use, or the loser of two requests at the same moment, gets `400`,
 - works only for the browser the sign-in started in. The start route sets the HttpOnly cookie
-  `social_device` (ten minutes) when the handoff is on, and the exchange must present it. A
-  frontend that calls from its own server forwards the browser's `Cookie` header, so the frontend
-  and the API have to be reachable on the same site (a reverse proxy in front of both, or a shared
-  parent domain). A code presented without the cookie, or with another one, is refused and is not
-  used up. A callback that arrives without the cookie, or when too many codes are live, is turned
-  back before any refresh token is issued, so a refused sign-in leaves none behind (if the last
-  slot is taken between that check and the insert, the token is never delivered and expires unused),
+  `__Host-social_device` (ten minutes, Secure, `Path=/`, no `Domain`) when the handoff is on, and
+  the exchange must present it. A frontend that calls from its own server forwards the browser's
+  `Cookie` header, so the frontend and the API have to be reachable on the same site (a reverse
+  proxy in front of both, or a shared parent domain). A code presented without the cookie, or with
+  another one, is refused and is not used up. A callback that arrives without the cookie, or when
+  too many codes are live, is turned back before any refresh token is issued, so a refused sign-in
+  leaves none behind (if the last slot is taken between that check and the insert, the token is
+  never delivered and expires unused),
+- works only for the club it was started in. A caller that sends `X-Tenant` must send that club
+  (compared trimmed and in lower case, and a sign-in started with no club is the `default` tenant).
+  Any other value is refused like every other refusal, and the code is not used up, so the right
+  caller can still use it. A caller that sends no `X-Tenant`, such as a script, is not
+  checked,
 - is stored as a SHA-256 hash. The tokens in the row are encrypted with a key derived from the code,
   so the table alone opens nothing, and the payload is cleared once the code is used.
 
 Starting a sign-in stores nothing. A row exists only after a provider has vouched for a sign-in.
 Expired rows are deleted in bounded batches at most once a minute, and no more than 5000 live codes
 exist at once; past that a callback sends the person back to the login page to try again.
+
+### The cookie names
+
+The state and club cookies of the Google, GitHub, Facebook and LinkedIn start routes are
+`__Host-gg_state`, `__Host-gg_club`, and the same with `gh`, `fb` and `li`, like the OpenID Connect
+ones already were. They are set with `Path=/`, Secure and no `Domain`, and a callback expires them with
+the same attributes. The old unprefixed names are not read, with the handoff on or off: a sign-in
+started before the upgrade and finished after it lands on the login page with the link-expired message,
+and the person signs in again. A cookie another subdomain plants under an old name is ignored. Under one
+name the server could not tell a planted cookie from the real one: ASP.NET Core returns the last of two
+cookies with the same name, and the browser decides their order.
+
+### The device cookie name
+
+The cookie is `__Host-social_device`. The `__Host-` prefix makes a browser refuse the cookie unless
+it is Secure, has `Path=/` and no `Domain`, so a sibling subdomain cannot plant one under that name.
+The start route sets all three in every environment, and the exchange expires the cookie with the same
+attributes. The name `social_device` is no longer read, by the exchange or the callback, and there
+is no fallback to it: the prefixed cookie is absent for anyone who is not in the middle of a
+sign-in, so reading the old name when it is absent would let a planted cookie choose the device.
+
+What to do when upgrading:
+
+- A frontend that picks the cookie out by name must forward `__Host-social_device`. One that
+  forwards the whole `Cookie` header needs no change. Ship the frontend first: one that forwards
+  both names works with the old and the new API.
+- A sign-in started before the API upgrade, and finished after it, is turned back (the callback
+  sends the person to the login page, or the exchange answers `400`) and the person signs in
+  again. This lasts as long as the old cookie does, ten minutes.
+- Browsers differ on whether they store a host-prefixed cookie over plain `http` on `localhost`.
+  Run local sign-in with the code handoff over `https`.
 
 The change adds the tables `social_handoff_codes` and `facebook_deletion_requests`. Production runs
 with `AutoCreate.CreateOnly`, so apply `migrations/5.5.0/1270-external-auth-social-handoff.sql`
@@ -212,6 +250,14 @@ every visitor's call from one address. Unless forwarded headers are set up (see
 `ForwardedHeaders` in `docs/deploy-on-a-managed-platform.md`), the API sees that server's address
 and the whole site shares one exchange bucket: 300 sign-ins a minute at the default. Raise
 `ExchangePermitLimit` for a busy site, or name the frontend's network in `ForwardedHeaders` and
-forward the visitor's address.
+forward the visitor's address, or use the renderer key as below.
+
+A frontend that holds the renderer key (`RateLimiting:Renderer:Key`, sent as `X-Barako-Renderer-Key`)
+may also send `X-Barako-Visitor-IP` with the visitor's address, as one IPv4 or IPv6 literal. The
+exchange is then counted per visitor, so one visitor spending its 300 does not lock the others out.
+Without the key the header is ignored and the caller's own address is counted, so nobody can pick a
+bucket by changing it. A frontend with the key that sends no usable address stays on its own
+address's bucket. This is the same rule other anonymous routes follow (see `docs/deploy-in-production.md`).
+The deletion routes are not called by a frontend and keep counting the caller's address.
 
 A value that is not a positive number uses the default.

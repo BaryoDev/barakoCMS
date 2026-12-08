@@ -43,13 +43,15 @@ internal sealed record SocialHandoffOutcome(
 /// Off unless <c>ExternalAuth:CodeHandoff</c> is true, so the redirect with the tokens in the
 /// fragment stays the default. The device is the browser that started the sign-in: the start route
 /// sets a random cookie, and the exchange must present it. A frontend that exchanges from its own
-/// server forwards that cookie. Starting stores nothing. A code is only stored once a provider has
-/// vouched for a sign-in, it lives <see cref="Lifetime"/>, expired rows are purged in bounded
-/// batches, and no more than <see cref="MaxLive"/> live codes exist at once.
+/// server forwards that cookie. The cookie name has the <c>__Host-</c> prefix, which a browser only
+/// accepts from the exact host, and no other name is read: a fallback to an old name would let a
+/// cookie set by another subdomain choose the device. Starting stores nothing. A code is only
+/// stored once a provider has vouched for a sign-in, it lives <see cref="Lifetime"/>, expired rows
+/// are purged in bounded batches, and no more than <see cref="MaxLive"/> live codes exist at once.
 /// </remarks>
 internal static class SocialHandoff
 {
-    public const string DeviceCookie = "social_device";
+    public const string DeviceCookie = "__Host-social_device";
     public const string ConfigKey = "ExternalAuth:CodeHandoff";
     public static int MaxLive { get; internal set; } = 5000;
     public const int MaxCodeLength = 128;
@@ -76,6 +78,10 @@ internal static class SocialHandoff
         http.Response.Cookies.Append(DeviceCookie, NewSecret(), options ?? ExternalAuthSupport.ShortCookie());
     }
 
+    /// <summary>
+    /// The removal of the device cookie. A <c>__Host-</c> cookie is only removed by a header that is
+    /// itself Secure, Path=/ and has no Domain, or the browser keeps the cookie.
+    /// </summary>
     internal static CookieOptions CookieForRemoval() => new()
     {
         HttpOnly = true,

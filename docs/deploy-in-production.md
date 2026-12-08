@@ -721,6 +721,10 @@ and the socket IP is used. The tenant in that bucket is what the request names, 
 the host, because the limiter runs before the tenant is resolved. A caller sending many hosts that
 resolve to one tenant gets a bucket per host, so for that caller the ceiling is the global limit.
 
+The social sign-in code exchange (`POST /api/auth/social/exchange`) follows the same rule for the
+visitor: with the renderer key and a valid `X-Barako-Visitor-IP` it is counted per visitor, and
+otherwise per socket address. See `docs/social-sign-in.md`.
+
 A renderer behind a proxy should use the key rather than rely on `X-Forwarded-For`. Trusting another
 proxy's forwarded header widens who can choose the client IP; the key is a secret only the renderer
 holds.

@@ -38,6 +38,8 @@ public class SocialHandoffTests
 {
     private const string BaseUrl = "https://cms.test.example";
     private const string Device = "device-cookie-value-1";
+    private const string DeviceName = "__Host-social_device";
+    private const string OldDeviceName = "social_device";
 
     private static readonly Lock Gate = new();
     private static WebApplicationFactory<Program>? _default;
@@ -132,21 +134,26 @@ public class SocialHandoffTests
     }
 
     private static Task<HttpResponseMessage> CallbackAsync(
-        WebApplicationFactory<Program> host, string provider, string? device = Device)
+        WebApplicationFactory<Program> host, string provider, string? device = Device, string deviceName = DeviceName)
     {
         var prefix = Prefix(provider);
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/auth/{provider}/callback?code=good&state=s1");
-        request.Headers.Add("Cookie", $"{prefix}_state=s1; {prefix}_club=" + (device is null ? "" : $"; social_device={device}"));
+        request.Headers.Add("Cookie", $"__Host-{prefix}_state=s1; __Host-{prefix}_club=" + (device is null ? "" : $"; {deviceName}={device}"));
         return Client(host).SendAsync(request, Ct);
     }
 
-    private static Task<HttpResponseMessage> ExchangeAsync(string? code, string? device = Device, HttpClient? client = null)
+    private static Task<HttpResponseMessage> ExchangeAsync(string? code, string? device = Device, HttpClient? client = null) =>
+        ExchangeWithCookiesAsync(code, device is null ? null : $"{DeviceName}={device}", client: client);
+
+    private static Task<HttpResponseMessage> ExchangeWithCookiesAsync(
+        string? code, string? cookieHeader, string? tenant = null, HttpClient? client = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/social/exchange")
         {
             Content = JsonContent.Create(new { code }),
         };
-        if (device is not null) request.Headers.Add("Cookie", $"social_device={device}");
+        if (cookieHeader is not null) request.Headers.Add("Cookie", cookieHeader);
+        if (tenant is not null) request.Headers.Add("X-Tenant", tenant);
         return (client ?? Client(_handoff!)).SendAsync(request, Ct);
     }
 
@@ -220,19 +227,191 @@ public class SocialHandoffTests
     {
         var response = await Client(_default!).GetAsync("/api/auth/google/start", Ct);
 
-        response.Headers.GetValues("Set-Cookie").Should().NotContain(c => c.StartsWith("social_device=", StringComparison.Ordinal));
+        response.Headers.GetValues("Set-Cookie").Should().NotContain(c => c.StartsWith("__Host-social_device=", StringComparison.Ordinal));
+    }
+
+    private static void AssertHostCookie(string setCookie)
+    {
+        var attributes = setCookie.Split(';').Select(a => a.Trim().ToLowerInvariant()).ToList();
+        attributes[0].Should().StartWith("__host-social_device=");
+        attributes[0]["__host-social_device=".Length..].Length.Should().BeGreaterThan(30);
+        attributes.Should().Contain("secure").And.Contain("httponly").And.Contain("path=/").And.Contain("samesite=lax");
+        attributes.Should().Contain("max-age=600");
+        attributes.Should().NotContain(a => a.StartsWith("domain=", StringComparison.Ordinal), "the prefix refuses a Domain");
     }
 
     [Fact]
-    public async Task With_the_handoff_a_start_route_sets_the_device_cookie()
+    public async Task With_the_handoff_a_start_route_sets_the_host_prefixed_device_cookie_with_every_attribute()
     {
-        foreach (var provider in new[] { "google", "github", "facebook" })
+        foreach (var provider in new[] { "google", "github", "facebook", "oidc/stub" })
         {
             var response = await Client(_handoff!).GetAsync($"/api/auth/{provider}/start", Ct);
 
-            var cookie = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("social_device=", StringComparison.Ordinal));
-            cookie.Should().Contain("httponly").And.Contain("secure");
-            cookie.Split(';')[0]["social_device=".Length..].Length.Should().BeGreaterThan(30);
+            var cookies = response.Headers.GetValues("Set-Cookie").ToList();
+            AssertHostCookie(cookies.Single(c => c.StartsWith(DeviceName + "=", StringComparison.Ordinal)));
+            cookies.Should().NotContain(c => c.StartsWith(OldDeviceName + "=", StringComparison.Ordinal), "the old name is no longer set");
+        }
+    }
+
+    [Fact]
+    public async Task The_cookie_the_start_route_sets_carries_a_sign_in_through_the_callback_and_the_exchange()
+    {
+        var host = Client(_handoff!);
+        var start = await host.GetAsync("/api/auth/google/start", Ct);
+        var device = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(DeviceName + "=", StringComparison.Ordinal))
+            .Split(';')[0][(DeviceName.Length + 1)..];
+        NewAccount("google");
+
+        var code = CodeIn(await CallbackAsync(_handoff!, "google", device));
+
+        (await ExchangeAsync(code, device)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task The_old_cookie_name_alone_is_not_accepted_at_the_exchange_and_the_code_is_not_used_up()
+    {
+        var code = await SignedInCodeAsync();
+
+        (await ExchangeWithCookiesAsync(code, $"{OldDeviceName}={Device}")).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest, "a cookie any sibling subdomain can plant picks no device");
+        (await ExchangeAsync(code)).StatusCode.Should().Be(HttpStatusCode.OK, "the prefixed cookie still opens the code");
+    }
+
+    [Fact]
+    public async Task With_both_names_present_only_the_prefixed_one_counts()
+    {
+        var code = await SignedInCodeAsync();
+        var other = await SignedInCodeAsync();
+
+        (await ExchangeWithCookiesAsync(code, $"{OldDeviceName}={Device}; {DeviceName}=planted-by-a-sibling")).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest, "the old name carrying the right value does not rescue a wrong prefixed one");
+        (await ExchangeWithCookiesAsync(code, $"{OldDeviceName}=planted-by-a-sibling; {DeviceName}={Device}")).StatusCode
+            .Should().Be(HttpStatusCode.OK, "a planted old name does not spoil the right prefixed one, and the refusal above left the code alive");
+        (await ExchangeWithCookiesAsync(other, $"{DeviceName}={Device}; {OldDeviceName}=planted-by-a-sibling")).StatusCode
+            .Should().Be(HttpStatusCode.OK, "the order of the two does not matter");
+    }
+
+    [Fact]
+    public async Task A_callback_carrying_only_the_old_cookie_name_goes_back_to_the_login_page()
+    {
+        NewAccount("google");
+
+        var response = await CallbackAsync(_handoff!, "google", Device, OldDeviceName);
+
+        response.Headers.Location!.ToString().Should().StartWith($"{BaseUrl}/login?fberror=");
+        response.Headers.Location!.ToString().Should().NotContain("code=");
+    }
+
+    [Fact]
+    public async Task A_used_code_expires_the_device_cookie_with_the_attributes_the_prefix_needs()
+    {
+        var code = await SignedInCodeAsync();
+
+        var response = await ExchangeAsync(code);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var removal = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(DeviceName + "=", StringComparison.Ordinal));
+        var attributes = removal.Split(';').Select(a => a.Trim().ToLowerInvariant()).ToList();
+        attributes.Should().Contain("secure").And.Contain("path=/").And.Contain("httponly");
+        attributes.Should().Contain(a => a.StartsWith("expires=", StringComparison.Ordinal));
+        attributes.Should().NotContain(a => a.StartsWith("domain=", StringComparison.Ordinal));
+    }
+
+    // ---- the state and club cookies of the redirect flow ----
+
+    private static Task<HttpResponseMessage> CallbackWithCookiesAsync(
+        WebApplicationFactory<Program> host, string provider, string cookieHeader)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/auth/{provider}/callback?code=good&state=s1");
+        request.Headers.Add("Cookie", cookieHeader);
+        return Client(host).SendAsync(request, Ct);
+    }
+
+    private static void AssertHostAttributes(string setCookie)
+    {
+        var attributes = setCookie.Split(';').Select(a => a.Trim().ToLowerInvariant()).ToList();
+        attributes.Should().Contain("secure").And.Contain("httponly").And.Contain("path=/").And.Contain("samesite=lax");
+        attributes.Should().Contain("max-age=600");
+        attributes.Should().NotContain(a => a.StartsWith("domain=", StringComparison.Ordinal), "the prefix refuses a Domain");
+    }
+
+    [Theory]
+    [InlineData("google", "gg")]
+    [InlineData("github", "gh")]
+    [InlineData("facebook", "fb")]
+    public async Task A_start_route_sets_the_host_prefixed_state_and_club_cookies_with_every_attribute(string provider, string prefix)
+    {
+        foreach (var host in new[] { _default!, _handoff! })
+        {
+            var response = await Client(host).GetAsync($"/api/auth/{provider}/start", Ct);
+
+            var cookies = response.Headers.GetValues("Set-Cookie").ToList();
+            var state = cookies.Single(c => c.StartsWith($"__Host-{prefix}_state=", StringComparison.Ordinal));
+            var club = cookies.Single(c => c.StartsWith($"__Host-{prefix}_club=", StringComparison.Ordinal));
+            AssertHostAttributes(state);
+            AssertHostAttributes(club);
+            cookies.Should().NotContain(c => c.StartsWith($"{prefix}_state=", StringComparison.Ordinal)
+                || c.StartsWith($"{prefix}_club=", StringComparison.Ordinal), "the unprefixed names are no longer set");
+        }
+    }
+
+    [Theory]
+    [InlineData("gg")]
+    [InlineData("gh")]
+    [InlineData("fb")]
+    [InlineData("li")]
+    public void Every_provider_names_its_state_and_club_cookies_with_the_host_prefix(string prefix)
+    {
+        ExternalAuthSupport.StateCookie(prefix).Should().Be($"__Host-{prefix}_state");
+        ExternalAuthSupport.ClubCookie(prefix).Should().Be($"__Host-{prefix}_club");
+    }
+
+    [Theory]
+    [InlineData("google", "gg")]
+    [InlineData("github", "gh")]
+    [InlineData("facebook", "fb")]
+    public async Task A_callback_carrying_only_the_old_state_and_club_cookies_goes_back_to_the_login_page(string provider, string prefix)
+    {
+        NewAccount(provider);
+
+        foreach (var host in new[] { _default!, _handoff! })
+        {
+            var response = await CallbackWithCookiesAsync(host, provider, $"{prefix}_state=s1; {prefix}_club=; {DeviceName}={Device}");
+
+            var location = response.Headers.Location!.ToString();
+            location.Should().StartWith($"{BaseUrl}/login?fberror=", "without the prefixed state cookie the link is treated as expired");
+            location.Should().NotContain("token=").And.NotContain("code=");
+        }
+    }
+
+    [Fact]
+    public async Task A_callback_reads_only_the_prefixed_state_cookie_whatever_the_old_one_holds()
+    {
+        NewAccount("google");
+
+        var planted = await CallbackWithCookiesAsync(_default!, "google", "gg_state=planted; __Host-gg_state=s1; __Host-gg_club=");
+        planted.Headers.Location!.ToString().Should().StartWith($"{BaseUrl}/auth/social#token=", "an old-name cookie beside the right one changes nothing");
+
+        NewAccount("google");
+        var swapped = await CallbackWithCookiesAsync(_default!, "google", "gg_state=s1; __Host-gg_state=planted; __Host-gg_club=");
+        swapped.Headers.Location!.ToString().Should().StartWith($"{BaseUrl}/login?fberror=", "the old name cannot supply the state");
+    }
+
+    [Fact]
+    public async Task A_callback_expires_the_prefixed_state_and_club_cookies_with_the_attributes_the_prefix_needs()
+    {
+        NewAccount("google");
+
+        var response = await CallbackAsync(_default!, "google", device: null);
+
+        var cookies = response.Headers.GetValues("Set-Cookie").ToList();
+        foreach (var name in new[] { "__Host-gg_state=", "__Host-gg_club=" })
+        {
+            var attributes = cookies.Single(c => c.StartsWith(name, StringComparison.Ordinal))
+                .Split(';').Select(a => a.Trim().ToLowerInvariant()).ToList();
+            attributes.Should().Contain("secure").And.Contain("path=/").And.Contain("httponly");
+            attributes.Should().Contain(a => a.StartsWith("expires=", StringComparison.Ordinal));
+            attributes.Should().NotContain(a => a.StartsWith("domain=", StringComparison.Ordinal));
         }
     }
 
@@ -279,7 +458,7 @@ public class SocialHandoffTests
         start.StatusCode.Should().Be(HttpStatusCode.Redirect);
         var cookies = start.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]).ToList();
         var flow = cookies.Single(c => c.StartsWith("__Host-oidc_stub=", StringComparison.Ordinal));
-        var deviceCookie = cookies.Single(c => c.StartsWith("social_device=", StringComparison.Ordinal));
+        var deviceCookie = cookies.Single(c => c.StartsWith("__Host-social_device=", StringComparison.Ordinal));
         var sent = System.Web.HttpUtility.ParseQueryString(start.Headers.Location!.Query);
 
         var email = $"{TestNames.Slug("o")}@example.com";
@@ -293,7 +472,7 @@ public class SocialHandoffTests
 
         var handoff = CodeIn(response);
         response.Headers.Location!.ToString().Should().Be($"{BaseUrl}/auth/social?code={Uri.EscapeDataString(handoff)}");
-        (await ExchangeAsync(handoff, deviceCookie["social_device=".Length..])).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ExchangeAsync(handoff, deviceCookie["__Host-social_device=".Length..])).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     // ---- the exchange ----
@@ -341,6 +520,102 @@ public class SocialHandoffTests
         (await ExchangeAsync(code, device: "someone-elses-device")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await ExchangeAsync(code, device: null)).StatusCode.Should().Be(HttpStatusCode.BadRequest, "no cookie is another device");
         (await ExchangeAsync(code)).StatusCode.Should().Be(HttpStatusCode.OK, "the right device still gets it");
+    }
+
+    private async Task<string> StoredCodeForClubAsync(string club)
+    {
+        var code = $"club-{Guid.NewGuid():N}";
+        await StoreAsync(SocialHandoff.Build(
+            code, Device, new SocialHandoffOutcome("jwt", "refresh", false, null, club), DateTime.UtcNow.AddSeconds(30)));
+        return code;
+    }
+
+    private async Task<bool> IsUsedAsync(string code)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var row = await scope.ServiceProvider.GetRequiredService<IQuerySession>()
+            .LoadAsync<SocialHandoffCode>(SocialHandoff.HashOf(code), Ct);
+        return row!.Used;
+    }
+
+    [Fact]
+    public async Task A_caller_naming_another_tenant_is_refused_and_the_code_still_works_for_the_right_caller()
+    {
+        var club = TestNames.Slug("club-b");
+        var code = await StoredCodeForClubAsync(club);
+
+        var wrong = await ExchangeWithCookiesAsync(code, $"{DeviceName}={Device}", tenant: TestNames.Slug("club-a"));
+
+        wrong.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await wrong.Content.ReadAsStringAsync(Ct)).Should().Contain("The sign-in code is not valid. Please sign in again.");
+        (await IsUsedAsync(code)).Should().BeFalse("a refusal a stranger can cause must not spend the code");
+        (await ExchangeWithCookiesAsync(code, $"{DeviceName}={Device}", tenant: $"  {club.ToUpperInvariant()} ")).StatusCode
+            .Should().Be(HttpStatusCode.OK, "the club it was started in, trimmed and in any case, is the right caller");
+    }
+
+    [Fact]
+    public async Task A_request_with_two_tenant_header_lines_is_refused_and_does_not_spend_the_code()
+    {
+        var club = TestNames.Slug("club-b");
+        var code = await StoredCodeForClubAsync(club);
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/social/exchange") { Content = JsonContent.Create(new { code }) };
+        request.Headers.Add("Cookie", $"{DeviceName}={Device}");
+        request.Headers.Add("X-Tenant", club);
+        request.Headers.Add("X-Tenant", TestNames.Slug("club-a"));
+
+        var response = await Client(_handoff!).SendAsync(request, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "two lines are not the one club the code belongs to");
+        (await IsUsedAsync(code)).Should().BeFalse();
+        (await ExchangeWithCookiesAsync(code, $"{DeviceName}={Device}", tenant: club)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_tenant_refusal_sets_no_cookie()
+    {
+        var code = await StoredCodeForClubAsync(TestNames.Slug("club-b"));
+
+        var wrong = await ExchangeWithCookiesAsync(code, $"{DeviceName}={Device}", tenant: TestNames.Slug("club-a"));
+
+        wrong.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        wrong.Headers.TryGetValues("Set-Cookie", out var cookies).Should().BeFalse("the device cookie is only expired when a code is spent");
+        cookies.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_caller_naming_no_tenant_gets_the_code_for_any_club_as_before()
+    {
+        var code = await StoredCodeForClubAsync(TestNames.Slug("club-c"));
+
+        (await ExchangeWithCookiesAsync(code, $"{DeviceName}={Device}")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_sign_in_started_without_a_club_belongs_to_the_default_tenant()
+    {
+        var other = await SignedInCodeAsync();
+        var right = await SignedInCodeAsync();
+
+        (await ExchangeWithCookiesAsync(other, $"{DeviceName}={Device}", tenant: TestNames.Slug("club-d"))).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest);
+        (await ExchangeWithCookiesAsync(right, $"{DeviceName}={Device}", tenant: "default")).StatusCode
+            .Should().Be(HttpStatusCode.OK);
+        (await ExchangeAsync(other)).StatusCode.Should().Be(HttpStatusCode.OK, "the refused code was not spent");
+    }
+
+    [Theory]
+    [InlineData("", "club-b", true)]
+    [InlineData("   ", "club-b", true)]
+    [InlineData("club-b", "club-b", true)]
+    [InlineData(" Club-B ", "club-b", true)]
+    [InlineData("club-a", "club-b", false)]
+    [InlineData("club-a,club-b", "club-b", false)]
+    [InlineData("default", "", true)]
+    [InlineData("club-a", "", false)]
+    [InlineData("club-b", "", false)]
+    public void The_tenant_a_caller_names_is_checked_against_the_club_the_sign_in_started_in(string named, string club, bool allowed)
+    {
+        SocialExchangeEndpoint.NamesTheClub(named, club).Should().Be(allowed);
     }
 
     [Theory]

@@ -5,6 +5,8 @@ using FluentValidation;
 using Marten;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Builder;
+using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Multitenancy;
 
 namespace BarakoCMS.ExternalAuth;
 
@@ -77,6 +79,14 @@ internal sealed class SocialExchangeEndpoint(IDocumentSession session) : Endpoin
             return;
         }
 
+        // A caller that names a tenant gets codes for that tenant only. This refuses before the code
+        // is marked used, like the device check, so a wrong caller cannot burn the right one's code.
+        if (!NamesTheClub(HttpContext.Request.Headers[TenantResolutionMiddleware.TenantHeader].ToString(), outcome.Club))
+        {
+            ThrowError(Refused);
+            return;
+        }
+
         stored.Used = true;
         stored.Payload = string.Empty;
         session.Store(stored);
@@ -101,4 +111,9 @@ internal sealed class SocialExchangeEndpoint(IDocumentSession session) : Endpoin
             Club = outcome.Club,
         }, ct);
     }
+
+    /// <summary>True when no tenant is named, or the one named is the club the sign-in started in.</summary>
+    internal static bool NamesTheClub(string named, string club) =>
+        string.IsNullOrWhiteSpace(named)
+        || string.Equals(TenantSlugs.Normalise(named), TenantSlugs.Normalise(club), StringComparison.Ordinal);
 }

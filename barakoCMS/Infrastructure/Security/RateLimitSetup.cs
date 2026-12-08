@@ -553,11 +553,17 @@ internal static class RateLimitSetup
     /// </remarks>
     internal static string SiteSharePartitionKey(HttpContext context, byte[]? rendererKeyHash)
     {
-        var visitor = HasRendererKey(context, rendererKeyHash) && VisitorIp(context) is { } named
-            ? named
-            : ClientIp(context);
+        var visitor = TrustedVisitorIp(context, rendererKeyHash) ?? ClientIp(context);
         return $"site-share|{TenantSelector(context)}|{visitor}";
     }
+
+    /// <summary>
+    /// The visitor the caller names in <see cref="VisitorIpHeader"/>, and only when the request also
+    /// carries the renderer key and the header is one IP literal. Null otherwise, so a caller without
+    /// the key cannot choose its own bucket by rotating the header.
+    /// </summary>
+    internal static string? TrustedVisitorIp(HttpContext context, byte[]? rendererKeyHash) =>
+        HasRendererKey(context, rendererKeyHash) ? VisitorIp(context) : null;
 
     private static bool HasRendererKey(HttpContext context, byte[]? rendererKeyHash) =>
         rendererKeyHash is not null
