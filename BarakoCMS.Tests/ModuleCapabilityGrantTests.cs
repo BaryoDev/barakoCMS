@@ -132,7 +132,8 @@ public class ModuleCapabilityGrantTests
         {
             using var scope = _factory.Services.CreateScope();
             var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-            await module.SeedAsync(session, scope.ServiceProvider, TestContext.Current.CancellationToken);
+            await module.SeedAsync(
+                new ModuleSeedContext(session, scope.ServiceProvider, module.Name), TestContext.Current.CancellationToken);
             await session.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 

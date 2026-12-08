@@ -59,11 +59,4 @@ public sealed class PagesModule : IBarakoModule
     /// <summary>Grants the settings capability its defaults name, as every module seeds its own.</summary>
     public Task SeedAsync(IModuleSeedContext context, CancellationToken ct) =>
         PagesCapabilities.Defaults.GrantAsync(context, ct);
-
-    [Obsolete("Override SeedAsync(IModuleSeedContext, CancellationToken), which names no Marten type. "
-              + "Removal planned for barakoCMS 6.0.0.")]
-    public Task SeedAsync(Marten.IDocumentSession session, IServiceProvider services, CancellationToken ct)
-    {
-        return SeedAsync(ModuleSeedContexts.Over(session, services), ct);
-    }
 }

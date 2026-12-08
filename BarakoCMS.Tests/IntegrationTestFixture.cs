@@ -768,7 +768,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         {
             using var moduleScope = Services.CreateScope();
             var moduleSession = moduleScope.ServiceProvider.GetRequiredService<IDocumentSession>();
-            await module.SeedAsync(moduleSession, moduleScope.ServiceProvider, CancellationToken.None);
+            await module.SeedAsync(new ModuleSeedContext(moduleSession, moduleScope.ServiceProvider, module.Name), CancellationToken.None);
             await moduleSession.SaveChangesAsync();
         }
     }

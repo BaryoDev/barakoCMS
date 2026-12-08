@@ -110,8 +110,7 @@ public class BarakoTestHost : IAsyncLifetime
         _postgres = BuildPostgres();
     }
 
-    private PostgreSqlContainer BuildPostgres() => new PostgreSqlBuilder()
-        .WithImage(_options.PostgresImage)
+    private PostgreSqlContainer BuildPostgres() => new PostgreSqlBuilder(_options.PostgresImage)
         .WithDatabase("barako_module_tests")
         .WithUsername("postgres")
         // Not "postgres": a host run outside Development refuses that password (DatabasePasswordGuard).

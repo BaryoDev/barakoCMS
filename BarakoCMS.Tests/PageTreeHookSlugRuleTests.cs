@@ -46,7 +46,7 @@ public class PageTreeHookSlugRuleTests
             Options.Create(new PagesOptions { ContentType = type, ParentField = "Parent", ReservedSlugs = ["shop"] }),
             scope.ServiceProvider.GetRequiredService<IPublicContentProjector>());
 
-        var errors = await hook.OnBeforeSaveAsync(new ContentLifecycleContext
+        var errors = await hook.BeforeSaveAsync(new ContentLifecycleContext
         {
             ContentType = type,
             Data = new Dictionary<string, object> { ["Title"] = "Shop", ["Slug"] = "shop" },

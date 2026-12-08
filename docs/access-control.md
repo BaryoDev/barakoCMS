@@ -1361,7 +1361,7 @@ as it did before these rows existed.
 - The seeder, at startup: creating the system roles and the first users, giving a seeded role the
   default capabilities it is missing, and, with demo content on, creating the HR role and giving it
   `view_sensitive`.
-- A module's seeder: `ModuleCapabilities.GrantAsync` adding the module's capabilities to seeded
+- A module's seeder: `CapabilityDefaults.GrantAsync` adding the module's capabilities to seeded
   roles, and a module's `SeedAsync` creating a role of its own.
 - Self-registration giving a new account the `User` role.
 - A content type created with Sensitive or Hidden fields, by `POST /api/content-types` or by applying

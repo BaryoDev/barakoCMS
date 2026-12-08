@@ -180,6 +180,60 @@ public class PackagingTests
             .Should().Contain("barakocms-module");
     }
 
+    /// <summary>
+    /// A first-party module and BarakoCMS.Testing build with CS0618 and CS0612 as errors, and the
+    /// projects that still carry the compatibility paths do not.
+    /// </summary>
+    /// <remarks>
+    /// Reads the condition on the property group in Directory.Build.props and applies it to the
+    /// project names, rather than running MSBuild for each project. A project that stops matching,
+    /// or a condition edited away, fails here.
+    /// </remarks>
+    [Fact]
+    public void Every_first_party_module_and_the_test_host_builds_with_obsolete_use_as_an_error()
+    {
+        var props = XDocument.Load(Path.Combine(RepoPaths.Root, "Directory.Build.props"));
+        var group = props.Descendants("PropertyGroup").Single(g =>
+            g.Element("WarningsAsErrors")?.Value is { } v && v.Contains("CS0618") && v.Contains("CS0612"));
+        var condition = (string?)group.Attribute("Condition");
+        condition.Should().NotBeNullOrWhiteSpace("the guard applies to named projects only");
+
+        var prefix = System.Text.RegularExpressions.Regex.Match(condition!, @"StartsWith\('([^']+)'\)").Groups[1].Value;
+        var excluded = System.Text.RegularExpressions.Regex
+            .Matches(condition!, @"'\$\(MSBuildProjectName\)'\s*!=\s*'([^']+)'")
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        prefix.Should().NotBeEmpty();
+        excluded.Should().NotBeEmpty();
+
+        bool Guarded(string project) => project.StartsWith(prefix, StringComparison.Ordinal) && !excluded.Contains(project);
+
+        // The modules are the projects that carry the module assembly attribute, found rather than listed.
+        var modules = Directory.EnumerateFiles(RepoPaths.Root, "*.csproj", SearchOption.AllDirectories)
+            .Where(p => Path.GetRelativePath(RepoPaths.Root, p).Split(Path.DirectorySeparatorChar) is [var top, _]
+                        && top.StartsWith("BarakoCMS.", StringComparison.Ordinal))
+            .Where(p => File.ReadAllText(p).Contains("BarakoModuleAssembly"))
+            .Select(p => Path.GetFileNameWithoutExtension(p))
+            .ToList();
+
+        modules.Should().NotBeEmpty("the scan found no module project, so it checked nothing");
+        modules.Should().Contain("BarakoCMS.Pages");
+
+        foreach (var project in modules.Append("BarakoCMS.Testing"))
+        {
+            Guarded(project).Should().BeTrue($"{project} must build with obsolete use as an error");
+        }
+
+        foreach (var project in new[]
+                 {
+                     "BarakoCMS.Abstractions", "BarakoCMS.Tests", "BarakoCMS.Suite", "BarakoCMS.Templates",
+                     "BarakoCMS.AppHost", "barakoCMS",
+                 })
+        {
+            Guarded(project).Should().BeFalse($"{project} still carries the compatibility paths or is not a module");
+        }
+    }
+
     [Fact]
     public void The_icon_referenced_by_the_shared_props_exists_and_is_a_real_png()
     {
