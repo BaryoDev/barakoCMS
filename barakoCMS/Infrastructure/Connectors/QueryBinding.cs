@@ -16,7 +16,9 @@ internal static class QueryBinding
         QueryDefinition definition, Content content, IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>>? outputs)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in definition.Filters.Select(f => f.Param).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.Ordinal))
+        // The filters of a without clause take their values from the same entry and steps.
+        var filters = definition.Filters.Concat(definition.Without?.Filters ?? []);
+        foreach (var name in filters.Select(f => f.Param).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.Ordinal))
         {
             var value = Value(name!, content, outputs);
             if (value is not null) values[name!] = value;

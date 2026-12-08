@@ -6923,6 +6923,15 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "without": {
+            "description": "Leaves out the entries an entry of another type points at, or null.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryWithout"
+              }
+            ]
           }
         },
         "type": "object"
@@ -7031,9 +7040,18 @@
             "type": "string"
           },
           "text": {
-            "description": "The query written as text, for example from student where Number = @data.StudentNo select Email limit 1.\nGiven instead of the content type, filters, sort, fields, limit, range, groups and measures,\nand never with them.",
+            "description": "The query written as text, for example from student where Number = @data.StudentNo select Email limit 1.\nGiven instead of the content type, filters, sort, fields, limit, range, groups, measures\nand without, and never with them.",
             "nullable": true,
             "type": "string"
+          },
+          "without": {
+            "description": "Leaves out the entries an entry of another type points at. A query that returns rows only.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryWithout"
+              }
+            ]
           }
         },
         "type": "object"
@@ -13897,6 +13915,28 @@
             "description": "Last day, as yyyy-MM-dd, in the tenant's time zone.",
             "nullable": true,
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSModelsQueryWithout": {
+        "additionalProperties": false,
+        "description": "Keeps only the entries that no entry of another type points at, such as the teachers with no time entry on a day.",
+        "properties": {
+          "contentType": {
+            "description": "The other content type, whose entries are looked for.",
+            "type": "string"
+          },
+          "field": {
+            "description": "The reference field of the other type that names an entry of the queried type.",
+            "type": "string"
+          },
+          "filters": {
+            "description": "The same typed comparisons a query has, on the other type. An entry that fails one does not count.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryFilter"
+            },
+            "type": "array"
           }
         },
         "type": "object"
