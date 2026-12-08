@@ -933,6 +933,9 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped<IConditionEvaluator, ConditionEvaluator>();
         
+        // One set of expiry sources per host, beside the singleton cache they expire. Not static, or a
+        // second host in the process would expire this one's decisions.
+        services.AddSingleton<PermissionExpiry>();
         services.AddScoped<PermissionResolver>(); // Inner resolver
         services.AddScoped<IPermissionResolver, CachedPermissionResolver>(); // Cached decorator
     }

@@ -459,6 +459,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.GroupMemberIdTests"] = "GroupMemberIdTests.cs",
         ["BarakoCMS.Tests.HealthChecksUiRemovalTests"] = "HealthChecksUiRemovalTests.cs",
         ["BarakoCMS.Tests.HealthProbeTests"] = "HealthProbeTests.cs",
+        ["BarakoCMS.Tests.HostOwnedPermissionExpiryTests"] = "HostOwnedPermissionExpiryTests.cs",
         ["BarakoCMS.Tests.HostOwnedTokenTests"] = "HostOwnedTokenTests.cs",
         ["BarakoCMS.Tests.HostStartupExitCodeTests"] = "HostStartupExitCodeTests.cs",
         ["BarakoCMS.Tests.HstsTests"] = "HstsTests.cs",
