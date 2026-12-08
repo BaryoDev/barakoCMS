@@ -149,7 +149,7 @@ internal static class WorkflowSaveRights
         IDocumentSession session, IPermissionResolver permissions, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity,
         ClaimsPrincipal principal, User? user, WorkflowDefinition workflow, List<string> requests, CancellationToken ct)
     {
-        var missing = new List<string>();
+        var missing = await RequestWithoutMissingAsync(session, requests, ct);
         var types = workflow.TriggerContentTypes.Append(workflow.TriggerContentType)
             .Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -178,6 +178,34 @@ internal static class WorkflowSaveRights
                     }
                 }
             }
+        }
+
+        return missing;
+    }
+
+    /// <summary>
+    /// A request whose templates hold <c>{{query.*}}</c> holes runs its query as nobody, which a query
+    /// with a without clause refuses, so the run would always fail. Refused here, whether or not the
+    /// connector has grants, with the reason the run gives.
+    /// </summary>
+    private static async Task<List<string>> RequestWithoutMissingAsync(
+        IDocumentSession session, List<string> requests, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        foreach (var slug in requests)
+        {
+            var request = await session.Query<RequestDefinition>().FirstOrDefaultAsync(r => r.Slug == slug, ct);
+            if (request is null || string.IsNullOrWhiteSpace(request.QuerySlug)) continue;
+
+            var templates = request.HeaderTemplates.Values.Append(request.PathTemplate).Append(request.BodyTemplate);
+            if (!templates.Any(t => t is not null && t.Contains("query.", StringComparison.OrdinalIgnoreCase))) continue;
+
+            var queryslug = request.QuerySlug.Trim();
+            var saved = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == queryslug && q.DeletedAt == null, ct);
+            if (saved?.Without is null) continue;
+
+            missing.Add($"The saved query '{queryslug}', which the request '{slug}' sends rows of, cannot run there, "
+                        + $"so you cannot save a workflow that runs it. {barakoCMS.Infrastructure.Connectors.QueryRunner.WithoutNeedsAReader}");
         }
 
         return missing;

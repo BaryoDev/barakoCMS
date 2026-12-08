@@ -400,18 +400,26 @@ internal sealed class SaveQueryEndpoint(
     private Task RecordAsync(QueryDefinition definition, bool created, CancellationToken ct)
     {
         var actorId = ActingCaller.IdOf(User);
+        var metadata = new Dictionary<string, object>
+        {
+            ["slug"] = definition.Slug,
+            ["contentType"] = definition.ContentType,
+            // What leaves, which is the part a review asks about.
+            ["fields"] = string.Join(", ", definition.Fields),
+            ["limit"] = definition.Limit,
+        };
+
+        // The other type a without clause looks at: names only, never a filter value.
+        if (definition.Without is { } without)
+        {
+            metadata["without"] = $"{without.ContentType}.{without.Field}";
+        }
+
         return AuditLog.RecordAsync(session, tenant.Slug,
             created ? "query.created" : "query.updated",
             actorId, User.FindFirst("Username")?.Value,
             targetType: nameof(QueryDefinition), targetId: definition.Id.ToString(),
-            metadata: new Dictionary<string, object>
-            {
-                ["slug"] = definition.Slug,
-                ["contentType"] = definition.ContentType,
-                // What leaves, which is the part a review asks about.
-                ["fields"] = string.Join(", ", definition.Fields),
-                ["limit"] = definition.Limit,
-            }, ct: ct);
+            metadata: metadata, ct: ct);
     }
 }
 

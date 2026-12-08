@@ -191,6 +191,28 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
         missing.Should().ContainSingle().Which.Should().Contain("could not be found");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_request_that_sends_the_rows_of_a_query_with_a_without_clause_is_refused_at_save(bool granted)
+    {
+        var seed = await GrantKit.SeedLinesAsync(fixture, (lines, _) => granted ? [lines + ".Note"] : []);
+        var query = new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Slug = Name("wsw"), Name = "Without", ContentType = seed.Lines, Fields = ["Qty"],
+            Without = new QueryWithout { ContentType = seed.Products, Field = "Name" },
+        };
+        var definition = RequestKit.Definition(seed.Subject, "{{query.rows}}");
+        definition.QuerySlug = query.Slug;
+        await StoreAsync(fixture, query, definition);
+        var (saver, _) = await UserAsync(fixture, [SystemCapabilities.ViewSensitive], seed.Lines, seed.Products);
+
+        var missing = await MissingAsync(saver, Workflow(seed.Lines, definition.Slug));
+
+        missing.Should().NotBeEmpty();
+        missing.Should().Contain(m => m.Contains(query.Slug) && m.Contains("without clause"));
+    }
+
     [Fact]
     public async Task A_request_whose_connector_has_no_grants_adds_no_requirement_for_query_rows()
     {

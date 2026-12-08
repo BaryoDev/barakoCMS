@@ -67,19 +67,22 @@ public class QueryWithoutTests(IntegrationTestFixture factory)
     /// <summary>A time entry for a teacher on a day, stored in the default tenant unless one is given.</summary>
     private async Task<Content> AddAsync(
         World w, Content teacher, string day, string? tenant = null, ContentStatus status = ContentStatus.Published,
-        SensitivityLevel level = SensitivityLevel.Public, string region = "north", Guid[]? others = null)
+        SensitivityLevel level = SensitivityLevel.Public, string region = "north", Guid[]? others = null,
+        DateTime? at = null, string? stored = null, Guid? branch = null)
     {
+        // `stored` is the reference as written, for an id kept in a form other than the plain one.
         var data = new Dictionary<string, object>
         {
-            ["Teacher"] = teacher.Id.ToString(), ["Date"] = day, ["Hours"] = 8m, ["Region"] = region,
+            ["Teacher"] = stored ?? teacher.Id.ToString(), ["Date"] = day, ["Hours"] = 8m, ["Region"] = region,
         };
         if (others is not null)
         {
             data["Others"] = others.Select(o => o.ToString()).ToList();
         }
 
-        var entry = Entry(w.TimeEntry, data, Start, status);
+        var entry = Entry(w.TimeEntry, data, at ?? Start, status);
         entry.Sensitivity = level;
+        entry.BranchId = branch;
         await using var session = tenant is null ? Store.LightweightSession() : Store.LightweightSession(tenant);
         session.Store(entry);
         await session.SaveChangesAsync(Ct);
@@ -246,18 +249,44 @@ public class QueryWithoutTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task A_filter_on_when_the_entry_was_made_reads_it_in_UTC()
+    public async Task A_filter_on_when_the_entry_was_made_reads_it_in_UTC_down_to_the_edge_of_the_day()
     {
         var w = await SeedAsync();
-        await AddAsync(w, w.Cai, OtherDay);
+        // The window is the 2nd. Ana made one 30 seconds into it, Ben one 30 seconds before it, and
+        // Cai one 30 seconds after it, so a reader that shifted the bounds by a zone moves one of them.
+        await AddAsync(w, w.Ana, Day, at: new DateTime(2026, 12, 2, 0, 0, 30, DateTimeKind.Utc));
+        await AddAsync(w, w.Ben, Day, at: new DateTime(2026, 12, 1, 23, 59, 30, DateTimeKind.Utc));
+        await AddAsync(w, w.Cai, Day, at: new DateTime(2026, 12, 3, 0, 0, 30, DateTimeKind.Utc));
         var actor = await ReaderAsync(w);
 
-        // Every entry the seed writes was created on 2026-12-01.
-        var before = await RunAsync(Absent(w, Where("createdAt", "lt", "2026-12-01T00:00:00Z")), actor);
-        before.Count.Should().Be(3, "nothing was made before the first, so nobody has an entry there");
+        var result = await RunAsync(
+            Absent(w, Where("createdAt", "gte", "2026-12-02"), Where("createdAt", "lt", "2026-12-03")), actor);
 
-        var onTheFirst = await RunAsync(Absent(w, Where("createdAt", "gte", "2026-12-01"), Where("createdAt", "lt", "2026-12-02")), actor);
-        onTheFirst.Count.Should().Be(0, "all three teachers have an entry made that day");
+        result.Ok.Should().BeTrue(result.Refusal);
+        result.Count.Should().Be(2, "only Ana made an entry inside the 2nd");
+        Names(result).Should().Equal("Ben", "Cai");
+    }
+
+    [Theory]
+    [InlineData("N")]
+    [InlineData("B")]
+    [InlineData("P")]
+    [InlineData("U")]
+    public async Task A_reference_stored_in_any_form_a_guid_is_written_in_still_matches(string form)
+    {
+        var w = await SeedAsync();
+        var actor = await ReaderAsync(w);
+        var plain = await RunAsync(Absent(w, Where("Date", "eq", Day)), actor);
+        plain.Count.Should().Be(2, "the control: Ben and Cai have no entry on the day");
+
+        // "U" stands for the usual hyphenated form in capitals, which Guid.ToString has no letter for.
+        var written = form == "U" ? w.Cai.Id.ToString("D").ToUpperInvariant() : w.Cai.Id.ToString(form);
+        await AddAsync(w, w.Cai, Day, stored: written);
+
+        var result = await RunAsync(Absent(w, Where("Date", "eq", Day)), actor);
+
+        result.Count.Should().Be(1, $"Cai's entry names Cai as {written}");
+        Names(result).Should().Equal("Ben");
     }
 
     // ---- who may see what ------------------------------------------------------------------
@@ -329,6 +358,100 @@ public class QueryWithoutTests(IntegrationTestFixture factory)
         session.Store(user);
         await session.SaveChangesAsync(Ct);
         return user.Id;
+    }
+
+    [Fact]
+    public async Task A_time_entry_in_a_branch_the_reader_does_not_hold_does_not_count()
+    {
+        var w = await SeedAsync();
+        var actor = await ReaderAsync(w);
+        var before = await RunAsync(Absent(w, Where("Date", "eq", Day)), actor);
+        before.Count.Should().Be(2, "the control: Ana's entry counts while the type has no branches");
+
+        // Time entries become branch scoped. The reader holds no branch, so none of them can be reached.
+        await using (var session = Store.LightweightSession())
+        {
+            var type = await session.Query<ContentTypeDefinition>().FirstAsync(d => d.Name == w.TimeEntry, Ct);
+            type.BranchScoped = true;
+            session.Store(type);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await AddAsync(w, w.Cai, Day, branch: Guid.NewGuid());
+
+        var result = await RunAsync(Absent(w, Where("Date", "eq", Day)), actor);
+
+        result.Count.Should().Be(3, "every time entry is in a branch the reader does not hold, so all three teachers are without");
+        Names(result).Should().Equal("Ana", "Ben", "Cai");
+    }
+
+    [Fact]
+    public async Task A_page_of_unreadable_teachers_is_skipped_and_the_clause_still_applies_to_the_next_page()
+    {
+        var w = await SeedAsync();
+        // Ana, Ben and Cai carry no region, so a reader whose rule shows only the north cannot read them.
+        var dee = Entry(w.Teacher, new() { ["Name"] = "Dee", ["Region"] = "north" }, Start.AddMinutes(3));
+        var eli = Entry(w.Teacher, new() { ["Name"] = "Eli", ["Region"] = "north" }, Start.AddMinutes(4));
+        var fay = Entry(w.Teacher, new() { ["Name"] = "Fay", ["Region"] = "north" }, Start.AddMinutes(5));
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(dee, eli, fay);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await AddAsync(w, eli, Day);
+        var north = await NorthTeachersAsync(w);
+        var definition = Absent(w, Where("Date", "eq", Day));
+        definition.Limit = 2;
+
+        var result = await RunAsync(definition, north);
+
+        result.Ok.Should().BeTrue(result.Refusal);
+        result.Count.Should().Be(2, "Ben and Cai fill the first page and the reader may read neither");
+        Names(result).Should().Equal("Dee", "Fay");
+    }
+
+    private async Task<Guid> NorthTeachersAsync(World w)
+    {
+        var role = new Role
+        {
+            Id = Guid.NewGuid(),
+            Name = "qt" + Guid.NewGuid().ToString("n")[..10],
+            Permissions =
+            [
+                new ContentTypePermission
+                {
+                    ContentTypeSlug = w.Teacher,
+                    Read = new PermissionRule
+                    {
+                        Enabled = true,
+                        Conditions = new Dictionary<string, object> { ["Region"] = new Dictionary<string, object> { ["_eq"] = "north" } },
+                    },
+                },
+                new ContentTypePermission { ContentTypeSlug = w.TimeEntry, Read = new PermissionRule { Enabled = true } },
+            ],
+        };
+        var user = new User { Id = Guid.NewGuid(), Username = role.Name, Email = role.Name + "@example.com", RoleIds = [role.Id] };
+
+        await using var session = Store.LightweightSession();
+        session.Store(role);
+        session.Store(user);
+        await session.SaveChangesAsync(Ct);
+        return user.Id;
+    }
+
+    [Fact]
+    public async Task A_run_with_no_user_reads_both_types_as_anonymous()
+    {
+        var w = await SeedAsync();
+        await AddAsync(w, w.Cai, Day, level: SensitivityLevel.Hidden);
+
+        // Nobody behind the run, as a scheduled step has: Public fields and documents only.
+        var result = await RunAsync(Absent(w, Where("Date", "eq", Day)), Guid.Empty);
+
+        result.Ok.Should().BeTrue(result.Refusal);
+        result.Count.Should().Be(2, "Cai's only entry on the day is Hidden, which an anonymous run does not see");
+        Names(result).Should().Equal("Ben", "Cai");
     }
 
     // ---- save refuses ----------------------------------------------------------------------
@@ -488,12 +611,23 @@ public class QueryWithoutTests(IntegrationTestFixture factory)
         var saved = await admin.PostAsJsonAsync("/api/queries", new { name = "Absent", slug = flow.QuerySlug, text }, Ct);
         var body = await saved.Content.ReadAsStringAsync(Ct);
         saved.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        Guid savedId;
         using (var doc = JsonDocument.Parse(body))
         {
+            savedId = doc.RootElement.GetProperty("id").GetGuid();
             doc.RootElement.GetProperty("without").GetProperty("contentType").GetString().Should().Be(visit);
             doc.RootElement.GetProperty("without").GetProperty("field").GetString().Should().Be("Student");
             doc.RootElement.GetProperty("without").GetProperty("filters").GetArrayLength().Should().Be(1);
             doc.RootElement.GetProperty("text").GetString().Should().Be(text, "the text form prints the clause back");
+        }
+
+        await using (var audit = Store.QuerySession())
+        {
+            var recorded = await audit.Query<AuditEvent>()
+                .Where(e => e.Action == "query.created" && e.TargetId == savedId.ToString()).ToListAsync(Ct);
+            recorded.Should().ContainSingle();
+            recorded[0].Metadata!["without"].ToString().Should().Be($"{visit}.Student", "the audit names the other type and field");
+            recorded[0].Metadata!.Values.Select(v => v.ToString()).Should().NotContain(v => v!.Contains(Day), "and never a filter value");
         }
 
         var preview = await (await admin.PostAsync($"/api/queries/{flow.QuerySlug}/preview", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);

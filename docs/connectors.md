@@ -520,10 +520,20 @@ As JSON, next to the other parts of the query:
   tells the reader nothing about an entry they cannot read: a teacher whose only time entry is hidden
   from the reader comes back as having none. Archived entries count like any status unless a filter
   on `status` leaves them out, and an erased entry is gone.
-- The query runs as a user: the previewing user, or the user behind a workflow event. A request or
-  connector reads as nobody with grants, so it refuses a query with `without`, and so does an
-  aggregate query (it cannot be saved with one).
+- The query runs as a user: the previewing user, or the user behind a workflow event. A run with no
+  reader at all, a request or a connector, refuses a query with `without`, and a Request step that
+  sends the rows of one is refused when the workflow is saved. A run by the system, such as a
+  scheduled step with no user behind it, reads as anonymous on both types: Public fields and
+  documents only, and the other type's Read rules are not applied, the same as the queried type is
+  read. An aggregate query cannot be saved with a `without`.
+- A reference is matched however it was stored: lower or upper case, with or without hyphens, or in
+  braces.
 - Times in a `createdAt` or `updatedAt` filter are UTC.
+- Cost: each page of a run scans the visible entries of the other type that pass its filters. On a
+  large type, filter it, for example with a date window.
+- Downgrading: a release before this one ignores `without` and returns every row, which answers the
+  opposite question. An older console that saves a query it loaded drops the clause the same way.
+  Remove or disable the saved queries that have a `without` before a downgrade.
 
 ## The Query workflow step
 

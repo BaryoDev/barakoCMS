@@ -27,6 +27,10 @@ internal sealed record WithoutPlan(
 
 internal sealed partial class QueryRunner
 {
+    /// <summary>Why a run with no reader at all, a request or a connector, cannot use a without clause.</summary>
+    internal const string WithoutNeedsAReader =
+        "A query with a without clause is read as a user, so it cannot be used by a request or a connector.";
+
     /// <summary>
     /// Checks a without clause, or returns why it cannot be used. The other type, its reference field
     /// and every filter on it are held to what this reader may read, the same rules a query on that
@@ -41,7 +45,7 @@ internal sealed partial class QueryRunner
         // grants, and a grant names fields of one type, so there is no reader to judge the other by.
         if (reader is null || context is null || permissions is null)
         {
-            return (null, "A query with a without clause is read as a user, so it cannot be used by a request or a connector.");
+            return (null, WithoutNeedsAReader);
         }
 
         if (!QueryText.IsFieldName(without.ContentType, allowDot: false) || !QueryText.IsFieldName(without.Field, allowDot: false))
@@ -104,6 +108,9 @@ internal sealed partial class QueryRunner
     /// filters, the read rules and the branch condition are written against, and the reference is
     /// compared outside it, where <c>d</c> is the queried entry again. Every value is a parameter.
     ///
+    /// A stored reference is any form <c>Guid.TryParse</c> accepts (no hyphens, braces, capitals), so
+    /// both sides are compared with the hyphens, brackets and spaces taken out and in lower case.
+    ///
     /// An entry of the other type counts only when this reader may see it: its tenant, its level, the
     /// reader's read rules and its branch. An entry the reader cannot see is treated as one that is not
     /// there, so a row's presence in the answer says nothing about it.
@@ -162,7 +169,7 @@ internal sealed partial class QueryRunner
             args.AddRange(values);
         }
 
-        sql.Append(") b WHERE b.ref = d.id::text)");
+        sql.Append(") b WHERE translate(b.ref, '{}()- ', '') = replace(d.id::text, '-', ''))");
         return (sql.ToString(), args.ToArray(), null);
     }
 
