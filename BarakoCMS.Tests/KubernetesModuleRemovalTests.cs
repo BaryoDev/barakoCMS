@@ -96,6 +96,36 @@ public class KubernetesModuleRemovalTests
         (await StoredAsync(key))!.Value.Should().Be(value);
     }
 
+    /// <summary>
+    /// Turning off is for a row that exists. With none, saving false would only leave a junk row
+    /// behind a switch that cannot do anything.
+    /// </summary>
+    [Theory]
+    [InlineData("false")]
+    [InlineData("")]
+    public async Task Turning_off_a_switch_that_was_never_stored_is_refused_and_writes_nothing(string value)
+    {
+        var client = await ClientAsync("SuperAdmin");
+        var key = $"Kubernetes__{Guid.NewGuid():N}";
+
+        var response = await client.PostAsJsonAsync("/api/settings", new { key, value }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await StoredAsync(key)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_key_written_with_a_colon_is_refused_the_same_way()
+    {
+        var client = await ClientAsync("SuperAdmin");
+        var key = $"Kubernetes:{Guid.NewGuid():N}";
+
+        var response = await client.PostAsJsonAsync("/api/settings", new { key, value = "true" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await StoredAsync(key)).Should().BeNull();
+    }
+
     [Fact]
     public async Task A_key_that_only_starts_with_the_module_name_is_saved()
     {

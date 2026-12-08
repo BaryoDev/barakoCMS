@@ -7,7 +7,8 @@
 #   2. The Suite is booted and its document fetched (scripts/openapi-fetch.sh).
 #   3. The gate is shown to fail on a rename planted in that document.
 #   4. With a base ref: if this change edits the baseline, the edit is printed for the reviewer,
-#      and an edit that is itself breaking must move a contract version in the same diff.
+#      and an edit that is itself breaking must move a contract version in the same diff, unless
+#      the coming release has already moved a core number (one move per release).
 #   5. The served document is diffed against the baseline. A break fails. An addition passes this
 #      gate and is listed. The openapi job in ci.yml then runs scripts/openapi-release-check.sh with
 #      the baseline, which fails until the baseline is refreshed in the same change.
@@ -66,10 +67,12 @@ if [ -n "$BASE_REF" ]; then
             if ! bash scripts/openapi-diff.sh "$OUT_DIR/base-baseline.json" "$BASELINE" >/dev/null 2>&1; then
                 # CLAUDE.md section 6: a breaking HTTP change moves ApiContract.Version (or the
                 # delivery number beside it), or the HttpContractVersion of the module that broke.
-                # The number has to go up; see scripts/contract-versions.py for which ones count.
+                # The number has to go up, or a core number must already be above its value at the
+                # latest release tag (the move for the coming release is pending). The script prints
+                # which case applied; see scripts/contract-versions.py for which numbers count.
                 python3 scripts/contract-versions.py "$merge_base" \
                     || fail "the baseline accepts a breaking change, but no HTTP contract version went up (CLAUDE.md section 6)"
-                echo "the baseline accepts a breaking change, and a contract version moved with it"
+                echo "the baseline accepts a breaking change, and a contract version moved for it (see above)"
             fi
         fi
     else

@@ -67,8 +67,9 @@ from a 6.x release. That a minor's files only add is a review rule.
 route. `ApiContract.DeliveryVersion` covers the routes under `/api/public/`. A module's
 `HttpContractVersion` covers its own endpoints. They show in the `X-Api-Contract-Version` and
 `X-Delivery-Contract-Version` response headers and in `/api/meta`. A baseline edit that is itself
-breaking fails the gate unless one of them goes up in the same change
-(`scripts/contract-versions.py` reads them). `ContractSurfaceVersionTests`,
+breaking fails the gate unless one of them goes up in the same change, or a core number is already
+above its value at the latest release tag, because a release moves a number once
+(`scripts/contract-versions.py` reads them and says which case applied). `ContractSurfaceVersionTests`,
 `ApiContractVersionHeaderTests` and `ModuleHttpContractVersionTests` pin the numbers and the headers.
 Read these numbers before you upgrade: if one moved, something on that surface broke.
 

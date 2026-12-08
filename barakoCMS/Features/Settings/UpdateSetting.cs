@@ -40,8 +40,6 @@ internal class UpdateSettingEndpoint(
             ThrowError(PlatformScope.DeploymentWideMessage, 403);
         }
 
-        RefuseUnloadedModuleSetting(req);
-
         // Nothing makes a key unique, so the read and the insert share one transaction under a lock
         // on the key, and two first saves of one key cannot both find nothing.
         await session.BeginTransactionAsync(ct);
@@ -50,6 +48,8 @@ internal class UpdateSettingEndpoint(
 
         var setting = await session.Query<SystemSetting>()
             .FirstOrDefaultAsync(s => s.Key == req.Key, ct);
+
+        RefuseUnloadedModuleSetting(req, setting);
 
         // Everything stored here is written in plaintext and handed back in full by GET
         // /api/settings. That is fine for a feature flag and wrong for a credential, and the screen
@@ -103,12 +103,13 @@ internal class UpdateSettingEndpoint(
 
     // A setting of a module that is not loaded changes nothing, and saving it would read as if it
     // had. Refused before anything is stored, naming the package that makes it work. Clearing a
-    // value, or saving false, still goes through: a row stored while the module was loaded has no
-    // other way out once it is gone.
-    private void RefuseUnloadedModuleSetting(UpdateSettingRequest req)
+    // value, or saving false, still goes through for a row that already exists: one stored while the
+    // module was loaded has no other way out once it is gone. A new row would only be junk.
+    private void RefuseUnloadedModuleSetting(UpdateSettingRequest req, SystemSetting? existing)
     {
+        var turnsOffStoredRow = existing is not null && KubernetesModuleCheck.TurnsOff(req.Value);
         if (KubernetesModuleCheck.IsModuleSetting(req.Key)
-            && !KubernetesModuleCheck.TurnsOff(req.Value)
+            && !turnsOffStoredRow
             && !KubernetesModuleCheck.IsLoaded(modules))
         {
             ThrowError(KubernetesModuleCheck.RefusalFor(req.Key), 400);

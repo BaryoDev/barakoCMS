@@ -7,6 +7,13 @@ module (BarakoCMS.*, tests excluded) a literal `HttpContractVersion => N`, or th
 are ignored. A module whose whole project was deleted since the base commit counts as raised: its
 routes are gone with it, and consumers see it leave /api/meta/describe. Used by scripts/openapi-contract-check.sh when a baseline edit is itself breaking.
 
+It also exits 0 when a core number (ApiContract.Version or ApiContract.DeliveryVersion) at the base
+commit is already above the same number at the latest release tag reachable from it. The rule is one
+move per release, so once the coming release has moved a number, a later breaking edit in the same
+cycle does not have to move it again. Without a release tag the check is the plain comparison above.
+Both core numbers are treated alike, because the gate cannot tell which surface a baseline edit broke.
+The line printed says which case applied.
+
 Usage: scripts/contract-versions.py <base commit>
 """
 
@@ -73,6 +80,28 @@ def removed_modules(base):
     return gone
 
 
+def latest_release_tag(base):
+    # Release tags only (v5.9.0), so a prerelease tag does not stand in for the last release.
+    shown = subprocess.run(
+        ["git", "-C", ROOT, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", "*-*", base],
+        capture_output=True, text=True)
+    return shown.stdout.strip() if shown.returncode == 0 else ""
+
+
+def pending_core_moves(base):
+    """Core numbers already above their value at the latest release tag, as printable lines."""
+    tag = latest_release_tag(base)
+    if not tag:
+        return []
+    at_base = subprocess.run(["git", "-C", ROOT, "show", f"{base}:{CORE}"], capture_output=True, text=True)
+    at_tag = subprocess.run(["git", "-C", ROOT, "show", f"{tag}:{CORE}"], capture_output=True, text=True)
+    if at_base.returncode != 0 or at_tag.returncode != 0:
+        return []
+    now, then = numbers(at_base.stdout, CORE), numbers(at_tag.stdout, CORE)
+    return [f"{key} is {value} at the base and {then[key]} at {tag}"
+            for key, value in now.items() if key in then and value > then[key]]
+
+
 def main():
     base = sys.argv[1]
     raised = removed_modules(base)
@@ -88,7 +117,14 @@ def main():
                 raised.append(f"{key}: {before[key]} -> {value}")
     for line in raised:
         print(f"contract version raised: {line}")
-    return 0 if raised else 1
+    if raised:
+        return 0
+    pending = pending_core_moves(base)
+    for line in pending:
+        print(f"contract version already moved for the coming release: {line}")
+    if not pending:
+        print("no contract version went up, and none is pending since the latest release tag")
+    return 0 if pending else 1
 
 
 if __name__ == "__main__":

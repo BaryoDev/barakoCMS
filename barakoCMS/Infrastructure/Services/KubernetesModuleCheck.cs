@@ -39,10 +39,15 @@ internal static class KubernetesModuleCheck
     public static bool IsLoaded(IEnumerable<IBarakoModule> running) =>
         running.Any(m => string.Equals(m.Name, ModuleName, StringComparison.Ordinal));
 
+    /// <summary>The key a saved setting uses. The module reads this one through <c>IConfigurationService</c>.</summary>
+    public const string StoredEnabledKey = "Kubernetes__Enabled";
+
+    /// <summary>A value that is not a boolean is read as off, the way the monitor itself reads it.</summary>
+    public static bool IsOn(string? value) => bool.TryParse(value, out var on) && on;
+
     public static void WarnIfMissing(IServiceCollection services, IConfiguration configuration)
     {
-        // A value that is not a boolean is read as off, the way the monitor itself reads it.
-        if (!bool.TryParse(configuration[EnabledSetting], out var enabled) || !enabled)
+        if (!IsOn(configuration[EnabledSetting]))
             return;
 
         var running = services

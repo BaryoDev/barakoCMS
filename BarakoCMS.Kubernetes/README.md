@@ -68,8 +68,9 @@ it.
 
 On a host that does not run it, which includes both published images, the route answers 404, and `POST /api/settings` refuses a
 `Kubernetes__` key with a message naming this package (saving `false` or an empty value is still
-accepted, so a stored switch can be turned off). If `Kubernetes:Enabled` is `true` and the module is
-not loaded, the API logs one warning at startup that names this package.
+accepted for a switch that is already stored, so it can be turned off). If `Kubernetes:Enabled` is
+`true` in configuration, or was saved as a setting, and the module is not loaded, the API logs one
+warning at startup that names this package.
 
 ## Compatibility
 

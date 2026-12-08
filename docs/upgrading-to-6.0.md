@@ -145,9 +145,12 @@ dotnet add package BarakoCMS.Kubernetes
 
 If `BarakoCMS:Modules:Enabled` is set, add `Kubernetes` to it. The `Kubernetes__Enabled` switch is
 unchanged and still off by default. Without the module, a host that has `Kubernetes:Enabled` set to
-`true` logs one warning at startup naming the package, and `POST /api/settings` refuses a
+`true`, in configuration or as a setting saved through `POST /api/settings`, logs one warning at startup
+naming the package, and `POST /api/settings` refuses a
 `Kubernetes__` key with a message that names it. Saving `false`, or an empty value, is still
-accepted, so a switch stored earlier can be turned off. barakoBrew already hides its Kubernetes panel
+accepted for a switch that was stored earlier, so it can be turned off. The monitor and the client
+provider log under `BarakoCMS.Kubernetes` now, so move any Serilog override you had for
+`barakoCMS.Infrastructure.Services`. barakoBrew already hides its Kubernetes panel
 on a 404 from the route, so the console needs no change.
 
 ## Limits and checks that start differently
