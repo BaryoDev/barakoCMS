@@ -190,9 +190,6 @@ public sealed class SeededRolesTests(IntegrationTestFixture fixture)
         SystemRoles.Contains(DataSeeder.DemoHrRoleId).Should().BeTrue(
             "a database that already holds the role must still refuse to delete it");
 
-#pragma warning disable CS0618
-        DataSeeder.HRRoleId.Should().Be(DataSeeder.DemoHrRoleId);
-        SystemRoles.HRRoleId.Should().Be(DataSeeder.DemoHrRoleId);
-#pragma warning restore CS0618
+        DataSeeder.DemoHrRoleId.Should().Be(Guid.Parse("00000000-0000-0000-0000-000000000003"));
     }
 }

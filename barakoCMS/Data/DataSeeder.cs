@@ -93,10 +93,6 @@ public static class DataSeeder
     /// <summary>The id the demo HR role is seeded under, and the id an older database holds it under.</summary>
     internal static readonly Guid DemoHrRoleId = Guid.Parse("00000000-0000-0000-0000-000000000003");
 
-    // Declared after DemoHrRoleId: static fields initialise in the order written.
-    [Obsolete("HR is a demo role, seeded only with the demo content, and no gate keys on its id. "
-            + "Removal planned for barakoCMS 6.0.")]
-    public static readonly Guid HRRoleId = DemoHrRoleId;
     public static readonly Guid UserRoleId = barakoCMS.Models.SystemRoles.UserRoleId;
 
     internal static async Task SeedRolesAsync(IDocumentSession session)

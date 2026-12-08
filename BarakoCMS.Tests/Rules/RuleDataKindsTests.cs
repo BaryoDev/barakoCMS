@@ -97,6 +97,80 @@ public class RuleDataKindsTests(IntegrationTestFixture host)
         (await RunAsync(host, type, Data(("OrderCode", "V3")))).Passed.Should().BeFalse();
     }
 
+    private async Task<bool> RelatedPassesAsync(string target, string state, string kind = "related")
+    {
+        var condition = new RuleCondition { Kind = kind, ContentType = target, State = state, Op = "eq", Value = "1" };
+        return (await RunAsync(host, await TypeAsync(host, Rule("order", condition)), Data())).Passed;
+    }
+
+    [Fact]
+    public async Task Related_reads_an_entry_with_no_stored_state_as_the_initial_state()
+    {
+        var orders = await LifecycleTypeAsync(host, "Open");
+        await StoreAsync(host, orders, new() { ["Code"] = "V1" });
+
+        (await RelatedPassesAsync(orders, "Open")).Should().BeTrue();
+        (await RelatedPassesAsync(orders, "Closed,Open")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Related_matches_the_initial_state_ignoring_case()
+    {
+        var orders = await LifecycleTypeAsync(host, "Open");
+        await StoreAsync(host, orders, new() { ["Code"] = "V1" });
+
+        (await RelatedPassesAsync(orders, "OPEN")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Related_does_not_read_an_entry_with_no_stored_state_as_another_state()
+    {
+        var orders = await LifecycleTypeAsync(host, "Open");
+        await StoreAsync(host, orders, new() { ["Code"] = "V1" });
+
+        (await RelatedPassesAsync(orders, "Closed")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Related_gives_an_entry_of_a_type_with_no_lifecycle_no_state()
+    {
+        var orders = Other();
+        await StoreAsync(host, orders, new() { ["Code"] = "V1" });
+
+        (await RelatedPassesAsync(orders, "Open")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Related_with_a_where_and_a_state_matches_only_the_row_that_fits_both()
+    {
+        var orders = await LifecycleTypeAsync(host, "Open");
+        await StoreAsync(host, orders, new() { ["Code"] = "V1" });
+        await StoreAsync(host, orders, new() { ["Code"] = "V2" });
+        async Task<bool> PassesAsync(string code, string state, string kind = "related", string value = "1")
+        {
+            var condition = new RuleCondition
+            {
+                Kind = kind, ContentType = orders, Where = "Code={{OrderCode}}", State = state, Op = "eq", Value = value,
+            };
+            return (await RunAsync(host, await TypeAsync(host, Rule("order", condition)), Data(("OrderCode", code)))).Passed;
+        }
+
+        (await PassesAsync("V1", "Open")).Should().BeTrue();
+        (await PassesAsync("V1", "Closed")).Should().BeFalse();
+        (await PassesAsync("V3", "Open")).Should().BeFalse();
+        (await PassesAsync("V1", "Open", "count", "1")).Should().BeTrue("the second row fails the where and is not counted");
+    }
+
+    [Fact]
+    public async Task Count_reads_an_entry_with_no_stored_state_as_the_initial_state()
+    {
+        var orders = await LifecycleTypeAsync(host, "Open");
+        await StoreAsync(host, orders, new() { ["Code"] = "V1" });
+        await StoreAsync(host, orders, new() { ["Code"] = "V2" }, "Closed");
+
+        (await RelatedPassesAsync(orders, "Open", "count")).Should().BeTrue();
+    }
+
     [Fact]
     public async Task Count_and_sum_compare_against_a_limit()
     {

@@ -199,6 +199,17 @@ section separator, and a file wins over an environment value. If a directory by 
 on your host with files in it, they now apply. A custom host opts in with
 `builder.Configuration.AddSecretFilesFromEnvironment()` right after `WebApplication.CreateBuilder`.
 
+**Rules read an entry that was never moved as being in its type's initial state
+([#1393](https://github.com/BaryoDev/barakoCMS/issues/1393)).** An entry with no stored lifecycle
+state, one written before its type declared a lifecycle, used to match no state in a rule. A rule
+with `inState` set to the initial state skipped it on an update, a `state` condition read it as
+empty, and a `related`, `count` or `sum` condition with `state` set to the initial state did not
+count it, including through `ref`. It now matches the initial state, ignoring case, the way the
+transition gate and the schedule sweep read it. A rule that never fired for such an entry can start
+to, and one that refused nothing can start to refuse. A create is unchanged. Before you upgrade,
+list the rules that name your types' initial states and check each one against entries that were
+never moved.
+
 Options added in 6.0 that change nothing until you set them: `Content:RequireContentType`, which
 refuses an entry whose content type has no definition
 ([#1472](https://github.com/BaryoDev/barakoCMS/pull/1472)), and the console card parts in
@@ -362,25 +373,32 @@ This section lands with #1384 and is not in the code yet.
 
 ### Tenant, roles, files and middleware (#1384)
 
-This section lands with #1384 and is not in the code yet.
+Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
+`DeliveryCache.PurgeTags` and the portability routes (#1501). Not in the code yet: the `Tenant`
+fields, the `LegacyRoles` fields, the files changes and the `/api/schemas` alias. They land with the
+rest of #1384.
 
 - `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email` and `ContactUrl`:
   read the field of the same name on the tenant's site entry. `Tenant.Branding`: put a site's
   colours and theme in the tenant's site entry. `Tenant.IsActive`: read `Tenant.Status`. A stored
   tenant that still carries those fields loads.
-- `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId`: use `DemoHrRoleId`. The role itself stays.
+- `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId` (removed): the demo HR role and its id stay, and
+  stored data is unchanged. Use `DemoHrRoleId` inside core, or the id
+  `00000000-0000-0000-0000-000000000003` in a module.
 - `LegacyRoles` in `AiCapabilities`, `DiagnosticsCapabilities`, `FeatureFlagCapabilities`,
   `FileCapabilities`, `ImportCapabilities` and `PortabilityCapabilities`: read the capability
   defaults instead.
 - Files: `ImageSharpResizer` becomes `SkiaImageResizer`, and the `ImageVariants` constructor
   without a `FileStorageResolver` is replaced by the one that takes it.
 - Portability: `GET /api/portability/export` and `POST /api/portability/import`, with
-  `PortabilityBundle`, `ContentRecord`, `ImportRequest` and `ImportReport`, are removed. Use
+  `PortabilityBundle` and `ImportRequest`, are removed, and `ContentRecord` and `ImportReport` are
+  no longer public. Use
   `GET /api/config/export` and `POST /api/config/plan` and `/api/config/apply`, which carry the
   `contentTypes` and `contents` sections in one document. See
   [Exporting and importing content](#exporting-and-importing-content).
-- `PerformanceMiddleware`: remove it from a pipeline you built by hand. Nothing in the host uses it.
-- `DeliveryCache.PurgeTags`: remove the call. Purge on publish computes its tags with
+- `PerformanceMiddleware` (removed): remove it from a pipeline you built by hand. Nothing in the host
+  uses it.
+- `DeliveryCache.PurgeTags` (removed): remove the call. Purge on publish computes its tags with
   `DeliveryTagSet.ForCommitAsync`.
 - The `/api/schemas` alias of `GET /api/content-types` was deprecated until 6.0. Call
   `/api/content-types`.

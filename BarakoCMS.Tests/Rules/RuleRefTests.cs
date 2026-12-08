@@ -100,6 +100,64 @@ public class RuleRefTests(IntegrationTestFixture host)
         (await PassesAsync(related, data)).Should().BeTrue();
     }
 
+    private async Task<Dictionary<string, object?>> NeverMovedOrderAsync()
+    {
+        var type = await LifecycleTypeAsync(host, "Open");
+        var id = await StoreAsync(host, type, new() { ["MedCertDays"] = 2 });
+        return Data(("OrderId", id.ToString()));
+    }
+
+    [Fact]
+    public async Task Ref_reads_an_entry_with_no_stored_state_as_the_initial_state_of_its_own_type()
+    {
+        var data = await NeverMovedOrderAsync();
+
+        (await PassesAsync(On("state", value: "Open"), data)).Should().BeTrue();
+        (await PassesAsync(On("state", value: "OPEN"), data)).Should().BeTrue();
+        var related = On("related");
+        related.State = "Closed,Open";
+        (await PassesAsync(related, data)).Should().BeTrue();
+        related.State = "open";
+        (await PassesAsync(related, data)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Ref_does_not_read_an_entry_with_no_stored_state_as_another_state()
+    {
+        var data = await NeverMovedOrderAsync();
+        var related = On("related");
+        related.State = "Closed";
+
+        (await PassesAsync(On("state", value: "Closed"), data)).Should().BeFalse();
+        (await PassesAsync(related, data)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Ref_gives_an_entry_of_a_type_with_no_lifecycle_no_state()
+    {
+        var id = await StoreAsync(host, Name("order"), new() { ["MedCertDays"] = 2 });
+        var data = Data(("OrderId", id.ToString()));
+        var related = On("related");
+        related.State = "Open";
+
+        (await PassesAsync(related, data)).Should().BeFalse();
+        (await PassesAsync(On("state", "", "empty"), data)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Sum_reads_the_ref_entry_in_its_initial_state_when_none_is_stored()
+    {
+        var data = await NeverMovedOrderAsync();
+        var sum = On("sum", value: "2");
+        sum.Sum = "MedCertDays";
+        sum.State = "Open";
+
+        (await PassesAsync(sum, data)).Should().BeTrue();
+        sum.State = "Closed";
+        sum.Value = "0";
+        (await PassesAsync(sum, data)).Should().BeTrue();
+    }
+
     [Fact]
     public async Task Sum_reads_a_list_on_the_ref_entry()
     {

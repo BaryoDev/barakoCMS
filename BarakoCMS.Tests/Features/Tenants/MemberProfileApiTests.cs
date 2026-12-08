@@ -5,6 +5,7 @@ using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using barakoCMS.Data;
 using barakoCMS.Models;
 
 namespace BarakoCMS.Tests.Features.Tenants;
@@ -391,12 +392,12 @@ public class MemberProfileApiTests
         // The first one's write, which is what both member routes queue for a request with no profile.
         await global::barakoCMS.Features.Tenants.Members.Members.ChangeAsync(
             session, new System.Security.Claims.ClaimsPrincipal(), "tenant.member.updated", read,
-            [SystemRoles.HRRoleId], MembershipStatus.Active, profile: null,
+            [DataSeeder.DemoHrRoleId], MembershipStatus.Active, profile: null,
             new Dictionary<string, object>(), CancellationToken.None);
         await session.SaveChangesAsync();
 
         var row = await RowAsync(member, slug);
-        row.RoleIds.Should().Equal(SystemRoles.HRRoleId);
+        row.RoleIds.Should().Equal(DataSeeder.DemoHrRoleId);
         row.Profile.Should().BeEmpty("a write that carries no profile cannot put one back");
     }
 
