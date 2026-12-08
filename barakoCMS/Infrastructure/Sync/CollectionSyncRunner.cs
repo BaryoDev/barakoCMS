@@ -373,7 +373,7 @@ internal sealed class CollectionSyncRunner(
                 : (null, Describe(feedResult), false);
         }
 
-        var definition = await session.Query<RequestDefinition>()
+        var definition = await session.Query<RequestDefinition>().Live()
             .FirstOrDefaultAsync(r => r.Slug == sync.RequestSlug, ct);
 
         if (definition is null)

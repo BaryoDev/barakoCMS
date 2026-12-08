@@ -64,6 +64,17 @@ internal static class RequestKit
         await session.SaveChangesAsync(Ct);
     }
 
+    /// <summary>Marks the request deleted straight in the store, as a delete does.</summary>
+    public static async Task MarkRequestDeletedAsync(IntegrationTestFixture fixture, RequestDefinition definition)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var stored = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == definition.Slug, Ct);
+        stored.DeletedAt = DateTime.UtcNow;
+        session.Store(stored);
+        await session.SaveChangesAsync(Ct);
+    }
+
     public static RequestDefinition Definition(Subject subject, string? body, string path = "/in") => new()
     {
         Id = Guid.NewGuid(),
