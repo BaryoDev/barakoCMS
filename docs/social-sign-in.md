@@ -88,7 +88,7 @@ A code:
 - works only for the club it was started in. A caller that sends `X-Tenant` must send that club
   (compared trimmed and in lower case, and a sign-in started with no club is the `default` tenant).
   Any other value is refused like every other refusal, and the code is not used up, so the right
-  caller can still use it. A caller that sends no `X-Tenant`, such as the admin console, is not
+  caller can still use it. A caller that sends no `X-Tenant`, such as a script, is not
   checked,
 - is stored as a SHA-256 hash. The tokens in the row are encrypted with a key derived from the code,
   so the table alone opens nothing, and the payload is cleared once the code is used.
@@ -96,6 +96,17 @@ A code:
 Starting a sign-in stores nothing. A row exists only after a provider has vouched for a sign-in.
 Expired rows are deleted in bounded batches at most once a minute, and no more than 5000 live codes
 exist at once; past that a callback sends the person back to the login page to try again.
+
+### The cookie names
+
+The state and club cookies of the Google, GitHub, Facebook and LinkedIn start routes are
+`__Host-gg_state`, `__Host-gg_club`, and the same with `gh`, `fb` and `li`, like the OpenID Connect
+ones already were. They are set with `Path=/`, Secure and no `Domain`, and a callback expires them with
+the same attributes. The old unprefixed names are not read, with the handoff on or off: a sign-in
+started before the upgrade and finished after it lands on the login page with the link-expired message,
+and the person signs in again. A cookie another subdomain plants under an old name is ignored. Under one
+name the server could not tell a planted cookie from the real one: ASP.NET Core returns the last of two
+cookies with the same name, and the browser decides their order.
 
 ### The device cookie name
 
@@ -114,8 +125,8 @@ What to do when upgrading:
 - A sign-in started before the API upgrade, and finished after it, is turned back (the callback
   sends the person to the login page, or the exchange answers `400`) and the person signs in
   again. This lasts as long as the old cookie does, ten minutes.
-- Over plain `http` the browser needs to accept a Secure cookie. Chrome and Firefox do for
-  `localhost`, as they did for the old name, which was Secure too.
+- Browsers differ on whether they store a host-prefixed cookie over plain `http` on `localhost`.
+  Run local sign-in with the code handoff over `https`.
 
 The change adds the tables `social_handoff_codes` and `facebook_deletion_requests`. Production runs
 with `AutoCreate.CreateOnly`, so apply `migrations/5.5.0/1270-external-auth-social-handoff.sql`

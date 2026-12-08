@@ -121,8 +121,8 @@ public class ExternalAuthCallbackTests
     private static string StateCookieFrom(HttpResponseMessage start)
     {
         var cookie = start.Headers.GetValues("Set-Cookie")
-            .First(c => c.StartsWith("gh_state=", StringComparison.Ordinal));
-        return cookie.Split(';')[0]["gh_state=".Length..];
+            .First(c => c.StartsWith("__Host-gh_state=", StringComparison.Ordinal));
+        return cookie.Split(';')[0]["__Host-gh_state=".Length..];
     }
 
     private static async Task<HttpResponseMessage> CallbackAsync(
@@ -131,7 +131,7 @@ public class ExternalAuthCallbackTests
         var request = new HttpRequestMessage(
             HttpMethod.Get, $"/api/auth/github/callback?code={code}&state={state}");
         if (stateCookie is not null)
-            request.Headers.Add("Cookie", $"gh_state={stateCookie}; gh_club=");
+            request.Headers.Add("Cookie", $"__Host-gh_state={stateCookie}; __Host-gh_club=");
         return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 

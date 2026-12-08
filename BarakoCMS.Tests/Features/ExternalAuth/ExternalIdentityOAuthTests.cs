@@ -168,7 +168,7 @@ public class ExternalIdentityOAuthTests
     {
         var prefix = provider switch { "google" => "gg", "facebook" => "fb", _ => "gh" };
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/auth/{provider}/callback?code=good&state=s1");
-        request.Headers.Add("Cookie", $"{prefix}_state=s1; {prefix}_club={club}");
+        request.Headers.Add("Cookie", $"__Host-{prefix}_state=s1; __Host-{prefix}_club={club}");
         return await Client().SendAsync(request, Ct);
     }
 

@@ -35,8 +35,8 @@ public sealed class ExternalAuthModule : IBarakoModule
 
     // 2: a provider name, client secret or nonce that ends with a line feed is refused where it
     // used to be accepted.
-    // 3: the exchange reads the device cookie as __Host-social_device only, and refuses a caller whose
-    // X-Tenant is not the club the sign-in started in.
+    // 3: the device, state and club cookies carry the __Host- prefix and the old names are not read,
+    // and the exchange refuses a caller whose X-Tenant is not the club the sign-in started in.
     public int HttpContractVersion => 3;
 
     public string? Category => ModuleCategory.Access;

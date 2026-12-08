@@ -43,12 +43,11 @@ internal sealed record SocialHandoffOutcome(
 /// Off unless <c>ExternalAuth:CodeHandoff</c> is true, so the redirect with the tokens in the
 /// fragment stays the default. The device is the browser that started the sign-in: the start route
 /// sets a random cookie, and the exchange must present it. A frontend that exchanges from its own
-/// server forwards that cookie. The cookie name carries the <c>__Host-</c> prefix, so a browser
-/// refuses to store one a sibling subdomain tries to set with a Domain. No other name is read: an
-/// old-name fallback would hand the choice of device back to whoever can plant a cookie, because the
-/// prefixed cookie is absent for anyone who is not mid sign-in. Starting stores nothing. A code is only stored once a provider has
-/// vouched for a sign-in, it lives <see cref="Lifetime"/>, expired rows are purged in bounded
-/// batches, and no more than <see cref="MaxLive"/> live codes exist at once.
+/// server forwards that cookie. The cookie name has the <c>__Host-</c> prefix, which a browser only
+/// accepts from the exact host, and no other name is read: a fallback to an old name would let a
+/// cookie set by another subdomain choose the device. Starting stores nothing. A code is only
+/// stored once a provider has vouched for a sign-in, it lives <see cref="Lifetime"/>, expired rows
+/// are purged in bounded batches, and no more than <see cref="MaxLive"/> live codes exist at once.
 /// </remarks>
 internal static class SocialHandoff
 {

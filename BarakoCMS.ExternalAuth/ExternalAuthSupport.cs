@@ -34,7 +34,7 @@ public static class ExternalAuthSupport
     /// <summary>
     /// The start of a provider's redirect flow: refuses (null) when the provider is off or not allowed
     /// for the club, otherwise sets the state and club cookies, binds the device and returns both for
-    /// the authorization URL. The cookie names are <c>{cookiePrefix}_state</c> and <c>{cookiePrefix}_club</c>.
+    /// the authorization URL. The cookie names are <see cref="StateCookie"/> and <see cref="ClubCookie"/>.
     /// </summary>
     internal static async Task<(string State, string Club)?> BeginAsync(
         HttpContext http, IConfiguration config, IQuerySession session, string? clubQuery,
@@ -44,11 +44,20 @@ public static class ExternalAuthSupport
         var club = (clubQuery ?? "").Trim().ToLowerInvariant();
         if (!await ExternalProviders.AllowedAsync(session, club, provider, ct)) return null;
         var state = NewState();
-        http.Response.Cookies.Append($"{cookiePrefix}_state", state, ShortCookie());
-        http.Response.Cookies.Append($"{cookiePrefix}_club", club, ShortCookie());
+        http.Response.Cookies.Append(StateCookie(cookiePrefix), state, ShortCookie());
+        http.Response.Cookies.Append(ClubCookie(cookiePrefix), club, ShortCookie());
         SocialHandoff.BindDevice(http, config);
         return (state, club);
     }
+
+    /// <summary>
+    /// The state and club cookie names of a provider's redirect flow. <c>__Host-</c> makes a browser
+    /// refuse one that another subdomain sets with a Domain, and the old unprefixed names are never
+    /// read.
+    /// </summary>
+    internal static string StateCookie(string cookiePrefix) => $"__Host-{cookiePrefix}_state";
+
+    internal static string ClubCookie(string cookiePrefix) => $"__Host-{cookiePrefix}_club";
 
     /// <summary>What a provider's callback learned from the cookies and query before any provider call.</summary>
     /// <param name="Code">The authorization code, or null when it is missing or the state does not match the cookie.</param>
@@ -63,11 +72,11 @@ public static class ExternalAuthSupport
         string cookiePrefix, string provider, CancellationToken ct)
     {
         var baseUrl = BaseUrl(http);
-        var club = http.Request.Cookies[$"{cookiePrefix}_club"] ?? "";
+        var club = http.Request.Cookies[ClubCookie(cookiePrefix)] ?? "";
         if (!await ExternalProviders.AllowedAsync(session, club, provider, ct)) return null;
-        var cookieState = http.Request.Cookies[$"{cookiePrefix}_state"];
-        http.Response.Cookies.Delete($"{cookiePrefix}_state");
-        http.Response.Cookies.Delete($"{cookiePrefix}_club");
+        var cookieState = http.Request.Cookies[StateCookie(cookiePrefix)];
+        http.Response.Cookies.Delete(StateCookie(cookiePrefix), SocialHandoff.CookieForRemoval());
+        http.Response.Cookies.Delete(ClubCookie(cookiePrefix), SocialHandoff.CookieForRemoval());
         var valid = !string.IsNullOrEmpty(code) && !string.IsNullOrEmpty(state) && state == cookieState;
         return new CallbackState(baseUrl, club, valid ? code : null);
     }
