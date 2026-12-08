@@ -176,16 +176,7 @@ public class WorkflowRunCountIndexTests
             // order into an empty heap, so its layout is the same on every run. No other test, host or
             // autovacuum can touch it, and the ROLLBACK removes the schema, the rows and the statistics.
             await PrepareScratchAsync(connection, scratch);
-            await ExecuteAsync(connection, $"ALTER TABLE {copy} SET (autovacuum_enabled = false)");
-            var declared = await IndexDefinitionsAsync(connection, "public");
-            declared.Should().ContainKeys(TenantIndexes, "the mapping should declare the status and tenant indexes");
-            foreach (var definition in declared.Values)
-            {
-                await ExecuteAsync(connection, definition.Replace($"public.{Table}", copy));
-            }
-
-            (await IndexDefinitionsAsync(connection, scratch)).Should().Equal(declared,
-                "the copy has to carry the indexes the mapping declares, or this tests something else");
+            await ScratchTable.CopyIndexesAsync(connection, scratch, Table, TenantIndexes);
 
             // Two tenants. 'plan-check' has thousands of Status 1 runs and a handful of Status 0, which
             // makes the primary key tenant range wide. 'plan-noise' has thousands of Status 0 runs on the
@@ -302,11 +293,8 @@ public class WorkflowRunCountIndexTests
         return connection;
     }
 
-    private static async Task PrepareScratchAsync(NpgsqlConnection connection, string scratch)
-    {
-        await ExecuteAsync(connection, $"CREATE SCHEMA {scratch}");
-        await ExecuteAsync(connection, $"CREATE TABLE {scratch}.{Table} (LIKE public.{Table} INCLUDING DEFAULTS)");
-    }
+    private static Task PrepareScratchAsync(NpgsqlConnection connection, string scratch) =>
+        ScratchTable.CreateAsync(connection, scratch, Table);
 
     private static async Task<string?> IndexAsync(NpgsqlConnection connection, string schema, string index)
     {
@@ -317,19 +305,6 @@ public class WorkflowRunCountIndexTests
         command.Parameters.AddWithValue("index", index);
         var def = (string?)await command.ExecuteScalarAsync(Ct);
         return def?.Replace($"{schema}.{Table}", Table);
-    }
-
-    private static async Task<SortedDictionary<string, string>> IndexDefinitionsAsync(NpgsqlConnection connection, string schema)
-    {
-        await using var command = new NpgsqlCommand(
-            "select indexname, indexdef from pg_indexes where schemaname = @schema and tablename = @table", connection);
-        command.Parameters.AddWithValue("schema", schema);
-        command.Parameters.AddWithValue("table", Table);
-        await using var reader = await command.ExecuteReaderAsync(Ct);
-
-        var definitions = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        while (await reader.ReadAsync(Ct)) definitions[reader.GetString(0)] = reader.GetString(1).Replace($"{schema}.{Table}", $"public.{Table}");
-        return definitions;
     }
 
     private static async Task<List<string>> ScratchIndexNamesAsync(NpgsqlConnection connection, string schema)
@@ -345,11 +320,7 @@ public class WorkflowRunCountIndexTests
         return names;
     }
 
-    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
-    {
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(CancellationToken.None);
-    }
+    private static Task ExecuteAsync(NpgsqlConnection connection, string sql) => ScratchTable.ExecuteAsync(connection, sql);
 
     private static async Task<string> MigrationAsync(string file)
     {
