@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Proves the module template from the outside: packs core, BarakoCMS.Testing and BarakoCMS.Templates
-# into a local feed, installs the template from that feed, creates a module with it, builds the
-# module and runs its tests against the packages in the feed.
+# Proves the module and service templates from the outside: packs core, BarakoCMS.Testing and
+# BarakoCMS.Templates into a local feed, installs the templates from that feed, creates a module with
+# the first, builds it and runs its tests against the packages in the feed, then creates a service
+# with the second, builds it and runs its tests.
 #
 #   scripts/check-module-template.sh [work-dir]
 #
@@ -10,6 +11,7 @@
 # BARAKO_SKIP_BUILD=1    the solution is already built in Release (CI builds it once); pack only.
 # BARAKO_TEMPLATE_SKIP_TESTS=1
 #                        build the generated module but do not run its tests (they need Docker).
+#                        The generated service's tests need no Docker and always run.
 #
 # The restore uses its own packages directory. A warm ~/.nuget cache holds a BarakoCMS of the same
 # version from nuget.org, and NuGet serves a cached package without asking any source, so a shared
@@ -106,10 +108,45 @@ unzip -p "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" "$SAMPLE.nuspec" | grep -q 'bara
 
 if [ "${BARAKO_TEMPLATE_SKIP_TESTS:-0}" = "1" ]; then
   echo "Generated module builds and packs. Tests skipped (BARAKO_TEMPLATE_SKIP_TESTS=1)."
-  exit 0
+else
+  # --project, the new dotnet test on the .NET 10 SDK: the generated global.json opts the module into
+  # Microsoft.Testing.Platform, which is the only runner xunit.v3 supports there.
+  dotnet test --project "tests/$SAMPLE.Tests/$SAMPLE.Tests.csproj" --no-build --configuration Release
+  echo "Generated module builds, packs and passes its tests."
 fi
 
-# --project, the new dotnet test on the .NET 10 SDK: the generated global.json opts the module into
-# Microsoft.Testing.Platform, which is the only runner xunit.v3 supports there.
-dotnet test --project "tests/$SAMPLE.Tests/$SAMPLE.Tests.csproj" --no-build --configuration Release
-echo "Generated module builds, packs and passes its tests."
+# The service template. It has no barakoCMS package to restore, so what this proves is that it
+# generates, that the version default reaches the compose file, that no placeholder survives, that
+# the secret has no default, and that it builds and its tests pass. Its tests run no containers.
+SERVICE=Acme.Payroll
+cd "$OUT"
+dotnet new barakocms-service -n "$SERVICE"
+cd "$SERVICE"
+
+echo "--- generated service files"
+find . -type f | sort
+
+CORE_VERSION=$(sed -n 's|.*<Version>\([^<]*\)</Version>.*|\1|p' "$ROOT/barakoCMS/barakoCMS.csproj" | head -1)
+grep -q "image: ghcr.io/baryodev/barako-cms:$CORE_VERSION\$" compose.yml \
+  || { echo "::error::The generated compose.yml does not run barakoCMS $CORE_VERSION."; exit 1; }
+grep -q 'BarakoService__Secret=${BARAKO_SERVICE_SECRET:?' compose.yml \
+  || { echo "::error::The generated compose.yml gives the service secret a default, or no longer passes it."; exit 1; }
+grep -q 'public const string MessageType = "pay.compute";' "src/$SERVICE/PayComputeHandler.cs" \
+  || { echo "::error::The service's handler was not generated."; exit 1; }
+PLACEHOLDERS='MyBarakoService\|BARAKOCMS_VERSION\|TEMPLATE_'
+if grep -rIq "$PLACEHOLDERS" --exclude-dir=bin --exclude-dir=obj .; then
+  echo "::error::A template placeholder survived into the generated service:"
+  grep -rIn "$PLACEHOLDERS" --exclude-dir=bin --exclude-dir=obj .
+  exit 1
+fi
+
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  # Resolves the file only; no container starts. Throwaway values satisfy the required variables.
+  DB_PASSWORD=throwaway JWT_SECRET=throwaway-value-for-the-check-0123456789 BARAKO_SERVICE_SECRET=throwaway \
+    docker compose -f compose.yml config --quiet
+fi
+
+dotnet restore
+dotnet build --no-restore --configuration Release
+dotnet test --project "tests/$SERVICE.Tests/$SERVICE.Tests.csproj" --no-build --configuration Release
+echo "Generated service builds and passes its tests."

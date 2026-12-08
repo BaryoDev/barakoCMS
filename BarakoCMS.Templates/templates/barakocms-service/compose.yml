@@ -1,0 +1,117 @@
+# A local try-out: barakoCMS, its Postgres and this service. Not a deployment. For production
+# follow docs/deploy-in-production.md in the barakoCMS repository.
+#
+# Set these in your shell or a .env file first. There are no defaults for them, on purpose:
+#
+#   export DB_PASSWORD=$(openssl rand -base64 24)
+#   export JWT_SECRET=$(openssl rand -base64 48)
+#   export BARAKO_SERVICE_SECRET=$(openssl rand -base64 32)
+#
+# BARAKO_SERVICE_SECRET is the value you also give the Publish step as its Secret. The API key
+# (BARAKO_SERVICE_API_KEY) can only be made once barakoCMS is running, so start without it, create
+# the key, then set it and run `docker compose up -d service` again. README.md has the steps.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f # pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: barako_cms
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+      - /var/run/postgresql:mode=1777,size=8m
+    cap_drop: [ALL]
+    cap_add:
+      - CHOWN # the entrypoint fixes the data directory's owner on a fresh volume
+      - DAC_OVERRIDE # initdb and the entrypoint write into directories they do not own
+      - FOWNER # initdb sets modes on files it created as root
+      - SETGID # gosu drops to the postgres group
+      - SETUID # gosu drops to the postgres user
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      org.barakocms.hardening.root: "the image entrypoint starts as root to prepare the data directory, then drops to the postgres user"
+    mem_limit: 2g
+    pids_limit: 512
+
+  app:
+    # The barakoCMS release this template shipped beside. Change it on purpose, not by pulling latest.
+    image: ghcr.io/baryodev/barako-cms:BARAKOCMS_VERSION
+    restart: unless-stopped
+    ports:
+      # This machine only. Put TLS in front of it before it faces a network.
+      - "127.0.0.1:5005:8080"
+    environment:
+      # Development, like barakoCMS's own docker-compose.yml: the API connects as the database
+      # owner, which a Production host refuses without a separate role.
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Host=postgres;Database=barako_cms;Username=postgres;Password=${DB_PASSWORD:?set DB_PASSWORD}
+      - JWT__Key=${JWT_SECRET:?set JWT_SECRET to a random value of 32+ characters}
+      - InitialAdmin__Username=admin
+      # No default. Unset, the seeder generates a password and prints it once to the log
+      # (docker compose logs app).
+      - InitialAdmin__Password=${ADMIN_PASSWORD:-}
+      # The Publish step posts to this service over the compose network, on plain http. A signed
+      # delivery over http and a private address are both refused unless named here.
+      - Webhooks__AllowInsecureSignedUrls=true
+      - Webhooks__AllowedHosts__0=service:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "1654:1654"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+      - /home/app:uid=1654,gid=1654,mode=0700,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD", "dotnet", "barakoCMS.dll", "--health-probe"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  service:
+    build: .
+    restart: unless-stopped
+    environment:
+      - BarakoService__Secret=${BARAKO_SERVICE_SECRET:?set BARAKO_SERVICE_SECRET to the secret the Publish step signs with}
+      - BarakoService__BarakoUrl=http://app:8080
+      # Empty until you create the key. A message that arrives before then is answered 502, and
+      # barakoCMS sends it again later.
+      - BarakoService__ApiKey=${BARAKO_SERVICE_API_KEY:-}
+    depends_on:
+      app:
+        condition: service_healthy
+    user: "1654:1654"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "dotnet", "MyBarakoService.dll", "--health-probe"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  postgres_data:

@@ -856,7 +856,8 @@ jobs:
   # exercises neither as they ship: the template's content is not in the solution, and
   # BarakoCMS.Testing is only ever referenced by project from inside it. This packs core, the
   # harness and the template into a local feed, installs the template from that feed, generates a
-  # module, builds it against the packed packages and runs its tests over a real PostgreSQL. The
+  # module, builds it against the packed packages and runs its tests over a real PostgreSQL, then
+  # does the same for the barakocms-service template, whose tests need no database. The
   # release runs the same script against the artifact it is about to publish.
   module-template:
     name: Module template generates, builds and tests
@@ -879,7 +880,7 @@ jobs:
           dotnet restore barakoCMS.sln --locked-mode
           dotnet build barakoCMS.sln --no-restore --configuration Release
 
-      - name: Pack, install the template, generate a module, build it and run its tests
+      - name: Pack, install the templates, generate a module and a service, build them and run their tests
         run: bash scripts/check-module-template.sh
         env:
           BARAKO_SKIP_BUILD: "1"

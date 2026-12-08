@@ -51,6 +51,35 @@ that is not the default has no definition of it until one is added there.
 The tests need Docker. [MODULES.md](https://github.com/BaryoDev/barakoCMS/blob/master/MODULES.md)
 is the module contract and has the publishing conventions.
 
+## barakocms-service
+
+A small ASP.NET Core service that receives a signed message from a barakoCMS `Publish` step,
+checks the signature and timestamp exactly as `docs/webhooks.md` specifies, drops a message id it
+has handled already, and writes a result back to barakoCMS with the message id as the
+`Idempotency-Key`. `dotnet new barakocms-service -n Acme.Payroll` gives:
+
+```
+Acme.Payroll/
+  Acme.Payroll.slnx
+  compose.yml                    barakoCMS, Postgres and the service, images pinned
+  Dockerfile                     the service image
+  README.md                      how to set the secret and the API key, and run the loop
+  src/Acme.Payroll/
+    DeliveryVerifier.cs          the signature and timestamp check, in your source, not a package
+    MessageProcessor.cs          verify, drop a repeat, handle
+    PayComputeHandler.cs         the one handler, for the example message type pay.compute
+    BarakoResultWriter.cs        POST /api/contents with Idempotency-Key
+  tests/Acme.Payroll.Tests/      plain xunit tests, no Docker needed
+```
+
+| Option | Default | What it sets |
+|---|---|---|
+| `--BarakoCMSVersion` | the core this template shipped beside | the barakoCMS release the generated `compose.yml` runs |
+
+The shared secret and the API key are read from the environment and have no default value. The
+service does not start without the secret. See [when to use a service, a workflow step or a
+module](https://github.com/BaryoDev/barakoCMS/blob/master/docs/service-workflow-or-module.md).
+
 ## Part of barakoCMS
 
 This package belongs to [barakoCMS](https://github.com/BaryoDev/barakoCMS), an open-source headless

@@ -183,6 +183,8 @@ finished.
 
 A receiver that writes back without the key makes one entry for every delivery it sees.
 
+`dotnet new barakocms-service` generates a receiver that does all of this: it verifies the delivery, drops a message id it has seen and writes back with the key. See [service-workflow-or-module.md](service-workflow-or-module.md).
+
 ## Verifying a delivery
 
 Read the raw body before parsing it. A body re-serialised by your framework is a different string
