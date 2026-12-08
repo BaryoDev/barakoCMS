@@ -20,11 +20,9 @@ public interface IWorkflowAction
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The outcome the runner records against the workflow run.</returns>
     /// <remarks>
-    /// There is no default. An action reports a failure that is an expected outcome with
-    /// <see cref="WorkflowActionResult.Failure(string)"/> and a defect by throwing, which the runner
-    /// records. An action compiled before 6.0 that implements only the removed <c>ExecuteAsync</c>
-    /// has no implementation of this member, so the type fails to load and the host refuses the
-    /// module that holds it.
+    /// There is no default: an action must implement it. An action reports a failure that is an
+    /// expected outcome with <see cref="WorkflowActionResult.Failure(string)"/> and a defect by
+    /// throwing, which the runner records.
     ///
     /// The <c>TriggerEvent</c> parameter names the trigger that fired. When it is <c>Deleted</c> the
     /// entry has been erased: <paramref name="content"/> carries its <c>Id</c> and <c>ContentType</c>

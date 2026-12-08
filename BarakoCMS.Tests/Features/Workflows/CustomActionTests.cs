@@ -429,7 +429,7 @@ public class CustomActionTests
         var log = debugger.StartExecution(Guid.NewGuid(), content.Id);
         var timer = debugger.StartAction(log, conditional.Type);
 
-        // Act: what the dry run does with the result.
+        // Act: run the action, then log what it returned.
         var result = await conditional.RunAsync(parameters, content, CancellationToken.None);
         if (result.Succeeded)
         {

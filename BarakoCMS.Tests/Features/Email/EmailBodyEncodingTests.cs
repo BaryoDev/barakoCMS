@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Models;
+using BarakoCMS.Tests.Features.Workflows;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -345,68 +346,59 @@ public class EmailBodyEncodingTests
     private static string NewRecipient() => $"staff-{Guid.NewGuid():N}@example.com";
 
     /// <summary>
-    /// Queues one run of one action on a stored entry and runs it, then returns what was sent to
-    /// <paramref name="to"/>. Either this runner or the fixture's hosted one may claim the run; both
-    /// send through the fixture's recording transport.
+    /// Stores one run of one action on a stored entry and drains the runner, then returns what was
+    /// sent to <paramref name="to"/>. The fixture's hosted runner is paused, so this runner is the
+    /// only one that can claim it; the send goes through the fixture's recording transport.
     /// </summary>
     private async Task<List<RecordingEmailService.Sent>> RunEmailWorkflowAsync(
         string to, Dictionary<string, string> parameters, Dictionary<string, object> data, string actionType = "Email")
     {
-        var store = _factory.Services.GetRequiredService<IDocumentStore>();
-        var contentId = Guid.NewGuid();
+        var ct = TestContext.Current.CancellationToken;
 
-        await using (var session = store.LightweightSession())
+        await _factory.WithWorkflowRunnersPausedAsync(async () =>
         {
-            session.Store(new Content
+            var store = _factory.Services.GetRequiredService<IDocumentStore>();
+            var contentId = Guid.NewGuid();
+
+            await using (var session = store.LightweightSession())
             {
-                Id = contentId,
-                ContentType = "article",
-                Status = ContentStatus.Draft,
-                Data = data,
-            });
+                session.Store(new Content
+                {
+                    Id = contentId,
+                    ContentType = "article",
+                    Status = ContentStatus.Draft,
+                    Data = data,
+                });
 
-            var run = new WorkflowRun
-            {
-                Id = Guid.NewGuid(),
-                WorkflowDefinitionId = Guid.NewGuid(),
-                WorkflowName = "Encoding through the runner",
-                // The runner looks at the 20 oldest unfinished runs, so the oldest date is seen.
-                CreatedAt = DateTimeOffset.UnixEpoch,
-                ContentId = contentId,
-                ContentType = "article",
-                TriggerEvent = "Created",
-                TriggeringEventSequence = 1,
-                Actions =
-                [
-                    new WorkflowActionAttempt
-                    {
-                        Ordinal = 0,
-                        ActionType = actionType,
-                        IdempotencyKey = $"{Guid.NewGuid():N}",
-                        Parameters = parameters,
-                    },
-                ],
-            };
-            run.Recompute();
-            session.Store(run);
-            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
+                var run = new WorkflowRun
+                {
+                    Id = Guid.NewGuid(),
+                    WorkflowDefinitionId = Guid.NewGuid(),
+                    WorkflowName = "Encoding through the runner",
+                    ContentId = contentId,
+                    ContentType = "article",
+                    TriggerEvent = "Created",
+                    TriggeringEventSequence = 1,
+                    Actions =
+                    [
+                        new WorkflowActionAttempt
+                        {
+                            Ordinal = 0,
+                            ActionType = actionType,
+                            IdempotencyKey = $"{Guid.NewGuid():N}",
+                            Parameters = parameters,
+                        },
+                    ],
+                };
+                run.Recompute();
+                session.Store(run);
+                await session.SaveChangesAsync(ct);
+            }
 
-        var runner = new WorkflowRunner(
-            _factory.Services,
-            _factory.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<WorkflowRunner>>(),
-            _factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
-            _factory.Services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
+            await RunnerDrain.DrainAsync(_factory.Services, ct);
+        }, ct);
 
-        List<RecordingEmailService.Sent> sent = [];
-        for (var i = 0; i < 100 && sent.Count == 0; i++)
-        {
-            await runner.RunOnceAsync(TestContext.Current.CancellationToken);
-            sent = _factory.Email.Messages.Where(m => m.To == to).ToList();
-            if (sent.Count == 0) await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-
-        return sent;
+        return _factory.Email.Messages.Where(m => m.To == to).ToList();
     }
 
     private async Task<string> SignedUpEmailAsync()

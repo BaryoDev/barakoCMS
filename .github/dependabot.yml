@@ -62,6 +62,12 @@ updates:
       # only that folder's build.sh does.
       - dependency-name: "BarakoCMS"
 
+      # The same for the contract package: the OldAction and OldActionBoth fixtures in
+      # BarakoCMS.Tests/Fixtures/LegacyModules are built against 5.10.0 on purpose, the last
+      # release that still had IWorkflowAction.ExecuteAsync. A bump would make them the shape they
+      # exist to be refused for being.
+      - dependency-name: "BarakoCMS.Abstractions"
+
       # JasperFx 3 is released with Marten 10 and WolverineFx 7; this repo is on Marten 9 and Wolverine 6. Move them together.
       - dependency-name: "JasperFx"
         update-types: ["version-update:semver-major"]

@@ -92,7 +92,7 @@ internal static class WorkflowSave
 
     /// <summary>Stores the triggers in the form the validator matched them in.</summary>
     /// <remarks>
-    /// Stored as the content type declares it. The engine matches this with an equality query, so
+    /// Stored as the content type declares it. Trigger matching compares this with an equality query, so
     /// a workflow saved as "transition:approve" against a transition named "Approve" would be
     /// accepted and then never fire.
     /// </remarks>

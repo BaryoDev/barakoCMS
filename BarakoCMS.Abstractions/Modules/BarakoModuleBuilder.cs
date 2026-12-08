@@ -56,7 +56,7 @@ public sealed class BarakoModuleBuilder
         {
             var unloadable = new UnloadableModuleAssembly(assembly, missing);
             throw new InvalidOperationException(
-                $"Module {module.GetType().FullName} cannot be registered: {unloadable} cannot load. "
+                $"Module {module.GetType().FullName} cannot be registered: its assembly has a type that cannot load: {unloadable}. "
                 + "Update the package to a version built for this barakoCMS.");
         }
 
@@ -197,6 +197,10 @@ public sealed class BarakoModuleBuilder
     /// (#1010). Discovery and the endpoint scan in core both ask here, so they skip the same
     /// assemblies: FastEndpoints calls <c>GetTypes</c> on every assembly it scans, and one that
     /// throws there takes the whole host down.
+    ///
+    /// A name is the type the loader could not find. When that type is the assembly's own, as when
+    /// a class lacks an implementation of an interface member, the name carries the loader's
+    /// message so the member is named.
     /// </remarks>
     internal static bool TryLoadTypes(Assembly assembly, out Type[] types, out IReadOnlyList<string> missing)
     {
@@ -212,7 +216,9 @@ public sealed class BarakoModuleBuilder
             var names = ex.LoaderExceptions
                 .Select(e => e switch
                 {
-                    TypeLoadException t when !string.IsNullOrEmpty(t.TypeName) => t.TypeName,
+                    TypeLoadException t when !string.IsNullOrEmpty(t.TypeName) => DefinedHere(assembly, t.TypeName)
+                        ? $"{t.TypeName}: {t.Message}"
+                        : t.TypeName,
                     FileNotFoundException f when f.FileName is not null => f.FileName,
                     FileLoadException f when f.FileName is not null => f.FileName,
                     _ => e?.Message,
@@ -222,6 +228,23 @@ public sealed class BarakoModuleBuilder
                 .Order(StringComparer.Ordinal)
                 .ToList();
             missing = names.Count > 0 ? names : [ex.Message];
+            return false;
+        }
+    }
+
+    private static bool DefinedHere(Assembly assembly, string typeName)
+    {
+        try
+        {
+            return assembly.GetType(typeName, throwOnError: false) is not null;
+        }
+        catch (TypeLoadException)
+        {
+            // It is defined here and is the one that does not load.
+            return true;
+        }
+        catch (Exception)
+        {
             return false;
         }
     }

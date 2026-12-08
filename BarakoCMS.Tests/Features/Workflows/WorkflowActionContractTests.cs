@@ -35,6 +35,43 @@ public class WorkflowActionContractTests
     }
 
     [Fact]
+    public async Task The_context_overload_passes_the_contexts_parameters_and_content_to_RunAsync_with_parameters()
+    {
+        var parameters = new Dictionary<string, string> { ["to"] = "a@example.com" };
+        var content = new Content { Id = Guid.NewGuid(), ContentType = "article" };
+        using var cts = new CancellationTokenSource();
+        var action = new Recording();
+
+        IWorkflowAction viaInterface = action;
+        var result = await viaInterface.RunAsync(
+            new WorkflowContext { Parameters = parameters, Content = content, TriggerEvent = "Created" }, cts.Token);
+
+        result.Succeeded.Should().BeTrue();
+        action.Parameters.Should().BeSameAs(parameters);
+        action.Content.Should().BeSameAs(content);
+        action.Token.Should().Be(cts.Token);
+    }
+
+    private sealed class Recording : IWorkflowAction
+    {
+        public string Type => "Recording";
+
+        public Dictionary<string, string>? Parameters { get; private set; }
+
+        public Content? Content { get; private set; }
+
+        public CancellationToken Token { get; private set; }
+
+        public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+        {
+            Parameters = parameters;
+            Content = content;
+            Token = ct;
+            return Task.FromResult(WorkflowActionResult.Success());
+        }
+    }
+
+    [Fact]
     public void A_failure_carries_its_reason_and_a_success_does_not()
     {
         WorkflowActionResult.Success().Succeeded.Should().BeTrue();

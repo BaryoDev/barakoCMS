@@ -98,7 +98,7 @@ internal static class WorkflowSaveRights
         return missing;
     }
 
-    /// <summary>Whether a Request step names its request by a template, which the engine resolves from entry data at run time.</summary>
+    /// <summary>Whether a Request step names its request by a template, which the runner resolves from entry data at run time.</summary>
     private static bool HasTemplatedRequest(WorkflowDefinition workflow) =>
         Flatten(workflow).Any(a => string.Equals(a.Type, "Request", StringComparison.OrdinalIgnoreCase)
             && (a.Parameters.GetValueOrDefault("Request") ?? "").Contains("{{"));

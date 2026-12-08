@@ -251,7 +251,9 @@ for their runs to finish.
 ## Passing a value from one action to the next
 
 An action can return outputs, and a later action of the same run can read them. A custom action
-returns them from `RunAsync(WorkflowContext, ct)` with `WorkflowActionResult.Success(outputs)`; none
+returns them from either `RunAsync` overload with `WorkflowActionResult.Success(outputs)`; it
+overrides `RunAsync(WorkflowContext, ct)` to read the outputs of earlier actions, and still
+implements `RunAsync(parameters, content, ct)`, which every action must have. None
 of the built-in actions returns any except `Query`, which returns the first row of a saved query (docs/connectors.md, "The Query workflow step").
 
 The workflow says which outputs are kept, per action, in `capture`:

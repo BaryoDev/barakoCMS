@@ -342,8 +342,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// Lists every placeholder of an action that the engine will send as written. Never an error:
-    /// a template has always been allowed to hold text the engine does not know.
+    /// Lists every placeholder of an action that the runner will send as written. Never an error:
+    /// a template has always been allowed to hold text the runner does not know.
     /// </summary>
     /// <remarks>
     /// A Conditional's condition is skipped, since the action reads it itself, and its branches are
@@ -467,7 +467,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// workflow that never fires looks identical to one that fires and fails. Refusing it here is
     /// the only moment that is cheap to correct.
     ///
-    /// This also settles the casing. The engine matches TriggerEvent with an equality query, while
+    /// This also settles the casing. Trigger matching compares TriggerEvent with an equality query, while
     /// the lifecycle matches a transition name case insensitively, so "transition:approve" against a
     /// transition declared "Approve" would validate and then never match an event. The declared
     /// spelling is handed back in <see cref="WorkflowValidationResult.NormalisedTriggerEvent"/> for
@@ -1030,7 +1030,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
         ValidateCapture(action.Capture, fieldPrefix, result);
 
-        // A warning and not a refusal: a workflow saved before the cap must still save. The engine
+        // A warning and not a refusal: a workflow saved before the cap must still save. The runner
         // sends a parameter past it as written, so the warning says so now rather than at the run.
         // A Conditional's branch holds its children's parameters, so the cap bounds them too.
         foreach (var (name, value) in action.Parameters ?? [])

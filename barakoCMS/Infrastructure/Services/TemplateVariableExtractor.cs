@@ -579,7 +579,7 @@ public class TemplateVariableExtractor(
     /// stream. Not the stream itself: every edit on it carries the entry's whole data, and an entry
     /// edited thousands of times would be read in full to find one event.
     ///
-    /// Without a sequence, which is the engine called directly by a host or a test, it is the
+    /// Without a sequence, which is a caller that does not know the event, it is the
     /// latest event of that transition on the entry. Two transitions of one name before the first
     /// is handled would both name the later one. An event stored before events carried their own
     /// time gives the entry's last change as the time.
@@ -644,7 +644,7 @@ public class TemplateVariableExtractor(
     /// <remarks>
     /// With a sequence it is the user on that event, so a later edit by somebody else does not
     /// change whose permission is asked. An event on another entry's stream, or one that carries no
-    /// user, is nobody. Without a sequence, which is the engine called in line with the change, it
+    /// user, is nobody. Without a sequence, which is a caller that does not know the event, it
     /// is the entry's author for a create and its last editor for anything else.
     /// </remarks>
     private async Task<Guid> ActorAsync(Content content, string? triggerEvent, long eventSequence, CancellationToken ct)

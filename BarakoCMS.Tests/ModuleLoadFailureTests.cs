@@ -94,13 +94,14 @@ public class ModuleLoadFailureTests
 
             act.Should().Throw<InvalidOperationException>()
                 .WithMessage("*'OldActionFixture'*")
-                .WithMessage("*Barako.Fixture.OldAction*Barako.Fixture.OldAction.OldShapeAction*");
+                .WithMessage("*Barako.Fixture.OldAction*Barako.Fixture.OldAction.OldShapeAction*RunAsync*")
+                .WithMessage("*Barako.Fixture.OldAction.ContextOnlyAction*RunAsync*");
         }
 
         sink.Events.Where(e => e.Level == LogEventLevel.Warning)
             .Select(e => e.RenderMessage())
-            .Should().Contain(m => m.Contains("Barako.Fixture.OldAction") && m.Contains("Barako.Fixture.OldAction.OldShapeAction"),
-                "discovery warns with the assembly and the action type that cannot load");
+            .Should().Contain(m => m.Contains("Barako.Fixture.OldAction.OldShapeAction") && m.Contains("RunAsync"),
+                "discovery warns with the action type that cannot load and the member it lacks");
     }
 
     [Fact]
@@ -112,7 +113,64 @@ public class ModuleLoadFailureTests
         var act = () => new BarakoModuleBuilder().Add(module);
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*Barako.Fixture.OldAction*Barako.Fixture.OldAction.OldShapeAction*cannot load*");
+            .WithMessage("*Barako.Fixture.OldAction*cannot load*Barako.Fixture.OldAction.OldShapeAction*RunAsync*");
+    }
+
+    /// <summary>
+    /// Both shapes that keep <c>ExecuteAsync</c> and add the new <c>RunAsync</c>. A public method
+    /// of that name is only an extra method on the class, so it loads. An explicit implementation
+    /// names an interface member that no longer exists, which the runtime refuses, with the member
+    /// in the message.
+    /// </summary>
+    [Fact]
+    public void An_action_that_also_implements_RunAsync_loads_unless_it_implements_ExecuteAsync_explicitly()
+    {
+        var both = Assembly.LoadFrom(Path.Combine(FixtureDirectory, "Barako.Fixture.OldActionBoth.dll"));
+
+        BarakoModuleBuilder.TryLoadTypes(both, out var loaded, out var missing).Should().BeFalse();
+
+        loaded.Select(t => t.Name).Should().Contain("PublicBothAction").And.NotContain("ExplicitBothAction");
+        missing.Should().ContainSingle().Which.Should().Contain("ExecuteAsync");
+
+        var module = (IBarakoModule)Activator.CreateInstance(
+            both.GetType("Barako.Fixture.OldActionBoth.OldActionBothModule", throwOnError: true)!)!;
+        var act = () => new BarakoModuleBuilder().Add(module);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Barako.Fixture.OldActionBoth*ExecuteAsync*");
+    }
+
+    /// <summary>
+    /// An action type in a shared library, not the module's own assembly, does not fail the
+    /// module assembly's load. It fails when the module names it, and the host refuses the module
+    /// there with the same naming as the other load refusals.
+    /// </summary>
+    [Fact]
+    public void A_module_that_adds_an_action_type_from_another_assembly_that_cannot_load_is_refused()
+    {
+        var services = new ServiceCollection();
+
+        var act = () => services.AsDevelopmentHost().AddBarakoCMS(Config(), modules =>
+        {
+            modules.Discover = false;
+            modules.Add(new SharedLibraryActionModule(OldAction));
+        });
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*'SharedLibraryFixture'*Barako.Fixture.OldAction.OldShapeAction*cannot load*RunAsync*");
+    }
+
+    /// <summary>A module that names an action defined elsewhere, found by reflection so this assembly compiles without it.</summary>
+    private sealed class SharedLibraryActionModule(Assembly library) : IBarakoModule
+    {
+        public string Name => "SharedLibraryFixture";
+
+        public void ConfigureWorkflowActions(IModuleWorkflowActions actions)
+        {
+            var action = library.GetType("Barako.Fixture.OldAction.OldShapeAction", throwOnError: true)!;
+            typeof(IModuleWorkflowActions).GetMethod(nameof(IModuleWorkflowActions.Add))!
+                .MakeGenericMethod(action)
+                .Invoke(actions, ["SharedLibraryFixture.Old"]);
+        }
     }
 
     [Fact]

@@ -263,7 +263,7 @@ curl -s -X POST $BASE/api/workflows -H "Authorization: Bearer $ADMIN" \
 ```
 
 `200`, and the response carries `"triggerEvent": "transition:Approve"`: the trigger is stored in
-the casing the type declares, because the engine matches it with an equality query and a workflow
+the casing the type declares, because trigger matching compares it with an equality query and a workflow
 saved as `transition:approve` would otherwise never fire. The trigger is the transition name, not
 the state it lands in. "State is now Approved" also describes an administrator correcting a
 mistake, and a supplier notification is the thing that most needs not to fire on that.

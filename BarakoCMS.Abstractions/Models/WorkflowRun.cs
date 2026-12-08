@@ -10,8 +10,8 @@ namespace barakoCMS.Models;
 /// The split exists because <c>WorkflowProjection</c> runs inside Marten's async daemon, which
 /// processes a shard sequentially. An action that posts to Facebook, then emails a list, then
 /// tweets holds that shard for three third-party calls: a slow provider stalls workflow processing
-/// for every tenant, and a hanging one stops it. That is also why the engine swallowed every
-/// exception, and why nothing until now knew whether an action had worked.
+/// for every tenant, and a hanging one stops it. That is also why each action's outcome is
+/// recorded on the run.
 ///
 /// It is the outbox pattern, and the event stream was already half of it.
 /// </remarks>
