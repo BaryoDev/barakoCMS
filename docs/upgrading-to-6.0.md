@@ -368,7 +368,9 @@ members, `IWorkflowAction.ExecuteAsync` and `IWorkflowEngine`. Not in the code y
 A caller of a removed member fails to compile. A module compiled against 5.x that makes such a
 call throws `MissingMethodException` when the method that makes it first runs, before the first
 line of that method, and the message names the member (`Method not found: 'Void
-barakoCMS.Events.ContentCreated..ctor(...)'`). A call to one does not stop the module loading.
+barakoCMS.Events.ContentCreated..ctor(...)'`). The call alone does not stop the module loading,
+unless the module declares contract version 1 and the module contract move above has landed, which
+refuses it at load.
 
 - The seven content event constructors without `OccurredAt` (`ContentCreated`, `ContentUpdated`,
   `ContentStatusChanged`, `ContentScheduled`, `ContentSensitivityChanged`, `ContentTransitioned`
@@ -381,13 +383,18 @@ barakoCMS.Events.ContentCreated..ctor(...)'`). A call to one does not stop the m
   call the overloads that take a `DateTime`. A rebuild never used the removed ones.
 - `IContentWriter.Create` and `Append`, and `ContentWriter.Create` and `Append`: call
   `CreateAsync` and `AppendAsync`. The removed ones could not read the content type's sourcing
-  policy and did not apply its uniqueness rules.
+  policy and did not apply its uniqueness rules. The async members do both, so they can throw
+  `ContentUniquenessException`, refuse a write while a field change runs on the type, issue token
+  values, and for an event-sourced type rebuild the document from the stream. A `Content` the
+  caller loaded before the call can come back overwritten in place with that state.
 - `IContentWriter.CreateAsync` and `AppendAsync(Content, object, CancellationToken)` have no
   default now, because the default called the removed members. A class that implements
-  `IContentWriter` has to implement both. One built against 5.x that relied on the default fails
-  with a `TypeLoadException` that names `CreateAsync` the first time the type is used. Core
-  registers the writer and a module cannot replace it, so only a test double or a decorator is
-  affected.
+  `IContentWriter` has to implement both. One built against 5.x that relied on a default no longer
+  loads: the type fails with a `TypeLoadException` that names `CreateAsync` or `AppendAsync`, so
+  the host skips the module's assembly with a warning that names the assembly, the type and that
+  cause, and refuses the module by name if the host lists it as enabled. Core registers the writer
+  and a module cannot replace it, so this reaches a module that ships a test double or a
+  decorator of its own.
 - `IWorkflowAction.ExecuteAsync` (removed): implement `RunAsync(parameters, content, ct)`, which
   returns a `WorkflowActionResult`. `RunAsync(parameters, content, ct)` no longer has a default, so
   an action without it does not compile, including one that has `ExecuteAsync` and only the
