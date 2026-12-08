@@ -165,17 +165,35 @@ public class ImportBySheetIdTests
     }
 
     [Fact]
-    public async Task A_caller_without_a_user_id_gets_the_preview_and_nothing_is_kept()
+    public async Task A_service_principal_key_gets_the_preview_and_nothing_is_kept()
     {
-        var caller = Guid.Empty;
-        var client = ClientFor(caller);
-        var before = await KeptCountAsync(caller);
+        // The one caller that holds the capability and has no user id: a key bound to a service
+        // principal carries principal_id and the capabilities of the principal's roles, and no UserId.
+        var secret = await PrincipalKeyAsync(ImportCapabilities.AnalyzeSpreadsheets);
+        var before = await AllKeptCountAsync();
+        var client = _fixture.CreateClient();
+        client.Timeout = TimeSpan.FromMinutes(3);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
 
         var body = await AnalyzeOkAsync(client, Csv(3));
 
-        body.GetProperty("rowCount").GetInt32().Should().Be(4);
+        body.GetProperty("rowCount").GetInt32().Should().Be(4, "the key reached the handler and got its preview");
         IsNullOrAbsent(body, "sheetId").Should().BeTrue("the import loads a user, so such a caller could not use the id");
-        (await KeptCountAsync(caller)).Should().Be(before);
+        (await AllKeptCountAsync()).Should().Be(before, "nothing is stored on behalf of a caller with no user");
+    }
+
+    [Fact]
+    public void Only_a_caller_with_a_real_user_id_can_own_a_kept_sheet()
+    {
+        static System.Security.Claims.ClaimsPrincipal With(params string[] ids) => new(new System.Security.Claims.ClaimsIdentity(
+            ids.Select(id => new System.Security.Claims.Claim("UserId", id)), "test"));
+        var user = Guid.NewGuid();
+
+        SheetKeeper.TryOwner(With(user.ToString()), out var owner).Should().BeTrue();
+        owner.Should().Be(user);
+        SheetKeeper.TryOwner(With(), out _).Should().BeFalse("a key bound to a service principal has no UserId claim");
+        SheetKeeper.TryOwner(With(Guid.Empty.ToString()), out _).Should().BeFalse("an empty guid parses and still is nobody");
+        SheetKeeper.TryOwner(With("not-a-guid"), out _).Should().BeFalse();
     }
 
     [Fact]
@@ -758,6 +776,40 @@ public class ImportBySheetIdTests
         await using var session = Store.QuerySession();
         var entries = await session.Query<Content>().Where(c => c.ContentType == type).ToListAsync(Ct);
         return entries.Select(c => c.Data["Title"]?.ToString()).ToList();
+    }
+
+    private async Task<int> AllKeptCountAsync()
+    {
+        await using var session = Store.QuerySession();
+        return await session.Query<StoredSheet>().CountAsync(Ct);
+    }
+
+    /// <summary>A full key bound to a service principal whose role carries <paramref name="capability"/>, as production makes one.</summary>
+    private async Task<string> PrincipalKeyAsync(string capability)
+    {
+        var secret = "bcms_" + Guid.NewGuid().ToString("N");
+        await using var session = Store.LightweightSession();
+        var role = new Role
+        {
+            Id = Guid.NewGuid(), Name = $"sheetkey_{Guid.NewGuid():N}", SystemCapabilities = [capability],
+        };
+        var principal = new ServicePrincipal { Name = "p" + Guid.NewGuid().ToString("n")[..8], RoleIds = [role.Id] };
+        session.Store(role);
+        session.Store(principal);
+        session.Store(new ApiKey
+        {
+            Id = Guid.NewGuid(),
+            Name = "sheets",
+            KeyHash = barakoCMS.Infrastructure.Auth.ApiKeyService.Hash(secret),
+            Prefix = secret[..12],
+            UserId = Guid.NewGuid(),
+            ServicePrincipalId = principal.Id,
+            TenantSlug = Tenant.DefaultSlug,
+            // The scope that lets a key reach a capability gated route. The role still decides.
+            Scopes = [$"cap:{capability}"],
+        });
+        await session.SaveChangesAsync(Ct);
+        return secret;
     }
 
     private async Task<int> KeptCountAsync(Guid owner)
