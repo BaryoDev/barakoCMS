@@ -140,6 +140,12 @@ jobs:
       - name: Methods over 70 lines do not grow
         run: python3 scripts/check-method-length.py
 
+      # The collection attributes, the collection definitions and the serial list's class lists are
+      # written by one script from scripts/test-collections.json. A hand edit or a new class that
+      # skipped it leaves them out of step, and the job check in the test project reads the lists.
+      - name: Check test collections match the serial list
+        run: python3 scripts/assign-test-collections.py --check
+
       # The DAST job runs in a public log, so its summary has to print counts and nothing a scan
       # found. This proves that against fixtures, and that dast.yml keeps its rules. No Docker.
       - name: Prove the DAST summary prints counts only and cannot pass unread

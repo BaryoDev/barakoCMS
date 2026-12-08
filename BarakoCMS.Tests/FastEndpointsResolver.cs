@@ -112,6 +112,14 @@ internal static class FastEndpointsResolver
         }
     }
 
+    /// <summary>
+    /// True when <paramref name="commandType"/>, a job record's full command type name, is one a job
+    /// queue handles. A record that names anything else (a seeded fixture row, a made-up queue) is
+    /// never run by a worker, so it does not reach the queues.
+    /// </summary>
+    public static bool IsJobCommand(string commandType) =>
+        JobQueues.Keys.Cast<Type>().Any(t => t.FullName == commandType);
+
     /// <summary>Takes the resolver the process has now, and puts it back when the result is disposed.</summary>
     public static IDisposable Keep()
     {
