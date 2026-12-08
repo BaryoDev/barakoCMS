@@ -44,12 +44,18 @@ public sealed class ModuleContractCheckTests
     private static readonly Assembly OldAction =
         Assembly.LoadFrom(Path.Combine(FixtureDirectory, "Barako.Fixture.OldAction.dll"));
 
-    private sealed class Mod : IBarakoModule
+    private class Mod : IBarakoModule
     {
         public string Name { get; init; } = "Test";
         public int Declared { get; init; }
         public int ContractVersion => Declared;
     }
+
+    // One module class cannot be registered twice, so a test that needs several unstated modules
+    // at once takes one class each.
+    private sealed class ModB : Mod;
+
+    private sealed class ModC : Mod;
 
     /// <summary>A module with the method contract 1 had and this one removed, as a plain method.</summary>
     private sealed class PlainConfigureMarten : IBarakoModule
@@ -162,8 +168,8 @@ public sealed class ModuleContractCheckTests
             Build(m =>
             {
                 m.Add(new Mod { Name = "Silent2" });
-                m.Add(new Mod { Name = "Stated", Declared = ModuleContract.Version });
-                m.Add(new Mod { Name = "Silent1" });
+                m.Add(new ModB { Name = "Stated", Declared = ModuleContract.Version });
+                m.Add(new ModC { Name = "Silent1" });
             });
         }
 
@@ -204,7 +210,9 @@ public sealed class ModuleContractCheckTests
         var warning = sink.Events
             .Where(e => e.Level == LogEventLevel.Warning)
             .Select(e => e.RenderMessage())
-            .Single(m => m.Contains("Barako.Fixture.OldAction", StringComparison.Ordinal));
+            // The trailing space matters: Barako.Fixture.OldActionBoth, loaded by another test in this
+            // process, is skipped by the endpoint scan with a warning of its own.
+            .Single(m => m.StartsWith("Skipping Barako.Fixture.OldAction ", StringComparison.Ordinal));
 
         warning.Should().Contain("BarakoCMS.Abstractions 5.10.0");
         warning.Should().Contain("older module contract");
@@ -223,7 +231,7 @@ public sealed class ModuleContractCheckTests
 
         sink.Events.Where(e => e.Level == LogEventLevel.Warning)
             .Select(e => e.RenderMessage())
-            .Single(m => m.Contains("Barako.Fixture.Broken", StringComparison.Ordinal))
+            .Single(m => m.StartsWith("Skipping Barako.Fixture.Broken ", StringComparison.Ordinal))
             .Should().Contain("barakoCMS 4.2.0").And.Contain("has to be rebuilt").And.Contain(Guide);
     }
 
