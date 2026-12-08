@@ -35,7 +35,9 @@ public sealed class ExternalAuthModule : IBarakoModule
 
     // 2: a provider name, client secret or nonce that ends with a line feed is refused where it
     // used to be accepted.
-    public int HttpContractVersion => 2;
+    // 3: the exchange reads the device cookie as __Host-social_device only, and refuses a caller whose
+    // X-Tenant is not the club the sign-in started in.
+    public int HttpContractVersion => 3;
 
     public string? Category => ModuleCategory.Access;
 
@@ -76,7 +78,7 @@ public sealed class ExternalAuthModule : IBarakoModule
 
         // The exchange and the deletion routes are anonymous too, and one of them can end an
         // account, so they share a tighter bucket of their own.
-        services.Configure<RateLimiterOptions>(SocialRateLimit.Register);
+        services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>(SocialRateLimit.Register);
 
         services.AddScoped<UserEraser>();
         services.AddHostedService<FacebookDeletionSweeper>();

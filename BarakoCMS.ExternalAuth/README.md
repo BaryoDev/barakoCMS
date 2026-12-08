@@ -82,8 +82,9 @@ Full steps are in `docs/social-sign-in.md`. In short:
   `{App:BaseUrl}/api/auth/facebook/data-deletion`.
 - **Code handoff.** `ExternalAuth:CodeHandoff: true` makes every callback redirect to
   `{App:BaseUrl}/auth/social?code=...` instead of carrying tokens in the fragment, for a frontend that
-  renders on the server. `POST /api/auth/social/exchange` with `{ "code" }` and the `social_device`
-  cookie the start route set returns the token pair or the MFA challenge. A code lasts 60 seconds,
+  renders on the server. `POST /api/auth/social/exchange` with `{ "code" }` and the `__Host-social_device`
+  cookie the start route set returns the token pair or the MFA challenge. A caller that sends
+  `X-Tenant` must name the club the sign-in started in. A code lasts 60 seconds,
   works once, and works only for the browser that started the sign-in. Default false, which keeps the
   fragment redirect.
 - **Data deletion.** `POST /api/auth/facebook/data-deletion` verifies `signed_request` with

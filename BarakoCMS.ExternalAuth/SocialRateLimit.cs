@@ -1,5 +1,7 @@
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
+using barakoCMS.Infrastructure.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,6 +14,11 @@ namespace BarakoCMS.ExternalAuth;
 /// deletion limit would cap its sign-ins at ten a minute. One bucket per client address and per
 /// policy, read from configuration when the partition is created, like <c>Oidc:RateLimit</c>.
 /// </summary>
+/// <remarks>
+/// The exchange is counted per visitor when the caller is a renderer holding the renderer key and
+/// names the visitor, which is the one case core already believes a forwarded address. The other
+/// routes are reached by the person's own browser or by Facebook, so the remote address is right.
+/// </remarks>
 internal static class SocialRateLimit
 {
     public const string Policy = "external-auth-social";
@@ -38,8 +45,19 @@ internal static class SocialRateLimit
     public static TimeSpan ExchangeWindow(IConfiguration config) =>
         TimeSpan.FromSeconds(Positive(config, "ExchangeWindowSeconds", DefaultExchangeWindowSeconds));
 
-    public static void Register(RateLimiterOptions options)
+    /// <summary>
+    /// The exchange bucket: the visitor a renderer names when the request carries the renderer key,
+    /// otherwise the remote address. The header alone is never believed.
+    /// </summary>
+    internal static string ExchangeKey(HttpContext context, byte[]? rendererKeyHash) =>
+        RateLimitSetup.TrustedVisitorIp(context, rendererKeyHash) is { } visitor
+            ? $"social-exchange|visitor|{visitor}"
+            : $"social-exchange-{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+    public static void Register(RateLimiterOptions options, IConfiguration root)
     {
+        var rendererKeyHash = RateLimitSetup.RendererKeyHashOf(root);
+
         options.AddPolicy(Policy, context =>
         {
             var config = context.RequestServices.GetRequiredService<IConfiguration>();
@@ -51,8 +69,7 @@ internal static class SocialRateLimit
         options.AddPolicy(ExchangePolicy, context =>
         {
             var config = context.RequestServices.GetRequiredService<IConfiguration>();
-            var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            return RateLimitPartition.GetFixedWindowLimiter($"social-exchange-{ip}", _ =>
+            return RateLimitPartition.GetFixedWindowLimiter(ExchangeKey(context, rendererKeyHash), _ =>
                 new FixedWindowRateLimiterOptions { PermitLimit = ExchangePermitLimit(config), Window = ExchangeWindow(config) });
         });
     }
