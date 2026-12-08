@@ -19,7 +19,7 @@ public class TypeForwardingTests
     [Fact]
     public void Every_public_type_barakoCMS_4_x_shipped_still_resolves_from_barakoCMS()
     {
-        PublishedTypes.Should().HaveCount(232, "that is how many public types the seven 4.x packages hold between them");
+        PublishedTypes.Should().HaveCount(231, "that is how many public types the seven 4.x packages hold between them, less PerformanceMiddleware, which 6.0 removed");
 
         var unresolved = PublishedTypes
             .Where(name => Type.GetType($"{name}, barakoCMS") is null)

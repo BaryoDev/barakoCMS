@@ -86,7 +86,6 @@ barakoCMS.Infrastructure.Health.HealthProbePaths
 barakoCMS.Infrastructure.Jobs.JobBackoff
 barakoCMS.Infrastructure.Jobs.JobOptions
 barakoCMS.Infrastructure.Middleware.CorrelationIdMiddleware
-barakoCMS.Infrastructure.Middleware.PerformanceMiddleware
 barakoCMS.Infrastructure.Middleware.RequestResponseLoggingMiddleware
 barakoCMS.Infrastructure.Middleware.TokenValidationMiddleware
 barakoCMS.Infrastructure.Multitenancy.DatabaseTenancy

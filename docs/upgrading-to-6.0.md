@@ -362,13 +362,17 @@ This section lands with #1384 and is not in the code yet.
 
 ### Tenant, roles, files and middleware (#1384)
 
-This section lands with #1384 and is not in the code yet.
+Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware` and
+`DeliveryCache.PurgeTags`. The other lines in this section are not in the code yet. They land with
+the rest of #1384.
 
 - `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email` and `ContactUrl`:
   read the field of the same name on the tenant's site entry. `Tenant.Branding`: put a site's
   colours and theme in the tenant's site entry. `Tenant.IsActive`: read `Tenant.Status`. A stored
   tenant that still carries those fields loads.
-- `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId`: use `DemoHrRoleId`. The role itself stays.
+- `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId` (removed): the demo HR role and its id stay, and
+  stored data is unchanged. Use `DemoHrRoleId` inside core, or the id
+  `00000000-0000-0000-0000-000000000003` in a module.
 - `LegacyRoles` in `AiCapabilities`, `DiagnosticsCapabilities`, `FeatureFlagCapabilities`,
   `FileCapabilities`, `ImportCapabilities` and `PortabilityCapabilities`: read the capability
   defaults instead.
@@ -379,8 +383,9 @@ This section lands with #1384 and is not in the code yet.
   `GET /api/config/export` and `POST /api/config/plan` and `/api/config/apply`, which carry the
   `contentTypes` and `contents` sections in one document. See
   [Exporting and importing content](#exporting-and-importing-content).
-- `PerformanceMiddleware`: remove it from a pipeline you built by hand. Nothing in the host uses it.
-- `DeliveryCache.PurgeTags`: remove the call. Purge on publish computes its tags with
+- `PerformanceMiddleware` (removed): remove it from a pipeline you built by hand. Nothing in the host
+  uses it.
+- `DeliveryCache.PurgeTags` (removed): remove the call. Purge on publish computes its tags with
   `DeliveryTagSet.ForCommitAsync`.
 - The `/api/schemas` alias of `GET /api/content-types` was deprecated until 6.0. Call
   `/api/content-types`.
