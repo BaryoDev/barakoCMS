@@ -173,7 +173,10 @@ public class ModuleConfigurationReaderTests
     public void The_environment_beats_appsettings_and_is_reported_as_the_source()
     {
         var dir = Directory.CreateTempSubdirectory("modcfg").FullName;
-        var name = "Modules__Email.Smtp__Host";
+        // Read through a prefix no host reads, so the process variable this sets is never a setting of
+        // a host starting in another class.
+        var prefix = $"MODCFGTEST_{Guid.NewGuid():N}_";
+        var name = prefix + "Modules__Email.Smtp__Host";
         try
         {
             File.WriteAllText(Path.Combine(dir, "appsettings.json"),
@@ -183,7 +186,7 @@ public class ModuleConfigurationReaderTests
             var root = new ConfigurationBuilder()
                 .SetBasePath(dir)
                 .AddJsonFile("appsettings.json", optional: false)
-                .AddEnvironmentVariables()
+                .AddEnvironmentVariables(prefix)
                 .Build();
 
             var result = new ModuleConfigurationReader(root).Read(Declaring(K("Host"), K("Port")), true);
