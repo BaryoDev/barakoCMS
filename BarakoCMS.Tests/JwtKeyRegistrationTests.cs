@@ -49,6 +49,22 @@ public class JwtKeyRegistrationTests
     private static string Mint(IServiceProvider provider) =>
         provider.GetRequiredService<IJwtMinter>().Mint(null, DateTime.UtcNow.AddMinutes(5), [new Claim("UserId", "u")]);
 
+    /// <summary>
+    /// The bearer options as this repo's registration leaves them. The options factory is not used:
+    /// FastEndpoints' own configure step for the scheme needs its process-wide service resolver,
+    /// which a class with no collection must not set. Only the step <c>AddHostOwnedTokenKey</c>
+    /// registers is run, on options of their own.
+    /// </summary>
+    private static JwtBearerOptions BearerOptionsFromThisHostsPostConfigure(IServiceProvider provider)
+    {
+        var options = new JwtBearerOptions();
+        provider.GetServices<IPostConfigureOptions<JwtBearerOptions>>()
+            .OfType<PostConfigureOptions<JwtBearerOptions, IConfiguration, JwtKeyFallback>>()
+            .Should().ContainSingle("the registration adds one step for the bearer key")
+            .Which.PostConfigure(JwtBearerDefaults.AuthenticationScheme, options);
+        return options;
+    }
+
     private static async Task<bool> VerifiesWithAsync(string token, string key)
     {
         var result = await new JsonWebTokenHandler().ValidateTokenAsync(
@@ -105,7 +121,7 @@ public class JwtKeyRegistrationTests
 
         using var provider = Provider(services, config);
         var token = Mint(provider);
-        var options = provider.GetRequiredService<IOptionsFactory<JwtBearerOptions>>().Create(JwtBearerDefaults.AuthenticationScheme);
+        var options = BearerOptionsFromThisHostsPostConfigure(provider);
 
         asked.Should().Equal("JWT__Key");
         (await VerifiesWithAsync(token, FromEnvironment)).Should().BeTrue("the value held when the host was registered signs");
