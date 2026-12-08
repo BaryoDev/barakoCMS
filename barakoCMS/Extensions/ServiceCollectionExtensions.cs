@@ -69,7 +69,7 @@ public static class ServiceCollectionExtensions
         AddCaches(services);
 
         AddMartenStore(services, configuration, modules);
-        TenantDocumentServices.Add(services);
+        TenantDocumentServices.Add(services, configuration);
 
         AddOutboundHttp(services, configuration);
 
@@ -1832,6 +1832,8 @@ public static class ServiceCollectionExtensions
         options.Schema.For<BlockSchema>().MultiTenanted();
         options.Schema.For<UserGroup>().MultiTenanted();
         options.Schema.For<WorkflowDefinition>().MultiTenanted();
+        // Stored by the workflow debugger with no registration, so it was in no list of the stored types.
+        options.Schema.For<WorkflowExecutionLog>().MultiTenanted();
     }
 
     private static void MapPendingCdnPurges(StoreOptions options) =>

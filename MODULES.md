@@ -510,6 +510,9 @@ single tenanted document with neither call is reported by the host's tests, and 
 that erase will read. Both methods take only the module's own types, and name no Marten type. A host
 older than this release throws `NotSupportedException`.
 
+`NotTenantOwned` is about the table. A row kept per person can still hold personal data of members who
+belonged only to a tenant that is erased, and the tenant's count does not include it.
+
 #### Realtime topics
 
 A module names the groups of its own events a client may follow, and the capability needed to read each:

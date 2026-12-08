@@ -81,6 +81,31 @@ and `IModuleSchema.NotTenantOwned` (see `MODULES.md`). Counting reads the tenant
 platform rows with no tenant, such as a platform role or the host's default mail row, belong to no
 tenant and are in no count.
 
+What the list cannot speak for is returned beside the counts, and a caller that deletes or moves data
+has to act on each:
+
+- `Unregistered`: mapped documents nobody declared. Refuse while it is not empty.
+- `DisabledModules`: modules that are installed and switched off with `BarakoCMS:Modules:Enabled`. A
+  switched-off module registers no schema, so its tables are in no count and not in `Unregistered`,
+  and its rows come back when the module is switched on. Refuse while it is not empty, or switch the
+  module on first.
+- `NotCounted`: stores that can hold a tenant's data and are not counted, each with why: the Wolverine
+  envelope and dead-letter tables when `Jobs:Wolverine:Enabled` is on (queued payloads, no tenant
+  column), `mt_event_projection_floors` (a sequence number per projection and tenant, no content),
+  and the bytes of stored files kept outside Postgres.
+
+"Not owned by a tenant" is a statement about the table, not about the people in it. `users`, refresh
+tokens, one-time codes, second factors and external identities can hold personal data of members who
+belonged only to the tenant being erased, and the count does not include them. Removing that data is a
+decision for the erase work. A feature flag keeps a tenant's slug in its tenant list after the tenant is
+gone, and a tenant made later with the same slug inherits it.
+
+`CountAsync` refuses a slug that is not the default tenant or a valid handle (3 to 40 lower case letters,
+digits and hyphens), since rows are stored under the exact string and `Acme` would count zero for a tenant
+that has rows under `acme`. The tenant does not have to be registered: a partition written under a slug
+with no registry row is counted. The default tenant is counted from Marten's default partition and from
+a partition literally named `default`, which the workflow log redaction pass reads for the same reason.
+
 ## Still to do under #897
 
 Move, archive and erase; members, API keys by reference, redirects and stored files in the bundle;

@@ -20,7 +20,7 @@ internal static class IdempotencyKeyScope
     public static string Build(HttpContext http, string rawKey)
     {
         var tenant = http.RequestServices.GetService<TenantContext>()?.Slug ?? Models.Tenant.DefaultSlug;
-        return string.Join(Sep, tenant, Caller(http) ?? "anon", rawKey);
+        return TenantPrefix(tenant) + string.Join(Sep, Caller(http) ?? "anon", rawKey);
     }
 
     /// <summary>What every key of one tenant opens with, so a tenant's keys can be told from another's.</summary>

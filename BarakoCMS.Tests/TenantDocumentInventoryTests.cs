@@ -42,7 +42,7 @@ public class TenantDocumentInventoryTests
     private static readonly Dictionary<Type, string> NamedForATenantButNotOwned = new()
     {
         [typeof(BarakoCMS.FeatureFlags.FeatureFlag)] =
-            "TenantSlugs lists the tenants a flag applies to; the flag is one definition for the deployment",
+            "TenantSlugs lists the tenants a flag applies to; the flag is one definition for the deployment. Known residue: an erased slug stays in a flag's list, and a tenant made later with that slug inherits it",
     };
 
     private sealed record Scan(
@@ -53,16 +53,28 @@ public class TenantDocumentInventoryTests
 
     private sealed record ModuleProject(string Name, Assembly Assembly, bool RegistersDocuments, IReadOnlyList<IBarakoModule> Modules);
 
-    private static readonly Lazy<Scan> Built = new(Build);
+    private static readonly Lazy<Scan> Built = new(() => Build());
 
-    private static Scan Build()
+    /// <param name="switchedOff">The name of a module to leave out of <c>BarakoCMS:Modules:Enabled</c>, so it is installed and off.</param>
+    private static Scan Build(string? switchedOff = null)
     {
         var projects = ModuleProjects();
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultConnection"] = "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=1",
             ["JWT:Key"] = "test-super-secret-key-that-is-at-least-32-chars-long",
-        }).Build();
+        };
+        if (switchedOff is not null)
+        {
+            var on = projects.SelectMany(p => p.Modules).Select(m => m.Name).Where(n => n != switchedOff).ToList();
+            on.Should().NotBeEmpty().And.HaveCount(projects.SelectMany(p => p.Modules).Count() - 1, $"{switchedOff} is one of the modules");
+            for (var i = 0; i < on.Count; i++)
+            {
+                settings[$"{ModuleEnablement.EnabledKey}:{i}"] = on[i];
+            }
+        }
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         var services = new ServiceCollection();
         services.AddLogging();
@@ -403,5 +415,135 @@ public class TenantDocumentInventoryTests
 
         viaCatalog.Should().Throw<ArgumentException>();
         viaSchema.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void A_module_that_is_installed_and_switched_off_is_listed_and_its_tables_are_not()
+    {
+        using var scan = new DisposableScan(Build("Diagnostics"));
+
+        var inventory = scan.Value.Provider.GetRequiredService<TenantDocumentWalker>().Inventory();
+
+        inventory.DisabledModules.Should().Equal(["Diagnostics"],
+            "its tables are in no count, so a caller that deletes has to be told they exist");
+        inventory.Sources.Select(s => s.DocumentType).Should().NotContain(typeof(BarakoCMS.Diagnostics.ClientError));
+        inventory.Unregistered.Should().NotContain(typeof(BarakoCMS.Diagnostics.ClientError),
+            "an unregistered document would have been the other way to say this, and a switched-off module is not that");
+        Built.Value.Provider.GetRequiredService<TenantDocumentWalker>().Inventory().DisabledModules.Should().BeEmpty();
+    }
+
+    private sealed class DisposableScan(Scan value) : IDisposable
+    {
+        public Scan Value => value;
+
+        public void Dispose() => value.Provider.Dispose();
+    }
+
+    [Fact]
+    public void The_places_the_walker_does_not_count_are_declared_with_a_reason()
+    {
+        var withWolverine = new TenantDocumentCatalog();
+        var without = new TenantDocumentCatalog();
+        CoreTenantDocuments.Declare(withWolverine, jobsOnWolverine: true);
+        CoreTenantDocuments.Declare(without, jobsOnWolverine: false);
+        using var store = ProbeStore();
+
+        var on = withWolverine.InventoryOf(store.Options).NotCounted;
+        var off = without.InventoryOf(store.Options).NotCounted;
+
+        on.Select(u => u.Name).Should().Contain(["mt_event_projection_floors", "stored file bytes outside Postgres"]);
+        on.Should().Contain(u => u.Name.StartsWith("wolverine_incoming_envelopes"));
+        off.Should().NotContain(u => u.Name.StartsWith("wolverine_"), "the tables are only there when jobs run on Wolverine");
+        off.Select(u => u.Name).Should().Contain("mt_event_projection_floors");
+        on.Should().OnlyContain(u => !string.IsNullOrWhiteSpace(u.Reason));
+    }
+
+    [Theory]
+    [InlineData("Acme")]
+    [InlineData("acme ")]
+    [InlineData(" acme")]
+    [InlineData("")]
+    [InlineData("ab")]
+    [InlineData("acme_two")]
+    [InlineData("*DEFAULT*")]
+    public async Task A_slug_that_is_not_a_handle_is_refused_and_not_counted_as_empty(string slug)
+    {
+        var walker = Built.Value.Provider.GetRequiredService<TenantDocumentWalker>();
+
+        var act = async () => await walker.CountAsync(slug, TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public void A_key_the_idempotency_filter_builds_opens_with_the_prefix_the_walker_selects_on()
+    {
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection()
+                .AddSingleton(new barakoCMS.Infrastructure.Multitenancy.TenantContext { Slug = "acme-1" })
+                .BuildServiceProvider(),
+        };
+
+        var key = barakoCMS.Infrastructure.Filters.IdempotencyKeyScope.Build(http, "client-key");
+
+        key.Should().StartWith(barakoCMS.Infrastructure.Filters.IdempotencyKeyScope.TenantPrefix("acme-1"));
+        key.Should().NotStartWith(barakoCMS.Infrastructure.Filters.IdempotencyKeyScope.TenantPrefix("acme"),
+            "a tenant whose slug is the start of another's must not select the other's keys");
+        key.Should().EndWith("client-key");
+    }
+
+    /// <summary>
+    /// Documents stored with no registration, which the store only learns of when something touches
+    /// them. Types an in-memory query reads that are not documents, each with why.
+    /// </summary>
+    private static readonly Dictionary<string, string> NotDocuments = new()
+    {
+        ["barakoCMS.Features.Roles.Preview.Entry"] = "a row of an in-memory list that LINQ reads, not a stored document",
+    };
+
+    [Fact]
+    public void A_type_the_code_reads_or_writes_as_a_document_is_registered_with_the_store()
+    {
+        var scan = Built.Value;
+        var mapped = Mapped().Keys.ToHashSet();
+        var assemblies = scan.Projects.Select(p => p.Assembly)
+            .Append(typeof(barakoCMS.Data.DataSeeder).Assembly).Append(typeof(Content).Assembly).Distinct().ToList();
+        var byName = assemblies.SelectMany(a => a.GetTypes())
+            .Where(t => t is { IsClass: true, IsAbstract: false, IsGenericTypeDefinition: false, IsNested: false })
+            .GroupBy(t => t.Name)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var call = new Regex(@"\b(?:Query|Load|LoadAsync|LoadManyAsync|Store|Insert|Update|DeleteWhere|Delete|Patch)<(\w+)>\(", RegexOptions.CultureInvariant);
+
+        var named = new HashSet<Type>();
+        var calls = 0;
+        foreach (var file in Directory.EnumerateFiles(RepoPaths.Root, "*.cs", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(RepoPaths.Root, file).Split(Path.DirectorySeparatorChar);
+            if (relative.Intersect(["obj", "bin", "BarakoCMS.Tests", "tests-fixtures", "templates"]).Any())
+            {
+                continue;
+            }
+
+            foreach (Match match in call.Matches(File.ReadAllText(file)))
+            {
+                calls++;
+                if (byName.TryGetValue(match.Groups[1].Value, out var types) && types.Count == 1
+                    && types[0].GetProperty("Id") is not null)
+                {
+                    named.Add(types[0]);
+                }
+            }
+        }
+
+        calls.Should().BeGreaterThan(100, "a scan that finds few calls reads the wrong files");
+        named.Should().Contain([typeof(Content), typeof(ApiKey), typeof(WorkflowExecutionLog)]);
+
+        var unregistered = named.Where(t => !mapped.Contains(t) && !NotDocuments.ContainsKey(t.FullName!)).Select(t => t.FullName);
+        unregistered.Should().BeEmpty(
+            "the store only maps a document it was told about or one something touched, so the list of tables misses it until then. "
+            + "Register it with Schema.For. This reads calls of the form Query<T>() and Store<T>(); a call that infers T, as Store(x) does, is not seen");
+
+        NotDocuments.Keys.Should().OnlyContain(n => named.Any(t => t.FullName == n), "an entry that no call names excuses nothing");
     }
 }

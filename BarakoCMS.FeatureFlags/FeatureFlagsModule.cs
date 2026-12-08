@@ -39,7 +39,7 @@ public sealed class FeatureFlagsModule : IBarakoModule
             .DocumentAlias("feature_flags")
             .Index(x => x.Key, i => i.IsUnique = true);
 
-        schema.NotTenantOwned<FeatureFlag>("one definition for the whole deployment; its tenant list says who it applies to, not who owns it");
+        schema.NotTenantOwned<FeatureFlag>("one definition for the whole deployment; its tenant list says who it applies to, not who owns it (an erased slug stays in that list)");
     }
 
     /// <summary>

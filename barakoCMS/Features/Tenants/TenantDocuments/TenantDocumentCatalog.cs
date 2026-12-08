@@ -20,6 +20,7 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     private readonly object _gate = new();
     private readonly Dictionary<Type, Declaration> _declared = [];
     private readonly List<TenantRowSource> _extra = [];
+    private readonly List<TenantUncountedStore> _uncounted = [];
 
     /// <summary>Why a document holds no tenant's rows, or the filter that selects them.</summary>
     private sealed record Declaration(string Owner, TenantRowSource? Source, string? Reason);
@@ -53,6 +54,21 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     public void IncludeTenantColumnTable(string table, string column) =>
         AddExtra(new TenantColumnTableSource(table, column));
 
+    /// <summary>
+    /// A place a tenant's data can sit that the walker does not count, with why. Listed on the
+    /// inventory so an erase handles it by name.
+    /// </summary>
+    public void NotCounted(string name, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        lock (_gate)
+        {
+            _uncounted.RemoveAll(u => u.Name == name);
+            _uncounted.Add(new TenantUncountedStore(name, reason));
+        }
+    }
+
     private void Set<T>(string owner, TenantRowSource? source, string? reason)
     {
         lock (_gate)
@@ -78,10 +94,12 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     {
         Dictionary<Type, Declaration> declared;
         TenantRowSource[] extra;
+        TenantUncountedStore[] uncounted;
         lock (_gate)
         {
             declared = new Dictionary<Type, Declaration>(_declared);
             extra = [.. _extra];
+            uncounted = [.. _uncounted];
         }
 
         var sources = new List<TenantRowSource>();
@@ -116,7 +134,7 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
             .Select(d => new TenantDeclaration(d.Key, d.Value.Owner, d.Value.Source is not null, d.Value.Reason))
             .OrderBy(d => d.DocumentType.FullName, StringComparer.Ordinal)
             .ToList();
-        return new TenantDocumentInventory(sources, unregistered, declarations);
+        return new TenantDocumentInventory(sources, unregistered, declarations, uncounted, []);
     }
 
     private static TenantRowSource Conjoined(Type type) =>
@@ -131,8 +149,22 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
 /// <summary>A document a host or module declared, for tests and for anything that explains the list.</summary>
 internal sealed record TenantDeclaration(Type DocumentType, string Owner, bool KeyedBySlug, string? Reason);
 
-/// <summary>Every place a tenant's data lives, and the mapped documents nobody has decided about.</summary>
+/// <summary>A place a tenant's data can sit that is not counted, and why.</summary>
+internal sealed record TenantUncountedStore(string Name, string Reason);
+
+/// <summary>Every place a tenant's data lives, and what the list cannot speak for.</summary>
+/// <param name="Sources">Where a tenant's rows are counted.</param>
+/// <param name="Unregistered">Mapped documents nobody declared.</param>
+/// <param name="Declarations">What hosts and modules declared, for tests and for explaining the list.</param>
+/// <param name="NotCounted">Stores that can hold a tenant's data and are not counted, each with why.</param>
+/// <param name="DisabledModules">
+/// Modules the host has installed and switched off. Their schema is not registered, so their tables
+/// are in no count and not in <paramref name="Unregistered"/>, and their rows come back when the
+/// module is switched on again.
+/// </param>
 internal sealed record TenantDocumentInventory(
     IReadOnlyList<TenantRowSource> Sources,
     IReadOnlyList<Type> Unregistered,
-    IReadOnlyList<TenantDeclaration> Declarations);
+    IReadOnlyList<TenantDeclaration> Declarations,
+    IReadOnlyList<TenantUncountedStore> NotCounted,
+    IReadOnlyList<string> DisabledModules);

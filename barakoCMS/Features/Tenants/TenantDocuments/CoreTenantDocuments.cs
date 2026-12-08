@@ -20,13 +20,41 @@ internal static class CoreTenantDocuments
 {
     private const string Core = "core";
 
-    public static void Declare(TenantDocumentCatalog catalog)
+    /// <param name="jobsOnWolverine">Whether durable work runs on Wolverine, which keeps queued payloads in its own tables.</param>
+    public static void Declare(TenantDocumentCatalog catalog, bool jobsOnWolverine)
     {
         DeclareTenantRows(catalog);
         DeclareNotTenantOwned(catalog);
+        DeclareNotCounted(catalog, jobsOnWolverine);
 
         catalog.IncludeEventStore();
         catalog.IncludeTenantColumnTable(NumberCounterTable.Name, "tenant_id");
+    }
+
+    /// <summary>
+    /// Places a tenant's data can sit that the walker cannot count, so an erase reads them as work
+    /// still to do and not as "nothing else".
+    /// </summary>
+    private static void DeclareNotCounted(TenantDocumentCatalog catalog, bool jobsOnWolverine)
+    {
+        if (jobsOnWolverine)
+        {
+            catalog.NotCounted(
+                "wolverine_incoming_envelopes, wolverine_outgoing_envelopes, wolverine_dead_letters",
+                "queued background work with its payload serialized in the body, which can carry a tenant's data. "
+                + "The tables have no tenant column, so a tenant's rows cannot be selected in SQL; only the "
+                + "message body names the tenant");
+        }
+
+        catalog.NotCounted(
+            "mt_event_projection_floors",
+            "one row per projection and tenant (tenant_id) holding a sequence number and no content. The table "
+            + "is missing on a database that has not run migrations/5.6.1, so the walker does not count it");
+
+        catalog.NotCounted(
+            "stored file bytes outside Postgres",
+            "with the Files module the bytes of a stored file can sit in object storage or on disk, named by "
+            + "the stored file document, which is counted. The bytes are not");
     }
 
     private static void DeclareTenantRows(TenantDocumentCatalog catalog)
@@ -60,7 +88,7 @@ internal static class CoreTenantDocuments
         // whose stream it was. It holds the event's payload.
         catalog.TenantKeyed<JasperFx.Events.Daemon.DeadLetterEvent>(Core, slug =>
         {
-            var tenantId = TenantRowSource.StorageId(slug);
+            var tenantId = TenantScopes.TenantIdFor(slug);
             return x => x.TenantId == tenantId;
         });
     }

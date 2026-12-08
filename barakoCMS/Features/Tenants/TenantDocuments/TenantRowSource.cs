@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using barakoCMS.Infrastructure.Multitenancy;
 using JasperFx;
 using Marten;
 
@@ -42,16 +43,31 @@ internal abstract class TenantRowSource
     /// <summary>How many rows the tenant has here. Another tenant's rows are never counted.</summary>
     public abstract Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct);
 
-    /// <summary>
-    /// A session that sees one tenant's partition. The default tenant is Marten's default partition,
-    /// the way <c>TenantSessionFactory</c> opens it.
-    /// </summary>
-    internal static IQuerySession OpenTenantSession(IDocumentStore store, string tenantSlug) =>
-        tenantSlug == Models.Tenant.DefaultSlug ? store.QuerySession() : store.QuerySession(tenantSlug);
+    /// <summary>A session that sees one partition of a conjoined table, named by the id Marten stores.</summary>
+    internal static IQuerySession OpenPartition(IDocumentStore store, string partition) => store.QuerySession(partition);
 
-    /// <summary>The tenant id a conjoined table stores for the slug.</summary>
-    internal static string StorageId(string tenantSlug) =>
-        tenantSlug == Models.Tenant.DefaultSlug ? StorageConstants.DefaultTenantId : tenantSlug;
+    /// <summary>
+    /// The partitions that hold a tenant's conjoined rows. The default tenant is Marten's default
+    /// partition, the way <c>TenantSessionFactory</c> opens it, and also the one literally named
+    /// <c>default</c>, which a session opened with the slug and not the Marten id writes to: the
+    /// workflow log redaction pass reads both for the same reason.
+    /// </summary>
+    internal static IReadOnlyList<string> PartitionsOf(string tenantSlug) =>
+        tenantSlug == Models.Tenant.DefaultSlug
+            ? [TenantScopes.TenantIdFor(tenantSlug), Models.Tenant.DefaultSlug]
+            : [TenantScopes.TenantIdFor(tenantSlug)];
+
+    /// <summary>Adds up a count over each partition of the tenant.</summary>
+    protected static async Task<long> SumAsync(string tenantSlug, Func<string, Task<long>> countPartition)
+    {
+        long total = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            total += await countPartition(partition);
+        }
+
+        return total;
+    }
 }
 
 /// <summary>A conjoined document: the tenant is the partition, so a tenant's session already selects its rows.</summary>
@@ -63,8 +79,11 @@ internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
 
     public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
     {
-        await using var session = OpenTenantSession(store, tenantSlug);
-        return await Rows(session).LongCountAsync(ct);
+        return await SumAsync(tenantSlug, async partition =>
+        {
+            await using var session = OpenPartition(store, partition);
+            return await Rows(session).LongCountAsync(ct);
+        });
     }
 }
 
@@ -111,8 +130,11 @@ internal sealed class EventStoreSource() : TenantRowSource("events", null, Tenan
 {
     public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
     {
-        await using var session = OpenTenantSession(store, tenantSlug);
-        return await session.Events.QueryAllRawEvents().LongCountAsync(ct);
+        return await SumAsync(tenantSlug, async partition =>
+        {
+            await using var session = OpenPartition(store, partition);
+            return await session.Events.QueryAllRawEvents().LongCountAsync(ct);
+        });
     }
 }
 
@@ -131,10 +153,13 @@ internal sealed class TenantColumnTableSource : TenantRowSource
 
     public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
     {
-        await using var session = OpenTenantSession(store, tenantSlug);
         var schema = store.Options.DatabaseSchemaName;
-        var counted = await session.QueryAsync<long>(
-            $"select count(*) from {schema}.{_table} where {_column} = ?", ct, StorageId(tenantSlug));
-        return counted.Single();
+        return await SumAsync(tenantSlug, async partition =>
+        {
+            await using var session = OpenPartition(store, partition);
+            var counted = await session.QueryAsync<long>(
+                $"select count(*) from {schema}.{_table} where {_column} = ?", ct, partition);
+            return counted.Single();
+        });
     }
 }
