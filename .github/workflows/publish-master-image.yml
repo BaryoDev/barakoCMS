@@ -100,7 +100,7 @@ jobs:
       # :master is a public tag that other repositories pull, so it is signed and attested like a release image,
       # by digest, after the platform check above. The identity names this workflow file, so a
       # master build verifies against publish-master-image.yml and never against release.yml.
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.4
 
