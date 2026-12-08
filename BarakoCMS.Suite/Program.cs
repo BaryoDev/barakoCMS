@@ -28,11 +28,20 @@ catch (InvalidOperationException ex)
 // Before any registration, because core writes to Serilog's static Log during AddBarakoCMS and
 // during module seeding. Without a logger assigned here those calls reach Serilog's silent default
 // and are discarded, so a module seed failure would report to nothing.
-Log.Logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console()
-    .CreateLogger();
+//
+// Serilog:PreserveStaticLogger set to true is for a host built inside a test process, which shares
+// the static logger with other hosts: it is neither replaced nor closed. Unset, blank or anything
+// but true is a real process, and behaves as it always has.
+var preserveStaticLogger = bool.TryParse(builder.Configuration["Serilog:PreserveStaticLogger"], out var preserve) && preserve;
+
+if (!preserveStaticLogger)
+{
+    Log.Logger = new LoggerConfiguration()
+        .ReadFrom.Configuration(builder.Configuration)
+        .Enrich.FromLogContext()
+        .WriteTo.Console()
+        .CreateLogger();
+}
 
 builder.Host.UseSerilog((context, services, configuration) =>
 {
@@ -41,7 +50,7 @@ builder.Host.UseSerilog((context, services, configuration) =>
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
         .WriteTo.Console();
-});
+}, preserveStaticLogger: preserveStaticLogger);
 
 try
 {
@@ -109,7 +118,10 @@ catch (Exception ex)
 }
 finally
 {
-    Log.CloseAndFlush();
+    if (!preserveStaticLogger)
+    {
+        Log.CloseAndFlush();
+    }
 }
 
 // Exposed so integration tests can boot this host if needed.

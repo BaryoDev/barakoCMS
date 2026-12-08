@@ -75,6 +75,35 @@ public class HostStartupExitCodeTests
     }
 
     /// <summary>
+    /// A real process reports a startup failure on the console, through the bootstrap logger it
+    /// installs before anything else. A host told to keep the static logger installs none, so the
+    /// same failure reaches no console: the setting decides who owns the static logger.
+    /// </summary>
+    /// <remarks>
+    /// The first run is the control, and the second is the same host and the same failure with the
+    /// setting on. Without the control, a host whose message went missing for another reason would
+    /// pass the second.
+    /// </remarks>
+    [Theory]
+    [InlineData("core")]
+    [InlineData("suite")]
+    public async Task A_host_told_to_keep_the_static_logger_installs_no_bootstrap_logger(string host)
+    {
+        var assembly = host == "suite" ? SuiteAssembly : HostAssembly;
+        File.Exists(assembly).Should().BeTrue($"the {host} host must be built at {assembly}");
+
+        var (realCode, realOutput) = await RunHostAsync(assembly, connectionString: null, jwtKey: ValidJwtKey);
+        var (keptCode, keptOutput) = await RunHostAsync(
+            assembly, connectionString: null, jwtKey: ValidJwtKey,
+            new Dictionary<string, string> { ["Serilog__PreserveStaticLogger"] = "true" });
+
+        realCode.Should().Be(1);
+        realOutput.Should().Contain("DATABASE_URL", "a real process reports the failure through its bootstrap logger");
+        keptCode.Should().Be(1, "the setting changes who owns the logger, not whether the host starts");
+        keptOutput.Should().NotContain("DATABASE_URL", "the static logger was left as the process had it, which is silent");
+    }
+
+    /// <summary>
     /// Where the Suite host was built, taken from this assembly's own output path so the
     /// configuration and framework folders match.
     /// </summary>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FastEndpoints.Security;
 using FluentAssertions;
@@ -157,5 +158,47 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
         {
             config["JWT:Key"] = original;
         }
+    }
+
+    private WebApplicationFactory<Program> ActionLinkHost(string key)
+    {
+        var host = factory.WithSettings(new Dictionary<string, string?>
+        {
+            ["JWT:Key"] = key,
+            [ActionLinkTokenIssuer.EnabledKey] = "true",
+        });
+        _ = host.Services;
+        return host;
+    }
+
+    private static string? IssueOn(WebApplicationFactory<Program> host, Guid entry, DateTimeOffset now)
+    {
+        using var scope = host.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<ActionLinkTokenIssuer>()
+            .Issue(entry, "Approve", Guid.NewGuid(), "Submitted", now);
+    }
+
+    private static Guid? ReadOn(WebApplicationFactory<Program> host, string token, DateTimeOffset now)
+    {
+        using var scope = host.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<ActionLinkTokenIssuer>().Read(token, now)?.ContentId;
+    }
+
+    [Fact]
+    public void Two_hosts_with_different_signing_keys_each_read_only_their_own_action_links()
+    {
+        var first = ActionLinkHost(FirstKey);
+        var second = ActionLinkHost(SecondKey);
+        var now = DateTimeOffset.UtcNow;
+        var entry = Guid.NewGuid();
+        var firstLink = IssueOn(first, entry, now);
+        var secondLink = IssueOn(second, entry, now);
+
+        firstLink.Should().NotBeNullOrEmpty();
+        secondLink.Should().NotBeNullOrEmpty();
+        ReadOn(first, firstLink!, now).Should().Be(entry, "a host reads what it issued");
+        ReadOn(second, secondLink!, now).Should().Be(entry, "a host reads what it issued");
+        ReadOn(first, secondLink!, now).Should().BeNull();
+        ReadOn(second, firstLink!, now).Should().BeNull();
     }
 }

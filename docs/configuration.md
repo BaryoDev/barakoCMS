@@ -29,6 +29,7 @@ Where the app answers and how it names itself.
 | `Blueprints:Path` | `Blueprints__Path` | none | A folder path. | Unset or blank: no extra blueprints are loaded. |
 | `Swagger:Enabled` | `Swagger__Enabled` | true in Development, false elsewhere | true or false. | Blank or malformed throws at start. |
 | `Serilog:WriteToFile` | `Serilog__WriteToFile` | false | true or false. | Blank or malformed throws at start. |
+| `Serilog:PreserveStaticLogger` | `Serilog__PreserveStaticLogger` | false | true or false. | For a host built inside a test process, not for a real deployment. True leaves Serilog's static logger alone: no bootstrap logger is installed and nothing is closed when the host stops. In a real process that also silences the message written when start fails, because nothing is logging yet. Blank or malformed is read as false. |
 | `HealthChecksUI:Enabled` | `HealthChecksUI__Enabled` | false | true or false. | No effect. The dashboard was removed, and a true value only logs a warning. Blank or malformed throws on the request or job that reads it. |
 
 ### Database and tenancy
@@ -128,7 +129,7 @@ Keys marked secret have no default and must not be committed. Each key must be a
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|
-| `JWT:Key` | `JWT__Key` | none | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset or short: start is refused. |
+| `JWT:Key` | `JWT__Key` | none | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset or short: start is refused. The `JWT__Key` variable is read once, when the host is registered, and only when `JWT:Key` is blank; changing it afterwards has no effect on a running host. |
 | `JWT:Issuer` | `JWT__Issuer` | none | Any text. | Unset: the token issuer check uses the app default. Blank is treated as unset. |
 | `JWT:Audience` | `JWT__Audience` | none | Any text. | Unset: the token audience check uses the app default. Blank is treated as unset. |
 | `Secrets:Key` | `Secrets__Key` | none (derived from JWT:Key) | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset: material derived from JWT:Key is used. Short throws at start. |
@@ -453,7 +454,7 @@ Limit for the entries a config apply takes and a config export reads. This key s
 
 ## Environment variables
 
-These are read directly from the environment, not through the configuration system. The name in both columns is the same.
+These are read directly from the environment, not through the configuration system, except EMAIL_API_KEY, which is read from the configuration under its own name, so a secret file of that name works as well. The name in both columns is the same.
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|

@@ -102,7 +102,7 @@ public class NonAsciiJwtKeyTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["JWT:Key"] = key }).Build();
         var logger = new CapturingLogger<JwtKeyWarningCheck>();
-        await new JwtKeyWarningCheck(config, logger).StartAsync(CancellationToken.None);
+        await new JwtKeyWarningCheck(config, logger, JwtKeyFallback.None).StartAsync(CancellationToken.None);
         return logger.Entries;
     }
 
@@ -119,5 +119,17 @@ public class NonAsciiJwtKeyTests
     public async Task Startup_logs_nothing_for_an_ASCII_key()
     {
         (await StartupLog("this-is-a-real-random-looking-signing-key-0123456789")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Startup_checks_the_key_registered_for_the_host_when_the_configuration_one_is_blank()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["JWT:Key"] = "" }).Build();
+        var logger = new CapturingLogger<JwtKeyWarningCheck>();
+
+        await new JwtKeyWarningCheck(config, logger, new JwtKeyFallback(Config["JWT:Key"])).StartAsync(CancellationToken.None);
+
+        logger.Entries.Should().ContainSingle().Which.Message.Should().Contain("ASCII");
     }
 }

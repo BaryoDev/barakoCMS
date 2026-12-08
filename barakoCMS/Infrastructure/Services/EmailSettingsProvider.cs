@@ -28,7 +28,9 @@ internal sealed class EmailSettingsProvider(
 
     private async Task<ResolvedEmailSettings> ResolveAsync(string? tenantSlug, CancellationToken ct)
     {
-        var configuredKey = Trimmed(config["Email:ApiKey"]) ?? Trimmed(Environment.GetEnvironmentVariable("EMAIL_API_KEY"));
+        // EMAIL_API_KEY reaches the configuration under its own name through the environment
+        // provider, so a send reads this host's configuration and never the process environment.
+        var configuredKey = Trimmed(config["Email:ApiKey"]) ?? Trimmed(config["EMAIL_API_KEY"]);
         var configuredFrom = Trimmed(config["Email:From"]);
 
         var host = await session.LoadAsync<EmailSettings>(EmailSettings.SingletonId, ct);

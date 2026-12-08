@@ -169,6 +169,58 @@ public class ArchitectureTests
             "a test outside the serial list takes its token from the host's IJwtMinter, not from JwtBearer.CreateToken");
     }
 
+    // Where production code reads the process environment, and how many times, each with why that
+    // runs while a host starts and not once it is built. A read after the host is built, per request
+    // or per job, sees whatever another host in the same process left in the environment, so it
+    // belongs on the host's own IConfiguration, which carries the environment variables by name.
+    internal static readonly Dictionary<string, (int Reads, string Why)> StartupEnvironmentReads = new()
+    {
+        ["barakoCMS/Program.cs"] =
+            (2, "the health probe answers before anything is built, and SKIP_SEEDER is read once as the host starts"),
+        ["BarakoCMS.Suite/Program.cs"] =
+            (1, "SKIP_SEEDER, read once as the host starts"),
+        ["barakoCMS/Extensions/ServiceCollectionExtensions.cs"] =
+            (2, "JWT__Key, handed to the registration as the one reader of it and kept on the host for a blank JWT:Key, and BARAKO_BUILD_SHA, read once as the pipeline is built"),
+        ["barakoCMS/Infrastructure/Security/SecretFiles.cs"] =
+            (1, "the secrets folder, read before configuration is"),
+        ["barakoCMS/Infrastructure/Security/DatabasePasswordGuard.cs"] =
+            (1, "PGPASSWORD, in the guard AddBarakoCMS runs while it registers"),
+        ["barakoCMS/Infrastructure/Services/LegacyEmailKeyCheck.cs"] =
+            (1, "RESEND_API_KEY, in the warning AddBarakoCMS logs while it registers"),
+    };
+
+    /// <summary>
+    /// Production code reads the process environment only where a host starts. Anything it reads
+    /// per request, per job or per send comes from the host's own configuration, or two hosts in
+    /// one process borrow each other's values.
+    /// </summary>
+    [Fact]
+    public void The_process_environment_is_read_only_where_a_host_starts()
+    {
+        var read = new System.Text.RegularExpressions.Regex(
+            @"\bEnvironment\s*\.\s*(GetEnvironmentVariables?|SetEnvironmentVariable|ExpandEnvironmentVariables)\b");
+        var comments = new System.Text.RegularExpressions.Regex(
+            @"//[^\r\n]*|/\*.*?\*/", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+        var files = Directory.EnumerateFiles(Path.Combine(RepoPaths.Root, "barakoCMS"), "*.cs", SearchOption.AllDirectories)
+            .Append(Path.Combine(RepoPaths.Root, "BarakoCMS.Suite", "Program.cs"))
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "obj" or "bin"))
+            .ToArray();
+        files.Should().HaveCountGreaterThan(300, "the scan has to reach the core's source or it proves nothing");
+
+        var found = files
+            .Select(f => (File: Path.GetRelativePath(RepoPaths.Root, f).Replace('\\', '/'),
+                          Reads: read.Matches(comments.Replace(File.ReadAllText(f), "")).Count))
+            .Where(x => x.Reads > 0)
+            .ToDictionary(x => x.File, x => x.Reads);
+
+        found.Should().NotBeEmpty("the startup reads are there, so a scan that finds none is reading the wrong files");
+        found.Should().BeEquivalentTo(
+            StartupEnvironmentReads.ToDictionary(e => e.Key, e => e.Value.Reads),
+            "a read of the process environment outside these files, or a new one inside them, has to be "
+          + "moved to the host's configuration, or listed here with the reason it runs only at startup");
+    }
+
     [Fact]
     public void The_scan_finds_the_endpoints_validators_and_list_endpoints_Features_holds()
     {

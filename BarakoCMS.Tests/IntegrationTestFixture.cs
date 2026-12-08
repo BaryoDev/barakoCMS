@@ -327,6 +327,11 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // Every host of this process shares Serilog's static logger, and a test may have put its own
+        // on it. Program leaves it alone for a host that says so. A host setting, not an in-memory
+        // source below: Program reads it before those sources are added.
+        builder.UseSetting("Serilog:PreserveStaticLogger", "true");
+
         builder.ConfigureAppConfiguration((ctx, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>

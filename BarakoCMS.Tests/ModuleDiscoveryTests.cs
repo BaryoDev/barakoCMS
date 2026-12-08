@@ -26,6 +26,7 @@ namespace BarakoCMS.Tests;
 /// project this suite references and <see cref="DiscoverableProbeModule"/>, which is what a
 /// third-party module looks like from here: a public type in an assembly that depends on core.
 /// </remarks>
+[Collection(nameof(GlobalLoggerCollection))]
 public class ModuleDiscoveryTests
 {
     private sealed class Explicit : IBarakoModule
