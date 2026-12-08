@@ -27,7 +27,7 @@ namespace BarakoCMS.Tests;
 ///
 /// See issue #256.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class StartupSeedReadinessTests
 {
     /// <summary>

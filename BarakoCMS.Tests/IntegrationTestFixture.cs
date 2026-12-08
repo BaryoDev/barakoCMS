@@ -20,6 +20,8 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     // job saved by any of them is blamed on the class using this fixture. See JobRunLedger.
     private readonly JobRunLedger _jobs = new(IntegrationClassLists.Files, IntegrationClassLists.Serial);
 
+    private const int MaxConnections = 500;
+
     private readonly PostgreSqlContainer _postgresContainer = new PostgreSqlBuilder()
         .WithImage("pgvector/pgvector:pg16")
         .WithDatabase("barako_test_db")
@@ -33,8 +35,10 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         // Each one runs the projection daemon and the workflow runner, polling on unpooled
         // connections, so peak connections grow with the number of live hosts. The Postgres default
         // of 100 ran out at 72 and 94 hosts on CI, failing whichever host was starting with 53300.
-        // 500 covers one collection's share of the ~112 hosts at 4 connections each.
-        .WithCommand("-c", "max_connections=500")
+        // 500 covers one collection's share of the ~112 hosts at 4 connections each. Each collection
+        // has a container of its own, so a second collection splits a container's hosts, it does not
+        // add to them. The peak is logged when the fixture is disposed.
+        .WithCommand("-c", $"max_connections={MaxConnections}")
         .Build();
 
     /// <summary>
@@ -51,6 +55,8 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     }
 
     private readonly IDisposable _fallbacks;
+
+    private ConnectionPeak? _connections;
 
     /// <summary>
     /// Held while a host of any fixture starts. <c>AddBarakoCMS</c> reads the connection string from
@@ -736,6 +742,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     public async ValueTask InitializeAsync()
     {
         await _postgresContainer.StartAsync();
+        _connections = ConnectionPeak.Start(ConnectionString);
         // Explicitly set Env Vars to ensure they are available for Program.cs builder
         Environment.SetEnvironmentVariable("DATABASE_URL", ConnectionString);
         Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", ConnectionString);
@@ -885,6 +892,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
         _fallbacks.Dispose();
         FastEndpointsResolver.RepairFromFallbacks();
+        await LogConnectionPeakAsync();
         try
         {
             await _postgresContainer.DisposeAsync();
@@ -908,6 +916,23 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             throw new InvalidOperationException(
                 $"IntegrationTestFixture: {leftover} host(s) were still running after the fixture was disposed (#1171).");
         }
+    }
+
+    /// <summary>
+    /// One line per container: the most client connections it held, against its limit, so a run
+    /// shows how much room is left as hosts and collections are added.
+    /// </summary>
+    private async Task LogConnectionPeakAsync()
+    {
+        if (_connections is not { } sampler)
+        {
+            return;
+        }
+
+        await sampler.DisposeAsync();
+        Console.Error.WriteLine(
+            $"IntegrationTestFixture: peak {sampler.Peak} client connections of {MaxConnections} on this container, "
+            + $"{_startedHosts.Count} host(s) built.");
     }
 
     /// <summary>

@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// <summary>
 /// What a dataset must never reach: another tenant's rows, a log line, or an export.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TemplateIsolationTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

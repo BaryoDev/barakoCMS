@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests;
 /// A line type is stored straight into the default tenant under a name no other test uses. The
 /// header is created through the API, so the save-time checks are the thing under test.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupDefinitionTests
 {
     private static readonly ContentTypeValidatorService Validator = new();

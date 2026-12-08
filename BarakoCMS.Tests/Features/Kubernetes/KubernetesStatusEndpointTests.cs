@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests.Features.Kubernetes;
 /// shared core host, which does not run the module. A host of its own, in the Integration1
 /// collection and on the fixture's JWT key, for the reasons <see cref="BarakoTestHostTests"/> gives.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class KubernetesStatusEndpointTests : IClassFixture<KubernetesStatusEndpointTests.Host>
 {
     private const string Route = "/api/monitoring/k8s";

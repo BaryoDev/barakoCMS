@@ -440,7 +440,7 @@ public class RateLimitSetupTests
 }
 
 /// <summary>The full host builds its limiter from the <c>RateLimiting</c> section.</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RateLimitWiringTests
 {
     private const string Key = "renderer-key-for-wiring-0123456789abcdef";

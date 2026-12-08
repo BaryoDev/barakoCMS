@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Portability;
 /// it out for every caller, an apply generates a new one whatever the document carries, and a
 /// document may not turn a stored token into another type.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ImportTokenFieldTests
 {
     private const string Forged = "forged0token0forged0token0forged";

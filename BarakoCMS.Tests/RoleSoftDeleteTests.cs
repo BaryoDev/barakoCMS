@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests;
 /// <summary>
 /// Deleting a role or a group is recoverable until it is erased (#625).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RoleSoftDeleteTests
 {
     private readonly IntegrationTestFixture _factory;

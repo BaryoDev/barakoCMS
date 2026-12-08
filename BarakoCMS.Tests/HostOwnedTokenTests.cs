@@ -24,7 +24,7 @@ namespace BarakoCMS.Tests;
 /// their own and shows what one host does with the other's token, or with a disposed neighbour.
 /// Serial, because the last test turns the resolver repair off and disposes a host the static points at.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class HostOwnedTokenTests(IntegrationTestFixture factory)
 {
     private const string FirstKey = "first-host-signing-key-that-is-at-least-32-chars"; // allow-secret

@@ -119,7 +119,7 @@ internal static class MultiTenancyHost
 /// answers 401, so a 404 carrying <see cref="TenantResolutionMiddleware.NoTenantMessage"/> can only
 /// have come from resolution, and a 401 shows the request was let through.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TenancyModeResolutionTests
 {
     private const string Probe = "/api/contents";

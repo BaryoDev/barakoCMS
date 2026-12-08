@@ -28,7 +28,7 @@ namespace BarakoCMS.Tests;
 /// signing key in statics each host overwrites.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public sealed class EnabledModuleEndpointTests(EnabledModuleEndpointTests.Host host, IntegrationTestFixture fixture)
     : IClassFixture<EnabledModuleEndpointTests.Host>
 {

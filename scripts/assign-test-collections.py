@@ -13,14 +13,15 @@ scripts/test-collections.json lists what stays serial (one reason per file) and 
 share a collection because they share a static. Everything else is placed longest first on the
 collection with the least recorded work (scripts/test-class-durations.json). A class with no
 recorded duration goes to the lightest collection. With one collection the serial list is not used
-and every class goes to Integration1, so one fixture serves the whole process. The collection count is 1, or
+and every class goes to Integration1, so one fixture serves the whole process. The collection count is 2, or
 BARAKO_TEST_COLLECTIONS / --collections N when this script runs; it is written into
 BarakoCMS.Tests/IntegrationCollections.cs, because xUnit reads collection names at compile time.
 
-It is 1 because FastEndpoints resolves services and job queues through process-wide statics, so
-hosts of two fixtures live in one process at once answer with each other's services and databases
-(403s for users the other database lacks, missing tables, a disposed provider). Raise it only once
-that is fixed (#1231).
+It is 2: two hosts, each on its own Postgres container, run in one test process. What they would
+share is kept per host (test hosts keep off the static logger and the process environment, and a host's
+permission expiry and metrics registry live in its own service provider), and a class that reaches what is still
+process-wide (FastEndpoints' job queues and service resolver, advisory lease test hooks, metrics
+listeners) is on the serial list. CI calls --check with no count, so this default is the count it checks.
 
 The same run writes BarakoCMS.Tests/IntegrationClassLists.cs: every integration class with its file,
 and the classes of the serial files. It does not depend on the collection count. The job check in
@@ -42,7 +43,7 @@ DURATIONS = ROOT / "scripts" / "test-class-durations.json"
 DEFINITIONS = TESTS / "IntegrationCollections.cs"
 CLASS_LISTS = TESTS / "IntegrationClassLists.cs"
 SERIAL = "IntegrationSerial"
-DEFAULT_COLLECTIONS = 1
+DEFAULT_COLLECTIONS = 2
 UNKNOWN_WEIGHT = 1.0
 
 ATTRIBUTE = re.compile(r'\[Collection\("(?:Sequential|Integration\d+|IntegrationSerial)"\)\]')

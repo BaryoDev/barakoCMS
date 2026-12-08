@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests;
 /// The types here are stored straight into the default tenant, so the level of the rollup, the
 /// reference and the summed field is whatever each test needs.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupReadTests
 {
     private readonly IntegrationTestFixture _fixture;
