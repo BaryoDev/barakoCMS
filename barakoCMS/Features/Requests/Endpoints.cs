@@ -144,6 +144,23 @@ internal static class RequestRules
         return CheckOutputs(req);
     }
 
+    /// <summary>Copies a save onto the definition it writes.</summary>
+    internal static void Apply(SaveRequestRequest req, RequestDefinition definition)
+    {
+        definition.Name = req.Name.Trim();
+        definition.ConnectorSlug = req.ConnectorSlug.ToLowerInvariant();
+        definition.Method = req.Method.ToUpperInvariant();
+        definition.PathTemplate = req.PathTemplate;
+        definition.HeaderTemplates = req.HeaderTemplates;
+        definition.BodyTemplate = req.BodyTemplate;
+        definition.BodyContentType = req.BodyContentType;
+        definition.QuerySlug = req.QuerySlug;
+        definition.Success = Enum.Parse<SuccessRule>(req.Success, ignoreCase: true);
+        definition.SuccessJsonPath = req.SuccessJsonPath;
+        ApplyOutputs(req, definition);
+        definition.UpdatedAt = DateTime.UtcNow;
+    }
+
     /// <summary>A stored request as the save that would write it, so the save's rules can judge it again.</summary>
     internal static SaveRequestRequest AsSave(RequestDefinition r) => new()
     {
@@ -316,18 +333,7 @@ internal sealed class SaveRequestEndpoint(
 
         var definition = existing ?? new RequestDefinition { Id = Guid.NewGuid(), Slug = req.Slug.ToLowerInvariant() };
 
-        definition.Name = req.Name.Trim();
-        definition.ConnectorSlug = req.ConnectorSlug.ToLowerInvariant();
-        definition.Method = req.Method.ToUpperInvariant();
-        definition.PathTemplate = req.PathTemplate;
-        definition.HeaderTemplates = req.HeaderTemplates;
-        definition.BodyTemplate = req.BodyTemplate;
-        definition.BodyContentType = req.BodyContentType;
-        definition.QuerySlug = req.QuerySlug;
-        definition.Success = Enum.Parse<SuccessRule>(req.Success, ignoreCase: true);
-        definition.SuccessJsonPath = req.SuccessJsonPath;
-        RequestRules.ApplyOutputs(req, definition);
-        definition.UpdatedAt = DateTime.UtcNow;
+        RequestRules.Apply(req, definition);
 
         session.Store(definition);
 
