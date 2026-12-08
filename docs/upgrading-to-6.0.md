@@ -546,10 +546,10 @@ load.
   `existing`, the entry being changed, or null on a create. Source that wrote
   `ValidateAsync(type, data)` still compiles, because the overload with `existing` defaults it to
   null, and it still means create. Pass the entry on an update, or the singleton cap reads the
-  update as a second entry. A class that implements the interface does not need to change: the
-  removed overload was a default method. A compiled module that calls the two argument form, such
-  as `BarakoCMS.Import` 4.0.0, gets a `MissingMethodException`, which is why the contract version
-  move above refuses it at load. That version overrides the session form of `SeedAsync`, which the
+  update as a second entry. The removed overload was a default method, so a class that implements the
+  interface does not need to change, unless it implemented the two argument overload explicitly.
+  A compiled module that calls the two argument form, such as `BarakoCMS.Import` 4.0.0, gets a
+  `MissingMethodException`, which is why the contract version move above refuses it at load. That version overrides the session form of `SeedAsync`, which the
   host refuses by name.
 
 ### Tenant, roles, files and middleware (#1384)

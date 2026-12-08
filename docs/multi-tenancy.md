@@ -599,9 +599,9 @@ order by 1, 2;
 `Branding` is not moved. It was never writable through the API and has no fixed shape to map to a
 site field, so `GET /api/tenants` and `GET /api/me/tenants` still return it from the tenant record.
 
-The fallback, the seven members and `Branding` on `Tenant` are marked obsolete and go in 6.0. Before
-then the query above has to come back empty, or the values it lists that are still being served
-stop being served.
+The fallback, the seven members and `Branding` on `Tenant` are marked obsolete and go in 7.0. A
+migration that moves them onto the site entry will ship before then. Until they go, the query above
+has to come back empty, or the values it lists that are still being served stop being served.
 
 A host or module that reads those members from a `Tenant` in its own code finds them empty for a
 tenant the file moved. 4.6.0 does not need the file to have run, so it can wait until that code
