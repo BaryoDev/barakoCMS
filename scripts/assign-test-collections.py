@@ -21,6 +21,11 @@ It is 1 because FastEndpoints resolves services and job queues through process-w
 hosts of two fixtures live in one process at once answer with each other's services and databases
 (403s for users the other database lacks, missing tables, a disposed provider). Raise it only once
 that is fixed (#1231).
+
+The same run writes BarakoCMS.Tests/IntegrationClassLists.cs: every integration class with its file,
+and the classes of the serial files. It does not depend on the collection count. The job check in
+BarakoCMS.Tests/JobRunGuard.cs reads it to tell a class that must be serial from one that is, so a
+class that queues a job and is not on the serial list fails with the file to add.
 """
 
 import argparse
@@ -35,6 +40,7 @@ TESTS = ROOT / "BarakoCMS.Tests"
 CONFIG = ROOT / "scripts" / "test-collections.json"
 DURATIONS = ROOT / "scripts" / "test-class-durations.json"
 DEFINITIONS = TESTS / "IntegrationCollections.cs"
+CLASS_LISTS = TESTS / "IntegrationClassLists.cs"
 SERIAL = "IntegrationSerial"
 DEFAULT_COLLECTIONS = 1
 UNKNOWN_WEIGHT = 1.0
@@ -168,6 +174,44 @@ def definitions(count):
     return "\n".join(lines)
 
 
+def class_lists(classes, config):
+    """The generated source that names every integration class with its file, and the serial ones."""
+    files = {}
+    serial = set()
+    for path, name, full, start, end in classes:
+        files[full] = relative(path)
+        if relative(path) in config["serial"]:
+            serial.add(full)
+
+    def literal(value):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    lines = [
+        "namespace BarakoCMS.Tests;",
+        "",
+        "// Written by scripts/assign-test-collections.py. Do not edit by hand.",
+        "// Which test classes use the integration fixture, and which of them scripts/test-collections.json",
+        "// lists as serial. Both hold whatever the collection count is, so the job check reads them as they are.",
+        "",
+        "internal static class IntegrationClassLists",
+        "{",
+        "    /// <summary>Every integration test class as xunit names it, with its file under BarakoCMS.Tests.</summary>",
+        "    public static readonly IReadOnlyDictionary<string, string> Files = new Dictionary<string, string>",
+        "    {",
+    ]
+    lines += [f"        [{literal(full)}] = {literal(files[full])}," for full in sorted(files)]
+    lines += [
+        "    };",
+        "",
+        "    /// <summary>The classes in the files the serial list names.</summary>",
+        "    public static readonly IReadOnlySet<string> Serial = new HashSet<string>",
+        "    {",
+    ]
+    lines += [f"        {literal(full)}," for full in sorted(serial)]
+    lines += ["    };", "}", ""]
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="exit 1 when the attributes are out of date")
@@ -203,12 +247,15 @@ def main():
             if not args.check:
                 path.write_text(updated, encoding="utf-8")
 
-    expected = definitions(args.collections)
-    current = DEFINITIONS.read_text(encoding="utf-8") if DEFINITIONS.exists() else ""
-    if current != expected:
-        changed.append(relative(DEFINITIONS))
-        if not args.check:
-            DEFINITIONS.write_text(expected, encoding="utf-8")
+    for target, expected in (
+        (DEFINITIONS, definitions(args.collections)),
+        (CLASS_LISTS, class_lists(classes, load_config())),
+    ):
+        current = target.read_text(encoding="utf-8") if target.exists() else ""
+        if current != expected:
+            changed.append(relative(target))
+            if not args.check:
+                target.write_text(expected, encoding="utf-8")
 
     if args.report:
         for i, seconds in enumerate(load, 1):
