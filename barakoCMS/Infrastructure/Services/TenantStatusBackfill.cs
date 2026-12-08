@@ -8,13 +8,10 @@ namespace barakoCMS.Infrastructure.Services;
 /// false is Suspended, anything else is Active.
 /// </summary>
 /// <remarks>
-/// Releases before 5.0.0 stored a tenant as on or off and nothing else. The model no longer has that
-/// flag, so a document that still has only it would read as Active, and a suspended tenant would be
-/// served again. The upgrade file <c>migrations/5.0.0/tenant-status.sql</c> makes the same change
-/// but is run by an operator, so this runs on every start and does not depend on it. A document that
-/// has a Status is left alone, which is also why a second run changes nothing. A one-statement
-/// update of the one field, not a load and store, so a tenant another node changed a moment ago keeps
-/// what that node wrote.
+/// Makes the stored rows say what <see cref="barakoCMS.Models.Tenant"/> already reads from the flag,
+/// so a query by hand finds a Status on every tenant and the flag can stop being read later.
+/// Reading does not depend on this. One statement that sets one field, not a load and a store, so a
+/// change another node made a moment ago is kept.
 /// </remarks>
 internal static class TenantStatusBackfill
 {

@@ -2925,7 +2925,7 @@ public static class ServiceCollectionExtensions
             // Inside the lock, so two hosts starting together do not both rewrite every account.
             await barakoCMS.Infrastructure.Services.UserIdentityBackfill.RunAsync(store);
 
-            // Tenants are read from Status alone, so a document with only the old flag gets its Status first.
+            // Writes the Status a tenant document stored with only the old flag lacks.
             await barakoCMS.Infrastructure.Services.TenantStatusBackfill.RunAsync(store);
         }, applyLockConfiguration);
 

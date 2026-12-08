@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Models;
 
 /// <summary>
@@ -67,10 +69,29 @@ public class Tenant
 
     /// <summary>
     /// Whether the tenant is served. Read once, when a request is resolved to this tenant, and by
-    /// every background pass that visits tenants. A document stored before 5.0.0 has no Status, and
-    /// the host writes one from the document's <c>IsActive</c> flag each time it starts.
+    /// every background pass that visits tenants.
     /// </summary>
     public TenantStatus Status { get; set; } = TenantStatus.Active;
+
+    /// <summary>
+    /// Applies the <c>IsActive</c> flag of a stored document: false on an Active tenant makes it
+    /// Suspended, true makes it Active. Read only, so the flag is never written back.
+    /// </summary>
+    [JsonInclude, JsonPropertyName("IsActive")]
+    private bool StoredIsActive
+    {
+        set
+        {
+            if (value)
+            {
+                Status = TenantStatus.Active;
+            }
+            else if (Status == TenantStatus.Active)
+            {
+                Status = TenantStatus.Suspended;
+            }
+        }
+    }
 
     /// <summary>Who may join this tenant by signing themselves up. <see cref="TenantSignUp.NotSet"/> keeps the behaviour from before the policy existed.</summary>
     public TenantSignUp SignUp { get; set; } = TenantSignUp.NotSet;

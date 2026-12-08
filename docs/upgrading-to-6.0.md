@@ -316,6 +316,12 @@ used, connecting as the database owner on both sides. It does not prove the way 
 because the job changes object ownership and the check does not run it. After that job, the sure
 way back is the restore from the backup you took first.
 
+A tenant that 6.0 saved is stored with `Status` and without `IsActive`. 5.9 reads `Status`, so it
+reads that tenant correctly. A release before 5.0 reads only the flag, takes the missing one as true,
+and would serve a suspended or archived tenant, so do not go back below 5.9. The headers of
+`migrations/5.0.0/tenant-status.sql` and its rollback say `IsActive` stays in every document, which
+stops being true once 6.0 has saved a tenant.
+
 ## Code that stops compiling
 
 The members below were marked `[Obsolete]` with "removal planned for barakoCMS 6.0" in 5.x and
@@ -394,14 +400,16 @@ overload. They land with the rest of #1384.
 ### Tenant, roles, files and middleware (#1384)
 
 Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
-`DeliveryCache.PurgeTags`, `Tenant.IsActive` and the portability routes (#1501). Not in the code
+`DeliveryCache.PurgeTags`, the portability routes (#1501) and `Tenant.IsActive`. Not in the code
 yet: the other `Tenant` members, the `LegacyRoles` fields, the files changes and the `/api/schemas`
 alias. They land with the rest of #1384.
 
 - `Tenant.IsActive` (removed): read and set `Tenant.Status`. A tenant stored by 4.x has the flag and
-  no `Status`, and every start writes a `Status` onto such a document (false is Suspended, anything
-  else Active), so a tenant an earlier release switched off stays off. This does not need
-  `migrations/5.0.0/tenant-status.sql` to have been run. The routes keep `isActive`.
+  no `Status`. When such a document is loaded, a flag of false makes the tenant Suspended, so a
+  tenant an earlier release switched off stays off with no step run first. Each time
+  `ApplyMartenSchemaAsync` runs it also writes the `Status` those documents lack, and a host that
+  never applies the schema reads them correctly but does not rewrite them. The routes keep
+  `isActive`.
 - `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email`, `ContactUrl` and
   `Branding` (not removed yet): they stay, because a tenant with no published site entry holds its
   profile only on its own document, `GET /api/tenants/{handle}/public` still answers from there,

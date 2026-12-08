@@ -21,10 +21,9 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// the current model cannot write them.
 /// </summary>
 /// <remarks>
-/// A release before 5.0.0 stored on or off as <c>IsActive</c> and no <c>Status</c>. The model has
-/// no <c>IsActive</c> now, so without <see cref="TenantStatusBackfill"/> a suspended tenant of that
-/// age would load as Active and be served again. Every test that needs the backfill runs it, as a
-/// start does.
+/// A document with no <c>Status</c> is read through its <c>IsActive</c> flag, so these tests do not
+/// run <see cref="TenantStatusBackfill"/> except where they test it: what a tenant reads as must not
+/// depend on the start step having rewritten the row.
 /// </remarks>
 [Collection("Integration1")]
 public class LegacyTenantDocumentTests
@@ -45,6 +44,7 @@ public class LegacyTenantDocumentTests
     {
         { "4.0 active", Active },
         { "4.0 inactive", Suspended },
+        { "4.0 with neither flag nor status", Active },
         { "4.6 active, profile moved", Active },
         { "4.9 inactive, profile moved", Suspended },
         { "5.0 active", Active },
@@ -83,6 +83,7 @@ public class LegacyTenantDocumentTests
         {
             "4.0 active" => profile + "\"IsActive\": true,",
             "4.0 inactive" => profile + "\"IsActive\": false,",
+            "4.0 with neither flag nor status" => profile,
             "4.6 active, profile moved" => moved + "\"IsActive\": true,",
             "4.9 inactive, profile moved" => moved + "\"IsActive\": false,",
             "5.0 active" => profile + "\"Status\": 0, \"IsActive\": true," + policy,
@@ -107,7 +108,7 @@ public class LegacyTenantDocumentTests
             "insert into public.mt_doc_tenants (id, data) values (@id, @data::jsonb)", connection);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("data", json);
-        await command.ExecuteNonQueryAsync(Ct);
+        (await command.ExecuteNonQueryAsync(Ct)).Should().Be(1);
         return id;
     }
 
@@ -131,22 +132,19 @@ public class LegacyTenantDocumentTests
         return JsonDocument.Parse((string)(await command.ExecuteScalarAsync(Ct))!).RootElement.Clone();
     }
 
-    private async Task StartAsync()
-    {
-        await TenantStatusBackfill.RunAsync(_fixture.Services.GetRequiredService<IDocumentStore>(), Ct);
+    private void ForgetCachedTenants() =>
         _fixture.Services.GetRequiredService<ITenantDomainSource>().Invalidate();
-    }
 
     private static string NewSlug() => $"lg-{Guid.NewGuid():N}"[..14];
 
     [Theory]
     [MemberData(nameof(Shapes))]
-    public async Task A_tenant_stored_by_an_earlier_release_loads_with_its_status_and_profile(string shape, int status)
+    public async Task A_tenant_stored_by_an_earlier_release_loads_with_its_status_and_profile_without_any_start_step(string shape, int status)
     {
         var slug = NewSlug();
         await InsertRawAsync(shape, slug);
 
-        await StartAsync();
+        ForgetCachedTenants();
 
         var tenant = await TenantProfileSeed.StoredAsync(_fixture, slug, Ct);
         ((int)tenant.Status).Should().Be(status);
@@ -176,7 +174,7 @@ public class LegacyTenantDocumentTests
     {
         var slug = NewSlug();
         await InsertRawAsync(shape, slug);
-        await StartAsync();
+        ForgetCachedTenants();
 
         var response = await TenantProfileSeed.Anonymous(_fixture).GetAsync($"/api/tenants/{slug}/public", Ct);
 
@@ -213,7 +211,7 @@ public class LegacyTenantDocumentTests
 
         var id = (await TenantProfileSeed.StoredAsync(_fixture, slug, Ct)).Id;
         await OverwriteRawAsync(id, Json(shape, slug, id));
-        await StartAsync();
+        ForgetCachedTenants();
 
         (await anonymous.GetAsync("/api/public/site", Ct)).StatusCode.Should().Be(expected);
     }
@@ -224,10 +222,11 @@ public class LegacyTenantDocumentTests
         var inactive = await InsertRawAsync("4.0 inactive", NewSlug());
         var active = await InsertRawAsync("4.0 active", NewSlug());
         var archived = await InsertRawAsync("5.0 archived", NewSlug());
+        var neither = await InsertRawAsync("4.0 with neither flag nor status", NewSlug());
         var store = _fixture.Services.GetRequiredService<IDocumentStore>();
 
-        (await TenantStatusBackfill.RunAsync(store, Ct)).Should().BeGreaterThanOrEqualTo(2);
-        var after = new[] { inactive, active, archived };
+        (await TenantStatusBackfill.RunAsync(store, Ct)).Should().BeGreaterThanOrEqualTo(3);
+        var after = new[] { inactive, active, archived, neither };
         var first = new List<string>();
         foreach (var id in after)
         {
@@ -241,19 +240,32 @@ public class LegacyTenantDocumentTests
             second.Add((await StoredJsonAsync(id)).GetRawText());
         }
 
-        first.Should().HaveCount(3);
+        first.Should().HaveCount(4);
         second.Should().Equal(first);
         (await StoredJsonAsync(inactive)).GetProperty("Status").GetInt32().Should().Be(Suspended);
         (await StoredJsonAsync(active)).GetProperty("Status").GetInt32().Should().Be(Active);
+        (await StoredJsonAsync(neither)).GetProperty("Status").GetInt32().Should().Be(Active);
         (await StoredJsonAsync(archived)).GetProperty("Status").GetInt32().Should().Be(Archived, "an Archived tenant keeps its own Status");
     }
 
     [Fact]
-    public async Task Saving_a_tenant_stored_by_an_earlier_release_keeps_its_profile_and_status_and_drops_the_flag()
+    public async Task A_tenant_stored_as_inactive_by_4x_is_refused_with_no_start_step_and_saved_as_Suspended()
     {
-        var slug = NewSlug();
-        var id = await InsertRawAsync("4.0 inactive", slug);
-        await StartAsync();
+        var slug = await TenantProfileSeed.TenantAsync(_fixture, Ct);
+        await TenantProfileSeed.StoreSiteTypeAsync(_fixture, slug, Ct);
+        var admin = await TenantProfileSeed.AdminInAsync(_fixture, slug, Ct);
+        var entry = await TenantProfileSeed.CreateSiteEntryAsync(admin, new Dictionary<string, object> { ["Name"] = "Open" }, Ct);
+        await TenantProfileSeed.PublishAsync(admin, entry, Ct);
+        var anonymous = TenantProfileSeed.Anonymous(_fixture, slug);
+        (await anonymous.GetAsync("/api/public/site", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the control: the tenant starts active");
+
+        var id = (await TenantProfileSeed.StoredAsync(_fixture, slug, Ct)).Id;
+        await OverwriteRawAsync(id, Json("4.0 inactive", slug, id));
+        ForgetCachedTenants();
+        (await StoredJsonAsync(id)).TryGetProperty("Status", out _).Should().BeFalse("the control: nothing has written a Status");
+
+        (await anonymous.GetAsync("/api/public/site", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "IsActive false with no Status is Suspended, whether or not a start step has rewritten the row");
 
         using (var scope = _fixture.Services.CreateScope())
         {
@@ -266,8 +278,11 @@ public class LegacyTenantDocumentTests
 
         var stored = await StoredJsonAsync(id);
         stored.GetProperty("Name").GetString().Should().Be("Renamed");
-        stored.GetProperty("Status").GetInt32().Should().Be(Suspended, "the tenant is still suspended after a save");
+        stored.GetProperty("Status").GetInt32().Should().Be(Suspended, "a save must not turn a suspended tenant into an active one");
         stored.GetProperty("LogoUrl").GetString().Should().Be(Logo, "a profile value that was never moved survives a save");
         stored.TryGetProperty("IsActive", out _).Should().BeFalse("Status carries the fact, so the flag is not written back");
+
+        ForgetCachedTenants();
+        (await anonymous.GetAsync("/api/public/site", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 }
