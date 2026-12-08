@@ -31,8 +31,7 @@ public readonly record struct VariantResult(StoredFile File, string? Refused);
 public sealed class ImageVariants
 {
     private readonly IDocumentSession _session;
-    private readonly IFileStorage? _storage;
-    private readonly BarakoCMS.Files.Storage.FileStorageResolver? _storages;
+    private readonly BarakoCMS.Files.Storage.FileStorageResolver _storages;
     private readonly IImageResizer _resizer;
     private readonly ImageVariantOptions _options;
 
@@ -44,20 +43,6 @@ public sealed class ImageVariants
     {
         _session = session;
         _storages = storages;
-        _resizer = resizer;
-        _options = SkiaImageResizer.Read(configuration);
-    }
-
-    /// <summary>The same, reading and writing through one storage whatever a file records.</summary>
-    [Obsolete("Reads now follow each file's own provider. Use the constructor taking FileStorageResolver. Removal planned for barakoCMS 6.0.")]
-    public ImageVariants(
-        IDocumentSession session,
-        IFileStorage storage,
-        IImageResizer resizer,
-        IConfiguration configuration)
-    {
-        _session = session;
-        _storage = storage;
         _resizer = resizer;
         _options = SkiaImageResizer.Read(configuration);
     }
@@ -93,7 +78,7 @@ public sealed class ImageVariants
             return new VariantResult(cached, null);
         }
 
-        var source = await (_storages is null ? _storage! : await _storages.ForAsync(original, ct)).GetAsync(original.StorageKey, ct);
+        var source = await (await _storages.ForAsync(original, ct)).GetAsync(original.StorageKey, ct);
         if (source is null)
         {
             return new VariantResult(original, null);
@@ -121,7 +106,7 @@ public sealed class ImageVariants
         StoredFile original, Guid id, int width, byte[] resized, CancellationToken ct)
     {
         var key = FileKeys.ForVariant(original, width);
-        var target = _storages is null ? _storage! : await _storages.ForNewFilesAsync(ct);
+        var target = await _storages.ForNewFilesAsync(ct);
         var stored = await target.PutAsync(
             new MemoryStream(resized), key, original.ContentType, original.IsPublic, ct);
 

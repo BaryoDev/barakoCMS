@@ -209,13 +209,8 @@ public class ModuleCapabilityDefaultsTests
 
             type.GetField("SeededRoles", statics).Should().BeNull($"{type.Name} keeps no list of role names to seed");
 
-            if (type.GetField("LegacyRoles", statics) is { } legacy)
-            {
-                legacy.GetCustomAttribute<ObsoleteAttribute>().Should().NotBeNull(
-                    $"{type.Name}.LegacyRoles is kept for callers outside the module and marked for removal");
-                ((string[])legacy.GetValue(null)!).Should().Equal(defaults.LegacyRoles,
-                    $"{type.Name}.LegacyRoles comes from the declaration, not from a second list");
-            }
+            type.GetField("LegacyRoles", statics).Should().BeNull(
+                $"{type.Name} has one list of legacy roles, the one on its Defaults");
         }
     }
 

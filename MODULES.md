@@ -640,7 +640,9 @@ once your seed returns.
   the next start. For a role your own module seeds, pass `new SeededRole(id, name)`. A gate that
   still honours role names under `Auth:LegacyRoleFallback` takes them from the same declaration:
   `Definition.RequireCapability(ReadNotes, Defaults.LegacyRoles)`. `ModuleCapabilities.GrantAsync`,
-  which took role names and a session, is removed in 6.0.
+  which took role names and a session, is removed in 6.0, and so is the static `LegacyRoles` field
+  the first-party capability classes carried. Build the list with
+  `SystemRoles.LegacyNames(SystemRoles.Admin)`.
 - **A content type you seed needs rights declared too.** Seeding a type gives no role any right on
   it, and only SuperAdmin passes a content check without a rule. Override `ContentPermissions`
   (a default member, so existing modules compile) and the host grants them right after your
