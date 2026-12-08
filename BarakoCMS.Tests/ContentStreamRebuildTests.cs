@@ -49,13 +49,13 @@ public class ContentStreamRebuildTests
                 ContentStatus.Archived,
                 author,
                 "first",
-                SensitivityLevel.Hidden), default);
+                SensitivityLevel.Hidden, DateTime.UtcNow), default);
 
             await writer.AppendAsync(content, new ContentUpdated(
-                id, new Dictionary<string, object> { ["Title"] = "second" }, editor, "second"), default);
-            await writer.AppendAsync(content, new ContentStatusChanged(id, ContentStatus.Published, editor), default);
-            await writer.AppendAsync(content, new ContentScheduled(id, publishAt, unpublishAt, editor), default);
-            await writer.AppendAsync(content, new ContentSensitivityChanged(id, SensitivityLevel.Sensitive, editor), default);
+                id, new Dictionary<string, object> { ["Title"] = "second" }, editor, "second", DateTime.UtcNow), default);
+            await writer.AppendAsync(content, new ContentStatusChanged(id, ContentStatus.Published, editor, DateTime.UtcNow), default);
+            await writer.AppendAsync(content, new ContentScheduled(id, publishAt, unpublishAt, editor, DateTime.UtcNow), default);
+            await writer.AppendAsync(content, new ContentSensitivityChanged(id, SensitivityLevel.Sensitive, editor, DateTime.UtcNow), default);
 
             await session.SaveChangesAsync();
         }

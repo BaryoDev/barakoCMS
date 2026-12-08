@@ -82,17 +82,6 @@ public sealed class ContentWriter : IContentWriter
     private readonly ContentUniqueness _uniqueness;
 
     /// <inheritdoc />
-    [Obsolete("Use CreateAsync. Removal planned for barakoCMS 6.0.")]
-    public Content Create(ContentCreated @event)
-    {
-        var created = CreateCore(@event);
-        if (!WritesFromRollupDrain)
-            Rollups.RollupMarks.Note(_session, null, created);
-
-        return created;
-    }
-
-    /// <inheritdoc />
     public async Task<Content> CreateAsync(ContentCreated @event, CancellationToken cancellationToken)
     {
         // Before anything reads the event: the stream and the document both take its data.
@@ -126,7 +115,7 @@ public sealed class ContentWriter : IContentWriter
         return created;
     }
 
-    private Content CreateCore(ContentCreated @event, bool append = true, Dictionary<string, object>? headers = null)
+    private Content CreateCore(ContentCreated @event, bool append, Dictionary<string, object>? headers)
     {
         var content = new Content();
         ApplyToDocument(content, @event);
@@ -146,20 +135,6 @@ public sealed class ContentWriter : IContentWriter
         _staged.Add(@event.Id);
 
         return content;
-    }
-
-    /// <inheritdoc />
-    [Obsolete("Use AppendAsync. Removal planned for barakoCMS 6.0.")]
-    public void Append(Content content, object @event)
-    {
-        var before = Rollups.EntryFacts.Of(content);
-        ApplyToDocument(content, @event);
-        if (!WritesFromRollupDrain)
-            Rollups.RollupMarks.Note(_session, before, content);
-
-        _session.Events.Append(content.Id, @event);
-        _session.Store(content);
-        _staged.Add(content.Id);
     }
 
     /// <inheritdoc />
@@ -527,8 +502,8 @@ public sealed class ContentWriter : IContentWriter
     /// the live write by the width of the write latency: the projection could only see Marten's
     /// transaction time. Now both read the value the event carries, so they agree exactly.
     ///
-    /// An event with no stamp falls back to the clock, which is the same answer as before for a
-    /// caller still using an obsolete constructor.
+    /// An event built with a default stamp falls back to the clock, since nothing else says when the
+    /// change happened.
     /// </remarks>
     private static void ApplyToDocument(Content content, object @event)
         => ContentProjection.Apply(

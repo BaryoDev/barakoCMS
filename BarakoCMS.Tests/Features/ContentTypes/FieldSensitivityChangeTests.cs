@@ -101,7 +101,7 @@ public class FieldSensitivityChangeTests
 
         session.Events.StartStream<Content>(
             id,
-            new ContentCreated(id, type, data, ContentStatus.Published, Guid.NewGuid(), indexed, SensitivityLevel.Public));
+            new ContentCreated(id, type, data, ContentStatus.Published, Guid.NewGuid(), indexed, SensitivityLevel.Public, DateTime.UtcNow));
 
         session.Store(new Content
         {

@@ -112,7 +112,7 @@ public class WorkflowQueueMetricsTests
 
         await writer.CreateAsync(new barakoCMS.Events.ContentCreated(
             id, contentType, new Dictionary<string, object> { ["Title"] = "to be erased" },
-            ContentStatus.Draft, Guid.NewGuid(), "to-be-erased", SensitivityLevel.Public), Ct);
+            ContentStatus.Draft, Guid.NewGuid(), "to-be-erased", SensitivityLevel.Public, DateTime.UtcNow), Ct);
 
         await session.SaveChangesAsync(Ct);
         return id;

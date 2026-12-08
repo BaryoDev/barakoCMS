@@ -361,18 +361,33 @@ until the attribute is added. A library that references `BarakoCMS` is scanned w
 
 ### Events, content and workflows (#1384)
 
-Removed in the code now: `IWorkflowAction.ExecuteAsync` and `IWorkflowEngine`. Not in the code yet:
-the event constructors and `Apply` overloads, the `IContentWriter` members and the `ValidateAsync`
-overload. They land with the rest of #1384.
+Removed in the code now: the event constructors, the `Apply` overloads, the `IContentWriter`
+members, `IWorkflowAction.ExecuteAsync` and `IWorkflowEngine`. Not in the code yet: the
+`ValidateAsync` overload. It lands with the rest of #1384.
+
+A caller of a removed member fails to compile. A module compiled against 5.x that makes such a
+call throws `MissingMethodException` when the method that makes it first runs, before the first
+line of that method, and the message names the member (`Method not found: 'Void
+barakoCMS.Events.ContentCreated..ctor(...)'`). A call to one does not stop the module loading.
 
 - The seven content event constructors without `OccurredAt` (`ContentCreated`, `ContentUpdated`,
   `ContentStatusChanged`, `ContentScheduled`, `ContentSensitivityChanged`, `ContentTransitioned`
   and `ContentFieldSensitivityChanged`): pass `OccurredAt`, so a rebuild reproduces the timestamps.
-  Events already stored keep their stored timestamps.
+  `DateTime.UtcNow` is what the removed constructors filled in. Events already stored are not
+  touched. A row written by any earlier version rebuilds to the same event and the same document
+  timestamps: a row from before 4.0 has no stamp and reads as `default`, so a rebuild takes the
+  store's time for it, and a row from 4.0 or later reads its stored stamp.
 - `Content.Apply(ContentCreated)`, `Apply(ContentUpdated)` and `Apply(ContentStatusChanged)`:
-  call the overloads that take a `DateTime`.
+  call the overloads that take a `DateTime`. A rebuild never used the removed ones.
 - `IContentWriter.Create` and `Append`, and `ContentWriter.Create` and `Append`: call
-  `CreateAsync` and `AppendAsync`.
+  `CreateAsync` and `AppendAsync`. The removed ones could not read the content type's sourcing
+  policy and did not apply its uniqueness rules.
+- `IContentWriter.CreateAsync` and `AppendAsync(Content, object, CancellationToken)` have no
+  default now, because the default called the removed members. A class that implements
+  `IContentWriter` has to implement both. One built against 5.x that relied on the default fails
+  with a `TypeLoadException` that names `CreateAsync` the first time the type is used. Core
+  registers the writer and a module cannot replace it, so only a test double or a decorator is
+  affected.
 - `IWorkflowAction.ExecuteAsync` (removed): implement `RunAsync(parameters, content, ct)`, which
   returns a `WorkflowActionResult`. `RunAsync(parameters, content, ct)` no longer has a default, so
   an action without it does not compile, including one that has `ExecuteAsync` and only the

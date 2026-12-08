@@ -142,10 +142,10 @@ public class MultiInstanceSchedulingTests
 
             var content = await writer.CreateAsync(new ContentCreated(
                 id, "scheduled-article", new Dictionary<string, object> { ["Title"] = "due" },
-                ContentStatus.Draft, author, "due", SensitivityLevel.Public), default);
+                ContentStatus.Draft, author, "due", SensitivityLevel.Public, DateTime.UtcNow), default);
 
             await writer.AppendAsync(content, new ContentScheduled(
-                id, DateTime.UtcNow.AddMinutes(-5), null, author), default);
+                id, DateTime.UtcNow.AddMinutes(-5), null, author, DateTime.UtcNow), default);
 
             await session.SaveChangesAsync();
         }
@@ -230,10 +230,10 @@ public class MultiInstanceSchedulingTests
             {
                 var content = await writer.CreateAsync(new ContentCreated(
                     id, contentType, new Dictionary<string, object> { ["Title"] = "due" },
-                    ContentStatus.Draft, author, "due", SensitivityLevel.Public), default);
+                    ContentStatus.Draft, author, "due", SensitivityLevel.Public, DateTime.UtcNow), default);
 
                 await writer.AppendAsync(content, new ContentScheduled(
-                    id, DateTime.UtcNow.AddMinutes(-5), null, author), default);
+                    id, DateTime.UtcNow.AddMinutes(-5), null, author, DateTime.UtcNow), default);
             }
 
             await session.SaveChangesAsync();
