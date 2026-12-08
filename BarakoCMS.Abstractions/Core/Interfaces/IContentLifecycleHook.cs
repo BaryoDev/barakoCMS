@@ -42,6 +42,35 @@ public sealed class ContentLifecycleContext : IContentHookContext
 
     private IContentReader? _reader;
 
+    /// <summary>
+    /// The write's own session, for the host's built-in hooks only. They take an advisory lock in
+    /// shared and then exclusive mode and walk the tree on the connection and in the transaction the
+    /// write commits, which <see cref="IContentHookContext.LockAsync"/> (exclusive only, its own key)
+    /// and the reader (no tree queries) do not express. Internal, so a module cannot reach it.
+    /// </summary>
+    internal IDocumentSession WriteSession =>
+#pragma warning disable CS0618
+        Session;
+#pragma warning restore CS0618
+
+    /// <summary>
+    /// The same write under another entry id, on the same session, for a walk that checks a create
+    /// under an id minted for the purpose.
+    /// </summary>
+    internal ContentLifecycleContext WithEntryId(Guid entryId) =>
+        new()
+        {
+            ContentType = ContentType,
+            Data = Data,
+            Existing = Existing,
+            EntryId = entryId,
+#pragma warning disable CS0618
+            Session = Session,
+#pragma warning restore CS0618
+            UserId = UserId,
+            Transition = Transition,
+        };
+
     async Task IContentHookContext.LockAsync(string key, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);

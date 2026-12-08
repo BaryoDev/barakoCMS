@@ -1,4 +1,3 @@
-#pragma warning disable CS0618 // builds a ContentLifecycleContext for ParentReferenceHook, which needs the write session
 using barakoCMS.Core.Hooks;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
@@ -61,17 +60,7 @@ internal static class ParentFields
             return [];
         }
 
-        var walked = context.EntryId is null
-            ? new ContentLifecycleContext
-            {
-                ContentType = context.ContentType,
-                Data = context.Data,
-                Existing = context.Existing,
-                EntryId = Guid.NewGuid(),
-                Session = context.Session,
-                UserId = context.UserId,
-            }
-            : context;
+        var walked = context.EntryId is null ? context.WithEntryId(Guid.NewGuid()) : context;
 
         var depth = Math.Clamp(field.Parent!.MaxDepth, 1, ParentDeclaration.MostDepth);
         return await new ParentReferenceHook(definition.Name, field.Name, depth).OnBeforeSaveAsync(walked, ct);

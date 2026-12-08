@@ -72,6 +72,13 @@ dotnet_naming_symbols.private_field_symbols.applicable_accessibilities = private
 dotnet_naming_style.underscore_camel_case_style.required_prefix = _
 dotnet_naming_style.underscore_camel_case_style.capitalization = camel_case
 
+# These two files may not use an obsolete member of the hook context
+[barakoCMS/Core/Hooks/ParentReferenceHook.cs]
+dotnet_diagnostic.CS0618.severity = error
+
+[barakoCMS/Core/Validation/ParentFields.cs]
+dotnet_diagnostic.CS0618.severity = error
+
 # Generated code is not ours to style
 [**/{bin,obj,node_modules,.next}/**]
 generated_code = true
