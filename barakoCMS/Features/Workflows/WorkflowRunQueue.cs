@@ -115,9 +115,26 @@ internal interface IWorkflowRunQueue
     WorkflowRun StageManual(
         WorkflowDefinition workflow, barakoCMS.Models.Content content, Guid? runId, Guid? startedBy);
 
+    /// <summary>
+    /// Stages, and commits, one run of a chosen workflow for each of these entries, under the ids it
+    /// is given, and skips every run that is already there.
+    /// </summary>
+    /// <remarks>
+    /// The ids are the caller's, so asking for the same runs again stages none of them and says how
+    /// many it found. A run another writer inserted between the check and the save is skipped the
+    /// same way, and the others in the batch are still saved. The caller has checked the workflow is
+    /// on and each entry matches its conditions, as <see cref="StageManual"/> leaves to its caller.
+    /// </remarks>
+    Task<StagedRuns> StageFanOutAsync(
+        WorkflowDefinition workflow, IReadOnlyList<(barakoCMS.Models.Content Entry, Guid RunId)> entries,
+        string triggerKey, CancellationToken ct);
+
     /// <summary>Whether any workflow fires on this event for this content type.</summary>
     Task<bool> ListensAsync(string contentType, string eventType, CancellationToken ct);
 }
+
+/// <summary>What <see cref="IWorkflowRunQueue.StageFanOutAsync"/> did: runs it added, and runs it found already stored.</summary>
+internal readonly record struct StagedRuns(int Staged, int AlreadyThere);
 
 internal sealed class WorkflowRunQueue(
     IDocumentSession session, ILogger<WorkflowRunQueue> logger, WorkflowMetrics metrics) : IWorkflowRunQueue
@@ -294,6 +311,31 @@ internal sealed class WorkflowRunQueue(
         run.StartedBy = startedBy;
         session.Insert(run);
         return run;
+    }
+
+    public async Task<StagedRuns> StageFanOutAsync(
+        WorkflowDefinition workflow, IReadOnlyList<(barakoCMS.Models.Content Entry, Guid RunId)> entries,
+        string triggerKey, CancellationToken ct)
+    {
+        var wanted = entries.DistinctBy(e => e.RunId).ToList();
+        if (wanted.Count == 0) return default;
+
+        // Looked up first so a repeat of a step that already staged everything inserts nothing and
+        // throws nothing. The insert below still absorbs a run that appears after this read.
+        var ids = wanted.Select(e => e.RunId).ToArray();
+        var there = (await session.Query<WorkflowRun>().Where(r => r.Id.IsOneOf(ids)).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
+
+        // Sequence zero, as for a manual start: no stored event caused these runs.
+        var runs = wanted.Where(e => !there.Contains(e.RunId)).Select(e =>
+        {
+            var run = NewRun(workflow, e.Entry.Id, e.Entry.ContentType, WorkflowEvents.Manual, eventSequence: 0, e.RunId);
+            run.TriggerKey = triggerKey;
+            return run;
+        }).ToList();
+
+        var queued = await InsertRunsAsync(runs, ct);
+        metrics.Queued(WorkflowEvents.Manual, queued, session.TenantId);
+        return new StagedRuns(queued, wanted.Count - queued);
     }
 
     public async Task<bool> EnqueueScheduledAsync(

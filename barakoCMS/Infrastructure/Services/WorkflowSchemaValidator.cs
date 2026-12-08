@@ -479,6 +479,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         await AddTemplateWarningsAsync(workflow, result, ct);
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
+        await AddForEachErrorsAsync(workflow, result, ct);
 
         var events = WorkflowTriggers.Events(workflow);
         if (!events.Any(e => WorkflowEvents.TransitionName(e) is { Length: > 0 }))
@@ -525,6 +526,21 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Refuses a ForEach step whose target workflow does not exist in this tenant, has a ForEach of
+    /// its own, cannot be started for an entry, or does not run on the type its query finds.
+    /// </summary>
+    private async Task AddForEachErrorsAsync(WorkflowDefinition workflow, WorkflowValidationResult result, CancellationToken ct)
+    {
+        if (workflow.Actions is null) return;
+
+        foreach (var (field, message) in await ForEachTargets.RefusalsAsync(_session, workflow, ct))
+        {
+            result.Errors.Add(new ValidationError { Field = field, Message = message });
+            result.IsValid = false;
+        }
     }
 
     /// <summary>

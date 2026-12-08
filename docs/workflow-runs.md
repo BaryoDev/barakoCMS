@@ -98,7 +98,7 @@ is taken again, by any node, when the lease ends five minutes after it was claim
 A takeover counts as an attempt, so an action that keeps stopping its node ends at the attempt
 limit of five, recorded as `Unknown`. Only an action that passes the idempotency key on, or derives
 its own ids from it, is run again: Request, Webhook, CreateEntry, CreateContent, UpdateField,
-Publish and BuildHook. That does not make the repeat harmless: a receiver that ignores the key, or a
+Publish, BuildHook and ForEach. That does not make the repeat harmless: a receiver that ignores the key, or a
 build provider, may still act twice. Email, SMS, CreateTask, Conditional and Transition do not pass
 it on, so a takeover of one ends it as `Unknown` without a second call, and a person can run it
 again by hand. A custom action is treated the same way unless it returns true from
@@ -664,6 +664,34 @@ Conditions are checked, not bypassed. A definition stored without an `Enabled` k
 Send an `Idempotency-Key` header to make a retry safe. The run id is derived from the tenant, the workflow, the entry and the key, so a repeat by the same caller answers 200 with the same `runId` and `repeated: true`, two requests at once make one run, and the same key on another workflow or entry, or from another caller, makes another run. The repeat holds until retention removes the run, not past it. This route reads the header itself, and the global idempotency filter leaves it alone.
 
 The action is recorded in the audit log as `workflow.run.manual`, with the actor and the run id.
+
+## Running a workflow for each entry a query finds
+
+A `ForEach` step takes a saved query and the name of another workflow, and stages one run of that workflow for each entry the query finds. The definitions stay flat: the parent has one step, the target is an ordinary workflow, and each entry's run is executed, retried and failed on its own.
+
+```json
+{ "type": "ForEach", "parameters": { "Query": "open-time-entries", "Workflow": "close-time-entry", "Cap": "500" },
+  "capture": ["matched", "staged", "existing", "skipped"] }
+```
+
+- `Query` is a saved query's slug and `Workflow` is the target's name. Neither is filled in from entry data. The query is read as the user behind the event, as a Query step reads it, with the same checks on fields and entries.
+- `Cap` is the most runs the step stages. It defaults to 1000 and is at most 1000, the most rows a saved query returns. The saved query's own `limit` is not used.
+- Each run is started as `POST /api/workflows/{id}/run` starts one: trigger `Manual`, no event of its own, for one entry. The target's conditions are checked per entry, and an entry that fails them, or is gone, is skipped and counted. The runs are staged in the tenant of the parent run, and the query reads only that tenant.
+- A run's id is made from the parent run, the target workflow and the entry. A retry of the step, a takeover after its node stopped, or a run again by hand stages nothing for an entry that already has its run, and the output says how many it found. A second parent run is a second sweep and stages its own runs. Each staged run has the trigger key `fan-out:` plus the parent run's id without dashes, so the runs one step made can be found together. The repeat holds until retention removes the runs.
+- The outputs are `matched`, `staged`, `existing` and `skipped`, as numbers, for a later step to read when the step captures them. The attempt's note holds the same counts and no entry id.
+- **Over the cap, the step fails for good and stages nothing.** The step asks the query for one row more than the cap to see whether there are more. Staging the first part instead would leave a sweep that looks done, with no list of what was left, and a retry could pick a different part when the order has ties. After a failure the operator raises `Cap` or narrows the query and runs the step again, and every entry goes through one definition of the set. At a `Cap` of 1000 a query that returns 1000 rows is refused too, since 1000 is all a query returns and a full result cannot be told from a cut one.
+
+Saving refuses a workflow when:
+
+- the target does not exist in the tenant, or two workflows have its name;
+- the target has a `ForEach` of its own, anywhere in its steps. A workflow a `ForEach` starts cannot start another, so one step can never cause more than `Cap` runs. The same check stops a workflow that is already a target from being saved with a `ForEach`;
+- the target runs on a clock (the Schedule trigger), or its steps read `transition.` or `schedule.` placeholders, since a run started for an entry has neither;
+- the target does not run on the content type the query finds;
+- the `ForEach` is inside a Conditional or a compensation. It is a step of the workflow;
+- the saver does not hold `run_workflows`, or may not read everything the query reads;
+- `Cap` is not a whole number from 1 to 1000.
+
+A target that is switched off saves, and the step fails for good until it is switched on. The target, its conditions and its steps are checked again when the step runs, since any of them can change after the parent is saved.
 
 `GET /api/workflows/health` (needs `view_workflow_runs`) is paged by workflow. Each item has the last 10 finished runs, `successRate`, `finishedRuns` and `averageActionDurationMs`. The rate is succeeded over succeeded, failed and partially failed in the window. Pending, running and cancelled runs are left out, and a workflow with no finished run has a null rate. `windowDays` defaults to 7 and is clamped to what retention keeps (at most 90); the response says the window it used. The average skips actions with no recorded duration and looks at the newest 200 runs in the window.
 

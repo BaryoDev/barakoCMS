@@ -35,7 +35,7 @@ internal static class WorkflowSaveRights
         var needs = Needs(workflow).ToList();
         var capabilities = CapabilityNeeds(registry, workflow).ToList();
         var queries = Flatten(workflow)
-            .Where(a => string.Equals(a.Type, "Query", StringComparison.Ordinal))
+            .Where(a => string.Equals(a.Type, "Query", StringComparison.Ordinal) || ForEachTargets.IsForEach(a))
             .Select(a => a.Parameters.GetValueOrDefault("Query")?.Trim() ?? "")
             .Where(slug => slug.Length > 0 && !slug.Contains("{{"))
             .Distinct(StringComparer.Ordinal)
