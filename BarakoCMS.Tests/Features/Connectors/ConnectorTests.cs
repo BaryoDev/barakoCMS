@@ -190,22 +190,28 @@ public class ConnectorTests
     }
 
     /// <summary>
-    /// Deleting a connector takes its credentials with it, in the same transaction.
+    /// Deleting a connector keeps its credentials, and erasing it takes them with it, in the same
+    /// transaction.
     /// </summary>
     /// <remarks>
-    /// Leaving them behind keeps decryptable credentials in the database belonging to a connector
-    /// nobody can see any more: still a liability, no longer visible.
+    /// Leaving them behind after an erase keeps decryptable credentials in the database belonging to
+    /// a connector nobody can see any more: still a liability, no longer visible.
     /// </remarks>
     [Fact]
-    public async Task Deleting_a_connector_removes_its_secrets()
+    public async Task Erasing_a_deleted_connector_removes_its_secrets()
     {
         var client = await AdminClient();
         var slug = await CreateAsync(client, secrets: new() { ["Token"] = Token });
 
-        (await SecretCountAsync(slug)).Should().Be(1, "the secret was stored, so the delete has something to remove");
+        (await SecretCountAsync(slug)).Should().Be(1, "the secret was stored, so the delete has something to keep");
 
         var res = await client.DeleteAsync($"/api/connectors/{slug}", TestContext.Current.CancellationToken);
         res.IsSuccessStatusCode.Should().BeTrue("got {0}", res.StatusCode);
+
+        (await SecretCountAsync(slug)).Should().Be(1, "a delete keeps the secret through the restore window");
+
+        var erased = await client.DeleteAsync($"/api/connectors/{slug}/erase", TestContext.Current.CancellationToken);
+        erased.IsSuccessStatusCode.Should().BeTrue("got {0}", erased.StatusCode);
 
         (await SecretCountAsync(slug)).Should().Be(0, "nothing decryptable is left behind");
     }

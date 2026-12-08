@@ -153,6 +153,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Connectors.ConnectorOAuthTests"] = "Features/Connectors/ConnectorOAuthTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.ConnectorPlainHttpTests"] = "Features/Connectors/ConnectorPlainHttpTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.ConnectorQueryGrantTests"] = "Features/Connectors/ConnectorQueryGrantTests.cs",
+        ["BarakoCMS.Tests.Features.Connectors.ConnectorSoftDeleteTests"] = "Features/Connectors/ConnectorSoftDeleteTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.ConnectorTests"] = "Features/Connectors/ConnectorTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.QueryActionTests"] = "Features/Connectors/QueryActionTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.QueryDeleteTests"] = "Features/Connectors/QueryDeleteTests.cs",

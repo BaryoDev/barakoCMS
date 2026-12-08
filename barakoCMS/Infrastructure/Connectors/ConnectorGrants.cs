@@ -113,7 +113,7 @@ internal static class ConnectorGrants
     /// <summary>The names of the connectors of the session's tenant whose grants name <paramref name="type"/>, and the field when one is given.</summary>
     public static async Task<List<string>> NamingAsync(IQuerySession session, string type, string? field, CancellationToken ct)
     {
-        var connectors = await session.Query<Connector>().ToListAsync(ct);
+        var connectors = await session.Query<Connector>().Live().ToListAsync(ct);
         return connectors
             .Where(c => c.AllowedFields is { Count: > 0 } && c.AllowedFields.Any(e => Names(e, type, field)))
             .Select(c => c.Slug)

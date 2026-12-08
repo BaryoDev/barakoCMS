@@ -256,7 +256,7 @@ internal sealed class SaveRequestEndpoint(
 
         // The connector has to exist. A request naming one that does not is a workflow that fails at
         // run time with a message about something the operator cannot see from this screen.
-        var connector = await session.Query<Connector>()
+        var connector = await session.Query<Connector>().Live()
             .FirstOrDefaultAsync(c => c.Slug == req.ConnectorSlug, ct);
 
         if (connector is null)
@@ -389,7 +389,7 @@ internal sealed class DryRunRequestEndpoint(
             return;
         }
 
-        var connector = await session.Query<Connector>()
+        var connector = await session.Query<Connector>().Live()
             .FirstOrDefaultAsync(c => c.Slug == definition.ConnectorSlug, ct);
 
         if (connector is null)

@@ -8,8 +8,9 @@ credential is entered once and nothing that composes a request ever holds it.
 
 `GET /api/connectors` lists and `GET /api/connectors/{slug}` reads one, both behind
 `view_connectors`. `POST /api/connectors` creates, `PUT /api/connectors/{slug}` edits,
-`DELETE /api/connectors/{slug}` removes and `POST /api/connectors/{slug}/test` sends one probe to
-`probePath` with the credentials attached, all four behind `manage_connectors`. Admin and
+`DELETE /api/connectors/{slug}` deletes (see [Deleting a connector](#deleting-a-connector)) and
+`POST /api/connectors/{slug}/test` sends one probe to `probePath` with the credentials attached,
+all four behind `manage_connectors`, as are the deleted list, restore and erase. Admin and
 SuperAdmin hold both by default. Every write and every test is in the audit log, with the names of
 the secrets held and never a value.
 
@@ -99,7 +100,50 @@ The configuration export (`connectors` section) carries `inbound.scheme` and `in
 and `InboundSecret` by name only, the same as every other held secret. A document that puts a
 `secret` in `inbound`, or lists `InboundSecret` in `secrets` with no `inbound` section, is refused.
 
-Connectors are hard deletes (below), so a deleted connector and its `InboundSecret` are gone.
+A deleted connector keeps its `InboundSecret` with its other secrets until it is erased (see
+[Deleting a connector](#deleting-a-connector)).
+
+## Deleting a connector
+
+`DELETE /api/connectors/{slug}` marks the connector deleted and answers 204 as it always did. The
+connector and its encrypted secrets stay where they are through a restore window. Nothing reads or
+uses them while it is deleted:
+
+- It is gone from `GET /api/connectors` and `GET /api/connectors/{slug}`, and `PUT` and
+  `POST .../test` answer 404.
+- A request definition, a Request or Webhook workflow step, a collection sync and a saved request
+  that name it report the connector as missing. The sender itself refuses a connector marked
+  deleted, so one a caller loaded just before the delete sends nothing either.
+- The configuration export and a plan or apply do not see it. A document that leaves a live
+  connector out deletes it the same way, and keeps its secrets.
+- The startup re-wrap of secrets under a new key skips its secrets, so a key retired while a
+  connector is deleted leaves its secrets unopenable. Enter them again after the restore.
+- A deleted connector's field grants do not count when a content type field is renamed or removed.
+  A restored connector whose grant now names a missing or hidden field is refused at send time
+  with the field named, as described above.
+
+The routes, all behind `manage_connectors`:
+
+- `GET /api/connectors/deleted` lists them, with `deletedAt`. A connector whose slug is `deleted`
+  cannot be read with `GET /api/connectors/deleted`, which is this list. Its other routes work.
+- `POST /api/connectors/{slug}/restore` brings one back with the secrets it kept, as they were
+  when it was deleted. A secret rotated before the delete comes back rotated, and one cleared
+  before it stays cleared. Restore answers 404 for a live connector.
+- `DELETE /api/connectors/{slug}/erase` removes a deleted connector and its secrets for good. A
+  live connector cannot be erased in one call (404).
+
+A deleted connector still holds its slug. Creating a connector with that slug erases the deleted
+one and its secrets in the same save, as creating a role with a deleted role's name does, so a
+create after a delete answers as it always did and the new connector inherits nothing. The erase is
+audited as `connector.purged` with the reason `slug reused`. A live slug is still a 409.
+
+The audit log records `connector.deleted`, `connector.restored` and `connector.purged`. There is no
+automatic purge window yet; that waits for the retention primitive. Erasing a tenant is not built
+yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
+
+**Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
+and sends through a deleted connector as if it were live. Erase what should stay gone before
+rolling back. No index is added, so there is no migration.
 
 ## Webhook action
 
@@ -267,7 +311,7 @@ Hidden is never sent through a grant.
   saved, so a later request edit or a later grant is the connector admin's call.
 - **Changing the type.** Removing or renaming a field, or deleting a content type, answers 409
   naming the connector while a grant names it (see [field-changes.md](field-changes.md)).
-- **Audit.** The connector's create, update and delete rows hold the old and new lists as field
+- **Audit.** The connector's create, update, delete, restore and erase rows hold the old and new lists as field
   names, never values. The actor is the user for the API, and `config:<file name>` for a file or
   seed apply.
 
@@ -472,4 +516,5 @@ preview, and a request definition that names it reports the query as missing. It
 
 Restore and erase need the same capability as delete (`ManageQueries`). There is no automatic purge
 window yet; that waits for the retention primitive in #622. Roles and user groups behave the same
-way (docs/access-control.md). Connectors and request definitions are still hard deletes (#625).
+way (docs/access-control.md), and so do connectors (above). Request definitions are still hard
+deletes.

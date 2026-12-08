@@ -684,6 +684,35 @@ public class WebhookDeliveryTests
     }
 
     [Fact]
+    public async Task A_webhook_naming_a_deleted_connector_fails_naming_it_missing_and_sends_nothing()
+    {
+        using var liveListener = new RecordingListener();
+        using var listener = new RecordingListener();
+        var liveSlug = "live" + Guid.NewGuid().ToString("N")[..8];
+        var slug = "gone" + Guid.NewGuid().ToString("N")[..8];
+        await StoreConnectorAsync("webhook-conn-deleted", liveSlug, liveListener.Url, signingSecret: ConnectorSigningValue);
+        await StoreConnectorAsync("webhook-conn-deleted", slug, listener.Url, signingSecret: ConnectorSigningValue);
+
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession("webhook-conn-deleted"))
+        {
+            var connector = await session.Query<Connector>().FirstAsync(c => c.Slug == slug, TestContext.Current.CancellationToken);
+            connector.DeletedAt = DateTime.UtcNow;
+            session.Store(connector);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var control = await RunConnectorActionAsync("webhook-conn-deleted", new() { ["Connector"] = liveSlug }, allowInsecureSignedUrls: true);
+        var result = await RunConnectorActionAsync("webhook-conn-deleted", new() { ["Connector"] = slug }, allowInsecureSignedUrls: true);
+
+        control.Succeeded.Should().BeTrue("the same step sends through a live connector in the same tenant");
+        liveListener.WasCalled.Should().BeTrue();
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain(slug).And.Contain("does not exist");
+        listener.WasCalled.Should().BeFalse("a deleted connector sends nothing and its signing secret is not read");
+    }
+
+    [Fact]
     public async Task A_webhook_cannot_use_another_tenants_connector()
     {
         using var listener = new RecordingListener();

@@ -72,8 +72,9 @@ internal sealed record ConnectorInboundConfig(string? Scheme, List<string>? Allo
 /// A held secret the document does not list is cleared, destructively. So is every held secret when
 /// the base URL moves to another origin, and the client secret when the token URL changes: the rule
 /// <c>PUT /api/connectors/{slug}</c> applies, since a credential entered for one address must not be
-/// sent to another by somebody who never saw it. A connector the document leaves out is deleted with
-/// its secrets, destructively.
+/// sent to another by somebody who never saw it. A connector the document leaves out is deleted,
+/// destructively, and keeps its secrets until it is erased. A deleted connector is not exported or
+/// planned against, and a document that names its slug replaces it.
 /// </para>
 /// </remarks>
 internal sealed class ConnectorConfigProvider(
@@ -93,7 +94,7 @@ internal sealed class ConnectorConfigProvider(
 
     public async Task<ConfigSectionExport?> ExportAsync(ConfigCaller caller, CancellationToken ct)
     {
-        var connectors = await session.Query<Connector>().ToListAsync(ct);
+        var connectors = await session.Query<Connector>().Live().ToListAsync(ct);
         var showGrants = await MayManageGrantsAsync(caller, ct);
 
         return new ConfigSectionExport
@@ -118,7 +119,7 @@ internal sealed class ConnectorConfigProvider(
         var errors = new List<string>();
         var notes = new List<string>();
         var changes = new List<ConfigChange>();
-        var stored = (await session.Query<Connector>().ToListAsync(ct)).ToDictionary(c => c.Slug, StringComparer.Ordinal);
+        var stored = (await session.Query<Connector>().Live().ToListAsync(ct)).ToDictionary(c => c.Slug, StringComparer.Ordinal);
 
         // The export's rule: a plan shows a grant only to a caller who may manage connectors. For any
         // other caller it never reads or compares the stored list, so what it says cannot tell a
@@ -160,7 +161,7 @@ internal sealed class ConnectorConfigProvider(
 
         changes.AddRange(stored.Keys.Where(slug => !desired.ContainsKey(slug)).Order(StringComparer.Ordinal).Select(slug => new ConfigChange
         {
-            Key = slug, Kind = ConfigChangeKind.Destructive, Summary = $"delete connector '{slug}' and the secrets it holds",
+            Key = slug, Kind = ConfigChangeKind.Destructive, Summary = $"delete connector '{slug}', which keeps the secrets it holds until it is erased",
         }));
 
         return new ConfigSectionPlan { Section = Section, Changes = changes, Errors = errors, Notes = notes };
@@ -174,7 +175,7 @@ internal sealed class ConnectorConfigProvider(
 
         foreach (var change in plan.Changes)
         {
-            var current = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == change.Key, ct);
+            var current = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == change.Key, ct);
             var secrets = current is null
                 ? []
                 : await session.Query<ConnectorSecret>().Where(s => s.ConnectorId == current.Id).ToListAsync(ct);
@@ -183,12 +184,10 @@ internal sealed class ConnectorConfigProvider(
             {
                 if (current is not null)
                 {
-                    foreach (var secret in secrets)
-                    {
-                        session.Delete(secret);
-                    }
-
-                    session.Delete(current);
+                    // Marked deleted with its secrets kept, as the delete route does, so a document
+                    // that left a connector out by mistake can be put right with a restore.
+                    current.DeletedAt = DateTime.UtcNow;
+                    session.Store(current);
                     await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.deleted", current, actor,
                         extra: ConnectorGate.WithGrants(null, current.AllowedFields, null), ct: ct, actorName: actorName);
                 }
@@ -209,7 +208,10 @@ internal sealed class ConnectorConfigProvider(
             }
 
             var grantsBefore = current?.AllowedFields is null ? null : new List<string>(current.AllowedFields);
-            var connector = current ?? new Connector { Id = Guid.NewGuid(), Slug = change.Key, CreatedAt = DateTime.UtcNow };
+            var replacedId = current is null
+                ? await ConnectorErasure.TakeDeletedSlugAsync(session, tenant.Slug, change.Key, actor, actorName, ct)
+                : null;
+            var connector = current ?? new Connector { Id = replacedId ?? Guid.NewGuid(), Slug = change.Key, CreatedAt = DateTime.UtcNow };
             var cleared = Cleared(config, current).ToHashSet(StringComparer.Ordinal);
             foreach (var secret in secrets.Where(s => cleared.Contains(s.Key)))
             {

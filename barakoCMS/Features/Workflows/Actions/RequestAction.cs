@@ -128,7 +128,7 @@ internal sealed class RequestAction(
             return (null, null, $"No request definition with the slug '{slug}'.");
         }
 
-        var connector = await session.Query<Connector>()
+        var connector = await session.Query<Connector>().Live()
             .FirstOrDefaultAsync(c => c.Slug == definition.ConnectorSlug, ct);
 
         if (connector is null)

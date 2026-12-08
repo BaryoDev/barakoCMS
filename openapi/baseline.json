@@ -2887,6 +2887,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "deletedAt": {
+            "description": "When the connector was deleted. Null on a live connector, which is every one but those the deleted list returns.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -18781,6 +18787,63 @@
         ]
       }
     },
+    "/api/connectors/deleted": {
+      "get": {
+        "operationId": "barakoCMSFeaturesConnectorsDeletedConnectorsEndpoint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfConnectorResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/connectors/deleted: the connectors that were deleted and not yet erased.",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
     "/api/connectors/{slug}": {
       "delete": {
         "operationId": "barakoCMSFeaturesConnectorsDeleteConnectorEndpoint",
@@ -18892,6 +18955,77 @@
             "JWTBearerAuth": []
           }
         ],
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/api/connectors/{slug}/erase": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesConnectorsEraseConnectorEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/connectors/{slug}/erase: removes a deleted connector and its secrets for good. It\nonly takes a connector that is already deleted, so a live one cannot be destroyed in one call.",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/api/connectors/{slug}/restore": {
+      "post": {
+        "operationId": "barakoCMSFeaturesConnectorsRestoreConnectorEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesConnectorsConnectorResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/connectors/{slug}/restore: brings a deleted connector back with the secrets it kept.",
         "tags": [
           "Connectors"
         ]

@@ -145,4 +145,51 @@ public class SecretRewrapTests
             await session.SaveChangesAsync(ct);
         }
     }
+
+    [Fact]
+    public async Task The_pass_leaves_the_secrets_of_a_deleted_connector_as_they_are()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var ringA = Ring(("a", KeyA));
+        var ringAB = Ring(("a", KeyA), ("b", KeyB));
+        var live = new Connector { Id = Guid.NewGuid(), Slug = "rewrap-live-" + Guid.NewGuid().ToString("n")[..8], Name = "Live", BaseUrl = "https://example.com" };
+        var gone = new Connector { Id = Guid.NewGuid(), Slug = "rewrap-gone-" + Guid.NewGuid().ToString("n")[..8], Name = "Gone", BaseUrl = "https://example.com", DeletedAt = DateTime.UtcNow };
+        var liveSecret = new ConnectorSecret
+        {
+            Id = Guid.NewGuid(), ConnectorId = live.Id, Key = "Token", ProtectedValue = new ConnectorSecretProtector(ringA).Protect("tok_live"),
+        };
+        var goneSecret = new ConnectorSecret
+        {
+            Id = Guid.NewGuid(), ConnectorId = gone.Id, Key = "Token", ProtectedValue = new ConnectorSecretProtector(ringA).Protect("tok_gone"),
+        };
+
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(live, gone);
+            session.Store(liveSecret, goneSecret);
+            await session.SaveChangesAsync(ct);
+        }
+
+        try
+        {
+            await Pass(ringAB).RewrapAllAsync(ct);
+
+            await using var check = store.QuerySession();
+            var movedLive = await check.LoadAsync<ConnectorSecret>(liveSecret.Id, ct);
+            movedLive!.ProtectedValue.Should().StartWith("enc:v1:b:", "the control: a live connector's secret moves to the current key");
+
+            var keptGone = await check.LoadAsync<ConnectorSecret>(goneSecret.Id, ct);
+            keptGone!.ProtectedValue.Should().Be(goneSecret.ProtectedValue, "nothing reads a deleted connector's secret, the sweep included");
+        }
+        finally
+        {
+            await using var session = store.LightweightSession();
+            session.Delete(liveSecret);
+            session.Delete(goneSecret);
+            session.Delete(live);
+            session.Delete(gone);
+            await session.SaveChangesAsync(ct);
+        }
+    }
 }
