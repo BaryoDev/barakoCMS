@@ -7,13 +7,14 @@ start, then use the headings as a checklist.
 ## Which version you can upgrade from
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
-Three files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
-state table and an index on `createdAt` for rollup windows. `db-migrate` applies them in the
-upgrade below. 5.10.0 ships no file, so a 5.10.0 database has the same schema as a 5.9.0 one. CI
-does not start from 5.10.0 or any other 5.x release. For any other 5.x release, run
-`FROM_VERSION=<yours> scripts/upgrade-check.sh --list` from a checkout of the 6.0 release first. A
-list of only the 6.0.0 files means the schema is the one 5.9.0 has. A file from an earlier folder
-applies too, before the 6.0.0 ones.
+Four files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
+state table and an index on `createdAt` for rollup windows, which are core's, and the Import
+module's table of kept sheets. `db-migrate` applies them in the upgrade below. A host that does not
+run the Import module skips the last one. 5.10.0 ships no file, so a 5.10.0 database has the same
+schema as a 5.9.0 one. CI does not start from 5.10.0 or any other 5.x release. For any other 5.x
+release, run `FROM_VERSION=<yours> scripts/upgrade-check.sh --list` from a checkout of the 6.0
+release first. A list of only the 6.0.0 files means the schema is the one 5.9.0 has. A file from an
+earlier folder applies too, before the 6.0.0 ones.
 
 A database from 4.x or from an earlier 5.x release still runs through the plan in
 `migrations/`, and the `Upgrade from 4.x` job still starts from 4.9.0 and 4.1.0. That job proves
@@ -213,6 +214,14 @@ tables, functions and indexes the loaded modules declare that are missing entire
 passes before the API starts. A table that exists is never altered. `db-migrate --status` lists
 each missing table as `pending    create <name>`.
 
+**Analyze keeps the file for 24 hours.** The Import module's analyze now stores the uploaded file,
+private to the user and the tenant, and answers with `sheetId` and `sheetExpiresAt` beside the
+preview, so the import can name the file instead of receiving it again. Nothing about sending the
+file changes. A host that does not want the file stored sets `Import:KeepSheets=false`, and analyze
+answers with no `sheetId`. The kept files are bounded by `Import:MaxStoredSheets` (10 per user and
+tenant) and `Import:MaxStoredSheetsPerTenant` (100). See
+[spreadsheet-import.md](spreadsheet-import.md#importing-by-id).
+
 **Two metrics appear sooner ([#1414](https://github.com/BaryoDev/barakoCMS/pull/1414)).**
 `barakocms_api_key_refusals_total` shows at 0 from the first request and
 `barakocms_auth_mail_dropped_total` from start, instead of at the first refusal or drop.
@@ -301,7 +310,7 @@ docker compose -f docker-compose.prod.yml run --rm --no-deps app db-assert
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-From 5.9.0 `--status` lists the three 6.0.0 files. `db-migrate` applies them, records them and
+From 5.9.0 `--status` lists the four 6.0.0 files. `db-migrate` applies them, records them and
 creates any table the 6.0 modules declare that is missing. The index file builds `CONCURRENTLY`,
 outside a transaction, and waits for every transaction older than itself, which with 5.9 stopped is
 none. A build that is interrupted leaves an invalid index and `db-migrate` exits 1;
@@ -326,15 +335,17 @@ the release the database is on:
 FROM_VERSION=5.8.0 scripts/upgrade-check.sh --list
 ```
 
-From 5.9.0 the list is the three 6.0.0 files and their rollback files, and so it is from 5.10.0.
+From 5.9.0 the list is the four 6.0.0 files and their rollback files, and so it is from 5.10.0.
 `--list` builds nothing and starts nothing.
 
 ## Going back to 5.9
 
-With 6.0 stopped, run the three 6.0.0 rollback files newest first, in the order `--list` prints
-them, then remove their rows with `db-migrate --forget core/6.0.0/<name>` from the 6.0 image
+With 6.0 stopped, run the four 6.0.0 rollback files newest first, in the order `--list` prints
+them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
+where the owner is `core` for the first three and `Import` for the Import module's file
 ([migrations.md](migrations.md#rolling-back)). The two rollup files leave their tables in place,
-since 5.9 never reads them, and the index file drops the `createdAt` index. CI proves that 5.9.0
+since 5.9 never reads them, the index file drops the `createdAt` index, and the Import file drops
+the table of kept sheets and the files in it. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
 used, connecting as the database owner on both sides. It does not prove the way back after the app role job has run,
 because the job changes object ownership and the check does not run it. After that job, the sure
@@ -349,36 +360,104 @@ stops being true once 6.0 has saved a tenant.
 ## Code that stops compiling
 
 The members below were marked `[Obsolete]` with "removal planned for barakoCMS 6.0" in 5.x and
-are gone in 6.0, once #1383 and #1384 land. Each line says what to move to. The groups follow the two issues that remove
+are gone in 6.0. Each line says what to move to. The groups follow the two issues that remove
 them: [#1383](https://github.com/BaryoDev/barakoCMS/issues/1383) for the members that name a
 Marten type and [#1384](https://github.com/BaryoDev/barakoCMS/issues/1384) for the rest.
 
 ### Module contract, no Marten types (#1383)
 
-This section lands with #1383 and is not in the code yet.
+The module contract is version 2. `ModuleContract.Version` and `ModuleContract.MinimumSupported`
+are both 2, so a module that declares contract version 1 is refused at start, by name, with a
+message that lists what was removed. A module that declares no `ContractVersion` is refused the same
+way when its assembly references `BarakoCMS.Abstractions` below 6.0.0, which is every module built
+for 5.x. A module built before the contract package existed is refused only if it overrides
+`ConfigureMarten(StoreOptions)` or the session `SeedAsync`, since those would never be called.
+Rebuild it against the 6.0 `BarakoCMS.Abstractions` package and add
+`public int ContractVersion => ModuleContract.Version;`.
 
-- `IBarakoModule.SeedAsync(IDocumentSession, IServiceProvider, CancellationToken)`: override
-  `SeedAsync(IModuleSeedContext, CancellationToken)`. `ModuleSeedContexts.Over`, which forwarded
-  the old form, is removed.
-- The first-party modules and `BarakoCMS.Testing` no longer carry that forwarder: `AiModule`,
-  `DiagnosticsModule`, `FeatureFlagsModule`, `FilesModule`, `ImportModule`, `PagesModule`,
-  `PortabilityModule` and `FixtureModule`. Calling the old overload on one, through the class or
-  through `IBarakoModule`, no longer seeds anything. A host is not affected, since it has called the
-  context overload since 5.2.0. `PageTreeHook.OnBeforeSaveAsync` is gone the same way: call
-  `BeforeSaveAsync`.
-- `IBarakoModule.ConfigureMarten(StoreOptions)`: override `ConfigureSchema(IModuleSchema)`. The
-  host no longer calls the old member or warns about it.
-- `CapabilityDefaults.GrantAsync(IDocumentSession, ...)` and
-  `ModuleCapabilities.GrantAsync(IDocumentSession, ...)`: call the overloads that take the seed
-  context.
-- `IContentLifecycleHook.Session` on `ContentLifecycleContext`, and the Marten-typed
-  `OnBeforeSaveAsync(ContentLifecycleContext, CancellationToken)`: implement
-  `BeforeSaveAsync(IContentHookContext, CancellationToken)` and read through
-  `IContentHookContext.Reader`. Take a lock with `LockAsync`, load with `LoadAsync<T>` and store
-  with `Store<T>` (added in 5.9.0).
-- `ModuleContract.Version` and `ModuleContract.MinimumSupported` move past 1. A module that
-  declares contract version 1 is refused at load. Rebuild it against the 6.0 `BarakoCMS.Abstractions`
-  package.
+A library that cannot load at all is not refused, because discovery skips it first: a hook with only
+`OnBeforeSaveAsync`, or an explicit `ConfigureMarten`, is a type the 6.0 contract cannot load. The
+host logs one warning for the assembly. It says the assembly was built against an older module
+contract and has to be rebuilt, and links this page. The module is left out, and the host stops only
+if `BarakoCMS:Modules:Enabled` names it.
+
+No public member of `IBarakoModule`, `IContentLifecycleHook`, `IContentHookContext`,
+`IModuleSeedContext` or `CapabilityDefaults` names a Marten type now.
+`ModuleContractArchitectureTests` holds that.
+
+**`IBarakoModule.ConfigureMarten(StoreOptions)`.** Removed. The host no longer calls it or warns
+about it. Register your own document types through `ConfigureSchema`:
+
+```diff
+- public void ConfigureMarten(StoreOptions options)
++ public void ConfigureSchema(IModuleSchema schema)
+  {
+-     options.Schema.For<Note>().Index(x => x.Title);
++     schema.For<Note>().Index(x => x.Title);
+  }
+```
+
+A module that used `ConfigureMarten` to change a core document, tenancy or the event store has no
+replacement: `ConfigureSchema` refuses a type from an assembly the module did not declare.
+
+**`IBarakoModule.SeedAsync(IDocumentSession, IServiceProvider, CancellationToken)` and
+`ModuleSeedContexts.Over`.** Removed. Override the context form. The context reads and writes
+through barakoCMS types, and the host commits it once the seed returns:
+
+```diff
+- public async Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
++ public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
+  {
+-     if (!await session.Query<ContentTypeDefinition>().AnyAsync(t => t.Name == "note", ct))
+-         session.Store(new ContentTypeDefinition { Name = "note", /* ... */ });
++     await context.EnsureContentTypeAsync(new ContentTypeDefinition { Name = "note", /* ... */ }, ct);
++     await context.EnsureRoleAsync(NoteEditorId, "Note editor", "Edits notes", ct);
+  }
+```
+
+`IModuleSeedContext.Services` is the module's scope, and `Reader` and `Writer` read and write
+content. A seed that stored its own documents on the session has no direct replacement yet, and
+that stays the module's to raise.
+
+The first-party modules and `BarakoCMS.Testing` do not carry the old forwarder any more:
+`AiModule`, `DiagnosticsModule`, `FeatureFlagsModule`, `FilesModule`, `ImportModule`,
+`PagesModule`, `PortabilityModule` and `FixtureModule`. A host is not affected, since it has
+called the context overload since 5.2.0.
+
+**`CapabilityDefaults.GrantAsync(IDocumentSession, ...)` and `ModuleCapabilities`.** Removed.
+`ModuleCapabilities` had one member, `GrantAsync(session, roleNames, capabilities)`, and the type is
+gone with it. Declare the defaults once and grant from the seed context:
+
+```diff
+- await ModuleCapabilities.GrantAsync(session, ["Admin"], [ReadNotes], ct);
++ await CapabilityDefaults.For(ReadNotes).GrantedTo(SystemRoles.Admin).GrantAsync(context, ct);
+```
+
+A role is found by its seeded id first, so a renamed role keeps its defaults.
+
+**`IContentLifecycleHook.OnBeforeSaveAsync` and `ContentLifecycleContext.Session`.** Removed.
+`BeforeSaveAsync(IContentHookContext, CancellationToken)` is the one hook member and has no default
+body: a hook that only has the old member fails to compile, and a compiled one fails to load,
+instead of running as a hook that checks nothing.
+
+```diff
+- public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
++ public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
+  {
+-     var taken = await context.Session.Query<Content>().AnyAsync(c => c.ContentType == "note", ct);
++     await context.LockAsync("notes:title", ct);
++     var taken = (await context.Reader.ListAsync("note", 0, 1, ct)).Any();
+      ...
+  }
+```
+
+Read other entries with `context.Reader`. Take a lock with `LockAsync`, load your own documents
+with `LoadAsync<T>` and store them with `Store<T>` (all added in 5.9.0). `ContentLifecycleContext`
+has no public constructor now, so a unit test of a hook passes its own `IContentHookContext`.
+`BarakoCMS.Testing` has one, `InMemoryContentHookContext`, and `InMemoryModuleSeedContext` for a
+`SeedAsync` (see [below](#testing-a-hook-or-a-seed-without-a-host)).
+`ParentReferenceHook.OnBeforeSaveAsync` is removed the same way: call `BeforeSaveAsync`, or
+`CheckAsync` for a walk under another entry id. `PageTreeHook.OnBeforeSaveAsync` is gone too.
 
 A module that builds on the contract package alone also needs `[assembly: BarakoModuleAssembly]`
 (`barakoCMS.Modules`). 5.9.0 still scanned a library without it and logged a warning naming it;
@@ -388,6 +467,30 @@ library in one warning and says to add the attribute, and none of its endpoints 
 `BarakoCMS:Modules:Enabled` names a module in such a library, startup refuses, naming the library,
 until the attribute is added. A library that references `BarakoCMS` is scanned with or without it. A host that cannot rebuild the library can add its module by hand with
 `modules.Add(new TheModule())`.
+
+### Testing a hook or a seed without a host
+
+`ContentLifecycleContext` and the seed context are built by the host, so a module cannot construct
+them in a unit test. `BarakoCMS.Testing` has an in-memory version of each, in
+`BarakoCMS.Testing.Doubles`:
+
+```csharp
+var context = new InMemoryContentHookContext("note") { Data = new() { ["Title"] = "Draft" } };
+context.Reader.Add("note", new() { ["Title"] = "Draft" });
+
+var errors = await new NoteHook().BeforeSaveAsync(context, ct);
+
+errors.Should().ContainSingle();
+```
+
+`InMemoryContentHookContext` holds what the hook is told. Set `Data`, `EntryId`, `Existing` and
+`IsCreate` to say which write it is, and add the entries the hook reads to `Reader`.
+`LockAsync` records its key in `Locks` and does not wait, and `Store` and `LoadAsync` keep documents
+in memory. `InMemoryModuleSeedContext` is the same for `SeedAsync`: it keeps the content types, roles
+and content the seed adds, and answers false from `EnsureContentTypeAsync` and `EnsureRoleAsync`
+when the seed runs a second time, so idempotence is one assertion. Neither takes a database or a
+container. A write that has to be serialised against another one, or a seed that has to commit, is
+still a test for `BarakoTestHost`.
 
 ### Events, content and workflows (#1384)
 
@@ -399,8 +502,8 @@ A caller of a removed member fails to compile. A module compiled against 5.x tha
 call throws `MissingMethodException` when the method that makes it first runs, before the first
 line of that method, and the message names the member (`Method not found: 'Void
 barakoCMS.Events.ContentCreated..ctor(...)'`). The call alone does not stop the module loading,
-unless the module declares contract version 1 and the module contract move above has landed, which
-refuses it at load.
+unless the module declares contract version 1, which the module contract move above refuses at
+load.
 
 - The seven content event constructors without `OccurredAt` (`ContentCreated`, `ContentUpdated`,
   `ContentStatusChanged`, `ContentScheduled`, `ContentSensitivityChanged`, `ContentTransitioned`

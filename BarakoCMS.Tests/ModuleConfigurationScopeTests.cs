@@ -27,7 +27,6 @@ public class ModuleConfigurationScopeTests
         public string? LegacyConfigurationSection => _legacy;
         public IConfiguration? Seen { get; private set; }
         public void ConfigureServices(IServiceCollection services, IConfiguration configuration) => Seen = configuration;
-        public void ConfigureMarten(StoreOptions options) { }
     }
 
     private static IConfiguration Root(params (string Key, string Value)[] pairs) =>

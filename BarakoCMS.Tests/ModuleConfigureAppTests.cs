@@ -85,7 +85,7 @@ public class ModuleConfigureAppTests : IClassFixture<ModuleConfigureAppTests.Hos
 
         public void ConfigureSchema(IModuleSchema schema) => Calls.Enqueue(nameof(ConfigureSchema));
 
-        public Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
+        public Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
         {
             Calls.Enqueue(nameof(SeedAsync));
             return Task.CompletedTask;

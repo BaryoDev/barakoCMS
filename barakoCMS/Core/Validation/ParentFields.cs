@@ -63,7 +63,7 @@ internal static class ParentFields
         var walked = context.EntryId is null ? context.WithEntryId(Guid.NewGuid()) : context;
 
         var depth = Math.Clamp(field.Parent!.MaxDepth, 1, ParentDeclaration.MostDepth);
-        return await new ParentReferenceHook(definition.Name, field.Name, depth).OnBeforeSaveAsync(walked, ct);
+        return await new ParentReferenceHook(definition.Name, field.Name, depth).CheckAsync(walked, walked.EntryId, ct);
     }
 
     /// <summary>Whether a stored declaration is one the type validator would accept.</summary>

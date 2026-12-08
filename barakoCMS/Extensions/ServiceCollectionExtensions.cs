@@ -263,22 +263,7 @@ public static class ServiceCollectionExtensions
         // version core cannot honour is refused here rather than allowed to half-configure and fail
         // somewhere that does not name it. Discovered modules go through the same check as added
         // ones, and only the enabled ones are checked: a module switched off cannot fail anything.
-        var unsupported = modules
-            .Where(m => m.ContractVersion != 0
-                        && (m.ContractVersion < ModuleContract.MinimumSupported
-                            || m.ContractVersion > ModuleContract.Version))
-            .Select(m => $"{m.Name} (declares contract v{m.ContractVersion})")
-            .ToList();
-
-        if (unsupported.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"This barakoCMS implements module contract v{ModuleContract.Version} and supports "
-                + $"v{ModuleContract.MinimumSupported} through v{ModuleContract.Version}. Refusing to load: "
-                + string.Join(", ", unsupported)
-                + ". Update the module, or run a core that implements its contract version.");
-        }
-
+        ModuleContractCheck.Enforce(modules);
 
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
         foreach (var module in modules)
@@ -373,20 +358,20 @@ public static class ServiceCollectionExtensions
             Log.Warning(
                 "Skipping {Assembly} {Version}: it references only BarakoCMS.Abstractions and does not carry "
                 + "[assembly: BarakoModuleAssembly], so no module in it is registered and none of its "
-                + "endpoints are mapped. Add the attribute to load it.",
-                name.Name, name.Version);
+                + "endpoints are mapped. Add the attribute to load it.{Advice}",
+                name.Name, name.Version, ModuleContractCheck.SkippedAdvice(assembly));
         }
     }
 
-    private static void WarnUnloadable(System.Reflection.Assembly assembly, IReadOnlyList<string> missing)
+    internal static void WarnUnloadable(System.Reflection.Assembly assembly, IReadOnlyList<string> missing)
     {
         var name = assembly.GetName();
         Log.Warning(
             "Skipping {Assembly} {Version}: it names or holds types this barakoCMS {CoreVersion} cannot load ({Missing}). "
             + "No module in it is registered and none of its endpoints are mapped. Update the package to a "
-            + "version built for this barakoCMS.",
+            + "version built for this barakoCMS.{Advice}",
             name.Name, name.Version, typeof(ServiceCollectionExtensions).Assembly.GetName().Version,
-            string.Join("; ", missing));
+            string.Join("; ", missing), ModuleContractCheck.SkippedAdvice(assembly));
     }
 
     private static void AddModuleEndpoints(
@@ -1601,23 +1586,10 @@ public static class ServiceCollectionExtensions
             options.Listeners.Add(new barakoCMS.Infrastructure.Tracing.EventOriginListener());
 
             // Each module registers its own document types through a surface that only accepts
-            // types it ships. ConfigureMarten still runs for modules that predate ConfigureSchema,
-            // and is warned about, because removing it inside a major would break them silently.
+            // types it ships.
             foreach (var module in modules)
             {
                 module.ConfigureSchema(new ModuleSchema(options, module));
-
-#pragma warning disable CS0618 // deliberately calling the obsolete hook during its deprecation window
-                if (OverridesConfigureMarten(module))
-                {
-                    Log.Warning(
-                        "Module {Module} uses the deprecated ConfigureMarten(StoreOptions), which can "
-                        + "reach core's documents and the event store. Move to ConfigureSchema(IModuleSchema); "
-                        + "ConfigureMarten is removed in barakoCMS 6.0.",
-                        module.Name);
-                }
-                module.ConfigureMarten(options);
-#pragma warning restore CS0618
             }
 
             AddCounterTables(options);
@@ -3066,28 +3038,4 @@ public static class ServiceCollectionExtensions
 
     /// <summary>The unique index on a membership's user and tenant, named as the 4.7.0 migration creates it.</summary>
     internal const string MembershipUniqueIndex = "mt_doc_memberships_uidx_user_id_tenant_slug";
-
-    /// <summary>
-    /// Whether a module actually implements the deprecated hook, rather than inheriting the
-    /// interface's no-op default.
-    /// </summary>
-    /// <remarks>
-    /// Checked through the interface map rather than <c>GetMethod</c>: a default interface
-    /// implementation is not a member of the implementing type, so <c>GetMethod("ConfigureMarten")</c>
-    /// returns null both for a module that did not override it and for one that implemented it
-    /// explicitly. The map says which method actually runs.
-    ///
-    /// Only decides whether to warn. Getting it wrong costs a log line, never behaviour.
-    /// </remarks>
-    internal static bool OverridesConfigureMarten(IBarakoModule module)
-    {
-        var map = module.GetType().GetInterfaceMap(typeof(IBarakoModule));
-        for (var i = 0; i < map.InterfaceMethods.Length; i++)
-        {
-            if (map.InterfaceMethods[i].Name != nameof(IBarakoModule.ConfigureMarten))
-                continue;
-            return map.TargetMethods[i].DeclaringType != typeof(IBarakoModule);
-        }
-        return false;
-    }
 }

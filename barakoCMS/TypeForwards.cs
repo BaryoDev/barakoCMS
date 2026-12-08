@@ -106,7 +106,6 @@ using System.Runtime.CompilerServices;
 [assembly: TypeForwardedTo(typeof(global::barakoCMS.Modules.BarakoModuleBuilder))]
 [assembly: TypeForwardedTo(typeof(global::barakoCMS.Modules.IBarakoModule))]
 [assembly: TypeForwardedTo(typeof(global::barakoCMS.Modules.IModuleSchema))]
-[assembly: TypeForwardedTo(typeof(global::barakoCMS.Modules.ModuleCapabilities))]
 [assembly: TypeForwardedTo(typeof(global::barakoCMS.Modules.ModuleContract))]
 
 // 5.1.0 moved these from barakoCMS into BarakoCMS.Abstractions, keeping their namespaces, so a

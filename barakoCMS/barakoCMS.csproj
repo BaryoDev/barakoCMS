@@ -53,7 +53,7 @@
          which holds the scripts of modules that no longer exist, and the files a
          module ships from its own assembly so the ledger carries them under that module. -->
     <EmbeddedResource Include="..\migrations\**\*.sql"
-                      Exclude="..\migrations\tenancy\**;..\migrations\removed\**;..\migrations\**\rollback-*.sql;..\migrations\4.2.0\stored-files-parent-index.sql;..\migrations\4.6.0\external-auth-identities.sql;..\migrations\4.8.0\external-auth-used-nonces.sql;..\migrations\5.0.0\pages-settings.sql;..\migrations\5.0.0\files-storage-settings.sql;..\migrations\5.1.0\915-external-auth-role-maps.sql;..\migrations\5.5.0\915-external-auth-provider-settings.sql;..\migrations\5.5.0\1270-external-auth-social-handoff.sql"
+                      Exclude="..\migrations\tenancy\**;..\migrations\removed\**;..\migrations\**\rollback-*.sql;..\migrations\4.2.0\stored-files-parent-index.sql;..\migrations\4.6.0\external-auth-identities.sql;..\migrations\4.8.0\external-auth-used-nonces.sql;..\migrations\5.0.0\pages-settings.sql;..\migrations\5.0.0\files-storage-settings.sql;..\migrations\5.1.0\915-external-auth-role-maps.sql;..\migrations\5.5.0\915-external-auth-provider-settings.sql;..\migrations\5.5.0\1270-external-auth-social-handoff.sql;..\migrations\6.0.0\import-stored-sheets.sql"
                       LogicalName="barako-migrations/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
@@ -107,6 +107,8 @@
     <InternalsVisibleTo Include="BarakoCMS.AI" />
     <!-- Erasing an account deletes its memberships through the one file that writes them. -->
     <InternalsVisibleTo Include="BarakoCMS.ExternalAuth" />
+    <!-- The sweep of kept spreadsheets visits tenant partitions the way core's own sweeps do. -->
+    <InternalsVisibleTo Include="BarakoCMS.Import" />
     <!-- Castle DynamicProxy, which NSubstitute builds on, needs to see internal types to mock an
          ILogger<T> whose T is internal. The feature slices became internal in 4.0, so several
          existing workflow-action tests could not construct their own subject without this. -->

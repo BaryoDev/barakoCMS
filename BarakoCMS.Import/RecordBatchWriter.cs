@@ -9,7 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace BarakoCMS.Import;
 
 /// <summary>What one batch of mapped records came to.</summary>
-internal sealed record BatchResult(int Created, List<Response.RowError> Errors);
+/// <param name="Claimed">False when the caller's claim found nothing to take, and no row was written.</param>
+internal sealed record BatchResult(int Created, List<Response.RowError> Errors, bool Claimed = true);
 
 /// <summary>
 /// Writes mapped records through the content create path in one transaction. Shared by the JSON
@@ -26,6 +27,11 @@ internal static class RecordBatchWriter
     /// a timeout is never reported after a commit.
     /// </param>
     /// <param name="dryRun">Check and write everything, then roll back and keep nothing.</param>
+    /// <param name="claim">
+    /// Run first, in the batch's own transaction, and answers whether this batch may go on. A false
+    /// writes nothing. What it changes commits with the rows or rolls back with them, so a batch that
+    /// is refused, times out or fails leaves it as it was.
+    /// </param>
     public static Task<BatchResult> WriteAsync(
         IContentBatchRunner runner,
         IPermissionResolver permissions,
@@ -39,7 +45,8 @@ internal static class RecordBatchWriter
         bool dryRun,
         TimeSpan? loopLimit,
         Microsoft.AspNetCore.Http.HttpContext httpContext,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<IDocumentSession, CancellationToken, Task<bool>>? claim = null)
     {
         var batch = NewBatch(permissions, user, definition);
 
@@ -54,6 +61,10 @@ internal static class RecordBatchWriter
 
             var batchSession = scope.GetRequiredService<IDocumentSession>();
             var creator = scope.GetRequiredService<IContentCreator>();
+
+            if (claim is not null && !await claim(batchSession, token))
+                return new ContentBatchOutcome<BatchResult>(new BatchResult(0, [], Claimed: false), false);
+
             var rowErrors = new List<Response.RowError>();
             var written = 0;
 

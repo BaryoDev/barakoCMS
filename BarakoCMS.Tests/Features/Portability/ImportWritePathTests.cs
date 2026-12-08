@@ -249,7 +249,7 @@ public class ImportWritePathTests
     {
         public string ContentType => HookType;
 
-        public async Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
+        public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
             var title = context.Data.TryGetValue("Title", out var t) ? t?.ToString() ?? "" : "";
 
@@ -265,7 +265,7 @@ public class ImportWritePathTests
             // type does. In an apply those include the earlier entries of the same document.
             if (title.StartsWith("once-", StringComparison.Ordinal))
             {
-                var earlier = await ((IContentHookContext)context).Reader.ListAsync(HookType, 0, 1000, ct);
+                var earlier = await context.Reader.ListAsync(HookType, 0, 1000, ct);
                 if (earlier.Any(c => c.Data.TryGetValue("Title", out var other) && other?.ToString() == title))
                     return [$"Title '{title}' is already in use."];
             }

@@ -35,21 +35,14 @@ public class ModuleContentPermissionDefaultsTests
             ? ContentPermissionDefaults.None().Allow(slug, role, ContentAction.Create, ContentAction.Read)
             : null;
 
-        public async Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
-        {
-            if (await session.Query<ContentTypeDefinition>().AnyAsync(t => t.Name == slug, ct))
-            {
-                return;
-            }
-
-            session.Store(new ContentTypeDefinition
+        public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct) =>
+            await context.EnsureContentTypeAsync(new ContentTypeDefinition
             {
                 Id = Guid.NewGuid(),
                 Name = slug,
                 DisplayName = "Seeded",
                 Fields = [new FieldDefinition { Name = "Title", Type = "string" }],
-            });
-        }
+            }, ct);
     }
 
     private static string NewSlug() => "seeded" + Guid.NewGuid().ToString("n")[..8];

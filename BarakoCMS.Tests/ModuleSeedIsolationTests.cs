@@ -29,10 +29,10 @@ public class ModuleSeedIsolationTests
         public int SeedCalls { get; private set; }
         public object? SessionSeen { get; private set; }
 
-        public Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
+        public Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
         {
             SeedCalls++;
-            SessionSeen = session;
+            SessionSeen = ((ModuleSeedContext)context).Session;
             _onSeed?.Invoke();
             return Task.CompletedTask;
         }

@@ -35,21 +35,6 @@ public class ModuleSchemaPreflightTests
 
     public ModuleSchemaPreflightTests(IntegrationTestFixture factory) => _factory = factory;
 
-    /// <summary>
-    /// The case the issue is about: a module reaching a core table through the obsolete hook, which
-    /// the ownership check on ConfigureSchema does not cover.
-    /// </summary>
-    private sealed class CoreTableProbe : IBarakoModule
-    {
-        public const string ModuleName = "Core Table Probe";
-        public string Name => ModuleName;
-
-#pragma warning disable CS0618 // the deprecated hook is the path under test
-        public void ConfigureMarten(StoreOptions options) =>
-            options.Schema.For<Content>().Index(x => x.LastModifiedBy);
-#pragma warning restore CS0618
-    }
-
     private sealed class OwnDocumentsProbe : IBarakoModule
     {
         public const string ModuleName = "Own Documents Probe";
@@ -73,7 +58,7 @@ public class ModuleSchemaPreflightTests
     private sealed class OwnExistingTableProbe(bool withIndex) : IBarakoModule
     {
         public const string ModuleName = "Own Existing Table Probe";
-        public const string TableAlias = "preflight_probe_existing";
+        public const string TableAlias = ExistingTableAlias;
         public string Name => ModuleName;
 
         public void ConfigureSchema(IModuleSchema schema)
@@ -122,31 +107,34 @@ public class ModuleSchemaPreflightTests
         return services.BuildServiceProvider();
     }
 
+    public const string ExistingTableAlias = "preflight_probe_existing";
+
+    private static string ExistingTable => "public.mt_doc_" + OwnExistingTableProbe.TableAlias;
+
     /// <summary>
-    /// The probe adds an index to the contents table, so that table has to exist first. Other
-    /// tests create content and would usually have done it, but order is not something to rely on.
+    /// Creates the probe's table without its index, so a boot that declares the index sees a change
+    /// to a table that exists. Disposing drops the table again.
     /// </summary>
-    private async Task EnsureContentsTableExists()
+    private async Task<IAsyncDisposable> ArrangeExistingTableAsync(CancellationToken ct)
     {
-        var store = _factory.Services.GetRequiredService<IDocumentStore>();
-        await store.Storage.Database.EnsureStorageExistsAsync(typeof(Content), TestContext.Current.CancellationToken);
+        await using (var first = Build(new OwnExistingTableProbe(withIndex: false), AutoCreate.All))
+        {
+            var store = first.GetRequiredService<IDocumentStore>();
+            await store.Storage.Database.EnsureStorageExistsAsync(typeof(PreflightExistingDocument), ct);
+        }
+
+        return new DropTable(_factory.ConnectionString, ExistingTable);
     }
 
-    [Fact]
-    public async Task A_module_that_changes_an_existing_core_table_is_refused_under_CreateOnly_and_named()
+    private sealed class DropTable(string connectionString, string table) : IAsyncDisposable
     {
-        await EnsureContentsTableExists();
-        await using var provider = Build(new CoreTableProbe(), AutoCreate.CreateOnly);
-
-        var act = () => provider.PreflightModuleSchemaAsync(TestContext.Current.CancellationToken);
-
-        var refusal = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
-        refusal.Should().Contain(CoreTableProbe.ModuleName, "the operator needs to know which module to look at");
-        refusal.Should().Contain("mt_doc_contents", "and which object it wants to change");
-        refusal.Should().Contain("AutoCreate.CreateOnly", "and which policy refused it");
-        refusal.Should().Contain("AutoCreate.CreateOrUpdate", "and what would allow it");
-        refusal.Should().Contain(ModuleSchemaPreflight.EnabledKey, "and how to switch the check off");
-        refusal.Should().Contain("ConfigureMarten", "the object is core's, so the module is named for the hook that can reach it");
+        public async ValueTask DisposeAsync()
+        {
+            await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var drop = new Npgsql.NpgsqlCommand($"drop table if exists {table}", connection);
+            await drop.ExecuteNonQueryAsync();
+        }
     }
 
     /// <summary>
@@ -154,27 +142,26 @@ public class ModuleSchemaPreflightTests
     /// reference installs a third-party module, and still gets the check at load time (#552).
     /// </summary>
     [Fact]
-    public async Task A_discovered_module_that_changes_an_existing_core_table_is_refused_under_CreateOnly_and_named()
+    public async Task A_discovered_module_that_changes_an_existing_table_of_its_own_is_refused_under_CreateOnly_and_named()
     {
-        await EnsureContentsTableExists();
-        using var reach = DiscoverableProbeModule.ReachForCoreTable();
+        var ct = TestContext.Current.CancellationToken;
+        await using var table = await ArrangeExistingTableAsync(ct);
+        using var reach = DiscoverableProbeModule.IndexItsOwnExistingTable();
         await using var provider = Build(m => m.Discover = true, AutoCreate.CreateOnly,
             enabled: DiscoverableProbeModule.ModuleName);
         provider.GetServices<IBarakoModule>().Should().ContainSingle(m => m is DiscoverableProbeModule,
             "nothing added it, so discovery is the only way it got here");
 
-        var act = () => provider.PreflightModuleSchemaAsync(TestContext.Current.CancellationToken);
+        var act = () => provider.PreflightModuleSchemaAsync(ct);
 
         var refusal = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
         refusal.Should().Contain(DiscoverableProbeModule.ModuleName);
-        refusal.Should().Contain("mt_doc_contents");
-        refusal.Should().Contain("ConfigureMarten");
+        refusal.Should().Contain(ExistingTable);
     }
 
     [Fact]
     public async Task A_discovered_module_that_changes_nothing_passes_under_CreateOnly()
     {
-        await EnsureContentsTableExists();
         await using var provider = Build(m => m.Discover = true, AutoCreate.CreateOnly,
             enabled: DiscoverableProbeModule.ModuleName);
         provider.GetServices<IBarakoModule>().Should().ContainSingle(m => m is DiscoverableProbeModule);
@@ -188,78 +175,52 @@ public class ModuleSchemaPreflightTests
     }
 
     /// <summary>
-    /// The module owns the table, so the change is its own and not reached through ConfigureMarten.
     /// The table is created by one boot and altered by the next, so the second sees an Update.
     /// </summary>
     [Fact]
     public async Task A_module_that_adds_an_index_to_its_own_existing_table_is_refused_under_CreateOnly_and_named()
     {
         var ct = TestContext.Current.CancellationToken;
-        var table = "public.mt_doc_" + OwnExistingTableProbe.TableAlias;
-        try
-        {
-            await using (var first = Build(new OwnExistingTableProbe(withIndex: false), AutoCreate.All))
-            {
-                var store = first.GetRequiredService<IDocumentStore>();
-                await store.Storage.Database.EnsureStorageExistsAsync(typeof(PreflightExistingDocument), ct);
-            }
+        await using var arranged = await ArrangeExistingTableAsync(ct);
+        await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.CreateOnly);
 
-            await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.CreateOnly);
+        var act = () => provider.PreflightModuleSchemaAsync(ct);
 
-            var act = () => provider.PreflightModuleSchemaAsync(ct);
-
-            var refusal = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
-            refusal.Should().Contain(OwnExistingTableProbe.ModuleName);
-            refusal.Should().Contain(table);
-            refusal.Should().NotContain("reached through ConfigureMarten", "the module owns this table");
-            var finding = provider.GetRequiredService<ModuleSchemaReport>().For(OwnExistingTableProbe.ModuleName);
-            finding.Should().NotBeNull();
-            finding!.State.Should().Be(ModuleSchemaState.NeedsMigration);
-            finding.NewObjects.Should().BeEmpty("the table already exists");
-            finding.Changes.Should().ContainSingle()
-                .Which.Should().Match<ModuleSchemaChange>(c =>
-                    c.Name == table && c.Difference == SchemaPatchDifference.Update && !c.ReachedThroughConfigureMarten);
-            provider.GetRequiredService<ModuleSchemaReport>().For(ModuleSchemaPreflight.CoreName)!.Changes
-                .Should().BeEmpty("the change is the module's");
-        }
-        finally
-        {
-            await using var connection = new Npgsql.NpgsqlConnection(_factory.ConnectionString);
-            await connection.OpenAsync(ct);
-            await using var drop = new Npgsql.NpgsqlCommand($"drop table if exists {table}", connection);
-            await drop.ExecuteNonQueryAsync(ct);
-        }
+        var refusal = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
+        refusal.Should().Contain(OwnExistingTableProbe.ModuleName, "the operator needs to know which module to look at");
+        refusal.Should().Contain(ExistingTable, "and which object it wants to change");
+        refusal.Should().Contain("AutoCreate.CreateOnly", "and which policy refused it");
+        refusal.Should().Contain("AutoCreate.CreateOrUpdate", "and what would allow it");
+        refusal.Should().Contain(ModuleSchemaPreflight.EnabledKey, "and how to switch the check off");
+        var finding = provider.GetRequiredService<ModuleSchemaReport>().For(OwnExistingTableProbe.ModuleName);
+        finding.Should().NotBeNull();
+        finding!.State.Should().Be(ModuleSchemaState.NeedsMigration);
+        finding.NewObjects.Should().BeEmpty("the table already exists");
+        finding.Changes.Should().ContainSingle()
+            .Which.Should().Match<ModuleSchemaChange>(c => c.Name == ExistingTable && c.Difference == SchemaPatchDifference.Update);
+        provider.GetRequiredService<ModuleSchemaReport>().For(ModuleSchemaPreflight.CoreName)!.Changes
+            .Should().BeEmpty("the change is the module's");
     }
 
     [Fact]
     public async Task A_module_that_leaves_its_own_existing_table_alone_passes_under_CreateOnly()
     {
         var ct = TestContext.Current.CancellationToken;
-        var table = "public.mt_doc_" + OwnExistingTableProbe.TableAlias;
-        try
+        await using var table = new DropTable(_factory.ConnectionString, ExistingTable);
+        await using (var first = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.All))
         {
-            await using (var first = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.All))
-            {
-                var store = first.GetRequiredService<IDocumentStore>();
-                await store.Storage.Database.EnsureStorageExistsAsync(typeof(PreflightExistingDocument), ct);
-            }
-
-            await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.CreateOnly);
-
-            await provider.Invoking(p => p.PreflightModuleSchemaAsync(ct)).Should().NotThrowAsync();
-
-            var finding = provider.GetRequiredService<ModuleSchemaReport>().For(OwnExistingTableProbe.ModuleName);
-            finding.Should().NotBeNull();
-            finding!.Changes.Should().BeEmpty("the declaration matches the table");
-            finding.NewObjects.Should().BeEmpty();
+            var store = first.GetRequiredService<IDocumentStore>();
+            await store.Storage.Database.EnsureStorageExistsAsync(typeof(PreflightExistingDocument), ct);
         }
-        finally
-        {
-            await using var connection = new Npgsql.NpgsqlConnection(_factory.ConnectionString);
-            await connection.OpenAsync(ct);
-            await using var drop = new Npgsql.NpgsqlCommand($"drop table if exists {table}", connection);
-            await drop.ExecuteNonQueryAsync(ct);
-        }
+
+        await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.CreateOnly);
+
+        await provider.Invoking(p => p.PreflightModuleSchemaAsync(ct)).Should().NotThrowAsync();
+
+        var finding = provider.GetRequiredService<ModuleSchemaReport>().For(OwnExistingTableProbe.ModuleName);
+        finding.Should().NotBeNull();
+        finding!.Changes.Should().BeEmpty("the declaration matches the table");
+        finding.NewObjects.Should().BeEmpty();
     }
 
     /// <summary>
@@ -269,10 +230,11 @@ public class ModuleSchemaPreflightTests
     [Fact]
     public async Task The_refusal_names_a_db_patch_command_that_runs_against_the_published_image()
     {
-        await EnsureContentsTableExists();
-        await using var provider = Build(new CoreTableProbe(), AutoCreate.CreateOnly);
+        var ct = TestContext.Current.CancellationToken;
+        await using var table = await ArrangeExistingTableAsync(ct);
+        await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.CreateOnly);
 
-        var act = () => provider.PreflightModuleSchemaAsync(TestContext.Current.CancellationToken);
+        var act = () => provider.PreflightModuleSchemaAsync(ct);
 
         var refusal = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
         refusal.Should().Contain("<image> db-patch /out/upgrade.sql", "the command is handed to the image's own entrypoint");
@@ -289,7 +251,7 @@ public class ModuleSchemaPreflightTests
     {
         var findings = new Dictionary<string, ModuleSchemaFinding>
         {
-            ["Files"] = new("Files", [], [new ModuleSchemaChange("public.mt_doc_stored_files", SchemaPatchDifference.Update, false)]),
+            ["Files"] = new("Files", [], [new ModuleSchemaChange("public.mt_doc_stored_files", SchemaPatchDifference.Update)]),
             ["Forms"] = new("Forms", ["public.mt_doc_public_forms"], []),
         };
         var pending = new Dictionary<string, IReadOnlyList<string>>
@@ -313,10 +275,11 @@ public class ModuleSchemaPreflightTests
     [Fact]
     public async Task The_same_module_passes_under_AutoCreate_All()
     {
-        await EnsureContentsTableExists();
-        await using var provider = Build(new CoreTableProbe(), AutoCreate.All);
+        var ct = TestContext.Current.CancellationToken;
+        await using var table = await ArrangeExistingTableAsync(ct);
+        await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.All);
 
-        await provider.Invoking(p => p.PreflightModuleSchemaAsync(TestContext.Current.CancellationToken))
+        await provider.Invoking(p => p.PreflightModuleSchemaAsync(ct))
             .Should().NotThrowAsync("All applies every delta, so nothing is refused");
 
         // Off by default on a store that would apply the change anyway, so nothing was computed.
@@ -331,20 +294,20 @@ public class ModuleSchemaPreflightTests
     [Fact]
     public async Task Switched_on_under_All_the_change_is_reported_against_the_module_rather_than_refused()
     {
-        await EnsureContentsTableExists();
-        await using var provider = Build(new CoreTableProbe(), AutoCreate.All, preflight: "true");
+        var ct = TestContext.Current.CancellationToken;
+        await using var table = await ArrangeExistingTableAsync(ct);
+        await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.All, preflight: "true");
 
-        await provider.PreflightModuleSchemaAsync(TestContext.Current.CancellationToken);
+        await provider.PreflightModuleSchemaAsync(ct);
 
         var report = provider.GetRequiredService<ModuleSchemaReport>();
         report.Computed.Should().BeTrue();
-        var finding = report.For(CoreTableProbe.ModuleName);
+        var finding = report.For(OwnExistingTableProbe.ModuleName);
         finding.Should().NotBeNull();
         finding!.State.Should().Be(ModuleSchemaState.NeedsMigration);
         finding.Changes.Should().ContainSingle()
-            .Which.Should().Match<ModuleSchemaChange>(c => c.Name.EndsWith("mt_doc_contents") && c.ReachedThroughConfigureMarten);
-        report.For(ModuleSchemaPreflight.CoreName)!.Changes.Should().BeEmpty(
-            "a change reached through ConfigureMarten is the module's, not core's");
+            .Which.Should().Match<ModuleSchemaChange>(c => c.Name == ExistingTable);
+        report.For(ModuleSchemaPreflight.CoreName)!.Changes.Should().BeEmpty("the change is the module's, not core's");
     }
 
     [Fact]
@@ -365,10 +328,11 @@ public class ModuleSchemaPreflightTests
     [Fact]
     public async Task The_flag_off_lets_the_change_through_to_Marten_regardless()
     {
-        await EnsureContentsTableExists();
-        await using var provider = Build(new CoreTableProbe(), AutoCreate.CreateOnly, preflight: "false");
+        var ct = TestContext.Current.CancellationToken;
+        await using var table = await ArrangeExistingTableAsync(ct);
+        await using var provider = Build(new OwnExistingTableProbe(withIndex: true), AutoCreate.CreateOnly, preflight: "false");
 
-        await provider.Invoking(p => p.PreflightModuleSchemaAsync(TestContext.Current.CancellationToken))
+        await provider.Invoking(p => p.PreflightModuleSchemaAsync(ct))
             .Should().NotThrowAsync("false keeps today's behaviour, where Marten refuses on apply");
 
         provider.GetRequiredService<ModuleSchemaReport>().Computed.Should().BeFalse();

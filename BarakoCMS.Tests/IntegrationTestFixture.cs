@@ -623,6 +623,11 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             new BarakoCMS.ExternalAuth.ExternalAuthModule().ConfigureServices(services, ctx.Configuration);
             services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.ExternalAuth.ExternalAuthModule(), opts));
 
+            // Import: its analyze keeps the sheet in a document of the module's, so the schema is
+            // registered here. Its services are not: the sweep of expired sheets is driven by the
+            // tests that cover it, and a hosted one would delete a row a test just aged on purpose.
+            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Import.ImportModule(), opts));
+
             // The throwing action WorkflowRunTests uses, registered on the shared fixture rather
             // than only on the host that test builds. The fixture's hosted runner polls the same
             // database and can claim the attempt first; without the action registered here it

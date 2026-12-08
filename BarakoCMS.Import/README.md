@@ -32,13 +32,19 @@ one warning saying so. To name it by hand instead, put
 in the `AddBarakoCMS` callback; discovery skips a type the host already added. See `MODULES.md` in
 the repository.
 
-No services or schema to configure — the module only contributes endpoints.
+The module keeps the file analyze receives in one document of its own, so a database that existed
+before 6.0 takes `migrations/6.0.0/import-stored-sheets.sql` with `db-migrate`. It starts a sweep that
+removes files past their 24 hours. `Import:KeepSheets=false` keeps nothing and analyze then answers
+with no `sheetId`; `Import:MaxStoredSheets` and `Import:MaxStoredSheetsPerTenant` bound what is kept.
 
 ## The two-step flow
 
 1. **Analyze** — `POST /api/import/analyze` (multipart file upload). Returns a typed preview grid
    (rows × columns, each cell tagged `Text`/`Number`/`Date`/`Boolean`) plus a suggested header row.
-   Nothing is stored. A UI uses this to let the user map columns to content fields.
+   The file is kept for 24 hours, private to the user and the tenant, and the answer carries its
+   `sheetId`. A UI uses the preview to let the user map columns to content fields.
+
+   `POST /api/import/spreadsheet` then takes that `sheetId` in place of the file. See `docs/spreadsheet-import.md`.
 
 2. **Create** — `POST /api/import/content` (JSON):
 

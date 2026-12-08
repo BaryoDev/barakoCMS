@@ -24,6 +24,7 @@ public class ShippedMigrationTests
         "5.1.0/915-external-auth-role-maps",
         "5.5.0/915-external-auth-provider-settings",
         "5.5.0/1270-external-auth-social-handoff",
+        "6.0.0/import-stored-sheets",
     ];
 
     /// <summary>
@@ -162,6 +163,7 @@ public class ShippedMigrationTests
         [
             new BarakoCMS.Files.FilesModule(),
             new BarakoCMS.ExternalAuth.ExternalAuthModule(),
+            new BarakoCMS.Import.ImportModule(),
             new BarakoCMS.Pages.PagesModule(),
         ]);
 
@@ -233,6 +235,7 @@ public class ShippedMigrationTests
         [
             new BarakoCMS.Files.FilesModule(),
             new BarakoCMS.ExternalAuth.ExternalAuthModule(),
+            new BarakoCMS.Import.ImportModule(),
             new BarakoCMS.Pages.PagesModule(),
         ];
 
@@ -248,6 +251,7 @@ public class ShippedMigrationTests
             "ExternalAuth/5.5.0/915-external-auth-provider-settings",
             "Files/4.2.0/stored-files-parent-index",
             "Files/5.0.0/files-storage-settings",
+            "Import/6.0.0/import-stored-sheets",
             "Pages/5.0.0/pages-settings");
         coreOnly.Count.Should().BeGreaterThanOrEqualTo(7, "seven core files were released before the ledger");
         coreOnly.Should().HaveCount(all.Count - owned.Count, "a module that is not enabled contributes nothing");

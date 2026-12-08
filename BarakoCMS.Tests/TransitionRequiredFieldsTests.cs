@@ -553,7 +553,7 @@ public class TransitionRequiredFieldsTests
     {
         public string ContentType => HookType;
 
-        public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
+        public Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
             if (context.EntryId is { } entry)
                 SeenTransitions.Add((entry, context.Transition));
