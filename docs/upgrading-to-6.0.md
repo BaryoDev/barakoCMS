@@ -330,6 +330,12 @@ This section lands with #1383 and is not in the code yet.
 - `IBarakoModule.SeedAsync(IDocumentSession, IServiceProvider, CancellationToken)`: override
   `SeedAsync(IModuleSeedContext, CancellationToken)`. `ModuleSeedContexts.Over`, which forwarded
   the old form, is removed.
+- The first-party modules and `BarakoCMS.Testing` no longer carry that forwarder: `AiModule`,
+  `DiagnosticsModule`, `FeatureFlagsModule`, `FilesModule`, `ImportModule`, `PagesModule`,
+  `PortabilityModule` and `FixtureModule`. Calling the old overload on one, through the class or
+  through `IBarakoModule`, no longer seeds anything. A host is not affected, since it has called the
+  context overload since 5.2.0. `PageTreeHook.OnBeforeSaveAsync` is gone the same way: call
+  `BeforeSaveAsync`.
 - `IBarakoModule.ConfigureMarten(StoreOptions)`: override `ConfigureSchema(IModuleSchema)`. The
   host no longer calls the old member or warns about it.
 - `CapabilityDefaults.GrantAsync(IDocumentSession, ...)` and

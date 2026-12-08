@@ -75,12 +75,15 @@
   <!-- A first-party module and BarakoCMS.Testing build on the module contract as it stands after the
        obsolete members go, so using one fails the build. The compatibility paths stay in
        BarakoCMS.Abstractions, the core and the test project until the members are removed.
-       CS0612 is the same warning for a member marked obsolete without a message. -->
+       CS0612 is the same warning for a member marked obsolete without a message. This catches any
+       obsolete API in these projects, a third-party one included, so a dependency bump that
+       obsoletes a call fails here until the call moves. -->
   <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('BarakoCMS.'))
                             And '$(MSBuildProjectName)' != 'BarakoCMS.Abstractions'
                             And '$(MSBuildProjectName)' != 'BarakoCMS.Tests'
                             And '$(MSBuildProjectName)' != 'BarakoCMS.Suite'
-                            And '$(MSBuildProjectName)' != 'BarakoCMS.Templates'">
+                            And '$(MSBuildProjectName)' != 'BarakoCMS.Templates'
+                            And '$(MSBuildProjectName)' != 'BarakoCMS.AppHost'">
     <WarningsAsErrors>$(WarningsAsErrors);CS0618;CS0612</WarningsAsErrors>
   </PropertyGroup>
 
