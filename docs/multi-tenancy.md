@@ -464,15 +464,20 @@ the strictest applies, and leaving them unset is what a tenant did before they e
   requires MFA in every tenant; this is how one tenant requires it of a role another does not.
 - `methods` names the ways a sign-in may start: `password` (`POST /api/auth/login`), `otp`
   (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both, since a code records no
-  tenant and one requested elsewhere could otherwise be spent here) and `social`. Empty allows all
-  three. A method the tenant does not allow answers 403 before any account is read, and social
+  tenant and one requested elsewhere could otherwise be spent here), `social` and `magic-link`
+  (`POST /api/auth/magic-link/request` and both confirm routes, where the page answers 200 with a refusal line). Empty allows all four. A list that
+  names `otp` and not `magic-link` still allows links, so a list stored before the id existed keeps
+  working. A method the tenant does not allow answers 403 before any account is read, and social
   sign-in is refused. The code a password
-  sign-in emails to approve a new device is not a sign-in method, so it still works.
+  sign-in emails to approve a new device is not a sign-in method, but it is spent at
+  `POST /api/auth/otp/verify`, which needs `otp`. Device approval is off unless a device-trust
+  module is installed. Where one is, a tenant that allows `password` and names methods without
+  `otp` mails the code and then refuses it with 403, so a new device cannot be approved there.
   A module can add a method of its own by registering an `ISignInMethod`
   (`services.AddSingleton<ISignInMethod>(new MyMethod())`). A tenant can then name it in `methods`,
-  and a write that names a method nobody registered is refused. Unlike the three above, a module
+  and a write that names a method nobody registered is refused. Unlike the four above, a module
   method is off until a tenant names it. An empty list does not turn it on, and neither does the
-  default tenant. Naming only a module method turns the three built-ins off for that tenant, so
+  default tenant. Naming only a module method turns the built-ins off for that tenant, so
   list the built-ins it keeps too, for example `["password", "sms"]`.
 - `sessionMinutes`, between 5 and 10080, caps the refresh token minted for the tenant at sign-in and
   at every refresh, and the access token when it is shorter than fifteen minutes. A refresh is

@@ -10,7 +10,19 @@ namespace barakoCMS.Infrastructure.Auth;
 /// </remarks>
 public static class TenantSignIn
 {
-    public static async Task<bool> AllowsAsync(IQuerySession session, string? tenantSlug, string method, CancellationToken ct)
+    public static Task<bool> AllowsAsync(IQuerySession session, string? tenantSlug, string method, CancellationToken ct) =>
+        AllowsWhereAsync(session, tenantSlug, policy => policy.Allows(method), ct);
+
+    /// <summary>
+    /// Whether an emailed sign-in link may be requested or spent in the tenant, by
+    /// <see cref="TenantSignInPolicy.AllowsMagicLink"/>. The default tenant and a slug nobody
+    /// registered allow it, as they allow every built-in method.
+    /// </summary>
+    public static Task<bool> AllowsMagicLinkAsync(IQuerySession session, string? tenantSlug, CancellationToken ct) =>
+        AllowsWhereAsync(session, tenantSlug, policy => policy.AllowsMagicLink(), ct);
+
+    private static async Task<bool> AllowsWhereAsync(
+        IQuerySession session, string? tenantSlug, Func<TenantSignInPolicy, bool> allows, CancellationToken ct)
     {
         var slug = TenantSlugs.Normalise(tenantSlug);
         if (slug == Tenant.DefaultSlug)
@@ -19,7 +31,7 @@ public static class TenantSignIn
         }
 
         var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug, ct);
-        return tenant is null || tenant.SignIn.Allows(method);
+        return tenant is null || allows(tenant.SignIn);
     }
 
     /// <summary>

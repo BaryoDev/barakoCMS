@@ -85,23 +85,23 @@ public class SignInMethodsTests
         }));
 
     [Fact]
-    public async Task With_no_module_announcing_a_method_the_list_is_password_and_email_code()
+    public async Task With_no_module_announcing_a_method_the_list_is_password_email_code_and_magic_link()
     {
         var methods = await ListAsync(From());
 
-        methods.Should().HaveCount(2);
-        methods.Should().Equal("password", "email-code");
+        methods.Should().HaveCount(3);
+        methods.Should().Equal("password", "email-code", "magic-link");
     }
 
     [Fact]
-    public async Task A_module_that_announces_test_method_makes_the_list_three()
+    public async Task A_module_that_announces_test_method_makes_the_list_four()
     {
         using var host = HostWith("test-method");
 
         var methods = await ListAsync(WithIp(host.CreateClient()));
 
-        methods.Should().HaveCount(3);
-        methods.Should().Equal("password", "email-code", "test-method");
+        methods.Should().HaveCount(4);
+        methods.Should().Equal("password", "email-code", "magic-link", "test-method");
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public class SignInMethodsTests
 
         var methods = await ListAsync(WithIp(host.CreateClient()));
 
-        methods.Should().Equal("password", "email-code");
+        methods.Should().Equal("password", "email-code", "magic-link");
     }
 
     [Fact]
@@ -140,6 +140,31 @@ public class SignInMethodsTests
         methods.Should().Equal("password");
     }
 
+    [Theory]
+    [InlineData("password,magic-link", "password,magic-link")]
+    [InlineData("otp", "email-code,magic-link")]
+    [InlineData("password,otp", "password,email-code,magic-link")]
+    [InlineData("password,social", "password")]
+    public async Task A_tenant_lists_magic_link_when_it_names_the_id_or_names_otp_and_leaves_it_out(string named, string listed)
+    {
+        var slug = await TenantAsync(new TenantSignInPolicy { Methods = named.Split(',').ToList() });
+
+        var methods = await ListAsync(From(slug));
+
+        methods.Should().Equal(listed.Split(','));
+    }
+
+    [Fact]
+    public async Task The_mock_email_provider_does_not_list_magic_link_for_a_tenant_that_allows_it()
+    {
+        var slug = await TenantAsync(new TenantSignInPolicy { Methods = [TenantSignInPolicy.MagicLink] });
+        using var host = MockMailHost();
+
+        var methods = await ListAsync(WithIp(host.CreateClient(), slug));
+
+        methods.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task A_tenant_lists_a_module_method_only_when_its_policy_names_it()
     {
@@ -147,7 +172,7 @@ public class SignInMethodsTests
         var naming = await TenantAsync(new TenantSignInPolicy { Methods = ["test-method"] });
         using var host = HostWith("test-method");
 
-        (await ListAsync(WithIp(host.CreateClient(), plain))).Should().Equal("password", "email-code");
+        (await ListAsync(WithIp(host.CreateClient(), plain))).Should().Equal("password", "email-code", "magic-link");
         (await ListAsync(WithIp(host.CreateClient(), naming))).Should().Equal("test-method");
     }
 
@@ -166,20 +191,22 @@ public class SignInMethodsTests
     [InlineData("social")]
     [InlineData("password")]
     [InlineData("email-code")]
+    [InlineData("magic-link")]
     public async Task A_module_cannot_announce_a_built_in_id(string id)
     {
         using var host = HostWith(id);
 
         var methods = await ListAsync(WithIp(host.CreateClient()));
 
-        methods.Should().Equal("password", "email-code");
+        methods.Should().Equal("password", "email-code", "magic-link");
     }
 
     [Theory]
     [InlineData("password")]
     [InlineData("otp")]
     [InlineData("social")]
-    public async Task Password_and_email_code_are_listed_exactly_when_login_and_otp_request_are_not_refused(string only)
+    [InlineData("magic-link")]
+    public async Task Password_email_code_and_magic_link_are_listed_exactly_when_their_routes_are_not_refused(string only)
     {
         var slug = await TenantAsync(new TenantSignInPolicy { Methods = [only] });
         var client = From(slug);
@@ -187,9 +214,15 @@ public class SignInMethodsTests
         var methods = await ListAsync(client);
         var login = await client.PostAsJsonAsync("/api/auth/login", new { username = "nobody", password = "wrong" }, Ct);
         var otp = await client.PostAsJsonAsync("/api/auth/otp/request", new { email = "nobody@example.com" }, Ct);
+        var link = await client.PostAsJsonAsync("/api/auth/magic-link/request", new { email = "nobody@example.com" }, Ct);
 
         methods.Contains("password").Should().Be(login.StatusCode != HttpStatusCode.Forbidden);
         methods.Contains("email-code").Should().Be(otp.StatusCode != HttpStatusCode.Forbidden);
+        methods.Contains("magic-link").Should().Be(link.StatusCode != HttpStatusCode.Forbidden);
+        if (link.StatusCode == HttpStatusCode.Forbidden)
+        {
+            (await link.Content.ReadAsStringAsync(Ct)).Should().Contain("This tenant does not allow magic-link sign-in.");
+        }
     }
 
     [Fact]

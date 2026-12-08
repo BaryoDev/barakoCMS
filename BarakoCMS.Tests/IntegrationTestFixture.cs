@@ -4,6 +4,7 @@ using barakoCMS.Modules;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Testcontainers.PostgreSql;
 using Xunit;
+using Xunit.v3;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -13,8 +14,12 @@ using Microsoft.Extensions.Configuration;
 
 namespace BarakoCMS.Tests;
 
-public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLifetime
+public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLifetime, INotifyTestLifecycle
 {
+    // One fixture runs one test at a time, and every host it builds saves through this ledger, so a
+    // job saved by any of them is blamed on the class using this fixture. See JobRunLedger.
+    private readonly JobRunLedger _jobs = new(IntegrationClassLists.Files, IntegrationClassLists.Serial);
+
     private readonly PostgreSqlContainer _postgresContainer = new PostgreSqlBuilder()
         .WithImage("pgvector/pgvector:pg16")
         .WithDatabase("barako_test_db")
@@ -409,6 +414,10 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             // Its own metrics registry, so two hosts in one process do not write to the same series.
             services.UseIsolatedMetricsRegistry();
 
+            // Fails a test that queues a job from a class the serial list does not name, on every host
+            // the fixture builds, derived ones included. See JobRunLedger.
+            services.ConfigureMarten(opts => opts.Listeners.Add(new JobRunGuardListener(_jobs)));
+
             // Let a test choose its own client IP so the auth rate limiter (5 attempts /
             // 15 min per IP) partitions per test instead of sharing one loopback bucket.
             // Without this, xunit v3 ordering packs enough auth calls into one window that a
@@ -701,6 +710,24 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     /// made with <c>CreateClient()</c>; a host built by <c>WithWebHostBuilder</c> has its own.
     /// </summary>
     public RecordingEmailService Email => Services.GetRequiredService<RecordingEmailService>();
+
+    /// <summary>
+    /// Runs before the class is built, so a job saved by its constructor or InitializeAsync is blamed
+    /// on it too.
+    /// </summary>
+    public void OnTestStarting(IXunitTest test) => _jobs.Begin(test.TestCase.TestClass.TestClassName);
+
+    /// <summary>
+    /// Fails the test that tried to queue a job from a class outside the serial list. xunit runs this
+    /// inside the test's own exception aggregator, so a throw here is the test's failure.
+    /// </summary>
+    public void OnTestFinished(IXunitTest test)
+    {
+        if (_jobs.End(test.TestCase.TestClass.TestClassName) is { } failure)
+        {
+            throw new InvalidOperationException(failure);
+        }
+    }
 
     public async ValueTask InitializeAsync()
     {

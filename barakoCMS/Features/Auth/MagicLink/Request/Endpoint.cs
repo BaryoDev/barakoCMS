@@ -14,7 +14,7 @@ namespace barakoCMS.Features.Auth.MagicLink.Request;
 /// Always answers 200 with the same message so callers cannot probe which emails exist.
 /// </summary>
 /// <remarks>
-/// Gated by the same tenant sign-in method as codes (<c>otp</c>), since both prove the mailbox.
+/// Gated by the tenant's <c>magic-link</c> sign-in method. A list that names <c>otp</c> also allows links.
 /// Rate limited by the same "auth" policy as the code request.
 /// </remarks>
 internal class Endpoint(
@@ -36,9 +36,9 @@ internal class Endpoint(
 
     public override async Task HandleAsync(MagicLinkRequest req, CancellationToken ct)
     {
-        if (!await TenantSignIn.AllowsAsync(session, tenant.Slug, TenantSignInPolicy.Otp, ct))
+        if (!await TenantSignIn.AllowsMagicLinkAsync(session, tenant.Slug, ct))
         {
-            ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.Otp), 403);
+            ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.MagicLink), 403);
             return;
         }
 
