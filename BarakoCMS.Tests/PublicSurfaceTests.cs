@@ -25,14 +25,13 @@ public class PublicSurfaceTests
 
     private static readonly Assembly[] Both = [Core, Contract];
 
-    // The documented extension points. A module author implements IWorkflowAction and the engine is
-    // resolvable, so both are contract rather than accident. WorkflowActionResult is the outcome an
-    // action returns, so it is reachable by necessity once IWorkflowAction is. WorkflowContext is
+    // The documented extension point. A module author implements IWorkflowAction, so it is contract
+    // rather than accident. WorkflowActionResult is the outcome an action returns, so it is
+    // reachable by necessity once IWorkflowAction is. WorkflowContext is
     // what the runner hands an action, reachable for the same reason.
     private static readonly string[] Allowed =
     [
         "barakoCMS.Features.Workflows.IWorkflowAction",
-        "barakoCMS.Features.Workflows.IWorkflowEngine",
         "barakoCMS.Features.Workflows.WorkflowActionResult",
         "barakoCMS.Features.Workflows.WorkflowContext",
     ];

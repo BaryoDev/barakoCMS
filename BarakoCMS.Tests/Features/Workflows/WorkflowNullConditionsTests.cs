@@ -73,32 +73,6 @@ public class WorkflowNullConditionsTests
     }
 
     [Fact]
-    public async Task The_engine_runs_the_actions_of_a_workflow_stored_with_null_conditions()
-    {
-        var contentType = WorkflowStopHarness.NewName("post");
-        var key = $"1118-{Guid.NewGuid():N}";
-        await StoreForAsync(contentType, w =>
-        {
-            w.Conditions = null!;
-            w.Actions = [new WorkflowAction
-            {
-                Type = WorkflowStopHarness.Counting,
-                Parameters = new Dictionary<string, string> { ["IdempotencyKey"] = key },
-            }];
-        });
-
-        using var scope = _factory.Services.CreateScope();
-#pragma warning disable CS0618 // IWorkflowEngine is obsolete and still tested until it is removed in 6.0
-        var engine = scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();
-#pragma warning restore CS0618
-
-        await engine.ProcessEventAsync(contentType, WorkflowEvents.Published,
-            Entry(Guid.NewGuid(), contentType, new Dictionary<string, object>()), Ct);
-
-        CountingRunnerAction.RunsByKey.GetValueOrDefault(key).Should().Be(1);
-    }
-
-    [Fact]
     public async Task A_workflow_saved_with_null_conditions_is_stored_with_none()
     {
         var admin = await _harness.AdminAsync();

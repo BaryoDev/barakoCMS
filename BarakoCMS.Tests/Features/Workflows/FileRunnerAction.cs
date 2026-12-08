@@ -13,7 +13,7 @@ internal sealed class FileRunnerAction : IWorkflowAction
 {
     public string Type => "FileRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
@@ -35,7 +35,7 @@ internal sealed class ManyFilesRunnerAction : IWorkflowAction
 
     public string Type => "ManyFilesRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
@@ -53,7 +53,7 @@ internal sealed class SavedFileRunnerAction(barakoCMS.Core.Interfaces.IFileStore
 {
     public string Type => "SavedFileRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public async Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
@@ -80,7 +80,7 @@ internal sealed class UndeclaredFileRunnerAction : IWorkflowAction
 
     public string Type => "UndeclaredFileRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
@@ -92,7 +92,7 @@ internal sealed class NullFilesRunnerAction : IWorkflowAction
 {
     public string Type => "NullFilesRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>

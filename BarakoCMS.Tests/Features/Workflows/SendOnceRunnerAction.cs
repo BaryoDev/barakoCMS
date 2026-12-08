@@ -17,9 +17,6 @@ internal sealed class SendOnceRunnerAction : barakoCMS.Features.Workflows.IWorkf
 
     public string Type => "SendOnceRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
-
     public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, Content content, CancellationToken ct)
     {

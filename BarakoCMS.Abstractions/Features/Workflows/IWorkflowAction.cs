@@ -13,40 +13,23 @@ public interface IWorkflowAction
     string Type { get; }
 
     /// <summary>
-    /// Execute the action with the given parameters and content context.
-    /// </summary>
-    /// <param name="parameters">Action-specific parameters from the workflow definition.</param>
-    /// <param name="content">The content that triggered the workflow.</param>
-    /// <param name="ct">Cancellation token.</param>
-    [Obsolete("Implement RunAsync instead, which reports whether the action succeeded. "
-        + "ExecuteAsync is removed in barakoCMS 6.0.")]
-    Task ExecuteAsync(Dictionary<string, string> parameters, Models.Content content, CancellationToken ct);
-
-    /// <summary>
     /// Execute the action and report whether it did what it was configured to do.
     /// </summary>
     /// <param name="parameters">Action-specific parameters from the workflow definition.</param>
     /// <param name="content">The content that triggered the workflow.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The outcome the engine records against the workflow run.</returns>
+    /// <returns>The outcome the runner records against the workflow run.</returns>
     /// <remarks>
-    /// The default implementation delegates to <c>ExecuteAsync</c> and reports success, so an action
-    /// written against the older contract keeps working unchanged and reports failure the only way it
-    /// can: by throwing, which the engine records. Override this to report a failure that is an
-    /// expected outcome rather than a defect.
+    /// There is no default: an action must implement it. An action reports a failure that is an
+    /// expected outcome with <see cref="WorkflowActionResult.Failure(string)"/> and a defect by
+    /// throwing, which the runner records.
     ///
     /// The <c>TriggerEvent</c> parameter names the trigger that fired. When it is <c>Deleted</c> the
     /// entry has been erased: <paramref name="content"/> carries its <c>Id</c> and <c>ContentType</c>
     /// and nothing else. Every other member is a default and not a stored value, so do not send or
     /// store its status, sensitivity, data or timestamps.
     /// </remarks>
-    async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Models.Content content, CancellationToken ct)
-    {
-#pragma warning disable CS0618 // the delegation is the point of the deprecation window
-        await ExecuteAsync(parameters, content, ct);
-#pragma warning restore CS0618
-        return WorkflowActionResult.Success();
-    }
+    Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Models.Content content, CancellationToken ct);
 
     /// <summary>
     /// Execute the action with everything the runner knows about the run, including what the

@@ -683,6 +683,7 @@ internal sealed class DescribeProbeAction : barakoCMS.Features.Workflows.IWorkfl
 
     public string Type => TypeName;
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        Task.CompletedTask;
+    public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
+        Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
 }

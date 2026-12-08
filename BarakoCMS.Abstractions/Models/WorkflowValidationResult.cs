@@ -17,7 +17,7 @@ public class WorkflowValidationResult
 
     /// <summary>
     /// What does not stop the workflow being saved but will not do what it reads like: a placeholder
-    /// or a format the engine does not know, which it sends as written.
+    /// or a format the runner does not know, which it sends as written.
     /// </summary>
     public List<ValidationError> Warnings { get; set; } = new();
 
@@ -26,7 +26,7 @@ public class WorkflowValidationResult
     /// transition. Null otherwise.
     /// </summary>
     /// <remarks>
-    /// The engine matches TriggerEvent with an equality query and the lifecycle matches a transition
+    /// Trigger matching compares TriggerEvent with an equality query and the lifecycle matches a transition
     /// name case insensitively. Storing what the caller sent would let "transition:approve" validate
     /// against a transition declared "Approve" and then never match an event, which is the failure
     /// this whole check exists to prevent, arrived at by a different road.

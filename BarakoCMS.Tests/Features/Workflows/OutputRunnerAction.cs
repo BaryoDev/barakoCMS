@@ -14,7 +14,7 @@ internal sealed class OutputRunnerAction : IWorkflowAction
 
     public string Type => "OutputRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
@@ -38,7 +38,7 @@ internal sealed class RecordingRunnerAction : IWorkflowAction
 
     public string Type => "RecordingRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)

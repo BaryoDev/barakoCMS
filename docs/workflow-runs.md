@@ -241,11 +241,6 @@ children of a `Conditional` have no policy of their own: the `Conditional` succe
 action, and its own `onFailure` decides what follows. A workflow that puts `onFailure` on a child
 is refused when it is saved.
 
-The engine a host can call in line through `IWorkflowEngine` follows the policy too. That
-interface is obsolete in 5.0 and is removed in 6.0: nothing in the host calls it. It retries
-nothing, so any failure of a `Halt` action ends the workflow there, and the actions after it are
-written to the execution log as not run.
-
 A node on a version before this one does not know the policy. It runs past a failed or waiting
 `Halt` action, and when it writes a run it drops `onFailure` and `haltedBy` from it, so a halted
 run retried through such a node can end `Succeeded` with actions that never ran. That is true
@@ -256,7 +251,9 @@ for their runs to finish.
 ## Passing a value from one action to the next
 
 An action can return outputs, and a later action of the same run can read them. A custom action
-returns them from `RunAsync(WorkflowContext, ct)` with `WorkflowActionResult.Success(outputs)`; none
+returns them from either `RunAsync` overload with `WorkflowActionResult.Success(outputs)`; it
+overrides `RunAsync(WorkflowContext, ct)` to read the outputs of earlier actions, and still
+implements `RunAsync(parameters, content, ct)`, which every action must have. None
 of the built-in actions returns any except `Query`, which returns the first row of a saved query (docs/connectors.md, "The Query workflow step").
 
 The workflow says which outputs are kept, per action, in `capture`:
@@ -324,8 +321,6 @@ was not, so a run that is half applied says so. A run being rolled back reads `R
 actions cannot be retried. Cancelling it stops the compensations that have not started, and leaves
 it `Incomplete`. Abandon is refused with 409 for a run nothing of which succeeded, for one that finished
 with every action succeeded, while an action is in flight, for a run already rolled back or cancelled, and for a workflow switched off or deleted.
-
-The obsolete `IWorkflowEngine` path does not compensate.
 
 ## Running a workflow on a schedule
 

@@ -48,13 +48,6 @@ internal sealed class QueryAction(
 
     public string Type => "Query";
 
-    /// <summary>
-    /// Only here because the interface still declares it. A Query step needs its context to read as
-    /// the user behind the run, so the older path refuses rather than reading as nobody.
-    /// </summary>
-    public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        throw new NotSupportedException("A Query step runs with its context, so it reads as the user behind the run.");
-
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         Task.FromResult(WorkflowActionResult.PermanentFailure("A Query step runs with its context, so it reads as the user behind the run."));
 

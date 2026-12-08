@@ -12,8 +12,6 @@ public class ModuleWorkflowActionRegistryTests
     private sealed class EchoAction : IWorkflowAction
     {
         public string Type => "ignored";
-        [Obsolete("test")]
-        public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) => Task.CompletedTask;
         public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
             Task.FromResult(WorkflowActionResult.Success(new Dictionary<string, string> { ["echo"] = "yes" }));
     }

@@ -20,8 +20,6 @@ public class WorkflowActionSetTests
 
         public string Type => type;
 
-        public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) => Task.CompletedTask;
-
         public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
             Task.FromResult(WorkflowActionResult.Success());
 
@@ -37,8 +35,6 @@ public class WorkflowActionSetTests
         public int Disposed { get; private set; }
 
         public string Type => type;
-
-        public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) => Task.CompletedTask;
 
         public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
             Task.FromResult(WorkflowActionResult.Success());

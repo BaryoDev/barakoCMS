@@ -293,59 +293,6 @@ public class TemplatePlaceholderContextTests
     }
 
     /// <summary>
-    /// Red without the change. The engine called directly knows no sequence, and names the last
-    /// event of the transition that triggered it.
-    /// </summary>
-    [Fact]
-    public async Task The_engine_resolves_the_author_and_the_transition_for_its_actions()
-    {
-        await using var session = _store.LightweightSession(_tenant);
-        var maria = await StoreUserAsync(session, "maria");
-        var ramon = await StoreUserAsync(session, "ramon");
-        var (entry, _) = await ClockedOutEntryAsync(session, maria.Id, ramon.Id);
-
-        session.Store(new WorkflowDefinition
-        {
-            Id = Guid.NewGuid(),
-            Name = "clock out",
-            TriggerContentType = entry.ContentType,
-            TriggerEvent = ClockOut,
-            Actions =
-            [
-                new WorkflowAction
-                {
-                    Type = "Email",
-                    Parameters = new()
-                    {
-                        ["To"] = "{{createdBy.email}}",
-                        ["Subject"] = "{{transition.name}} by {{transition.by.name}}",
-                        ["Body"] = "{{duration createdAt transition.at}}",
-                    },
-                },
-            ],
-        });
-        await session.SaveChangesAsync(Ct);
-
-        using var scope = _fixture.Services.CreateScope();
-        var recorder = new RecordingEmailService();
-        var engine = new WorkflowEngine(
-            session,
-            [new EmailAction(recorder, NullLogger<EmailAction>.Instance)],
-            new TemplateVariableExtractor(session, null, null, null),
-            scope.ServiceProvider.GetRequiredService<IWorkflowDebugger>(),
-            scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Security.ISecretProtector>(),
-            NullLogger<WorkflowEngine>.Instance);
-
-        await engine.ProcessEventAsync(entry.ContentType, ClockOut, entry, Ct);
-
-        recorder.Messages.Should().HaveCount(1);
-        var sent = recorder.Messages.Single();
-        sent.To.Should().Be(maria.Email);
-        sent.Subject.Should().Be($"ClockOut by {ramon.Username}");
-        sent.Body.Should().Be("8 hours 30 minutes");
-    }
-
-    /// <summary>
     /// The first assertion is red without the change. The second is a guard that passes both ways:
     /// what was read for one entry is not used for another.
     /// </summary>

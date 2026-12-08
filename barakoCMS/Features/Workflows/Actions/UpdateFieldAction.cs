@@ -80,10 +80,6 @@ internal class UpdateFieldAction : IWorkflowAction
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => await RunAsync(parameters, content, ct);
-
-    /// <inheritdoc />
     /// <remarks>
     /// Every early exit below used to be a bare <c>return</c> inside a catch-and-log-everything
     /// try block, so a missing Field, a target that does not exist, or a write that genuinely
@@ -133,7 +129,7 @@ internal class UpdateFieldAction : IWorkflowAction
                 && int.TryParse(rawAttempt, NumberStyles.Integer, CultureInfo.InvariantCulture, out attemptNumber))
             {
                 // The runner injects these onto every parameter set (see WorkflowRunner.ExecuteAsync);
-                // an action invoked some other way, a legacy engine or a test, leaves them out, and
+                // an action invoked some other way, such as a test, leaves them out, and
                 // the guard below is simply skipped for it, exactly as it always ran before this
                 // existed.
                 idempotencyKey = rawKey;

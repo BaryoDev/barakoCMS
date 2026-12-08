@@ -1,3 +1,4 @@
+using BarakoCMS.Tests.Features.Workflows;
 using barakoCMS.Features.EmailTemplates;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
@@ -127,7 +128,7 @@ public class EmailTemplateActionTests
 
     /// <summary>
     /// The issue's first check: two workflows naming one template, reworded once, both send the new
-    /// text. The workflows run through the engine, as a live change does.
+    /// text. The workflows run through the queue and the runner, as a live change does.
     /// </summary>
     [Fact]
     public async Task A_template_used_by_two_workflows_is_reworded_once_and_both_send_the_new_text()
@@ -135,38 +136,31 @@ public class EmailTemplateActionTests
         var type = $"tplwf_{Guid.NewGuid():n}"[..14];
         var slug = $"shared-{Guid.NewGuid():N}"[..20];
         var template = EmailTemplateData.Template("Old subject", "Old body", slug: slug);
+        var recipients = new[] { $"first-{Guid.NewGuid():N}@example.com", $"second-{Guid.NewGuid():N}@example.com" };
 
-        using var scope = _fixture.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-        await EmailTemplateData.EnsureTypesAsync(_fixture, session, Ct);
-        session.Store(template);
-
-        foreach (var to in new[] { "first@example.com", "second@example.com" })
+        using (var scope = _fixture.Services.CreateScope())
         {
-            session.Store(new WorkflowDefinition
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            await EmailTemplateData.EnsureTypesAsync(_fixture, session, Ct);
+            session.Store(template);
+
+            foreach (var to in recipients)
             {
-                Id = Guid.NewGuid(),
-                Name = $"{type} {to}",
-                TriggerContentType = type,
-                TriggerEvent = "Created",
-                Actions = [new WorkflowAction { Type = "Email", Parameters = new() { ["To"] = to, ["Template"] = slug } }],
-            });
+                session.Store(new WorkflowDefinition
+                {
+                    Id = Guid.NewGuid(),
+                    Name = $"{type} {to}",
+                    TriggerContentType = type,
+                    TriggerEvent = "Created",
+                    Actions = [new WorkflowAction { Type = "Email", Parameters = new() { ["To"] = to, ["Template"] = slug } }],
+                });
+            }
+
+            await session.SaveChangesAsync(Ct);
         }
 
-        await session.SaveChangesAsync(Ct);
-
-        var recorder = new RecordingEmailService();
-        var extractor = scope.ServiceProvider.GetRequiredService<ITemplateVariableExtractor>();
-        var email = new EmailAction(recorder, NullLogger<EmailAction>.Instance, session: session, extractor: extractor);
-        var engine = new WorkflowEngine(
-            session,
-            [email],
-            extractor,
-            scope.ServiceProvider.GetRequiredService<IWorkflowDebugger>(),
-            scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Security.ISecretProtector>(),
-            NullLogger<WorkflowEngine>.Instance);
-
-        await engine.ProcessEventAsync(type, "Created", new Content { Id = Guid.NewGuid(), ContentType = type }, Ct);
+        (await RunnerDrain.RunEventAsync(_fixture, new Content { Id = Guid.NewGuid(), ContentType = type }, "Created", Ct))
+            .Should().Be(2);
 
         await using (var editor = Store.LightweightSession())
         {
@@ -177,13 +171,14 @@ public class EmailTemplateActionTests
             await editor.SaveChangesAsync(Ct);
         }
 
-        await engine.ProcessEventAsync(type, "Created", new Content { Id = Guid.NewGuid(), ContentType = type }, Ct);
+        (await RunnerDrain.RunEventAsync(_fixture, new Content { Id = Guid.NewGuid(), ContentType = type }, "Created", Ct))
+            .Should().Be(2);
 
-        var sent = recorder.Messages.ToList();
+        var sent = _fixture.Email.Messages.Where(m => recipients.Contains(m.To)).ToList();
         sent.Should().HaveCount(4);
         sent.Take(2).Should().OnlyContain(m => m.Subject == "Old subject" && m.Body.Contains("<p>Old body</p>"));
         sent.Skip(2).Should().OnlyContain(m => m.Subject == "New subject" && m.Body.Contains("<p>New body</p>"));
-        sent.Skip(2).Select(m => m.To).Should().BeEquivalentTo(["first@example.com", "second@example.com"]);
+        sent.Skip(2).Select(m => m.To).Should().BeEquivalentTo(recipients);
     }
 
     /// <summary>

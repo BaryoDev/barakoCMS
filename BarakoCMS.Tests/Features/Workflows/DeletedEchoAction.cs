@@ -21,9 +21,6 @@ internal sealed class DeletedEchoAction : barakoCMS.Features.Workflows.IWorkflow
 
     public string Type => "DeletedEcho";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
-
     public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, Content content, CancellationToken ct)
     {

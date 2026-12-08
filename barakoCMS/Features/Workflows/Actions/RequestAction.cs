@@ -13,7 +13,7 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// <c>{ "Type": "Request", "Parameters": { "Request": "post-to-facebook" } }</c>. Everything else
 /// lives on the request and the connector, where each can be tested on its own.
 ///
-/// This implements <c>RunAsync</c> rather than <c>ExecuteAsync</c>, which is the point of #224: a
+/// This implements <c>RunAsync</c>, which is the point of #224: a
 /// provider answering 401, a template naming a Sensitive field, a connector that was deleted, are
 /// all expected outcomes of a configured action rather than defects, and the run record has to be
 /// able to say which happened.
@@ -33,13 +33,6 @@ internal sealed class RequestAction(
     public string Type => "Request";
 
     public bool HonoursIdempotencyKey => true;
-
-    /// <summary>
-    /// Only here because the interface still declares it. <see cref="RunAsync"/> is the contract
-    /// this action implements, and delegating keeps a caller on the older path behaving the same.
-    /// </summary>
-    public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
 
     public async Task<WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)

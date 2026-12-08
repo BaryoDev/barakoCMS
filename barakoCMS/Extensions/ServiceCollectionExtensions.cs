@@ -300,7 +300,27 @@ public static class ServiceCollectionExtensions
         var before = SealedCoreServices.Snapshot(services);
         module.ConfigureServices(services, ModuleConfiguration(configuration, module));
         SealedCoreServices.WarnAbout(module, services, before);
-        module.ConfigureWorkflowActions(actionRegistry.For(services, module));
+        AddWorkflowActions(module, actionRegistry.For(services, module));
+    }
+
+    // An action type in another assembly than the module's, a shared library for one, does not
+    // show in the module assembly's own types, so it fails here, when the module names it.
+    private static void AddWorkflowActions(IBarakoModule module, IModuleWorkflowActions actions)
+    {
+        try
+        {
+            module.ConfigureWorkflowActions(actions);
+        }
+        catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)
+        {
+            var action = ex is TypeLoadException { TypeName: { Length: > 0 } name }
+                ? $"the workflow action type {name}"
+                : "a workflow action type";
+            throw new InvalidOperationException(
+                $"Module '{module.Name}' cannot be registered: {action} cannot load. {ex.Message} "
+                + "Update the package to a version built for this barakoCMS.",
+                ex);
+        }
     }
 
     /// <summary>
@@ -361,11 +381,11 @@ public static class ServiceCollectionExtensions
     {
         var name = assembly.GetName();
         Log.Warning(
-            "Skipping {Assembly} {Version}: it names types this barakoCMS {CoreVersion} cannot load ({Missing}). "
+            "Skipping {Assembly} {Version}: it names or holds types this barakoCMS {CoreVersion} cannot load ({Missing}). "
             + "No module in it is registered and none of its endpoints are mapped. Update the package to a "
             + "version built for this barakoCMS.",
             name.Name, name.Version, typeof(ServiceCollectionExtensions).Assembly.GetName().Version,
-            string.Join(", ", missing));
+            string.Join("; ", missing));
     }
 
     private static void AddModuleEndpoints(
@@ -1910,16 +1930,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ConditionalAction>();
         services.AddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowActionRegistrations(services, sp));
 
-        // The actions a scope can build, with one that throws left out (#1111). The engine and the
-        // registry take them from here rather than from IEnumerable<IWorkflowAction>, which fails
-        // as a whole when one action cannot be built.
+        // The actions a scope can build, with one that throws left out (#1111). The registry takes
+        // them from here rather than from IEnumerable<IWorkflowAction>, which fails as a whole when
+        // one action cannot be built.
         services.AddScoped(barakoCMS.Features.Workflows.WorkflowActionSet.ForScope);
-
-        services.AddScoped(sp => ActivatorUtilities.CreateInstance<barakoCMS.Features.Workflows.WorkflowEngine>(
-            sp, (IEnumerable<barakoCMS.Features.Workflows.IWorkflowAction>)(sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowActionSet>().Actions ?? [])));
-#pragma warning disable CS0618 // still served until 6.0, for a host that resolves it
-        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowEngine>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowEngine>());
-#pragma warning restore CS0618
     }
 
     private static void AddWorkflowTooling(IServiceCollection services)

@@ -72,7 +72,7 @@ internal sealed class CreatingRunnerAction : IWorkflowAction
 {
     public string Type => "CreatingRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new NotSupportedException("The runner calls RunAsync(WorkflowContext).");
 
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>

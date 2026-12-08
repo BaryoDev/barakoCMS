@@ -6,7 +6,7 @@ namespace barakoCMS.Features.Workflows;
 /// <remarks>
 /// A webhook answering 500, an email provider rejecting a recipient, a missing parameter: these are
 /// expected outcomes of a configured action, not defects, so they are values rather than exceptions.
-/// An action that throws is still a failure; the engine converts it to <see cref="Failure"/> when it
+/// An action that throws is still a failure; the runner converts it to <see cref="Failure"/> when it
 /// records the run.
 /// </remarks>
 public sealed record WorkflowActionResult

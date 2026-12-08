@@ -43,10 +43,6 @@ internal sealed class CreateContentAction(
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => await RunAsync(parameters, content, ct);
-
-    /// <inheritdoc />
     public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
     {
         if (!parameters.TryGetValue("ContentType", out var type) || string.IsNullOrWhiteSpace(type))

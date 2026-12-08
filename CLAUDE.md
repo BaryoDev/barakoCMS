@@ -197,7 +197,7 @@ The rule below applies to two surfaces, and each is a public contract for a diff
 
 - `Modules/*` and `Core/Interfaces/*`, the module contract
 - `Models/*` and `Events/*`, the documents and events a consumer stores and reads
-- `Features/Workflows/IWorkflowAction`, `IWorkflowEngine` and `WorkflowActionResult`, since custom
+- `Features/Workflows/IWorkflowAction` and `WorkflowActionResult`, since custom
   actions are a documented extension point and the result is what one returns
 - `AddBarakoCMS` and `UseBarakoCMS`, the entry points
 - `DataSeeder`, which a host assembling its own startup calls

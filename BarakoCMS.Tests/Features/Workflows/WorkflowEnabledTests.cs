@@ -313,43 +313,6 @@ public class WorkflowEnabledTests
         (await _harness.LoadWorkflowAsync(id)).Should().BeNull("the delete stands");
     }
 
-    /// <summary>The inline engine is still a public entry point, and selects definitions the same way.</summary>
-    [Fact]
-    public async Task The_inline_engine_does_not_run_a_disabled_workflow()
-    {
-        var contentType = WorkflowStopHarness.NewName("post");
-        var offKey = WorkflowStopHarness.NewName("engine-off");
-        var onKey = WorkflowStopHarness.NewName("engine-on");
-
-        await _harness.StoreWorkflowAsync(w =>
-        {
-            w.TriggerContentType = contentType;
-            w.Enabled = false;
-            w.Actions = [Keyed(offKey)];
-        });
-        await _harness.StoreWorkflowAsync(w =>
-        {
-            w.TriggerContentType = contentType;
-            w.Actions = [Keyed(onKey)];
-        });
-
-        using var scope = _factory.Services.CreateScope();
-#pragma warning disable CS0618 // IWorkflowEngine is obsolete and still tested until it is removed in 6.0
-        var engine = scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();
-#pragma warning restore CS0618
-
-        await engine.ProcessEventAsync(contentType, WorkflowEvents.Published, NewEntry(contentType), Ct);
-
-        CountingRunnerAction.RunsByKey.GetValueOrDefault(onKey).Should().Be(1);
-        CountingRunnerAction.RunsByKey.GetValueOrDefault(offKey).Should().Be(0);
-    }
-
-    private static WorkflowAction Keyed(string key) => new()
-    {
-        Type = WorkflowStopHarness.Counting,
-        Parameters = new Dictionary<string, string> { ["IdempotencyKey"] = key },
-    };
-
     private static Content NewEntry(string contentType) => new()
     {
         Id = Guid.NewGuid(),
