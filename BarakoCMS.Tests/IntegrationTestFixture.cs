@@ -587,7 +587,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             }
 
             new BarakoCMS.Files.FilesModule().ConfigureServices(services, ctx.Configuration);
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Files.FilesModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.Files.FilesModule());
 
             // Files.S3 after Files, as a host registers it. Dormant with no bucket configured, so
             // every other test still stores in Postgres; it is here for the S3 provider a tenant can
@@ -598,7 +598,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             // AI module: register its schema/endpoints, but swap the Ollama client for a deterministic
             // fake so the search tests run without an embedding backend.
             new BarakoCMS.AI.AiModule().ConfigureServices(services, ctx.Configuration.GetSection("Modules:AI"));
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.AI.AiModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.AI.AiModule());
             services.RemoveAll<BarakoCMS.AI.IEmbeddingClient>();
             services.AddSingleton<BarakoCMS.AI.IEmbeddingClient, FakeEmbeddingClient>();
 
@@ -608,7 +608,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
             // Diagnostics: the test project references it, so FastEndpoints already discovers
             // /api/client-errors — register its schema too so those endpoints can actually run.
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Diagnostics.DiagnosticsModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.Diagnostics.DiagnosticsModule());
 
             // Pages: its hook guards the probe type configured above, and its three endpoints read
             // the same options. Registered with its own section, as the host scopes it.
@@ -630,17 +630,17 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             // FeatureFlags: /api/feature-flags is anonymous, so which keys it hands out is a test
             // this project has to be able to run.
             new BarakoCMS.FeatureFlags.FeatureFlagsModule().ConfigureServices(services, ctx.Configuration);
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.FeatureFlags.FeatureFlagsModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.FeatureFlags.FeatureFlagsModule());
 
             // ExternalAuth: the OAuth start/callback endpoints are anonymous, so what they refuse
             // is only checkable over real HTTP. ConfigureServices gives them IHttpClientFactory.
             new BarakoCMS.ExternalAuth.ExternalAuthModule().ConfigureServices(services, ctx.Configuration);
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.ExternalAuth.ExternalAuthModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.ExternalAuth.ExternalAuthModule());
 
             // Import: its analyze keeps the sheet in a document of the module's, so the schema is
             // registered here. Its services are not: the sweep of expired sheets is driven by the
             // tests that cover it, and a hosted one would delete a row a test just aged on purpose.
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Import.ImportModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.Import.ImportModule());
 
             // The throwing action WorkflowRunTests uses, registered on the shared fixture rather
             // than only on the host that test builds. The fixture's hosted runner polls the same

@@ -129,6 +129,8 @@ public class TenantDocumentInventoryTests
             "a scan that never reached the module projects would say nothing about their documents");
         scan.Projects.SelectMany(p => p.Modules).Should().NotBeEmpty();
         Mapped().Keys.Should().Contain([typeof(Content), typeof(ApiKey), typeof(AuditEvent), typeof(Role), typeof(Membership)]);
+        scan.Inventory.Declarations.Should().Contain(d => d.Owner == "ExternalAuth" && d.DocumentType == typeof(BarakoCMS.ExternalAuth.ExternalRoleMap),
+            "a module's declaration has to reach the host's registry");
         scan.Inventory.Sources.Should().HaveCountGreaterThan(30);
         scan.Inventory.Sources.Select(s => s.DocumentType).Should().Contain(
             [typeof(Content), typeof(ApiKey), typeof(AuditEvent), typeof(Role), typeof(BarakoCMS.Files.StoredFile),
@@ -344,6 +346,49 @@ public class TenantDocumentInventoryTests
 
         keyed.Should().Throw<InvalidOperationException>().WithMessage("*ApiKey*");
         global.Should().Throw<InvalidOperationException>().WithMessage("*ApiKey*");
+    }
+
+    [Fact]
+    public void A_schema_with_no_registry_refuses_a_declaration_instead_of_dropping_it()
+    {
+        var module = new DeclaringModule();
+        var schema = new ModuleSchema(new StoreOptions(), module);
+
+        var keyed = () => schema.TenantKeyed<Shared>(slug => x => x.TenantSlug == slug);
+        var global = () => schema.NotTenantOwned<Shared>("holds nothing of a tenant's");
+        var load = () => module.ConfigureSchema(schema);
+
+        keyed.Should().Throw<InvalidOperationException>().WithMessage("*Declaring Probe*registry*");
+        global.Should().Throw<InvalidOperationException>().WithMessage("*Declaring Probe*registry*");
+        load.Should().Throw<InvalidOperationException>("a module that declares must not load on a schema that loses it");
+    }
+
+    [Fact]
+    public void A_schema_cannot_be_built_with_a_null_registry()
+    {
+        var build = () => new ModuleSchema(new StoreOptions(), new DeclaringModule(), null!);
+
+        build.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void Every_place_that_builds_a_module_schema_outside_the_tests_passes_the_registry()
+    {
+        var sites = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(RepoPaths.Root, "*.cs", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(RepoPaths.Root, file).Split(Path.DirectorySeparatorChar);
+            if (relative.Intersect(["obj", "bin", "BarakoCMS.Tests"]).Any())
+            {
+                continue;
+            }
+
+            sites.AddRange(Regex.Matches(File.ReadAllText(file), @"new\s+ModuleSchema\(([^;]*)\);").Select(m => $"{string.Join('/', relative)}: {m.Groups[1].Value}"));
+        }
+
+        sites.Should().NotBeEmpty("the host builds each module's schema somewhere, and a scan that finds none reads the wrong files");
+        sites.Should().OnlyContain(s => s.Contains("TenantDocumentCatalog"),
+            "a module schema built without the host's registry drops what the module declares, and an erase would miss its tables");
     }
 
     [Fact]

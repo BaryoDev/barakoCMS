@@ -15,14 +15,22 @@ internal sealed class ModuleSchema : IModuleSchema
     private readonly StoreOptions _options;
     private readonly IBarakoModule _module;
     private readonly HashSet<Assembly> _owned;
-    private readonly ITenantDocumentSink? _tenantDocuments;
+    private readonly ITenantDocumentSink _tenantDocuments;
 
-    /// <param name="tenantDocuments">
-    /// Where tenant declarations go. Null when the schema is built outside a host (a preflight or a
-    /// test), where nothing reads them, so they are accepted and dropped.
-    /// </param>
-    public ModuleSchema(StoreOptions options, IBarakoModule module, ITenantDocumentSink? tenantDocuments = null)
+    /// <summary>
+    /// A schema with nowhere to send tenant declarations, for checks of one other member. A module
+    /// that declares through it is refused, because the declaration would be lost and a tenant erase
+    /// would then leave the module's rows behind.
+    /// </summary>
+    public ModuleSchema(StoreOptions options, IBarakoModule module)
+        : this(options, module, NoTenantDocuments.Instance)
     {
+    }
+
+    /// <param name="tenantDocuments">Where the module's tenant declarations go: the host's registry.</param>
+    public ModuleSchema(StoreOptions options, IBarakoModule module, ITenantDocumentSink tenantDocuments)
+    {
+        ArgumentNullException.ThrowIfNull(tenantDocuments);
         _options = options;
         _module = module;
         _tenantDocuments = tenantDocuments;
@@ -71,14 +79,14 @@ internal sealed class ModuleSchema : IModuleSchema
     {
         ArgumentNullException.ThrowIfNull(rowsOf);
         Own(typeof(T), "declare the tenant rows of", "declare tenant rows");
-        _tenantDocuments?.TenantKeyed(_module.Name, rowsOf);
+        _tenantDocuments.TenantKeyed(_module.Name, rowsOf);
     }
 
     public void NotTenantOwned<T>(string reason) where T : class
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         Own(typeof(T), "declare as holding no tenant data", "declare tenant ownership");
-        _tenantDocuments?.NotTenantOwned<T>(_module.Name, reason);
+        _tenantDocuments.NotTenantOwned<T>(_module.Name, reason);
     }
 
     public void EnableEventHeaders() => _options.Events.MetadataConfig.HeadersEnabled = true;
@@ -146,5 +154,21 @@ internal sealed class ModuleSchema : IModuleSchema
         }
 
         return null;
+    }
+
+    private sealed class NoTenantDocuments : ITenantDocumentSink
+    {
+        public static readonly NoTenantDocuments Instance = new();
+
+        public void TenantKeyed<T>(string owner, Func<string, Expression<Func<T, bool>>> rowsOf) where T : class =>
+            throw Refused(owner, typeof(T));
+
+        public void NotTenantOwned<T>(string owner, string reason) where T : class =>
+            throw Refused(owner, typeof(T));
+
+        private static InvalidOperationException Refused(string owner, Type type) => new(
+            $"Module '{owner}' declared who owns the rows of '{type.FullName}' on a schema built without the host's "
+            + "tenant document registry. The declaration would be dropped, and a tenant's data in that table would "
+            + "survive an erase. Build the schema with the registry.");
     }
 }

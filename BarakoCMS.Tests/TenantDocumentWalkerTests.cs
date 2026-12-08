@@ -259,6 +259,9 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
 
         var sources = walker.Inventory().Sources;
 
+        walker.Inventory().Unregistered.Select(t => t.FullName).Should().BeEmpty(
+            "every module this host maps went through the host's registry, so none of its documents is undecided");
+        walker.Inventory().Declarations.Should().Contain(d => d.DocumentType == typeof(BarakoCMS.ExternalAuth.ExternalRoleMap));
         sources.Select(s => s.Name).Should().OnlyHaveUniqueItems();
         sources.Single(s => s.Name == Name<ApiKey>()).KeyedBy.Should().Be(nameof(ApiKey.TenantSlug));
         sources.Single(s => s.Name == Name<Content>()).Key.Should().Be(TenantKey.Conjoined);
