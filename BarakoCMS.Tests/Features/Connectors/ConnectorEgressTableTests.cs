@@ -105,7 +105,7 @@ public class ConnectorEgressTableTests(IntegrationTestFixture fixture)
             guard,
             NullLogger<WebhookAction>.Instance);
 
-        await action.ExecuteAsync(new Dictionary<string, string> { ["Url"] = listener.Url }, entry, Ct);
+        await action.RunAsync(new Dictionary<string, string> { ["Url"] = listener.Url }, entry, Ct);
 
         listener.WasCalled.Should().BeTrue();
         listener.LastBody.Should().Contain("plain title");

@@ -97,7 +97,7 @@ public class CustomActionTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, triggerContent, CancellationToken.None);
+        await action.RunAsync(parameters, triggerContent, CancellationToken.None);
 
         // Assert
         mockSession.Verify(x => x.Store(It.IsAny<Content>()), Times.Once);
@@ -133,7 +133,7 @@ public class CustomActionTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert - should not throw, just log warning
         mockSession.Verify(x => x.Store(It.IsAny<Content>()), Times.Never);
@@ -179,7 +179,7 @@ public class CustomActionTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert
         mockEmailAction.Verify(
@@ -227,7 +227,7 @@ public class CustomActionTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert
         mockSmsAction.Verify(
@@ -259,7 +259,7 @@ public class CustomActionTests
         };
 
         // Act
-        Func<Task> act = async () => await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        Func<Task> act = async () => await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert - should not throw
         await act.Should().NotThrowAsync();
@@ -429,7 +429,7 @@ public class CustomActionTests
         var log = debugger.StartExecution(Guid.NewGuid(), content.Id);
         var timer = debugger.StartAction(log, conditional.Type);
 
-        // Act: exactly what WorkflowEngine.ExecuteActionsAsync does with the result.
+        // Act: what the dry run does with the result.
         var result = await conditional.RunAsync(parameters, content, CancellationToken.None);
         if (result.Succeeded)
         {

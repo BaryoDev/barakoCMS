@@ -20,9 +20,6 @@ internal sealed class AttemptHistoryRunnerAction : barakoCMS.Features.Workflows.
 
     public string Type => ActionType;
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
-
     public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, Content content, CancellationToken ct)
     {

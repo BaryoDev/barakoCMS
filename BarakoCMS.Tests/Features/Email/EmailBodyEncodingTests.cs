@@ -80,8 +80,9 @@ public class EmailBodyEncodingTests
     [Fact]
     public async Task A_form_value_in_an_html_workflow_email_is_escaped()
     {
+        var to = NewRecipient();
         var sent = await RunEmailWorkflowAsync(
-            new() { ["To"] = "staff@example.com", ["Subject"] = "New message", ["Body"] = "<p>From {{data.Name}}</p>" },
+            to, new() { ["To"] = to, ["Subject"] = "New message", ["Body"] = "<p>From {{data.Name}}</p>" },
             new() { ["Name"] = Link });
 
         sent.Should().ContainSingle();
@@ -96,8 +97,9 @@ public class EmailBodyEncodingTests
     [Fact]
     public async Task A_plain_template_with_a_plain_value_is_sent_unchanged()
     {
+        var to = NewRecipient();
         var sent = await RunEmailWorkflowAsync(
-            new() { ["To"] = "staff@example.com", ["Subject"] = "Q & A", ["Body"] = "Q & A from {{data.Name}}." },
+            to, new() { ["To"] = to, ["Subject"] = "Q & A", ["Body"] = "Q & A from {{data.Name}}." },
             new() { ["Name"] = "Maria Santos" });
 
         sent.Should().ContainSingle();
@@ -112,8 +114,9 @@ public class EmailBodyEncodingTests
     [Fact]
     public async Task A_line_break_in_a_subject_value_is_removed_and_nothing_else_changes()
     {
+        var to = NewRecipient();
         var sent = await RunEmailWorkflowAsync(
-            new() { ["To"] = "staff@example.com", ["Subject"] = "From {{data.Name}}", ["Body"] = "b" },
+            to, new() { ["To"] = to, ["Subject"] = "From {{data.Name}}", ["Body"] = "b" },
             new() { ["Name"] = "Tom & Jerry\r\nBcc: someone@example.com" });
 
         sent.Should().ContainSingle();
@@ -130,21 +133,22 @@ public class EmailBodyEncodingTests
     [Fact]
     public async Task A_form_value_in_a_conditional_email_is_escaped_and_cannot_change_the_branch()
     {
+        var to = NewRecipient();
         var children = System.Text.Json.JsonSerializer.Serialize(new[]
         {
             new { Type = "Email", Parameters = new Dictionary<string, string>
             {
-                ["To"] = "staff@example.com", ["Subject"] = "s", ["Body"] = "<p>{{data.Name}}</p>",
+                ["To"] = to, ["Subject"] = "s", ["Body"] = "<p>{{data.Name}}</p>",
             } },
         });
 
         var sent = await RunEmailWorkflowAsync(
-            new() { ["Condition"] = "{{status}} == Nope", ["ElseActions"] = children },
+            to, new() { ["Condition"] = "{{status}} == Nope", ["ElseActions"] = children },
             new() { ["Name"] = "\"" + Link },
             actionType: "Conditional");
 
         sent.Should().ContainSingle("the one configured child ran, with the value as data");
-        sent[0].To.Should().Be("staff@example.com");
+        sent[0].To.Should().Be(to);
         sent[0].Body.Should().Be($"<p>&quot;{EncodedLink}</p>");
     }
 
@@ -338,47 +342,71 @@ public class EmailBodyEncodingTests
             };
     }
 
+    private static string NewRecipient() => $"staff-{Guid.NewGuid():N}@example.com";
+
+    /// <summary>
+    /// Queues one run of one action on a stored entry and runs it, then returns what was sent to
+    /// <paramref name="to"/>. Either this runner or the fixture's hosted one may claim the run; both
+    /// send through the fixture's recording transport.
+    /// </summary>
     private async Task<List<RecordingEmailService.Sent>> RunEmailWorkflowAsync(
-        Dictionary<string, string> parameters, Dictionary<string, object> data, string actionType = "Email")
+        string to, Dictionary<string, string> parameters, Dictionary<string, object> data, string actionType = "Email")
     {
-        var type = $"wfe_{Guid.NewGuid():n}"[..12];
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var store = _factory.Services.GetRequiredService<IDocumentStore>();
+        var contentId = Guid.NewGuid();
 
-        var recorder = new RecordingEmailService();
-        var email = new EmailAction(recorder, NullLogger<EmailAction>.Instance);
-
-        var children = new ServiceCollection();
-        children.AddSingleton<IWorkflowAction>(email);
-        var conditional = new ConditionalAction(children.BuildServiceProvider(), NullLogger<ConditionalAction>.Instance);
-
-        var engine = new WorkflowEngine(
-            session,
-            [email, conditional],
-            scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Services.ITemplateVariableExtractor>(),
-            scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Services.IWorkflowDebugger>(),
-            scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Security.ISecretProtector>(),
-            NullLogger<WorkflowEngine>.Instance);
-
-        session.Store(new WorkflowDefinition
+        await using (var session = store.LightweightSession())
         {
-            Id = Guid.NewGuid(),
-            Name = type,
-            TriggerContentType = type,
-            TriggerEvent = "Created",
-            Actions = [new WorkflowAction { Type = actionType, Parameters = parameters }],
-        });
-        await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+            session.Store(new Content
+            {
+                Id = contentId,
+                ContentType = "article",
+                Status = ContentStatus.Draft,
+                Data = data,
+            });
 
-        await engine.ProcessEventAsync(type, "Created", new Content
+            var run = new WorkflowRun
+            {
+                Id = Guid.NewGuid(),
+                WorkflowDefinitionId = Guid.NewGuid(),
+                WorkflowName = "Encoding through the runner",
+                // The runner looks at the 20 oldest unfinished runs, so the oldest date is seen.
+                CreatedAt = DateTimeOffset.UnixEpoch,
+                ContentId = contentId,
+                ContentType = "article",
+                TriggerEvent = "Created",
+                TriggeringEventSequence = 1,
+                Actions =
+                [
+                    new WorkflowActionAttempt
+                    {
+                        Ordinal = 0,
+                        ActionType = actionType,
+                        IdempotencyKey = $"{Guid.NewGuid():N}",
+                        Parameters = parameters,
+                    },
+                ],
+            };
+            run.Recompute();
+            session.Store(run);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var runner = new WorkflowRunner(
+            _factory.Services,
+            _factory.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<WorkflowRunner>>(),
+            _factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
+            _factory.Services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
+
+        List<RecordingEmailService.Sent> sent = [];
+        for (var i = 0; i < 100 && sent.Count == 0; i++)
         {
-            Id = Guid.NewGuid(),
-            ContentType = type,
-            Status = ContentStatus.Draft,
-            Data = data,
-        }, TestContext.Current.CancellationToken);
+            await runner.RunOnceAsync(TestContext.Current.CancellationToken);
+            sent = _factory.Email.Messages.Where(m => m.To == to).ToList();
+            if (sent.Count == 0) await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
 
-        return recorder.Messages.ToList();
+        return sent;
     }
 
     private async Task<string> SignedUpEmailAsync()

@@ -204,10 +204,10 @@ public class ConditionExpressionTests
 
         public string Type => type;
 
-        public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+        public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
         {
             Calls++;
-            return Task.CompletedTask;
+            return Task.FromResult(WorkflowActionResult.Success());
         }
     }
 

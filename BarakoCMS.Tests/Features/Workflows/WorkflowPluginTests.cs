@@ -85,7 +85,7 @@ public class WorkflowPluginTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert
         mockEmailService.Verify(
@@ -115,7 +115,7 @@ public class WorkflowPluginTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert
         mockSmsService.Verify(
@@ -141,7 +141,7 @@ public class WorkflowPluginTests
         };
 
         // Act
-        await action.ExecuteAsync(parameters, content, CancellationToken.None);
+        await action.RunAsync(parameters, content, CancellationToken.None);
 
         // Assert
         mockEmailService.Verify(
@@ -357,7 +357,7 @@ public class WorkflowPluginTests
     [Fact]
     public void No_two_registered_actions_claim_the_same_type()
     {
-        var actionTypes = typeof(WorkflowEngine).Assembly.GetTypes()
+        var actionTypes = typeof(EmailAction).Assembly.GetTypes()
             .Where(t => typeof(IWorkflowAction).IsAssignableFrom(t) && t is { IsAbstract: false, IsInterface: false })
             // A module's action is wrapped with the type its module registered, which the module
             // action registry checks, so the wrapper has no type of its own to read here.

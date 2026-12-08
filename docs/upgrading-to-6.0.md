@@ -355,7 +355,9 @@ until the attribute is added. A library that references `BarakoCMS` is scanned w
 
 ### Events, content and workflows (#1384)
 
-This section lands with #1384 and is not in the code yet.
+Removed in the code now: `IWorkflowAction.ExecuteAsync` and `IWorkflowEngine`. Not in the code yet:
+the event constructors and `Apply` overloads, the `IContentWriter` members and the `ValidateAsync`
+overload. They land with the rest of #1384.
 
 - The seven content event constructors without `OccurredAt` (`ContentCreated`, `ContentUpdated`,
   `ContentStatusChanged`, `ContentScheduled`, `ContentSensitivityChanged`, `ContentTransitioned`
@@ -365,8 +367,15 @@ This section lands with #1384 and is not in the code yet.
   call the overloads that take a `DateTime`.
 - `IContentWriter.Create` and `Append`, and `ContentWriter.Create` and `Append`: call
   `CreateAsync` and `AppendAsync`.
-- `IWorkflowAction.ExecuteAsync`: implement `RunAsync`.
-- `IWorkflowEngine`: register a trigger and fire it through `IWorkflowTriggers`.
+- `IWorkflowAction.ExecuteAsync` (removed): implement `RunAsync(parameters, content, ct)`, which
+  returns a `WorkflowActionResult`. `RunAsync` no longer has a default, so an action that
+  implements only `ExecuteAsync` does not compile. One already built that way fails to load: the
+  host skips the module's assembly with a warning that names the assembly and the action type, and
+  refuses the module by name if the host lists it as enabled. Move the action to `RunAsync` and
+  rebuild it against this release.
+- `IWorkflowEngine` (removed), with the internal `WorkflowEngine` behind it: register a trigger and
+  fire it through `IWorkflowTriggers`. Nothing in the host called it. Stored workflows and runs are
+  unchanged.
 - The `ValidateAsync` overload without `existing` on `IContentValidatorService`: pass `existing`.
   A compiled module that calls the two argument form, such as `BarakoCMS.Import` 4.0.0, gets a
   `MissingMethodException`, which is why the contract version move above refuses it at load.

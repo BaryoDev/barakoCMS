@@ -39,10 +39,6 @@ internal class CreateTaskAction : IWorkflowAction
     public string Type => "CreateTask";
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => await RunAsync(parameters, content, ct);
-
-    /// <inheritdoc />
     public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
     {
         var contentType = parameters.GetValueOrDefault("ContentType", "Task");

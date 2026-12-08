@@ -20,9 +20,6 @@ internal sealed class SelfResolvingRunnerAction : IWorkflowAction
 
     public string Type => "SelfResolving";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
-
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
     {
         ReceivedByTag[parameters.GetValueOrDefault("Tag") ?? string.Empty] = new Dictionary<string, string>(parameters);

@@ -673,7 +673,7 @@ public class UpdateFieldActionTests
         // reloads the real, current document itself before deciding anything.
         var triggerContent = new Content { Id = contentId, LastModifiedBy = Guid.NewGuid() };
 
-        await action.ExecuteAsync(parameters, triggerContent, TestContext.Current.CancellationToken);
+        await action.RunAsync(parameters, triggerContent, TestContext.Current.CancellationToken);
     }
 
     private static async Task<Content> LoadAsync(IDocumentStore store, string tenant, Guid contentId)

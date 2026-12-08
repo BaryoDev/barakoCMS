@@ -607,7 +607,7 @@ public class WebhookPayloadTests
             guard,
             NullLogger<WebhookAction>.Instance);
 
-        await action.ExecuteAsync(parameters ?? new Dictionary<string, string> { { "Url", url } }, content, CancellationToken.None);
+        await action.RunAsync(parameters ?? new Dictionary<string, string> { { "Url", url } }, content, CancellationToken.None);
     }
 
     private sealed class SingleClientFactory : IHttpClientFactory

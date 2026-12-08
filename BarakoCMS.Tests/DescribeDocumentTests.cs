@@ -116,16 +116,16 @@ public class DescribeDocumentTests
     {
         public string Type => "AlphaProbe";
 
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-            Task.CompletedTask;
+        public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+            Task.FromResult(WorkflowActionResult.Success());
     }
 
     private sealed class BravoAction : IWorkflowAction
     {
         public string Type => "BravoProbe";
 
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-            Task.CompletedTask;
+        public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+            Task.FromResult(WorkflowActionResult.Success());
     }
 
     private sealed class Alpha : IBarakoModule

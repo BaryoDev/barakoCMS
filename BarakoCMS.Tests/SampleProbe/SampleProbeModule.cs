@@ -115,9 +115,6 @@ internal sealed class ProbeEchoAction : barakoCMS.Features.Workflows.IWorkflowAc
     public string Type => SampleProbeModule.EchoAction;
 
     [Obsolete("Use RunAsync.")]
-    public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        Task.CompletedTask;
-
     public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());

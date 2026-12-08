@@ -619,7 +619,6 @@
   "BarakoCMS.Tests.WorkflowRunRetentionTests": 0.88,
   "BarakoCMS.Tests.WorkflowRunUpdatedAtIndexMigrationTests": 0.04,
   "BarakoCMS.Tests.WorkflowRunWorkflowIndexMigrationTests": 0.02,
-  "BarakoCMS.Tests.WorkflowTests": 0.15,
   "BarakoCMS.Tests.WorkflowValidationTests": 0.09
  }
 }

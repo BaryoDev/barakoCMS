@@ -171,6 +171,57 @@ public class WorkflowCredentialEncryptionTests
     }
 
     [Fact]
+    public async Task A_run_whose_credential_the_key_cannot_decrypt_fails_without_running_the_action()
+    {
+        var rotated = "ak_live_rotated_" + Guid.NewGuid().ToString("N");
+        var otherKey = new SecretProtector(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Secrets:Key"] = "a-different-key-that-is-at-least-32-characters" })
+            .Build());
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var contentId = Guid.NewGuid();
+        var run = new WorkflowRun
+        {
+            Id = Guid.NewGuid(),
+            WorkflowDefinitionId = Guid.NewGuid(),
+            WorkflowName = "Credential rotated",
+            ContentId = contentId,
+            ContentType = "article",
+            TriggerEvent = "Published",
+            TriggeringEventSequence = 1,
+            Actions =
+            [
+                new WorkflowActionAttempt
+                {
+                    Ordinal = 0,
+                    ActionType = "CredentialEcho",
+                    IdempotencyKey = Guid.NewGuid().ToString("N"),
+                    Parameters = new Dictionary<string, string> { ["ApiKey"] = otherKey.Protect(rotated) },
+                },
+            ],
+        };
+
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(new Content { Id = contentId, ContentType = "article", Status = ContentStatus.Published });
+            run.Recompute();
+            session.Store(run);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await _fixture.WithWorkflowRunnersPausedAsync(
+            () => RunnerDrain.DrainAsync(_fixture.Services, TestContext.Current.CancellationToken),
+            TestContext.Current.CancellationToken);
+
+        await using var check = store.QuerySession();
+        var stored = await check.LoadAsync<WorkflowRun>(run.Id, TestContext.Current.CancellationToken);
+
+        stored!.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        stored.Actions[0].Error.Should().Contain("ApiKey").And.NotContain(rotated);
+        CredentialEchoAction.ReceivedByRun.Should().NotContainKey(run.Id.ToString(),
+            "an action is not run with a credential it cannot read");
+    }
+
+    [Fact]
     public void A_credential_the_key_cannot_decrypt_names_the_parameter_and_not_the_value()
     {
         var otherKey = new SecretProtector(new ConfigurationBuilder()

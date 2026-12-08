@@ -5,7 +5,7 @@ namespace barakoCMS.Features.Workflows;
 
 /// <summary>Which content types and events a workflow fires for, and the query that finds the workflows for an event.</summary>
 /// <remarks>
-/// Shared by the engine, the run queue, the validator and the response, for the reason
+/// Shared by the run queue, the validator and the response, for the reason
 /// <see cref="WorkflowConditions"/> is shared: two readings of the same fields would disagree the
 /// first time one of them changed.
 /// </remarks>

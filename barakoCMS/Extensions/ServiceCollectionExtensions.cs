@@ -1910,16 +1910,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ConditionalAction>();
         services.AddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowActionRegistrations(services, sp));
 
-        // The actions a scope can build, with one that throws left out (#1111). The engine and the
-        // registry take them from here rather than from IEnumerable<IWorkflowAction>, which fails
-        // as a whole when one action cannot be built.
+        // The actions a scope can build, with one that throws left out (#1111). The registry takes
+        // them from here rather than from IEnumerable<IWorkflowAction>, which fails as a whole when
+        // one action cannot be built.
         services.AddScoped(barakoCMS.Features.Workflows.WorkflowActionSet.ForScope);
-
-        services.AddScoped(sp => ActivatorUtilities.CreateInstance<barakoCMS.Features.Workflows.WorkflowEngine>(
-            sp, (IEnumerable<barakoCMS.Features.Workflows.IWorkflowAction>)(sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowActionSet>().Actions ?? [])));
-#pragma warning disable CS0618 // still served until 6.0, for a host that resolves it
-        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowEngine>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowEngine>());
-#pragma warning restore CS0618
     }
 
     private static void AddWorkflowTooling(IServiceCollection services)

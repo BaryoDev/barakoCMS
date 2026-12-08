@@ -51,10 +51,6 @@ internal sealed class BuildHookAction : IWorkflowAction
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => await RunAsync(parameters, content, ct);
-
-    /// <inheritdoc />
     public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
     {
         var problem = BuildHookPresets.Problem(parameters);

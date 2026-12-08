@@ -141,8 +141,8 @@ public class WorkflowPluginRegistryTests
     private class MockGroupedAction : IWorkflowAction
     {
         public string Type => "Grouped";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     [WorkflowActionMetadata(
@@ -153,8 +153,8 @@ public class WorkflowPluginRegistryTests
     private class MockSignedAction : IWorkflowAction
     {
         public string Type => "Signed";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     private List<IWorkflowAction> GetTestActions()
@@ -179,42 +179,42 @@ public class WorkflowPluginRegistryTests
     private class MockEmailAction : IWorkflowAction
     {
         public string Type => "Email";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     private class MockSmsAction : IWorkflowAction
     {
         public string Type => "SMS";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     private class MockWebhookAction : IWorkflowAction
     {
         public string Type => "Webhook";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     private class MockCreateTaskAction : IWorkflowAction
     {
         public string Type => "CreateTask";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     private class MockUpdateFieldAction : IWorkflowAction
     {
         public string Type => "UpdateField";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 
     private class MockConditionalAction : IWorkflowAction
     {
         public string Type => "Conditional";
-        public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-            => Task.CompletedTask;
+        public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+            => Task.FromResult(barakoCMS.Features.Workflows.WorkflowActionResult.Success());
     }
 }

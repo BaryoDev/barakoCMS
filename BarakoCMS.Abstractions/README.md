@@ -22,7 +22,7 @@ is not contract is a compile error rather than a note in a pull request.
 | `barakoCMS.Models` | The documents: content, content types, users, roles, permissions, workflows, jobs |
 | `barakoCMS.Events` | The content event stream |
 | `barakoCMS.Core.Interfaces` | `IEmailService` and `EmailNotSentException`, which a provider throws when a message cannot have left, `IOtpService`, `ISmsService`, `IContentWriter`, `IContentTransitioner`, `ISensitivityService`, `IFileStore` and the rest of the service seams, and the durable work seams: `IDurableOutbox`, `IDurableRuns`, `IDurableMessageHandler<T>` |
-| `barakoCMS.Features.Workflows` | `IWorkflowAction`, `IWorkflowEngine`, `WorkflowActionResult` |
+| `barakoCMS.Features.Workflows` | `IWorkflowAction`, `WorkflowActionResult` |
 
 Namespaces are unchanged from when these types shipped inside `BarakoCMS`, so a module moving to
 this package edits no `using`.

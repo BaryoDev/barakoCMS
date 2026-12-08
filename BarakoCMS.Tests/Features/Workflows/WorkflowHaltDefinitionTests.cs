@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Features.Workflows;
-using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -12,7 +11,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 
 /// <summary>
 /// The policy on the way in: saved through the API, refused when it names nothing, copied onto a
-/// run when the workflow fires, and honoured by the engine that runs actions in line.
+/// run when the workflow fires.
 /// </summary>
 [Collection("Integration1")]
 public class WorkflowHaltDefinitionTests
@@ -251,89 +250,6 @@ public class WorkflowHaltDefinitionTests
                 },
             },
         },
-    };
-
-    /// <summary>
-    /// The engine that runs actions in line, which a host can still call. Two workflows on one
-    /// event, each a failing action followed by a counting one, differing only in the policy.
-    /// </summary>
-    /// <remarks>
-    /// One case for each way an action fails there: it throws, it returns a failure, no handler is
-    /// registered for its type, and it holds a credential the key cannot decrypt.
-    ///
-    /// The twin that continues shows the engine reached both workflows, so a count of zero for the
-    /// halting one is the policy and not an event that fired nothing.
-    /// </remarks>
-    [Theory]
-    [InlineData("throws")]
-    [InlineData("returns a failure")]
-    [InlineData("has no handler")]
-    [InlineData("holds a credential that cannot be decrypted")]
-    public async Task The_engine_stops_at_a_halting_action_that_fails_and_records_the_rest_as_not_run(string failure)
-    {
-        var contentType = WorkflowStopHarness.NewName("chain");
-        var afterHalt = Guid.NewGuid().ToString("N");
-        var afterContinue = Guid.NewGuid().ToString("N");
-
-        var halting = await _harness.StoreWorkflowAsync(w =>
-        {
-            w.TriggerContentType = contentType;
-            w.Actions = [Failing(failure, WorkflowFailurePolicy.Halt), Keyed(afterHalt)];
-        });
-        await _harness.StoreWorkflowAsync(w =>
-        {
-            w.TriggerContentType = contentType;
-            w.Actions = [Failing(failure, WorkflowFailurePolicy.Continue), Keyed(afterContinue)];
-        });
-
-        using (var scope = _factory.Services.CreateScope())
-        {
-#pragma warning disable CS0618 // IWorkflowEngine is obsolete and still tested until it is removed in 6.0
-            var engine = scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();
-#pragma warning restore CS0618
-
-            await engine.ProcessEventAsync(contentType, WorkflowEvents.Published, NewEntry(contentType), Ct);
-        }
-
-        CountingRunnerAction.RunsByKey.GetValueOrDefault(afterContinue).Should().Be(1,
-            "the action before it failed, or this twin proves nothing: {0}", failure);
-        CountingRunnerAction.RunsByKey.GetValueOrDefault(afterHalt).Should().Be(0);
-
-        await using var session = _harness.Store.QuerySession();
-        var logs = await session.Query<WorkflowExecutionLog>().Where(l => l.WorkflowId == halting).ToListAsync(Ct);
-
-        logs.Should().HaveCount(1);
-        logs[0].Success.Should().BeFalse();
-        logs[0].Actions.Should().HaveCount(2, "an action that was not run is still recorded");
-        logs[0].Actions[0].Success.Should().BeFalse();
-        logs[0].Actions[1].ActionType.Should().Be(WorkflowStopHarness.Counting);
-        logs[0].Actions[1].Success.Should().BeFalse();
-        logs[0].Actions[1].ErrorMessage.Should().Be(WorkflowRun.SkippedAfterHalt);
-    }
-
-    private static WorkflowAction Failing(string failure, WorkflowFailurePolicy policy) => failure switch
-    {
-        "throws" => new WorkflowAction { Type = "ThrowingRunner", OnFailure = policy },
-        "returns a failure" => new WorkflowAction { Type = "HookedRunner", OnFailure = policy },
-        "has no handler" => new WorkflowAction { Type = "NoSuchAction", OnFailure = policy },
-        "holds a credential that cannot be decrypted" => new WorkflowAction
-        {
-            Type = WorkflowStopHarness.Counting,
-            OnFailure = policy,
-            // An envelope written under a key this host does not have, as after a changed Secrets:Key.
-            Parameters = new Dictionary<string, string>
-            {
-                ["ApiKey"] = AesGcmEnvelope.VersionPrefix
-                    + AesGcmEnvelope.Protect(AesGcmEnvelope.DeriveKey("a key this host does not have"), "sk_test"),
-            },
-        },
-        _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, "not a failure this test knows"),
-    };
-
-    private static WorkflowAction Keyed(string key) => new()
-    {
-        Type = WorkflowStopHarness.Counting,
-        Parameters = new Dictionary<string, string> { ["IdempotencyKey"] = key },
     };
 
     private static Content NewEntry(string contentType) => new()

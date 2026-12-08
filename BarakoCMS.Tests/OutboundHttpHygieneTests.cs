@@ -81,7 +81,7 @@ public class OutboundHttpHygieneTests
             AllowingGuard(),
             NullLogger<WebhookAction>.Instance);
 
-        await action.ExecuteAsync(
+        await action.RunAsync(
             new Dictionary<string, string> { ["Url"] = "https://webhook.example/hook" },
             new Content { Id = Guid.NewGuid(), ContentType = "post", Sensitivity = SensitivityLevel.Sensitive },
             TestContext.Current.CancellationToken);

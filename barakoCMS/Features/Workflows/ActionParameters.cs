@@ -6,7 +6,7 @@ namespace barakoCMS.Features.Workflows;
 /// Resolves an action's {{...}} parameters, encoding each value for where that parameter ends up.
 /// </summary>
 /// <remarks>
-/// The engine, the runner, the dry run and a conditional's children all go through here, so an
+/// The runner, the dry run and a conditional's children all go through here, so an
 /// email's body is escaped the same way whichever path sent it.
 /// </remarks>
 internal static class ActionParameters
@@ -65,7 +65,7 @@ internal static class ActionParameters
     public static bool ReadsStepOutputsItself(string actionType, string parameter) =>
         actionType == "Email" && parameter.Equals(Actions.EmailAction.AttachmentsParameter, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The parameter the runner and the engine use to tell an action which trigger fired.</summary>
+    /// <summary>The parameter the runner uses to tell an action which trigger fired.</summary>
     public const string TriggerEventParameter = "TriggerEvent";
 
     /// <summary>

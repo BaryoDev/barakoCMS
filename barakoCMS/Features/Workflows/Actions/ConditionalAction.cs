@@ -34,13 +34,6 @@ internal class ConditionalAction : IWorkflowAction
     /// <inheritdoc />
     public string Type => "Conditional";
 
-    /// <summary>
-    /// Only here because the interface still declares it. <see cref="RunAsync"/> is the contract
-    /// this action implements, and delegating keeps a caller on the older path behaving the same.
-    /// </summary>
-    public Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
-
     /// <inheritdoc />
     /// <remarks>
     /// Before this (#572), a failing child was logged and dropped: the conditional reported success

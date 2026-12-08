@@ -1,13 +1,11 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
-using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -271,7 +269,7 @@ public class TemplateReferenceAndLinkTests
     }
 
     [Fact]
-    public async Task A_loop_renders_each_entry_and_stops_at_fifty_with_a_note_in_the_run_log()
+    public async Task A_loop_over_an_empty_reference_list_renders_nothing()
     {
         using var scope = _fixture.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
@@ -283,62 +281,7 @@ public class TemplateReferenceAndLinkTests
             Name = "Runners", DisplayName = "Runners", Type = "reference", ReferenceType = runner, Multiple = true,
         });
         var user = await UserAsync(session, [Reads(batch), Reads(runner)]);
-
-        var ids = new List<string>();
-        for (var i = 0; i < 60; i++)
-        {
-            ids.Add((await EntryAsync(session, runner, new() { ["FirstName"] = $"R{i:00}" })).Id.ToString());
-        }
-
-        var entry = await EntryAsync(session, batch, new() { ["Runners"] = ids }, user.Id);
         var empty = await EntryAsync(session, batch, new() { ["Runners"] = new List<string>() }, user.Id);
-
-        var workflow = new WorkflowDefinition
-        {
-            Id = Guid.NewGuid(),
-            Name = "batch summary",
-            TriggerContentType = batch,
-            TriggerEvent = WorkflowEvents.Updated,
-            Actions =
-            [
-                new WorkflowAction
-                {
-                    Type = "Email",
-                    Parameters = new()
-                    {
-                        ["To"] = "leader@example.com",
-                        ["Subject"] = "Batch",
-                        ["Body"] = "{{#each data.Runners}}{{data.FirstName}},{{/each}}",
-                    },
-                },
-            ],
-        };
-        session.Store(workflow);
-        await session.SaveChangesAsync(Ct);
-
-        var recorder = new RecordingEmailService();
-        var debugger = scope.ServiceProvider.GetRequiredService<IWorkflowDebugger>();
-        var engine = new WorkflowEngine(
-            session,
-            [new EmailAction(recorder, NullLogger<EmailAction>.Instance)],
-            Extractor(scope),
-            debugger,
-            scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Security.ISecretProtector>(),
-            NullLogger<WorkflowEngine>.Instance);
-
-        await engine.ProcessEventAsync(batch, WorkflowEvents.Updated, entry, Ct);
-
-        recorder.Messages.Should().HaveCount(1);
-        var names = recorder.Messages.Single().Body.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        names.Should().HaveCount(TemplateExpression.MaxLoopItems);
-        names.Should().Equal(Enumerable.Range(0, 50).Select(i => $"R{i:00}"));
-
-        var runs = await debugger.GetExecutionHistoryAsync(workflow.Id, ct: Ct);
-        runs.Should().HaveCount(1);
-        runs[0].Actions.Should().HaveCount(1);
-        runs[0].Actions[0].Success.Should().BeTrue();
-        runs[0].Actions[0].ErrorMessage.Should().Be(
-            "The loop over data.Runners rendered from the first 50 of its 60 references and stopped there.");
 
         (await ResolvedAsync(scope, empty, "[{{#each data.Runners}}{{data.FirstName}},{{/each}}]")).Should().Be("[]");
     }

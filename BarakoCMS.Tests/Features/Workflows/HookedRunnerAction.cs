@@ -21,9 +21,6 @@ internal sealed class HookedRunnerAction : barakoCMS.Features.Workflows.IWorkflo
 
     public string Type => "HookedRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        RunAsync(parameters, content, ct);
-
     public async Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, Content content, CancellationToken ct)
     {

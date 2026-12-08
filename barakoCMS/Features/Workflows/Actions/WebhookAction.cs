@@ -79,10 +79,6 @@ internal class WebhookAction : IWorkflowAction
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => await RunAsync(parameters, content, ct);
-
-    /// <inheritdoc />
     /// <remarks>
     /// Every way a delivery can fail here is an expected outcome of a configured target rather than
     /// a defect, so each one is a reason on the result. They used to be log lines and nothing else,
@@ -145,9 +141,9 @@ internal class WebhookAction : IWorkflowAction
         var (secret, secretRefusal) = await UnprotectSecretAsync(parameters, url, delivery, ct);
         if (secretRefusal is not null) return secretRefusal;
 
-        // From the session and never from the parameters, which a workflow author writes. The runner,
-        // the engine and a Conditional's children all build this action in a scope opened for the
-        // run's tenant, so this is the partition the workflow fired in and the one the delivery row
+        // From the session and never from the parameters, which a workflow author writes. The runner and
+        // a Conditional's children build this action in a scope opened for the run's
+        // tenant, so this is the partition the workflow fired in and the one the delivery row
         // is stored in. Marten's marker for the default partition goes out as "default". Read once,
         // so the body and the header carry one value.
         var tenant = TenantScopes.SlugFor(_session.TenantId);
@@ -412,8 +408,8 @@ internal class WebhookAction : IWorkflowAction
     /// </summary>
     /// <remarks>
     /// The runner supplies <c>RunId</c>, <c>WorkflowId</c>, <c>TriggerEvent</c> and <c>Attempt</c>
-    /// the same way it supplies <c>IdempotencyKey</c>. An action invoked some other way, the legacy
-    /// engine or a test, leaves them out and the row still gets written with what is known.
+    /// the same way it supplies <c>IdempotencyKey</c>. An action invoked some other way, such as a
+    /// test, leaves them out and the row still gets written with what is known.
     /// </remarks>
     private static WebhookDelivery NewDelivery(IReadOnlyDictionary<string, string> parameters, string redactedUrl)
     {

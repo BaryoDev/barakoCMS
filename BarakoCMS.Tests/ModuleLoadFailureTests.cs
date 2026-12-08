@@ -25,6 +25,12 @@ public class ModuleLoadFailureTests
     // endpoint scan skips it.
     private static readonly Assembly Broken = Assembly.LoadFrom(Path.Combine(FixtureDirectory, "Barako.Fixture.Broken.dll"));
 
+    // Built against BarakoCMS.Abstractions 5.10.0, where IWorkflowAction still has ExecuteAsync and
+    // a default RunAsync. Its module loads, and its action, which implements only ExecuteAsync, does
+    // not. The same applies to any process that loads it: it defines a module, so the endpoint scan
+    // skips it.
+    private static readonly Assembly OldAction = Assembly.LoadFrom(Path.Combine(FixtureDirectory, "Barako.Fixture.OldAction.dll"));
+
     private static IConfiguration Config(params (string Key, string Value)[] settings)
     {
         var pairs = new Dictionary<string, string?>
@@ -62,6 +68,51 @@ public class ModuleLoadFailureTests
             .Select(e => e.RenderMessage())
             .Should().Contain(m => m.Contains("Barako.Fixture.Broken") && m.Contains("barakoCMS.Models.NeverShipped"),
                 "discovery warns when it skips the assembly, before anything can throw");
+    }
+
+    /// <summary>
+    /// A module built for 5.x whose workflow action implements only <c>ExecuteAsync</c> has nothing
+    /// to run once that member is gone, and the host says so at load rather than when a workflow
+    /// reaches the action.
+    /// </summary>
+    [Fact]
+    public void Enabling_a_module_whose_workflow_action_implements_only_ExecuteAsync_names_the_assembly_and_the_action()
+    {
+        var sink = new LegacyModuleHostTests.CollectingSink();
+        var services = new ServiceCollection();
+
+        Action act;
+        using (sink.Installed())
+        {
+            act = () => services.AsDevelopmentHost().AddBarakoCMS(
+                Config(("BarakoCMS:Modules:Enabled", "OldActionFixture")),
+                modules =>
+                {
+                    modules.Discover = false;
+                    modules.DiscoverFrom(OldAction);
+                });
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage("*'OldActionFixture'*")
+                .WithMessage("*Barako.Fixture.OldAction*Barako.Fixture.OldAction.OldShapeAction*");
+        }
+
+        sink.Events.Where(e => e.Level == LogEventLevel.Warning)
+            .Select(e => e.RenderMessage())
+            .Should().Contain(m => m.Contains("Barako.Fixture.OldAction") && m.Contains("Barako.Fixture.OldAction.OldShapeAction"),
+                "discovery warns with the assembly and the action type that cannot load");
+    }
+
+    [Fact]
+    public void Adding_a_module_whose_workflow_action_implements_only_ExecuteAsync_is_refused()
+    {
+        var module = (IBarakoModule)Activator.CreateInstance(
+            OldAction.GetType("Barako.Fixture.OldAction.OldActionFixtureModule", throwOnError: true)!)!;
+
+        var act = () => new BarakoModuleBuilder().Add(module);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Barako.Fixture.OldAction*Barako.Fixture.OldAction.OldShapeAction*cannot load*");
     }
 
     [Fact]

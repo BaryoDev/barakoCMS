@@ -23,9 +23,6 @@ internal sealed class BrokenConstructorAction : IWorkflowAction
 
     public string Type => "BrokenConstructor";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        Task.CompletedTask;
-
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         Task.FromResult(WorkflowActionResult.Success());
 }
@@ -159,16 +156,12 @@ public class WorkflowActionBuildFailureTests
     }
 
     [Fact]
-    public void The_workflow_engine_and_registry_can_be_built_on_that_host()
+    public void The_registry_can_be_built_on_that_host()
     {
         using var scope = Host().Services.CreateScope();
 
-#pragma warning disable CS0618 // IWorkflowEngine is obsolete and still tested until it is removed in 6.0
-        var engine = () => scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();
-#pragma warning restore CS0618
         var registry = () => scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Services.IWorkflowPluginRegistry>();
 
-        engine.Should().NotThrow();
         registry.Should().NotThrow();
         registry().IsActionRegistered(WorkflowStopHarness.Counting).Should().BeTrue();
     }

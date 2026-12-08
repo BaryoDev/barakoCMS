@@ -50,10 +50,6 @@ internal class PublishAction : IWorkflowAction
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => await RunAsync(parameters, content, ct);
-
-    /// <inheritdoc />
     public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
     {
         var url = parameters.GetValueOrDefault("Url");

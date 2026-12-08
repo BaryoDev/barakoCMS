@@ -15,9 +15,6 @@ internal sealed class ThrowingRunnerAction : barakoCMS.Features.Workflows.IWorkf
 {
     public string Type => "ThrowingRunner";
 
-    public Task ExecuteAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
-        throw new InvalidOperationException("provider rejected sk_live_1234567890");
-
     public Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
         throw new InvalidOperationException("provider rejected sk_live_1234567890");

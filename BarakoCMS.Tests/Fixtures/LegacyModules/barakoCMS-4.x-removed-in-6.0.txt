@@ -1,1 +1,2 @@
 barakoCMS.Infrastructure.Middleware.PerformanceMiddleware  #1384
+barakoCMS.Features.Workflows.IWorkflowEngine  #1384
