@@ -35,9 +35,9 @@ internal class Endpoint(
 
     public override async Task OnBeforeHandleAsync(MagicLinkConfirmRequest req, CancellationToken ct)
     {
-        if (!await TenantSignIn.AllowsAsync(session, tenant.Slug, TenantSignInPolicy.Otp, ct))
+        if (!await TenantSignIn.AllowsMagicLinkAsync(session, tenant.Slug, ct))
         {
-            ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.Otp), 403);
+            ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.MagicLink), 403);
         }
     }
 

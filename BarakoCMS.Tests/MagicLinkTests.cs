@@ -77,17 +77,42 @@ public class MagicLinkTests
             .OrderByDescending(t => t.CreatedAt).FirstOrDefault();
     }
 
-    private Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null)
+    private Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null, string? tenant = null)
     {
         var req = new HttpRequestMessage(method, path);
         if (body is not null) req.Content = JsonContent.Create(body);
         req.Headers.Add(TestRemoteIpFilter.Header, _ip);
+        if (tenant is not null) req.Headers.Add("X-Tenant", tenant);
         return _client.SendAsync(req);
     }
 
-    private Task<HttpResponseMessage> Confirm(string token) => Send(HttpMethod.Post, ConfirmPath, new { token });
+    private Task<HttpResponseMessage> Confirm(string token, string? tenant = null) =>
+        Send(HttpMethod.Post, ConfirmPath, new { token }, tenant);
 
-    private Task<HttpResponseMessage> Request(string email) => Send(HttpMethod.Post, RequestPath, new { email });
+    private Task<HttpResponseMessage> Request(string email, string? tenant = null) =>
+        Send(HttpMethod.Post, RequestPath, new { email }, tenant);
+
+    private Task<HttpResponseMessage> Page(string token, string? tenant = null) =>
+        Send(HttpMethod.Get, $"{ConfirmPath}?token={Uri.EscapeDataString(token)}", tenant: tenant);
+
+    /// <summary>A tenant whose sign-in policy names <paramref name="methods"/>, and a member of it who may sign in there.</summary>
+    private async Task<(string Slug, string Email)> TenantWithMemberAsync(params string[] methods)
+    {
+        var slug = $"ml-{Guid.NewGuid():N}"[..16];
+        var email = await SeedUserAsync();
+        using var scope = _factory.Services.CreateScope();
+        var s = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var userId = (await s.Query<User>().FirstAsync(u => u.Email == email, TestContext.Current.CancellationToken)).Id;
+        var role = new Role { Id = Guid.NewGuid(), Name = $"member-{Guid.NewGuid():N}"[..16], TenantSlug = slug };
+        s.Store(role);
+        s.Store(new Tenant { Id = Guid.NewGuid(), Slug = slug, Name = slug, SignIn = new TenantSignInPolicy { Methods = methods.ToList() } });
+        s.Store(new Membership
+        {
+            Id = Guid.NewGuid(), UserId = userId, TenantSlug = slug, Status = MembershipStatus.Active, RoleIds = [role.Id],
+        });
+        await s.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return (slug, email);
+    }
 
     [Fact]
     public async Task A_link_signs_in_once_and_a_second_use_is_refused()
@@ -136,7 +161,7 @@ public class MagicLinkTests
         var email = await SeedUserAsync();
         var token = await SeedLinkAsync(email);
 
-        var page = await Send(HttpMethod.Get, $"{ConfirmPath}?token={Uri.EscapeDataString(token)}");
+        var page = await Page(token);
 
         page.StatusCode.Should().Be(HttpStatusCode.OK);
         page.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
@@ -205,5 +230,93 @@ public class MagicLinkTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await LoadByEmailAsync(email))!.Consumed.Should().BeFalse("a refused link is not spent");
+    }
+
+    [Theory]
+    [InlineData("password")]
+    [InlineData("social")]
+    public async Task A_tenant_that_names_neither_magic_link_nor_otp_refuses_a_request_and_issues_nothing(string only)
+    {
+        var (slug, email) = await TenantWithMemberAsync(only);
+
+        var response = await Request(email, slug);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))
+            .Should().Contain("This tenant does not allow magic-link sign-in.");
+        (await LoadByEmailAsync(email)).Should().BeNull("a refused request writes no link");
+    }
+
+    [Fact]
+    public async Task A_tenant_that_names_neither_refuses_the_confirm_POST_and_does_not_spend_a_link_issued_earlier()
+    {
+        var (slug, email) = await TenantWithMemberAsync(TenantSignInPolicy.Password);
+        var token = await SeedLinkAsync(email, tenantSlug: slug);
+
+        var response = await Confirm(token, slug);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))
+            .Should().Contain("This tenant does not allow magic-link sign-in.").And.NotContain("refreshToken");
+        (await LoadByEmailAsync(email))!.Consumed.Should().BeFalse("a refused confirm leaves the link as it was");
+    }
+
+    [Fact]
+    public async Task A_tenant_that_names_neither_refuses_the_confirm_GET()
+    {
+        var (slug, email) = await TenantWithMemberAsync(TenantSignInPolicy.Password);
+        var token = await SeedLinkAsync(email, tenantSlug: slug);
+
+        var response = await Page(token, slug);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().NotContain("<form");
+    }
+
+    [Fact]
+    public async Task A_tenant_that_names_magic_link_gets_links_and_no_codes()
+    {
+        var (slug, email) = await TenantWithMemberAsync(TenantSignInPolicy.Password, TenantSignInPolicy.MagicLink);
+        var mail = _host.Services.GetRequiredService<RecordingEmailService>();
+
+        (await Request(email, slug)).StatusCode.Should().Be(HttpStatusCode.OK);
+        await RecordingEmailService.WaitForAsync(() => mail.LastVerificationTokenFor(email) is not null);
+        var token = mail.LastVerificationTokenFor(email);
+
+        token.Should().NotBeNullOrEmpty();
+        (await LoadByEmailAsync(email))!.TenantSlug.Should().Be(slug);
+        (await Page(token!, slug)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var signedIn = await Confirm(token!, slug);
+        signedIn.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await signedIn.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Contain("refreshToken");
+
+        var code = await Send(HttpMethod.Post, "/api/auth/otp/request", new { email }, slug);
+        code.StatusCode.Should().Be(HttpStatusCode.Forbidden, "naming magic-link without otp turns codes off");
+    }
+
+    [Fact]
+    public async Task A_tenant_that_names_only_otp_keeps_its_links()
+    {
+        var (slug, email) = await TenantWithMemberAsync(TenantSignInPolicy.Otp);
+        var token = await SeedLinkAsync(email, tenantSlug: slug);
+
+        var page = await Page(token, slug);
+        var confirm = await Confirm(token, slug);
+        // Last, because a request spends any link still outstanding for the address.
+        var request = await Request(email, slug);
+
+        page.StatusCode.Should().Be(HttpStatusCode.OK, "a stored list that predates the magic-link id keeps working");
+        confirm.StatusCode.Should().Be(HttpStatusCode.OK);
+        request.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LoadByEmailAsync(email))!.Consumed.Should().BeFalse("the request issued a new link");
+    }
+
+    [Fact]
+    public async Task A_tenant_that_names_no_methods_allows_links_and_codes()
+    {
+        var (slug, email) = await TenantWithMemberAsync();
+
+        (await Request(email, slug)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Send(HttpMethod.Post, "/api/auth/otp/request", new { email }, slug)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 }

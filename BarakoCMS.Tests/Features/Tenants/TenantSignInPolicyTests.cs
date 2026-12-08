@@ -286,7 +286,41 @@ public class TenantSignInPolicyTests
         var set = await SetAsync(slug, new { methods = new[] { "fax" } });
 
         set.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await set.Content.ReadAsStringAsync(Ct)).Should().Contain("A sign-in method is one of: password, otp, social");
+        (await set.Content.ReadAsStringAsync(Ct)).Should().Contain("A sign-in method is one of: password, otp, social, magic-link");
+    }
+
+    [Fact]
+    public async Task The_magic_link_id_is_accepted_on_a_tenant_write_and_read_back()
+    {
+        var slug = await TenantAsync(new TenantSignInPolicy());
+
+        var set = await SetAsync(slug, new { methods = new[] { "Magic-Link", "password" } });
+
+        set.StatusCode.Should().Be(HttpStatusCode.OK, await set.Content.ReadAsStringAsync(Ct));
+        var signIn = (await set.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("signIn");
+        signIn.GetProperty("methods").EnumerateArray().Select(e => e.GetString()).Should().Equal("magic-link", "password");
+    }
+
+    [Theory]
+    [InlineData(new string[0], true)]
+    [InlineData(new[] { "magic-link" }, true)]
+    [InlineData(new[] { "MAGIC-LINK", "password" }, true)]
+    [InlineData(new[] { "otp" }, true)]
+    [InlineData(new[] { "password", "otp" }, true)]
+    [InlineData(new[] { "password" }, false)]
+    [InlineData(new[] { "social", "password" }, false)]
+    public void Links_are_allowed_by_the_magic_link_id_or_by_otp_and_an_empty_list_allows_them(string[] methods, bool allowed)
+    {
+        new TenantSignInPolicy { Methods = methods.ToList() }.AllowsMagicLink().Should().Be(allowed);
+    }
+
+    [Fact]
+    public void Naming_magic_link_does_not_allow_codes()
+    {
+        var policy = new TenantSignInPolicy { Methods = ["magic-link"] };
+
+        policy.AllowsMagicLink().Should().BeTrue();
+        policy.Allows(TenantSignInPolicy.Otp).Should().BeFalse("links and codes are separate methods");
     }
 
     [Fact]

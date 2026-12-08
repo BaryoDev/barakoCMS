@@ -23,6 +23,23 @@ public static class TenantSignIn
     }
 
     /// <summary>
+    /// Whether an emailed sign-in link may be requested or spent in the tenant, by
+    /// <see cref="TenantSignInPolicy.AllowsMagicLink"/>. The default tenant and a slug nobody
+    /// registered allow it, as they allow every built-in method.
+    /// </summary>
+    public static async Task<bool> AllowsMagicLinkAsync(IQuerySession session, string? tenantSlug, CancellationToken ct)
+    {
+        var slug = TenantSlugs.Normalise(tenantSlug);
+        if (slug == Tenant.DefaultSlug)
+        {
+            return true;
+        }
+
+        var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug, ct);
+        return tenant is null || tenant.SignIn.AllowsMagicLink();
+    }
+
+    /// <summary>
     /// Whether the tenant names <paramref name="method"/>. For a method a module adds, which is off
     /// until named. The default tenant and a slug nobody registered name nothing, so this is false. So is a tenant that is not active.
     /// </summary>
