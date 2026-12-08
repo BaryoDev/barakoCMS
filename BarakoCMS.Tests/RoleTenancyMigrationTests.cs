@@ -497,7 +497,7 @@ public class RoleTenancyMigrationTests
 
         var defaults = barakoCMS.Modules.CapabilityDefaults.For("view_audit_log")
             .GrantedTo(new SeededRole(seededId, name), new SeededRole(Guid.NewGuid(), lookalike));
-        await defaults.GrantAsync(session, Ct);
+        await defaults.GrantAsync(new barakoCMS.Modules.ModuleSeedContext(session, scope.ServiceProvider), Ct);
         await session.SaveChangesAsync(Ct);
 
         var seeded = await session.LoadAsync<Role>(seededId, Ct);

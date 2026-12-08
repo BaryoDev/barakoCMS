@@ -262,22 +262,10 @@ public static class ServiceCollectionExtensions
         // version core cannot honour is refused here rather than allowed to half-configure and fail
         // somewhere that does not name it. Discovered modules go through the same check as added
         // ones, and only the enabled ones are checked: a module switched off cannot fail anything.
-        var unsupported = modules
-            .Where(m => m.ContractVersion != 0
-                        && (m.ContractVersion < ModuleContract.MinimumSupported
-                            || m.ContractVersion > ModuleContract.Version))
-            .Select(m => $"{m.Name} (declares contract v{m.ContractVersion})")
-            .ToList();
-
-        if (unsupported.Count > 0)
+        if (ContractRefusal(modules) is { } refusal)
         {
-            throw new InvalidOperationException(
-                $"This barakoCMS implements module contract v{ModuleContract.Version} and supports "
-                + $"v{ModuleContract.MinimumSupported} through v{ModuleContract.Version}. Refusing to load: "
-                + string.Join(", ", unsupported)
-                + ". Update the module, or run a core that implements its contract version.");
+            throw new InvalidOperationException(refusal);
         }
-
 
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
         foreach (var module in modules)
@@ -286,6 +274,41 @@ public static class ServiceCollectionExtensions
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
+    }
+
+    /// <summary>
+    /// The message that refuses the modules whose declared contract version this core cannot honour,
+    /// or null when there are none. A module built against an older contract is told what to do,
+    /// because it was written against members this core no longer has and would otherwise fail at
+    /// its first call to one of them.
+    /// </summary>
+    internal static string? ContractRefusal(IReadOnlyList<IBarakoModule> modules)
+    {
+        var unsupported = modules
+            .Where(m => m.ContractVersion != 0
+                        && (m.ContractVersion < ModuleContract.MinimumSupported
+                            || m.ContractVersion > ModuleContract.Version))
+            .Select(m => $"{m.Name} (declares contract v{m.ContractVersion})")
+            .ToList();
+
+        if (unsupported.Count == 0)
+        {
+            return null;
+        }
+
+        var tooOld = modules.Any(m => m.ContractVersion != 0 && m.ContractVersion < ModuleContract.MinimumSupported);
+        var advice = tooOld
+            ? ". A module built against an older contract has to be rebuilt against the "
+              + "BarakoCMS.Abstractions package this core ships with: contract v2 removed "
+              + "ConfigureMarten, the Marten-typed SeedAsync, the session overloads of "
+              + "CapabilityDefaults.GrantAsync and the session on the content hook context "
+              + "(see docs/upgrading-to-6.0.md). Or run a core that implements its contract version."
+            : ". Update the module, or run a core that implements its contract version.";
+
+        return $"This barakoCMS implements module contract v{ModuleContract.Version} and supports "
+               + $"v{ModuleContract.MinimumSupported} through v{ModuleContract.Version}. Refusing to load: "
+               + string.Join(", ", unsupported)
+               + advice;
     }
 
     /// <summary>One module's services, then the workflow actions it adds under its own name.</summary>
@@ -1600,23 +1623,10 @@ public static class ServiceCollectionExtensions
             options.Listeners.Add(new barakoCMS.Infrastructure.Tracing.EventOriginListener());
 
             // Each module registers its own document types through a surface that only accepts
-            // types it ships. ConfigureMarten still runs for modules that predate ConfigureSchema,
-            // and is warned about, because removing it inside a major would break them silently.
+            // types it ships.
             foreach (var module in modules)
             {
                 module.ConfigureSchema(new ModuleSchema(options, module));
-
-#pragma warning disable CS0618 // deliberately calling the obsolete hook during its deprecation window
-                if (OverridesConfigureMarten(module))
-                {
-                    Log.Warning(
-                        "Module {Module} uses the deprecated ConfigureMarten(StoreOptions), which can "
-                        + "reach core's documents and the event store. Move to ConfigureSchema(IModuleSchema); "
-                        + "ConfigureMarten is removed in barakoCMS 6.0.",
-                        module.Name);
-                }
-                module.ConfigureMarten(options);
-#pragma warning restore CS0618
             }
 
             AddCounterTables(options);
@@ -3065,28 +3075,4 @@ public static class ServiceCollectionExtensions
 
     /// <summary>The unique index on a membership's user and tenant, named as the 4.7.0 migration creates it.</summary>
     internal const string MembershipUniqueIndex = "mt_doc_memberships_uidx_user_id_tenant_slug";
-
-    /// <summary>
-    /// Whether a module actually implements the deprecated hook, rather than inheriting the
-    /// interface's no-op default.
-    /// </summary>
-    /// <remarks>
-    /// Checked through the interface map rather than <c>GetMethod</c>: a default interface
-    /// implementation is not a member of the implementing type, so <c>GetMethod("ConfigureMarten")</c>
-    /// returns null both for a module that did not override it and for one that implemented it
-    /// explicitly. The map says which method actually runs.
-    ///
-    /// Only decides whether to warn. Getting it wrong costs a log line, never behaviour.
-    /// </remarks>
-    internal static bool OverridesConfigureMarten(IBarakoModule module)
-    {
-        var map = module.GetType().GetInterfaceMap(typeof(IBarakoModule));
-        for (var i = 0; i < map.InterfaceMethods.Length; i++)
-        {
-            if (map.InterfaceMethods[i].Name != nameof(IBarakoModule.ConfigureMarten))
-                continue;
-            return map.TargetMethods[i].DeclaringType != typeof(IBarakoModule);
-        }
-        return false;
-    }
 }

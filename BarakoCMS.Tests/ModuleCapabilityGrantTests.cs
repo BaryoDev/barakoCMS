@@ -8,87 +8,15 @@ using Xunit;
 namespace BarakoCMS.Tests;
 
 /// <summary>
-/// <see cref="ModuleCapabilities.GrantAsync"/>, the grant keyed on role names. It is obsolete and
-/// still ships, so what it did is still held here. <see cref="ModuleCapabilityDefaultsTests"/>
-/// covers the declaration keyed on seeded role ids that the modules use now.
+/// What the first-party modules grant at seed. <see cref="ModuleCapabilityDefaultsTests"/> covers
+/// the declaration keyed on seeded role ids that the modules use.
 /// </summary>
-#pragma warning disable CS0618 // the name-keyed overload is the subject of the first three tests
 [Collection("Integration1")]
 public class ModuleCapabilityGrantTests
 {
     private readonly IntegrationTestFixture _factory;
 
     public ModuleCapabilityGrantTests(IntegrationTestFixture factory) => _factory = factory;
-
-    [Fact]
-    public async Task It_adds_the_capabilities_to_a_role_that_exists()
-    {
-        var name = await SeedRoleAsync("cap_already_here");
-
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-
-        var changed = await ModuleCapabilities.GrantAsync(
-            session, [name], ["cap_one", "cap_two"], TestContext.Current.CancellationToken);
-        await session.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        changed.Should().Be(1);
-        (await LoadAsync(name)).SystemCapabilities.Should()
-            .BeEquivalentTo(["cap_already_here", "cap_one", "cap_two"],
-                "the names it had are kept and the module's are added");
-    }
-
-    /// <summary>
-    /// A second run changes nothing, so a restart is not a write and a name is not duplicated.
-    /// </summary>
-    [Fact]
-    public async Task Running_it_twice_changes_nothing_the_second_time()
-    {
-        var name = await SeedRoleAsync();
-
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-
-        (await ModuleCapabilities.GrantAsync(session, [name], ["cap_one"], TestContext.Current.CancellationToken))
-            .Should().Be(1, "the first run has something to do, or the second proves nothing");
-        await session.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        using var second = _factory.Services.CreateScope();
-        var again = second.ServiceProvider.GetRequiredService<IDocumentSession>();
-
-        (await ModuleCapabilities.GrantAsync(again, [name], ["cap_one"], TestContext.Current.CancellationToken))
-            .Should().Be(0);
-
-        (await LoadAsync(name)).SystemCapabilities.Should().ContainSingle(c => c == "cap_one");
-    }
-
-    /// <summary>
-    /// A role the host never seeded is skipped, not created.
-    /// </summary>
-    /// <remarks>
-    /// A module does not know whether the host seeded the system roles at all. Inventing an "Admin"
-    /// on a deployment that deliberately has none would be a module granting itself access to a role
-    /// nobody made.
-    /// </remarks>
-    [Fact]
-    public async Task A_role_that_does_not_exist_is_skipped_rather_than_created()
-    {
-        var missing = $"Never Seeded {Guid.NewGuid():N}";
-
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-
-        var changed = await ModuleCapabilities.GrantAsync(
-            session, [missing], ["cap_one"], TestContext.Current.CancellationToken);
-        await session.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        changed.Should().Be(0);
-
-        using var check = _factory.Services.CreateScope();
-        var found = await check.ServiceProvider.GetRequiredService<IQuerySession>()
-            .Query<Role>().FirstOrDefaultAsync(r => r.Name == missing, TestContext.Current.CancellationToken);
-        found.Should().BeNull("no role was invented");
-    }
 
     /// <summary>
     /// Every module that gates on a capability grants it at seed, so nothing is left reachable only

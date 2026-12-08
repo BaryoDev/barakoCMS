@@ -28,7 +28,7 @@ public class ParentReferenceLockTests
     private static string NewType() => $"parentlock-{Guid.NewGuid():N}";
 
     private static ContentLifecycleContext ContextFor(IDocumentSession session, string type, Guid id, Guid parent, bool keepsParent) =>
-        new()
+        new(session)
         {
             ContentType = type,
             EntryId = id,
@@ -36,9 +36,6 @@ public class ParentReferenceLockTests
             Existing = keepsParent
                 ? new Dictionary<string, object> { [Field] = parent.ToString() }
                 : new Dictionary<string, object>(),
-#pragma warning disable CS0618
-            Session = session,
-#pragma warning restore CS0618
             UserId = Guid.NewGuid(),
             Transition = new ContentTransition("publish", "Draft", "Published"),
         };
@@ -210,5 +207,7 @@ public class ParentReferenceLockTests
                 property.GetValue(copy).Should().BeSameAs(value, $"{property.Name} is carried over, not rebuilt");
             }
         }
+
+        copy.WriteSession.Should().BeSameAs(original.WriteSession, "the walk has to run in the write's own transaction");
     }
 }

@@ -34,11 +34,11 @@ public static class ModuleContract
     /// The contract version this core implements. Compare against
     /// <see cref="IBarakoModule.ContractVersion"/> to see what a module was written for.
     /// </summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>
     /// The oldest contract version this core still accepts. Modules declaring an older one are
     /// refused rather than loaded and left to fail somewhere less obvious.
     /// </summary>
-    public const int MinimumSupported = 1;
+    public const int MinimumSupported = 2;
 }

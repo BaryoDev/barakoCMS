@@ -32,7 +32,7 @@ public class ModuleEnablementTests
     {
         public string Name => "Alpha";
         public bool Seeded { get; private set; }
-        public Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
+        public Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
         {
             Seeded = true;
             return Task.CompletedTask;
@@ -43,7 +43,7 @@ public class ModuleEnablementTests
     {
         public string Name => "Bravo";
         public bool Seeded { get; private set; }
-        public Task SeedAsync(IDocumentSession session, IServiceProvider services, CancellationToken ct)
+        public Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
         {
             Seeded = true;
             return Task.CompletedTask;

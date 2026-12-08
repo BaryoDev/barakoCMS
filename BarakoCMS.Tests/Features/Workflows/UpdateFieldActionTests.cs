@@ -608,7 +608,7 @@ public class UpdateFieldActionTests
     {
         public string ContentType => contentType;
 
-        public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
+        public Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
             context.Data["Stamp"] = "stamped by hook";
             return Task.FromResult<IReadOnlyList<string>>([]);

@@ -69,9 +69,6 @@ public sealed class ParentReferenceHook : IContentLifecycleHook
     /// <summary>The most ancestors an entry may have, and so the most entries the walk reads.</summary>
     public int MaxDepth { get; }
 
-    public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct) =>
-        CheckAsync(context, context.EntryId, ct);
-
     public Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct) =>
         CheckAsync(context, context?.EntryId, ct);
 

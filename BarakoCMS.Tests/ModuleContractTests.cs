@@ -94,6 +94,33 @@ public class ModuleContractTests
               + "than left to be discovered when they diverge");
     }
 
+    /// <summary>
+    /// A module built against contract 1 overrides members this core no longer has. Its
+    /// <c>ContractVersion</c> was inlined at compile time, so it still says 1, and that is what lets
+    /// the host refuse it at start instead of letting it fail at its first call to a removed member.
+    /// </summary>
+    [Fact]
+    public void A_module_built_against_the_first_contract_is_refused_at_start_and_told_what_to_do()
+    {
+        var act = () => Build(new Mod { Name = "BuiltAgainstOne", Declared = 1 });
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*BuiltAgainstOne*", "the message has to name the module")
+            .WithMessage("*declares contract v1*", "and the version it declared")
+            .WithMessage("*ConfigureMarten*", "and say which members went, so the author knows it is not a mistake")
+            .WithMessage("*docs/upgrading-to-6.0.md*", "and where the replacements are")
+            .WithMessage("*BarakoCMS.Abstractions*", "and what to rebuild against");
+    }
+
+    [Fact]
+    public void A_module_from_the_future_is_not_told_to_rebuild_against_an_older_contract()
+    {
+        var act = () => Build(new Mod { Name = "TooNewToo", Declared = ModuleContract.Version + 1 });
+
+        var message = act.Should().Throw<InvalidOperationException>().Which.Message;
+        message.Should().NotContain("ConfigureMarten", "the removal advice is for a module that is too old");
+    }
+
     [Fact]
     public void The_contract_version_is_not_the_cms_version()
     {

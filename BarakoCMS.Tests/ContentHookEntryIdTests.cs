@@ -70,7 +70,7 @@ public class ContentHookEntryIdTests
 
         public string ContentType => TypeName;
 
-        public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct)
+        public Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
             var marker = context.Data.TryGetValue("Title", out var title) ? title?.ToString() ?? "" : "";
             _recorder.Add(marker, new Seen(context.EntryId, context.IsCreate));
