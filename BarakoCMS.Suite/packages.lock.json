@@ -778,7 +778,7 @@
         "dependencies": {
           "AWSSDK.S3": "[4.1.4, )",
           "BarakoCMS.Abstractions": "[5.11.0, )",
-          "BarakoCMS.Files": "[5.2.5, )",
+          "BarakoCMS.Files": "[5.2.6, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
         }

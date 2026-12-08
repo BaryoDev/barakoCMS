@@ -47,10 +47,6 @@ public sealed class PageTreeHook : IContentLifecycleHook
     /// </summary>
     public string ContentType => IContentLifecycleHook.AnyType;
 
-    /// <summary>The same check as <see cref="BeforeSaveAsync"/>, for a caller holding the host's own context.</summary>
-    public Task<IReadOnlyList<string>> OnBeforeSaveAsync(ContentLifecycleContext context, CancellationToken ct) =>
-        BeforeSaveAsync(context, ct);
-
     public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
     {
         var options = await PagesSettings.ResolveAsync(context, _deployment, ct);

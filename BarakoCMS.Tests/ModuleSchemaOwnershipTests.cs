@@ -126,6 +126,69 @@ public class ModuleSchemaOwnershipTests
     }
 
     /// <summary>
+    /// A first-party module or hook that implements one of the contract's obsolete members. The
+    /// build refuses a call to such a member, but not an implementation of one, so this is what
+    /// notices a module that still forwards the Marten-typed seed or the hook context's session.
+    /// </summary>
+    [Fact]
+    public void No_first_party_module_or_hook_implements_an_obsolete_contract_member()
+    {
+        // Named so their assemblies are loaded before the scan, and so the scan has a floor.
+        Type[] known =
+        [
+            typeof(BarakoCMS.AI.AiModule),
+            typeof(BarakoCMS.Diagnostics.DiagnosticsModule),
+            typeof(BarakoCMS.Email.Smtp.SmtpEmailModule),
+            typeof(BarakoCMS.ExternalAuth.ExternalAuthModule),
+            typeof(BarakoCMS.FeatureFlags.FeatureFlagsModule),
+            typeof(BarakoCMS.Files.FilesModule),
+            typeof(BarakoCMS.Files.S3.S3FilesModule),
+            typeof(BarakoCMS.Import.ImportModule),
+            typeof(BarakoCMS.Pages.PagesModule),
+            typeof(BarakoCMS.Portability.PortabilityModule),
+            typeof(BarakoCMS.Testing.Fixture.FixtureModule),
+            typeof(BarakoCMS.Pages.PageTreeHook),
+            typeof(BarakoCMS.Testing.Fixture.FixtureAmountHook),
+        ];
+
+        var implementors = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => a.GetName().Name is { } n
+                        && n.StartsWith("BarakoCMS.", StringComparison.Ordinal)
+                        && n is not "BarakoCMS.Abstractions" and not "BarakoCMS.Tests" and not "BarakoCMS.Suite")
+            .SelectMany(LoadableTypes.In)
+            .Where(t => t is { IsClass: true, IsAbstract: false }
+                        && (typeof(IBarakoModule).IsAssignableFrom(t)
+                            || typeof(barakoCMS.Core.Interfaces.IContentLifecycleHook).IsAssignableFrom(t)))
+            .ToList();
+
+        implementors.Should().Contain(known);
+
+        var overridden = new List<string>();
+        foreach (var type in implementors)
+        {
+            foreach (var contract in new[] { typeof(IBarakoModule), typeof(barakoCMS.Core.Interfaces.IContentLifecycleHook) })
+            {
+                if (!contract.IsAssignableFrom(type))
+                {
+                    continue;
+                }
+
+                var map = type.GetInterfaceMap(contract);
+                for (var i = 0; i < map.InterfaceMethods.Length; i++)
+                {
+                    var implemented = map.TargetMethods[i].DeclaringType != contract;
+                    if (implemented && map.InterfaceMethods[i].IsDefined(typeof(ObsoleteAttribute), inherit: false))
+                    {
+                        overridden.Add($"{type.Name}.{map.InterfaceMethods[i].Name}");
+                    }
+                }
+            }
+        }
+
+        overridden.Should().BeEmpty("a first-party module implements the replacement, not the obsolete member");
+    }
+
+    /// <summary>
     /// A module that lists core in EndpointAssemblies still cannot configure core's documents.
     ///
     /// The ownership check used to union EndpointAssemblies into the owned set, so declaring
