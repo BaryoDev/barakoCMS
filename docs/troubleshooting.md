@@ -281,13 +281,16 @@ echoes the `sslmode` value, not the password.
 
 ### A module declares a contract this core does not support
 
-Raised in `ServiceCollectionExtensions`, when modules load.
+Raised in `ModuleContractCheck`, when modules load.
 
-<!-- source: barakoCMS/Extensions/ServiceCollectionExtensions.cs -->
+<!-- source: barakoCMS/Modules/ModuleContractCheck.cs -->
 ```text
-This barakoCMS implements module contract v... and supports v... through v.... Refusing to load:
-Update the module, or run a core that implements its contract version.
+This barakoCMS implements module contract v... and supports v... through v.... Refusing to load: ...
+... must be rebuilt against the BarakoCMS.Abstractions package this core ships with: ...
+... asks for a newer contract than this core implements: update the module, or run a core that implements its contract version.
 ```
+
+A module built against an Abstractions package older than 6.0 is refused the same way, even when it states no contract version.
 
 Fix: update the module, or run a core whose contract range includes it. How the range works is in
 [versioning.md](versioning.md#modules-and-the-core-they-run-on) and in `MODULES.md`.
