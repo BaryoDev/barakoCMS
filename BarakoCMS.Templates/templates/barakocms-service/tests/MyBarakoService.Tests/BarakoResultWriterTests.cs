@@ -1,4 +1,10 @@
 using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Hosting.Server;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using MyBarakoService;
@@ -69,5 +75,40 @@ public class BarakoResultWriterTests
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
             writer.WriteAsync("payResult", new Dictionary<string, object> { ["EntryId"] = "e-1" }, Guid.NewGuid(), "default", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_redirect_is_a_failed_write_and_is_not_followed()
+    {
+        // A real listener, because following a redirect is the HTTP handler's doing and a stub that
+        // replaces the handler would never follow one.
+        var elsewhere = 0;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var server = builder.Build();
+        server.MapPost("/api/contents", () => Results.Redirect("/elsewhere", permanent: false, preserveMethod: true));
+        server.MapPost("/elsewhere", () =>
+        {
+            Interlocked.Increment(ref elsewhere);
+            return Results.Ok();
+        });
+        await server.StartAsync(TestContext.Current.CancellationToken);
+        var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+        var services = new ServiceCollection();
+        services.AddOptions<ServiceOptions>().Configure(o =>
+        {
+            o.BarakoUrl = address;
+            o.ApiKey = Rig.ApiKey;
+        });
+        services.AddBarakoWriteBack();
+        await using var provider = services.BuildServiceProvider();
+        var writer = provider.GetRequiredService<IResultWriter>();
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            writer.WriteAsync("payResult", new Dictionary<string, object> { ["EntryId"] = "e-1" }, Guid.NewGuid(), "default", CancellationToken.None));
+
+        Assert.Equal(0, elsewhere);
+        await server.StopAsync(TestContext.Current.CancellationToken);
     }
 }

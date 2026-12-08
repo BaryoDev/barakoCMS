@@ -24,7 +24,17 @@ public sealed class PayComputeHandler(IResultWriter writer)
 
         var regular = Math.Min(hours, RegularHours);
         var overtime = Math.Max(hours - RegularHours, 0m);
-        var gross = regular * rate + overtime * rate * OvertimeFactor;
+
+        decimal gross;
+        try
+        {
+            gross = regular * rate + overtime * rate * OvertimeFactor;
+        }
+        catch (OverflowException)
+        {
+            // decimal arithmetic is always checked. A payload this large is wrong, not a fault to retry.
+            throw new InvalidMessageException("hours and rate are too large to compute.");
+        }
 
         // Deterministic: the same message gives the same body on every try, which an Idempotency-Key
         // needs (a different body under one key is refused with 422).

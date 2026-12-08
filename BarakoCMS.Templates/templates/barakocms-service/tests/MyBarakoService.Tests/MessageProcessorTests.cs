@@ -64,6 +64,72 @@ public class MessageProcessorTests
     }
 
     [Fact]
+    public async Task An_unexpected_exception_releases_the_id_so_the_retry_is_handled()
+    {
+        // Without the release in the finally block the id stays "being handled" for good, and every
+        // retry is answered as a copy of a message that is still running, with no result ever written.
+        var rig = new Rig { Writer = { UnexpectedNext = 1 } };
+        var id = Guid.NewGuid();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.SendAsync(Rig.Body(id)));
+        var retry = await rig.SendAsync(Rig.Body(id));
+
+        Assert.Equal(Outcome.Handled, retry);
+        Assert.Single(rig.Writer.Writes);
+    }
+
+    [Fact]
+    public async Task Amounts_too_large_to_compute_are_a_bad_message_not_a_fault()
+    {
+        var rig = new Rig();
+        var id = Guid.NewGuid();
+
+        var first = await rig.SendAsync(Rig.Body(id, hours: "10", rate: "79228162514264337593543950335"));
+        var second = await rig.SendAsync(Rig.Body(id, hours: "10", rate: "79228162514264337593543950335"));
+
+        Assert.Equal(Outcome.BadMessage, first);
+        Assert.Equal(Outcome.Duplicate, second);
+        Assert.Empty(rig.Writer.Writes);
+    }
+
+    [Fact]
+    public async Task A_copy_that_arrives_while_the_first_is_running_is_told_to_retry_and_the_first_failing_loses_nothing()
+    {
+        var rig = new Rig();
+        var id = Guid.NewGuid();
+        rig.Writer.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Copy 1 starts and waits inside the write.
+        var first = rig.SendAsync(Rig.Body(id));
+        await rig.Writer.Started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        // Copy 2 must not be answered as done: copy 1 can still fail.
+        var second = await rig.SendAsync(Rig.Body(id));
+        Assert.Equal(Outcome.InFlight, second);
+
+        // Copy 1 fails.
+        rig.Writer.Gate.SetResult(true);
+        Assert.Equal(Outcome.Failed, await first);
+
+        // Copy 3, the retry, is handled and writes.
+        rig.Writer.Gate = null;
+        var third = await rig.SendAsync(Rig.Body(id));
+        Assert.Equal(Outcome.Handled, third);
+        Assert.Equal(id, Assert.Single(rig.Writer.Writes).MessageId);
+    }
+
+    [Fact]
+    public async Task A_message_with_no_tenant_in_the_body_is_refused()
+    {
+        var rig = new Rig();
+
+        var outcome = await rig.SendAsync(Rig.Body(Guid.NewGuid(), tenant: ""));
+
+        Assert.Equal(Outcome.BadMessage, outcome);
+        Assert.Empty(rig.Writer.Writes);
+    }
+
+    [Fact]
     public async Task A_message_that_cannot_be_computed_is_refused_and_not_retried_into_a_write()
     {
         var rig = new Rig();

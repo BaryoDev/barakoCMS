@@ -42,9 +42,18 @@ Outside compose, set them as environment variables named `BarakoService__Secret`
 `BarakoService__ApiKey`, or in your platform's secret store. Do not put either in
 `appsettings.json`.
 
-The other settings are in the `BarakoService` section of `appsettings.json`: `BarakoUrl`,
-`ToleranceSeconds` (300, either side of now), `Tenant` (refuse messages for any other tenant),
-`ResultContentType` and `RememberHours`.
+The other settings are in the `BarakoService` section of `appsettings.json` or the environment:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Tenant` | none, required | The tenant this service answers for. Use `default` for a site with one tenant. The service does not start without it, and a message naming another tenant, or none, is refused with 403 or 422. A holder of the secret can sign a body naming any tenant, so this is what stops it. |
+| `BarakoUrl` | `http://localhost:5005` | Where barakoCMS answers. A redirect from it is a failed write and is not followed. |
+| `ToleranceSeconds` | 300 | How far a delivery's timestamp may be from now, either way. |
+| `ResultContentType` | `payResult` | The content type a result is written to. |
+| `MaxBodyBytes` | 65536 | The largest body accepted. |
+| `WriteTimeoutSeconds` | 8 | How long the write back may take. Keep it under barakoCMS's attempt timeout (`Workflows:Outbound:AttemptTimeoutSeconds`, 10 by default). |
+| `RememberHours` | 24 | How long a handled message id is remembered. |
+| `MaxRememberedMessages` | 100000 | The most ids held. At the cap the oldest handled id is forgotten early. |
 
 ## Run it
 
@@ -92,11 +101,32 @@ signature, an altered body, and a timestamp outside the window. They need no Doc
 you change the handler: the repeated-id and bad-signature tests are the ones that catch a handler
 that stopped checking.
 
+## What barakoCMS does with each answer
+
+| Answer | barakoCMS |
+|---|---|
+| 200 | The message is delivered. A handled message and a repeat of one both get it. |
+| 401, 403, 413, 422 (and any other 4xx except 408, 425 and 429) | A permanent failure. It is not retried. |
+| 502, 503 (and any 5xx) | Retried later, with the same message id. |
+
+So a wrong secret (401), a body over `MaxBodyBytes` (413) and a message the handler cannot compute
+(422) are not retried. Fix the cause, then send the message again from barakoCMS. A 503 means another copy of the same message is being handled right now, and barakoCMS
+sends it again.
+
+The timestamp must be within `ToleranceSeconds` (300) of this service's clock. A clock that is out by
+more than that gets every message answered 401, and the messages are dropped as permanent failures. Keep
+the clocks of barakoCMS and this service on NTP.
+
 ## Before you run more than one copy
 
-`SeenMessages` is in memory, so a restart forgets it and a second copy does not share it. A repeat
-that gets past it is still harmless as long as the write back is one `POST /api/contents` with the
-message id as its `Idempotency-Key`, because barakoCMS answers the repeat with the first write. If the
-handler does more than that one write, keep the message ids in a table in your own database.
+`SeenMessages` is in memory. A restart forgets every id, and a second instance does not share it. So a
+replay of a signed message within the 300 second window after a restart, or sent to a second instance,
+runs the handler again.
+
+What keeps that harmless is only barakoCMS's own `Idempotency-Key` window (`Idempotency:KeyHours`, 24 hours by default): the
+write back carries the message id as its key, and barakoCMS answers the repeat with the first write.
+That covers the one `POST /api/contents`. A handler that does anything else outside barakoCMS (sends an
+email, calls another API, writes to its own database) needs a durable store of message ids, shared by
+every instance, in place of `SeenMessages`.
 
 This service is built for barakoCMS BARAKOCMS_VERSION. Its compose file runs that release.

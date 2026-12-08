@@ -83,4 +83,27 @@ public class ServiceTemplateTests
         compose.Should().Contain("${DB_PASSWORD:?");
         compose.Should().Contain("${JWT_SECRET:?");
     }
+
+    [Fact]
+    public void The_compose_file_marks_what_is_local_only_and_turns_off_what_Development_turns_on()
+    {
+        var compose = TemplateSource("compose.yml");
+
+        // The setting names are the ones the host reads: Swagger:Enabled (ServiceCollectionExtensions)
+        // and Seed:DemoContent (DataSeeder.SeedsDemoContent). Both default to on in Development.
+        compose.Should().Contain("- Swagger__Enabled=false");
+        compose.Should().Contain("- Seed__DemoContent=false");
+        compose.Should().Contain("LOCAL ONLY, do not copy this to production. Development");
+        compose.Should().Contain("LOCAL ONLY, do not copy this to production: a signed body over http");
+        compose.Should().Contain("BarakoService__Tenant=");
+    }
+
+    [Fact]
+    public void Dependabot_watches_the_service_templates_dockerfile_and_compose_file()
+    {
+        var config = File.ReadAllText(Path.Combine(RepoPaths.Root, ".github", "dependabot.yml"));
+
+        // Once for the docker ecosystem and once for docker-compose.
+        config.Split("\"/BarakoCMS.Templates/templates/barakocms-service\"").Length.Should().Be(3);
+    }
 }

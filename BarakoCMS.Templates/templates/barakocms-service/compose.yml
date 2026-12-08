@@ -52,9 +52,14 @@ services:
       # This machine only. Put TLS in front of it before it faces a network.
       - "127.0.0.1:5005:8080"
     environment:
-      # Development, like barakoCMS's own docker-compose.yml: the API connects as the database
-      # owner, which a Production host refuses without a separate role.
+      # LOCAL ONLY, do not copy this to production. Development, like barakoCMS's own
+      # docker-compose.yml: the API connects as the database owner, which a Production host refuses
+      # without a separate role, and a Development host seeds sample sign-in accounts. For a real
+      # deployment start from docker-compose.prod.yml in the barakoCMS repository.
       - ASPNETCORE_ENVIRONMENT=Development
+      # Off explicitly: Development turns both on by default.
+      - Swagger__Enabled=false
+      - Seed__DemoContent=false
       - ConnectionStrings__DefaultConnection=Host=postgres;Database=barako_cms;Username=postgres;Password=${DB_PASSWORD:?set DB_PASSWORD}
       - JWT__Key=${JWT_SECRET:?set JWT_SECRET to a random value of 32+ characters}
       - InitialAdmin__Username=admin
@@ -63,6 +68,8 @@ services:
       - InitialAdmin__Password=${ADMIN_PASSWORD:-}
       # The Publish step posts to this service over the compose network, on plain http. A signed
       # delivery over http and a private address are both refused unless named here.
+      # LOCAL ONLY, do not copy this to production: a signed body over http is readable and can be
+      # replayed inside the window. In production put the service behind https and delete this line.
       - Webhooks__AllowInsecureSignedUrls=true
       - Webhooks__AllowedHosts__0=service:8080
     depends_on:
@@ -91,6 +98,8 @@ services:
     environment:
       - BarakoService__Secret=${BARAKO_SERVICE_SECRET:?set BARAKO_SERVICE_SECRET to the secret the Publish step signs with}
       - BarakoService__BarakoUrl=http://app:8080
+      # The tenant this service answers for. default is a site with one tenant.
+      - BarakoService__Tenant=${BARAKO_SERVICE_TENANT:-default}
       # Empty until you create the key. A message that arrives before then is answered 502, and
       # barakoCMS sends it again later.
       - BarakoService__ApiKey=${BARAKO_SERVICE_API_KEY:-}

@@ -5,10 +5,12 @@ using MyBarakoService;
 
 namespace MyBarakoService.Tests;
 
-/// <summary>A clock that stands still, so a timestamp's distance from "now" is exact.</summary>
+/// <summary>A clock that stands still until a test moves it, so a timestamp's distance from "now" is exact.</summary>
 public sealed class FixedClock(DateTimeOffset now) : TimeProvider
 {
-    public override DateTimeOffset GetUtcNow() => now;
+    public DateTimeOffset Now { get; set; } = now;
+
+    public override DateTimeOffset GetUtcNow() => Now;
 }
 
 public sealed record Write(string ContentType, IReadOnlyDictionary<string, object> Data, Guid MessageId, string Tenant);
@@ -21,8 +23,33 @@ public sealed class RecordingWriter : IResultWriter
     /// <summary>The next this-many writes throw, as a barakoCMS that is down would.</summary>
     public int FailNext { get; set; }
 
-    public Task WriteAsync(string contentType, IReadOnlyDictionary<string, object> data, Guid messageId, string tenant, CancellationToken ct)
+    /// <summary>The next this-many writes throw something the service does not expect.</summary>
+    public int UnexpectedNext { get; set; }
+
+    /// <summary>
+    /// When set, a write waits here after signalling <see cref="Started"/>. Completing it with true makes
+    /// the write fail, with false lets it succeed. For a test that needs a write to be in progress.
+    /// </summary>
+    public TaskCompletionSource<bool>? Gate { get; set; }
+
+    /// <summary>Completed when a write has begun and is waiting at <see cref="Gate"/>.</summary>
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task WriteAsync(string contentType, IReadOnlyDictionary<string, object> data, Guid messageId, string tenant, CancellationToken ct)
     {
+        if (Gate is { } gate)
+        {
+            Started.TrySetResult();
+            if (await gate.Task.WaitAsync(TimeSpan.FromSeconds(10), ct))
+                throw new HttpRequestException("barakoCMS is not reachable");
+        }
+
+        if (UnexpectedNext > 0)
+        {
+            UnexpectedNext--;
+            throw new InvalidOperationException("something nobody planned for");
+        }
+
         if (FailNext > 0)
         {
             FailNext--;
@@ -30,7 +57,6 @@ public sealed class RecordingWriter : IResultWriter
         }
 
         Writes.Add(new Write(contentType, data, messageId, tenant));
-        return Task.CompletedTask;
     }
 }
 
@@ -46,7 +72,7 @@ public sealed class Rig
     public RecordingWriter Writer { get; } = new();
     public MessageProcessor Processor { get; }
 
-    public Rig(string? tenant = null, string? apiKey = ApiKey)
+    public Rig(string tenant = "default", string? apiKey = ApiKey)
     {
         var clock = new FixedClock(Now);
         var options = Options.Create(new ServiceOptions { Secret = Secret, ApiKey = apiKey, Tenant = tenant });

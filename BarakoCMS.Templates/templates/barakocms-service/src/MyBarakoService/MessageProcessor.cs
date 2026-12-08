@@ -19,6 +19,12 @@ public enum Outcome
     /// <summary>The body is not a message, its type is not handled here, or its payload cannot be computed.</summary>
     BadMessage,
 
+    /// <summary>
+    /// Another copy of this message is being handled now. Answered with a status barakoCMS retries,
+    /// because the first copy can still fail and the result would be lost if this one counted as done.
+    /// </summary>
+    InFlight,
+
     /// <summary>The write back failed, or there is no API key to write with. barakoCMS retries the delivery.</summary>
     Failed,
 }
@@ -54,7 +60,7 @@ public sealed class MessageProcessor(
         if (message is null) return Outcome.BadMessage;
 
         // The signature proves the body came from barakoCMS, not which tenant it was meant for.
-        if (!string.IsNullOrEmpty(o.Tenant) && !string.Equals(message.Tenant, o.Tenant, StringComparison.Ordinal))
+        if (!string.Equals(message.Tenant, o.Tenant, StringComparison.Ordinal))
         {
             log.LogWarning("Refused message {MessageId}: it names another tenant", message.MessageId);
             return Outcome.WrongTenant;
@@ -66,31 +72,51 @@ public sealed class MessageProcessor(
             return Outcome.BadMessage;
         }
 
-        if (!seen.TryBegin(message.MessageId))
+        return await HandleOnceAsync(message, o, ct);
+    }
+
+    /// <summary>Runs the handler for an id not seen before, and records how it ended.</summary>
+    private async Task<Outcome> HandleOnceAsync(MessageEnvelope message, ServiceOptions o, CancellationToken ct)
+    {
+        switch (seen.TryBegin(message.MessageId))
         {
-            log.LogInformation("Dropped message {MessageId}: already seen", message.MessageId);
-            return Outcome.Duplicate;
+            case BeginResult.Seen:
+                log.LogInformation("Dropped message {MessageId}: already handled", message.MessageId);
+                return Outcome.Duplicate;
+            case BeginResult.InFlight:
+                log.LogInformation("Message {MessageId}: another copy is being handled, asking barakoCMS to retry", message.MessageId);
+                return Outcome.InFlight;
+            case BeginResult.Full:
+                log.LogError("Message {MessageId}: too many messages are being handled at once", message.MessageId);
+                return Outcome.Failed;
         }
 
+        // The id is released unless Complete ran, whatever way this block ends, so no exception can
+        // leave it stuck as "being handled" and turn every retry into a silent drop.
+        var finished = false;
         try
         {
             await handler.HandleAsync(message, o.ResultContentType, ct);
             seen.Complete(message.MessageId);
+            finished = true;
             return Outcome.Handled;
         }
-        catch (InvalidMessageException ex)
+        catch (Exception ex) when (ex is InvalidMessageException or OverflowException or FormatException)
         {
-            // Not forgotten: the message will never be right, and a copy of it is dropped as a repeat.
+            // Remembered: the message will never be right, and a copy of it is dropped as a repeat.
             seen.Complete(message.MessageId);
+            finished = true;
             log.LogWarning("Message {MessageId} cannot be computed: {Reason}", message.MessageId, ex.Message);
             return Outcome.BadMessage;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            // Forgotten, so the retried delivery is handled instead of dropped with no result.
-            seen.Abandon(message.MessageId);
             log.LogError("Message {MessageId}: the write back failed ({Error})", message.MessageId, ex.GetType().Name);
             return Outcome.Failed;
+        }
+        finally
+        {
+            if (!finished) seen.Abandon(message.MessageId);
         }
     }
 }

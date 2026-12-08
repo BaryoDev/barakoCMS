@@ -47,6 +47,57 @@ public class DeliveryVerifierTests
         Assert.Equal(accepted ? DeliveryCheck.Ok : DeliveryCheck.OutsideWindow, check);
     }
 
+    [Theory]
+    [InlineData("+1700000000")]
+    [InlineData(" 1700000000")]
+    [InlineData("1700000000 ")]
+    [InlineData("-1700000000")]
+    [InlineData("1.7e9")]
+    public void A_timestamp_that_is_not_plain_digits_is_refused_however_it_is_signed(string timestamp)
+    {
+        // Core writes the digits of a long and nothing else. Anything more is not from core, so it is
+        // refused even when the signature was made over exactly the text sent.
+        var signature = DeliveryVerifier.Sign(Rig.Secret, timestamp, VectorBody);
+
+        var check = DeliveryVerifier.Verify(
+            Rig.Secret, timestamp, signature, VectorBody, Rig.Now, DeliveryVerifier.DefaultTolerance);
+
+        Assert.Equal(DeliveryCheck.BadTimestamp, check);
+    }
+
+    [Fact]
+    public void A_timestamp_with_leading_zeros_verifies_only_against_the_text_as_sent()
+    {
+        // The Python recipe in docs/webhooks.md signs ts.encode(), the header text, not int(ts). Core
+        // never sends leading zeros, so this pins the rule rather than a case that happens. Signing the
+        // parsed seconds instead of the text would pass the first assertion and fail the second.
+        const string sent = "01700000000";
+
+        var overText = DeliveryVerifier.Sign(Rig.Secret, sent, VectorBody);
+        var overSeconds = DeliveryVerifier.Sign(Rig.Secret, 1_700_000_000, VectorBody);
+
+        Assert.NotEqual(overText, overSeconds);
+        Assert.Equal(
+            DeliveryCheck.Ok,
+            DeliveryVerifier.Verify(Rig.Secret, sent, overText, VectorBody, Rig.Now, DeliveryVerifier.DefaultTolerance));
+        Assert.Equal(
+            DeliveryCheck.BadSignature,
+            DeliveryVerifier.Verify(Rig.Secret, sent, overSeconds, VectorBody, Rig.Now, DeliveryVerifier.DefaultTolerance));
+    }
+
+    [Fact]
+    public void A_signature_in_upper_case_hex_is_refused()
+    {
+        // The recipe compares the whole string and core writes lower case. Accepting both cases would
+        // be a second spelling of the same signature.
+        var upper = "sha256=" + Vector["sha256=".Length..].ToUpperInvariant();
+
+        var check = DeliveryVerifier.Verify(
+            Rig.Secret, "1700000000", upper, VectorBody, Rig.Now, DeliveryVerifier.DefaultTolerance);
+
+        Assert.Equal(DeliveryCheck.BadSignature, check);
+    }
+
     [Fact]
     public void A_timestamp_with_no_number_in_it_is_refused()
     {

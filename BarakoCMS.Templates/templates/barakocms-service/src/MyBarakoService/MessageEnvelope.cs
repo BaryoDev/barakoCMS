@@ -16,14 +16,18 @@ public sealed record MessageEnvelope(
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>Null when the body is not a message this service understands.</summary>
+    /// <summary>
+    /// Null when the body is not a message this service understands. barakoCMS always puts the tenant in
+    /// the signed body (<c>PublishAction</c>), so a body without one is refused.
+    /// </summary>
     public static MessageEnvelope? Parse(ReadOnlySpan<byte> body)
     {
         try
         {
             var envelope = JsonSerializer.Deserialize<MessageEnvelope>(body, Json);
             return envelope is not null && envelope.MessageId != Guid.Empty
-                   && !string.IsNullOrWhiteSpace(envelope.MessageType) && envelope.Payload is not null
+                   && !string.IsNullOrWhiteSpace(envelope.MessageType) && !string.IsNullOrWhiteSpace(envelope.Tenant)
+                   && envelope.Payload is not null
                 ? envelope
                 : null;
         }

@@ -36,7 +36,8 @@ public static class DeliveryVerifier
     public static string Sign(string secret, long unixSeconds, ReadOnlySpan<byte> body) =>
         Sign(secret, unixSeconds.ToString(CultureInfo.InvariantCulture), body);
 
-    private static string Sign(string secret, string timestamp, ReadOnlySpan<byte> body)
+    /// <summary>Signs with the timestamp text exactly as it is sent, which is what a receiver verifies against.</summary>
+    public static string Sign(string secret, string timestamp, ReadOnlySpan<byte> body)
     {
         var prefix = Encoding.UTF8.GetBytes(timestamp + ".");
         var material = new byte[prefix.Length + body.Length];

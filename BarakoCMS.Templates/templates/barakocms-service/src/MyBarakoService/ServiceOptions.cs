@@ -24,9 +24,10 @@ public sealed class ServiceOptions
     public int ToleranceSeconds { get; set; } = 300;
 
     /// <summary>
-    /// The tenant this service answers for. When set, a message naming another tenant is refused after
-    /// its signature verifies (docs/webhooks.md, "One receiver, several tenants"). Leave it empty for a
-    /// deployment with one tenant.
+    /// The tenant this service answers for, required: <c>default</c> for a site with one tenant. A
+    /// message naming another tenant, or none, is refused after its signature verifies
+    /// (docs/webhooks.md, "One receiver, several tenants"). The signature proves a body came from
+    /// barakoCMS, not which tenant it was for, and a holder of the secret can sign any tenant.
     /// </summary>
     public string? Tenant { get; set; }
 
@@ -35,4 +36,19 @@ public sealed class ServiceOptions
 
     /// <summary>How long a handled message id is remembered, in hours.</summary>
     public int RememberHours { get; set; } = 24;
+
+    /// <summary>The most message ids held at once. At the cap the oldest finished id is forgotten.</summary>
+    public int MaxRememberedMessages { get; set; } = 100_000;
+
+    /// <summary>
+    /// The largest body accepted, in bytes. A larger one is answered 413, which barakoCMS does not retry.
+    /// </summary>
+    public int MaxBodyBytes { get; set; } = 64 * 1024;
+
+    /// <summary>
+    /// How long the write back may take, in seconds. Keep it under barakoCMS's attempt timeout
+    /// (<c>Workflows:Outbound:AttemptTimeoutSeconds</c>, 10 by default), so a copy that barakoCMS gave up
+    /// on has finished by the time it sends the next one.
+    /// </summary>
+    public int WriteTimeoutSeconds { get; set; } = 8;
 }
