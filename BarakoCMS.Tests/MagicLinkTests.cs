@@ -262,15 +262,37 @@ public class MagicLinkTests
     }
 
     [Fact]
-    public async Task A_tenant_that_names_neither_refuses_the_confirm_GET()
+    public async Task A_tenant_that_names_neither_answers_the_confirm_GET_with_a_refusal_page_and_no_form()
     {
         var (slug, email) = await TenantWithMemberAsync(TenantSignInPolicy.Password);
         var token = await SeedLinkAsync(email, tenantSlug: slug);
 
         var response = await Page(token, slug);
+        var other = await Page("not-a-token", slug);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().NotContain("<form");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the route's status does not change");
+        response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        response.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
+        var html = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        html.Should().Contain("This site does not accept sign-in links.").And.NotContain("<form");
+        (await other.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be(html, "the page does not depend on the token");
+        (await LoadByEmailAsync(email))!.Consumed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_slug_nobody_registered_allows_links()
+    {
+        var email = await SeedUserAsync();
+        var slug = $"nope-{Guid.NewGuid():N}"[..16];
+
+        var request = await Request(email, slug);
+        var page = await Page("any-token", slug);
+
+        request.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LoadByEmailAsync(email)).Should().NotBeNull("the request issued a link");
+        page.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await page.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Contain("<form");
     }
 
     [Fact]
@@ -292,6 +314,8 @@ public class MagicLinkTests
 
         var code = await Send(HttpMethod.Post, "/api/auth/otp/request", new { email }, slug);
         code.StatusCode.Should().Be(HttpStatusCode.Forbidden, "naming magic-link without otp turns codes off");
+        (await code.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))
+            .Should().Contain("This tenant does not allow otp sign-in.");
     }
 
     [Fact]

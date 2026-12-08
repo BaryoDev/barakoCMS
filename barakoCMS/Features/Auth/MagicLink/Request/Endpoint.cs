@@ -14,8 +14,7 @@ namespace barakoCMS.Features.Auth.MagicLink.Request;
 /// Always answers 200 with the same message so callers cannot probe which emails exist.
 /// </summary>
 /// <remarks>
-/// Gated by the tenant's <c>magic-link</c> sign-in method, or by <c>otp</c> where the tenant names
-/// that and not <c>magic-link</c>, which is how links were gated before they had an id of their own.
+/// Gated by the tenant's <c>magic-link</c> sign-in method. A list that names <c>otp</c> also allows links.
 /// Rate limited by the same "auth" policy as the code request.
 /// </remarks>
 internal class Endpoint(

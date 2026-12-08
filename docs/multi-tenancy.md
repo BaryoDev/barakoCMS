@@ -465,11 +465,14 @@ the strictest applies, and leaving them unset is what a tenant did before they e
 - `methods` names the ways a sign-in may start: `password` (`POST /api/auth/login`), `otp`
   (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both, since a code records no
   tenant and one requested elsewhere could otherwise be spent here), `social` and `magic-link`
-  (`POST /api/auth/magic-link/request` and both confirm routes). Empty allows all four. A list that
+  (`POST /api/auth/magic-link/request` and both confirm routes, where the page answers 200 with a refusal line). Empty allows all four. A list that
   names `otp` and not `magic-link` still allows links, so a list stored before the id existed keeps
   working. A method the tenant does not allow answers 403 before any account is read, and social
   sign-in is refused. The code a password
-  sign-in emails to approve a new device is not a sign-in method, so it still works.
+  sign-in emails to approve a new device is not a sign-in method, but it is spent at
+  `POST /api/auth/otp/verify`, which needs `otp`. Device approval is off unless a device-trust
+  module is installed. Where one is, a tenant that allows `password` and names methods without
+  `otp` mails the code and then refuses it with 403, so a new device cannot be approved there.
   A module can add a method of its own by registering an `ISignInMethod`
   (`services.AddSingleton<ISignInMethod>(new MyMethod())`). A tenant can then name it in `methods`,
   and a write that names a method nobody registered is refused. Unlike the four above, a module

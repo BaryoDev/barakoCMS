@@ -219,6 +219,10 @@ public class SignInMethodsTests
         methods.Contains("password").Should().Be(login.StatusCode != HttpStatusCode.Forbidden);
         methods.Contains("email-code").Should().Be(otp.StatusCode != HttpStatusCode.Forbidden);
         methods.Contains("magic-link").Should().Be(link.StatusCode != HttpStatusCode.Forbidden);
+        if (link.StatusCode == HttpStatusCode.Forbidden)
+        {
+            (await link.Content.ReadAsStringAsync(Ct)).Should().Contain("This tenant does not allow magic-link sign-in.");
+        }
     }
 
     [Fact]

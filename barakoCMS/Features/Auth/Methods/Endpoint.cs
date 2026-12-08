@@ -17,9 +17,9 @@ namespace barakoCMS.Features.Auth.Methods;
 /// <c>password</c> is listed unless the tenant's policy excludes it. <c>email-code</c> needs the
 /// tenant to allow <c>otp</c> and an email provider that delivers (not the mock). SMTP delivers with
 /// only a host, so an API key is not the test. <c>magic-link</c> needs the same kind of provider and
-/// a tenant that allows <c>magic-link</c>, or names <c>otp</c> and leaves it out. Any other id comes
-/// from an <see cref="ISignInMethod"/> a module registers. <c>/api/auth/providers</c> still lists
-/// social providers.
+/// a tenant that allows <c>magic-link</c>, which a list naming <c>otp</c> also does. Any other id
+/// comes from an <see cref="ISignInMethod"/> a module registers. <c>/api/auth/providers</c> still
+/// lists social providers.
 /// </remarks>
 internal class Endpoint(
     IQuerySession session,
