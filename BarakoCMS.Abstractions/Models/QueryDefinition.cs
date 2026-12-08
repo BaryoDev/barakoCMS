@@ -17,6 +17,10 @@ namespace barakoCMS.Models;
 /// reasonable and both turn this into a query engine. The honest answer to either is a reporting
 /// feature (#349), not growing this one, and it is written down here while the boundary is still
 /// cheap to hold.
+///
+/// The one exception is <see cref="Without"/>: entries of a type that no entry of one other type
+/// points at. It is a single anti-join with the same typed filters, never a join that returns the other
+/// type's fields, and it takes no expression.
 /// </remarks>
 public class QueryDefinition
 {
@@ -67,6 +71,9 @@ public class QueryDefinition
     /// <summary>What an aggregate computes per group. A query with any is an aggregate.</summary>
     public List<QueryMeasure>? Measures { get; set; }
 
+    /// <summary>Leaves out the entries that some entry of another type points at, or null to leave out none.</summary>
+    public QueryWithout? Without { get; set; }
+
     /// <summary>True when the query computes figures in the database instead of returning rows.</summary>
     public bool IsAggregate => Measures is { Count: > 0 };
 
@@ -103,6 +110,25 @@ public class QueryFilter
     /// an empty value.
     /// </remarks>
     public string? Param { get; set; }
+}
+
+/// <summary>Keeps only the entries that no entry of another type points at, such as the teachers with no time entry on a day.</summary>
+/// <remarks>
+/// One anti-join and nothing more: one other type, the reference field on it that points back at the
+/// queried type, and the same typed filters a query has. It is answered by the database in one
+/// statement. It counts only the entries of that type the reader may read, so an entry the reader
+/// cannot see never changes which rows come back.
+/// </remarks>
+public class QueryWithout
+{
+    /// <summary>The other content type, whose entries are looked for.</summary>
+    public string ContentType { get; set; } = string.Empty;
+
+    /// <summary>The reference field of the other type that names an entry of the queried type.</summary>
+    public string Field { get; set; } = string.Empty;
+
+    /// <summary>The same typed comparisons a query has, on the other type. An entry that fails one does not count.</summary>
+    public List<QueryFilter> Filters { get; set; } = new();
 }
 
 /// <summary>A date field and the window it must fall in. A relative window or fixed bounds, not both.</summary>
