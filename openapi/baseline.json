@@ -2965,6 +2965,18 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesConnectorsListConnectorsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A connector list request. deleted=true lists the deleted connectors instead of the live ones.",
+            "type": "object"
+          }
+        ]
+      },
       "BarakoCMSFeaturesConnectorsSaveConnectorInbound": {
         "additionalProperties": false,
         "description": "The inbound section of a save.",
