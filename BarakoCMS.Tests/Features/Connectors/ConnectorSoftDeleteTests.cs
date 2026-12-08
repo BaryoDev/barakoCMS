@@ -285,7 +285,7 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
             "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", Ct, ConnectorLock.Key(tenant, slug));
 
         var update = client.PutAsJsonAsync($"/api/connectors/{slug}", Body(slug, host, null, name: "Renamed"), Ct);
-        (await WaitingOnAnAdvisoryLockAsync()).Should().BeTrue("the update takes the slug's lock before it reads the connector");
+        (await WaitingOnAdvisoryLockAsync(ConnectorLock.Key(tenant, slug))).Should().BeTrue("the update takes the slug's lock before it reads the connector");
 
         var connector = await holder.Query<Connector>().FirstAsync(c => c.Slug == slug, Ct);
         connector.DeletedAt = DateTime.UtcNow;
@@ -507,15 +507,23 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
             .ToList();
     }
 
-    /// <summary>Whether a session is waiting on an advisory lock, polled for up to ten seconds.</summary>
-    private async Task<bool> WaitingOnAnAdvisoryLockAsync()
+    /// <summary>
+    /// Whether a session is waiting on this advisory key, polled for up to ten seconds. The key is
+    /// matched through the halves Postgres splits it into, so a lock another test holds is not it.
+    /// </summary>
+    private async Task<bool> WaitingOnAdvisoryLockAsync(string key)
     {
         await using var conn = Store.Storage.Database.CreateConnection();
         await conn.OpenAsync(Ct);
         for (var i = 0; i < 200; i++)
         {
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "select count(*) from pg_locks where locktype = 'advisory' and not granted";
+            cmd.CommandText = "select count(*) from pg_locks where locktype = 'advisory' and not granted "
+                + "and ((classid::bigint << 32) | objid::bigint) = hashtextextended(@key::text, 0)";
+            var parameter = cmd.CreateParameter();
+            parameter.ParameterName = "key";
+            parameter.Value = key;
+            cmd.Parameters.Add(parameter);
             if (Convert.ToInt32(await cmd.ExecuteScalarAsync(Ct)) > 0) return true;
             await Task.Delay(50, Ct);
         }
