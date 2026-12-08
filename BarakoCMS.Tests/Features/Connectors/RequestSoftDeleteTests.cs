@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
+using barakoCMS.Features.Connectors;
 using barakoCMS.Features.Requests;
 using barakoCMS.Models;
 using FluentAssertions;
@@ -243,7 +244,9 @@ public class RequestSoftDeleteTests
         await MarkAsync(holder, slug, deleted: true);
 
         (await second).StatusCode.Should().Be(HttpStatusCode.NotFound, "it read after the first delete committed");
-        (await AuditAsync(tenant, slug)).Should().NotContain(r => r.Action == "request.deleted", "the holder deleted it and wrote no row, and the second delete found nothing to do");
+        var rows = await AuditAsync(tenant, slug);
+        rows.Should().ContainSingle(r => r.Action == "request.created", "the control: the audit read finds the request's rows");
+        rows.Should().NotContain(r => r.Action == "request.deleted", "the holder deleted it and wrote no row, and the second delete found nothing to do");
     }
 
     [Fact]
@@ -277,6 +280,75 @@ public class RequestSoftDeleteTests
 
         (await erase).StatusCode.Should().Be(HttpStatusCode.NotFound, "the request is live again, and erase only takes a deleted one");
         (await StoredAsync(tenant, slug))!.DeletedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_save_that_waits_behind_a_connector_delete_is_refused_naming_the_connector()
+    {
+        var (tenant, client, connector) = await ArrangeAsync();
+        await using var holder = await HoldKeyAsync(tenant, ConnectorLock.Key(tenant, connector));
+        var slug = Names.Slug();
+
+        var save = client.PostAsJsonAsync("/api/requests", RequestBody(slug, connector), Ct);
+        (await WaitingOnAdvisoryLockAsync(ConnectorLock.Key(tenant, connector))).Should().BeTrue("a save takes the connector's lock before it reads the connector");
+        await MarkConnectorDeletedAsync(holder, connector);
+
+        var refused = await save;
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain($"No connector with the slug '{connector}'");
+        (await StoredAsync(tenant, slug)).Should().BeNull("no request committed naming a connector deleted at that moment");
+    }
+
+    [Fact]
+    public async Task A_restore_that_waits_behind_a_connector_delete_is_refused_naming_the_connector()
+    {
+        var (tenant, client, connector) = await ArrangeAsync();
+        var slug = await CreateAsync(client, connector);
+        await client.DeleteAsync($"/api/requests/{slug}", Ct);
+        await using var holder = await HoldKeyAsync(tenant, ConnectorLock.Key(tenant, connector));
+
+        var restore = client.PostAsync($"/api/requests/{slug}/restore", null, Ct);
+        (await WaitingOnAdvisoryLockAsync(ConnectorLock.Key(tenant, connector))).Should().BeTrue("a restore takes the connector's lock before it reads the connector");
+        await MarkConnectorDeletedAsync(holder, connector);
+
+        var refused = await restore;
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain($"No connector with the slug '{connector}'");
+        (await StoredAsync(tenant, slug))!.DeletedAt.Should().NotBeNull("the refused restore left it deleted");
+    }
+
+    [Fact]
+    public async Task Restore_judges_the_stored_request_by_the_rules_a_save_applies_now()
+    {
+        var (tenant, client, connector) = await ArrangeAsync();
+        var slug = Names.Slug();
+        await _callers.StoreInTenantAsync(tenant, new RequestDefinition
+        {
+            Id = Guid.NewGuid(), Name = "Old", Slug = slug, ConnectorSlug = connector, Method = "TRACE",
+            PathTemplate = "/feed", DeletedAt = DateTime.UtcNow,
+        });
+
+        var refused = await client.PostAsync($"/api/requests/{slug}/restore", null, Ct);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain("Method must be one of");
+        (await StoredAsync(tenant, slug))!.DeletedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task The_slug_lock_of_another_tenant_does_not_block_a_save()
+    {
+        var (tenant, client, connector) = await ArrangeAsync();
+        var other = await _callers.TenantAsync();
+        var slug = Names.Slug();
+        RequestLock.Key(tenant, slug).Should().NotBe(RequestLock.Key(other, slug), "the key carries the tenant");
+        await using var holder = await HoldAsync(other, slug);
+
+        var save = client.PostAsJsonAsync("/api/requests", RequestBody(slug, connector), Ct);
+        var finished = await Task.WhenAny(save, Task.Delay(TimeSpan.FromSeconds(10), Ct));
+
+        finished.Should().BeSameAs(save, "the other tenant's lock on the same slug is a different lock");
+        (await save).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     private async Task<(string Tenant, HttpClient Client, string Connector)> ArrangeAsync()
@@ -346,13 +418,23 @@ public class RequestSoftDeleteTests
     }
 
     /// <summary>A session that holds the slug's lock until it saves or is disposed.</summary>
-    private async Task<IDocumentSession> HoldAsync(string tenant, string slug)
+    private Task<IDocumentSession> HoldAsync(string tenant, string slug) => HoldKeyAsync(tenant, RequestLock.Key(tenant, slug));
+
+    private async Task<IDocumentSession> HoldKeyAsync(string tenant, string key)
     {
         var holder = Store.LightweightSession(tenant);
         await holder.BeginTransactionAsync(Ct);
-        await holder.QueryAsync<int>(
-            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", Ct, RequestLock.Key(tenant, slug));
+        await holder.QueryAsync<int>("select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", Ct, key);
         return holder;
+    }
+
+    /// <summary>Marks the connector deleted in the holder's transaction and commits it, which releases the lock.</summary>
+    private static async Task MarkConnectorDeletedAsync(IDocumentSession holder, string connector)
+    {
+        var stored = await holder.Query<Connector>().FirstAsync(c => c.Slug == connector, Ct);
+        stored.DeletedAt = DateTime.UtcNow;
+        holder.Store(stored);
+        await holder.SaveChangesAsync(Ct);
     }
 
     /// <summary>Marks the request deleted, or live again, in the holder's transaction and commits it, which releases the lock.</summary>

@@ -557,8 +557,9 @@ The routes, all behind `manage_requests`, the capability that deletes:
 - `GET /api/requests?deleted=true` lists them, with `deletedAt`. It is a filter on the list, as for
   saved queries and connectors.
 - `POST /api/requests/{slug}/restore` brings one back. It checks again that the connector it names
-  exists and is live, as a save does, and answers 400 and leaves the request deleted when it is not.
-  Restore answers 404 for a live request.
+  exists and is live, and the rules a save applies to the stored values, as a save does. It answers
+  400 and leaves the request deleted when either fails, so a rule tightened while the request was
+  deleted is met at the restore. Restore answers 404 for a live request.
 - `DELETE /api/requests/{slug}/erase` removes a deleted request for good. A live request cannot be
   erased in one call (404).
 
@@ -568,7 +569,9 @@ The erase is audited as `request.erased` with the reason `slug reused`.
 
 Save, delete, restore and erase of one slug take a lock on that tenant and slug and run one after
 another, so a save that arrives while a delete is committing reads the deleted request and creates
-a new one, and a restore never brings back what an erase just removed.
+a new one, and a restore never brings back what an erase just removed. A save and a restore also
+take the lock of the connector they name, after the request's own and before they read it, so a
+request cannot commit live naming a connector that was deleted at that moment.
 
 The audit log records `request.deleted`, `request.restored` and `request.erased`. There is no
 automatic purge window yet; that waits for the retention primitive in #622.

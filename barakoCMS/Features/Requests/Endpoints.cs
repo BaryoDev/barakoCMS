@@ -144,6 +144,25 @@ internal static class RequestRules
         return CheckOutputs(req);
     }
 
+    /// <summary>A stored request as the save that would write it, so the save's rules can judge it again.</summary>
+    internal static SaveRequestRequest AsSave(RequestDefinition r) => new()
+    {
+        Name = r.Name,
+        Slug = r.Slug,
+        ConnectorSlug = r.ConnectorSlug,
+        Method = r.Method,
+        PathTemplate = r.PathTemplate,
+        HeaderTemplates = r.HeaderTemplates,
+        BodyTemplate = r.BodyTemplate,
+        BodyContentType = r.BodyContentType,
+        QuerySlug = r.QuerySlug,
+        Success = r.Success.ToString(),
+        SuccessJsonPath = r.SuccessJsonPath,
+        Outputs = r.Outputs,
+        MissingOutput = r.MissingOutput.ToString(),
+        MaxOutputLength = r.MaxOutputLength,
+    };
+
     private static string? CheckOutputs(SaveRequestRequest req)
     {
         if (req.Outputs is { Count: > ActionOutputs.MaxCaptured })
@@ -269,6 +288,11 @@ internal sealed class SaveRequestEndpoint(
         }
 
         await RequestLock.TakeAsync(session, req.Slug, ct);
+
+        // The connector's lock comes second, always: a connector delete takes only its own lock, so
+        // without it this save could read the connector live and commit after the delete did. No
+        // path takes a request lock while holding a connector or type lock, so the order cannot cycle.
+        await ConnectorLock.TakeAsync(session, req.ConnectorSlug, ct);
 
         // The connector has to exist. A request naming one that does not is a workflow that fails at
         // run time with a message about something the operator cannot see from this screen.
@@ -397,8 +421,18 @@ internal sealed class RestoreRequestEndpoint(
             return;
         }
 
-        // The check a save makes. The connector may have been deleted or erased while this request
-        // was, and a restored request that names one is a workflow that fails at run time.
+        // The checks a save makes. The rules may have tightened across an upgrade while this request
+        // was deleted, and the connector may have been deleted or erased: a restored request that
+        // names one is a workflow that fails at run time.
+        var problem = RequestRules.Check(RequestRules.AsSave(found));
+        if (problem is not null)
+        {
+            ThrowError(problem, 400);
+            return;
+        }
+
+        await ConnectorLock.TakeAsync(session, found.ConnectorSlug, ct);
+
         if (!await session.Query<Connector>().Live().AnyAsync(c => c.Slug == found.ConnectorSlug, ct))
         {
             ThrowError($"No connector with the slug '{found.ConnectorSlug}'.", 400);
