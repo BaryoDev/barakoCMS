@@ -11054,6 +11054,18 @@
             },
             "type": "array"
           },
+          "sheetExpiresAt": {
+            "description": "When the kept file stops being importable and is deleted. Null when no file was kept.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "sheetId": {
+            "description": "The kept file, to import by id with POST /api/import/spreadsheet. Null when the file is\nover Import:MaxUploadBytes, which the import would refuse, or when the caller is not a\nuser and so could not import it.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
           "suggestedHeaderRow": {
             "description": "Best-effort header row (first row with two or more non-blank cells), or -1.",
             "format": "int32",
@@ -11138,7 +11150,7 @@
       },
       "BarakoCMSImportFeaturesImportSheetRequest": {
         "additionalProperties": false,
-        "description": "Multipart form: the file in file, and these as form fields.",
+        "description": "Multipart form: the file in file, or the id of a kept one in sheetId, and these as form fields.",
         "properties": {
           "contentType": {
             "type": "string"
@@ -11158,6 +11170,10 @@
           },
           "mapping": {
             "description": "JSON object of content field name to zero-based column index, for example {\"Title\":0,\"Body\":2}.",
+            "type": "string"
+          },
+          "sheetId": {
+            "description": "The sheetId that /api/import/analyze returned, to import that file without sending it\nagain. Used only when no file is sent. Only the user who analyzed it can use it, for 24 hours.",
             "type": "string"
           },
           "status": {
@@ -22088,7 +22104,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/import/analyze, which accepts an .xlsx/CSV upload and return a typed preview grid so a UI can\nbuild a column mapping. Parses only; nothing is stored. Any authenticated user may analyze.",
+        "summary": "POST /api/import/analyze, which accepts an .xlsx/CSV upload and return a typed preview grid so a UI can\nbuild a column mapping. It keeps the file for 24 hours, private to the caller and their tenant, and\nreturns its id, so the import can name the file instead of receiving it again.",
         "tags": [
           "Import"
         ]
@@ -22139,7 +22155,7 @@
     },
     "/api/import/spreadsheet": {
       "post": {
-        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.",
+        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.",
         "operationId": "BarakoCMSImportFeaturesImportSheetEndpoint",
         "requestBody": {
           "content": {
@@ -22174,7 +22190,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/import/spreadsheet. Uploads an .xlsx/CSV with the header row, content type and column\nmapping, and creates an entry from every data row, not only the 500 analyze previews.",
+        "summary": "POST /api/import/spreadsheet. Takes an .xlsx/CSV, or the sheetId analyze returned for one,\nwith the header row, content type and column mapping, and creates an entry from every data row,\nnot only the 500 analyze previews.",
         "tags": [
           "Import"
         ]

@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The table of kept sheets, for db-migrate (docs/migrations.md). -->
+    <EmbeddedResource Include="..\migrations\6.0.0\import-stored-sheets.sql" LogicalName="barako-migrations/6.0.0/import-stored-sheets.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
     <AssemblyAttribute Include="barakoCMS.Modules.BarakoModuleAssembly" />
   </ItemGroup>
 </Project>

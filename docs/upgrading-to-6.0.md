@@ -7,13 +7,14 @@ start, then use the headings as a checklist.
 ## Which version you can upgrade from
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
-Three files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
-state table and an index on `createdAt` for rollup windows. `db-migrate` applies them in the
-upgrade below. 5.10.0 ships no file, so a 5.10.0 database has the same schema as a 5.9.0 one. CI
-does not start from 5.10.0 or any other 5.x release. For any other 5.x release, run
-`FROM_VERSION=<yours> scripts/upgrade-check.sh --list` from a checkout of the 6.0 release first. A
-list of only the 6.0.0 files means the schema is the one 5.9.0 has. A file from an earlier folder
-applies too, before the 6.0.0 ones.
+Four files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
+state table and an index on `createdAt` for rollup windows, which are core's, and the Import
+module's table of kept sheets. `db-migrate` applies them in the upgrade below. A host that does not
+run the Import module skips the last one. 5.10.0 ships no file, so a 5.10.0 database has the same
+schema as a 5.9.0 one. CI does not start from 5.10.0 or any other 5.x release. For any other 5.x
+release, run `FROM_VERSION=<yours> scripts/upgrade-check.sh --list` from a checkout of the 6.0
+release first. A list of only the 6.0.0 files means the schema is the one 5.9.0 has. A file from an
+earlier folder applies too, before the 6.0.0 ones.
 
 A database from 4.x or from an earlier 5.x release still runs through the plan in
 `migrations/`, and the `Upgrade from 4.x` job still starts from 4.9.0 and 4.1.0. That job proves
@@ -189,6 +190,14 @@ tables, functions and indexes the loaded modules declare that are missing entire
 passes before the API starts. A table that exists is never altered. `db-migrate --status` lists
 each missing table as `pending    create <name>`.
 
+**Analyze keeps the file for 24 hours.** The Import module's analyze now stores the uploaded file,
+private to the user and the tenant, and answers with `sheetId` and `sheetExpiresAt` beside the
+preview, so the import can name the file instead of receiving it again. Nothing about sending the
+file changes. A host that does not want the file stored sets `Import:KeepSheets=false`, and analyze
+answers with no `sheetId`. The kept files are bounded by `Import:MaxStoredSheets` (10 per user and
+tenant) and `Import:MaxStoredSheetsPerTenant` (100). See
+[spreadsheet-import.md](spreadsheet-import.md#importing-by-id).
+
 **Two metrics appear sooner ([#1414](https://github.com/BaryoDev/barakoCMS/pull/1414)).**
 `barakocms_api_key_refusals_total` shows at 0 from the first request and
 `barakocms_auth_mail_dropped_total` from start, instead of at the first refusal or drop.
@@ -277,7 +286,7 @@ docker compose -f docker-compose.prod.yml run --rm --no-deps app db-assert
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-From 5.9.0 `--status` lists the three 6.0.0 files. `db-migrate` applies them, records them and
+From 5.9.0 `--status` lists the four 6.0.0 files. `db-migrate` applies them, records them and
 creates any table the 6.0 modules declare that is missing. The index file builds `CONCURRENTLY`,
 outside a transaction, and waits for every transaction older than itself, which with 5.9 stopped is
 none. A build that is interrupted leaves an invalid index and `db-migrate` exits 1;
@@ -302,15 +311,17 @@ the release the database is on:
 FROM_VERSION=5.8.0 scripts/upgrade-check.sh --list
 ```
 
-From 5.9.0 the list is the three 6.0.0 files and their rollback files, and so it is from 5.10.0.
+From 5.9.0 the list is the four 6.0.0 files and their rollback files, and so it is from 5.10.0.
 `--list` builds nothing and starts nothing.
 
 ## Going back to 5.9
 
-With 6.0 stopped, run the three 6.0.0 rollback files newest first, in the order `--list` prints
-them, then remove their rows with `db-migrate --forget core/6.0.0/<name>` from the 6.0 image
+With 6.0 stopped, run the four 6.0.0 rollback files newest first, in the order `--list` prints
+them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
+where the owner is `core` for the first three and `Import` for the Import module's file
 ([migrations.md](migrations.md#rolling-back)). The two rollup files leave their tables in place,
-since 5.9 never reads them, and the index file drops the `createdAt` index. CI proves that 5.9.0
+since 5.9 never reads them, the index file drops the `createdAt` index, and the Import file drops
+the table of kept sheets and the files in it. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
 used, connecting as the database owner on both sides. It does not prove the way back after the app role job has run,
 because the job changes object ownership and the check does not run it. After that job, the sure

@@ -2,9 +2,15 @@ using BarakoCMS.Import.Features.BulkCreate;
 
 namespace BarakoCMS.Import.Features.ImportSheet;
 
-/// <summary>Multipart form: the file in <c>file</c>, and these as form fields.</summary>
+/// <summary>Multipart form: the file in <c>file</c>, or the id of a kept one in <c>sheetId</c>, and these as form fields.</summary>
 internal sealed class Request
 {
+    /// <summary>
+    /// The <c>sheetId</c> that <c>/api/import/analyze</c> returned, to import that file without sending it
+    /// again. Used only when no file is sent. Only the user who analyzed it can use it, for 24 hours.
+    /// </summary>
+    public string SheetId { get; set; } = string.Empty;
+
     public string ContentType { get; set; } = string.Empty;
 
     /// <summary>Zero-based row of the header, as <c>/api/import/analyze</c> numbers rows. Data starts on the next row.</summary>
