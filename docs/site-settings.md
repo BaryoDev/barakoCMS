@@ -373,9 +373,11 @@ too, since the list names who shared the site with whom.
 
 **Creating.** The body is `{ "label": "...", "expiresAt": "..." }`. The label is required, at most
 100 characters. `expiresAt` is optional: unset means 30 days from now, and more than the maximum
-(90 days) away is a 400. The key is 32 random bytes, base64url encoded, and appears in this response
-and nowhere else. Only its SHA-256 is stored, on a tenant scoped document that is not part of site
-settings, public delivery or a config export. Creating is audited as `site.share_link.created`
+(90 days) away is a 400. The key is a signed link, `payload~signature`, issued by the signed link
+service under the purpose `site-share`, with the link's id as its subject and the link's expiry as
+its own. Treat it as an opaque string: keep it and send it back as it is. It appears in this
+response and nowhere else. Only its SHA-256 is stored, on a tenant scoped document that is not part
+of site settings, public delivery or a config export. Creating is audited as `site.share_link.created`
 with the label and expiry, never the key. A tenant holds at most 100 active links; revoke one to
 make another.
 
@@ -397,12 +399,24 @@ actor and the caller's address. Both answers carry `Cache-Control: no-store`. Re
 rate limited per tenant and visitor (`RateLimiting:SiteShare`, 10 a minute by default). The key is
 never logged.
 
+**Keys made before signed keys.** A key made before this was 32 random bytes, base64url encoded,
+with no `~` in it. It is found by its stored hash and redeems until its `expiresAt`, 90 days at the
+most, then answers 404 like any other expired link. Redeem tries the signed form first, then the
+hash. A key that holds a `~` is never looked up by hash alone: its signature, purpose and expiry
+are checked first, and the signature is compared in constant time.
+
+**Rotating `JWT:Key`.** A signed key is signed with a key derived from `JWT:Key` and the purpose.
+Rotating `JWT:Key` ends every signed key at once: each answers 404 and a new link has to be made.
+A key made before signed keys is found by its hash and does not depend on `JWT:Key`. A key of one
+purpose never validates as another, so a preview token does not redeem as a share link and a share
+key is not taken in `?preview=`.
+
 **Sessions.** After a 200 the frontend may keep its own session so the previewer does not redeem on
 every page. Keep it for at most 24 hours, and never past the link's `expiresAt`; after that, redeem
 again.
 
-**Revoking.** `DELETE` sets `revokedAt`, is audited as `site.share_link.revoked`, and the key stops
-redeeming at once. A session a frontend already started runs out on its own, within 24 hours.
+**Revoking.** `DELETE` sets `revokedAt` and revokes the signed link, is audited as
+`site.share_link.revoked`, and the key stops redeeming at once. A session a frontend already started runs out on its own, within 24 hours.
 
 ### Links to one entry or one page
 
@@ -429,8 +443,9 @@ link was made with. A link to an entry that could not be delivered (its type is 
 deliverable, or the entry is not `Public`) is a 400, since it would open nothing. An entry holds at
 most 20 active links, and they do not count toward the site's 100.
 
-**Opening.** The frontend posts `{ "key": "..." }`. The key is in the body, so it is in no URL. The
-answer says what the key is for:
+**Opening.** The frontend posts `{ "key": "..." }`. The key is in the body, so it is in no URL. Open
+checks the signed form first and then the stored hashes, as redeem does. The answer says what the
+key is for:
 
 - `scope: "site"`: a link to the whole site. No `entry`. The same meaning as a 200 from redeem.
 - `scope: "entry"` or `"page"`: `entry` is that one entry in the shape `GET /api/public/{type}/{slug}`
@@ -467,9 +482,10 @@ tokens in the same transaction.
 to the site, as it always was. No schema change: the three new fields are in the document body and
 none is indexed.
 
-**Two builds on one database.** A link to the site is stored under the SHA-256 of its key, as
-before. An entry link, a page link and a preview token are stored under a different hash (the
-SHA-256 of one `0xFF` byte followed by the key), which no key sent to redeem can produce. So a build
+**Two builds on one database.** A link to the site is stored under the SHA-256 of its key (the whole
+signed link, for a key made now), as before. An entry link, a page link and a preview token are
+stored under a different hash (the SHA-256 of one `0xFF` byte followed by the key), which no key
+sent to redeem can produce. So a build
 from before these links, running beside this one during a rolling deploy or after an image
 rollback, cannot redeem one of them as a link to the whole site. What that older build does see:
 `GET /api/site/share-links` lists the rows as if they were links to the site,

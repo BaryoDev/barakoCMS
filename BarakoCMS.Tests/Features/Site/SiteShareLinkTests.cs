@@ -148,7 +148,7 @@ public class SiteShareLinkTests
         var created = await CreateAsync(admin, new { label = "Board preview" });
 
         var key = created.GetProperty("key").GetString()!;
-        WebKeyBytes(key).Should().Be(32);
+        key.Should().Contain("~", "a key made now is a signed link");
         created.GetProperty("label").GetString().Should().Be("Board preview");
         var stored = await StoredLinksAsync(slug);
         stored.Should().HaveCount(1);
@@ -167,9 +167,6 @@ public class SiteShareLinkTests
         items[0].TryGetProperty("key", out _).Should().BeFalse();
         text.Should().NotContain(key).And.NotContain(Sha256Hex(key)).And.NotContainEquivalentOf("hash");
     }
-
-    private static int WebKeyBytes(string key) =>
-        Convert.FromBase64String(key.Replace('-', '+').Replace('_', '/') + new string('=', (4 - key.Length % 4) % 4)).Length;
 
     [Fact]
     public async Task Only_a_caller_who_may_update_site_can_create_list_or_revoke()

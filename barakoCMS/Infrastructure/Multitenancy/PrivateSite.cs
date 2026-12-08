@@ -79,8 +79,9 @@ internal static class PrivateSite
     public static async Task<bool> HoldsSiteLinkAsync(HttpContext context, IQuerySession session, CancellationToken ct)
     {
         var key = context.Request.Headers[KeyHeader].ToString();
+        var links = context.RequestServices.GetRequiredService<barakoCMS.Core.Interfaces.ISignedLinkService>();
         return key.Length > 0
-            && await ShareLinkKeys.FindActiveAsync(session, key, DateTimeOffset.UtcNow, ct) is { EntryId: null, Preview: false };
+            && await ShareLinkKeys.FindActiveSiteLinkAsync(session, links, key, DateTimeOffset.UtcNow, ct) is not null;
     }
 
     public static void Refuse(HttpContext context) =>

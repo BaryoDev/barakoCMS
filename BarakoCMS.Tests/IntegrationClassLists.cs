@@ -331,6 +331,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Site.PrivateSiteCacheTests"] = "Features/Site/PrivateSiteCacheTests.cs",
         ["BarakoCMS.Tests.Features.Site.PrivateSiteModeTests"] = "Features/Site/PrivateSiteModeTests.cs",
         ["BarakoCMS.Tests.Features.Site.ShareLinkScopeTests"] = "Features/Site/ShareLinkScopeTests.cs",
+        ["BarakoCMS.Tests.Features.Site.SignedShareLinkTests"] = "Features/Site/SignedShareLinkTests.cs",
         ["BarakoCMS.Tests.Features.Site.SiteFieldSchemasTests"] = "Features/Site/SiteFieldSchemasTests.cs",
         ["BarakoCMS.Tests.Features.Site.SiteShareLinkTests"] = "Features/Site/SiteShareLinkTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.HostTenantRoutingTests"] = "Features/Tenants/HostTenantRoutingTests.cs",
