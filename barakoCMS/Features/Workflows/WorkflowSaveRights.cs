@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Text.Json;
-using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -116,7 +115,7 @@ internal static class WorkflowSaveRights
     {
         if (!HasTemplatedRequest(workflow)) return [];
 
-        var granted = (await session.Query<Connector>().Live().ToListAsync(ct))
+        var granted = (await session.Query<Connector>().ToListAsync(ct))
             .Where(c => c.AllowedFields is { Count: > 0 })
             .Select(c => c.Slug)
             .ToHashSet(StringComparer.Ordinal);
@@ -159,7 +158,7 @@ internal static class WorkflowSaveRights
             var request = await session.Query<RequestDefinition>().FirstOrDefaultAsync(r => r.Slug == slug, ct);
             var connector = request is null
                 ? null
-                : await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == request.ConnectorSlug, ct);
+                : await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == request.ConnectorSlug, ct);
             if (request is null || connector?.AllowedFields is not { Count: > 0 }) continue;
 
             var grants = barakoCMS.Infrastructure.Connectors.ConnectorGrants.SetOf(connector.AllowedFields);

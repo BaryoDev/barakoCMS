@@ -10,7 +10,8 @@ credential is entered once and nothing that composes a request ever holds it.
 `view_connectors`. `POST /api/connectors` creates, `PUT /api/connectors/{slug}` edits,
 `DELETE /api/connectors/{slug}` deletes (see [Deleting a connector](#deleting-a-connector)) and
 `POST /api/connectors/{slug}/test` sends one probe to `probePath` with the credentials attached,
-all four behind `manage_connectors`, as are the deleted list, restore and erase. Admin and
+all four behind `manage_connectors`, as are restore and erase. `GET /api/connectors?deleted=true`
+needs both capabilities. Admin and
 SuperAdmin hold both by default. Every write and every test is in the audit log, with the names of
 the secrets held and never a value.
 
@@ -112,10 +113,13 @@ uses them while it is deleted:
 - It is gone from `GET /api/connectors` and `GET /api/connectors/{slug}`, and `PUT` and
   `POST .../test` answer 404.
 - A request definition, a Request or Webhook workflow step, a collection sync and a saved request
-  that name it report the connector as missing. The sender itself refuses a connector marked
-  deleted, so one a caller loaded just before the delete sends nothing either.
+  that name it report the connector as missing. The sender also refuses a connector object marked
+  deleted. That check reads the object it is handed, so a send that already holds a connector
+  loaded before the delete completes, and the next one does not.
 - The configuration export and a plan or apply do not see it. A document that leaves a live
-  connector out deletes it the same way, and keeps its secrets.
+  connector out deletes it the same way, and keeps its secrets. A document that names a deleted
+  connector's slug erases that connector and its secrets and creates a new one, and the plan says
+  so in a note.
 - The startup re-wrap of secrets under a new key still moves its secrets to the current key.
   Re-encrypting is not using them, and it means a key retired while a connector is deleted does
   not leave them unopenable after the restore.
@@ -124,20 +128,26 @@ uses them while it is deleted:
 
 The routes, all behind `manage_connectors`:
 
-- `GET /api/connectors/deleted` lists them, with `deletedAt`. A connector whose slug is `deleted`
-  cannot be read with `GET /api/connectors/deleted`, which is this list. Its other routes work.
+- `GET /api/connectors?deleted=true` lists them, with `deletedAt`. It is a filter on the list, as
+  for saved queries, so a connector slugged `deleted` is still read by `GET /api/connectors/deleted`.
+  It is a list read, so it needs `view_connectors` and, for the deleted ones, `manage_connectors`
+  too. A caller with only `view_connectors` gets 403.
 - `POST /api/connectors/{slug}/restore` brings one back with the secrets it kept, as they were
   when it was deleted. Its `allowedFields` are checked again as an update checks an added entry,
   by the caller restoring it: a field they may not read answers 403, and one removed, renamed or
-  Hidden meanwhile answers 400, and the connector stays deleted. A secret rotated before the delete comes back rotated, and one cleared
-  before it stays cleared. Restore answers 404 for a live connector.
+  Hidden meanwhile answers 400, and the connector stays deleted. A secret rotated before the
+  delete comes back rotated, and one cleared before it stays cleared. Restore answers 404 for a live connector.
 - `DELETE /api/connectors/{slug}/erase` removes a deleted connector and its secrets for good. A
   live connector cannot be erased in one call (404).
 
 A deleted connector still holds its slug. Creating a connector with that slug erases the deleted
 one and its secrets in the same save, as creating a role with a deleted role's name does, so a
-create after a delete answers as it always did and the new connector inherits nothing. The erase is
+create after a delete answers as it always did and the new connector, which has a new id,
+inherits nothing. The erase is
 audited as `connector.erased` with the reason `slug reused`. A live slug is still a 409.
+
+Create, update, delete, restore, erase and a configuration apply of one slug take a lock on that
+tenant and slug and run one after another, so a `PUT` that arrives after a delete answers 404.
 
 The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. There is no
 automatic purge window yet; that waits for the retention primitive. Erasing a tenant is not built

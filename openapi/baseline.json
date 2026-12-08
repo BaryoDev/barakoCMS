@@ -18698,6 +18698,14 @@
         "parameters": [
           {
             "in": "query",
+            "name": "deleted",
+            "schema": {
+              "nullable": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": true,
             "schema": {
@@ -18782,63 +18790,6 @@
             "JWTBearerAuth": []
           }
         ],
-        "tags": [
-          "Connectors"
-        ]
-      }
-    },
-    "/api/connectors/deleted": {
-      "get": {
-        "operationId": "barakoCMSFeaturesConnectorsDeletedConnectorsEndpoint",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pageSize",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sortOrder",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfConnectorResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "summary": "GET /api/connectors/deleted: the connectors that were deleted and not yet erased.",
         "tags": [
           "Connectors"
         ]

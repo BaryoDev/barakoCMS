@@ -120,6 +120,8 @@ internal sealed class ConnectorConfigProvider(
         var notes = new List<string>();
         var changes = new List<ConfigChange>();
         var stored = (await session.Query<Connector>().Live().ToListAsync(ct)).ToDictionary(c => c.Slug, StringComparer.Ordinal);
+        var deleted = (await session.Query<Connector>().Where(c => c.DeletedAt != null).Select(c => c.Slug).ToListAsync(ct))
+            .ToHashSet(StringComparer.Ordinal);
 
         // The export's rule: a plan shows a grant only to a caller who may manage connectors. For any
         // other caller it never reads or compares the stored list, so what it says cannot tell a
@@ -134,6 +136,12 @@ internal sealed class ConnectorConfigProvider(
             }
 
             stored.TryGetValue(slug, out var current);
+            if (current is null && deleted.Contains(slug))
+            {
+                notes.Add($"'{slug}' is held by a deleted connector. Applying this erases that connector and its secrets, "
+                          + "and creates a new one.");
+            }
+
             var grants = showGrants ? await NextGrantsAsync(config, current, caller, ct) : new GrantOutcome(null, null);
             if (grants.Refusal is not null)
             {
@@ -175,10 +183,8 @@ internal sealed class ConnectorConfigProvider(
 
         foreach (var change in plan.Changes)
         {
+            await ConnectorLock.TakeAsync(session, change.Key, ct);
             var current = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == change.Key, ct);
-            var secrets = current is null
-                ? []
-                : await session.Query<ConnectorSecret>().Where(s => s.ConnectorId == current.Id).ToListAsync(ct);
 
             if (change.Desired is not { } document)
             {
@@ -208,10 +214,15 @@ internal sealed class ConnectorConfigProvider(
             }
 
             var grantsBefore = current?.AllowedFields is null ? null : new List<string>(current.AllowedFields);
-            var replacedId = current is null
-                ? await ConnectorErasure.TakeDeletedSlugAsync(session, tenant.Slug, change.Key, actor, actorName, ct)
-                : null;
-            var connector = current ?? new Connector { Id = replacedId ?? Guid.NewGuid(), Slug = change.Key, CreatedAt = DateTime.UtcNow };
+            if (current is null)
+            {
+                await ConnectorErasure.ReleaseDeletedSlugAsync(session, tenant.Slug, change.Key, actor, actorName, ct);
+            }
+
+            var secrets = current is null
+                ? []
+                : await session.Query<ConnectorSecret>().Where(s => s.ConnectorId == current.Id).ToListAsync(ct);
+            var connector = current ?? new Connector { Id = Guid.NewGuid(), Slug = change.Key, CreatedAt = DateTime.UtcNow };
             var cleared = Cleared(config, current).ToHashSet(StringComparer.Ordinal);
             foreach (var secret in secrets.Where(s => cleared.Contains(s.Key)))
             {

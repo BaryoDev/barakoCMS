@@ -71,6 +71,31 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_saver_is_still_asked_about_a_granted_field_of_a_deleted_connector()
+    {
+        var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+        await RequestKit.MarkDeletedAsync(fixture, subject);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
+
+        missing.Should().ContainSingle("a restore brings the grant back, so a workflow saved meanwhile is judged against it")
+            .Which.Should().Contain(subject.Type + ".Ssn");
+    }
+
+    [Fact]
+    public async Task A_templated_slug_is_still_asked_about_the_granted_fields_of_a_deleted_connector()
+    {
+        var (subject, _) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+        await RequestKit.MarkDeletedAsync(fixture, subject);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, "{{data.Which}}"));
+
+        missing.Should().Contain(m => m.Contains(subject.Type + ".Ssn"));
+    }
+
+    [Fact]
     public async Task A_saver_who_may_read_the_granted_field_is_not_refused()
     {
         var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);

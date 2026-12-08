@@ -87,8 +87,14 @@ internal static class ConnectorGate
     }
 }
 
+/// <summary>A connector list request. <c>deleted=true</c> lists the deleted connectors instead of the live ones.</summary>
+internal sealed class ListConnectorsRequest : ListRequest
+{
+    public bool? Deleted { get; set; }
+}
+
 internal sealed class ListConnectorsEndpoint(
-    IQuerySession session) : Endpoint<ListRequest, PaginatedResponse<ConnectorResponse>>
+    IQuerySession session) : Endpoint<ListConnectorsRequest, PaginatedResponse<ConnectorResponse>>
 {
     public override void Configure()
     {
@@ -96,10 +102,21 @@ internal sealed class ListConnectorsEndpoint(
         Definition.RequireCapability(SystemCapabilities.ViewConnectors, ConnectorGate.LegacyRoles);
     }
 
-    public override async Task HandleAsync(ListRequest req, CancellationToken ct)
+    public override async Task HandleAsync(ListConnectorsRequest req, CancellationToken ct)
     {
-        var page = await session.Query<Connector>().Live().OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);
         var showGrants = await ConnectorGate.MayManageAsync(HttpContext, ct);
+
+        // The deleted list names the secrets a connector kept and is the way to a restore, so it
+        // needs what the delete needs, where the live list needs only the view capability.
+        if (req.Deleted == true && !showGrants)
+        {
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
+        var all = session.Query<Connector>();
+        var wanted = req.Deleted == true ? all.Where(c => c.DeletedAt != null) : all.Live();
+        var page = await wanted.OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(c => ConnectorResponse.From(c, showGrants)), cancellation: ct);
     }
@@ -164,6 +181,8 @@ internal sealed class CreateConnectorEndpoint(
             return;
         }
 
+        await ConnectorLock.TakeAsync(session, req.Slug.Trim(), ct);
+
         if (await session.Query<Connector>().Live().AnyAsync(c => c.Slug == req.Slug, ct))
         {
             ThrowError($"A connector with the slug '{req.Slug}' already exists.", 409);
@@ -182,11 +201,11 @@ internal sealed class CreateConnectorEndpoint(
 
         // A deleted connector still holds its slug. Creating one with that slug erases the deleted
         // one first, in the same save, which is what a role does with its name.
-        var replacedId = await ConnectorErasure.TakeDeletedSlugAsync(session, tenant.Slug, slug, User, null, ct);
+        await ConnectorErasure.ReleaseDeletedSlugAsync(session, tenant.Slug, slug, User, null, ct);
 
         var connector = new Connector
         {
-            Id = replacedId ?? Guid.NewGuid(),
+            Id = Guid.NewGuid(),
             Name = req.Name.Trim(),
             Slug = slug,
             BaseUrl = req.BaseUrl.Trim(),
@@ -253,7 +272,7 @@ internal sealed class UpdateConnectorEndpoint(
             return;
         }
 
-        var connector = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await ConnectorLock.LoadLiveAsync(session, slug, ct);
 
         if (connector is null)
         {
@@ -445,7 +464,7 @@ internal sealed class DeleteConnectorEndpoint(
             return;
         }
 
-        var connector = await session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await ConnectorLock.LoadLiveAsync(session, slug, ct);
 
         if (connector is null)
         {
@@ -464,27 +483,6 @@ internal sealed class DeleteConnectorEndpoint(
         await session.SaveChangesAsync(ct);
 
         await Send.NoContentAsync(ct);
-    }
-}
-
-/// <summary>GET /api/connectors/deleted: the connectors that were deleted and not yet erased.</summary>
-internal sealed class DeletedConnectorsEndpoint(
-    IQuerySession session) : Endpoint<ListRequest, PaginatedResponse<ConnectorResponse>>
-{
-    public override void Configure()
-    {
-        Get("/api/connectors/deleted");
-        Definition.RequireCapability(SystemCapabilities.ManageConnectors, ConnectorGate.LegacyRoles);
-    }
-
-    public override async Task HandleAsync(ListRequest req, CancellationToken ct)
-    {
-        var page = await session.Query<Connector>()
-            .Where(c => c.DeletedAt != null)
-            .OrderBy(c => c.Name)
-            .ToPagedResponseAsync(req, ct);
-
-        await Send.ResponseAsync(page.Map(c => ConnectorResponse.From(c, showGrants: true)), cancellation: ct);
     }
 }
 
@@ -509,6 +507,8 @@ internal sealed class RestoreConnectorEndpoint(
             ThrowError("That is not a connector slug: lowercase letters, digits and hyphens only.", 400);
             return;
         }
+
+        await ConnectorLock.TakeAsync(session, slug, ct);
 
         var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
 
@@ -564,6 +564,8 @@ internal sealed class EraseConnectorEndpoint(
             ThrowError("That is not a connector slug: lowercase letters, digits and hyphens only.", 400);
             return;
         }
+
+        await ConnectorLock.TakeAsync(session, slug, ct);
 
         var connector = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
 

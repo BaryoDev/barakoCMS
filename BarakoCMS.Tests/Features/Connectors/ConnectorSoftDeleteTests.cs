@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
+using barakoCMS.Features.Connectors;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
 using FluentAssertions;
@@ -115,7 +116,7 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await client.DeleteAsync($"/api/connectors/{slug}", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        var deleted = await client.GetFromJsonAsync<JsonElement>("/api/connectors/deleted?pageSize=100", Ct);
+        var deleted = await client.GetFromJsonAsync<JsonElement>("/api/connectors?deleted=true&pageSize=100", Ct);
         var row = deleted.GetProperty("items").EnumerateArray().Should().ContainSingle(i => i.GetProperty("slug").GetString() == slug).Subject;
         row.GetProperty("deletedAt").ValueKind.Should().Be(JsonValueKind.String);
     }
@@ -229,7 +230,9 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
         var stored = await StoredAsync(tenant, slug);
         stored.Name.Should().Be("Second");
         stored.DeletedAt.Should().BeNull();
+        stored.Id.Should().NotBe(oldId, "the new connector is a new document, so nothing keyed to the old id follows it");
         (await SecretsAsync(tenant, stored.Id)).Should().BeEmpty("the secret of the deleted connector was erased, not handed on");
+        (await SecretsAsync(tenant, oldId)).Should().BeEmpty("the deleted connector's secret rows went with it");
         await using (var check = Store.QuerySession(tenant))
         {
             (await check.Query<Connector>().CountAsync(c => c.Slug == slug, Ct)).Should().Be(1);
@@ -240,6 +243,122 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
         var rows = await AuditAsync(tenant, slug);
         rows.Should().ContainSingle(r => r.Action == "connector.erased")
             .Which.Metadata!["reason"].ToString().Should().Be("slug reused");
+
+        var third = await client.PostAsJsonAsync("/api/connectors", Body(slug, host, null, name: "Third"), Ct);
+        third.StatusCode.Should().Be(HttpStatusCode.Conflict, "the slug is live again, so a second create over it is refused");
+    }
+
+    [Fact]
+    public async Task A_connector_slugged_deleted_is_still_read_by_its_slug()
+    {
+        var (_, client) = await TenantClientAsync();
+        var created = await client.PostAsJsonAsync("/api/connectors", Body("deleted", Api(), null), Ct);
+        created.IsSuccessStatusCode.Should().BeTrue(await created.Content.ReadAsStringAsync(Ct));
+
+        var read = await client.GetAsync("/api/connectors/deleted", Ct);
+
+        read.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await read.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("slug").GetString().Should().Be("deleted");
+    }
+
+    [Fact]
+    public async Task The_deleted_list_needs_the_manage_capability_as_well_as_the_view_one()
+    {
+        var tenant = await _callers.TenantAsync();
+        var viewer = await _callers.ClientAsync(
+            tenant, [await _callers.RoleAsync(SystemCapabilities.ViewConnectors)]);
+
+        (await viewer.GetAsync("/api/connectors", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the control: the live list is open to a viewer");
+        (await viewer.GetAsync("/api/connectors?deleted=true", Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task An_update_that_waits_behind_a_delete_answers_404_and_does_not_bring_the_connector_back()
+    {
+        var (tenant, client) = await TenantClientAsync();
+        var host = Api();
+        var slug = await CreateAsync(client, host, null);
+
+        await using var holder = Store.LightweightSession(tenant);
+        await holder.BeginTransactionAsync(Ct);
+        await holder.QueryAsync<int>(
+            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", Ct, ConnectorLock.Key(tenant, slug));
+
+        var update = client.PutAsJsonAsync($"/api/connectors/{slug}", Body(slug, host, null, name: "Renamed"), Ct);
+        (await WaitingOnAnAdvisoryLockAsync()).Should().BeTrue("the update takes the slug's lock before it reads the connector");
+
+        var connector = await holder.Query<Connector>().FirstAsync(c => c.Slug == slug, Ct);
+        connector.DeletedAt = DateTime.UtcNow;
+        holder.Store(connector);
+        await holder.SaveChangesAsync(Ct);
+
+        (await update).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var stored = await StoredAsync(tenant, slug);
+        stored.DeletedAt.Should().NotBeNull("the update that loaded before the delete must not store the connector back live");
+        stored.Name.Should().NotBe("Renamed");
+    }
+
+    [Fact]
+    public async Task A_sender_handed_a_connector_marked_deleted_refuses_to_send_probe_or_fetch()
+    {
+        var tenant = await _callers.TenantAsync();
+        var host = Api();
+        var live = new Connector { Id = Guid.NewGuid(), Slug = "held", Name = "Held", BaseUrl = $"https://{host}", Auth = ConnectorAuth.None };
+        var deleted = new Connector
+        {
+            Id = live.Id, Slug = live.Slug, Name = live.Name, BaseUrl = live.BaseUrl, Auth = ConnectorAuth.None, DeletedAt = DateTime.UtcNow,
+        };
+        var composed = new ComposedRequest("POST", $"https://{host}/things", new(), "{}", "application/json");
+        await using var session = Store.QuerySession(tenant);
+        var sender = OAuthConnectors.Sender(Host.Services, session, new ConnectorTokenCache(TimeProvider.System));
+
+        (await sender.SendAsync(live, composed, SuccessRule.TwoHundredRange, null, Ct)).Succeeded.Should().BeTrue("the control: the same connector sends while live");
+        (await sender.FetchAsync(live, composed, 1000, Ct)).Succeeded.Should().BeTrue("and fetches");
+        OAuthProviderStub.CallsTo(host).Should().HaveCount(2);
+
+        var send = await sender.SendAsync(deleted, composed, SuccessRule.TwoHundredRange, null, Ct);
+        var fetch = await sender.FetchAsync(deleted, composed, 1000, Ct);
+        var probe = await sender.ProbeAsync(deleted, Ct);
+
+        send.Succeeded.Should().BeFalse();
+        send.Error.Should().Contain("deleted");
+        fetch.Succeeded.Should().BeFalse();
+        probe.Succeeded.Should().BeFalse();
+        OAuthProviderStub.CallsTo(host).Should().HaveCount(2, "none of the three reached the provider");
+    }
+
+    [Fact]
+    public async Task A_config_document_naming_a_deleted_slug_plans_a_create_with_a_note_and_applies_over_it()
+    {
+        var (tenant, client) = await TenantClientAsync();
+        var host = Api();
+        var slug = await CreateAsync(client, host, new() { ["Token"] = Token });
+        var oldId = (await StoredAsync(tenant, slug)).Id;
+        (await SecretsAsync(tenant, oldId)).Should().NotBeEmpty();
+        await client.DeleteAsync($"/api/connectors/{slug}", Ct);
+
+        var document = new
+        {
+            version = 1,
+            connectors = new Dictionary<string, object>
+            {
+                [slug] = new { name = "From a file", baseUrl = "https://file.example.net", auth = "None", enabled = true },
+            },
+        };
+
+        var (_, plan) = await ConfigCallers.PlanAsync(client, document);
+        ConfigCallers.Changes(plan).Should().Equal($"connectors/{slug} create");
+        plan.ToString().Should().Contain("held by a deleted connector");
+
+        var (applied, body) = await ConfigCallers.ApplyAsync(client, document);
+        applied.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+
+        var stored = await StoredAsync(tenant, slug);
+        stored.Name.Should().Be("From a file");
+        stored.DeletedAt.Should().BeNull();
+        stored.Id.Should().NotBe(oldId);
+        (await SecretsAsync(tenant, oldId)).Should().BeEmpty("the deleted connector's secrets were erased, not carried over");
+        (await AuditAsync(tenant, slug)).Should().ContainSingle(r => r.Action == "connector.erased");
     }
 
     [Fact]
@@ -386,6 +505,22 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
             .Where(e => e.Metadata != null && e.Metadata["slug"].ToString() == slug)
             .OrderBy(e => e.CreatedAt)
             .ToList();
+    }
+
+    /// <summary>Whether a session is waiting on an advisory lock, polled for up to ten seconds.</summary>
+    private async Task<bool> WaitingOnAnAdvisoryLockAsync()
+    {
+        await using var conn = Store.Storage.Database.CreateConnection();
+        await conn.OpenAsync(Ct);
+        for (var i = 0; i < 200; i++)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "select count(*) from pg_locks where locktype = 'advisory' and not granted";
+            if (Convert.ToInt32(await cmd.ExecuteScalarAsync(Ct)) > 0) return true;
+            await Task.Delay(50, Ct);
+        }
+
+        return false;
     }
 
     private static async Task<List<string>> ListSlugsAsync(HttpClient client, string url)

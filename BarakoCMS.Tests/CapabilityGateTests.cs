@@ -738,7 +738,7 @@ public class CapabilityGateTests
             Probe("DELETE", $"/api/connectors/{NotASlug}"), TestContext.Current.CancellationToken);
         var probe = await client.SendAsync(
             Probe("POST", $"/api/connectors/{NotASlug}/test"), TestContext.Current.CancellationToken);
-        var deleted = await client.GetAsync("/api/connectors/deleted", TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/connectors?deleted=true", TestContext.Current.CancellationToken);
         var restore = await client.SendAsync(
             Probe("POST", $"/api/connectors/{NotASlug}/restore"), TestContext.Current.CancellationToken);
         var erase = await client.SendAsync(
@@ -985,7 +985,6 @@ public class CapabilityGateTests
         ("PUT", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("POST", $"/api/connectors/{NotASlug}/test", HttpStatusCode.BadRequest),
-        ("GET", "/api/connectors/deleted", HttpStatusCode.OK),
         ("POST", $"/api/connectors/{NotASlug}/restore", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/connectors/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows", HttpStatusCode.OK),

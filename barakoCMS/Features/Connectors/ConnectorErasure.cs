@@ -23,26 +23,21 @@ internal static class ConnectorErasure
 
     /// <summary>
     /// Frees a slug a deleted connector still holds, so a new connector can take it, as it always
-    /// could after a delete. The deleted connector's secrets are erased and its row id is handed
-    /// back for the new connector to reuse, so the row is replaced in place and the slug's unique
-    /// index never sees two rows. Returns null when nothing deleted holds the slug. The caller
-    /// stores the new connector and saves once.
+    /// could after a delete. Queues the delete of the deleted connector and its secrets and the
+    /// audit row, and returns whether there was one. The caller stores the new connector, under a
+    /// fresh id, and saves once, so the erase and the take commit together. Relies on Marten keeping
+    /// queue order, as the same step for a role does, so call this before storing the connector.
     /// </summary>
-    internal static async Task<Guid?> TakeDeletedSlugAsync(
+    internal static async Task<bool> ReleaseDeletedSlugAsync(
         IDocumentSession session, string tenantSlug, string slug, ClaimsPrincipal user, string? actorName, CancellationToken ct)
     {
         var deleted = await session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug && c.DeletedAt != null, ct);
-        if (deleted is null) return null;
+        if (deleted is null) return false;
 
-        var secrets = await session.Query<ConnectorSecret>()
-            .Where(s => s.ConnectorId == deleted.Id)
-            .ToListAsync(ct);
-
-        foreach (var secret in secrets) session.Delete(secret);
-
+        await QueueEraseAsync(session, deleted, ct);
         await ConnectorGate.AuditAsync(session, tenantSlug, "connector.erased", deleted, user,
             extra: new Dictionary<string, object> { ["reason"] = "slug reused" }, ct: ct, actorName: actorName);
 
-        return deleted.Id;
+        return true;
     }
 }
