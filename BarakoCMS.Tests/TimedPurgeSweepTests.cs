@@ -9,6 +9,7 @@ using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -358,21 +359,200 @@ public class TimedPurgeSweepTests(IntegrationTestFixture fixture)
     [Fact]
     public async Task The_hosted_service_does_not_start_a_loop_when_the_window_is_zero()
     {
+        // BackgroundService runs all of ExecuteAsync on a background thread from .NET 10, so the task
+        // is not finished when StartAsync returns. It is awaited with a limit instead.
         using var disabled = new DeletedObjectRetentionService(
             Store, Configured("0"), NullLogger<DeletedObjectRetentionService>.Instance);
         await disabled.StartAsync(Ct);
-        disabled.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue("zero turns the sweep off, so there is no timer to wait on");
+        (await Task.WhenAny(disabled.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(20), Ct))).Should().BeSameAs(
+            disabled.ExecuteTask, "zero turns the sweep off, so there is no timer to wait on");
+        disabled.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue();
 
         using var enabled = new DeletedObjectRetentionService(
             Store, Configured("30"), NullLogger<DeletedObjectRetentionService>.Instance);
         await enabled.StartAsync(Ct);
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
         enabled.ExecuteTask!.IsCompleted.Should().BeFalse("a window of thirty days leaves the loop waiting on its start delay");
         await enabled.StopAsync(Ct);
+
+        await RemoveMarkerAsync();
+    }
+
+    private Task RemoveMarkerAsync() => Service.EnsureEnabledAtAsync(0, Now, Ct);
+
+    [Fact]
+    public async Task The_first_start_with_the_sweep_on_writes_the_marker_once_and_turning_it_off_removes_it()
+    {
+        await RemoveMarkerAsync();
+        var service = Service;
+        var first = Now;
+
+        (await service.EnsureEnabledAtAsync(30, first, Ct)).Should().Be(first, "the first call with a window stores when it ran");
+        (await service.EnsureEnabledAtAsync(30, first.AddDays(5), Ct)).Should().Be(first, "a later call reads it back and does not move it");
+        await using (var session = Store.QuerySession())
+        {
+            (await session.Query<SystemSetting>().CountAsync(x => x.Key == DeletedObjectRetentionService.EnabledAtKey, Ct)).Should().Be(1);
+        }
+
+        (await service.EnsureEnabledAtAsync(0, first.AddDays(10), Ct)).Should().BeNull("off keeps no marker");
+        await using (var session = Store.QuerySession())
+        {
+            (await session.Query<SystemSetting>().CountAsync(x => x.Key == DeletedObjectRetentionService.EnabledAtKey, Ct)).Should().Be(0);
+        }
+
+        var back = first.AddDays(400);
+        (await service.EnsureEnabledAtAsync(30, back, Ct)).Should().Be(back, "back on after an off period starts a full window again");
+
+        await RemoveMarkerAsync();
+    }
+
+    [Fact]
+    public async Task An_object_deleted_before_the_sweep_was_first_on_waits_a_full_window_from_then()
+    {
+        var tenant = NewTenant();
+        var seeded = await SeedAllAsync(tenant, DeletedDaysAgo(90));
+        try
+        {
+            await AssertAllExistAsync(tenant, seeded, "the seed has to exist before the sweep means anything");
+            var sql = PartitionsSql(tenant);
+
+            // The sweep came on today: deleted 90 days ago counts for nothing until a window has passed.
+            (await Service.SweepAsync(Now, Window, Batch, sql, Ct, enabledAt: Now)).Should().Be(0);
+            (await Service.SweepAsync(Now.AddDays(Window - 1), Window, Batch, sql, Ct, enabledAt: Now)).Should().Be(0);
+            await AssertAllExistAsync(tenant, seeded, "a day short of the window since the marker");
+            (await SecretsAsync(tenant, seeded.Connector)).Should().Be(2);
+
+            // Once the marker is a window old, the 90 days count.
+            (await Service.SweepAsync(Now.AddDays(Window), Window, Batch, sql, Ct, enabledAt: Now)).Should().Be(5);
+            (await ExistsAsync<UserGroup>(tenant, seeded.Group)).Should().BeFalse();
+            (await ExistsAsync<Connector>(tenant, seeded.Connector)).Should().BeFalse();
+            (await SecretsAsync(tenant, seeded.Connector)).Should().Be(0);
+        }
+        finally
+        {
+            await using var cleanup = Store.LightweightSession();
+            cleanup.DeleteWhere<Role>(r => r.Id == seeded.Role);
+            await cleanup.SaveChangesAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task An_object_deleted_after_the_marker_goes_a_window_after_its_own_delete_date()
+    {
+        var tenant = NewTenant();
+        var group = await SeedGroupAsync(tenant, Now.UtcDateTime);
+        var sql = PartitionsSql(tenant);
+
+        (await Service.SweepAsync(Now.AddDays(Window - 1), Window, Batch, sql, Ct, enabledAt: Now.AddDays(-100))).Should().Be(0);
+        (await ExistsAsync<UserGroup>(tenant, group)).Should().BeTrue();
+        (await Service.SweepAsync(Now.AddDays(Window + 1), Window, Batch, sql, Ct, enabledAt: Now.AddDays(-100))).Should().Be(1);
+        (await ExistsAsync<UserGroup>(tenant, group)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_window_larger_than_the_cap_is_read_as_the_cap()
+    {
+        new DeletedObjectRetentionService(Store, Configured("2147483647"), NullLogger<DeletedObjectRetentionService>.Instance)
+            .Days.Should().Be(DeletedObjectRetentionService.MaxDays);
+    }
+
+    [Fact]
+    public async Task A_huge_window_keeps_everything_and_does_not_throw()
+    {
+        var tenant = NewTenant();
+        var group = await SeedGroupAsync(tenant, DeletedDaysAgo(4000));
+
+        (await Service.SweepAsync(Now, int.MaxValue, Batch, PartitionsSql(tenant), Ct)).Should().Be(0);
+        (await ExistsAsync<UserGroup>(tenant, group)).Should().BeTrue();
+
+        await using var cleanup = Store.LightweightSession(tenant);
+        cleanup.DeleteWhere<UserGroup>(g => g.Id == group);
+        await cleanup.SaveChangesAsync(Ct);
     }
 
     private static IConfiguration Configured(string days) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?> { [DeletedObjectRetentionService.DaysKey] = days })
         .Build();
+
+    private DeletedObjectDeclaration<UserGroup> GroupDeclaration(ILogger logger, Func<UserGroup, bool>? fails = null) => new(
+        Store, logger, "user groups", _ => TimeSpan.FromDays(Window), Batch,
+        g => g.DeletedAt != null,
+        cutoff => g => g.DeletedAt != null && g.DeletedAt < cutoff,
+        g => g.DeletedAt, g => g.Id,
+        (session, group, ct) => DeletedObjectLock.TakeAsync(session, DeletedObjectLock.GroupKey(group.Id), ct),
+        (session, tenantId, group, ct) => fails?.Invoke(group) == true
+            ? throw new InvalidOperationException("this one cannot be erased")
+            : UserGroupErasure.QueueEraseAsync(session, tenantId, group, null, "retention", "retention window", ct));
+
+    private sealed class ListLogger : ILogger
+    {
+        public List<LogLevel> Levels { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Levels) Levels.Add(logLevel);
+        }
+    }
+
+    private async Task<List<Guid>> SeedGroupsAsync(string tenant, int count)
+    {
+        var ids = new List<Guid>();
+        await using var session = Store.LightweightSession(tenant);
+        for (var i = 0; i < count; i++)
+        {
+            var group = new UserGroup { Id = Guid.NewGuid(), Name = $"many-{i}-{Tag()}", DeletedAt = DeletedDaysAgo(Window + 10) };
+            ids.Add(group.Id);
+            session.Store(group);
+        }
+
+        await session.SaveChangesAsync(Ct);
+        return ids;
+    }
+
+    private async Task<int> CountAsync(string tenant, List<Guid> ids)
+    {
+        var present = 0;
+        foreach (var id in ids) if (await ExistsAsync<UserGroup>(tenant, id)) present++;
+        return present;
+    }
+
+    [Fact]
+    public async Task A_batch_stops_when_the_sweep_no_longer_holds_its_lock_and_checks_every_few_objects()
+    {
+        var tenant = NewTenant();
+        var ids = await SeedGroupsAsync(tenant, 60);
+        var declaration = GroupDeclaration(NullLogger.Instance);
+        var checks = 0;
+        declaration.BindLease(_ => { checks++; return Task.FromResult(false); });
+
+        await using var session = Store.LightweightSession(tenant);
+        var erased = await declaration.SweepAsync(session, tenant, Now, Ct);
+
+        checks.Should().Be(1, "the first check comes after the first few objects, and a lost lock ends the batch");
+        erased.Should().Be(DeletedObjectDeclaration<UserGroup>.LeaseCheckEvery);
+        (await CountAsync(tenant, ids)).Should().Be(60 - erased, "the rest wait for a pass that holds the lock");
+    }
+
+    [Fact]
+    public async Task A_shutdown_partway_through_a_batch_stops_it_without_logging_an_error_per_object()
+    {
+        var tenant = NewTenant();
+        await SeedGroupsAsync(tenant, 60);
+        var logger = new ListLogger();
+        var declaration = GroupDeclaration(logger);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        declaration.BindLease(_ => { cts.Cancel(); return Task.FromResult(true); });
+
+        await using var session = Store.LightweightSession(tenant);
+        var sweep = () => declaration.SweepAsync(session, tenant, Now, cts.Token);
+
+        await sweep.Should().ThrowAsync<OperationCanceledException>();
+        logger.Levels.Should().NotContain(LogLevel.Error, "a cancelled call is a shutdown, not a failure of each object left");
+    }
 
     [Fact]
     public async Task An_object_that_cannot_be_erased_is_skipped_and_the_rest_of_its_tenant_and_other_tenants_are_still_swept()
@@ -390,15 +570,7 @@ public class TimedPurgeSweepTests(IntegrationTestFixture fixture)
 
         // The oldest group of the failing tenant throws as it is erased.
         var poisoned = ids[failing][1];
-        var declaration = new DeletedObjectDeclaration<UserGroup>(
-            Store, NullLogger.Instance, "user groups", _ => TimeSpan.FromDays(Window), Batch,
-            g => g.DeletedAt != null,
-            cutoff => g => g.DeletedAt != null && g.DeletedAt < cutoff,
-            g => g.DeletedAt, g => g.Id,
-            (session, group, ct) => DeletedObjectLock.TakeAsync(session, DeletedObjectLock.GroupKey(group.Id), ct),
-            (session, tenantId, group, ct) => group.Id == poisoned
-                ? throw new InvalidOperationException("this one cannot be erased")
-                : UserGroupErasure.QueueEraseAsync(session, tenantId, group, null, "retention", "retention window", ct));
+        var declaration = GroupDeclaration(NullLogger.Instance, group => group.Id == poisoned);
 
         var result = await barakoCMS.Infrastructure.Retention.RetentionSweeper.TrySweepAllTenantsAsync(
             Store, Config, 9_000_000_000L + Random.Shared.Next(1, int.MaxValue), PartitionsSql(failing, other),
@@ -550,6 +722,146 @@ public class TimedPurgeSweepTests(IntegrationTestFixture fixture)
         (await ExistsAsync<UserGroup>(tenant, seeded.Group)).Should().BeFalse("what was erased is not brought back");
         (await ExistsAsync<QueryDefinition>(tenant, seeded.Query)).Should().BeFalse();
         (await ExistsAsync<Role>(tenant, seeded.Role)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_erase_route_waits_behind_the_lock_and_answers_not_found_once_the_object_is_restored()
+    {
+        var callers = new ConfigCallers(fixture);
+        var tenant = await callers.TenantAsync();
+        var client = await callers.SuperAdminAsync(tenant);
+        var seeded = await SeedAllAsync(tenant, DeletedDaysAgo(5));
+        var slug = await SlugOfQueryAsync(tenant, seeded.Query);
+
+        var cases = new (string Url, string Key, Func<IDocumentSession, Task> Restore, Func<Task<bool>> IsLive)[]
+        {
+            ($"/api/roles/{seeded.Role}/erase", DeletedObjectLock.RoleKey(seeded.Role),
+                h => RestoreAsync<Role>(h, seeded.Role, r => r.DeletedAt = null),
+                () => LiveAsync<Role>(null, seeded.Role, r => r.DeletedAt == null)),
+            ($"/api/user-groups/{seeded.Group}/erase", DeletedObjectLock.GroupKey(seeded.Group),
+                h => RestoreAsync<UserGroup>(h, seeded.Group, g => g.DeletedAt = null),
+                () => LiveAsync<UserGroup>(tenant, seeded.Group, g => g.DeletedAt == null)),
+            ($"/api/queries/{slug}/erase", DeletedObjectLock.QueryKey(tenant, slug),
+                h => RestoreAsync<QueryDefinition>(h, seeded.Query, q => q.DeletedAt = null),
+                () => LiveAsync<QueryDefinition>(tenant, seeded.Query, q => q.DeletedAt == null)),
+        };
+
+        foreach (var (url, key, restore, isLive) in cases)
+        {
+            await using var holder = Store.LightweightSession(tenant);
+            await DeletedObjectLock.TakeAsync(holder, key, Ct);
+
+            var erase = client.DeleteAsync(url, Ct);
+            (await WaitingOnAdvisoryLockAsync(key)).Should().BeTrue($"{url} takes the object's lock before it reads");
+
+            await restore(holder);
+            await holder.SaveChangesAsync(Ct);
+
+            (await erase).StatusCode.Should().Be(HttpStatusCode.NotFound, $"{url} read after the restore committed, and a live object is not erased");
+            (await isLive()).Should().BeTrue($"{url} left the restored object whole");
+        }
+    }
+
+    [Fact]
+    public async Task A_create_over_a_deleted_role_name_waits_for_a_restore_and_does_not_erase_the_restored_role()
+    {
+        var callers = new ConfigCallers(fixture);
+        var tenant = await callers.TenantAsync();
+        var client = await callers.SuperAdminAsync(tenant);
+        var name = "reuse-" + Tag();
+        var id = Guid.NewGuid();
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(new Role { Id = id, Name = name, TenantSlug = tenant, DeletedAt = DeletedDaysAgo(5) });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var holder = Store.LightweightSession(tenant);
+        await DeletedObjectLock.TakeAsync(holder, DeletedObjectLock.RoleKey(id), Ct);
+
+        var create = client.PostAsJsonAsync("/api/roles", new
+        {
+            name, description = "d", permissions = Array.Empty<object>(), systemCapabilities = Array.Empty<string>(),
+        }, Ct);
+        (await WaitingOnAdvisoryLockAsync(DeletedObjectLock.RoleKey(id))).Should().BeTrue("a create over a deleted name locks the role it would erase");
+
+        await RestoreAsync<Role>(holder, id, r => r.DeletedAt = null);
+        await holder.SaveChangesAsync(Ct);
+
+        (await create).StatusCode.Should().Be(HttpStatusCode.Conflict, "the name is held by a live role again");
+        (await LiveAsync<Role>(null, id, r => r.DeletedAt == null)).Should().BeTrue("the queued delete must not take a role a restore just brought back");
+        (await AuditAsync("role.erased", id)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Saving_a_query_over_a_deleted_slug_takes_the_object_lock_before_it_reads()
+    {
+        var callers = new ConfigCallers(fixture);
+        var tenant = await callers.TenantAsync();
+        var client = await callers.SuperAdminAsync(tenant);
+        var id = await SeedQueryAsync(tenant, DeletedDaysAgo(5));
+        var slug = await SlugOfQueryAsync(tenant, id);
+        var key = DeletedObjectLock.QueryKey(tenant, slug);
+
+        await using (var holder = Store.LightweightSession(tenant))
+        {
+            await DeletedObjectLock.TakeAsync(holder, key, Ct);
+
+            var save = client.PostAsJsonAsync("/api/queries", new
+            {
+                name = "Again", slug, contentType = "article", filters = Array.Empty<object>(), fields = Array.Empty<string>(),
+            }, Ct);
+            (await WaitingOnAdvisoryLockAsync(key)).Should().BeTrue("a save clears the deleted mark as a restore does, so it waits on the same lock");
+
+            // Released by disposing the holder, which rolls its transaction back.
+            await holder.DisposeAsync();
+            await save;
+        }
+    }
+
+    [Fact]
+    public async Task The_real_partition_list_reaches_a_named_tenant_and_the_default_partition()
+    {
+        var named = NewTenant();
+        var defaults = JasperFx.StorageConstants.DefaultTenantId;
+        var inNamed = await SeedAllAsync(named, DeletedDaysAgo(Window + 5));
+        var inDefault = await SeedAllAsync(defaults, DeletedDaysAgo(Window + 5));
+        var service = new DeletedObjectRetentionService(Store, Configured(Window.ToString()), NullLogger<DeletedObjectRetentionService>.Instance);
+
+        try
+        {
+            await AssertAllExistAsync(named, inNamed, "seeded");
+            await AssertAllExistAsync(defaults, inDefault, "seeded");
+
+            // The marker is a window and more old, so the pass is allowed to erase.
+            await using (var session = Store.LightweightSession())
+            {
+                session.Store(new SystemSetting
+                {
+                    Id = Guid.Parse("8f4f3c1e-5d0a-4b6e-9a57-2c1d6a0e7b31"),
+                    Key = DeletedObjectRetentionService.EnabledAtKey,
+                    Value = Now.AddDays(-100).UtcDateTime.ToString("O"),
+                });
+                await session.SaveChangesAsync(Ct);
+            }
+
+            var erased = await service.SweepAsync(Now, Ct);
+
+            erased.Should().BeGreaterThanOrEqualTo(10, "four tenant documents and a role in each of the two partitions, and whatever other tests left overdue");
+            foreach (var (tenant, seeded) in new[] { (named, inNamed), (defaults, inDefault) })
+            {
+                (await ExistsAsync<UserGroup>(tenant, seeded.Group)).Should().BeFalse(tenant);
+                (await ExistsAsync<QueryDefinition>(tenant, seeded.Query)).Should().BeFalse(tenant);
+                (await ExistsAsync<Connector>(tenant, seeded.Connector)).Should().BeFalse(tenant);
+                (await ExistsAsync<RequestDefinition>(tenant, seeded.Request)).Should().BeFalse(tenant);
+                (await ExistsAsync<Role>(tenant, seeded.Role)).Should().BeFalse(tenant);
+                (await SecretsAsync(tenant, seeded.Connector)).Should().Be(0, tenant);
+            }
+        }
+        finally
+        {
+            await RemoveMarkerAsync();
+        }
     }
 
     private async Task<string> SlugOfQueryAsync(string tenant, Guid id)

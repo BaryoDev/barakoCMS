@@ -698,7 +698,9 @@ it erases through the same code the erase route runs: the same lock, and the aud
 `retention window` and the actor `retention`. An object restored before the sweep reaches it is live
 and is never touched, whatever its old delete date. A restore and the sweep of one object run one after
 another, so one of them wins and the other finds what it left. The sweep erases a deleted role whatever
-its owner. That includes a platform role, which the route refuses to a caller without `manage_platform_roles`. `0` or less
+its owner. That includes a platform role, which the route refuses to a caller without `manage_platform_roles`.
+The sweep audits a role's erase under the role's owner tenant, and under the default tenant for a
+platform role, where the route audits it under the tenant of the caller who erased it. `0` or less
 turns the sweep off and keeps every deleted object until someone erases it. See
 [configuration.md](configuration.md#deleted-objects).
 

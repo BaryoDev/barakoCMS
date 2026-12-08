@@ -142,8 +142,11 @@ internal class Endpoint(
         if (!string.Equals(role.Name, req.Name, StringComparison.Ordinal))
         {
             Guid.TryParse(User.FindFirst("UserId")?.Value, out var releasedBy);
-            await RoleScope.ReleaseDeletedNameAsync(session, req.Name, RoleScope.OwnerOf(role), tenant.Slug,
-                releasedBy, User.FindFirst("Username")?.Value, ct);
+            if (!await RoleScope.ReleaseDeletedNameAsync(session, req.Name, RoleScope.OwnerOf(role), tenant.Slug,
+                    releasedBy, User.FindFirst("Username")?.Value, ct))
+            {
+                ThrowError("Another role here already has this name.", 409);
+            }
         }
     }
 }

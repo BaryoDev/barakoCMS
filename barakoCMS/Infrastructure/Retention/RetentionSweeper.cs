@@ -46,6 +46,8 @@ internal static class RetentionSweeper
             return new RetentionSweepResult(false, 0, 0, 0);
         }
 
+        BindLease(declarations, lease);
+
         var removed = 0;
         var swept = 0;
         var skipped = 0;
@@ -60,17 +62,26 @@ internal static class RetentionSweeper
                 break;
             }
 
-            await using var session = store.LightweightSession(tenantId);
-
-            if (!await AnyRowsAsync(session, declarations, ct))
+            try
             {
-                skipped++;
-                continue;
-            }
+                await using var session = store.LightweightSession(tenantId);
 
-            swept++;
-            if (beforeDeletes is not null) removed += await beforeDeletes(session, ct);
-            removed += await SweepSessionAsync(session, tenantId, declarations, nowUtc, ct);
+                if (!await AnyRowsAsync(session, declarations, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                swept++;
+                if (beforeDeletes is not null) removed += await beforeDeletes(session, ct);
+                removed += await SweepSessionAsync(session, tenantId, declarations, nowUtc, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                // One partition failing is that partition's problem. The ones after it still run, and
+                // this one is tried again on the next pass.
+                logger.LogError(ex, "The {Label} retention sweep failed in tenant {Tenant}; going on to the next", label, tenantId);
+            }
         }
 
         if (removed > 0)
@@ -101,6 +112,8 @@ internal static class RetentionSweeper
         {
             return new RetentionSweepResult(false, 0, 0, 0);
         }
+
+        BindLease(declarations, lease);
 
         await using var session = store.LightweightSession();
         if (!await AnyRowsAsync(session, declarations, ct))
@@ -139,6 +152,11 @@ internal static class RetentionSweeper
         }
 
         return lease;
+    }
+
+    private static void BindLease(IReadOnlyList<RetentionDeclaration> declarations, AdvisoryLease lease)
+    {
+        foreach (var declaration in declarations) declaration.BindLease(lease.IsHeldAsync);
     }
 
     /// <summary>Runs every declaration against one session's partition. No lock, no tenant walk.</summary>

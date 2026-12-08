@@ -254,6 +254,20 @@ refuses an entry whose content type has no definition
 `TemplateScanException` for a template over the scan cap or when the scan times out. A module that
 calls them catches it.
 
+**Deleted roles, user groups, saved queries, connectors and request definitions are erased after 30 days
+([#625](https://github.com/BaryoDev/barakoCMS/issues/625)).** On 5.x a delete of these only marked the
+object, and nothing ever removed it. A timed sweep now erases each one that has been deleted longer
+than `Retention:DeletedObjectDays` (30 by default), with its secrets for a connector, and writes
+`<type>.erased` to the audit log with the reason `retention window`. On an upgraded site nothing is
+erased in the first 30 days: the first start with the sweep on stores the date in a system setting
+(`Retention:DeletedObjectsEnabledAt`), and an object goes only when the later of its delete date and
+that date is a full window old. The log at start says how many objects of each type are already past
+the window and when the first erase happens. To keep every deleted object until someone erases it,
+set `Retention__DeletedObjectDays=0` before you start. Turning it to `0` later removes the stored
+date, so turning it back on starts a full window again. To see what would go, list
+`GET /api/roles/deleted`, `GET /api/user-groups/deleted` and the `?deleted=true` lists for queries,
+connectors and requests, and restore what you want to keep.
+
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as
