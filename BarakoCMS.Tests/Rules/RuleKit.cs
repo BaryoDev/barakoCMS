@@ -25,6 +25,21 @@ internal static class RuleKit
         return name;
     }
 
+    /// <summary>A type with a lifecycle that starts in <paramref name="initial"/>, and the rules given.</summary>
+    public static async Task<string> LifecycleTypeAsync(IntegrationTestFixture host, string initial, params RuleDefinition[] rules)
+    {
+        var name = $"rule{Guid.NewGuid():n}"[..20];
+        using var scope = host.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(), Name = name, Rules = [.. rules],
+            Lifecycle = new LifecycleDefinition { States = [initial, "Closed"], InitialState = initial },
+        });
+        await session.SaveChangesAsync();
+        return name;
+    }
+
     public static async Task<RuleResult> RunAsync(
         IntegrationTestFixture host, string type, IDictionary<string, object?> data,
         RuleWhen when = RuleWhen.Save, string? transition = null, string? from = null, Content? existing = null,

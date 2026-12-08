@@ -18,7 +18,8 @@ internal sealed class RuleEngine(IEnumerable<IRuleLookup> lookups, TimeProvider?
 
         var now = _clock.GetUtcNow();
         TimeZoneInfo? site = null;
-        var from = ctx.FromState ?? ctx.Existing?.LifecycleState;
+        var initial = new RuleInitialStates(ctx.Session, type);
+        var from = await initial.CurrentAsync(ctx, ct);
         foreach (var rule in rules.Where(r => Applies(r, when, ctx.Transition, from)))
         {
             var zone = rule.TimeZone is { Length: > 0 } id ? TemplateExpression.Zone(id)
@@ -26,7 +27,7 @@ internal sealed class RuleEngine(IEnumerable<IRuleLookup> lookups, TimeProvider?
                 : TimeZoneInfo.Utc;
             if (zone is null) return new(false, $"Time zone '{rule.TimeZone}' is not known on this server.", rule.Name);
 
-            var failed = await RunAsync(rule, ctx, new RuleValues(now, zone, new(StringComparer.OrdinalIgnoreCase)), ct);
+            var failed = await RunAsync(rule, ctx, new RuleValues(now, zone, new(StringComparer.OrdinalIgnoreCase)), initial, ct);
             if (failed is not null) return failed;
         }
 
@@ -34,10 +35,10 @@ internal sealed class RuleEngine(IEnumerable<IRuleLookup> lookups, TimeProvider?
     }
 
     /// <summary>One rule: null when it passed or was skipped, the refusal otherwise.</summary>
-    private async Task<RuleResult?> RunAsync(RuleDefinition rule, RuleContext ctx, RuleValues values, CancellationToken ct)
+    private async Task<RuleResult?> RunAsync(RuleDefinition rule, RuleContext ctx, RuleValues values, RuleInitialStates initial, CancellationToken ct)
     {
         var resolved = new Dictionary<string, RuleLookupValue>(StringComparer.OrdinalIgnoreCase);
-        var scan = new RuleScan(ctx, lookups, resolved, values: values);
+        var scan = new RuleScan(ctx, lookups, resolved, values: values, initialStates: initial);
         try
         {
             return await ConditionsAsync(rule, ctx, scan, resolved, values, ct);

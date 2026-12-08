@@ -199,6 +199,17 @@ section separator, and a file wins over an environment value. If a directory by 
 on your host with files in it, they now apply. A custom host opts in with
 `builder.Configuration.AddSecretFilesFromEnvironment()` right after `WebApplication.CreateBuilder`.
 
+**Rules read an entry that was never moved as being in its type's initial state
+([#1393](https://github.com/BaryoDev/barakoCMS/issues/1393)).** An entry with no stored lifecycle
+state, one written before its type declared a lifecycle, used to match no state in a rule. A rule
+with `inState` set to the initial state skipped it on an update, a `state` condition read it as
+empty, and a `related`, `count` or `sum` condition with `state` set to the initial state did not
+count it, including through `ref`. It now matches the initial state, ignoring case, the way the
+transition gate and the schedule sweep read it. A rule that never fired for such an entry can start
+to, and one that refused nothing can start to refuse. A create is unchanged. Before you upgrade,
+list the rules that name your types' initial states and check each one against entries that were
+never moved.
+
 Options added in 6.0 that change nothing until you set them: `Content:RequireContentType`, which
 refuses an entry whose content type has no definition
 ([#1472](https://github.com/BaryoDev/barakoCMS/pull/1472)), and the console card parts in
