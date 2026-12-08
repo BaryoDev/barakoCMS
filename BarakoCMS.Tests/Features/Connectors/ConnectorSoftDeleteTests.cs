@@ -168,7 +168,7 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
         var rows = await AuditAsync(tenant, slug);
 
         rows.Select(r => r.Action).Should().BeEquivalentTo(
-            ["connector.created", "connector.deleted", "connector.restored", "connector.deleted", "connector.purged"]);
+            ["connector.created", "connector.deleted", "connector.restored", "connector.deleted", "connector.erased"]);
         JsonSerializer.Serialize(rows).Should().NotContain(Token, "an audit row names the secrets held and never a value");
     }
 
@@ -238,7 +238,7 @@ public class ConnectorSoftDeleteTests : IAsyncLifetime
         (await client.PostAsync($"/api/connectors/{slug}/restore", null, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         var rows = await AuditAsync(tenant, slug);
-        rows.Should().ContainSingle(r => r.Action == "connector.purged")
+        rows.Should().ContainSingle(r => r.Action == "connector.erased")
             .Which.Metadata!["reason"].ToString().Should().Be("slug reused");
     }
 

@@ -40,7 +40,7 @@ internal static class ConnectorErasure
 
         foreach (var secret in secrets) session.Delete(secret);
 
-        await ConnectorGate.AuditAsync(session, tenantSlug, "connector.purged", deleted, user,
+        await ConnectorGate.AuditAsync(session, tenantSlug, "connector.erased", deleted, user,
             extra: new Dictionary<string, object> { ["reason"] = "slug reused" }, ct: ct, actorName: actorName);
 
         return deleted.Id;

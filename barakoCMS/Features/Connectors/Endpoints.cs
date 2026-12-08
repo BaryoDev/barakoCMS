@@ -491,6 +491,7 @@ internal sealed class DeletedConnectorsEndpoint(
 /// <summary>POST /api/connectors/{slug}/restore: brings a deleted connector back with the secrets it kept.</summary>
 internal sealed class RestoreConnectorEndpoint(
     IDocumentSession session,
+    ISensitivityService sensitivity,
     barakoCMS.Infrastructure.Multitenancy.TenantContext tenant) : EndpointWithoutRequest<ConnectorResponse>
 {
     public override void Configure()
@@ -514,6 +515,17 @@ internal sealed class RestoreConnectorEndpoint(
         if (connector is null)
         {
             await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        // Deleted connectors are skipped by the grant checks on a field change, so what the connector
+        // was granted may have been removed, hidden or put out of this caller's reach since. Each
+        // entry is judged as a new one by the caller restoring it, as an update judges one it adds.
+        var grants = await ConnectorGrantRules.NextAsync(
+            session, sensitivity, ConfigCaller.ForUser(User), connector.AllowedFields, stored: null, moved: false, ct, writer: session);
+        if (grants.Refusal is not null)
+        {
+            ThrowError(grants.Refusal, grants.Forbidden ? 403 : grants.Busy ? 409 : 400);
             return;
         }
 
@@ -563,7 +575,7 @@ internal sealed class EraseConnectorEndpoint(
 
         await ConnectorErasure.QueueEraseAsync(session, connector, ct);
 
-        await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.purged", connector, User,
+        await ConnectorGate.AuditAsync(session, tenant.Slug, "connector.erased", connector, User,
             extra: ConnectorGate.WithGrants(null, connector.AllowedFields, null), ct: ct);
         await session.SaveChangesAsync(ct);
 

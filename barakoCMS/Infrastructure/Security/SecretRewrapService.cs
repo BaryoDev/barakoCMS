@@ -139,7 +139,6 @@ internal sealed class SecretRewrapService(
         if (RingOf(connectors) is not { CanProtect: true } ring) return default;
 
         await store.Storage.Database.EnsureStorageExistsAsync(typeof(ConnectorSecret), ct);
-        await store.Storage.Database.EnsureStorageExistsAsync(typeof(Connector), ct);
 
         var partitions = await TenantPartitions.ListAsync(
             store,
@@ -156,14 +155,6 @@ internal sealed class SecretRewrapService(
                 await using var session = store.LightweightSession(tenantId);
                 var after = Guid.Empty;
 
-                // A deleted connector's secrets are left alone: nothing reads or opens them until it
-                // is restored, and the sweep is a reader of them like any other.
-                var deleted = (await session.Query<Connector>()
-                        .Where(c => c.DeletedAt != null)
-                        .Select(c => c.Id)
-                        .ToListAsync(ct))
-                    .ToHashSet();
-
                 while (true)
                 {
                     var last = after;
@@ -171,13 +162,12 @@ internal sealed class SecretRewrapService(
                         .Where(x => x.Id.CompareTo(last) > 0)
                         .OrderBy(x => x.Id)
                         .Take(BatchSize)
-                        .Select(x => new StoredValue(x.Id, x.ProtectedValue, x.ConnectorId))
+                        .Select(x => new StoredValue(x.Id, x.ProtectedValue))
                         .ToListAsync(ct);
 
                     foreach (var row in batch)
                     {
                         if (string.IsNullOrEmpty(row.Value)) continue;
-                        if (deleted.Contains(row.ConnectorId)) continue;
                         if (Rewrap(ring, row.Value, ref count) is not { } next) continue;
 
                         var (id, old) = (row.Id, row.Value);
@@ -240,7 +230,7 @@ internal sealed class SecretRewrapService(
 
     private static KeyRing? RingOf(object protector) => (protector as IKeyRingProtector)?.Ring;
 
-    private sealed record StoredValue(Guid Id, string Value, Guid ConnectorId = default);
+    private sealed record StoredValue(Guid Id, string Value);
 }
 
 internal readonly record struct RewrapCount(int Rewrapped, int Unopenable);

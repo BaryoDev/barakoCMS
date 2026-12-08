@@ -126,6 +126,60 @@ public class ConnectorGrantApiTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_restore_by_a_reader_brings_the_grant_back_with_the_connector()
+    {
+        var type = await TypeAsync();
+        var (reader, _) = await ReaderAsync(type);
+        var slug = await CreatedAsync(reader, Home, [$"{type}.Ssn"]);
+        (await reader.DeleteAsync($"/api/connectors/{slug}", Ct)).IsSuccessStatusCode.Should().BeTrue();
+
+        var response = await reader.PostAsync($"/api/connectors/{slug}/restore", null, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        GrantsIn(await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).Should().Equal($"{type}.Ssn");
+        var stored = await StoredAsync(slug);
+        stored.DeletedAt.Should().BeNull();
+        stored.AllowedFields.Should().Equal($"{type}.Ssn");
+    }
+
+    [Fact]
+    public async Task A_restore_by_a_manager_who_may_not_read_a_granted_field_is_refused_and_the_connector_stays_deleted()
+    {
+        var type = await TypeAsync();
+        var (reader, _) = await ReaderAsync(type);
+        var slug = await CreatedAsync(reader, Home, [$"{type}.Ssn"]);
+        await reader.DeleteAsync($"/api/connectors/{slug}", Ct);
+
+        var response = await (await NonReaderAsync()).PostAsync($"/api/connectors/{slug}/restore", null, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "an update that adds the entry answers the same");
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain($"You may not read '{type}.Ssn'");
+        var stored = await StoredAsync(slug);
+        stored.DeletedAt.Should().NotBeNull();
+        stored.AllowedFields.Should().Equal($"{type}.Ssn");
+        (await AuditAsync(slug)).Should().NotContain(e => e.Action == "connector.restored");
+
+        (await reader.PostAsync($"/api/connectors/{slug}/restore", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK,
+            "the control: a caller who may read the field restores it");
+    }
+
+    [Fact]
+    public async Task A_restore_after_a_granted_field_was_hidden_is_refused_as_an_update_that_adds_it_is()
+    {
+        var type = await TypeAsync();
+        var (reader, _) = await ReaderAsync(type);
+        var slug = await CreatedAsync(reader, Home, [$"{type}.Ssn"]);
+        await reader.DeleteAsync($"/api/connectors/{slug}", Ct);
+        await GrantKit.SetLevelAsync(fixture, type, "Ssn", SensitivityLevel.Hidden);
+
+        var response = await reader.PostAsync($"/api/connectors/{slug}/restore", null, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync(Ct));
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("Hidden");
+        (await StoredAsync(slug)).DeletedAt.Should().NotBeNull("a refused restore leaves the connector deleted");
+    }
+
+    [Fact]
     public async Task A_connector_without_a_grant_audits_no_grant_lines()
     {
         var type = await TypeAsync();

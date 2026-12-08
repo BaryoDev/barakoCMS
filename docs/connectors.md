@@ -116,18 +116,20 @@ uses them while it is deleted:
   deleted, so one a caller loaded just before the delete sends nothing either.
 - The configuration export and a plan or apply do not see it. A document that leaves a live
   connector out deletes it the same way, and keeps its secrets.
-- The startup re-wrap of secrets under a new key skips its secrets, so a key retired while a
-  connector is deleted leaves its secrets unopenable. Enter them again after the restore.
+- The startup re-wrap of secrets under a new key still moves its secrets to the current key.
+  Re-encrypting is not using them, and it means a key retired while a connector is deleted does
+  not leave them unopenable after the restore.
 - A deleted connector's field grants do not count when a content type field is renamed or removed.
-  A restored connector whose grant now names a missing or hidden field is refused at send time
-  with the field named, as described above.
+  Restore checks the grant again, so one that names a missing or hidden field is refused there.
 
 The routes, all behind `manage_connectors`:
 
 - `GET /api/connectors/deleted` lists them, with `deletedAt`. A connector whose slug is `deleted`
   cannot be read with `GET /api/connectors/deleted`, which is this list. Its other routes work.
 - `POST /api/connectors/{slug}/restore` brings one back with the secrets it kept, as they were
-  when it was deleted. A secret rotated before the delete comes back rotated, and one cleared
+  when it was deleted. Its `allowedFields` are checked again as an update checks an added entry,
+  by the caller restoring it: a field they may not read answers 403, and one removed, renamed or
+  Hidden meanwhile answers 400, and the connector stays deleted. A secret rotated before the delete comes back rotated, and one cleared
   before it stays cleared. Restore answers 404 for a live connector.
 - `DELETE /api/connectors/{slug}/erase` removes a deleted connector and its secrets for good. A
   live connector cannot be erased in one call (404).
@@ -135,9 +137,9 @@ The routes, all behind `manage_connectors`:
 A deleted connector still holds its slug. Creating a connector with that slug erases the deleted
 one and its secrets in the same save, as creating a role with a deleted role's name does, so a
 create after a delete answers as it always did and the new connector inherits nothing. The erase is
-audited as `connector.purged` with the reason `slug reused`. A live slug is still a 409.
+audited as `connector.erased` with the reason `slug reused`. A live slug is still a 409.
 
-The audit log records `connector.deleted`, `connector.restored` and `connector.purged`. There is no
+The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. There is no
 automatic purge window yet; that waits for the retention primitive. Erasing a tenant is not built
 yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
 
