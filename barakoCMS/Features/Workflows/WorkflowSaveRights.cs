@@ -121,6 +121,7 @@ internal static class WorkflowSaveRights
             .ToHashSet(StringComparer.Ordinal);
         if (granted.Count == 0) return [];
 
+        // Deleted requests are included, for the reason RequestGrantsMissingAsync gives.
         var slugs = (await session.Query<RequestDefinition>().ToListAsync(ct))
             .Where(r => granted.Contains(r.ConnectorSlug))
             .Select(r => r.Slug)
@@ -155,6 +156,9 @@ internal static class WorkflowSaveRights
 
         foreach (var slug in requests)
         {
+            // A deleted request is judged as a live one. A restore brings it back under the workflow
+            // this saves, so skipping it here would let a workflow through that sends granted fields
+            // its saver may not read once the request returns.
             var request = await session.Query<RequestDefinition>().FirstOrDefaultAsync(r => r.Slug == slug, ct);
             var connector = request is null
                 ? null
@@ -174,7 +178,7 @@ internal static class WorkflowSaveRights
                     var field = schema.Fields.First(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
                     if (sensitivity is null || !await sensitivity.MayReadFieldAsync(schema.Name, field, null, principal, ct))
                     {
-                        missing.Add($"You cannot read '{schema.Name}.{field.Name}', which the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}' is granted and the request '{slug}' sends, so you cannot save a workflow that runs it.");
+                        missing.Add($"You cannot read '{schema.Name}.{field.Name}', which the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}' is granted and the {(request.DeletedAt is null ? "request" : "deleted request")} '{slug}' sends, so you cannot save a workflow that runs it.");
                     }
                 }
             }
@@ -220,7 +224,7 @@ internal static class WorkflowSaveRights
 
         if (refusal is not null)
         {
-            missing.Add($"You cannot read everything the saved query '{slug}' reads, which the request '{request.Slug}' sends "
+            missing.Add($"You cannot read everything the saved query '{slug}' reads, which the {(request.DeletedAt is null ? "request" : "deleted request")} '{request.Slug}' sends "
                         + $"through the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}', so you cannot save a workflow that runs it. {refusal}");
         }
 

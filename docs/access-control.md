@@ -693,9 +693,11 @@ assigns a deleted role or group as if it were live. Erase what should stay gone 
 
 There is no automatic purge window yet. That waits for the retention primitive in #622.
 
-Saved queries and connectors delete the same way, with a deleted list, a restore and an erase under
-the capability that deletes them. A connector keeps its encrypted secrets through the window, and
-nothing reads them while it is deleted ([connectors.md](connectors.md#deleting-a-connector)).
+Saved queries, connectors and request definitions delete the same way, with a deleted list, a
+restore and an erase under the capability that deletes them. A connector keeps its encrypted secrets
+through the window, and nothing reads them while it is deleted
+([connectors.md](connectors.md#deleting-a-connector)). Request definitions are in
+[connectors.md](connectors.md#deleting-a-request-definition).
 
 ## Tested (2026-07-16): the bug this replaced
 
@@ -1025,7 +1027,7 @@ says.
 | `Features/Monitoring/*` | `view_monitoring` | `GET /api/monitoring/health`, `/metrics` (`/k8s` is the Kubernetes module's, below) | SuperAdmin, Admin |
 | `Features/Redirects/*` | `manage_redirects` | `/api/redirects`, `DELETE /api/redirects/{id}`, `POST /api/redirects/import` | SuperAdmin, Admin |
 | `Features/Queries/*` | `manage_queries` | `/api/queries`, `/api/queries/{slug}`, `POST /api/queries/{slug}/preview` (optional `parameters` body), `POST /api/queries/{slug}/run` | SuperAdmin, Admin |
-| `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}` | SuperAdmin, Admin |
+| `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}`, `POST /api/requests/{slug}/restore`, `DELETE /api/requests/{slug}/erase`. `GET /api/requests?deleted=true` needs the same capability | SuperAdmin, Admin |
 | `Features/Connectors/*` | `view_connectors` | `GET /api/connectors`, `GET /api/connectors/{slug}`. `GET /api/connectors?deleted=true` also needs `manage_connectors` | SuperAdmin, Admin |
 | `Features/Connectors/*` | `manage_connectors` | `POST /api/connectors`, `PUT` and `DELETE /api/connectors/{slug}`, `POST /api/connectors/{slug}/test`, `POST /api/connectors/{slug}/restore`, `DELETE /api/connectors/{slug}/erase` | SuperAdmin, Admin |
 | `Features/Workflows/*` | `manage_workflows` | `/api/workflows`, `/api/workflows/actions`, `/variables`, `/validate`, `/dry-run`, `PUT /api/workflows/{id}`, `PUT /api/workflows/{id}/enabled`, `DELETE /api/workflows/{id}`, `POST /api/workflow-runs/{id}/cancel` | SuperAdmin, Admin |

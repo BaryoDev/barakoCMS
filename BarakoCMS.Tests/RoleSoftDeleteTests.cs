@@ -66,6 +66,30 @@ public class RoleSoftDeleteTests
     }
 
     [Fact]
+    public async Task A_role_restored_over_http_grants_its_capability_again_to_the_user_it_is_assigned_to()
+    {
+        var admin = await ClientFor("SuperAdmin");
+        var (roleId, roleName) = await CreateRoleAsync(admin, isPlatform: true, capabilities: [SystemCapabilities.ManageRequests]);
+        var userId = await StoreUserAsync();
+        var holder = HolderClient(userId, roleName);
+
+        (await AssignAsync(admin, userId, roleId)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await holder.GetAsync("/api/requests", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the control: the role grants the capability while it is assigned");
+
+        await admin.DeleteAsync($"/api/users/{userId}/roles/{roleId}", Ct);
+        (await holder.GetAsync("/api/requests", Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "the control: nothing else grants it");
+
+        (await admin.DeleteAsync($"/api/roles/{roleId}", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AssignAsync(admin, userId, roleId)).StatusCode.Should().Be(HttpStatusCode.NotFound, "a deleted role cannot be handed out");
+        (await holder.GetAsync("/api/requests", Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        (await admin.PostAsync($"/api/roles/{roleId}/restore", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AssignAsync(admin, userId, roleId)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await holder.GetAsync("/api/requests", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the restored role grants what it had");
+    }
+
+    [Fact]
     public async Task A_deleted_role_stops_granting_at_once_and_a_restored_one_grants_what_it_had()
     {
         var slug = "softdel" + Guid.NewGuid().ToString("n")[..8];
@@ -318,9 +342,19 @@ public class RoleSoftDeleteTests
     private static Task<HttpResponseMessage> AssignAsync(HttpClient client, Guid userId, Guid roleId) =>
         client.PostAsJsonAsync($"/api/users/{userId}/roles", new { roleId }, Ct);
 
+    private HttpClient HolderClient(Guid userId, string roleName)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", _factory.CreateToken([roleName], userId.ToString()));
+        client.DefaultRequestHeaders.Add(
+            TestRemoteIpFilter.Header, $"10.94.{Random.Shared.Next(1, 250)}.{Random.Shared.Next(1, 250)}");
+        return client;
+    }
+
     /// <param name="isPlatform">The global assign route takes only a platform role.</param>
     private static async Task<(Guid Id, string Name)> CreateRoleAsync(
-        HttpClient client, string? name = null, bool isPlatform = false)
+        HttpClient client, string? name = null, bool isPlatform = false, string[]? capabilities = null)
     {
         name ??= "role" + Guid.NewGuid().ToString("n")[..10];
         var res = await client.PostAsJsonAsync("/api/roles", new
@@ -329,7 +363,7 @@ public class RoleSoftDeleteTests
             isPlatform,
             description = "d",
             permissions = new[] { new { contentTypeSlug = "softdelarticle", read = new { enabled = true } } },
-            systemCapabilities = Array.Empty<string>(),
+            systemCapabilities = capabilities ?? [],
         }, Ct);
         res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
         return ((await res.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid(), name);

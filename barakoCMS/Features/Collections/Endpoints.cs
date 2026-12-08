@@ -164,7 +164,7 @@ internal static class CollectionSyncRules
         }
         else
         {
-            var definition = await session.Query<RequestDefinition>()
+            var definition = await session.Query<RequestDefinition>().Live()
                 .FirstOrDefaultAsync(r => r.Slug == req.RequestSlug, ct);
 
             if (definition is null)

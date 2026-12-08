@@ -7187,6 +7187,18 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesRequestsListRequestsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A request list. deleted=true lists the deleted requests instead of the live ones.",
+            "type": "object"
+          }
+        ]
+      },
       "BarakoCMSFeaturesRequestsRequestResponse": {
         "additionalProperties": false,
         "description": "A request definition as the API describes it.",
@@ -7203,6 +7215,12 @@
           },
           "createdAt": {
             "format": "date-time",
+            "type": "string"
+          },
+          "deletedAt": {
+            "description": "When the request was deleted. Null on a live request, which is every one but those the deleted list returns.",
+            "format": "date-time",
+            "nullable": true,
             "type": "string"
           },
           "headerTemplates": {
@@ -24580,6 +24598,14 @@
         "parameters": [
           {
             "in": "query",
+            "name": "deleted",
+            "schema": {
+              "nullable": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": true,
             "schema": {
@@ -24779,6 +24805,77 @@
           }
         ],
         "summary": "Composes everything and returns the exact call, without making it.",
+        "tags": [
+          "Requests"
+        ]
+      }
+    },
+    "/api/requests/{slug}/erase": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesRequestsEraseRequestEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/requests/{slug}/erase: removes a deleted request for good. It only takes a request\nthat is already deleted, so a live one cannot be destroyed in one call.",
+        "tags": [
+          "Requests"
+        ]
+      }
+    },
+    "/api/requests/{slug}/restore": {
+      "post": {
+        "operationId": "barakoCMSFeaturesRequestsRestoreRequestEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesRequestsRequestResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/requests/{slug}/restore: brings a deleted request back.",
         "tags": [
           "Requests"
         ]

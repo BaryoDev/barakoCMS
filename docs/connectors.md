@@ -534,5 +534,48 @@ preview, and a request definition that names it reports the query as missing. It
 
 Restore and erase need the same capability as delete (`ManageQueries`). There is no automatic purge
 window yet; that waits for the retention primitive in #622. Roles and user groups behave the same
-way (docs/access-control.md), and so do connectors (above). Request definitions are still hard
-deletes.
+way (docs/access-control.md), and so do connectors (above) and request definitions (below).
+
+## Deleting a request definition
+
+`DELETE /api/requests/{slug}` marks the request deleted and answers 204 as it always did. It is
+kept, with its slug, through a restore window, and nothing runs it while it is deleted:
+
+- It is gone from `GET /api/requests` and `GET /api/requests/{slug}`, and the dry run answers 404.
+- A Request workflow step that names it fails with "No request definition with the slug ...", as
+  for a slug that never existed, and sends nothing. A collection sync that names it fails the same
+  way and fetches nothing, and saving a sync that names it is refused.
+- A workflow saved while the request is deleted is still checked as if the request were live: its
+  saver must be able to read each connector-granted field the request names, and the refusal says
+  "deleted request". A restore brings the request back under that workflow, so the check cannot wait
+  for it.
+- The configuration export and a plan or apply have no requests section, so there is nothing to
+  leave out of them.
+
+The routes, all behind `manage_requests`, the capability that deletes:
+
+- `GET /api/requests?deleted=true` lists them, with `deletedAt`. It is a filter on the list, as for
+  saved queries and connectors.
+- `POST /api/requests/{slug}/restore` brings one back. It checks again that the connector it names
+  exists and is live, and the rules a save applies to the stored values, as a save does. It answers
+  400 and leaves the request deleted when either fails, so a rule tightened while the request was
+  deleted is met at the restore. Restore answers 404 for a live request.
+- `DELETE /api/requests/{slug}/erase` removes a deleted request for good. A live request cannot be
+  erased in one call (404).
+
+A deleted request still holds its slug. Saving a request with that slug erases the deleted one in
+the same save, so a save after a delete answers as it always did and the new request has a new id.
+The erase is audited as `request.erased` with the reason `slug reused`.
+
+Save, delete, restore and erase of one slug take a lock on that tenant and slug and run one after
+another, so a save that arrives while a delete is committing reads the deleted request and creates
+a new one, and a restore never brings back what an erase just removed. A save and a restore also
+take the lock of the connector they name, after the request's own and before they read it, so a
+request cannot commit live naming a connector that was deleted at that moment.
+
+The audit log records `request.deleted`, `request.restored` and `request.erased`. There is no
+automatic purge window yet; that waits for the retention primitive in #622.
+
+**Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
+and runs a deleted request as if it were live. Erase what should stay gone before rolling back. No
+index is added, so there is no migration.

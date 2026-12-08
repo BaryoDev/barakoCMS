@@ -107,6 +107,8 @@ public class RoleGateTests
         new("POST", "/api/requests", "/api/requests"),
         new("GET", "/api/requests/{slug}", $"/api/requests/{NotASlug}"),
         new("DELETE", "/api/requests/{slug}", $"/api/requests/{NotASlug}"),
+        new("POST", "/api/requests/{slug}/restore", $"/api/requests/{NotASlug}/restore"),
+        new("DELETE", "/api/requests/{slug}/erase", $"/api/requests/{NotASlug}/erase"),
         new("POST", "/api/requests/{slug}/dry-run/{contentId}", $"/api/requests/{NotASlug}/dry-run/{NotAGuid}"),
         new("POST", "/api/content-types/{name}/seo-fields", $"/api/content-types/{NotASlug}/seo-fields"),
         new("GET", "/api/redirects", "/api/redirects"),

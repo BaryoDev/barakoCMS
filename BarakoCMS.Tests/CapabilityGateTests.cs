@@ -704,8 +704,16 @@ public class CapabilityGateTests
         var dryRun = await client.SendAsync(
             Probe("POST", $"/api/requests/{NotASlug}/dry-run/{Guid.NewGuid()}"), TestContext.Current.CancellationToken);
         var connectors = await client.GetAsync("/api/connectors", TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/requests?deleted=true", TestContext.Current.CancellationToken);
+        var restore = await client.SendAsync(
+            Probe("POST", $"/api/requests/{NotASlug}/restore"), TestContext.Current.CancellationToken);
+        var erase = await client.SendAsync(
+            Probe("DELETE", $"/api/requests/{NotASlug}/erase"), TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK, "the capability that deletes a request also lists the deleted ones");
+        restore.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the gate is passed and the slug check is what refuses it");
+        erase.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         dryRun.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         connectors.StatusCode.Should().Be(HttpStatusCode.Forbidden,
             "composing a call is not reading the credentials it will be sent with");
@@ -978,6 +986,8 @@ public class CapabilityGateTests
         ("POST", "/api/requests", HttpStatusCode.BadRequest),
         ("GET", $"/api/requests/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/requests/{NotASlug}", HttpStatusCode.BadRequest),
+        ("POST", $"/api/requests/{NotASlug}/restore", HttpStatusCode.BadRequest),
+        ("DELETE", $"/api/requests/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("POST", $"/api/requests/{NotASlug}/dry-run/{NotAGuid}", HttpStatusCode.BadRequest),
         ("GET", "/api/connectors", HttpStatusCode.OK),
         ("POST", "/api/connectors", HttpStatusCode.BadRequest),

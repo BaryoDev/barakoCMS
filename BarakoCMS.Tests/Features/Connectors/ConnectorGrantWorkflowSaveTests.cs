@@ -84,6 +84,32 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_saver_is_still_asked_about_a_granted_field_of_a_deleted_request()
+    {
+        var subject = await GrantKit.SeedAsync(fixture, ["Ssn"]);
+        var definition = Definition(subject, "{\"v\":\"{{Ssn}}\"}");
+        await StoreAsync(fixture, definition);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+        await RequestKit.MarkRequestDeletedAsync(fixture, definition);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, definition.Slug));
+
+        missing.Should().ContainSingle("a restore brings the request back under this workflow, so it is judged now")
+            .Which.Should().Contain(subject.Type + ".Ssn").And.Contain("the deleted request '");
+    }
+
+    [Fact]
+    public async Task A_live_request_is_not_called_deleted_in_the_refusal()
+    {
+        var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
+
+        missing.Should().ContainSingle().Which.Should().Contain("the request '").And.NotContain("deleted request");
+    }
+
+    [Fact]
     public async Task A_live_connector_is_not_called_deleted_in_the_refusal()
     {
         var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
