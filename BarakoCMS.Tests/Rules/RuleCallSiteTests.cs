@@ -468,8 +468,8 @@ public class RuleCallSiteTests(IntegrationTestFixture host)
 
         var res = await UpdateAsync(admin, id, new() { ["Title"] = "renamed" });
 
-        res.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await res.Content.ReadAsStringAsync());
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        res.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await res.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         var error = doc.RootElement.GetProperty("errors")[0];
         error.GetProperty("name").GetString().Should().Be("rules");
         error.GetProperty("reason").GetString().Should().Be(DraftRefusal);
@@ -485,7 +485,7 @@ public class RuleCallSiteTests(IntegrationTestFixture host)
 
         var res = await UpdateAsync(admin, id, new() { ["Title"] = "renamed" });
 
-        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         (await LoadAsync(id)).Data["Title"].ToString().Should().Be("renamed");
     }
 
