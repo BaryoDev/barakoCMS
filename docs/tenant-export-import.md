@@ -53,8 +53,35 @@ stored lines name, is refused, and so is one that gives a stored line type lines
 save introduces is refused, so a tenant whose stored lines already have one can still apply its own export.
 A document that names one type twice ("Order" and "order") is refused.
 
+## Where a tenant's data lives
+
+One internal list says which tables hold a tenant's rows, how each is told apart from the others, and
+how to count it. Export, erase and archive are meant to read it, so none of them has its own idea of
+what a tenant owns. Nothing routes to it yet: `TenantDocumentWalker.CountAsync(slug)` returns the
+tenant's row count in each place and is called from code only.
+
+Three kinds of place are listed:
+
+- Documents stored per tenant (conjoined). The store knows them, so a new one is listed without anyone
+  adding it. Counted through a session opened for the tenant.
+- Documents in a table shared by every tenant, with the tenant in the row: `ApiKey.TenantSlug`,
+  `AuditEvent.TenantSlug`, roles, memberships, stations, service principals, domains, sign-in tokens,
+  pending registrations, per tenant mail, settings and CDN purge rows, idempotency keys (the key opens
+  with the slug), failed projection events (`DeadLetterEvent.TenantId`), the `tenants` row itself, and a
+  module's own such as `ClientError.Tenant`. Each is declared with the filter that selects the tenant's
+  rows. A document keyed by the slug as its id, such as the external sign-in role map, is declared the
+  same way.
+- Tables that are not documents: the event store, and `barako_number_counters`.
+
+A shared document that holds no tenant's rows (users, tokens, accounts, deployment settings) is
+declared as such, with a reason. A mapped document with neither declaration is returned in
+`Unregistered` by the walker, and `TenantDocumentInventoryTests` fails until it is declared, so a
+type added later cannot be forgotten. A module declares its own through `IModuleSchema.TenantKeyed`
+and `IModuleSchema.NotTenantOwned` (see `MODULES.md`). Counting reads the tenant's rows only:
+platform rows with no tenant, such as a platform role or the host's default mail row, belong to no
+tenant and are in no count.
+
 ## Still to do under #897
 
 Move, archive and erase; members, API keys by reference, redirects and stored files in the bundle;
-a chunked import for tenants over the entry limit; the shared walker over every tenant-keyed
-document that erase needs.
+a chunked import for tenants over the entry limit. Erase and archive read the list above.

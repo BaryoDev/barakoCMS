@@ -1,0 +1,138 @@
+using System.Linq.Expressions;
+using barakoCMS.Modules;
+using JasperFx.MultiTenancy;
+using Marten;
+
+namespace barakoCMS.Features.Tenants.TenantDocuments;
+
+/// <summary>
+/// What the host and its modules have said about the documents that are not stored per tenant: which
+/// ones hold a tenant's rows and how to select them, and which hold none.
+/// </summary>
+/// <remarks>
+/// A document stored per tenant (conjoined) needs no declaration, because the store already knows it,
+/// so adding one cannot be forgotten. Every other mapped document has to be declared here, and one that
+/// is not shows up in <see cref="TenantDocumentInventory.Unregistered"/>. That is what lets an erase
+/// refuse to run, rather than leave a table behind, when a type was added without a decision.
+/// </remarks>
+internal sealed class TenantDocumentCatalog : ITenantDocumentSink
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<Type, Declaration> _declared = [];
+    private readonly List<TenantRowSource> _extra = [];
+
+    /// <summary>Why a document holds no tenant's rows, or the filter that selects them.</summary>
+    private sealed record Declaration(string Owner, TenantRowSource? Source, string? Reason);
+
+    /// <summary>Declares a single tenanted document whose rows carry the tenant, and how to select them.</summary>
+    public void TenantKeyed<T>(string owner, Func<string, Expression<Func<T, bool>>> rowsOf) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(rowsOf);
+
+        // Called once with a stand-in, so a filter that throws or returns nothing fails here, where the
+        // module declares it, and not in the middle of an erase.
+        if (rowsOf("tenant") is null)
+        {
+            throw new ArgumentException($"The filter for {typeof(T).FullName} returned no expression.", nameof(rowsOf));
+        }
+
+        Set<T>(owner, new SlugKeyedDocumentSource<T>(rowsOf), reason: null);
+    }
+
+    /// <summary>Declares a single tenanted document that holds no tenant's rows, with why.</summary>
+    public void NotTenantOwned<T>(string owner, string reason) where T : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        Set<T>(owner, source: null, reason);
+    }
+
+    /// <summary>The event store is conjoined, so a tenant's streams are part of its data.</summary>
+    public void IncludeEventStore() => AddExtra(new EventStoreSource());
+
+    /// <summary>A table that is not a document and carries a tenant id column.</summary>
+    public void IncludeTenantColumnTable(string table, string column) =>
+        AddExtra(new TenantColumnTableSource(table, column));
+
+    private void Set<T>(string owner, TenantRowSource? source, string? reason)
+    {
+        lock (_gate)
+        {
+            _declared[typeof(T)] = new Declaration(owner, source, reason);
+        }
+    }
+
+    private void AddExtra(TenantRowSource source)
+    {
+        lock (_gate)
+        {
+            _extra.RemoveAll(e => e.Name == source.Name);
+            _extra.Add(source);
+        }
+    }
+
+    /// <summary>
+    /// The sources for the documents the store maps, and the mapped single tenanted documents nobody
+    /// declared. Read from the store at call time, so a document registered after start is seen.
+    /// </summary>
+    public TenantDocumentInventory InventoryOf(IReadOnlyStoreOptions options)
+    {
+        Dictionary<Type, Declaration> declared;
+        TenantRowSource[] extra;
+        lock (_gate)
+        {
+            declared = new Dictionary<Type, Declaration>(_declared);
+            extra = [.. _extra];
+        }
+
+        var sources = new List<TenantRowSource>();
+        var unregistered = new List<Type>();
+        var seen = new HashSet<Type>();
+
+        foreach (var mapping in options.AllKnownDocumentTypes().OrderBy(m => m.DocumentType.FullName, StringComparer.Ordinal))
+        {
+            var type = mapping.DocumentType;
+            seen.Add(type);
+
+            if (mapping.TenancyStyle == TenancyStyle.Conjoined)
+            {
+                sources.Add(Conjoined(type));
+            }
+            else if (declared.TryGetValue(type, out var found))
+            {
+                if (found.Source is not null)
+                {
+                    sources.Add(found.Source);
+                }
+            }
+            else
+            {
+                unregistered.Add(type);
+            }
+        }
+
+        sources.AddRange(extra);
+
+        var declarations = declared
+            .Select(d => new TenantDeclaration(d.Key, d.Value.Owner, d.Value.Source is not null, d.Value.Reason))
+            .OrderBy(d => d.DocumentType.FullName, StringComparer.Ordinal)
+            .ToList();
+        return new TenantDocumentInventory(sources, unregistered, declarations);
+    }
+
+    private static TenantRowSource Conjoined(Type type) =>
+        (TenantRowSource)typeof(TenantDocumentCatalog)
+            .GetMethod(nameof(ConjoinedOf), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(type)
+            .Invoke(null, null)!;
+
+    private static ConjoinedDocumentSource<T> ConjoinedOf<T>() where T : class => new();
+}
+
+/// <summary>A document a host or module declared, for tests and for anything that explains the list.</summary>
+internal sealed record TenantDeclaration(Type DocumentType, string Owner, bool KeyedBySlug, string? Reason);
+
+/// <summary>Every place a tenant's data lives, and the mapped documents nobody has decided about.</summary>
+internal sealed record TenantDocumentInventory(
+    IReadOnlyList<TenantRowSource> Sources,
+    IReadOnlyList<Type> Unregistered,
+    IReadOnlyList<TenantDeclaration> Declarations);

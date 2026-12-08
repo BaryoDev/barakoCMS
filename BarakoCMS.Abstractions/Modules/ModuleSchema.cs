@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
 using JasperFx.Events.Projections;
@@ -14,11 +15,17 @@ internal sealed class ModuleSchema : IModuleSchema
     private readonly StoreOptions _options;
     private readonly IBarakoModule _module;
     private readonly HashSet<Assembly> _owned;
+    private readonly ITenantDocumentSink? _tenantDocuments;
 
-    public ModuleSchema(StoreOptions options, IBarakoModule module)
+    /// <param name="tenantDocuments">
+    /// Where tenant declarations go. Null when the schema is built outside a host (a preflight or a
+    /// test), where nothing reads them, so they are accepted and dropped.
+    /// </param>
+    public ModuleSchema(StoreOptions options, IBarakoModule module, ITenantDocumentSink? tenantDocuments = null)
     {
         _options = options;
         _module = module;
+        _tenantDocuments = tenantDocuments;
 
         // SchemaAssemblies, deliberately NOT EndpointAssemblies.
         //
@@ -58,6 +65,20 @@ internal sealed class ModuleSchema : IModuleSchema
             Own(document, "project into", "project into document types");
 
         _options.Projections.Add<TProjection>(lifecycle);
+    }
+
+    public void TenantKeyed<T>(Func<string, Expression<Func<T, bool>>> rowsOf) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(rowsOf);
+        Own(typeof(T), "declare the tenant rows of", "declare tenant rows");
+        _tenantDocuments?.TenantKeyed(_module.Name, rowsOf);
+    }
+
+    public void NotTenantOwned<T>(string reason) where T : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        Own(typeof(T), "declare as holding no tenant data", "declare tenant ownership");
+        _tenantDocuments?.NotTenantOwned<T>(_module.Name, reason);
     }
 
     public void EnableEventHeaders() => _options.Events.MetadataConfig.HeadersEnabled = true;

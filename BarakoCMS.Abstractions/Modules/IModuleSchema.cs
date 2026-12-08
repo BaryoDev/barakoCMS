@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using JasperFx.Events.Projections;
 using Marten;
 using Marten.Events.Projections;
@@ -67,4 +68,32 @@ public interface IModuleSchema
     void EnableEventHeaders() =>
         throw new NotSupportedException(
             "This host does not let modules enable event headers. It needs a barakoCMS build that has IModuleSchema.EnableEventHeaders.");
+
+    /// <summary>
+    /// Say how to find one tenant's rows of a single tenanted document the module owns, so a tenant's
+    /// data can be counted, and later exported or erased, as one unit. <paramref name="rowsOf"/>
+    /// turns a tenant slug into the filter that selects that tenant's rows, for example
+    /// <c>slug => x => x.TenantSlug == slug</c>, or <c>slug => x => x.Id == slug</c> when the
+    /// document is keyed by the slug.
+    /// </summary>
+    /// <remarks>
+    /// A document stored per tenant (the default for a module's documents) needs nothing here, since
+    /// the tenant is the partition it is stored in. Every other document type the module registers has
+    /// to be declared either here or with <see cref="NotTenantOwned{T}"/>, and the host's tests fail
+    /// until it is. Returns no Marten type, so the contract stays free of the storage library.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The type belongs to core or to another module.</exception>
+    void TenantKeyed<T>(Func<string, Expression<Func<T, bool>>> rowsOf) where T : class =>
+        throw new NotSupportedException(
+            "This host does not let modules declare tenant keyed documents. It needs a barakoCMS build that has IModuleSchema.TenantKeyed.");
+
+    /// <summary>
+    /// Say that a single tenanted document the module owns holds no tenant's data, with the reason in
+    /// one line, for example "one row per user, across tenants". It is left out of a tenant's count.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The type belongs to core or to another module.</exception>
+    /// <exception cref="ArgumentException"><paramref name="reason"/> is empty.</exception>
+    void NotTenantOwned<T>(string reason) where T : class =>
+        throw new NotSupportedException(
+            "This host does not let modules declare documents that hold no tenant data. It needs a barakoCMS build that has IModuleSchema.NotTenantOwned.");
 }

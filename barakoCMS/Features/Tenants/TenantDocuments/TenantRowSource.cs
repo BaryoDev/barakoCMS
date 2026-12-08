@@ -1,0 +1,140 @@
+using System.Linq.Expressions;
+using JasperFx;
+using Marten;
+
+namespace barakoCMS.Features.Tenants.TenantDocuments;
+
+/// <summary>How a source tells one tenant's rows from another's.</summary>
+internal enum TenantKey
+{
+    /// <summary>The tenant id column of a conjoined table. Read through a session opened for the tenant.</summary>
+    Conjoined,
+
+    /// <summary>A value in the row, such as <c>TenantSlug</c>, or the row's id. The table is shared.</summary>
+    Slug,
+}
+
+/// <summary>
+/// One place a tenant's data lives, and how to count it. Export, erase and archive read the same
+/// list, so a place missed here is missed by all of them.
+/// </summary>
+internal abstract class TenantRowSource
+{
+    protected TenantRowSource(string name, Type? documentType, TenantKey key, string keyedBy)
+    {
+        Name = name;
+        DocumentType = documentType;
+        Key = key;
+        KeyedBy = keyedBy;
+    }
+
+    /// <summary>The document type's name, or the name of the table or stream store.</summary>
+    public string Name { get; }
+
+    /// <summary>The document type, or null for a source that is not one (the event store, a counter table).</summary>
+    public Type? DocumentType { get; }
+
+    public TenantKey Key { get; }
+
+    /// <summary>What tells the tenant's rows apart: <c>tenant id</c>, or the members the filter reads.</summary>
+    public string KeyedBy { get; }
+
+    /// <summary>How many rows the tenant has here. Another tenant's rows are never counted.</summary>
+    public abstract Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct);
+
+    /// <summary>
+    /// A session that sees one tenant's partition. The default tenant is Marten's default partition,
+    /// the way <c>TenantSessionFactory</c> opens it.
+    /// </summary>
+    internal static IQuerySession OpenTenantSession(IDocumentStore store, string tenantSlug) =>
+        tenantSlug == Models.Tenant.DefaultSlug ? store.QuerySession() : store.QuerySession(tenantSlug);
+
+    /// <summary>The tenant id a conjoined table stores for the slug.</summary>
+    internal static string StorageId(string tenantSlug) =>
+        tenantSlug == Models.Tenant.DefaultSlug ? StorageConstants.DefaultTenantId : tenantSlug;
+}
+
+/// <summary>A conjoined document: the tenant is the partition, so a tenant's session already selects its rows.</summary>
+internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
+    typeof(T).FullName!, typeof(T), TenantKey.Conjoined, "tenant id") where T : class
+{
+    /// <summary>The tenant's rows, on a session opened for that tenant.</summary>
+    public IQueryable<T> Rows(IQuerySession tenantSession) => tenantSession.Query<T>();
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        await using var session = OpenTenantSession(store, tenantSlug);
+        return await Rows(session).LongCountAsync(ct);
+    }
+}
+
+/// <summary>A single tenanted document that holds a tenant's rows beside other tenants', told apart by a filter.</summary>
+internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T, bool>>> rowsOf)
+    : TenantRowSource(typeof(T).FullName!, typeof(T), TenantKey.Slug, KeyMembers(rowsOf)) where T : class
+{
+    /// <summary>The tenant's rows. Any session works, since the table is not partitioned.</summary>
+    public IQueryable<T> Rows(IQuerySession session, string tenantSlug) =>
+        session.Query<T>().Where(rowsOf(tenantSlug));
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        return await Rows(session, tenantSlug).LongCountAsync(ct);
+    }
+
+    /// <summary>The members of the document the filter reads, so the registry can say what keys it.</summary>
+    private static string KeyMembers(Func<string, Expression<Func<T, bool>>> rowsOf)
+    {
+        var members = new MemberCollector();
+        members.Visit(rowsOf("tenant").Body);
+        return string.Join(", ", members.Names);
+    }
+
+    private sealed class MemberCollector : ExpressionVisitor
+    {
+        public List<string> Names { get; } = [];
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.Expression is ParameterExpression && !Names.Contains(node.Member.Name))
+            {
+                Names.Add(node.Member.Name);
+            }
+
+            return base.VisitMember(node);
+        }
+    }
+}
+
+/// <summary>The event store, which is conjoined: a tenant's streams and events carry its tenant id.</summary>
+internal sealed class EventStoreSource() : TenantRowSource("events", null, TenantKey.Conjoined, "tenant id")
+{
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        await using var session = OpenTenantSession(store, tenantSlug);
+        return await session.Events.QueryAllRawEvents().LongCountAsync(ct);
+    }
+}
+
+/// <summary>A table that is not a document and holds a tenant id column of its own.</summary>
+internal sealed class TenantColumnTableSource : TenantRowSource
+{
+    private readonly string _table;
+    private readonly string _column;
+
+    public TenantColumnTableSource(string table, string column)
+        : base(table, null, TenantKey.Conjoined, column)
+    {
+        _table = table;
+        _column = column;
+    }
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        await using var session = OpenTenantSession(store, tenantSlug);
+        var schema = store.Options.DatabaseSchemaName;
+        var counted = await session.QueryAsync<long>(
+            $"select count(*) from {schema}.{_table} where {_column} = ?", ct, StorageId(tenantSlug));
+        return counted.Single();
+    }
+}

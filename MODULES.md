@@ -492,6 +492,24 @@ Events are partitioned per tenant. Mark a projected document `MultiTenanted()` s
 
 A host older than 4.9 throws `NotSupportedException` from both methods.
 
+#### Documents that are not stored per tenant
+
+A document the module maps with `SingleTenanted()` sits in one table for every tenant, so the host
+cannot tell whose rows it holds. Say which, in `ConfigureSchema`, so a tenant's data can be counted
+and later exported or erased as one unit:
+
+```csharp
+schema.For<Ticket>().SingleTenanted();
+schema.TenantKeyed<Ticket>(slug => x => x.TenantSlug == slug);   // its rows carry the tenant
+schema.NotTenantOwned<Badge>("one row per person, across tenants");
+```
+
+`TenantKeyed` takes the filter that selects one tenant's rows, from the slug. A document keyed by
+the slug itself uses `slug => x => x.Id == slug`. A document stored per tenant needs nothing. A
+single tenanted document with neither call is reported by the host's tests, and by the inventory
+that erase will read. Both methods take only the module's own types, and name no Marten type. A host
+older than this release throws `NotSupportedException`.
+
 #### Realtime topics
 
 A module names the groups of its own events a client may follow, and the capability needed to read each:

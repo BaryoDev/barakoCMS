@@ -23,6 +23,9 @@ internal static class IdempotencyKeyScope
         return string.Join(Sep, tenant, Caller(http) ?? "anon", rawKey);
     }
 
+    /// <summary>What every key of one tenant opens with, so a tenant's keys can be told from another's.</summary>
+    public static string TenantPrefix(string tenant) => tenant + Sep;
+
     /// <summary>Who the key belongs to, or null for an unauthenticated caller.</summary>
     /// <remarks>
     /// An API key is its own caller, apart from the user it acts for, so a key and that user's own
