@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.Collections;
 /// The caller in mind is a repository's CI posting its changelog or docs when they change, so most
 /// of these go through an API key rather than a session, the way that caller would.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CollectionPushTests
 {
     private static readonly TimeSpan PollTimeout = TimeSpan.FromSeconds(30);

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests.SampleProbe;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ModuleEventsHostTests(SampleProbeHost host) : IClassFixture<SampleProbeHost>
 {
     [Fact]

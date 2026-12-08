@@ -27,7 +27,7 @@ namespace BarakoCMS.Tests.Features.Config;
 /// as a check that nothing in the whole path undoes the order. Nothing sleeps: the one wait is a
 /// bounded poll of pg_locks for the queued save.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupLockOrderTests(IntegrationTestFixture fixture)
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);

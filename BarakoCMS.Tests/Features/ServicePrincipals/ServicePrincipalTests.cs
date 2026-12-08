@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.ServicePrincipals;
 /// gated on the <c>view_jobs</c> capability and sits outside the content API, so the <c>cap:</c> scope
 /// is what reaches it.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ServicePrincipalTests
 {
     private readonly IntegrationTestFixture _factory;

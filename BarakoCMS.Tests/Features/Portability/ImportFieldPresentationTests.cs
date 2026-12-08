@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.Portability;
 /// A field's editor hint, section and role and a type's route template travel in a config document,
 /// and an apply holds them to the rules the content type endpoints apply.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ImportFieldPresentationTests
 {
     private readonly ConfigCallers _callers;

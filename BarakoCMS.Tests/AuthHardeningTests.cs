@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests;
 /// <summary>
 /// Two auth defects that degraded quietly rather than failing.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class AuthHardeningTests
 {
     private readonly IntegrationTestFixture _factory;

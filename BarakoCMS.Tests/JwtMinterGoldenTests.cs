@@ -53,7 +53,7 @@ namespace BarakoCMS.Tests;
 /// at a provider with the fake clock, then puts the previous one back.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class JwtMinterGoldenTests(IntegrationTestFixture factory)
 {
     private const string Key = "golden-signing-key-é-that-is-at-least-32-chars-long"; // allow-secret

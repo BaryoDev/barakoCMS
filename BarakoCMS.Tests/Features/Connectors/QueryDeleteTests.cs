@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// <summary>
 /// Deleting a saved query is recoverable until it is erased.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class QueryDeleteTests
 {
     private readonly IntegrationTestFixture _factory;

@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests;
 /// is a private file served by the bucket. A file stored before the prefixes keeps its flat key,
 /// and every route still has to find it by that key.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FileKeyLayoutTests
 {
     private readonly IntegrationTestFixture _factory;
@@ -188,13 +188,11 @@ public class FileKeyLayoutTests
         await session.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // One storage for everything, so the bytes it captures are the ones under test.
-#pragma warning disable CS0618
         var variants = new ImageVariants(
             session,
-            storage,
+            SingleStorageResolver.For(scope.ServiceProvider, storage),
             new SkiaImageResizer(new ConfigurationBuilder().Build(), NullLogger<SkiaImageResizer>.Instance),
             new ConfigurationBuilder().Build());
-#pragma warning restore CS0618
 
         var resolved = await variants.ResolveAsync(original, 320, TestContext.Current.CancellationToken);
 

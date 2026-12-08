@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests;
 /// separates them is whether the filter reaches the database, so the tests read the statements
 /// Marten sent, and check the answer alongside it.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class BoundedLoadTests
 {
     private readonly IntegrationTestFixture _factory;

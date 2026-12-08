@@ -10,7 +10,7 @@ using Xunit;
 namespace BarakoCMS.Tests.Features.ExternalAuth;
 
 /// <summary>The limit on the code exchange and the anonymous deletion routes reads its numbers from config (#1270).</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SocialRateLimitTests
 {
     private static readonly Lock Gate = new();

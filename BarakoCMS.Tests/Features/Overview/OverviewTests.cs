@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Overview;
 /// <c>GET /api/overview</c>. Every test works in a tenant of its own, so no other test's runs,
 /// sign-ins or entries count, and a caller sees only what its capabilities open.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class OverviewTests
 {
     private const string Route = "/api/overview";

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Security.Claims;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Services;
@@ -24,7 +26,7 @@ namespace BarakoCMS.Tests;
 /// their own and shows what one host does with the other's token, or with a disposed neighbour.
 /// Serial, because the last test turns the resolver repair off and disposes a host the static points at.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class HostOwnedTokenTests(IntegrationTestFixture factory)
 {
     private const string FirstKey = "first-host-signing-key-that-is-at-least-32-chars"; // allow-secret
@@ -39,17 +41,17 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
         return host;
     }
 
-    private async Task<Guid> StoredUserAsync()
+    private async Task<Guid> StoredUserAsync(params Guid[] roleIds)
     {
         using var scope = factory.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
         var id = Guid.NewGuid();
-        session.Store(new User { Id = id, Username = $"own-{id:n}", Email = $"own-{id:n}@example.com", RoleIds = [] });
+        session.Store(new User { Id = id, Username = $"own-{id:n}", Email = $"own-{id:n}@example.com", RoleIds = [.. roleIds] });
         await session.SaveChangesAsync(Ct);
         return id;
     }
 
-    private static string MintOn(WebApplicationFactory<Program> host, Guid userId)
+    private static string MintOn(WebApplicationFactory<Program> host, Guid userId, string role = "User")
     {
         var config = host.Services.GetRequiredService<IConfiguration>();
         return host.Services.GetRequiredService<IJwtMinter>().Mint(
@@ -59,7 +61,7 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
                 new Claim("UserId", userId.ToString()),
                 new Claim("Username", $"own-{userId:n}"),
                 new Claim("tenant", Tenant.DefaultSlug),
-                new Claim(ClaimTypes.Role, "User"),
+                new Claim(ClaimTypes.Role, role),
             ]);
     }
 
@@ -200,5 +202,52 @@ public class HostOwnedTokenTests(IntegrationTestFixture factory)
         ReadOn(second, secondLink!, now).Should().Be(entry, "a host reads what it issued");
         ReadOn(first, secondLink!, now).Should().BeNull();
         ReadOn(second, firstLink!, now).Should().BeNull();
+    }
+
+    private static async Task<(HttpStatusCode Status, string? MediaType, string Reasons)> InvalidTypeAsync(
+        WebApplicationFactory<Program> host, string token)
+    {
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await client.PostAsJsonAsync("/api/content-types", new
+        {
+            name = "bad-type-" + Guid.NewGuid().ToString("n")[..8],
+            displayName = "Bad Type",
+            fields = new[] { new { name = "X", type = "NotARealFieldType" } },
+        }, Ct);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        document.RootElement.TryGetProperty("errors", out var errors).Should().BeTrue("ProblemDetails carries its entries under 'errors'");
+        var reasons = errors.EnumerateArray()
+            .Select(e => e.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "")
+            .Where(r => r.Length > 0)
+            .ToList();
+        reasons.Should().NotBeEmpty("a failed validation has to say what was wrong");
+        return (response.StatusCode, response.Content.Headers.ContentType?.MediaType, string.Join("|", reasons));
+    }
+
+    [Fact]
+    public async Task Each_of_two_live_hosts_answers_a_failed_validation_with_its_own_problem_details()
+    {
+        // FastEndpoints keeps the validation context and serializer settings in process-wide state,
+        // so the same invalid body goes to both hosts in both orders.
+        var userId = await StoredUserAsync(barakoCMS.Data.DataSeeder.SuperAdminRoleId);
+        var first = HostWithKey(FirstKey);
+        var second = HostWithKey(SecondKey);
+        var firstToken = MintOn(first, userId, "SuperAdmin");
+        var secondToken = MintOn(second, userId, "SuperAdmin");
+
+        var answers = new[]
+        {
+            await InvalidTypeAsync(second, secondToken),
+            await InvalidTypeAsync(first, firstToken),
+            await InvalidTypeAsync(second, secondToken),
+            await InvalidTypeAsync(first, firstToken),
+        };
+
+        answers.Should().HaveCount(4);
+        answers.Should().OnlyContain(a => a.Status == HttpStatusCode.BadRequest);
+        answers.Should().OnlyContain(a => a.MediaType == "application/problem+json");
+        answers.Select(a => a.Reasons).Distinct().Should().HaveCount(1, "the same body gets the same answer from either host");
     }
 }

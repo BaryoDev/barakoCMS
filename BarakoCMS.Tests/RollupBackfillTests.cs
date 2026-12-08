@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests;
 /// Each test stores its own types under names no other test uses. The field changes that are stepped
 /// by hand are stored and not queued, so nothing runs a batch the test did not ask for.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupBackfillTests
 {
     private const int Headers = 3;

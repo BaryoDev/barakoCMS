@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests;
 /// runs CreateOnly, which refuses to change a table, so the registration has to match the tables
 /// those sites already have exactly.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class OnDemandDocumentRegistrationTests
 {
     private readonly IntegrationTestFixture _factory;

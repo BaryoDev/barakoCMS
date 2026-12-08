@@ -1,5 +1,6 @@
 {
   "serial": {
+    "AdvisoryLeaseTests.cs": "sets a process-wide advisory lease test hook or forces the pooler check, which every host's lock takes read, so a host starting in another collection would hit it",
     "BarakoTestHostTests.cs": "starts hosts of its own or checks the fixture itself, which a second live fixture would disturb",
     "BuildIdentityEndpointTests.cs": "sets process-wide environment variables or switches",
     "ComputedExpressionSchemaTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
@@ -38,6 +39,8 @@
     "LegacyModuleHostTests.cs": "swaps Serilog's process-wide Log.Logger and an AppContext switch",
     "LockedAccountResponseTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "MetricsSeriesGoldenTests.cs": "asserts the exact families on the process-wide default registry, which any parallel host would feed",
+    "MigrationCommandTests.cs": "sets a process-wide advisory lease test hook or forces the pooler check, which every host's lock takes read, so a host starting in another collection would hit it",
+    "MigrationLedgerTests.cs": "sets a process-wide advisory lease test hook or forces the pooler check, which every host's lock takes read, so a host starting in another collection would hit it",
     "ModuleConfigureAppTests.cs": "starts hosts of its own or checks the fixture itself, which a second live fixture would disturb",
     "ModuleSchemaPreflightTests.cs": "swaps Serilog's process-wide Log.Logger",
     "NpgsqlSpanScrubTests.cs": "asserts on process-wide metrics or trace listeners that any parallel host would feed",
@@ -52,6 +55,7 @@
     "RollupWriteTests.cs": "queues rollup drain jobs through the process-wide JobQueues static, which every host start overwrites",
     "SensitivityByCapabilityTests.cs": "raises a field's sensitivity, which queues a field change job through the process-wide JobQueues static, which every host start overwrites",
     "StorageSettingsTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
+    "SweepLockLossTests.cs": "sets a process-wide advisory lease test hook or forces the pooler check, which every host's lock takes read, so a host starting in another collection would hit it",
     "TransactionalEnqueueTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "UnhandledExceptionResponseTests.cs": "replaces FastEndpoints' static service resolver with a host of its own"
   },

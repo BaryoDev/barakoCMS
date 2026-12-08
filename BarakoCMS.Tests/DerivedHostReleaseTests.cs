@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests;
 /// Serial, because two tests put a logger of their own on Serilog's static <c>Log.Logger</c>.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class DerivedHostReleaseTests(IntegrationTestFixture fixture)
 {
     private const string AnotherClass = "Some.Other.Class";

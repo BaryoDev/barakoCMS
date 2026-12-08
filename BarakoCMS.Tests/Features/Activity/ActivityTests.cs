@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Activity;
 /// <c>GET /api/activity</c>. Every test works in a tenant of its own, so no other test's rows show
 /// up, and a caller sees only what its capabilities open.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ActivityTests
 {
     private const string Route = "/api/activity";

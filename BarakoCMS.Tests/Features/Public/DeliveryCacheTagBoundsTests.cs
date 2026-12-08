@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.Public;
 /// The configurable cache tag bounds (#561): the defaults are unchanged, a raised bound tags every
 /// entry of a list, and a value out of range is clamped with a warning that names the key.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class DeliveryCacheTagBoundsTests(IntegrationTestFixture fixture)
 {
     private const int Entries = 40;

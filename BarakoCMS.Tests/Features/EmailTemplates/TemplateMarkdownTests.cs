@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// Markdown never sees a hole. An expression made of the characters markdown reads as markup still
 /// renders the number it works out, and a loop around table rows repeats whole rows.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TemplateMarkdownTests(IntegrationTestFixture fixture)
 {
     private static Content Entry() => new()

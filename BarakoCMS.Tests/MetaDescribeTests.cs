@@ -26,7 +26,7 @@ namespace BarakoCMS.Tests;
 /// catalogue and registers one more workflow action, the way <see cref="ModulesEndpointTests"/>
 /// builds its own.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class MetaDescribeTests
 {
     private const string Route = "/api/meta/describe";

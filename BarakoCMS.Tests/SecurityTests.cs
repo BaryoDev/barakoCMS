@@ -5,7 +5,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SecurityTests
 {
     private readonly IntegrationTestFixture _factory;

@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Portability;
 /// A money field's currency travels in a config document, and an apply does not change the one a
 /// stored field declares: that goes through the currency endpoint, which counts the entries affected.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ImportMoneyCurrencyTests
 {
     private readonly IntegrationTestFixture _fixture;

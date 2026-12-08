@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.Kubernetes;
 /// the capability, so a caller with the stored role passes whether or not the names are declared.
 /// Here the caller has no stored role at all, so only the declared names can let it in.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class KubernetesLegacyRoleTests : IClassFixture<KubernetesLegacyRoleTests.Host>
 {
     private const string Route = "/api/monitoring/k8s";

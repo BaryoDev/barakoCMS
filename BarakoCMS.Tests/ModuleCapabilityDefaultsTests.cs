@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// Every role here is stored under a random id and a random name, so a grant that reached the wrong
 /// role shows up on a role this class made and not on the shared Admin.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ModuleCapabilityDefaultsTests
 {
     private readonly IntegrationTestFixture _factory;
@@ -209,13 +209,8 @@ public class ModuleCapabilityDefaultsTests
 
             type.GetField("SeededRoles", statics).Should().BeNull($"{type.Name} keeps no list of role names to seed");
 
-            if (type.GetField("LegacyRoles", statics) is { } legacy)
-            {
-                legacy.GetCustomAttribute<ObsoleteAttribute>().Should().NotBeNull(
-                    $"{type.Name}.LegacyRoles is kept for callers outside the module and marked for removal");
-                ((string[])legacy.GetValue(null)!).Should().Equal(defaults.LegacyRoles,
-                    $"{type.Name}.LegacyRoles comes from the declaration, not from a second list");
-            }
+            type.GetField("LegacyRoles", statics).Should().BeNull(
+                $"{type.Name} has one list of legacy roles, the one on its Defaults");
         }
     }
 

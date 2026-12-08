@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests;
 /// other test uses. The sweep takes a fixed clock. The headers and lines a test writes queue no drain
 /// job, and the jobs the sweep queues are taken out of the queue before a test reads the marks.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupSweepTests
 {
     private readonly IntegrationTestFixture _fixture;

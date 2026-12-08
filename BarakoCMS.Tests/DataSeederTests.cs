@@ -5,7 +5,7 @@ using barakoCMS.Data;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class DataSeederTests
 {
     private readonly IntegrationTestFixture _factory;

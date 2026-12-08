@@ -24,7 +24,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// ids a test lists. The change rows are stored straight into the tenant and run here, so the job
 /// queue never races a test for a batch.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RecomputeSkipsTests : IDisposable
 {
     /// <summary>In every entry's Name and in every failure's message, so a leak shows.</summary>

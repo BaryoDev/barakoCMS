@@ -20,7 +20,7 @@ public sealed class CachedPermissionResolverInvalidationTests : IDisposable
     {
         var inner = new PermissionResolver(
             _session, Substitute.For<IConditionEvaluator>(), new TenantContext(), Substitute.For<IEventEnvelopeContext>());
-        _resolver = new CachedPermissionResolver(inner, _cache, NullLogger<CachedPermissionResolver>.Instance, new TenantContext());
+        _resolver = new CachedPermissionResolver(inner, _cache, NullLogger<CachedPermissionResolver>.Instance, new TenantContext(), new PermissionExpiry());
     }
 
     public void Dispose() => _cache.Dispose();
@@ -71,5 +71,27 @@ public sealed class CachedPermissionResolverInvalidationTests : IDisposable
         await _resolver.HasCapabilityAsync(userId, "content.read", Ct);
 
         Assert.Equal(1, Lookups(userId));
+    }
+
+    [Fact]
+    public async Task An_invalidation_on_a_resolver_with_its_own_expiry_does_not_evict_another_resolvers_decisions()
+    {
+        using var otherCache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 100 });
+        var otherSession = Substitute.For<IDocumentSession>();
+        var other = new CachedPermissionResolver(
+            new PermissionResolver(
+                otherSession, Substitute.For<IConditionEvaluator>(), new TenantContext(), Substitute.For<IEventEnvelopeContext>()),
+            otherCache, NullLogger<CachedPermissionResolver>.Instance, new TenantContext(), new PermissionExpiry());
+        var userId = Guid.NewGuid();
+        await _resolver.HasCapabilityAsync(userId, "content.read", Ct);
+        await other.HasCapabilityAsync(userId, "content.read", Ct);
+
+        _resolver.InvalidateAllPermissions();
+        await _resolver.HasCapabilityAsync(userId, "content.read", Ct);
+        await other.HasCapabilityAsync(userId, "content.read", Ct);
+
+        Assert.Equal(2, Lookups(userId));
+        Assert.Equal(1, otherSession.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IQuerySession.LoadAsync)
+            && c.GetArguments().FirstOrDefault() is Guid id && id == userId));
     }
 }
