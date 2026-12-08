@@ -330,17 +330,21 @@ public class OverviewTests
     }
 
     [Theory]
-    [InlineData("1h")]
-    [InlineData("1y")]
-    [InlineData("7D")]
-    [InlineData("90")]
-    [InlineData("week")]
-    public async Task A_range_that_is_not_one_of_the_four_is_refused_with_400_naming_them(string range)
+    [InlineData("range=1h")]
+    [InlineData("range=1y")]
+    [InlineData("range=7D")]
+    [InlineData("range=90")]
+    [InlineData("range=week")]
+    [InlineData("range=")]
+    [InlineData("range")]
+    [InlineData("range=%207d")]
+    [InlineData("range=7d&range=30d")]
+    public async Task A_range_that_is_not_one_of_the_four_is_refused_with_400_naming_them(string query)
     {
         var tenant = await TenantAsync();
         var (client, _) = await CallerAsync(tenant, AllCounts);
 
-        var response = await client.GetAsync($"{Route}?range={range}", Ct);
+        var response = await client.GetAsync($"{Route}?{query}", Ct);
         var body = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
@@ -349,6 +353,26 @@ public class OverviewTests
             .Select(e => e.GetProperty("name").GetString())
             .Should().ContainSingle(name => string.Equals(name, "range", StringComparison.OrdinalIgnoreCase),
                 "the error is on the range, as the other validation answers are on their field");
+    }
+
+    [Fact]
+    public async Task Only_failed_and_partially_failed_runs_count_in_a_range_and_the_one_before()
+    {
+        var tenant = await TenantAsync();
+        foreach (var age in new[] { TimeSpan.FromDays(3), TimeSpan.FromDays(10) })
+        {
+            foreach (var status in Enum.GetValues<RunStatus>())
+            {
+                await SeedRunsAsync(tenant, status, 1, age);
+            }
+        }
+
+        var (client, _) = await CallerAsync(tenant, [SystemCapabilities.ViewWorkflowRuns]);
+
+        var failed = Count(await ReadAsync(client, "?range=7d"), "failedRuns");
+
+        failed.GetProperty("current").GetInt32().Should().Be(2, "Failed and PartiallyFailed, not the other four");
+        failed.GetProperty("prior").GetInt32().Should().Be(2);
     }
 
     [Fact]
