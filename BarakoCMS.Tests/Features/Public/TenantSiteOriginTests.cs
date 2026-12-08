@@ -34,7 +34,7 @@ public class TenantSiteOriginTests
         using (var scope = _fixture.Services.CreateScope())
         {
             var registry = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-            registry.Store(new Tenant { Id = Guid.NewGuid(), Slug = slug, Name = slug, IsActive = true });
+            registry.Store(new Tenant { Id = Guid.NewGuid(), Slug = slug, Name = slug });
             await registry.SaveChangesAsync(Ct);
         }
 

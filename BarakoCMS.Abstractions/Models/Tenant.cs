@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Models;
 
 /// <summary>
@@ -71,24 +73,17 @@ public class Tenant
     /// </summary>
     public TenantStatus Status { get; set; } = TenantStatus.Active;
 
-    /// <summary>True when <see cref="Status"/> is <see cref="TenantStatus.Active"/>.</summary>
-    /// <remarks>
-    /// Still stored, as a copy of <see cref="Status"/>, so a document written by this release reads
-    /// correctly in a release that knows only this flag, and one written by such a release reads
-    /// correctly here: with no <c>Status</c> in it, false comes back as Suspended. Setting false
-    /// leaves an Archived tenant Archived, so the order the two are read in does not matter.
-    /// </remarks>
-    [Obsolete("Read Status. Removal planned for barakoCMS 6.0.")]
-    public bool IsActive
+    /// <summary>
+    /// Applies the <c>IsActive</c> flag of a stored document, and only to suspend: false on an Active
+    /// tenant makes it Suspended. A true flag changes nothing, so it never overrules a stored
+    /// Status. Read only, so the flag is never written back.
+    /// </summary>
+    [JsonInclude, JsonPropertyName("IsActive")]
+    private bool StoredIsActive
     {
-        get => Status == TenantStatus.Active;
         set
         {
-            if (value)
-            {
-                Status = TenantStatus.Active;
-            }
-            else if (Status == TenantStatus.Active)
+            if (!value && Status == TenantStatus.Active)
             {
                 Status = TenantStatus.Suspended;
             }

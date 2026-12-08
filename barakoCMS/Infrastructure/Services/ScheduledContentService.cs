@@ -156,8 +156,7 @@ public class ScheduledContentService : BackgroundService
         if (Multitenancy.TenantPartitions.ServesDefaultPartition(_configuration))
             partitions.Add(null);
 
-        // A tenant that is not Active is not ordered, so its schedules wait rather than fire. Filtered
-        // in memory: a document stored before Status existed has only IsActive.
+        // A tenant that is not Active is not ordered, so its schedules wait rather than fire.
         await using (var query = _store.QuerySession())
         {
             var tenants = await query.Query<Tenant>().ToListAsync(ct);

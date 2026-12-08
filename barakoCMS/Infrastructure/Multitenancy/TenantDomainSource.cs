@@ -90,8 +90,7 @@ public sealed class TenantDomainSource : ITenantDomainSource
         }
 
         await using var session = _store.QuerySession();
-        // Every tenant, filtered in memory: a document stored before Status existed has only
-        // IsActive, and reads back with the right Status.
+        // Every tenant, so the domains of one that is not served can be refused.
         var tenants = await session.Query<Tenant>().ToListAsync(ct);
         var claims = await session.Query<TenantDomain>().ToListAsync(ct);
 

@@ -217,10 +217,16 @@ straight to `Archived`, where the two would have left it, without being publishe
 are cleared, so no `Published` workflow runs for an entry that is already over. The same rule holds
 for an entry whose whole window passed while the service was down.
 
-`migrations/5.0.0/tenant-status.sql` writes `Status` onto tenant documents stored before it existed.
-The API does not need it: a document with only `IsActive` reads back with the right status. Its
-rollback, `rollback-tenant-status.sql`, changes nothing, since `IsActive` is kept as a copy of
-`Status` for a release that reads only that.
+A tenant document stored before 5.0.0 has an `IsActive` flag and no `Status`. When a document is
+loaded, an `IsActive` of false on a document whose `Status` is Active makes it Suspended, and true
+makes it Active, so such a tenant is served or refused as it was with no step run first.
+`migrations/5.0.0/tenant-status.sql` writes `Status` onto those documents, and so does the host
+each time `ApplyMartenSchemaAsync` runs (false is Suspended, anything else Active). A host that never
+applies the schema still reads old documents correctly and does not rewrite them. A tenant saved by
+6.0 is written with `Status` and without `IsActive`, so a release before 5.0 would read it as active.
+The 5.0.0 file's header says `IsActive` stays in every tenant document as a copy of `Status`, and
+that stops being true once 6.0 saves a tenant. Its rollback, `rollback-tenant-status.sql`, changes
+nothing.
 
 ## Tenancy mode
 
