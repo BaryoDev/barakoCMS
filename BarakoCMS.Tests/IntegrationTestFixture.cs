@@ -343,6 +343,11 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         // source below: Program reads it before those sources are added.
         builder.UseSetting("Serilog:PreserveStaticLogger", "true");
 
+        // The database, as a host setting too. A command-line value outranks the process variables
+        // StartAgainstOwnDatabase sets, so a host reads its own fixture's container whatever another
+        // fixture does to the environment meanwhile.
+        builder.UseSetting("DATABASE_URL", ConnectionString);
+
         builder.ConfigureAppConfiguration((ctx, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -670,7 +675,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
             // Every host this fixture or a test derived from it starts, so teardown can stop each
             // one's projection coordinator before the host's own stop reaches it (#1063).
-            services.AddHostedService(sp => new StartedHostTracker(_startedHosts, sp));
+            services.AddHostedService(sp => new StartedHostTracker(_startedHosts, sp, RequireOwnDatabase));
             services.AddSingleton<barakoCMS.Core.Interfaces.IEmailService>(
                 sp => sp.GetRequiredService<RecordingEmailService>());
 
@@ -743,9 +748,11 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     {
         await _postgresContainer.StartAsync();
         _connections = ConnectionPeak.Start(ConnectionString);
-        // Explicitly set Env Vars to ensure they are available for Program.cs builder
-        Environment.SetEnvironmentVariable("DATABASE_URL", ConnectionString);
-        Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", ConnectionString);
+        // The database variables are not set here. Two fixtures initialise at the same time, and a write
+        // outside HostStart can land between another fixture's host taking the lock and reading them, so
+        // that host connects to this container: its seed and every user it stores go to the wrong
+        // database while its derived hosts use the right one. StartAgainstOwnDatabase sets them for
+        // each start, and ConfigureWebHost names the database as a host setting.
         Environment.SetEnvironmentVariable("SKIP_SEEDER", "true");
         // The Memory health check reads the private memory of the process, and a full run keeps
         // every host it built alive in this one process, which passes the default 4096 MB ceiling.
@@ -1046,13 +1053,33 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         }
     }
 
+    /// <summary>
+    /// Fails the start of a host whose store points at another fixture's container. Without it the
+    /// host runs, its writes land somewhere the fixture never reads, and a hundred tests fail on
+    /// "Caller not found" and missing capabilities with nothing naming the cause.
+    /// </summary>
+    private void RequireOwnDatabase(IServiceProvider services)
+    {
+        using var connection = services.GetRequiredService<IDocumentStore>().Storage.Database.CreateConnection();
+        var own = new Npgsql.NpgsqlConnectionStringBuilder(ConnectionString);
+        if (connection.Port != own.Port || !string.Equals(connection.Host, own.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"IntegrationTestFixture: a host this fixture built connects to {connection.Host}:{connection.Port}, "
+                + $"not to its own container at {own.Host}:{own.Port}. Another fixture's host start or environment "
+                + "write reached it (see StartAgainstOwnDatabase).");
+        }
+    }
+
     /// <summary>Records the provider of a host once it has started, for teardown.</summary>
     private sealed class StartedHostTracker(
         System.Collections.Concurrent.ConcurrentQueue<IServiceProvider> started,
-        IServiceProvider services) : Microsoft.Extensions.Hosting.IHostedService
+        IServiceProvider services,
+        Action<IServiceProvider> verify) : Microsoft.Extensions.Hosting.IHostedService
     {
         public Task StartAsync(CancellationToken cancellationToken)
         {
+            verify(services);
             started.Enqueue(services);
             return Task.CompletedTask;
         }
