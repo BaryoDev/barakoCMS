@@ -89,10 +89,17 @@ has to act on each:
   switched-off module registers no schema, so its tables are in no count and not in `Unregistered`,
   and its rows come back when the module is switched on. Refuse while it is not empty, or switch the
   module on first.
+- `SkippedLibraries`: libraries discovery left out, either because a type in them could not be loaded
+  or because they hold a module but are not marked `[assembly: BarakoModuleAssembly]`. Their modules
+  are not registered, so the walker cannot see their tables. Treat it like `DisabledModules`.
 - `NotCounted`: stores that can hold a tenant's data and are not counted, each with why: the Wolverine
   envelope and dead-letter tables when `Jobs:Wolverine:Enabled` is on (queued payloads, no tenant
   column), `mt_event_projection_floors` (a sequence number per projection and tenant, no content),
   and the bytes of stored files kept outside Postgres.
+
+`NoUnknownTables` is true when `Unregistered`, `DisabledModules` and `SkippedLibraries` are all empty.
+It says nothing about `NotCounted`, which is never empty and is judged separately, so it is not a
+go-ahead to erase.
 
 "Not owned by a tenant" is a statement about the table, not about the people in it. `users`, refresh
 tokens, one-time codes, second factors and external identities can hold personal data of members who

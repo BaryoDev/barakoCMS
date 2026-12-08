@@ -89,8 +89,10 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     /// <summary>
     /// The sources for the documents the store maps, and the mapped single tenanted documents nobody
     /// declared. Read from the store at call time, so a document registered after start is seen.
+    /// <paramref name="modules"/> is what the host knows about modules that left no tables to read, so
+    /// the one inventory carries it.
     /// </summary>
-    public TenantDocumentInventory InventoryOf(IReadOnlyStoreOptions options)
+    public TenantDocumentInventory InventoryOf(IReadOnlyStoreOptions options, TenantModuleState modules)
     {
         Dictionary<Type, Declaration> declared;
         TenantRowSource[] extra;
@@ -134,7 +136,7 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
             .Select(d => new TenantDeclaration(d.Key, d.Value.Owner, d.Value.Source is not null, d.Value.Reason))
             .OrderBy(d => d.DocumentType.FullName, StringComparer.Ordinal)
             .ToList();
-        return new TenantDocumentInventory(sources, unregistered, declarations, uncounted, []);
+        return new TenantDocumentInventory(sources, unregistered, declarations, uncounted, modules.Disabled, modules.Skipped);
     }
 
     private static TenantRowSource Conjoined(Type type) =>
@@ -152,6 +154,19 @@ internal sealed record TenantDeclaration(Type DocumentType, string Owner, bool K
 /// <summary>A place a tenant's data can sit that is not counted, and why.</summary>
 internal sealed record TenantUncountedStore(string Name, string Reason);
 
+/// <summary>
+/// The modules whose tables are not in the store's mappings, which the host knows and the store does not.
+/// </summary>
+/// <param name="Disabled">Modules installed and switched off with <c>BarakoCMS:Modules:Enabled</c>.</param>
+/// <param name="Skipped">
+/// Libraries discovery left out: ones that could not be loaded, and ones that hold a module but are
+/// not marked as module assemblies. Their modules are not registered at all.
+/// </param>
+internal sealed record TenantModuleState(IReadOnlyList<string> Disabled, IReadOnlyList<string> Skipped)
+{
+    public static TenantModuleState None { get; } = new([], []);
+}
+
 /// <summary>Every place a tenant's data lives, and what the list cannot speak for.</summary>
 /// <param name="Sources">Where a tenant's rows are counted.</param>
 /// <param name="Unregistered">Mapped documents nobody declared.</param>
@@ -162,9 +177,21 @@ internal sealed record TenantUncountedStore(string Name, string Reason);
 /// are in no count and not in <paramref name="Unregistered"/>, and their rows come back when the
 /// module is switched on again.
 /// </param>
+/// <param name="SkippedLibraries">
+/// Libraries discovery left out. A module in one is not registered, so the walker cannot see its tables.
+/// </param>
 internal sealed record TenantDocumentInventory(
     IReadOnlyList<TenantRowSource> Sources,
     IReadOnlyList<Type> Unregistered,
     IReadOnlyList<TenantDeclaration> Declarations,
     IReadOnlyList<TenantUncountedStore> NotCounted,
-    IReadOnlyList<string> DisabledModules);
+    IReadOnlyList<string> DisabledModules,
+    IReadOnlyList<string> SkippedLibraries)
+{
+    /// <summary>
+    /// True when no table is unknown: nothing is undeclared, no module is switched off and no library
+    /// was skipped. It says nothing about <see cref="NotCounted"/>, which is never empty and is
+    /// judged on its own, so it is not a go-ahead to erase.
+    /// </summary>
+    public bool NoUnknownTables => Unregistered.Count == 0 && DisabledModules.Count == 0 && SkippedLibraries.Count == 0;
+}

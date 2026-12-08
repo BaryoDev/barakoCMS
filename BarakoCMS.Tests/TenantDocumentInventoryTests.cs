@@ -292,7 +292,7 @@ public class TenantDocumentInventoryTests
     {
         using var store = ProbeStore();
 
-        var inventory = new TenantDocumentCatalog().InventoryOf(store.Options);
+        var inventory = new TenantDocumentCatalog().InventoryOf(store.Options, TenantModuleState.None);
 
         inventory.Unregistered.Should().BeEquivalentTo([typeof(Shared), typeof(Global)]);
         inventory.Sources.Should().ContainSingle(s => s.DocumentType == typeof(PerTenant))
@@ -307,7 +307,7 @@ public class TenantDocumentInventoryTests
 
         catalog.TenantKeyed<Shared>("probe", slug => x => x.TenantSlug == slug);
         catalog.NotTenantOwned<Global>("probe", "holds nothing of a tenant's");
-        var inventory = catalog.InventoryOf(store.Options);
+        var inventory = catalog.InventoryOf(store.Options, TenantModuleState.None);
 
         inventory.Unregistered.Should().BeEmpty();
         var keyed = inventory.Sources.Should().ContainSingle(s => s.DocumentType == typeof(Shared)).Which;
@@ -341,7 +341,7 @@ public class TenantDocumentInventoryTests
         options.Connection("Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=1");
         using var store = new DocumentStore(options);
 
-        var declaration = catalog.InventoryOf(store.Options).Declarations.Should().ContainSingle().Which;
+        var declaration = catalog.InventoryOf(store.Options, TenantModuleState.None).Declarations.Should().ContainSingle().Which;
         declaration.DocumentType.Should().Be(typeof(Shared));
         declaration.Owner.Should().Be("Declaring Probe");
         declaration.KeyedBySlug.Should().BeTrue();
@@ -432,6 +432,37 @@ public class TenantDocumentInventoryTests
         Built.Value.Provider.GetRequiredService<TenantDocumentWalker>().Inventory().DisabledModules.Should().BeEmpty();
     }
 
+    [Fact]
+    public void NoUnknownTables_is_false_with_an_undeclared_document_or_a_disabled_module_or_a_skipped_library_and_true_otherwise()
+    {
+        using var probe = ProbeStore();
+        using var off = new DisposableScan(Build("Diagnostics"));
+        var clean = Built.Value.Provider.GetRequiredService<TenantDocumentWalker>().Inventory();
+        var undeclared = new TenantDocumentCatalog().InventoryOf(probe.Options, TenantModuleState.None);
+        var disabled = off.Value.Provider.GetRequiredService<TenantDocumentWalker>().Inventory();
+        var skipped = clean with { SkippedLibraries = ["Left.Out.Library"] };
+
+        clean.NoUnknownTables.Should().BeTrue();
+        clean.NotCounted.Should().NotBeEmpty("the uncounted list is judged on its own and does not turn the flag off");
+        undeclared.Unregistered.Should().NotBeEmpty();
+        undeclared.NoUnknownTables.Should().BeFalse();
+        disabled.NoUnknownTables.Should().BeFalse();
+        skipped.NoUnknownTables.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_library_discovery_left_out_is_recorded_by_name_and_this_host_has_none()
+    {
+        Built.Value.Provider.GetRequiredService<SkippedModuleLibraries>().Names.Should().BeEmpty(
+            "this host loads every library it finds");
+
+        var services = new ServiceCollection();
+        TenantDocumentServices.AddSkipped(services, [], [typeof(TenantDocumentInventoryTests).Assembly]);
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<SkippedModuleLibraries>().Names.Should().Equal(["BarakoCMS.Tests"]);
+    }
+
     private sealed class DisposableScan(Scan value) : IDisposable
     {
         public Scan Value => value;
@@ -448,8 +479,8 @@ public class TenantDocumentInventoryTests
         CoreTenantDocuments.Declare(without, jobsOnWolverine: false);
         using var store = ProbeStore();
 
-        var on = withWolverine.InventoryOf(store.Options).NotCounted;
-        var off = without.InventoryOf(store.Options).NotCounted;
+        var on = withWolverine.InventoryOf(store.Options, TenantModuleState.None).NotCounted;
+        var off = without.InventoryOf(store.Options, TenantModuleState.None).NotCounted;
 
         on.Select(u => u.Name).Should().Contain(["mt_event_projection_floors", "stored file bytes outside Postgres"]);
         on.Should().Contain(u => u.Name.StartsWith("wolverine_incoming_envelopes"));

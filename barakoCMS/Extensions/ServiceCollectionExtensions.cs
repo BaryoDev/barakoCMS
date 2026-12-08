@@ -406,6 +406,7 @@ public static class ServiceCollectionExtensions
         // Discovery loaded the unmarked ones to look at them, so auto discovery would find them in
         // the AppDomain and map endpoints whose module registered none of its services.
         var skippedByDiscovery = unloadable.Select(u => u.Assembly).Concat(unmarked).ToHashSet();
+        TenantDocumentServices.AddSkipped(services, unloadable, unmarked);
 
         services.AddFastEndpoints(o =>
         {

@@ -89,7 +89,13 @@ internal static class CoreTenantDocuments
         catalog.TenantKeyed<JasperFx.Events.Daemon.DeadLetterEvent>(Core, slug =>
         {
             var tenantId = TenantScopes.TenantIdFor(slug);
-            return x => x.TenantId == tenantId;
+            if (slug != Models.Tenant.DefaultSlug)
+            {
+                return x => x.TenantId == tenantId;
+            }
+
+            // The default tenant is two partitions, as TenantRowSource.PartitionsOf reads them.
+            return x => x.TenantId == tenantId || x.TenantId == Models.Tenant.DefaultSlug;
         });
     }
 

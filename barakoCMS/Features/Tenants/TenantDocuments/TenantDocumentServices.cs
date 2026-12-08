@@ -1,4 +1,5 @@
 using barakoCMS.Infrastructure.Jobs;
+using barakoCMS.Modules;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -21,4 +22,12 @@ internal static class TenantDocumentServices
         });
         services.AddSingleton<TenantDocumentWalker>();
     }
+
+    /// <summary>Records the libraries discovery left out, so a count can say its list does not cover them.</summary>
+    public static void AddSkipped(
+        IServiceCollection services,
+        IEnumerable<UnloadableModuleAssembly> unloadable,
+        IEnumerable<System.Reflection.Assembly> unmarked) =>
+        services.AddSingleton(new SkippedModuleLibraries(
+            [.. unloadable.Select(u => u.Assembly).Concat(unmarked).Select(a => a.GetName().Name ?? a.FullName ?? "unknown").Distinct()]));
 }

@@ -24,6 +24,7 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
     private readonly IntegrationTestFixture _factory;
     private readonly List<string> _seeded = [];
     private readonly List<Guid> _streams = [];
+    private readonly List<Guid> _deadLetters = [];
     private readonly List<string> _counterTenants = [];
 
     public TenantDocumentWalkerTests(IntegrationTestFixture factory) => _factory = factory;
@@ -75,6 +76,11 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         {
             cleanup.QueueSqlCommand($"delete from {schema}.mt_events where stream_id = ?", stream);
             cleanup.QueueSqlCommand($"delete from {schema}.mt_streams where id = ?", stream);
+        }
+
+        foreach (var id in _deadLetters)
+        {
+            cleanup.Delete<DeadLetterEvent>(id);
         }
 
         cleanup.DeleteWhere<Content>(x => x.ContentType.StartsWith(DefaultContentPrefix));
@@ -348,6 +354,7 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         var counted = await walker.CountAsync(slugs.Untouched, ct);
 
         counted.Counts.Should().HaveCountGreaterThan(30, "every source is asked, not only the ones that were seeded");
+        counted.NoUnknownTables.Should().BeTrue();
         counted.Counts.Where(c => c.Rows != 0).Select(c => $"{c.Name}={c.Rows}").Should().BeEmpty(
             "nothing was written for this tenant, and a count that included a neighbour's rows would show here");
         counted.Total.Should().Be(0);
@@ -383,6 +390,22 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         }
 
         _counterTenants.AddRange([JasperFx.StorageConstants.DefaultTenantId, "default"]);
+        await using (var letters = store.LightweightSession())
+        {
+            foreach (var partition in new[] { JasperFx.StorageConstants.DefaultTenantId, "default" })
+            {
+                var id = Guid.NewGuid();
+                _deadLetters.Add(id);
+                letters.Store(new DeadLetterEvent
+                {
+                    Id = id, ProjectionName = "walker", ShardName = "all", Timestamp = DateTimeOffset.UtcNow,
+                    ExceptionMessage = "seeded", ExceptionType = "Seeded", EventSequence = 1, TenantId = partition,
+                });
+            }
+
+            await letters.SaveChangesAsync(ct);
+        }
+
         await using (var literal = store.LightweightSession("default"))
         {
             literal.Store(new Content { Id = Guid.NewGuid(), ContentType = $"{DefaultContentPrefix}literal" });
@@ -401,6 +424,7 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         Delta(Name<Content>()).Should().Be(3, "two in Marten's default partition and one in the partition named default");
         Delta("events").Should().Be(2);
         Delta(Counters).Should().Be(2);
+        Delta(Name<DeadLetterEvent>()).Should().Be(2, "one under Marten's default id and one under the literal default");
     }
 
     [Fact]

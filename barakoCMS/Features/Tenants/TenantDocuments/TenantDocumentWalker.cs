@@ -20,31 +20,42 @@ internal sealed record TenantRowCount(string Name, Type? DocumentType, TenantKey
 /// Installed modules that are switched off. Their tables are in no count, so a caller that deletes
 /// data must refuse while this is not empty: the rows would come back when the module is switched on.
 /// </param>
+/// <param name="SkippedLibraries">Libraries discovery left out, whose modules the walker cannot see at all.</param>
 /// <param name="NotCounted">Stores that can hold the tenant's data and are not counted. A caller that deletes has to handle each.</param>
 internal sealed record TenantDocumentCounts(
     string Tenant,
     IReadOnlyList<TenantRowCount> Counts,
     IReadOnlyList<Type> Unregistered,
     IReadOnlyList<string> DisabledModules,
+    IReadOnlyList<string> SkippedLibraries,
     IReadOnlyList<TenantUncountedStore> NotCounted)
 {
     public long Total => Counts.Sum(c => c.Rows);
 
-    /// <summary>True when the counts cover every table the host has decided about, and no module is off.</summary>
-    public bool CoversEverything => Unregistered.Count == 0 && DisabledModules.Count == 0;
+    /// <summary>
+    /// True when no table is unknown: nothing undeclared, no module switched off, no library skipped.
+    /// <see cref="NotCounted"/> is judged separately and is never empty, so this is not "safe to erase".
+    /// </summary>
+    public bool NoUnknownTables => Unregistered.Count == 0 && DisabledModules.Count == 0 && SkippedLibraries.Count == 0;
 }
+
+/// <summary>
+/// Names of the libraries discovery left out, registered so the walker can say so.
+/// </summary>
+internal sealed record SkippedModuleLibraries(IReadOnlyList<string> Names);
 
 /// <summary>
 /// The one list of where a tenant's data lives, shared by export, erase and archive. Internal, and
 /// nothing routes to it.
 /// </summary>
-internal sealed class TenantDocumentWalker(IDocumentStore store, TenantDocumentCatalog catalog, ModuleCatalogue modules)
+internal sealed class TenantDocumentWalker(IDocumentStore store, TenantDocumentCatalog catalog, ModuleCatalogue modules, SkippedModuleLibraries skipped)
 {
     /// <summary>Every source, and what is missing from it.</summary>
-    public TenantDocumentInventory Inventory() => catalog.InventoryOf(store.Options) with
-    {
-        DisabledModules = [.. modules.Entries.Where(m => !m.Enabled).Select(m => m.Name).Order(StringComparer.Ordinal)],
-    };
+    public TenantDocumentInventory Inventory() => catalog.InventoryOf(
+        store.Options,
+        new TenantModuleState(
+            [.. modules.Entries.Where(m => !m.Enabled).Select(m => m.Name).Order(StringComparer.Ordinal)],
+            [.. skipped.Names.Order(StringComparer.Ordinal)]));
 
     /// <summary>
     /// Counts the tenant's rows in every source. A tenant with no rows counts zero everywhere, and
@@ -74,6 +85,6 @@ internal sealed class TenantDocumentWalker(IDocumentStore store, TenantDocumentC
             counts.Add(new TenantRowCount(source.Name, source.DocumentType, source.Key, source.KeyedBy, rows));
         }
 
-        return new TenantDocumentCounts(tenantSlug, counts, inventory.Unregistered, inventory.DisabledModules, inventory.NotCounted);
+        return new TenantDocumentCounts(tenantSlug, counts, inventory.Unregistered, inventory.DisabledModules, inventory.SkippedLibraries, inventory.NotCounted);
     }
 }
