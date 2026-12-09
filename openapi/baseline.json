@@ -1055,9 +1055,7 @@
             "items": {
               "type": "string"
             },
-            "maxLength": 64,
-            "minLength": 0,
-            "nullable": false,
+            "nullable": true,
             "type": "array"
           },
           "to": {
@@ -1068,8 +1066,7 @@
         },
         "required": [
           "contentType",
-          "measures",
-          "tenants"
+          "measures"
         ],
         "type": "object"
       },
@@ -1080,7 +1077,7 @@
             "type": "string"
           },
           "complete": {
-            "description": "True when every tenant asked for ran. False when a tenant is listed as skipped or refused: the totals leave it out.",
+            "description": "True when at least one tenant ran and every tenant asked for did. False when a tenant is listed as skipped or refused, the totals leave it out, or Notes is not empty.",
             "type": "boolean"
           },
           "contentType": {
@@ -1095,6 +1092,13 @@
             "description": "The most tenants one run reads.",
             "format": "int32",
             "type": "integer"
+          },
+          "notes": {
+            "description": "Anything else that makes the totals incomplete, such as a total too large to report.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "rows": {
             "description": "One row per group and tenant, or one per tenant when the spec groups on nothing. The tenant is on every row.",
@@ -15878,7 +15882,7 @@
     },
     "/api/accounts/{slug}/aggregate": {
       "post": {
-        "description": "For a platform manager (manage_tenants) or a manager of the account. Anyone else is\nrefused with 403, and an account the caller does not manage answers 404, as the account's\ncontent type routes do. The content type has to be one the account owns. The aggregate runs once\nper tenant, in that tenant's own session, under what the caller may read in that tenant (see\nAccountAggregateRunner), and the answer carries the tenant on every row. A tenant\nthat is not active, or where the caller reads nothing of the type, is listed with the reason and\nleft out of the totals. An account with more than\nMaxTenants tenants answers 400 until the request names the\ntenants to read, and a tenant returns at most MaxRowsPerTenant rows.",
+        "description": "For a platform manager (manage_tenants) or a manager of the account. Anyone else is\nrefused with 403, and an account the caller does not manage answers 404, as the account's\ncontent type routes do. The content type has to be one the account owns. The aggregate runs once\nper tenant, in that tenant's own session, under what the caller may read in that tenant (see\nAccountAggregateRunner), and the answer carries the tenant on every row. A tenant\nthat is not active, or where the caller reads nothing of the type, is listed with the reason and\nleft out of the totals. A caller signed in with an API key is refused with 403 whoever owns the key: a\nkey is limited to its own tenant, and this route reads others. A run has a total time budget of\nTotalBudget, and a tenant not reached by then is skipped. An account with more than\nMaxTenants tenants answers 400 until the request names the\ntenants to read, and a tenant returns at most MaxRowsPerTenant rows.",
         "operationId": "barakoCMSFeaturesAccountsAggregateEndpoint",
         "parameters": [
           {
