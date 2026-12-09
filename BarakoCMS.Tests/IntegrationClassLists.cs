@@ -390,6 +390,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Workflows.RunDismissalAuditTests"] = "Features/Workflows/RunDismissalAuditTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.RunStatusCountTests"] = "Features/Workflows/RunStatusCountTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.ScheduleTriggerConfigTests"] = "Features/Workflows/ScheduleTriggerConfigTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.ScheduledRunIdentityTests"] = "Features/Workflows/ScheduledRunIdentityTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.ScheduledTriggerTests"] = "Features/Workflows/ScheduledTriggerTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.SelfResolvedParameterTests"] = "Features/Workflows/SelfResolvedParameterTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.SourceRunTests"] = "Features/Workflows/SourceRunTests.cs",

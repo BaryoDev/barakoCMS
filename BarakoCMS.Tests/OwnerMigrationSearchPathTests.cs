@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// passed as the connection's <c>Options</c>, which is what <c>PGOPTIONS</c> sets. Each run has its own
 /// database and role, since roles belong to the cluster.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public sealed class OwnerMigrationSearchPathTests(OwnerMigrationSearchPathTests.Postgres postgres)
     : IClassFixture<OwnerMigrationSearchPathTests.Postgres>
 {

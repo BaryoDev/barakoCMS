@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// projection) take their tenants from the same partition lists, which skip a tenant whose erase has
 /// started, and that is tested in <c>TenantEraseTests</c>.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TenantEraseInFlightTests
 {
     private readonly IntegrationTestFixture _fixture;

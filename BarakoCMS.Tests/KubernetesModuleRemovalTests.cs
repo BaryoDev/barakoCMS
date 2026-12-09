@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// <remarks>
 /// The other half, a host that does run the module, is <c>KubernetesStatusEndpointTests</c>.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class KubernetesModuleRemovalTests
 {
     private readonly IntegrationTestFixture _factory;

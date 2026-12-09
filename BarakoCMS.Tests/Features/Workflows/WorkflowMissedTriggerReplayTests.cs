@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// the moment it is appended when a workflow already listens, which would leave nothing for the
 /// sweep to do and nothing for the test to prove.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowMissedTriggerReplayTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
