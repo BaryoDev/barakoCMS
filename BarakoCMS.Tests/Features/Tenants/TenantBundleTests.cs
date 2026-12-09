@@ -4,11 +4,14 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
+using barakoCMS.Features.Tenants.Erase;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using ImportEndpoint = barakoCMS.Features.Tenants.Import.Endpoint;
 
 namespace BarakoCMS.Tests.Features.Tenants;
 
@@ -445,6 +448,108 @@ public class TenantBundleTests
         }
     }
 
+    private IDocumentStore Store => _fixture.Services.GetRequiredService<IDocumentStore>();
+
+    /// <summary>The erase lock of the handle is free, so an import that answered did not leave its lease held.</summary>
+    private async Task AssertEraseLockFreeAsync(string handle)
+    {
+        await using var lease = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(handle), Ct);
+        lease.Should().NotBeNull("the import released the erase lock of the handle when it answered");
+    }
+
+    /// <summary>
+    /// Revert to see it red: delete the <c>TakeForNewAsync</c> call (and its refusal) from the import route, and the
+    /// import runs, claims the handle and answers 200 while the lock is held.
+    /// </summary>
+    [Fact]
+    public async Task An_import_of_a_handle_whose_erase_lock_is_held_answers_409_and_creates_no_tenant()
+    {
+        var platform = await PlatformAdminAsync();
+        var handle = NewHandle();
+
+        await using (var held = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(handle), Ct))
+        {
+            held.Should().NotBeNull();
+            var response = await platform.PostAsJsonAsync("/api/tenants/import", new { handle, bundle = MinimalBundle() }, Ct);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict, await BodyAsync(response));
+            (await BodyAsync(response)).Should().Contain("is being erased");
+            (await FootprintAsync(handle)).Tenants.Should().Be(0, "a refused import claims nothing");
+        }
+
+        var retried = await platform.PostAsJsonAsync("/api/tenants/import", new { handle, bundle = MinimalBundle() }, Ct);
+        retried.StatusCode.Should().Be(HttpStatusCode.OK, await BodyAsync(retried));
+    }
+
+    /// <summary>
+    /// Revert to see it red: take the lock after the claim is applied, or not at all, and the erase below starts
+    /// (the claimed row is Suspended, which an erase accepts) and answers 200 instead of 409.
+    /// </summary>
+    [Fact]
+    public async Task An_erase_of_the_handle_does_not_start_while_an_import_is_between_its_claim_and_its_activation()
+    {
+        var platform = await PlatformAdminAsync();
+        var handle = NewHandle();
+        var claimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var proceed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ImportEndpoint.AfterClaim = async (h, _) =>
+        {
+            if (h == handle)
+            {
+                claimed.TrySetResult();
+                await proceed.Task;
+            }
+        };
+
+        try
+        {
+            var import = platform.PostAsJsonAsync("/api/tenants/import", new { handle, bundle = MinimalBundle() }, Ct);
+            await claimed.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+            (await TenantProfileSeed.StoredAsync(_fixture, handle, Ct)).Status.Should().Be(TenantStatus.Suspended);
+
+            var erase = await platform.PostAsJsonAsync($"/api/tenants/{handle}/erase", new { confirm = handle }, Ct);
+
+            erase.StatusCode.Should().Be(HttpStatusCode.Conflict, await BodyAsync(erase));
+            (await BodyAsync(erase)).Should().Contain("Another erase");
+            var stored = await TenantProfileSeed.StoredAsync(_fixture, handle, Ct);
+            stored.Status.Should().Be(TenantStatus.Suspended, "the refused erase touched nothing");
+            stored.Erasure.Should().BeNull();
+
+            proceed.SetResult();
+            var imported = await import;
+            imported.StatusCode.Should().Be(HttpStatusCode.OK, await BodyAsync(imported));
+            (await TenantProfileSeed.StoredAsync(_fixture, handle, Ct)).Status.Should().Be(TenantStatus.Active);
+        }
+        finally
+        {
+            ImportEndpoint.AfterClaim = null;
+            proceed.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Revert to see it red: take the lease without disposing it on the success path, and the lock
+    /// stays held, so the second import, the lock check and the erase below are refused.
+    /// </summary>
+    [Fact]
+    public async Task An_import_that_succeeds_releases_the_erase_lock_so_another_import_and_an_erase_are_not_blocked()
+    {
+        var platform = await PlatformAdminAsync();
+        var first = NewHandle();
+        var second = NewHandle();
+
+        (await platform.PostAsJsonAsync("/api/tenants/import", new { handle = first, bundle = MinimalBundle() }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertEraseLockFreeAsync(first);
+        (await platform.PostAsJsonAsync("/api/tenants/import", new { handle = second, bundle = MinimalBundle() }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK, "another handle's lock was never held");
+
+        var off = await platform.PutAsJsonAsync($"/api/tenants/{first}", new { name = first, status = "Suspended" }, Ct);
+        off.StatusCode.Should().Be(HttpStatusCode.OK, await BodyAsync(off));
+        var erase = await platform.PostAsJsonAsync($"/api/tenants/{first}/erase", new { confirm = first }, Ct);
+        erase.StatusCode.Should().Be(HttpStatusCode.OK, await BodyAsync(erase));
+    }
+
     [Fact]
     public async Task A_refused_import_frees_the_handle_for_a_caller_who_holds_the_capabilities()
     {
@@ -474,6 +579,7 @@ public class TenantBundleTests
         (await limited.PostAsJsonAsync("/api/tenants/import", new { handle, bundle = bundle.RootElement.Clone() }, Ct))
             .StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await FootprintAsync(handle)).Tenants.Should().Be(0, "the refusal took the claim back");
+        await AssertEraseLockFreeAsync(handle);
 
         var retried = await platform.PostAsJsonAsync("/api/tenants/import", new { handle, bundle = bundle.RootElement.Clone() }, Ct);
 
@@ -508,6 +614,7 @@ public class TenantBundleTests
 
         failed.StatusCode.Should().Be(HttpStatusCode.InternalServerError, await BodyAsync(failed));
         (await FootprintAsync(handle)).Tenants.Should().Be(0, "a failed activation took the claim back");
+        await AssertEraseLockFreeAsync(handle);
 
         using (var scope = _fixture.Services.CreateScope())
         {

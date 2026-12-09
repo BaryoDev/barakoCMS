@@ -470,7 +470,8 @@ a pointer to its own site entry under `/api/contents`. A handle no tenant can ha
 Both `PUT` routes hold the tenant's erase lock for as long as they write, as `PUT /api/tenants/{handle}`
 does, so a write cannot land in a tenant after an erase has passed the table it writes. While an erase
 of the tenant runs, or when one has started and not finished, they answer 409 and write nothing. An
-erased tenant answers 404, as every route does.
+erased tenant answers 404, as every route does. `POST /api/tenants/import` takes the same lock for the
+handle it creates, from before the claim until the tenant is active or the claim is removed.
 
 The mail row is one document per tenant and its write loads the row, changes it and stores it. Two
 callers writing the same tenant's row at the same moment are not held against each other: the last

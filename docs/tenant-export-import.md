@@ -30,6 +30,9 @@ written. Generated token fields are left out of entries.
 `POST /api/tenants/import` with `{ "handle": "new-handle", "name": "optional", "bundle": { ... } }`.
 
 - The handle must be new. A handle that exists answers 409 and nothing is written.
+- The import holds the handle's erase lock from before the claim until the tenant is Active or the
+  claim is removed. An erase of that handle while it runs is a 409, and an import of a handle whose
+  erase holds the lock is a 409 too (see Erase a tenant).
 - The handle is claimed first as a Suspended tenant, which nothing serves, so two imports of one
   handle cannot both go on. The bundle is then applied through the config engine in one transaction,
   so the caller needs the capability each section asks for, as with `POST /api/config/apply`. Only
@@ -134,7 +137,8 @@ Who and when:
 - A deployment running `Erasure:Mode=None` has no erasure path, so it refuses a tenant erase with a 409 too.
 - The tenant has to be switched off first: `PUT /api/tenants/{handle}` with status `Suspended` or
   `Archived`. An Active tenant is a 409. A save and an erase of one tenant take the same lock, so a `PUT`
-  while an erase runs is a 409, and so is one after it has started. If a write still switched a tenant back
+  while an erase runs is a 409, and so is one after it has started. An import of the handle takes the
+  same lock, so an erase cannot start while the import runs. If a write still switched a tenant back
   on after its erase began (a seed file, say), the next call switches it off again before removing anything.
 - The erase refuses with a 409 that names each reason while the list reports `Unregistered`,
   `DisabledModules` or `SkippedLibraries`, or a `NotCounted` store the erase does not handle, or while
