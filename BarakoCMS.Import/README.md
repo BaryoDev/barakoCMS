@@ -35,7 +35,7 @@ the repository.
 The module keeps the file analyze receives in one document of its own, so a database that existed
 before 6.0 takes `migrations/6.0.0/import-stored-sheets.sql` with `db-migrate`. It starts a sweep that
 removes files past their 24 hours. `Import:KeepSheets=false` keeps nothing and analyze then answers
-with no `sheetId`; `Import:MaxStoredSheets` and `Import:MaxStoredSheetsPerTenant` bound what is kept.
+with no `sheetId`; `Import:MaxStoredSheets`, `Import:MaxStoredSheetsPerTenant`, `Import:MaxStoredSheetBytesPerTenant` and `Import:MaxStoredSheetBytes` bound what is kept.
 Background imports keep their state in a second document, so a database that existed before 6.0 also
 takes `migrations/6.0.0/import-jobs.sql`.
 

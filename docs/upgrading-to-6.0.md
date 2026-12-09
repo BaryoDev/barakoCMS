@@ -220,7 +220,9 @@ private to the user and the tenant, and answers with `sheetId` and `sheetExpires
 preview, so the import can name the file instead of receiving it again. Nothing about sending the
 file changes. A host that does not want the file stored sets `Import:KeepSheets=false`, and analyze
 answers with no `sheetId`. The kept files are bounded by `Import:MaxStoredSheets` (10 per user and
-tenant) and `Import:MaxStoredSheetsPerTenant` (100). See
+tenant) and `Import:MaxStoredSheetsPerTenant` (100), and by size: `Import:MaxStoredSheetBytesPerTenant`
+(200 MiB) and `Import:MaxStoredSheetBytes` (1 GiB across tenants). A sheet that would pass either is
+previewed with no `sheetId`. See
 [spreadsheet-import.md](spreadsheet-import.md#importing-by-id).
 
 **A kept sheet over 500 rows imports in the background.** `POST /api/import/spreadsheet` with a
@@ -298,6 +300,16 @@ visitor cannot read was refused before and now saves when that person may read i
 workflow that runs on a clock on is now judged like a save and answers 403 with the missing rights,
 including for a service principal key, since a key has no user to hold the step rights. See
 `docs/workflow-runs.md`.
+
+**Registration is counted once its tenant is known ([#925](https://github.com/BaryoDev/barakoCMS/issues/925)).**
+`POST /api/auth/register` is held to `RateLimiting:Registration` per client address as before, with
+the same limit and the same bucket, unless the tenant has Open sign-up and sets a `submission` policy
+(`docs/multi-tenancy.md`). The count now runs after tenant resolution and authentication. A request
+that those steps end first no longer spends the allowance: the 403 for a verified-domain host with a
+different `X-Tenant`, the 404 for an unknown host when `Multitenancy:RefuseUnknownHosts` is on, and a
+401 or 403 from the token checks for a caller with a bearer token. `RateLimiting:Global` still caps
+them. `RateLimiting:Registration:Renderer` is new and counts only for a tenant that counts per visitor
+behind a renderer.
 
 ## Exporting and importing content
 

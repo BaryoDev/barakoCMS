@@ -7,6 +7,7 @@ using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -14,7 +15,9 @@ namespace BarakoCMS.Tests.Features.Tenants;
 
 /// <summary>
 /// A tenant's sign-up policy decides who joins it through registration, social sign-in and
-/// invitations, and a tenant with no policy, like the default tenant, behaves as before (#914).
+/// invitations, and a tenant with no policy, like the default tenant, behaves as before (#914). Its
+/// submission policy names the rate limit its registrations are held to and what they are counted by,
+/// and a tenant that sets none keeps the registration limit (#925).
 /// </summary>
 [Collection("Integration2")]
 public class TenantSignUpPolicyTests
@@ -388,5 +391,282 @@ public class TenantSignUpPolicyTests
         var untouched = await SetPolicyAsync(slug, new { name = slug });
         (await untouched.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("signUp").GetString().Should().Be("Open",
             "an update that leaves signUp out keeps the policy");
+    }
+
+    // The submission policy (#925): registration counted by the rate limit a tenant names. It needs
+    // rate limit policies and a renderer key, so it runs on a host of its own that shares the database.
+    private const string RendererKey = "renderer-key-for-submission-0123456789abc"; // allow-secret
+    private static readonly Lock SubmissionGate = new();
+    private static WebApplicationFactory<Program>? _submissionHost;
+    private static int _visitor;
+
+    private WebApplicationFactory<Program> SubmissionHost
+    {
+        get
+        {
+            lock (SubmissionGate)
+            {
+                return _submissionHost ??= _fixture.WithSettings(new Dictionary<string, string?>
+                {
+                    ["RateLimiting:Registration:PermitLimit"] = "2",
+                    ["RateLimiting:Renderer:Key"] = RendererKey,
+                    ["RateLimiting:Policies:tight:PermitLimit"] = "1",
+                    ["RateLimiting:Policies:tight:WindowSeconds"] = "3600",
+                    ["RateLimiting:Policies:roomy:PermitLimit"] = "50",
+                    ["RateLimiting:Policies:roomy:WindowSeconds"] = "3600",
+                    ["RateLimiting:Policies:per-visitor:PermitLimit"] = "2",
+                    ["RateLimiting:Policies:per-visitor:WindowSeconds"] = "3600",
+                    ["RateLimiting:Policies:by-user:PermitLimit"] = "5",
+                    ["RateLimiting:Policies:by-user:Partition"] = "User",
+                });
+            }
+        }
+    }
+
+    private static string NextVisitor() => $"198.51.100.{Interlocked.Increment(ref _visitor) % 250 + 1}";
+
+    private HttpClient SubmissionClient(string? tenant, string? ip = null, string? key = null, string? visitor = null, string? host = null)
+    {
+        var client = SubmissionHost.CreateClient();
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, ip ?? NextIp());
+        if (tenant is not null)
+            client.DefaultRequestHeaders.Add("X-Tenant", tenant);
+        if (key is not null)
+            client.DefaultRequestHeaders.Add("X-Barako-Renderer-Key", key);
+        if (visitor is not null)
+            client.DefaultRequestHeaders.Add("X-Barako-Visitor-IP", visitor);
+        if (host is not null)
+            client.DefaultRequestHeaders.Host = host;
+        return client;
+    }
+
+    private async Task<HttpClient> SubmissionAdminAsync()
+    {
+        var signedIn = await _fixture.CreateClientAsync("SuperAdmin");
+        var client = SubmissionHost.CreateClient();
+        client.DefaultRequestHeaders.Authorization = signedIn.DefaultRequestHeaders.Authorization;
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
+        return client;
+    }
+
+    private async Task<string> SubmissionTenantAsync(
+        string? rateLimit = null, TenantSubmissionPartition partition = TenantSubmissionPartition.Address,
+        TenantSignUp? signUp = null, Guid? signUpRoleId = null)
+    {
+        // A policy applies only to a tenant a registration joins, so one that names a limit is Open unless told otherwise.
+        var mode = signUp ?? (rateLimit is null ? TenantSignUp.NotSet : TenantSignUp.Open);
+        var role = mode == TenantSignUp.Open ? signUpRoleId ?? Guid.NewGuid() : (Guid?)null;
+        var slug = $"sp-{Guid.NewGuid():N}"[..16];
+        using var scope = _fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(new Tenant
+        {
+            Id = Guid.NewGuid(), Slug = slug, Name = slug, SignUp = mode, SignUpRoleId = role,
+            Submission = new TenantSubmissionPolicy { RateLimit = rateLimit, Partition = partition },
+        });
+        await session.SaveChangesAsync(Ct);
+        _fixture.Services.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.ITenantDomainSource>().Invalidate();
+        SubmissionHost.Services.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.ITenantDomainSource>().Invalidate();
+        return slug;
+    }
+
+    private async Task<Tenant> StoredTenantAsync(string slug)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+        return await session.Query<Tenant>().SingleAsync(t => t.Slug == slug, Ct);
+    }
+
+    private static Task<HttpResponseMessage> RegisterOnceAsync(HttpClient client)
+    {
+        var id = $"sp{Guid.NewGuid():N}"[..20];
+        return client.PostAsJsonAsync("/api/auth/register", new { username = id, email = $"{id}@example.com", password = Password }, Ct);
+    }
+
+    private static async Task<List<HttpStatusCode>> RegistrationsAsync(int count, Func<HttpClient> client)
+    {
+        var codes = new List<HttpStatusCode>();
+        for (var i = 0; i < count; i++)
+        {
+            using var response = await RegisterOnceAsync(client());
+            codes.Add(response.StatusCode);
+        }
+        return codes;
+    }
+
+    private const HttpStatusCode Ok = HttpStatusCode.OK;
+    private const HttpStatusCode Refused = HttpStatusCode.TooManyRequests;
+
+    [Fact]
+    public async Task Saving_a_policy_that_names_an_unknown_limit_answers_400_and_stores_nothing()
+    {
+        var slug = await SubmissionTenantAsync();
+        var admin = await SubmissionAdminAsync();
+
+        var response = await admin.PutAsJsonAsync($"/api/tenants/{slug}",
+            new { name = slug, submission = new { rateLimit = "no-such-limit" } }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync(Ct));
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("rateLimit");
+        (await StoredTenantAsync(slug)).Submission.RateLimit.Should().BeNull();
+
+        var created = await admin.PostAsJsonAsync("/api/tenants",
+            new { handle = $"sp-{Guid.NewGuid():N}"[..16], name = "New", submission = new { rateLimit = "no-such-limit" } }, Ct);
+        created.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a new tenant is held to the same rule");
+    }
+
+    [Fact]
+    public async Task Saving_a_policy_that_counts_by_user_answers_400_since_a_sign_up_has_no_user()
+    {
+        var slug = await SubmissionTenantAsync();
+        var admin = await SubmissionAdminAsync();
+
+        var response = await admin.PutAsJsonAsync($"/api/tenants/{slug}",
+            new { name = slug, submission = new { rateLimit = "by-user" } }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_known_policy_is_stored_and_returned_left_alone_when_left_out_and_cleared_with_null()
+    {
+        var slug = await SubmissionTenantAsync();
+        var admin = await SubmissionAdminAsync();
+
+        var saved = await admin.PutAsJsonAsync($"/api/tenants/{slug}",
+            new { name = slug, submission = new { rateLimit = "tight", partition = "Tenant" } }, Ct);
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Ct));
+        var body = await saved.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        body.GetProperty("submission").GetProperty("rateLimit").GetString().Should().Be("tight");
+        body.GetProperty("submission").GetProperty("partition").GetString().Should().Be("Tenant");
+        (await StoredTenantAsync(slug)).Submission.Should().BeEquivalentTo(
+            new TenantSubmissionPolicy { RateLimit = "tight", Partition = TenantSubmissionPartition.Tenant });
+
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}", new { name = "Renamed" }, Ct)).StatusCode.Should().Be(Ok);
+        (await StoredTenantAsync(slug)).Submission.RateLimit.Should().Be("tight", "a save that leaves it out leaves it as it is");
+
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}", new { name = slug, submission = new { rateLimit = (string?)null } }, Ct))
+            .StatusCode.Should().Be(Ok);
+        (await StoredTenantAsync(slug)).Submission.RateLimit.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_policy_saved_through_the_API_limits_that_tenant_while_another_keeps_the_default()
+    {
+        var strict = await SubmissionTenantAsync(signUp: TenantSignUp.Open);
+        var plain = await SubmissionTenantAsync();
+        var admin = await SubmissionAdminAsync();
+        (await admin.PutAsJsonAsync($"/api/tenants/{strict}", new { name = strict, submission = new { rateLimit = "tight" } }, Ct))
+            .StatusCode.Should().Be(Ok);
+        var ip = NextIp();
+
+        (await RegistrationsAsync(2, () => SubmissionClient(strict, ip))).Should().BeEquivalentTo(new[] { Ok, Refused }, o => o.WithStrictOrdering(), "the saved policy allows one an hour");
+        (await RegistrationsAsync(3, () => SubmissionClient(plain, ip))).Should().BeEquivalentTo(new[] { Ok, Ok, Refused }, o => o.WithStrictOrdering(), "the other tenant keeps the default of two");
+    }
+
+    [Fact]
+    public async Task With_no_policy_registration_keeps_the_old_limit_per_address()
+    {
+        var plain = await SubmissionTenantAsync();
+        var ip = NextIp();
+
+        (await RegistrationsAsync(3, () => SubmissionClient(plain, ip))).Should().Equal(Ok, Ok, Refused);
+        var defaultIp = NextIp();
+        (await RegistrationsAsync(3, () => SubmissionClient(null, defaultIp))).Should().BeEquivalentTo(new[] { Ok, Ok, Refused }, o => o.WithStrictOrdering(), "the default tenant has no policy and counts the same way");
+        (await RegistrationsAsync(1, () => SubmissionClient(plain, NextIp()))).Should().BeEquivalentTo(new[] { Ok }, o => o.WithStrictOrdering(), "another address has its own bucket");
+    }
+
+    [Fact]
+    public async Task Two_visitors_posting_through_one_renderer_with_the_key_are_limited_separately()
+    {
+        var slug = await SubmissionTenantAsync("per-visitor");
+        var renderer = NextIp();
+        var first = NextVisitor();
+        var second = NextVisitor();
+
+        (await RegistrationsAsync(3, () => SubmissionClient(slug, renderer, RendererKey, first))).Should().Equal(Ok, Ok, Refused);
+        (await RegistrationsAsync(2, () => SubmissionClient(slug, renderer, RendererKey, second)))
+            .Should().BeEquivalentTo(new[] { Ok, Ok }, o => o.WithStrictOrdering(), "the second visitor is counted on its own address and not on the renderer's");
+    }
+
+    [Fact]
+    public async Task The_same_visitors_without_the_key_share_the_socket_bucket()
+    {
+        var slug = await SubmissionTenantAsync("per-visitor");
+        var socket = NextIp();
+
+        (await RegistrationsAsync(1, () => SubmissionClient(slug, socket, visitor: NextVisitor()))).Should().Equal(Ok);
+        (await RegistrationsAsync(1, () => SubmissionClient(slug, socket, visitor: NextVisitor()))).Should().Equal(Ok);
+        (await RegistrationsAsync(1, () => SubmissionClient(slug, socket, visitor: NextVisitor())))
+            .Should().BeEquivalentTo(new[] { Refused }, o => o.WithStrictOrdering(), "without the key the header is only a header, and the socket address is the visitor");
+    }
+
+    [Fact]
+    public async Task A_policy_that_was_removed_from_configuration_falls_back_to_the_default_and_answers_no_error()
+    {
+        var slug = await SubmissionTenantAsync("removed-from-config");
+        var ip = NextIp();
+
+        (await RegistrationsAsync(3, () => SubmissionClient(slug, ip))).Should().Equal(Ok, Ok, Refused);
+    }
+
+    [Fact]
+    public async Task The_limit_that_counts_is_the_one_of_the_tenant_the_registration_lands_in()
+    {
+        var role = new Role { Id = Guid.NewGuid(), Name = $"member-{Guid.NewGuid():N}"[..20], Description = "sign-up role" };
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Store(role);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var strict = await SubmissionTenantAsync("tight", signUp: TenantSignUp.Open, signUpRoleId: role.Id);
+        var roomy = await SubmissionTenantAsync("roomy");
+        var ip = NextIp();
+
+        // The header names the tenant that is written to. The host names another, whose policy allows more.
+        var codes = await RegistrationsAsync(2, () => SubmissionClient(strict, ip, host: $"{roomy}.barako.test"));
+        codes.Should().BeEquivalentTo(new[] { Ok, Refused }, o => o.WithStrictOrdering(), "the policy counted is the strict tenant's, which is where the account would join");
+
+        using var read = _fixture.Services.CreateScope();
+        var pending = await read.ServiceProvider.GetRequiredService<IQuerySession>()
+            .Query<PendingRegistration>().Where(p => p.TenantSlug == strict).ToListAsync(Ct);
+        pending.Should().HaveCount(1);
+
+        (await RegistrationsAsync(4, () => SubmissionClient(null, ip, host: $"{roomy}.barako.test")))
+            .Should().HaveCount(4).And.OnlyContain(c => c == Ok, "with no header the host names the tenant, so its own policy counts");
+    }
+
+    [Fact]
+    public async Task A_tenant_with_a_policy_but_no_open_sign_up_is_counted_by_the_default_limit()
+    {
+        // A caller can name any Active tenant in X-Tenant. An account made under this one joins nothing,
+        // so the tenant's roomy policy must not be what limits it.
+        var lax = await SubmissionTenantAsync("roomy", signUp: TenantSignUp.NotSet);
+        var ip = NextIp();
+
+        (await RegistrationsAsync(3, () => SubmissionClient(lax, ip))).Should()
+            .BeEquivalentTo(new[] { Ok, Ok, Refused }, o => o.WithStrictOrdering(), "the default of two applies, not the policy's fifty");
+    }
+
+    [Fact]
+    public async Task Changing_the_policy_writes_one_audit_entry_to_the_tenants_log_and_saving_it_again_writes_none()
+    {
+        var slug = await SubmissionTenantAsync();
+        var admin = await SubmissionAdminAsync();
+        var body = new { name = slug, submission = new { rateLimit = "tight", partition = "Tenant" } };
+
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}", body, Ct)).StatusCode.Should().Be(Ok);
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}", body, Ct)).StatusCode.Should().Be(Ok);
+
+        using var scope = _fixture.Services.CreateScope();
+        var entries = await scope.ServiceProvider.GetRequiredService<IQuerySession>().Query<AuditEvent>()
+            .Where(e => e.Action == "tenant.submission_changed" && e.TenantSlug == slug).ToListAsync(Ct);
+        entries.Should().HaveCount(1);
+        entries[0].Metadata.Should().NotBeNull();
+        entries[0].Metadata!["rateLimit"].ToString().Should().Be("tight");
+        entries[0].Metadata!["partition"].ToString().Should().Be("Tenant");
+        entries[0].TargetId.Should().Be(slug);
     }
 }

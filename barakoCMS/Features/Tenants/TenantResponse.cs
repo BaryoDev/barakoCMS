@@ -33,6 +33,9 @@ internal sealed class TenantResponse
     public TenantSignUp SignUp { get; init; }
     public Guid? SignUpRoleId { get; init; }
     public TenantSignInBody SignIn { get; init; } = new();
+
+    /// <summary>The rate limit anonymous submissions to the tenant are held to, and what it counts by.</summary>
+    public TenantSubmissionBody Submission { get; init; } = new();
     public DateTimeOffset CreatedAt { get; init; }
 
     /// <summary>How many accounts hold a membership in the tenant that is not removed. Null where it was not read.</summary>
@@ -66,6 +69,7 @@ internal sealed class TenantResponse
         SignUpRoleId = t.SignUpRoleId,
         AccountId = t.AccountId ?? TenantAccount.DefaultId,
         SignIn = TenantSignInBody.From(t.SignIn ?? new TenantSignInPolicy()),
+        Submission = TenantSubmissionBody.From(t.Submission ?? new TenantSubmissionPolicy()),
         // Stored as DateTime, emitted with a zone, like every other timestamp this API returns.
         CreatedAt = new DateTimeOffset(DateTime.SpecifyKind(t.CreatedAt, DateTimeKind.Utc)),
     };
