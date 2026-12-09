@@ -140,9 +140,15 @@ jobs:
       - name: Methods over 70 lines do not grow
         run: python3 scripts/check-method-length.py
 
+      # Placement is stable: a class with a valid collection attribute keeps it, so queued pull
+      # requests that each add a class pass --check on the merged tree. Proven on a fake project.
+      - name: Prove the test collection placement is stable
+        run: bash scripts/test-assign-test-collections.sh
+
       # The collection attributes, the collection definitions and the serial list's class lists are
       # written by one script from scripts/test-collections.json. A hand edit or a new class that
       # skipped it leaves them out of step, and the job check in the test project reads the lists.
+      # It does not compare the placement with a full rebalance (--rebalance does that on demand).
       - name: Check test collections match the serial list
         run: python3 scripts/assign-test-collections.py --check
 
