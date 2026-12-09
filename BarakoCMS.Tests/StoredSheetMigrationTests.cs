@@ -52,9 +52,46 @@ public class StoredSheetMigrationTests
             declared.Should().NotBeEmpty("the host created the table, so there is something to compare with");
             declared.Should().Contain(line => line.StartsWith("mt_doc_import_stored_sheets_idx_expires_at_tenant "));
             declared.Should().Contain(line => line.StartsWith("mt_doc_import_stored_sheets_idx_owner_created_at_tenant "));
+            declared.Should().Contain(line => line.StartsWith("mt_doc_import_stored_sheets_idx_size_bytes_tenant "));
+            declared.Should().Contain(line => line.StartsWith("size_bytes "));
+            declared.Should().Contain(line => line.StartsWith("expires_at "));
             (await ShapeAsync(connection, scratch)).Should().Equal(declared);
             (await StateAsync(connection, scratch)).Should().Be("enabled=false forced=false policies=0",
                 "with tenancy not enforced at the database this is what db-assert expects");
+        }
+        finally
+        {
+            await ExecuteAsync(connection, $"DROP SCHEMA IF EXISTS {scratch} CASCADE");
+        }
+    }
+
+    [Fact]
+    public async Task A_table_made_before_the_size_and_expiry_columns_gets_them_filled_and_the_expiry_index_replaced()
+    {
+        var scratch = Scratch();
+        await using var connection = await OpenAsync();
+        try
+        {
+            await ExecuteAsync(connection, $"CREATE SCHEMA {scratch}");
+            // The table as the file made it before the columns, with the expiry indexed inside the data column.
+            await ExecuteAsync(connection,
+                $"CREATE TABLE {scratch}.mt_doc_import_stored_sheets (tenant_id varchar NOT NULL DEFAULT '*DEFAULT*', id uuid NOT NULL, "
+              + "data jsonb NOT NULL, mt_last_modified timestamp with time zone NULL DEFAULT (transaction_timestamp()), "
+              + "mt_version uuid NOT NULL DEFAULT (md5(random()::text || clock_timestamp()::text)::uuid), mt_dotnet_type varchar NULL, "
+              + "CONSTRAINT pkey_mt_doc_import_stored_sheets_tenant_id_id PRIMARY KEY (tenant_id, id)); "
+              + $"CREATE INDEX mt_doc_import_stored_sheets_idx_expires_at_tenant ON {scratch}.mt_doc_import_stored_sheets "
+              + "USING btree ((public.mt_immutable_timestamptz(data ->> 'ExpiresAt')), tenant_id); "
+              + $"INSERT INTO {scratch}.mt_doc_import_stored_sheets (id, data) VALUES ('{Guid.NewGuid()}', "
+              + "'{\"ExpiresAt\": \"2031-03-04T05:06:07+00:00\", \"Content\": \"AAAAAA==\"}');");
+
+            await ExecuteAsync(connection, Scoped(await MigrationAsync(), scratch));
+
+            var declared = await ShapeAsync(connection, "public");
+            (await ShapeAsync(connection, scratch)).Should().Equal(declared);
+            await using var read = new NpgsqlCommand(
+                $"select size_bytes::text || ' ' || to_char(expires_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS') from {scratch}.mt_doc_import_stored_sheets",
+                connection);
+            (await read.ExecuteScalarAsync(Ct)).Should().Be("4 2031-03-04T05:06:07", "the row kept before the columns is filled from its own data");
         }
         finally
         {

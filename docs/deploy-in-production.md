@@ -673,7 +673,8 @@ changes nothing until you set one. Each has `PermitLimit` (requests), `WindowSec
 | `RateLimiting:Auth:Renderer` | 100 in 900 seconds, queue 0 | the same sign-in routes, for every visitor of one renderer together. Counted only when the renderer key is set |
 | `RateLimiting:Refresh` | 60 in 900 seconds, queue 0 | token refresh, per client IP |
 | `RateLimiting:Batch` | 20 in 60 seconds, queue 0 | anonymous telemetry batches, per client IP |
-| `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP |
+| `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP. A tenant's submission policy replaces the registration count for that tenant (see `docs/multi-tenancy.md`) |
+| `RateLimiting:Registration:Renderer` | 100 in 3600 seconds, queue 0 | registrations a renderer makes for one tenant's visitors together, when that tenant counts them per visitor. Counted only when the renderer key is set |
 | `RateLimiting:SiteShare` | 10 in 60 seconds, queue 0 | anonymous share link redemption, per tenant and visitor |
 | `RateLimiting:Lookup` | 10 in 60 seconds, queue 0 | anonymous lookups (`POST /api/public/{type}/lookup`), per tenant and visitor |
 | `RateLimiting:LookupReference` | 5 in 900 seconds | anonymous lookups of one reference, from any address |

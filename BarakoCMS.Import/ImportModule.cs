@@ -48,11 +48,21 @@ public sealed class ImportModule : IBarakoModule
         schema.For<StoredSheet>()
             .DocumentAlias("import_stored_sheets")
             .MultiTenanted()
-            // The sweep reads what is past its time, and a tenant's count reads what is not.
-            .Index(x => x.ExpiresAt, PerTenantIndex("mt_doc_import_stored_sheets_idx_expires_at_tenant"))
+            // The expiry and the size are columns of their own as well as parts of the document. The
+            // sweep and a tenant's count read what is past its time or not, and the size budgets add
+            // sizes up on every keep, and neither of those can touch the data column: it holds the
+            // file, so a filter or a sum over it would read every kept sheet.
+            .Duplicate(x => x.ExpiresAt, configure: PerTenantColumnIndex("mt_doc_import_stored_sheets_idx_expires_at_tenant"))
+            .Duplicate(x => x.SizeBytes, pgType: "bigint", configure: PerTenantColumnIndex("mt_doc_import_stored_sheets_idx_size_bytes_tenant"))
             // The owner's own sheets, newest first, which is what the per owner limit evicts from.
             .Index(x => new { x.OwnerUserId, x.CreatedAt }, PerTenantIndex("mt_doc_import_stored_sheets_idx_owner_created_at_tenant"));
     }
+
+    private static Action<Marten.Schema.DocumentIndex> PerTenantColumnIndex(string name) => idx =>
+    {
+        idx.Name = name;
+        idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+    };
 
     private static Action<Marten.Schema.ComputedIndex> PerTenantIndex(string name) => idx =>
     {

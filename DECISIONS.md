@@ -1365,3 +1365,43 @@ key or one noisy viewer still spends everyone's budget). Trusting the renderer's
 the key with no visitor: it is counted by socket address as before, and no device is ever remembered,
 so each password sign-in on a deployment that enforces device approval asks for approval.
 
+## D40. Registration is counted by the tenant's own submission policy, after the tenant is known
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #925.
+
+A tenant can name a rate limit under `RateLimiting:Policies` and what it counts by (`Address` or
+`Tenant`) in its `submission` setting. Registration reads it instead of its fixed limit. The built-in
+limiter runs before the tenant is resolved and a route names its policy once, so the `registration`
+policy no longer counts there. `SubmissionRateLimit` counts it after resolution, from the tenant held
+in the cached tenant map, so a request costs no database read.
+
+The policy applies only to a registration that joins the tenant: the tenant has Open sign-up, the
+`Join` outcome of `SignUpPolicy`. A caller can name any Active tenant in `X-Tenant`, and an account
+made under a tenant that is not Open does not join it, so counting that registration by the tenant's
+policy would let a caller pick a laxer limit than the one that applies to them. Every other
+registration is counted in the default per-address bucket, with the numbers and the key it always had.
+
+Only a caller who manages every account may set or change `submission` (403 otherwise). The named
+limit is the operator's, and a tenant owner must not be able to loosen the limit on its own sign-ups.
+Sending the stored value back is allowed. A name is checked against configuration only when it changes,
+so a tenant whose policy was removed from configuration can still be edited.
+
+Counting per visitor behind a renderer reuses the sign-in check (`TrustedVisitorIp`), and holds all of
+one tenant's visitors under `RateLimiting:Registration:Renderer` (100 in 3600 seconds). A registration
+with no applicable policy is not counted per visitor, so a leaked renderer key buys nothing there.
+
+**What changed for the request.** Counting moved from before tenant resolution to after it. A
+registration that resolution or a token check ends first no longer spends the caller's registration
+allowance: the 403 for a verified-domain host with a different `X-Tenant`, the 404 for an unknown host
+with `RefuseUnknownHosts`, and a 401 or 403 from the token checks for a caller with a bearer token.
+`RateLimiting:Global` still caps those requests. `/api/auth` is a tenantless route, so the `Multi` mode
+404 does not apply to registration, and the 403 for a tenant that is not Active comes from the endpoint,
+after this check, so that one is still counted.
+
+**Rejected.** A bot check or a honeypot field (not in 6.0). Counting in the early limiter from the
+request's host or `X-Tenant` header (it names a tenant by a different rule than resolution does, and
+a caller could pick a laxer tenant's limit). A new table for the policy (it is two fields on the tenant
+document, so there is nothing to migrate). A public create route for content types (its own issue).
+
+**What would make it wrong.** A policy that has to differ per route of one tenant. It is one policy per
+tenant today, and Forms is its next reader.

@@ -1288,6 +1288,7 @@ display prefix.
 | Tenant status changed | `tenant.deactivated`, `tenant.activated` in that tenant's log | `from`, `to` |
 | Tenant sign-up policy changed | `tenant.signup_changed` in that tenant's log | `from`, `to`, `roleId` |
 | Tenant sign-in policy changed | `tenant.signin_changed` in that tenant's log | `requireMfa`, `mfaRoleIds`, `methods`, `sessionMinutes` |
+| Tenant submission policy changed | `tenant.submission_changed` in that tenant's log | `rateLimit`, `partition` |
 | Member added, or added again | `tenant.member.added` | `invited`, `roleIds`, `roleNames`; `previousStatus`, `previousRoleIds`, `previousRoleNames` when the membership already existed |
 | Member's roles or status changed (suspending is this) | `tenant.member.updated` | `status`, `roleIds`, `roleNames`, `previousStatus`, `previousRoleIds`, `previousRoleNames` |
 | Member removed | `tenant.member.removed` | `previousStatus`, `previousRoleIds`, `previousRoleNames` |

@@ -220,7 +220,9 @@ private to the user and the tenant, and answers with `sheetId` and `sheetExpires
 preview, so the import can name the file instead of receiving it again. Nothing about sending the
 file changes. A host that does not want the file stored sets `Import:KeepSheets=false`, and analyze
 answers with no `sheetId`. The kept files are bounded by `Import:MaxStoredSheets` (10 per user and
-tenant) and `Import:MaxStoredSheetsPerTenant` (100). See
+tenant) and `Import:MaxStoredSheetsPerTenant` (100), and by size: `Import:MaxStoredSheetBytesPerTenant`
+(200 MiB) and `Import:MaxStoredSheetBytes` (1 GiB across tenants). A sheet that would pass either is
+previewed with no `sheetId`. See
 [spreadsheet-import.md](spreadsheet-import.md#importing-by-id).
 
 **A kept sheet over 500 rows imports in the background.** `POST /api/import/spreadsheet` with a
@@ -286,6 +288,16 @@ a visitor by the visitor's address, so a device recorded on 5.x for the renderer
 matches. A request with the key and no valid visitor records no device. When the key is set the host
 refuses to start if an `IDeviceGate` registered after `AddBarakoCMS` replaces the wrapped one. A host
 with no renderer key sees none of this. See `docs/deploy-in-production.md`.
+
+**Registration is counted once its tenant is known ([#925](https://github.com/BaryoDev/barakoCMS/issues/925)).**
+`POST /api/auth/register` is held to `RateLimiting:Registration` per client address as before, with
+the same limit and the same bucket, unless the tenant has Open sign-up and sets a `submission` policy
+(`docs/multi-tenancy.md`). The count now runs after tenant resolution and authentication. A request
+that those steps end first no longer spends the allowance: the 403 for a verified-domain host with a
+different `X-Tenant`, the 404 for an unknown host when `Multitenancy:RefuseUnknownHosts` is on, and a
+401 or 403 from the token checks for a caller with a bearer token. `RateLimiting:Global` still caps
+them. `RateLimiting:Registration:Renderer` is new and counts only for a tenant that counts per visitor
+behind a renderer.
 
 ## Exporting and importing content
 
