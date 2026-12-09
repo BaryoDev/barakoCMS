@@ -611,6 +611,7 @@ public class AdminPasskeyTests
         rows[0].ActorUserId.Should().Be(adminId);
         rows[0].Metadata!["reason"].ToString().Should().Be(reason);
         rows[0].Metadata!["removed"].ToString().Should().Be("0");
+        rows[0].TenantSlug.Should().Be(Tenant.DefaultSlug, "a call that removes nothing is recorded under the request tenant");
     }
 
     [Fact]
