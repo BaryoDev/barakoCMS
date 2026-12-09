@@ -243,11 +243,27 @@ public class ScheduledRunIdentityStepTests(IntegrationTestFixture factory)
         allowed.Succeeded.Should().BeTrue(allowed.Error);
     }
 
-    private async Task<WorkflowActionResult> TaskAsync(string type, Guid? runAs)
+    private async Task<WorkflowActionResult> TaskAsync(string type, Guid? runAs, string field = "Data.Notes")
     {
         using var scope = factory.Services.CreateScope();
         var action = ActivatorUtilities.CreateInstance<CreateTaskAction>(scope.ServiceProvider);
-        return await action.RunAsync(ContextOf(new() { ["ContentType"] = type, ["Title"] = "todo", ["Data.Notes"] = "set by the step" }, runAs), Ct);
+        return await action.RunAsync(ContextOf(new() { ["ContentType"] = type, ["Title"] = "todo", [field] = "set by the step" }, runAs), Ct);
+    }
+
+    [Fact]
+    public async Task A_create_task_step_that_sets_a_key_the_action_adds_is_asked_of_the_user_like_any_other_field()
+    {
+        var type = await StoreTypeAsync();
+        var narrow = await UserAsync(type, ("read", On()), ("create", On(null, "Title")));
+
+        var refused = await TaskAsync(type, narrow, "Data.SourceContentId");
+        var untouched = await TaskAsync(type, narrow, "Data.Title");
+
+        refused.Succeeded.Should().BeFalse();
+        refused.Retryable.Should().BeFalse();
+        refused.Error.Should().Contain("may not set");
+        untouched.Succeeded.Should().BeTrue(untouched.Error);
+        (await EntriesOfAsync(type)).Should().ContainSingle("only the step that left the server's keys alone made an entry");
     }
 
     [Fact]

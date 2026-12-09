@@ -83,9 +83,11 @@ internal class CreateTaskAction : IWorkflowAction
             return WorkflowActionResult.PermanentFailure(refusal);
 
         // A run that acts as a user sets only what that user may set, as a request to create the entry
-        // asks. The two keys the action adds to say where the task came from are not the user's.
+        // asks. The two keys the action adds to say where the task came from are not the user's, unless
+        // a Data parameter names one: then the step chose its value and it is asked like any other.
+        var own = ServerKeys.Where(k => !copied.Contains(k, StringComparer.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (runAs is { } user
-            && await ScheduledRunIdentity.CreateRefusalAsync(_services, contentType, data, ServerKeys, user, ct) is { } denied)
+            && await ScheduledRunIdentity.CreateRefusalAsync(_services, contentType, data, own, user, ct) is { } denied)
             return WorkflowActionResult.PermanentFailure(denied);
 
         var created = new barakoCMS.Events.ContentCreated(
