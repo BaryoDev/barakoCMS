@@ -108,6 +108,28 @@ public interface IBarakoModule
     IReadOnlyList<ConsoleCard> ConsoleCards => [];
 
     /// <summary>
+    /// Console screens this module asks for, each one of a closed set of kinds. Optional.
+    /// </summary>
+    /// <remarks>
+    /// Core lists the screens in <c>GET /api/modules</c> for an enabled module, and only those whose
+    /// <see cref="ModuleScreen.Capability"/> the caller holds. A screen that breaks the rules on
+    /// <see cref="ModuleScreen"/> is dropped with a warning, and the module's other screens and
+    /// cards still show. The default declares nothing.
+    /// </remarks>
+    IReadOnlyList<ModuleScreen> ConsoleScreens => [];
+
+    /// <summary>
+    /// The path prefix this module's own routes live under, such as <c>/api/feature-flags</c>. Optional.
+    /// </summary>
+    /// <remarks>
+    /// A screen action or a screen <see cref="ModuleScreen.Route"/> must sit at or under it, so a
+    /// screen can only point the console at this module's own endpoints. Without a prefix a module's
+    /// screens can name no action and no route. <c>/api/</c> and one or more segments of letters,
+    /// digits, hyphens and underscores, never under <c>/api/auth</c>. The default is null.
+    /// </remarks>
+    string? ConsoleRoutePrefix => null;
+
+    /// <summary>
     /// Names of modules that must be configured before this one.
     /// </summary>
     /// <remarks>

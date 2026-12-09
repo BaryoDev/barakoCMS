@@ -54,6 +54,15 @@ first-party module declares all five.
 It is an optional addition to the item, not a breaking change, so the admin API contract number did
 not move. A console draws each card from its route and hides it on 401, 403, 404, 503 or any error.
 
+`screens` lists the console screens the module declared and core accepted, and only those whose
+`capability` the calling user holds, ordered by `order`. Each has `kind` (`list`, `form` or `detail`),
+`slug`, `title`, `contentType` or `route` (the other is null), `fields` (`name`, `type`, `label`),
+`actions` (`name`, `label`, `method`, `path`) and `order`. The capability itself is not returned. It is
+an empty array when the module declares none, when every screen breaks the screen rules (see
+[MODULES.md](../MODULES.md#saying-who-a-module-is)), when the caller holds none of the capabilities, and
+always for a module that is not enabled. It is an optional addition to the item, not a breaking change.
+A screen only says what to draw. Every route it names still checks its own permission.
+
 `enabled` says whether the module runs in this process. False means the host added it or discovery
 found it and `BarakoCMS:Modules:Enabled` left it off; its endpoints answer 404 and its data is still
 in the database. A module that is not installed at all is not listed. See
@@ -85,13 +94,13 @@ question is trying to tell apart.
 
 ## What it does not report
 
-Name, contract version, enabled, schema state and the objects behind it, the five identity fields and the cards, and nothing else. A module
+Name, contract version, enabled, schema state and the objects behind it, the five identity fields, the cards and the screens, and nothing else. A module
 knows its configuration section, its assemblies and therefore its file paths on the host, and none
 of that is a fact about the module: it is a description of the deployment. `schemaChanges` names
 database objects, which is the one deployment fact here, and it is there because the operator who
 reads it is the one who has to apply the migration. `ModulesEndpointTests` asserts the property
 names on each item are exactly `name`, `contractVersion`, `enabled`, `schemaState`,
-`schemaChanges`, `packageId`, `packageVersion`, `category`, `description`, `glyph` and `cards`, so a field added later has to be added there too, in a line somebody reviews.
+`schemaChanges`, `packageId`, `packageVersion`, `category`, `description`, `glyph`, `cards` and `screens`, so a field added later has to be added there too, in a line somebody reviews.
 
 ## Authorisation
 

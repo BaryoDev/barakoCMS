@@ -1,0 +1,87 @@
+namespace barakoCMS.Modules;
+
+/// <summary>
+/// A console screen a module asks for, described by a kind and its parameters. A module picks a
+/// kind and fills it in. It does not describe positions, styling or components.
+/// </summary>
+/// <param name="Kind">One of <see cref="ModuleScreenKind"/>. Any other value drops the screen.</param>
+/// <param name="Slug">
+/// Lowercase letters, digits and hyphens, 1 to 40 characters, starting with a letter or digit.
+/// Unique within the module.
+/// </param>
+/// <param name="Title">1 to 60 characters after trimming, no control or format characters.</param>
+/// <param name="Capability">
+/// The capability a caller must hold to see the screen: lowercase letters, digits and underscores,
+/// starting with a letter, at most 60 characters. Required, so no screen is open to every caller
+/// who can list modules. A screen is not access control: every route it names still checks its own
+/// permission.
+/// </param>
+/// <remarks>
+/// Core checks these rules when it builds the module list. A screen that breaks one is dropped and
+/// a warning names the module, the slug and the reason. The module's other screens and cards still
+/// show. At most 12 screens per module are kept. See <see cref="IBarakoModule.ConsoleScreens"/>.
+///
+/// Per kind, what must be present:
+/// <list type="bullet">
+/// <item><c>list</c>: a source (<see cref="ContentType"/> or <see cref="Route"/>) and at least one field.</item>
+/// <item><c>detail</c>: a source and at least one field.</item>
+/// <item><c>form</c>: at least one field, and either a <see cref="ContentType"/> to save to or at least one action.</item>
+/// </list>
+/// </remarks>
+public sealed record ModuleScreen(string Kind, string Slug, string Title, string Capability)
+{
+    /// <summary>
+    /// A content type the screen shows or saves to, through core's content routes. Optional. Set
+    /// this or <see cref="Route"/> as the source, not both.
+    /// </summary>
+    public string? ContentType { get; init; }
+
+    /// <summary>
+    /// A GET path the module serves for the rows or the record, under <see cref="IBarakoModule.ConsoleRoutePrefix"/>.
+    /// Optional. Set this or <see cref="ContentType"/> as the source, not both.
+    /// </summary>
+    public string? Route { get; init; }
+
+    /// <summary>The fields shown or edited, at most 50. See <see cref="ModuleScreenField"/>.</summary>
+    public IReadOnlyList<ModuleScreenField> Fields { get; init; } = [];
+
+    /// <summary>What a person can do from the screen, at most 10. See <see cref="ModuleScreenAction"/>.</summary>
+    public IReadOnlyList<ModuleScreenAction> Actions { get; init; } = [];
+
+    /// <summary>Where the screen sits in the console's navigation: lower first, 0 or more. Ties keep declared order.</summary>
+    public int Order { get; init; }
+}
+
+/// <summary>One field a screen shows or edits.</summary>
+/// <param name="Name">The field name: a letter, then letters, digits and underscores, at most 60 characters.</param>
+/// <param name="Type">
+/// A field type name from the field type registry the content model uses (such as <c>string</c>,
+/// <c>int</c>, <c>money</c> or <c>datetime</c>). An unknown name drops the screen.
+/// </param>
+/// <param name="Label">A heading for the field, 1 to 60 characters after trimming, or null to use the name.</param>
+public sealed record ModuleScreenField(string Name, string Type, string? Label = null);
+
+/// <summary>What a person can do from a screen: one call to an endpoint the module serves.</summary>
+/// <param name="Name">Lowercase letters, digits and hyphens, 1 to 40 characters. Unique within the screen.</param>
+/// <param name="Label">1 to 60 characters after trimming, no control or format characters.</param>
+/// <param name="Method"><c>POST</c>, <c>PUT</c>, <c>PATCH</c> or <c>DELETE</c>.</param>
+/// <param name="Path">
+/// A path under <see cref="IBarakoModule.ConsoleRoutePrefix"/>: <c>/api/</c> segments of letters,
+/// digits, hyphens and underscores, where a segment may also be a <c>{name}</c> placeholder. At most
+/// 200 characters. No query, no <c>..</c>, no scheme, no host, and never under <c>/api/auth</c>.
+/// </param>
+public sealed record ModuleScreenAction(string Name, string Label, string Method, string Path);
+
+/// <summary>
+/// The screen kinds core accepts. A closed set that grows on purpose, for every module at once,
+/// not by a module asking for free-form layout.
+/// </summary>
+public static class ModuleScreenKind
+{
+    public const string List = "list";
+    public const string Form = "form";
+    public const string Detail = "detail";
+
+    /// <summary>Every kind, in the order above.</summary>
+    public static IReadOnlyList<string> All { get; } = [List, Form, Detail];
+}
