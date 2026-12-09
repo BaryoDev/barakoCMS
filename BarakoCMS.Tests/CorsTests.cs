@@ -152,6 +152,33 @@ public class CorsTests
     }
 
     /// <summary>
+    /// A browser client can read X-Step-Up-Required, the header that tells it to ask for a code and
+    /// retry. It is set on a 403, and a browser hides it unless the policy exposes it, on either branch.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cross_origin_request_may_read_X_Step_Up_Required(bool originListed)
+    {
+        var client = originListed
+            ? ClientWithOneListedOrigin()
+            : _factory.WithSetting("CORS:AllowedOrigins", null).CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, PublicRoute);
+        request.Headers.Add("Origin", originListed ? Listed : "http://localhost:3000");
+
+        var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.Headers.GetValues("Access-Control-Allow-Origin").Should().ContainSingle(
+            "the positive control: without this the request was not allowed cross-origin at all");
+        var exposed = response.Headers.GetValues("Access-Control-Expose-Headers")
+            .SelectMany(v => v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToList();
+
+        exposed.Should().NotBeEmpty("the assertion below runs over this list");
+        exposed.Should().Contain("X-Step-Up-Required", "a browser hides a header the policy does not expose");
+    }
+
+    /// <summary>
     /// The same on the localhost fallback, which is the branch a developer and the quickstart run.
     /// </summary>
     /// <remarks>

@@ -873,6 +873,22 @@ public static class ServiceCollectionExtensions
         services.AddAuthorization();
     }
 
+    // Named once so the two branches below cannot drift apart, which is the other way this
+    // fails silently: a deployment with CORS:AllowedOrigins set behaves differently from one
+    // without, and only one of them is what anybody runs in production.
+    private static readonly string[] BrowserReadableHeaders =
+    [
+        "ETag",
+        barakoCMS.Features.Monitoring.Meta.ApiContract.HeaderName,
+        barakoCMS.Features.Monitoring.Meta.ApiContract.DeliveryHeaderName,
+        Microsoft.Net.Http.Headers.HeaderNames.RetryAfter,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.ClassHeader,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.SurrogateKeyHeader,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.CacheTagHeader,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.TagsDroppedHeader,
+        barakoCMS.Infrastructure.Auth.Mfa.StepUp.RequiredHeader,
+    ];
+
     private static void AddHstsAndCors(IServiceCollection services, IConfiguration configuration)
     {
         var developmentHost = barakoCMS.Infrastructure.Security.DevelopmentHost.Of(services);
@@ -880,21 +896,6 @@ public static class ServiceCollectionExtensions
         // Strict-Transport-Security. Registered here, applied by UseHsts outside Development.
         services.AddHsts(options =>
             barakoCMS.Infrastructure.Security.HstsPolicy.Configure(options, configuration));
-
-        // Named once so the two branches below cannot drift apart, which is the other way this
-        // fails silently: a deployment with CORS:AllowedOrigins set behaves differently from one
-        // without, and only one of them is what anybody runs in production.
-        string[] BrowserReadableHeaders =
-        [
-            "ETag",
-            barakoCMS.Features.Monitoring.Meta.ApiContract.HeaderName,
-            barakoCMS.Features.Monitoring.Meta.ApiContract.DeliveryHeaderName,
-            Microsoft.Net.Http.Headers.HeaderNames.RetryAfter,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.ClassHeader,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.SurrogateKeyHeader,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.CacheTagHeader,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.TagsDroppedHeader,
-        ];
 
         services.AddCors(options =>
         {
@@ -920,6 +921,9 @@ public static class ServiceCollectionExtensions
             //                            How long a delivery read may be kept and what it was built
             //                            from (#973), for a renderer that reads delivery in a browser.
             //                            Last-Modified needs no entry: it is safelisted.
+            //
+            //   X-Step-Up-Required       Set on the 403 that asks for a step-up proof. A browser client
+            //                            reads it to know it should ask for a code and retry.
             options.AddPolicy(barakoCMS.Infrastructure.Security.TenantDomainCorsPolicyProvider.PolicyName, builder =>
             {
                 // CORS__AllowedOrigins as an environment variable, CORS:AllowedOrigins in
