@@ -717,9 +717,10 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
                 new Claim(ClaimTypes.Role, "User"),
             ]);
         var refused = await PostToAsync($"{Route}/default/{await NewIdAsync()}", "{}", token);
-        refused.Should().NotBe(HttpStatusCode.OK);
+        refused.Should().Be(HttpStatusCode.Forbidden);
 
         var lines = _logs.ToList();
+        lines.Should().Contain(l => l.Contains("Tenant access denied") && l.Contains("/api/workflow-callbacks/default/{id}"), "the refused bearer is logged with the masked path");
         lines.Should().Contain(l => l.Contains("HTTP POST /api/workflow-callbacks/default/{id} responded 200"), "the request log names the route and not the id");
         lines.Should().Contain(l => l.Contains("/api/workflow-callbacks/default/{id}") && l.Contains("404"));
         lines.Should().Contain(l => l.Contains("/api/workflow-callbacks/default/{id}") && l.Contains("413"));
@@ -794,6 +795,8 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
         paused.Status.Should().Be(HttpStatusCode.NotFound);
         paused.Hash.Should().Be(unknown.Hash);
+        _logs.ToList().Should().Contain(l => l.Contains($"Refused POST /api/workflow-callbacks/{tenant}/{{id}}"), "the paused tenant refusal logs the masked path");
+        _logs.ToList().Should().NotContain(l => l.Contains(id, StringComparison.Ordinal));
         (await LoadAsync(run.Id, tenant)).Actions[0].Wait!.ResumedBy.Should().BeNull();
     }
 

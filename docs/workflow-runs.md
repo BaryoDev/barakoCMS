@@ -531,7 +531,7 @@ Bounds:
 | --- | --- | --- |
 | Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
 | `Workflows:MaxWaitingRuns`, default 1000 per tenant, shared with `Wait` | Before the send | The step fails without sending, with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff. The bound is soft: the count and the save are not one atomic step, and a step that has sent but not yet parked is not counted, so runs that start at the same moment can pass it by as many as the runners work on at once. |
-| 120 callbacks a minute for each caller address within each of 64 tenant groups (`workflow-callback`, fixed) | The route | 429. The tenant in the address is folded into 64 groups (one for a value that is not a tenant, one key in a single-tenant deployment), so a caller that varies the slug gets at most 64 times that, not an unbounded number. |
+| 120 callbacks a minute for each caller address and bucket (`workflow-callback`, fixed) | The route | 429. The tenant in the address falls into one of 64 buckets, and a value that is not shaped like a tenant into a 65th of its own (a single-tenant deployment has one key). A caller that varies the slug gets at most 65 times the limit, not an unbounded number. |
 | Body 64 KB, 20 outputs of 2000 characters | The route | As in the table above. |
 
 A `Request` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
