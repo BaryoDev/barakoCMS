@@ -264,6 +264,84 @@ public class WorkflowSchemaValidatorTests
         Assert.True(result.Errors.Count >= 4); // name, triggerContentType, triggerEvent, actions
     }
 
+    [Theory]
+    [InlineData("Conditional", "ThenActions")]
+    [InlineData("Conditional", "ElseActions")]
+    [InlineData("Wait", "OnTimeout")]
+    [InlineData("Request", "OnTimeout")]
+    public void An_unknown_action_type_in_a_branch_is_refused_with_its_path(string parent, string branch)
+    {
+        var result = _validator.Validate(WorkflowWith(Step(parent, [Email(), Child("Bogus")], branch)));
+
+        Assert.False(result.IsValid);
+        var error = Assert.Single(result.Errors, e => e.Field == $"actions[0].parameters.{branch}[1].type");
+        Assert.StartsWith("Unknown action type 'Bogus'. Available types:", error.Message);
+    }
+
+    [Fact]
+    public void An_unknown_action_type_two_levels_down_is_refused_with_its_path()
+    {
+        var inner = Step("Conditional", [Child("Bogus")], "ThenActions");
+        var middle = Step("Conditional", [Email(), ChildOf(inner)], "ElseActions");
+
+        var result = _validator.Validate(WorkflowWith(Email(), middle));
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors,
+            e => e.Field == "actions[1].parameters.ElseActions[1].parameters.ThenActions[0].type"
+                && e.Message.StartsWith("Unknown action type 'Bogus'"));
+    }
+
+    [Fact]
+    public void A_branch_child_with_no_type_is_refused_like_a_top_level_step()
+    {
+        var result = _validator.Validate(WorkflowWith(Step("Conditional", [Child("")], "ThenActions")));
+
+        Assert.Contains(result.Errors, e => e.Field == "actions[0].parameters.ThenActions[0].type" && e.Message == "Action type is required");
+    }
+
+    [Fact]
+    public void A_workflow_with_known_types_in_nested_branches_is_still_valid()
+    {
+        var inner = Step("Conditional", [Email()], "ThenActions");
+        var outer = Step("Conditional", [Email(), ChildOf(inner)], "ThenActions");
+        outer.Parameters["ElseActions"] = Branch(Email());
+
+        var result = _validator.Validate(WorkflowWith(outer));
+
+        Assert.True(result.IsValid, string.Join("; ", result.Errors.Select(e => $"{e.Field}: {e.Message}")));
+        Assert.Empty(result.Errors);
+    }
+
+    private static WorkflowDefinition WorkflowWith(params WorkflowAction[] actions) => new()
+    {
+        Name = "Nested",
+        TriggerContentType = "PurchaseOrder",
+        TriggerEvent = "Created",
+        Actions = actions.ToList(),
+    };
+
+    private static WorkflowAction Email() => new()
+    {
+        Type = "Email",
+        Parameters = new() { ["To"] = "admin@example.com", ["Subject"] = "Hi", ["Body"] = "Hello" },
+    };
+
+    private static object Child(string type) => new { Type = type, Parameters = new Dictionary<string, string>() };
+
+    private static object ChildOf(WorkflowAction action) => new { action.Type, action.Parameters };
+
+    private static string Branch(params object[] children) =>
+        System.Text.Json.JsonSerializer.Serialize(children);
+
+    private static string Branch(WorkflowAction email) => Branch(ChildOf(email));
+
+    private static WorkflowAction Step(string type, object[] children, string branch) => new()
+    {
+        Type = type,
+        Parameters = new() { [branch] = Branch(children) },
+    };
+
     [Fact]
     public void A_webhook_with_a_secret_and_an_http_url_is_refused()
     {
@@ -310,7 +388,10 @@ public class WorkflowSchemaValidatorTests
         _mockRegistry.Setup(r => r.IsActionRegistered("Email")).Returns(true);
         _mockRegistry.Setup(r => r.IsActionRegistered("SMS")).Returns(true);
         _mockRegistry.Setup(r => r.IsActionRegistered("Webhook")).Returns(true);
-        _mockRegistry.Setup(r => r.IsActionRegistered(It.IsNotIn("Email", "SMS", "Webhook"))).Returns(false);
+        _mockRegistry.Setup(r => r.IsActionRegistered("Conditional")).Returns(true);
+        _mockRegistry.Setup(r => r.IsActionRegistered("Wait")).Returns(true);
+        _mockRegistry.Setup(r => r.IsActionRegistered("Request")).Returns(true);
+        _mockRegistry.Setup(r => r.IsActionRegistered(It.IsNotIn("Email", "SMS", "Webhook", "Conditional", "Wait", "Request"))).Returns(false);
 
         _mockRegistry.Setup(r => r.GetActionMetadata("Email")).Returns(new WorkflowActionMetadata
         {

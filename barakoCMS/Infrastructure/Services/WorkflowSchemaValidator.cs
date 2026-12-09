@@ -190,6 +190,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             {
                 ValidateActionAt(workflow.Actions[i], i, result);
                 RefuseWaitChildren(workflow.Actions[i], $"actions[{i}]", result);
+                RefuseUnknownBranchTypes(workflow.Actions[i]?.Type, workflow.Actions[i]?.Parameters, $"actions[{i}]", result);
             }
 
             RefuseWaitWithoutEntry(workflow, result);
@@ -1001,6 +1002,103 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
     }
 
+    /// <summary>
+    /// Refuses a missing or unregistered action type, wherever the step sits.
+    /// </summary>
+    /// <returns>True when the type is registered.</returns>
+    private bool RefuseUnregisteredType(string? type, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (string.IsNullOrWhiteSpace(type))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.type",
+                Message = "Action type is required"
+            });
+            result.IsValid = false;
+            return false;
+        }
+
+        if (!_pluginRegistry.IsActionRegistered(type))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.type",
+                Message = $"Unknown action type '{type}'. Available types: {string.Join(", ", _pluginRegistry.GetAllActions().Select(a => a.Type))}"
+            });
+            result.IsValid = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Refuses a step with a missing or unregistered type inside a branch of child actions (a
+    /// Conditional's ThenActions and ElseActions, the OnTimeout of a Wait or a Request), at any depth,
+    /// named by the same field path a top-level step gets.
+    /// </summary>
+    /// <remarks>
+    /// A branch is JSON text in a parameter, so nothing else reads it until the run. Left unchecked
+    /// the step saves and the run fails when the branch is taken. A branch that is not a JSON list is
+    /// left to the checks that read branches. Like <see cref="RefuseWaitChildren"/> it is not cut at a
+    /// depth, since a refusal that stops looking lets the step through.
+    /// </remarks>
+    private void RefuseUnknownBranchTypes(string? type, Dictionary<string, string>? parameters, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (parameters is null || !CarriesBranches(type)) return;
+
+        foreach (var (name, json) in parameters)
+        {
+            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+
+            try
+            {
+                using var branch = System.Text.Json.JsonDocument.Parse(json);
+                if (branch.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+
+                var child = 0;
+                foreach (var element in branch.RootElement.EnumerateArray())
+                {
+                    if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        RefuseUnknownBranchChild(element, $"{fieldPrefix}.parameters.{name}[{child}]", result);
+                    }
+
+                    child++;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not JSON: the branch is reported as unreadable elsewhere and never runs.
+            }
+        }
+    }
+
+    private void RefuseUnknownBranchChild(System.Text.Json.JsonElement element, string field, WorkflowValidationResult result)
+    {
+        var typeValue = element.EnumerateObject()
+            .FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
+        var type = typeValue.ValueKind == System.Text.Json.JsonValueKind.String ? typeValue.GetString() : null;
+
+        if (!RefuseUnregisteredType(type, field, result)) return;
+
+        var parametersValue = element.EnumerateObject()
+            .FirstOrDefault(p => string.Equals(p.Name, "parameters", StringComparison.OrdinalIgnoreCase)).Value;
+        if (parametersValue.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+
+        var nested = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in parametersValue.EnumerateObject())
+        {
+            if (property.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                nested[property.Name] = property.Value.GetString() ?? string.Empty;
+            }
+        }
+
+        RefuseUnknownBranchTypes(type, nested, field, result);
+    }
+
     /// <summary>Whether a child action in a branch is a Request that names a <c>ResumeOn</c>, in any casing.</summary>
     private static bool ResumesOnCallback(System.Text.Json.JsonElement child)
     {
@@ -1185,26 +1283,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
     private void ValidateAction(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
-        // Check if action type is registered
-        if (string.IsNullOrWhiteSpace(action.Type))
+        if (!RefuseUnregisteredType(action.Type, fieldPrefix, result))
         {
-            result.Errors.Add(new ValidationError
-            {
-                Field = $"{fieldPrefix}.type",
-                Message = "Action type is required"
-            });
-            result.IsValid = false;
-            return;
-        }
-
-        if (!_pluginRegistry.IsActionRegistered(action.Type))
-        {
-            result.Errors.Add(new ValidationError
-            {
-                Field = $"{fieldPrefix}.type",
-                Message = $"Unknown action type '{action.Type}'. Available types: {string.Join(", ", _pluginRegistry.GetAllActions().Select(a => a.Type))}"
-            });
-            result.IsValid = false;
             return;
         }
 
