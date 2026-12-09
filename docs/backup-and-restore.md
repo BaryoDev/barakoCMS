@@ -161,6 +161,12 @@ role, in this order:
    created it, and it covers archives made before this change. Comments on other objects stay.
 5. `docker compose up -d`, which starts the API.
 
+A dump of a database where someone installed `vector` in `public` by hand does not restore a column
+typed `public.vector(n)`: the stream drops the `CREATE EXTENSION` line, and the owner job installs the
+extension in schema `extensions`. `scripts/restore-db.sh` and `scripts/restore-check.sh` print a
+warning when the dump's header has `vector` in `public`. Before taking the backup, run
+`ALTER EXTENSION vector SET SCHEMA extensions;` on the source, after the owner job has run there so the schema exists.
+
 The blocks below use `${DB_APP_USER:-barako_app}` and `${DB_USER:-postgres}`, which the shell reads,
 not `.env`. Export them first (`export DB_APP_USER=...`) if you changed them, or read them from `.env`
 the way `scripts/restore-db.sh` does.

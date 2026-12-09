@@ -36,8 +36,11 @@ internal static class VectorExtensionCheck
             }
             else
             {
-                logger.LogWarning(
+                // Information, not a warning: semantic search keeps ranking in the application and does
+                // not use the extension yet, so a missing one costs nothing today.
+                logger.LogInformation(
                     "Vector search in the database is unavailable: the pgvector extension is not installed. "
+                    + "Semantic search keeps its current path and is not affected. "
                     + "Run the postgres-extensions job on the {Image} image to create it.", Image);
             }
 

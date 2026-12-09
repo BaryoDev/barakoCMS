@@ -177,6 +177,11 @@ BEGIN
     IF installed_in IS NOT NULL THEN
         IF installed_in <> 'extensions' THEN
             RAISE NOTICE 'db-app-role: the vector extension is already installed in schema %, so it stays there and is not moved.', installed_in;
+        ELSE
+            SELECT pg_get_userbyid(nspowner) INTO schema_owner FROM pg_namespace WHERE nspname = 'extensions';
+            IF schema_owner <> current_user THEN
+                RAISE NOTICE 'db-app-role: schema extensions is owned by %, not by the role running this file, so the app role is not granted use of it.', schema_owner;
+            END IF;
         END IF;
         RETURN;
     END IF;
@@ -209,13 +214,14 @@ ALTER ROLE :"app_role" WITH PASSWORD :'app_password';
 
 GRANT CONNECT ON DATABASE :"DBNAME" TO :"app_role";
 
--- The app role can use what is in schema extensions and cannot add to it. Only a schema this role
--- owns is granted, so a foreign one called extensions is left alone.
+-- The app role can use what is in schema extensions and cannot add to it, and neither can PUBLIC. Only
+-- a schema this role owns is granted, so a foreign one called extensions is left alone.
 DO $usage$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'extensions' AND pg_get_userbyid(nspowner) = current_user) THEN
         EXECUTE format('GRANT USAGE ON SCHEMA extensions TO %I', current_setting('barako.app_role'));
         EXECUTE format('REVOKE CREATE ON SCHEMA extensions FROM %I', current_setting('barako.app_role'));
+        REVOKE CREATE ON SCHEMA extensions FROM PUBLIC;
     END IF;
 END
 $usage$;

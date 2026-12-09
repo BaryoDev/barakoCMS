@@ -36,7 +36,7 @@ public class AiVectorExtensionCheckTests
     }
 
     [Fact]
-    public async Task It_warns_and_names_the_pgvector_image_when_the_extension_is_missing()
+    public async Task It_says_at_information_level_and_names_the_pgvector_image_when_the_extension_is_missing()
     {
         var logger = new RecordingLogger();
 
@@ -44,8 +44,8 @@ public class AiVectorExtensionCheckTests
 
         result.Should().BeFalse();
         var entry = logger.Entries.Should().ContainSingle().Subject;
-        entry.Level.Should().Be(LogLevel.Warning);
-        entry.Message.Should().Contain("unavailable").And.Contain("pgvector/pgvector:pg16");
+        entry.Level.Should().Be(LogLevel.Information, "search does not use the extension yet");
+        entry.Message.Should().Contain("unavailable").And.Contain("pgvector/pgvector:pg16").And.Contain("Semantic search keeps its current path");
     }
 
     [Fact]

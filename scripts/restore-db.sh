@@ -81,6 +81,16 @@ else
   echo "This stack has no postgres-extensions job, so the restore runs as the database owner."
 fi
 
+# pg_dump writes CREATE EXTENSION near the top. The restore stream drops that line and the owner job
+# installs vector in schema extensions, so a dump that has it in public would restore a column typed
+# public.vector(n) into a database that has no public.vector.
+if [ "$AS_APP_ROLE" = 1 ] && gunzip -c "$BACKUP_FILE" 2>/dev/null | head -n 500 \
+    | grep -Eq '^CREATE EXTENSION (IF NOT EXISTS )?vector WITH SCHEMA public;'; then
+  echo "WARNING: this backup has the vector extension in schema public. The restore installs it in schema"
+  echo "extensions, so a table with a vector column will fail to restore. Take the backup again after"
+  echo "ALTER EXTENSION vector SET SCHEMA extensions; on the source. See docs/backup-and-restore.md."
+fi
+
 echo "WARNING: This will OVERWRITE the current database 'barako_cms'."
 read -p "Are you sure? (y/N) " -n 1 -r
 echo

@@ -231,6 +231,12 @@ step "the owner job on the empty database"
 run_owner_job
 
 step "restoring the archive as the app role"
+# The owner job put vector in schema extensions. A dump that has it in public would restore a
+# column typed public.vector(n) into a database that has none.
+if docker exec "$PG" sh -c "gunzip -c '$ARCHIVE' | head -n 500" 2>/dev/null \
+    | grep -Eq '^CREATE EXTENSION (IF NOT EXISTS )?vector WITH SCHEMA public;'; then
+    echo "WARNING: the archive has vector in schema public, which the restore does not recreate." >&2
+fi
 # The archive is read in the container and filtered and loaded from here, the way the restore
 # block in docs/backup-and-restore.md does it. ON_ERROR_STOP stops at the first error, and the
 # output is read as well, so a message that is not an error still fails the run.

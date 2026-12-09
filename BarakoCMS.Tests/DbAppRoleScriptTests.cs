@@ -227,6 +227,97 @@ public sealed class DbAppRoleScriptTests(DbAppRoleScriptTests.Postgres postgres)
         (await ScalarAsync(database, "SELECT count(*) FROM pg_namespace WHERE nspname = 'extensions'")).Should().Be(0L);
     }
 
+    [Fact]
+    public async Task On_an_image_without_the_vector_files_the_job_finishes_with_a_notice_and_creates_nothing()
+    {
+        var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
+
+        var run = await WithoutVectorFilesAsync(() => RunScriptAsync(database, role, password));
+
+        run.ExitCode.Should().Be(0, run.Stderr);
+        run.Stderr.Should().Contain("the vector extension is not available in this Postgres image");
+        run.Stdout.Should().Contain($"db-app-role: role {role}, rolsuper false, 9 objects changed owner");
+        (await ScalarAsync(database, VectorExtensionCheck.Sql)).Should().Be(false);
+        (await ScalarAsync(database, "SELECT count(*) FROM pg_namespace WHERE nspname = 'extensions'"))
+            .Should().Be(0L, "nothing is made for an extension that cannot be installed");
+        await using var app = await OpenAsync(database, role, password);
+        (await ScalarAsync(app, "SELECT body FROM public.notes")).Should().Be("hello");
+    }
+
+    [Fact]
+    public async Task A_schema_called_extensions_that_another_role_owns_is_not_used_or_granted()
+    {
+        var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
+        var other = NewRole();
+        await ExecuteAdminAsync("postgres", $"CREATE ROLE {other}");
+        await ExecuteAdminAsync(database, $"CREATE SCHEMA extensions AUTHORIZATION {other}");
+
+        var run = await RunScriptAsync(database, role, password);
+
+        run.ExitCode.Should().Be(0, run.Stderr);
+        run.Stderr.Should().Contain($"schema extensions is owned by {other}");
+        (await ScalarAsync(database, VectorExtensionCheck.Sql)).Should().Be(false);
+        (await ScalarAsync(database, "SELECT has_schema_privilege(@r, 'extensions', 'USAGE')", ("r", role)))
+            .Should().Be(false, "a schema the job does not own is not granted");
+    }
+
+    [Fact]
+    public async Task A_vector_in_a_schema_another_role_owns_gets_a_notice_and_no_grant()
+    {
+        var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
+        var other = NewRole();
+        await ExecuteAdminAsync("postgres", $"CREATE ROLE {other}");
+        await ExecuteAdminAsync(database, $"CREATE SCHEMA extensions AUTHORIZATION {other}");
+        await ExecuteAdminAsync(database, "CREATE EXTENSION vector SCHEMA extensions");
+
+        var run = await RunScriptAsync(database, role, password);
+
+        run.ExitCode.Should().Be(0, run.Stderr);
+        run.Stderr.Should().Contain($"schema extensions is owned by {other}, not by the role running this file");
+        (await ScalarAsync(database, "SELECT has_schema_privilege(@r, 'extensions', 'USAGE')", ("r", role)))
+            .Should().Be(false);
+    }
+
+    [Fact]
+    public async Task A_create_grant_to_public_on_the_extensions_schema_is_taken_back()
+    {
+        var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
+        await ExecuteAdminAsync(database, "CREATE SCHEMA extensions; GRANT CREATE ON SCHEMA extensions TO PUBLIC");
+        await ExecuteAdminAsync("postgres", $"CREATE ROLE {role} LOGIN");
+        (await ScalarAsync(database, "SELECT has_schema_privilege(@r, 'extensions', 'CREATE')", ("r", role)))
+            .Should().Be(true, "PUBLIC's grant reaches every role before the job runs");
+
+        var run = await RunScriptAsync(database, role, password);
+
+        run.ExitCode.Should().Be(0, run.Stderr);
+        (await ScalarAsync(database, "SELECT has_schema_privilege(@r, 'extensions', 'CREATE')", ("r", role)))
+            .Should().Be(false, "PUBLIC no longer has CREATE on the schema");
+        (await ScalarAsync(database, "SELECT has_schema_privilege(@r, 'extensions', 'USAGE')", ("r", role)))
+            .Should().Be(true);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="act"/> with the extension's control file moved aside, which is what a plain
+    /// <c>postgres</c> image (the quickstart's) looks like to <c>pg_available_extensions</c>. The control
+    /// file goes back afterwards. This class's container is its own and its tests run one at a time.
+    /// </summary>
+    private async Task<T> WithoutVectorFilesAsync<T>(Func<Task<T>> act)
+    {
+        var moved = await postgres.RunAsync("sh", "-c",
+            "f=$(find /usr -name vector.control | head -n 1); test -n \"$f\" "
+            + "&& mv \"$f\" /tmp/vector.control.aside && echo \"$f\" > /tmp/vector.control.path");
+        moved.ExitCode.Should().Be(0, "the image has pgvector's control file to move: " + moved.Stderr);
+        try
+        {
+            return await act();
+        }
+        finally
+        {
+            var back = await postgres.RunAsync("sh", "-c", "mv /tmp/vector.control.aside \"$(cat /tmp/vector.control.path)\"");
+            back.ExitCode.Should().Be(0, back.Stderr);
+        }
+    }
+
     /// <summary>
     /// The fixture's image is pgvector, so a Postgres without the extension files cannot be started here.
     /// The absent branch is held to the script's text: the check reads <c>pg_available_extensions</c>

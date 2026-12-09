@@ -558,9 +558,9 @@ its `search_path` is unchanged, so the type is `extensions.vector`, which is how
 to it. A `vector` someone already installed by hand, in `public` or anywhere else, stays where it is,
 and the job prints a notice saying so. A schema called `extensions` owned by another role is not used.
 On a plain `postgres` image the job prints a notice that vector search in the database is unavailable
-and completes. The AI module reads `pg_extension` once at start and logs which case it is: information
-when `vector` is there, a warning naming `pgvector/pgvector:pg16` when it is not. Search itself does not
-use the extension yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the
+and completes. The AI module reads `pg_extension` once at start and logs which case it is, at
+information level, and names `pgvector/pgvector:pg16` when it is missing. Semantic search keeps its
+current path and does not use the extension yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the
 dump and relies on this job to create `vector`, so run the job before the restore (`scripts/restore-db.sh` does).
 
 The data directory and the Postgres major version are the same, so an existing volume starts as
