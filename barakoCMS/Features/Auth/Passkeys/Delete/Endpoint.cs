@@ -27,6 +27,7 @@ internal class Request
 /// token cannot take the owner's passkeys away. Another user's passkey, and one in another tenant,
 /// answers 404 like one that does not exist.
 /// </summary>
+[barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal class Endpoint(
     IDocumentSession session,
     TenantContext tenant,
