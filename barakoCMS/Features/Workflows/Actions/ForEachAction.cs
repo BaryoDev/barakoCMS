@@ -161,6 +161,14 @@ internal sealed class ForEachAction(
             return (null, WorkflowActionResult.PermanentFailure(problem));
         }
 
+        // And the parent as it is stored now: its trigger can have been changed to one the target's
+        // writes fire, which would make each run start the next.
+        if (await session.LoadAsync<WorkflowDefinition>(parentWorkflow, ct) is { } parent
+            && ForEachTargets.LoopProblem(parent, target) is { } loop)
+        {
+            return (null, WorkflowActionResult.PermanentFailure(loop));
+        }
+
         return target.Enabled
             ? (target, null)
             : (null, WorkflowActionResult.PermanentFailure($"The workflow '{name}' is switched off, so no run was staged. Switch it on and run this step again."));

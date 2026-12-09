@@ -438,8 +438,59 @@ public class ForEachActionTests(IntegrationTestFixture factory)
         afterFirst[0].TargetType.Should().Be(nameof(WorkflowDefinition));
     }
 
+    /// <summary>
+    /// The pair is sound when saved. Then the parent's trigger is changed by a write that no save
+    /// check sees, to the type the target writes, and the step refuses to start the target.
+    /// </summary>
+    [Fact]
+    public async Task A_parent_whose_trigger_was_changed_to_the_type_its_target_writes_fails_the_step_and_stages_nothing()
+    {
+        var flow = new ForEachFlow(factory);
+        await flow.SeedStudentsAsync(null, flow.Student("One"));
+        await flow.SaveQueryAsync();
+        await flow.StoreTargetAsync(w => w.Actions =
+            [new WorkflowAction { Type = "CreateEntry", Parameters = new() { ["ContentType"] = flow.Students } }]);
+        var parentEntry = await flow.ParentEntryAsync();
+        var parent = new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(), Name = "fe-loop-parent-" + Guid.NewGuid().ToString("n")[..6], TriggerContentType = "enrollment",
+            TriggerContentTypes = ["enrollment"], TriggerEvent = WorkflowEvents.Created, TriggerEvents = [WorkflowEvents.Created],
+            Actions = [new WorkflowAction { Type = "ForEach", Parameters = new() { ["Query"] = flow.QuerySlug, ["Workflow"] = flow.TargetName } }],
+        };
+        await using (var session = flow.Store.LightweightSession())
+        {
+            session.Store(parent);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var validated = await scope.ServiceProvider.GetRequiredService<IWorkflowSchemaValidator>().ValidateAsync(parent, Ct);
+            validated.Errors.Should().BeEmpty("the pair is sound as saved");
+        }
+
+        parent.TriggerContentType = flow.Students;
+        parent.TriggerContentTypes = [flow.Students];
+        await using (var session = flow.Store.LightweightSession())
+        {
+            session.Update(parent);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        using var run = factory.Services.CreateScope();
+        var (action, context) = await DirectAsync(run, flow, parentEntry, parentWorkflow: parent.Id);
+
+        var result = await action.RunAsync(context, Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse("the same answer on every retry");
+        result.Error.Should().Contain("could start the next one");
+        (await flow.StagedAsync()).Should().BeEmpty();
+    }
+
     private async Task<(ForEachAction Action, WorkflowContext Context)> DirectAsync(
-        IServiceScope scope, ForEachFlow flow, Guid parentEntry, string? tenantId = null, IContextQueryRunner? rows = null, bool undoing = false)
+        IServiceScope scope, ForEachFlow flow, Guid parentEntry, string? tenantId = null, IContextQueryRunner? rows = null, bool undoing = false,
+        Guid? parentWorkflow = null)
     {
         var sp = scope.ServiceProvider;
         var session = sp.GetRequiredService<IDocumentSession>();
@@ -453,7 +504,7 @@ public class ForEachActionTests(IntegrationTestFixture factory)
             Parameters = new()
             {
                 ["Query"] = flow.QuerySlug, ["Workflow"] = flow.TargetName,
-                ["RunId"] = Guid.NewGuid().ToString(), ["WorkflowId"] = Guid.NewGuid().ToString(),
+                ["RunId"] = Guid.NewGuid().ToString(), ["WorkflowId"] = (parentWorkflow ?? Guid.NewGuid()).ToString(),
             },
             Content = parent,
             TriggerEvent = WorkflowEvents.Created,

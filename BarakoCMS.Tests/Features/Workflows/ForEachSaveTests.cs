@@ -74,13 +74,14 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
     }
 
     /// <summary>A user whose role may read the given fields of the students, and holds run_workflows when asked.</summary>
-    private async Task<Guid> AuthorAsync(ForEachFlow flow, string[]? readable, bool mayRun, params ContentTypePermission[] also)
+    private async Task<Guid> AuthorAsync(ForEachFlow flow, string[]? readable, bool mayRun, bool seesSensitive = false, params ContentTypePermission[] also)
     {
         var role = new Role
         {
             Id = Guid.NewGuid(),
             Name = "fe" + Guid.NewGuid().ToString("n")[..10],
-            SystemCapabilities = mayRun ? [SystemCapabilities.ManageWorkflows, SystemCapabilities.RunWorkflows] : [SystemCapabilities.ManageWorkflows],
+            SystemCapabilities = [SystemCapabilities.ManageWorkflows, .. mayRun ? [SystemCapabilities.RunWorkflows] : Array.Empty<string>(),
+                .. seesSensitive ? [SystemCapabilities.ViewSensitive] : Array.Empty<string>()],
             Permissions = [new ContentTypePermission
             {
                 ContentTypeSlug = flow.Students,
@@ -283,7 +284,7 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
         await flow.SeedStudentsAsync(null, flow.Student("One"));
         await flow.SaveQueryAsync();
         await flow.StoreTargetAsync();
-        var saver = await AuthorAsync(flow, readable: ["Name", "Fails"], mayRun: true);
+        var saver = await AuthorAsync(flow, readable: ["Name", "Fails"], mayRun: true, seesSensitive: true);
         var onClock = Parent(flow);
         onClock.TriggerEvent = WorkflowEvents.Schedule;
         onClock.TriggerEvents = [WorkflowEvents.Schedule];
@@ -302,7 +303,7 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
         var flow = new ForEachFlow(factory) { NameLevel = SensitivityLevel.Sensitive };
         await flow.SeedStudentsAsync(null, flow.Student("One"));
         await flow.SaveQueryAsync();
-        var saver = await AuthorAsync(flow, readable: ["Name", "Fails"], mayRun: true);
+        var saver = await AuthorAsync(flow, readable: ["Name", "Fails"], mayRun: true, seesSensitive: true);
         var onClock = new WorkflowDefinition
         {
             Name = "fe-clock-query", TriggerContentType = "enrollment", TriggerEvent = WorkflowEvents.Schedule, Schedule = "0 0 * * *",
@@ -318,7 +319,7 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
         var created = "ledger-" + Guid.NewGuid().ToString("n")[..6];
         var flow = await FlowAsync(w => w.Actions = [new WorkflowAction { Type = "CreateEntry", Parameters = new() { ["ContentType"] = created } }]);
         var cannot = await AuthorAsync(flow, readable: null, mayRun: true);
-        var can = await AuthorAsync(flow, readable: null, mayRun: true,
+        var can = await AuthorAsync(flow, readable: null, mayRun: true, seesSensitive: false,
             new ContentTypePermission { ContentTypeSlug = created, Create = new PermissionRule { Enabled = true } });
 
         var refused = await MissingAsync(cannot, Parent(flow));
@@ -349,7 +350,18 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
 
         (await ErrorsAsync(Parent(writes))).Should().ContainSingle().Which.Should().Contain("could start the next one").And.Contain("'enrollment'");
         (await ErrorsAsync(Parent(elsewhere))).Should().BeEmpty();
-        (await ErrorsAsync(published)).Should().BeEmpty("a publish is not an event the target's writes fire");
+        (await ErrorsAsync(published)).Should().ContainSingle().Which.Should().Contain("could start the next one", "a status change fires Published");
+    }
+
+    [Fact]
+    public async Task A_parent_on_a_transition_of_the_type_its_target_transitions_is_refused()
+    {
+        var flow = await FlowAsync(w => w.Actions =
+            [new WorkflowAction { Type = "Transition", Parameters = new() { ["ContentType"] = "enrollment", ["Transition"] = "approve" } }]);
+        var parent = Parent(flow);
+        parent.TriggerEvent = WorkflowEvents.TransitionPrefix + "approve";
+
+        (await ErrorsAsync(parent)).Should().Contain(e => e.Contains("could start the next one") && e.Contains("'enrollment'"));
     }
 
     [Fact]

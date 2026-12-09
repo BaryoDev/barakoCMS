@@ -212,15 +212,22 @@ internal static class ForEachTargets
             : null;
 
     /// <summary>
-    /// Why a workflow that fires on a created or updated entry cannot start a target that writes
-    /// entries of that type, or null. Nothing in the engine stops a workflow's own write from firing
-    /// the workflows that listen for it, so a ForEach that starts runs which write what the parent
-    /// fires on would start the next fan-out from each run, with nothing to stop it.
+    /// Why a workflow that fires on an event of an entry cannot start a target that writes entries
+    /// of that type, or null. Nothing in the engine stops a workflow's own write from firing the
+    /// workflows that listen for it, so a ForEach that starts runs which write what the parent fires
+    /// on would start the next fan-out from each run, with nothing to stop it.
     /// </summary>
+    /// <remarks>
+    /// Every event but a manual start and a clock counts: a write can fire Created and Updated, a
+    /// status change fires Published and Unpublished, a transition fires its own named event, and a
+    /// delete fires Deleted.
+    /// </remarks>
     internal static string? LoopProblem(WorkflowDefinition parent, WorkflowDefinition target)
     {
         var fires = WorkflowTriggers.Events(parent)
-            .Where(e => string.Equals(e, WorkflowEvents.Created, StringComparison.Ordinal) || string.Equals(e, WorkflowEvents.Updated, StringComparison.Ordinal))
+            .Where(e => !string.Equals(e, WorkflowEvents.Manual, StringComparison.Ordinal)
+                && !string.Equals(e, WorkflowEvents.Schedule, StringComparison.Ordinal)
+                && !e.StartsWith(ScheduleOffset.EventPrefix, StringComparison.Ordinal))
             .ToList();
         if (fires.Count == 0) return null;
 
