@@ -146,6 +146,21 @@ artifact from a recent run on master and commit it over that file. A stale file 
 shards uneven. Running `python3 scripts/test-shards.py --shard 1 --of 4` after a build prints the
 classes one shard would run.
 
+## Integration test collections
+
+An integration test class carries `[Collection("IntegrationN")]` (or `IntegrationSerial`, for the
+files listed in `scripts/test-collections.json`). A new class needs no attribute: run
+`python3 scripts/assign-test-collections.py` and it adds one on the collection with the least
+recorded work. A class that already has a valid attribute keeps it, so two pull requests that each
+add a class do not disturb each other, and CI runs the script with `--check`, which fails only for a
+missing or invalid attribute, a broken serial or together rule, or a stale generated file.
+`python3 scripts/assign-test-collections.py --report` prints the recorded seconds on each
+collection. When the busiest collection is more than 20 percent above the lightest,
+`python3 scripts/assign-test-collections.py --rebalance` places every class again from the recorded
+durations; do it on its own pull request. If two pull
+requests conflict in `BarakoCMS.Tests/IntegrationClassLists.cs`, keep either side and rerun the
+script. `bash scripts/test-assign-test-collections.sh` tests the script.
+
 ## Writing a module
 
 Modules are how barakoCMS grows without the core growing. A module is an ordinary class library that
