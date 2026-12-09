@@ -16,8 +16,8 @@ the caller chooses it. To set them apart:
 | Setting | Meaning |
 |---|---|
 | `Passkeys:Enabled` | `true` turns passkeys on for the default tenant. Other tenants name `passkey` instead. |
-| `Passkeys:RpId` | The relying party id, a host name. Default: the host of `App:BaseUrl`. |
-| `Passkeys:Origins` | The https origins that may start a ceremony, for example `https://cms.example.com`. Default: the scheme, host and port of `App:BaseUrl`. Each host is the id or a subdomain of it. `http` is accepted for `localhost` only. |
+| `Passkeys:RpId` | The relying party id, a host name. Default: the host of `App:BaseUrl`. It is used lower case, and an internationalised name as punycode. |
+| `Passkeys:Origins` | The https origins that may start a ceremony, for example `https://cms.example.com`. Default: the scheme, host and port of `App:BaseUrl`. Each host is the id or a subdomain of it, and is used in its punycode form. `http` is accepted for `localhost` only. |
 | `Passkeys:RpName` | The name an authenticator may show. Default: `Branding:AppName`, else `BarakoCMS`. |
 
 Set `Passkeys:Origins` when the console is served from a host other than `App:BaseUrl`, or a browser on
@@ -27,26 +27,41 @@ already registered, so set it before people register.
 With no `App:BaseUrl` and no `Passkeys:RpId`, or with a setting that is not a usable value, passkeys are
 unavailable: `GET /api/auth/methods` leaves `passkey` out and the routes answer 503. A bad value is logged
 at start and once more when first used, with the name of the setting, and never answers an anonymous
-request with a 500.
+request with a 500. An `App:BaseUrl` that is plain `http` on a host other than `localhost` counts as a bad
+value when the origins come from it, since a browser runs passkeys only on https.
+
+A tenant's `signIn.methods` cannot name `passkey` and nothing else. A passkey is added by someone who is
+already signed in, so that list would leave no way in for anyone to add one, and saving it answers 400.
+The default tenant has no such trap: `Passkeys:Enabled` adds passkeys to the methods it already allows.
 
 ## Register
 
-A signed-in user registers a passkey in two calls. The tenant has to allow `passkey`. Registration is
-refused to API keys and stations, since they are not a person.
+A signed-in user registers a passkey in two calls. The tenant has to allow `passkey`. API keys and stations
+are refused every passkey management route with 403, since they are not a person.
 
-Before the first call the caller proves they own the account, because a passkey signs in without a
-password and outlives a password change and a revoked refresh token, so a stolen access token alone
-must not plant one. The proof depends on the account:
+Adding and removing a passkey both need proof that the caller owns the account, because a passkey signs in
+without a password and outlives a password change and a revoked refresh token, so a stolen access token
+alone must not plant one or take the owner's away. The proof depends on the account:
 
 - With MFA enrolled: a step-up token from `POST /api/auth/mfa/step-up`, sent as `X-Step-Up`. Without it
   the answer is 403 with `X-Step-Up-Required: true`.
-- With a password and no MFA: `currentPassword` in the start body. A wrong or missing one answers 403.
+- With a password and no MFA: `currentPassword` in the request body. A wrong or missing one answers 403.
+  A wrong one counts toward the account's lock as a wrong password at sign-in does: after five the account
+  is locked for 15 minutes. A right one clears the count.
 - With neither: a sign-in that began no longer ago than a step-up token lasts (`Auth:StepUp:Seconds`,
-  five minutes by default). An older session, or a token that carries no session, answers 403, and the
-  person signs in again.
+  five minutes by default). The session's rows must record how and when it began, which every sign-in
+  route does. A refresh keeps the original start, so an old session refreshed now does not count, and a
+  session with no recorded start or method does not count either. An older session, or a token that
+  carries no session, answers 403, and the person signs in again.
 
-A refused start is audited as `auth.passkey.registration_refused`. No challenge is issued, and the finish
-call has nothing to spend without one. The owner is mailed when a passkey is added and when one is removed.
+A locked account answers 403 with the lock message, whatever proof it sends. A refused start is audited as
+`auth.passkey.registration_refused` and a refused removal as `auth.passkey.deletion_refused`, each with the
+reason. No challenge is issued, and the finish call has nothing to spend without one.
+
+A passkey that is stored ends every other session of the user, in every tenant, as turning on MFA does.
+The session the request came from is kept. When the request's token carries no session, every session ends.
+The owner is mailed when a passkey is added, with a line saying other
+devices were signed out, and when one is removed.
 
 1. `POST /api/auth/passkeys/register/start` with `{ "currentPassword": "..." }` (or the `X-Step-Up` header). The answer is
    `{ "options": {...}, "expiresAt": "..." }`. `options` goes to `navigator.credentials.create({ publicKey: options })`
@@ -58,8 +73,9 @@ call has nothing to spend without one. The owner is mailed when a passkey is add
    A missing or blank `name` is 400.
 
 `GET /api/auth/passkeys` lists the caller's own passkeys in this tenant (paged, newest first) and
-`DELETE /api/auth/passkeys/{id}` removes one. Another user's passkey, or one in another tenant,
-answers 404. The credential id and the key are never returned.
+`DELETE /api/auth/passkeys/{id}` removes one. The removal takes the same proof as adding one: a JSON body
+`{ "currentPassword": "..." }`, or the `X-Step-Up` header, or a recent sign-in. Another user's passkey, or one
+in another tenant, answers 404. The credential id and the key are never returned.
 
 A user holds up to 20 passkeys per tenant, checked at start and again at finish. Registering and deleting are
 audited as `auth.passkey.registered` and `auth.passkey.deleted`. A credential id that another account already
@@ -90,6 +106,6 @@ Sign-in is usernameless: it names no user, so the browser offers the passkeys it
 - After the passkey checks out, sign-in runs what the code and link routes run: a blocked account is refused and audited,
   the user must be an active member, MFA enrolment is honoured, the device gate and session
   epoch apply, and the session records `passkey` as how it began.
-- Registration and sign-in share the `auth` rate limit with sign-in codes.
+- Registration, removal and sign-in share the `auth` rate limit with sign-in codes.
 - Only the credential id (as a unique key), the public key and the counter are stored. Challenges are swept after they expire.
   Erasing a user removes their passkeys and any open challenge, which holds the email and display name.

@@ -49,7 +49,8 @@ are separate: a tenant that names `magic-link` and not `otp` gets links and no c
 names `otp` and not `magic-link` keeps its links, and `magic-link` is listed for it. `passkey` is
 its own id, off until named: a tenant that names `[social, passkey]` gets provider
 sign-in and passkeys, and one that names `[social]`, or names nothing, is refused every passkey route with 403.
-A passkey needs an active tenant.
+A passkey needs an active tenant. A list that names `passkey` and nothing else is refused at save with 400,
+since nobody could sign in to add a passkey.
 
 ## Device approval
 
