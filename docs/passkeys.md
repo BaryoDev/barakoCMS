@@ -5,7 +5,7 @@ beside passwords, sign-in codes and magic links. Passkeys are built into the cor
 turned on: a tenant names `passkey` in `signIn.methods`, and the default tenant, which has no policy
 to name it in, needs `Passkeys:Enabled` set to `true`. An empty `signIn.methods` list does not include
 `passkey`, so an upgrade adds no new way in. This page covers registering a passkey and signing in with
-one. Using a passkey as a second factor is a later change.
+one. A passkey can also answer an MFA challenge in place of a code (see "Second factor").
 
 ## Setup
 
@@ -103,6 +103,48 @@ Sign-in is usernameless: it names no user, so the browser offers the passkeys it
 2. `POST /api/auth/passkeys/sign-in/finish` with `{ "credential": {...} }`, the `toJSON()` of what the browser returned.
    The answer is the body of `POST /api/auth/otp/verify`: access and refresh tokens, or `requiresMfa` with an
    `mfaChallengeToken` when the account has MFA enrolled, to finish at `POST /api/auth/mfa/verify`.
+
+## Second factor
+
+A user with MFA enrolled and a passkey in the tenant can answer the MFA challenge with the passkey instead of a
+code. Every sign-in answer that carries `requiresMfa` (password login, `POST /api/auth/otp/verify`,
+`POST /api/auth/magic-link/confirm`, passkey sign-in) now also carries `mfaMethods`, the second factors that
+can answer it: `totp` (a code from the authenticator app, or a recovery code, at `POST /api/auth/mfa/verify`) and
+`passkey` when it is offered. Social sign-in answers do not carry the field yet, and a client that wants a passkey
+there tries the start route below.
+
+`passkey` is offered only when the tenant allows `passkey`, the relying party can be worked out, the user holds
+at least one passkey in this tenant, and the first factor was not a passkey. Otherwise `totp` is the only way, and
+the two routes below answer 403 (tenant does not allow passkeys) or 400 (no passkey here).
+
+1. `POST /api/auth/mfa/passkey/start` with `{ "challengeToken": "..." }`, the `mfaChallengeToken` the first factor
+   returned. The answer is `{ "options": {...}, "expiresAt": "..." }` for `navigator.credentials.get({ publicKey: options })`.
+   `allowCredentials` lists the user's own passkeys in this tenant and no one else's.
+2. `POST /api/auth/mfa/passkey/finish` with `{ "challengeToken": "...", "credential": {...} }`, the same token and the
+   `toJSON()` of what the browser returned. The answer is the body of `POST /api/auth/mfa/verify`: access and refresh
+   tokens, with the same claims, session and device handling a correct code gets.
+
+Rules:
+
+- A passkey that just signed the user in cannot also be the second factor, or one key would be both factors. After
+  `POST /api/auth/passkeys/sign-in/finish` the challenge offers `totp` only, and both routes refuse with 400.
+- The passkey challenge works once and lives five minutes. It is tied to the MFA challenge token it was started with
+  (a hash of the token is kept on it): finishing it with another pending sign-in's token, or another user's, finds
+  nothing and does not spend it. A replayed or expired one is refused with `The passkey could not be verified.`
+- The signature, origin, relying party id, user presence and verification, and the counter are checked as at sign-in.
+  A passkey that is another user's, or whose assertion does not verify, or whose counter does not move forward, is a
+  wrong code: it is counted toward the same lock as a wrong code (five failures, 15 minutes) and audited as
+  `auth.mfa.failed` with a `reason` of `passkey_invalid` or `sign_count_regressed`. A locked account is refused before
+  the challenge is spent. A missing, spent, expired or foreign challenge guesses nothing and is not counted.
+- On success the session's `SignInMethod` is the first factor with `+mfa:passkey` (`password+mfa:passkey`, against
+  `password+mfa` for a code), and `auth.mfa.succeeded` is audited with `method` set to `passkey`.
+- Both routes share the `auth` rate limit with sign-in, as the passkey sign-in routes do, so answering with a passkey
+  takes three requests from that limit (the first factor, start, finish) where a code takes two. The finish route never
+  replays a stored answer.
+- The MFA challenge token names its tenant and is refused at any other, at `POST /api/auth/mfa/verify` and at both
+  passkey routes, with the same answer as a token that does not verify. A sign-in started before this was added has to
+  start again, since its token names no tenant.
+- Step-up (`POST /api/auth/mfa/step-up`) takes a code from a signed-in caller and has no challenge, so it is unchanged.
 
 ## Rules
 
