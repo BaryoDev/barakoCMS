@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// ids made from its own run, so a repeat of the step stages nothing again and each entry then runs,
 /// retries and fails on its own.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ForEachActionTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

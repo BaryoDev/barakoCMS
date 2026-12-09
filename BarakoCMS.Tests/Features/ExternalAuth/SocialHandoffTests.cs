@@ -33,7 +33,7 @@ internal sealed class HandoffRoutingHandler(HttpMessageHandler oauth, HttpMessag
 /// Each refusal sits beside the same request succeeding, so an endpoint that always refused would
 /// fail the pair.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SocialHandoffTests
 {
     private const string BaseUrl = "https://cms.test.example";

@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// Each test runs in a tenant of its own, so a list or an export holds only what the test made.
 /// Every assertion about what is gone first asserts that the thing existed.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConnectorSoftDeleteTests : IAsyncLifetime
 {
     private const string Token = "tok_kept_through_the_window";

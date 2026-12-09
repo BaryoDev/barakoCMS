@@ -7,7 +7,7 @@ using static BarakoCMS.Tests.Features.Config.ConfigCallers;
 namespace BarakoCMS.Tests.Features.Config;
 
 /// <summary>A content type's icon through a config apply: stored sanitised, refused when unusable, updated on re-apply.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConfigIconTests
 {
     private const string Hostile =

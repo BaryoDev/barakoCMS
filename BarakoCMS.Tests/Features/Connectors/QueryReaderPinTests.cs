@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A query with no parameters runs for them exactly as it did, and one with a parameter is refused
 /// by name rather than read with the parameter ignored.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryReaderPinTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// <c>POST /api/tenants/{handle}/domains/{domain}/verify</c> moves a pending domain to verified when
 /// the DNS check passes, and only then (#1280). DNS is faked.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TenantDomainVerifyTests
 {
     private const string Edge = "edge.example.net";

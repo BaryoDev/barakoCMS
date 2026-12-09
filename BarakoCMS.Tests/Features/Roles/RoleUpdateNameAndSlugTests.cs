@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Roles;
 /// blank name on a create or an update, and two rules that name the same content type. A repeat the
 /// stored role already holds is allowed back, a new one is not.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RoleUpdateNameAndSlugTests
 {
     private readonly IntegrationTestFixture _fixture;

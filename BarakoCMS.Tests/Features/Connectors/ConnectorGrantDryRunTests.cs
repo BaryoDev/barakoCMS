@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// The dry run shows a granted value only to a caller who may read it, and masks it in the URL, the
 /// headers and the body where it lands, one hole at a time.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ConnectorGrantDryRunTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
