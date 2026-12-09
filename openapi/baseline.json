@@ -10715,6 +10715,12 @@
             "format": "guid",
             "type": "string"
           },
+          "lastSavedBy": {
+            "description": "The person who last saved the workflow, which is whom its runs on a schedule act as. Left out\nwhen none is recorded: a workflow saved before this was kept, by a service principal, or from\nthe host's own configuration file.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
