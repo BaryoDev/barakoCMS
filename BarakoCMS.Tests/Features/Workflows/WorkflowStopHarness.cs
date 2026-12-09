@@ -242,6 +242,16 @@ internal sealed class WorkflowStopHarness(IntegrationTestFixture factory)
                 .Build(),
         factory.Services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
 
+    /// <summary>A runner whose configuration has these values on top of the fixture's.</summary>
+    public WorkflowRunner NewRunnerWith(Dictionary<string, string> settings) => new(
+        factory.Services,
+        factory.Services.GetRequiredService<ILogger<WorkflowRunner>>(),
+        new ConfigurationBuilder()
+            .AddConfiguration(factory.Services.GetRequiredService<IConfiguration>())
+            .AddInMemoryCollection(settings.ToDictionary(p => p.Key, p => (string?)p.Value))
+            .Build(),
+        factory.Services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
+
     /// <summary>
     /// Runs a runner of the test's own until it finds nothing due, or until the test's own runs have
     /// nothing due.

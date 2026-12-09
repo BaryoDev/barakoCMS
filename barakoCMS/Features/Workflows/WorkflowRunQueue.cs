@@ -413,7 +413,7 @@ internal sealed class WorkflowRunQueue(
                 // edited it is not expecting to have rewritten yesterday's outbox.
                 Parameters = new Dictionary<string, string>(actions[i].Parameters ?? []),
                 Label = actions[i].Label,
-                OnFailure = actions[i].OnFailure ?? WorkflowFailurePolicy.Continue,
+                OnFailure = Actions.WaitAction.PolicyOf(actions[i]),
                 Capture = actions[i].Capture is { } capture ? [.. capture] : [],
                 Compensate = actions[i].Compensate is { } undo
                     ? new WorkflowCompensation { Type = undo.Type, Parameters = new Dictionary<string, string>(undo.Parameters ?? []) }

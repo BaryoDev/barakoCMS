@@ -267,9 +267,10 @@ public static class ServiceCollectionExtensions
         ModuleContractCheck.Enforce(modules);
 
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
+        var waitRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry();
         foreach (var module in modules)
         {
-            RegisterModule(services, configuration, module, actionRegistry);
+            RegisterModule(services, configuration, module, actionRegistry, waitRegistry);
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
@@ -280,7 +281,8 @@ public static class ServiceCollectionExtensions
         IServiceCollection services,
         IConfiguration configuration,
         IBarakoModule module,
-        barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry)
+        barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry,
+        barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry waitRegistry)
     {
         // Keep the instance discoverable at runtime (used by the seed runner).
         services.AddSingleton<IBarakoModule>(module);
@@ -288,6 +290,22 @@ public static class ServiceCollectionExtensions
         module.ConfigureServices(services, ModuleConfiguration(configuration, module));
         SealedCoreServices.WarnAbout(module, services, before);
         AddWorkflowActions(module, actionRegistry.For(services, module));
+        AddWorkflowWaits(module, waitRegistry.For(services, module));
+    }
+
+    private static void AddWorkflowWaits(IBarakoModule module, IModuleWorkflowWaits waits)
+    {
+        try
+        {
+            module.ConfigureWorkflowWaits(waits);
+        }
+        catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)
+        {
+            throw new InvalidOperationException(
+                $"Module '{module.Name}' cannot be registered: a workflow wait trigger type cannot load. {ex.Message} "
+                + "Update the package to a version built for this barakoCMS.",
+                ex);
+        }
     }
 
     // An action type in another assembly than the module's, a shared library for one, does not
@@ -1220,14 +1238,7 @@ public static class ServiceCollectionExtensions
                 idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
             });
 
-        options.Schema.For<WorkflowRun>()
-            .MultiTenanted()
-            .DocumentAlias("workflow_runs")
-            // The claim is a read, a check and a write with nothing between them, and two nodes
-            // must not both take the same attempt. This is what refuses the second one.
-            .UseOptimisticConcurrency(true)
-            .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at").WithRunCountIndexes();
-        options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
+        MapWorkflowRunDocument(options);
 
         options.Schema.For<barakoCMS.Features.Workflows.ScheduleClaim>()
             .MultiTenanted()
@@ -1274,6 +1285,29 @@ public static class ServiceCollectionExtensions
             .Index(x => x.QueueID)
             .Index(x => x.State)
             .Index(x => x.ExecuteAfter);
+    }
+
+    private static void MapWorkflowRunDocument(StoreOptions options)
+    {
+        options.Schema.For<WorkflowRun>()
+            .MultiTenanted()
+            .DocumentAlias("workflow_runs")
+            // The claim is a read, a check and a write with nothing between them, and two nodes
+            // must not both take the same attempt. This is what refuses the second one.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at")
+            // Waking the runs parked on one entry reads by this key. migrations/6.0.0/workflow-run-parked-key-index.sql
+            // creates the index in an existing database.
+            // Partial: only the runs that are parked have a key, and a table of finished runs
+            // would otherwise carry an entry for each.
+            .Index(x => x.ParkedKey, idx =>
+            {
+                idx.Name = "mt_doc_workflow_runs_idx_parked_key";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'ParkedKey') is not null";
+            })
+            .WithRunCountIndexes();
+        options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
     }
 
     private static void MapIdempotencyRecords(StoreOptions options)
@@ -1958,6 +1992,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.QueryAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ForEachAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ConditionalAction>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.WaitAction>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryStateWaitTrigger>();
+        services.AddScoped<barakoCMS.Features.Workflows.WorkflowWaits>();
+        services.AddScoped<barakoCMS.Core.Interfaces.IWorkflowWaits>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowWaits>());
         services.AddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowActionRegistrations(services, sp));
 
         // The actions a scope can build, with one that throws left out (#1111). The registry takes
@@ -1975,7 +2013,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<Marten.IQuerySession>(),
             sp.GetService<IConfiguration>(),
             sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowTriggerRegistry>(),
-            sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowExecutors>()));
+            sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowExecutors>(),
+            sp.GetServices<barakoCMS.Features.Workflows.IWorkflowWaitTrigger>()));
         services.AddScoped<barakoCMS.Infrastructure.Services.ActionLinkTokenIssuer>();
         services.AddScoped<ITemplateVariableExtractor>(sp => new TemplateVariableExtractor(
             sp.GetRequiredService<Marten.IDocumentSession>(),

@@ -622,7 +622,20 @@ public void ConfigureWorkflowActions(IModuleWorkflowActions actions)
 }
 ```
 
-The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`, `Wait`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+
+#### Workflow wait triggers
+
+A module adds what a `Wait` step can wait for, named under the module the same way:
+
+```csharp
+public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits)
+{
+    waits.Add<PaymentSettledTrigger>("Sample.PaymentSettled");
+}
+```
+
+The kind starts with the module's `Name` and a dot, and may not be `EntryState` (core's own) or one another module added; either stops the host at startup. The class implements `IWorkflowWaitTrigger`: `OpenAsync` says what to watch (a key, an optional value, and a description with no personal data, since it is served by the runs API), `Validate` may refuse parameters at save, and `IsMetAsync` says whether the wait is already met, which is asked before the run parks, after it is stored, and again when the deadline passes. Set `ChecksCurrentState` to true when `IsMetAsync` reads the truth as it is now, and a signal then only says "look again". The module wakes the runs with `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)`. A signal for a trigger that does not check the current state is ignored for a wait that began after `occurredAt`. A host older than this never calls `ConfigureWorkflowWaits`, and cannot run a `Wait` step. See `docs/workflow-runs.md`.
 
 #### Sensitive actions
 

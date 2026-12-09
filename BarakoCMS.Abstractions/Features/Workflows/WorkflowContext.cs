@@ -43,6 +43,19 @@ public sealed class WorkflowContext
     public string TenantId { get; init; } = string.Empty;
 
     /// <summary>
+    /// Why this call is the second half of a step that parked, or null when it is the first call.
+    /// </summary>
+    /// <remarks>
+    /// A step that returned <see cref="WorkflowActionResult.Park"/> is called again once it is resumed,
+    /// with its parameters as they were when the run was queued. The wait it opened is in
+    /// <see cref="Wait"/>.
+    /// </remarks>
+    public Models.WorkflowResume? Resumed { get; init; }
+
+    /// <summary>The wait this step opened when it parked, set with <see cref="Resumed"/>. Null otherwise.</summary>
+    public Models.WorkflowWait? Wait { get; init; }
+
+    /// <summary>
     /// What earlier actions of this run produced and the workflow captured, by the action's
     /// position counting from zero, then by name.
     /// </summary>
