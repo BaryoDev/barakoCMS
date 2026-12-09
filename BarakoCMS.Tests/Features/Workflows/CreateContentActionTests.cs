@@ -207,6 +207,22 @@ public class CreateContentActionTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task An_entry_a_uniqueness_rule_refuses_fails_the_step_once_and_the_run_keeps_the_rules_words()
+    {
+        var held = new UniquenessRefusalRun(fixture);
+        await held.StoreTypeAsync();
+        await held.StoreEntryAsync("B-1");
+
+        var attempt = await held.RunStepAsync(
+            "CreateContent", new() { ["ContentType"] = held.Type, ["Data.Badge"] = "B-1" }, await held.StoreSubjectAsync());
+
+        held.ShouldBeRefusedOnce(attempt);
+        using var scope = fixture.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<IDocumentSession>()
+            .Query<Content>().CountAsync(c => c.ContentType == held.Type, Ct)).Should().Be(1, "the refused entry is not written");
+    }
+
+    [Fact]
     public async Task A_number_already_issued_is_refused_however_it_is_spelled()
     {
         var type = await StoreTypeAsync(clientAllocated: true);

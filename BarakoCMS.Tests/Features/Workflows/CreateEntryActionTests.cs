@@ -196,7 +196,6 @@ public class CreateEntryActionTests
     public static TheoryData<Exception> OtherStageFailures => new()
     {
         new InvalidOperationException("the type is busy"),
-        new ContentCreateRefusedException("That number does not fit the series."),
     };
 
     [Theory]
@@ -209,6 +208,21 @@ public class CreateEntryActionTests
         var act = async () => await action.RunAsync(Parameters("true"), Trigger(), Ct);
 
         (await act.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("true")]
+    public async Task A_create_refusal_of_the_numbering_fails_the_step_for_good_with_its_words_and_is_not_a_skip(string? skipIfExists)
+    {
+        var (action, _, session) = Build([], stageThrows: new ContentCreateRefusedException("That number is already issued."));
+
+        var result = await action.RunAsync(Parameters(skipIfExists), Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse("the same number is refused the same way on a retry");
+        result.Error.Should().Be("The task entry was refused: That number is already issued.");
         await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
     }
 
