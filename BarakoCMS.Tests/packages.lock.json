@@ -1074,7 +1074,7 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
-      "BarakoCMS": {
+      "barakocms": {
         "type": "Project",
         "dependencies": {
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",
@@ -1239,6 +1239,12 @@
         }
       },
       "contractonlyunmarkedprobe": {
+        "type": "Project",
+        "dependencies": {
+          "BarakoCMS.Abstractions": "[6.0.0, )"
+        }
+      },
+      "moduletemplateprobe": {
         "type": "Project",
         "dependencies": {
           "BarakoCMS.Abstractions": "[6.0.0, )"

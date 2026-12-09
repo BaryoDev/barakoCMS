@@ -36,16 +36,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The module template's module class and what it declares, compiled as written, so a test can
-         hold the generated module's console screens to the catalogue's rules. Not its endpoints:
-         those need the generated project's own references and are exercised by its own tests. -->
-    <Compile Include="..\BarakoCMS.Templates\templates\barakocms-module\src\MyBarakoModule\ModuleName*.cs" LinkBase="ModuleTemplate" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\barakoCMS\barakoCMS.csproj" />
     <ProjectReference Include="..\tests-fixtures\ContractOnlyProbe\ContractOnlyProbe.csproj" />
     <ProjectReference Include="..\tests-fixtures\ContractOnlyUnmarkedProbe\ContractOnlyUnmarkedProbe.csproj" />
+    <!-- The module template's module class, built apart from this assembly so module discovery,
+         which scans this one, never registers it in a test host. -->
+    <ProjectReference Include="..\tests-fixtures\ModuleTemplateProbe\ModuleTemplateProbe.csproj" />
     <ProjectReference Include="..\BarakoCMS.Diagnostics\BarakoCMS.Diagnostics.csproj" />
     <ProjectReference Include="..\BarakoCMS.Files.S3\BarakoCMS.Files.S3.csproj" />
     <ProjectReference Include="..\BarakoCMS.AI\BarakoCMS.AI.csproj" />
