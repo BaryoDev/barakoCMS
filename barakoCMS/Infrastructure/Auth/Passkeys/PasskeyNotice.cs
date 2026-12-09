@@ -40,4 +40,35 @@ internal static class PasskeyNotice
             logger.LogError(ex, "Failed to send the passkey {Change} notice for {UserId}", added ? "added" : "removed", user.Id);
         }
     }
+
+    /// <summary>
+    /// One notice for the passkeys an administrator removed in one call, so removing several does not flood
+    /// the owner. It lists their names, and never the administrator's reason.
+    /// </summary>
+    public static async Task SendRemovedByAdministratorAsync(
+        IEmailService email, IConfiguration config, ILogger logger, User user, IReadOnlyList<string> passkeyNames, CancellationToken ct)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(user.Email) || passkeyNames.Count == 0)
+            {
+                return;
+            }
+
+            var appName = config["Branding:AppName"] ?? "BarakoCMS";
+            var app = WebUtility.HtmlEncode(appName);
+            var removed = passkeyNames.Count == 1
+                ? $"<p>The passkey named \"{WebUtility.HtmlEncode(passkeyNames[0])}\" was just removed from your {app} account by an administrator.</p>"
+                : $"<p>These passkeys were just removed from your {app} account by an administrator:</p><ul>" +
+                  string.Concat(passkeyNames.Select(n => $"<li>{WebUtility.HtmlEncode(n)}</li>")) + "</ul>";
+            var body = removed +
+                "<p>You have been signed out on all your devices.</p>" +
+                "<p><strong>If you did not expect this</strong>, contact an administrator.</p>";
+            await email.SendEmailAsync(user.Email, $"Passkeys were removed from your {appName} account", body, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to send the passkey removal notice for {UserId}", user.Id);
+        }
+    }
 }
