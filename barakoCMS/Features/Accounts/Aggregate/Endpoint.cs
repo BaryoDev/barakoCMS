@@ -15,8 +15,8 @@ namespace barakoCMS.Features.Accounts.Aggregate;
 /// per tenant, in that tenant's own session, under what the caller may read in that tenant (see
 /// <see cref="AccountAggregateRunner"/>), and the answer carries the tenant on every row. A tenant
 /// that is not active, or where the caller reads nothing of the type, is listed with the reason and
-/// left out of the totals. A caller signed in with an API key is refused with 403 whoever owns the key: a
-/// key is limited to its own tenant, and this route reads others. A run has a total time budget of
+/// left out of the totals. A caller signed in with an API key is refused with 403 whoever owns the key (the
+/// key scope processor does it first, and the handler repeats it): a key is limited to its own tenant, and this route reads others. A run has a total time budget of
 /// <see cref="AccountAggregateRunner.TotalBudget"/>, and a tenant not reached by then is skipped. An account with more than
 /// <see cref="AccountAggregateRunner.MaxTenants"/> tenants answers 400 until the request names the
 /// tenants to read, and a tenant returns at most <see cref="AccountAggregateRunner.MaxRowsPerTenant"/> rows.
@@ -34,6 +34,10 @@ internal sealed class Endpoint(
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
+        // An API key never gets this far today: ApiKeyScopeProcessor refuses every key on a route that is
+        // not a content route and carries no RequiredCapability gate (this one declares ChecksCapability).
+        // An owner key would otherwise act as its owner in every tenant, past the key's own tenant,
+        // scopes and type limits, so the refusal is kept here in case that processor rule ever loosens.
         if (User.HasClaim("auth_method", "apikey"))
         {
             await Send.ForbiddenAsync(ct);

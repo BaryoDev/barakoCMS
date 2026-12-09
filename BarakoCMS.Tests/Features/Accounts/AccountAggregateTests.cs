@@ -437,8 +437,10 @@ public class AccountAggregateTests
     // ---- who is let in, and what is said -----------------------------------------------------
 
     [Fact]
-    public async Task A_request_signed_with_an_api_key_is_refused_even_when_its_owner_manages_the_account()
+    public async Task An_api_key_of_a_manager_never_reaches_the_account_aggregate()
     {
+        // Proves the refusal end to end. Today ApiKeyScopeProcessor answers it (the route is not a content
+        // route and has no RequiredCapability gate); the endpoint's own check is a second line it does not exercise.
         var (account, type, _, _, _) = await ThreeTenantsAsync(("A", 10m));
         var role = new Role
         {
