@@ -85,7 +85,7 @@ public static class ServiceCollectionExtensions
 
         AddContentEvents(services);
         AddRetentionServices(services);
-        AddMfaAndDeviceTrust(services);
+        AddMfaAndDeviceTrust(services, configuration);
         AddTenancyAndConfiguration(services, configuration);
 
         AddWorkflowActions(services);
@@ -1880,12 +1880,14 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService>();
     }
 
-    private static void AddMfaAndDeviceTrust(IServiceCollection services)
+    private static void AddMfaAndDeviceTrust(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<barakoCMS.Infrastructure.Auth.Mfa.IMfaService, barakoCMS.Infrastructure.Auth.Mfa.MfaService>();
         services.AddSingleton<barakoCMS.Infrastructure.Security.IPublicBaseUrl, barakoCMS.Infrastructure.Security.CanonicalPublicBaseUrl>();
         // Device trust is opt-in: the default gate does nothing. The DeviceTrust module overrides it.
         services.TryAddScoped<barakoCMS.Core.Interfaces.IDeviceGate, barakoCMS.Core.Interfaces.NoopDeviceGate>();
+        // Modules have registered by now. A sign-in a renderer completes for a visitor records no device trust.
+        barakoCMS.Infrastructure.Security.RendererAwareDeviceGate.Add(services, configuration);
     }
 
     private static void AddTenancyAndConfiguration(IServiceCollection services, IConfiguration configuration)

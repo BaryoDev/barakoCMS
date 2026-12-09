@@ -737,12 +737,18 @@ Without the key, with no visitor header, or with one that is not a single IP lit
 counted against its socket IP as before. The lockout on the account itself does not change. Size the
 ceiling to the sign-in attempts your busiest renderer makes in 15 minutes.
 
+A sign-in a renderer completes for a visitor (MFA, OTP or magic link, or a social sign-in) does not
+mark a device as trusted, because the address the CMS sees is the renderer's and not the visitor's.
+The sign-in succeeds and its token carries no device claim. A request that only claims to be a
+renderer, with a wrong or missing key or a bad visitor header, is a direct request and records trust
+as before.
+
 A renderer behind a proxy should use the key rather than rely on `X-Forwarded-For`. Trusting another
 proxy's forwarded header widens who can choose the client IP; the key is a secret only the renderer
 holds.
 
 `RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket, the per-visitor
-sign in buckets with their ceiling, and a wrong key.
+sign in buckets with their ceiling, a wrong key, and which sign-ins record device trust.
 
 ### Limits that are off until you set them
 

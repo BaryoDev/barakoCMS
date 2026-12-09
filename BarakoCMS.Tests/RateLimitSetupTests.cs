@@ -551,6 +551,108 @@ public class RateLimitSetupTests
             HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK,
             HttpStatusCode.TooManyRequests);
     }
+
+    private sealed class RecordingGate : barakoCMS.Core.Interfaces.IDeviceGate
+    {
+        private static readonly System.Security.Claims.Claim Device = new("did", "device-1");
+
+        public int Trusted { get; private set; }
+
+        public Task<IReadOnlyList<System.Security.Claims.Claim>> TrustOnOtpAsync(
+            barakoCMS.Models.User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+        {
+            Trusted++;
+            return Task.FromResult<IReadOnlyList<System.Security.Claims.Claim>>([Device]);
+        }
+
+        public Task<barakoCMS.Core.Interfaces.DeviceGateResult> EvaluatePasswordAsync(
+            barakoCMS.Models.User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
+            Task.FromResult(barakoCMS.Core.Interfaces.DeviceGateResult.Allowed);
+    }
+
+    /// <summary>The gate a call site resolves, built as the core registers it over a module's gate.</summary>
+    private static (barakoCMS.Core.Interfaces.IDeviceGate Gate, RecordingGate Module) ResolveGate(
+        string? key, string? visitor, string? configuredKey = Key)
+    {
+        var module = new RecordingGate();
+        var http = new DefaultHttpContext();
+        if (key is not null)
+            http.Request.Headers[RateLimitSetup.RendererHeader] = key;
+        if (visitor is not null)
+            http.Request.Headers[RateLimitSetup.VisitorIpHeader] = visitor;
+
+        var services = new ServiceCollection();
+        services.AddSingleton<barakoCMS.Core.Interfaces.IDeviceGate>(module);
+        services.AddSingleton<IHttpContextAccessor>(new HttpContextAccessor { HttpContext = http });
+        barakoCMS.Infrastructure.Security.RendererAwareDeviceGate.Add(
+            services, configuredKey is null ? Config() : WithRenderer());
+        var provider = services.BuildServiceProvider();
+        return (provider.CreateScope().ServiceProvider.GetRequiredService<barakoCMS.Core.Interfaces.IDeviceGate>(), module);
+    }
+
+    private static Task<IReadOnlyList<System.Security.Claims.Claim>> CompleteSignIn(barakoCMS.Core.Interfaces.IDeviceGate gate) =>
+        gate.TrustOnOtpAsync(
+            new barakoCMS.Models.User { Id = Guid.NewGuid() },
+            new barakoCMS.Infrastructure.DeviceContext("agent", "10.0.0.5", null, "a browser"),
+            CancellationToken.None);
+
+    [Fact]
+    public async Task A_sign_in_completed_through_the_renderer_records_no_device_trust()
+    {
+        var (gate, module) = ResolveGate(Key, "198.51.100.1");
+
+        var claims = await CompleteSignIn(gate);
+
+        module.Trusted.Should().Be(0, "the address the CMS sees is the renderer's, not the visitor's");
+        claims.Should().BeEmpty("no device was trusted, so the token carries no device claim");
+    }
+
+    [Theory]
+    [InlineData("wrong")]
+    [InlineData(null)]
+    public async Task A_sign_in_that_only_claims_to_be_a_renderer_records_device_trust_as_a_direct_one_does(string? key)
+    {
+        var (gate, module) = ResolveGate(key, "198.51.100.1");
+
+        var claims = await CompleteSignIn(gate);
+
+        module.Trusted.Should().Be(1);
+        claims.Should().ContainSingle(c => c.Type == "did");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-an-ip")]
+    [InlineData("198.51.100.1, 198.51.100.2")]
+    public async Task A_renderer_sign_in_with_no_valid_visitor_records_device_trust_as_a_direct_one_does(string? visitor)
+    {
+        var (gate, module) = ResolveGate(Key, visitor);
+
+        await CompleteSignIn(gate);
+
+        module.Trusted.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_direct_sign_in_records_device_trust()
+    {
+        var (gate, module) = ResolveGate(null, null);
+
+        var claims = await CompleteSignIn(gate);
+
+        module.Trusted.Should().Be(1);
+        claims.Should().ContainSingle(c => c.Type == "did");
+    }
+
+    [Fact]
+    public async Task A_renderer_key_in_a_request_is_ignored_when_no_renderer_key_is_configured()
+    {
+        var (gate, module) = ResolveGate(Key, "198.51.100.1", configuredKey: null);
+
+        await CompleteSignIn(gate);
+
+        module.Trusted.Should().Be(1);
+    }
 }
 
 /// <summary>The full host builds its limiter from the <c>RateLimiting</c> section.</summary>
@@ -591,6 +693,15 @@ public class RateLimitWiringTests
         keyed.Headers.Add(RateLimitSetup.RendererHeader, Key);
         using var keyedResponse = await client.SendAsync(keyed, ct);
         keyedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public void The_host_hands_every_sign_in_path_the_renderer_aware_device_gate()
+    {
+        using var scope = _fixture.Services.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<barakoCMS.Core.Interfaces.IDeviceGate>()
+            .Should().BeOfType<barakoCMS.Infrastructure.Security.RendererAwareDeviceGate>();
     }
 
     [Fact]
