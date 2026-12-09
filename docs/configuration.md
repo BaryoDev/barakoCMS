@@ -82,7 +82,7 @@ Every limit has a default. A value of 0 or less is refused for the keys below, s
 
 ### Rate limiting
 
-Every window below has a safe default, and a value of 0 or less is refused at start rather than switching the limit off. A queue of 0 is allowed and means no queue. Delivery, ApiKey and each policy are opt-in: they are off until PermitLimit is set, and WindowSeconds and QueueLimit then default to 60 and 0.
+Every window below has a safe default, and a value of 0 or less is refused at start rather than switching the limit off. A queue of 0 is allowed and means no queue. Delivery, ApiKey and each policy are opt-in: they are off until PermitLimit is set, and WindowSeconds and QueueLimit then default to 60 and 0. `Auth:Renderer` is opt-in too, and its PermitLimit of 0 is the one zero that is accepted: it means off.
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|
@@ -92,9 +92,9 @@ Every window below has a safe default, and a value of 0 or less is refused at st
 | `RateLimiting:Auth:PermitLimit` | `RateLimiting__Auth__PermitLimit` | 5 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Auth:WindowSeconds` | `RateLimiting__Auth__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Auth:QueueLimit` | `RateLimiting__Auth__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
-| `RateLimiting:Auth:Renderer:PermitLimit` | `RateLimiting__Auth__Renderer__PermitLimit` | 100 | Greater than 0. | Sign-in attempts a renderer holding the renderer key may make for all its visitors together. Always validated, and counted only when `RateLimiting:Renderer:Key` is set. Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
-| `RateLimiting:Auth:Renderer:WindowSeconds` | `RateLimiting__Auth__Renderer__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
-| `RateLimiting:Auth:Renderer:QueueLimit` | `RateLimiting__Auth__Renderer__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:PermitLimit` | `RateLimiting__Auth__Renderer__PermitLimit` | none (the ceiling is off until this is set) | 0 or more. 0 means off. | An optional ceiling on the sign-in attempts a renderer holding the renderer key makes for all its visitors together. Each visitor is counted on their own bucket either way. Counted only when `RateLimiting:Renderer:Key` is set. Blank or 0 is off. Less than 0 throws at start. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:WindowSeconds` | `RateLimiting__Auth__Renderer__WindowSeconds` | 900 | Greater than 0. | Used when the ceiling is on. Blank keeps the default. 0 or less throws at start, whether the ceiling is on or not. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:QueueLimit` | `RateLimiting__Auth__Renderer__QueueLimit` | 0 | 0 or more. 0 means no queue. | Used when the ceiling is on. Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
 | `RateLimiting:Refresh:PermitLimit` | `RateLimiting__Refresh__PermitLimit` | 60 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Refresh:WindowSeconds` | `RateLimiting__Refresh__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Refresh:QueueLimit` | `RateLimiting__Refresh__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |

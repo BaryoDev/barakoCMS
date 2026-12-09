@@ -105,7 +105,7 @@ public class RateLimitSetupTests
         settings.Batch.Should().Be(new RateLimitWindow(20, 60, 0));
         settings.Registration.Should().Be(new RateLimitWindow(5, 3600, 0));
         settings.SiteShare.Should().Be(new RateLimitWindow(10, 60, 0));
-        settings.AuthRenderer.Should().Be(new RateLimitWindow(100, 900, 0));
+        settings.AuthRenderer.Should().BeNull("the shared sign-in ceiling for a renderer's visitors is off unless an operator sets it");
         settings.RegistrationRenderer.Should().Be(new RateLimitWindow(100, 3600, 0));
         settings.RendererKey.Should().BeNull("no key configured means no renderer partition");
     }
@@ -184,8 +184,9 @@ public class RateLimitSetupTests
     [InlineData("Global:QueueLimit", "-1")]
     [InlineData("Auth:PermitLimit", "0")]
     [InlineData("Auth:WindowSeconds", "-60")]
-    [InlineData("Auth:Renderer:PermitLimit", "0")]
+    [InlineData("Auth:Renderer:PermitLimit", "-1")]
     [InlineData("Auth:Renderer:WindowSeconds", "0")]
+    [InlineData("Auth:Renderer:QueueLimit", "-1")]
     [InlineData("Batch:PermitLimit", "0")]
     [InlineData("Registration:WindowSeconds", "0")]
     [InlineData("Registration:Renderer:PermitLimit", "0")]
@@ -200,6 +201,33 @@ public class RateLimitSetupTests
         read.Should().Throw<InvalidOperationException>(
                 "a zero or a typo must stop the host rather than remove or break the limit")
             .WithMessage($"*RateLimiting:{key}*");
+    }
+
+    [Fact]
+    public void A_sign_in_ceiling_of_zero_is_accepted_and_means_off()
+    {
+        var settings = RateLimitSetup.Read(Config(("Auth:Renderer:PermitLimit", "0")));
+
+        settings.AuthRenderer.Should().BeNull("zero turns the ceiling off, for this one limit only");
+        settings.ToString().Should().Contain("AuthRenderer = off");
+    }
+
+    [Fact]
+    public void A_sign_in_ceiling_takes_a_900_second_window_and_no_queue_unless_they_are_set()
+    {
+        RateLimitSetup.Read(Config(("Auth:Renderer:PermitLimit", "50"))).AuthRenderer
+            .Should().Be(new RateLimitWindow(50, 900, 0));
+        RateLimitSetup.Read(Config(
+                ("Auth:Renderer:PermitLimit", "50"), ("Auth:Renderer:WindowSeconds", "60"), ("Auth:Renderer:QueueLimit", "2"))).AuthRenderer
+            .Should().Be(new RateLimitWindow(50, 60, 2));
+    }
+
+    [Fact]
+    public void A_zero_limit_is_still_refused_for_every_other_section()
+    {
+        var read = () => RateLimitSetup.Read(Config(("Registration:Renderer:PermitLimit", "0")));
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*RateLimiting:Registration:Renderer:PermitLimit*");
     }
 
     [Fact]
@@ -514,6 +542,44 @@ public class RateLimitSetupTests
 
         (await SignIn(client, Key, "198.51.100.2")).Should().Be(HttpStatusCode.OK,
             "four refused retries did not spend the ceiling, so one permit of three is still left");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task With_no_ceiling_every_visitor_within_their_own_limit_is_let_through(bool ceilingSetToZero)
+    {
+        // 60 visitors twice each is 120 sign-ins, past the 100 the shared ceiling used to hold them to.
+        // The global renderer bucket is raised so it is not what would refuse here.
+        var ceiling = ceilingSetToZero ? "0" : null;
+        var extra = new List<(string Key, string Value)> { ("Renderer:PermitLimit", "1000") };
+        if (ceiling is not null)
+            extra.Add(("Auth:Renderer:PermitLimit", ceiling));
+        using var host = await StartHost(WithAuthLimitOfTwo(extra.ToArray()));
+        var client = host.GetTestClient();
+
+        var codes = new List<HttpStatusCode>();
+        for (var visitor = 1; visitor <= 60; visitor++)
+        {
+            codes.Add(await SignIn(client, Key, $"198.51.100.{visitor}"));
+            codes.Add(await SignIn(client, Key, $"198.51.100.{visitor}"));
+        }
+
+        codes.Should().HaveCount(120);
+        codes.Should().OnlyContain(c => c == HttpStatusCode.OK, "each visitor spent two of their own two, and nothing is shared");
+    }
+
+    [Fact]
+    public async Task With_no_ceiling_a_visitor_past_their_own_limit_is_still_refused_and_others_are_not()
+    {
+        using var host = await StartHost(WithAuthLimitOfTwo(("Renderer:PermitLimit", "1000")));
+        var client = host.GetTestClient();
+
+        (await SignIn(client, Key, "198.51.100.1")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, Key, "198.51.100.1")).Should().Be(HttpStatusCode.OK);
+        (await SignIn(client, Key, "198.51.100.1")).Should().Be(HttpStatusCode.TooManyRequests,
+            "dropping the ceiling does not loosen a visitor's own bucket");
+        (await SignIn(client, Key, "198.51.100.2")).Should().Be(HttpStatusCode.OK);
     }
 
     [Theory]
