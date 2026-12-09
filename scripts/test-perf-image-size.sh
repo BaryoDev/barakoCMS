@@ -91,7 +91,7 @@ else
 fi
 
 out=$(python3 scripts/perf-image-size.py "$tmp/missing.tar" 2>&1); status=$?
-if [ "$status" -ne 0 ] && printf '%s\n' "$out" | grep -qF "blobs/nope.tar"; then
+if [ "$status" -ne 0 ] && printf '%s\n' "$out" | grep -F "blobs/nope.tar" >/dev/null; then
     check "a manifest naming a missing layer fails" ok
 else
     echo "        exit $status: $out"
@@ -111,7 +111,7 @@ else
 fi
 
 out=$(python3 scripts/perf-image-size.py "$tmp/trunc.tar" 2>&1); status=$?
-if [ "$status" -ne 0 ] && printf '%s\n' "$out" | grep -qF "blobs/t.tar.gz"; then
+if [ "$status" -ne 0 ] && printf '%s\n' "$out" | grep -F "blobs/t.tar.gz" >/dev/null; then
     check "a truncated gzip layer fails and names the layer" ok
 else
     echo "        exit $status: $out"

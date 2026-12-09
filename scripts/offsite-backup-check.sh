@@ -93,7 +93,7 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 [ "$ready" = 1 ] || fail "could not make the bucket through the backup container's curl"
-docker logs "$BACKUP" 2>&1 | grep -q "offsite:   s3://$BUCKET/$PREFIX" || fail "the daemon did not report the offsite copy at start"
+docker logs "$BACKUP" 2>&1 | grep "offsite:   s3://$BUCKET/$PREFIX" >/dev/null || fail "the daemon did not report the offsite copy at start"
 
 step "the schema the backup waits for"
 docker exec "$DB" psql -U postgres -d barakocms -v ON_ERROR_STOP=1 -q -c "
@@ -106,8 +106,8 @@ step "waiting for the initial backup and its offsite copy"
 ok=0
 for _ in $(seq 1 90); do
     logs=$(docker logs "$BACKUP" 2>&1 || true)
-    if printf '%s' "$logs" | grep -q "Offsite copy OK"; then ok=1; break; fi
-    if printf '%s' "$logs" | grep -q "BACKUP FAILED"; then break; fi
+    if printf '%s' "$logs" | grep "Offsite copy OK" >/dev/null; then ok=1; break; fi
+    if printf '%s' "$logs" | grep "BACKUP FAILED" >/dev/null; then break; fi
     sleep 2
 done
 printf '%s\n' "$logs" | tail -12
@@ -151,11 +151,11 @@ failed_exit=$?
 set -e
 printf '%s\n' "$failed_output" | tail -6
 [ "$failed_exit" -ne 0 ] || fail "a run whose upload was refused exited 0"
-printf '%s' "$failed_output" | grep -q "BACKUP FAILED.*offsite copy" || fail "the failed upload was not reported as BACKUP FAILED"
+printf '%s' "$failed_output" | grep "BACKUP FAILED.*offsite copy" >/dev/null || fail "the failed upload was not reported as BACKUP FAILED"
 after=$(docker exec "$BACKUP" sh -c 'ls -1 /backups/barako_backup_*.sql.gz | wc -l')
 [ "$after" -eq $((before + 1)) ] || fail "the local archive of the failed run was not kept ($before before, $after after)"
 docker exec "$BACKUP" test -f /backups/barako_backup_2000-01-01_00-00-00.sql.gz \
     || fail "rotation ran after a failed upload and deleted an old archive"
-printf '%s' "$failed_output" | grep -q "$SECRET_KEY\|wrong-secret" && fail "the secret appeared in the output"
+printf '%s' "$failed_output" | grep "$SECRET_KEY\|wrong-secret" >/dev/null && fail "the secret appeared in the output"
 
 printf '\nThe backup was copied off the host, restored from that copy, and a refused upload failed loudly.\n'

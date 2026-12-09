@@ -80,7 +80,7 @@ if without_override up -d --wait --wait-timeout 90 postgres app > "$LOGS" 2>&1; 
 fi
 without_override logs --no-color postgres > "$LOGS" 2>&1 || true
 grep -q "superuser password is not specified" "$LOGS" || fail "postgres did not refuse for the missing password"
-without_override ps --status running --format '{{.Service}}' | grep -qx app && fail "the app is running without its secrets"
+without_override ps --status running --format '{{.Service}}' | grep -x app >/dev/null && fail "the app is running without its secrets"
 # postgres has restart: always, so after each refusal it starts again, and a check for a running
 # container can catch it between two refusals. A server that initialised logs that it is ready to
 # accept connections, and one that refused never does.

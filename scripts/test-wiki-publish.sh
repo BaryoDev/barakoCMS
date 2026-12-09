@@ -84,10 +84,10 @@ check "the message is one line naming the source commit, with no trailer" $?
 check "author and committer are the identity it was given" $?
 PAGES=$(git -C "$REMOTE" ls-tree --name-only master)
 for page in Home.md blueprints.md webhooks.md Docs.md _Sidebar.md .wiki-sync-manifest; do
-  printf '%s\n' "$PAGES" | grep -qxF "$page"; check "the pushed tree has $page" $?
+  printf '%s\n' "$PAGES" | grep -xF "$page" >/dev/null; check "the pushed tree has $page" $?
 done
-git -C "$REMOTE" show master:webhooks.md | grep -q '^First version\.$'; check "the page holds the doc's text" $?
-git -C "$REMOTE" show master:Home.md | grep -q '^Written by hand\.$'; check "the hand-written page is untouched" $?
+git -C "$REMOTE" show master:webhooks.md | grep '^First version\.$' >/dev/null; check "the page holds the doc's text" $?
+git -C "$REMOTE" show master:Home.md | grep '^Written by hand\.$' >/dev/null; check "the hand-written page is untouched" $?
 grep -q "^wiki-publish: published $PUSHED to master" "$WORK/out"; check "it says what it published" $?
 grep -q "^wiki-publish: publishing docs/ at BaryoDev/barakoCMS@$SOURCE_SHA, checked out on master$" "$WORK/out"
 check "it names the source commit and branch before it writes" $?
@@ -106,8 +106,8 @@ fresh_clone
 publish; check "it exits zero" $?
 CHANGED=$(remote_head)
 [ "$CHANGED" != "$PUSHED" ]; check "the wiki moved" $?
-git -C "$REMOTE" show master:webhooks.md | grep -q '^Second version\.$'; check "the page holds the new text" $?
-git -C "$REMOTE" log -1 --format=%s master | grep -qF "@$(git -C "$SRC" rev-parse HEAD)"; check "the message names the new source commit" $?
+git -C "$REMOTE" show master:webhooks.md | grep '^Second version\.$' >/dev/null; check "the page holds the new text" $?
+git -C "$REMOTE" log -1 --format=%s master | grep -F "@$(git -C "$SRC" rev-parse HEAD)" >/dev/null; check "the message names the new source commit" $?
 
 echo "== a push rejected because the wiki moved fails =="
 printf '# Webhooks\n\nThird version.\n' >"$SRC/docs/webhooks.md"
@@ -128,8 +128,8 @@ echo "== the rerun on a fresh clone then publishes on top of the hand edit =="
 fresh_clone
 publish; check "it exits zero" $?
 [ "$(git -C "$REMOTE" rev-parse master~1)" = "$MOVED" ]; check "the sync commit sits on the hand edit" $?
-git -C "$REMOTE" show master:Home.md | grep -q '^Edited on the web\.$'; check "the hand edit survived" $?
-git -C "$REMOTE" show master:webhooks.md | grep -q '^Third version\.$'; check "the page holds the new text" $?
+git -C "$REMOTE" show master:Home.md | grep '^Edited on the web\.$' >/dev/null; check "the hand edit survived" $?
+git -C "$REMOTE" show master:webhooks.md | grep '^Third version\.$' >/dev/null; check "the page holds the new text" $?
 
 echo "== a push the remote refuses fails =="
 printf '# Webhooks\n\nFourth version.\n' >"$SRC/docs/webhooks.md"
@@ -211,7 +211,7 @@ case "$(git -C "$WIKI" remote get-url origin)" in *.wiki) true ;; *) false ;; es
 check "the origin ends in .wiki, with no .git" $?
 publish; check "it exits zero" $?
 [ "$(remote_head)" != "$BEFORE" ]; check "the wiki moved" $?
-git -C "$REMOTE" show master:webhooks.md | grep -q '^Sixth version\.$'; check "the page holds the new text" $?
+git -C "$REMOTE" show master:webhooks.md | grep '^Sixth version\.$' >/dev/null; check "the page holds the new text" $?
 
 echo "== an origin that is not a wiki is refused =="
 # The same repository under a name with no .wiki in it, as the source repository's URL would be.
@@ -252,7 +252,7 @@ fixture_git -C "$SRC" commit --quiet -am "a change with an edit behind it"
 fresh_clone
 PATH="$WORK/shim-late:$PATH" publish; check "it exits zero" $?
 [ "$(git -C "$REMOTE" log -1 --format=%s master)" = "a late hand edit" ]; check "the wiki ends at the late edit" $?
-git -C "$REMOTE" log -1 --format=%s master~1 | grep -qF "@$(git -C "$SRC" rev-parse HEAD)"; check "the sync commit is under it" $?
+git -C "$REMOTE" log -1 --format=%s master~1 | grep -F "@$(git -C "$SRC" rev-parse HEAD)" >/dev/null; check "the sync commit is under it" $?
 grep -q 'moved on to .* after the push, and it contains' "$WORK/out"; check "it says the branch moved on and contains the commit" $?
 
 echo "== a doc named like a page somebody else wrote is refused =="
@@ -273,7 +273,7 @@ publish; code=$?
 [ "$code" -ne 0 ]; check "it exits non-zero (was $code)" $?
 [ "$(remote_head)" = "$BEFORE" ]; check "the wiki did not move" $?
 grep -q 'refusing to overwrite: Configuration.md' "$WORK/out"; check "it names the page" $?
-git -C "$REMOTE" show master:Configuration.md | grep -q '^Written by hand, not by the sync\.$'; check "the hand-written page is intact" $?
+git -C "$REMOTE" show master:Configuration.md | grep '^Written by hand, not by the sync\.$' >/dev/null; check "the hand-written page is intact" $?
 [ -z "$(git -C "$WIKI" status --porcelain)" ]; check "the clone was not written to" $?
 
 echo "== the same page is written once the manifest lists it =="
@@ -282,7 +282,7 @@ fixture_git -C "$WORK/other" commit --quiet -am "hand the page over to the sync"
 git -C "$WORK/other" push --quiet origin HEAD:refs/heads/master
 fresh_clone
 publish; check "it exits zero" $?
-git -C "$REMOTE" show master:Configuration.md | grep -q '^From the doc\.$'; check "the page holds the doc's text" $?
+git -C "$REMOTE" show master:Configuration.md | grep '^From the doc\.$' >/dev/null; check "the page holds the doc's text" $?
 
 echo "== an ignored file in docs/ is not published =="
 printf 'docs/NOTES.md\n' >"$SRC/.gitignore"
@@ -294,10 +294,10 @@ printf '# Notes\n\nA working note.\n' >"$SRC/docs/NOTES.md"
 fresh_clone
 publish; check "it exits zero" $?
 PAGES=$(git -C "$REMOTE" ls-tree --name-only master)
-printf '%s\n' "$PAGES" | grep -qxF webhooks.md; check "the pushed tree has the tracked pages" $?
-git -C "$REMOTE" show master:webhooks.md | grep -q '^Ninth version\.$'; check "the tracked change was published" $?
-! printf '%s\n' "$PAGES" | grep -qxF NOTES.md; check "the pushed tree has no NOTES.md" $?
-! git -C "$REMOTE" show master:Docs.md | grep -q 'NOTES'; check "the index does not link it" $?
+printf '%s\n' "$PAGES" | grep -xF webhooks.md >/dev/null; check "the pushed tree has the tracked pages" $?
+git -C "$REMOTE" show master:webhooks.md | grep '^Ninth version\.$' >/dev/null; check "the tracked change was published" $?
+! printf '%s\n' "$PAGES" | grep -xF NOTES.md >/dev/null; check "the pushed tree has no NOTES.md" $?
+! git -C "$REMOTE" show master:Docs.md | grep 'NOTES' >/dev/null; check "the index does not link it" $?
 grep -q 'docs/NOTES.md is not tracked by git' "$WORK/out"; check "it says the file was left out" $?
 rm -f "$SRC/docs/NOTES.md"
 
@@ -307,9 +307,9 @@ printf '# Webhooks\n\n`[Open]({{links.site "/bookings"}})` and `[old](gone.md)` 
 fixture_git -C "$SRC" commit --quiet -am "a link in inline code"
 fresh_clone
 publish; check "it exits zero" $?
-git -C "$REMOTE" show master:webhooks.md | grep -qF '`[Open]({{links.site "/bookings"}})` and `[old](gone.md)` stay. See [blueprints](blueprints).'
+git -C "$REMOTE" show master:webhooks.md | grep -F '`[Open]({{links.site "/bookings"}})` and `[old](gone.md)` stay. See [blueprints](blueprints).' >/dev/null
 check "the code spans are kept as written and the real link is rewritten" $?
-git -C "$REMOTE" show master:webhooks.md | grep -qxF '`lone tick [blueprints](blueprints)'
+git -C "$REMOTE" show master:webhooks.md | grep -xF '`lone tick [blueprints](blueprints)' >/dev/null
 check "a link after an unpaired backtick is still rewritten" $?
 
 echo "== a result is written to the run summary when there is one =="

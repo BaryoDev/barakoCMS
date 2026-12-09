@@ -45,7 +45,7 @@ for f in ${fragments[@]+"${fragments[@]}"}; do
     esac
 
     [ -s "$f" ] || fail "$f is empty"
-    head -1 "$f" | grep -q '^- \*\*' \
+    head -1 "$f" | grep '^- \*\*' >/dev/null \
         || fail "$f must open with a bolded lead, like '- **What was wrong.** What changed.'"
     if grep -q "$EM_DASH" "$f"; then
         fail "$f contains an em dash"

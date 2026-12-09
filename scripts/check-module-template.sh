@@ -97,11 +97,11 @@ dotnet build --no-restore --configuration Release
 
 # The module packs the way the packaging tests expect a module to pack: with a README and an icon.
 dotnet pack "src/$SAMPLE/$SAMPLE.csproj" --no-build --configuration Release -o "$WORK/sample-out"
-unzip -Z1 "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" | grep -qx 'README.md' \
+unzip -Z1 "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" | grep -x 'README.md' >/dev/null \
   || { echo "::error::The generated module's package has no README."; exit 1; }
-unzip -Z1 "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" | grep -qx 'icon.png' \
+unzip -Z1 "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" | grep -x 'icon.png' >/dev/null \
   || { echo "::error::The generated module's package has no icon."; exit 1; }
-unzip -p "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" "$SAMPLE.nuspec" | grep -q 'barakocms-module' \
+unzip -p "$WORK/sample-out/$SAMPLE.0.1.0.nupkg" "$SAMPLE.nuspec" | grep 'barakocms-module' >/dev/null \
   || { echo "::error::The generated module's package does not carry the barakocms-module tag."; exit 1; }
 
 if [ "${BARAKO_TEMPLATE_SKIP_TESTS:-0}" = "1" ]; then
