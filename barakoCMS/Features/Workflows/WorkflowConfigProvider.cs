@@ -214,7 +214,7 @@ internal sealed class WorkflowConfigProvider(
             }
 
             held.AddRange(unreadable.Select(b => $"action {i} ({action.Type}) has a branch '{b}' that cannot be read, so it is left out."));
-            actions.Add(new WorkflowAction { Type = action.Type, Label = action.Label, Parameters = parameters, OnFailure = action.OnFailure });
+            actions.Add(new WorkflowAction { Type = action.Type, Label = action.Label, Parameters = parameters, OnFailure = ShownPolicy(action) });
         }
 
         // A schedule workflow has no events of its own: its stored trigger is derived from its name.
@@ -227,6 +227,18 @@ internal sealed class WorkflowConfigProvider(
             string.IsNullOrWhiteSpace(workflow.ScheduleTimeZone) ? null : workflow.ScheduleTimeZone,
             string.IsNullOrWhiteSpace(workflow.ScheduleCatchUp) ? null : workflow.ScheduleCatchUp);
         return (config, held);
+    }
+
+    /// <summary>
+    /// The policy a document shows: left out when it is the default for the action's type (Continue,
+    /// and Halt for a Wait). A definition stored with the default written, one stored without it, and a
+    /// document that leaves it out all read the same, so a round trip changes nothing and an exported
+    /// document has no line per action for it.
+    /// </summary>
+    private static WorkflowFailurePolicy? ShownPolicy(WorkflowAction action)
+    {
+        var resolved = Actions.WaitAction.PolicyOf(action);
+        return resolved == Actions.WaitAction.PolicyOf(new WorkflowAction { Type = action.Type }) ? null : resolved;
     }
 
     private static void CopyCronSchedule(WorkflowConfig config, WorkflowDefinition workflow)
