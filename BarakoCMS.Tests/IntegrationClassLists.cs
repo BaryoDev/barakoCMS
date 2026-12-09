@@ -383,6 +383,8 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Workflows.CreateWorkflowRequestTests"] = "Features/Workflows/CreateWorkflowRequestTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.CreatedRefTests"] = "Features/Workflows/CreatedRefTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.DateFieldQuerySpikeTests"] = "Features/Workflows/DateFieldQuerySpikeTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.ForEachActionTests"] = "Features/Workflows/ForEachActionTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.ForEachSaveTests"] = "Features/Workflows/ForEachSaveTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.OutboxLeaseTests"] = "Features/Workflows/OutboxLeaseTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.PublishActionTests"] = "Features/Workflows/PublishActionTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.RunDismissalAuditTests"] = "Features/Workflows/RunDismissalAuditTests.cs",

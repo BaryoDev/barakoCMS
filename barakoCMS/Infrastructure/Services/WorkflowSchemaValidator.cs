@@ -32,6 +32,18 @@ public interface IWorkflowSchemaValidator
     /// </remarks>
     Task<WorkflowValidationResult> ValidateAsync(WorkflowDefinition workflow, CancellationToken ct = default)
         => Task.FromResult(Validate(workflow, ct));
+
+    /// <summary>
+    /// The same, for a workflow saved together with others, as a configuration document does. The
+    /// workflows a ForEach step starts are looked for among <paramref name="whole"/>, every workflow
+    /// the tenant will hold once the document is applied, and not only among the stored ones.
+    /// </summary>
+    /// <remarks>
+    /// The default ignores <paramref name="whole"/>, so an existing implementor still compiles.
+    /// </remarks>
+    Task<WorkflowValidationResult> ValidateAsync(
+        WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct = default)
+        => ValidateAsync(workflow, ct);
 }
 
 /// <summary>
@@ -473,12 +485,17 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// spelling is handed back in <see cref="WorkflowValidationResult.NormalisedTriggerEvent"/> for
     /// the caller to store.
     /// </remarks>
-    public async Task<WorkflowValidationResult> ValidateAsync(WorkflowDefinition workflow, CancellationToken ct = default)
+    public Task<WorkflowValidationResult> ValidateAsync(WorkflowDefinition workflow, CancellationToken ct = default) =>
+        ValidateAsync(workflow, null, ct);
+
+    public async Task<WorkflowValidationResult> ValidateAsync(
+        WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct = default)
     {
         var result = Validate(workflow, ct);
         await AddTemplateWarningsAsync(workflow, result, ct);
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
+        await AddForEachErrorsAsync(workflow, whole, result, ct);
 
         var events = WorkflowTriggers.Events(workflow);
         if (!events.Any(e => WorkflowEvents.TransitionName(e) is { Length: > 0 }))
@@ -525,6 +542,22 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Refuses a ForEach step whose target workflow does not exist in this tenant, has a ForEach of
+    /// its own, cannot be started for an entry, or does not run on the type its query finds.
+    /// </summary>
+    private async Task AddForEachErrorsAsync(
+        WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, WorkflowValidationResult result, CancellationToken ct)
+    {
+        if (workflow.Actions is null) return;
+
+        foreach (var (field, message) in await ForEachTargets.RefusalsAsync(_session, workflow, whole, ct))
+        {
+            result.Errors.Add(new ValidationError { Field = field, Message = message });
+            result.IsValid = false;
+        }
     }
 
     /// <summary>
