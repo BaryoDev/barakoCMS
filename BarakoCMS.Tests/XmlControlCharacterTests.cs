@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests;
 /// refuses the feed. The title is stored directly, which is how a value the validator never saw
 /// reaches the feed.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class XmlControlCharacterTests
 {
     private readonly IntegrationTestFixture _factory;

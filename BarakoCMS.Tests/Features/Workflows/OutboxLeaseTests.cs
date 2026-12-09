@@ -9,7 +9,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class OutboxLeaseTests
 {
     private readonly IntegrationTestFixture _fixture;
