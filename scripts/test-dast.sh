@@ -242,6 +242,8 @@ NOT_SKIPPED=(
   "POST /api/users/{userId}/unblock|admin only: needs ManageUsers or SuperAdmin"
   "POST /api/users/{userId}/mfa/reset|admin only: needs ManageUsers or SuperAdmin"
   "POST /api/users/{userId}/password|admin only: needs ManageUsers or SuperAdmin"
+  "DELETE /api/users/{userId}/passkeys|admin only: needs ManageUsers or SuperAdmin"
+  "DELETE /api/users/{userId}/passkeys/{passkeyId}|admin only: needs ManageUsers or SuperAdmin"
   "DELETE /api/users/{id}/sessions|admin only: needs ManageUsers or SuperAdmin"
   "DELETE /api/users/{id}/sessions/{sessionId}|admin only: needs ManageUsers or SuperAdmin"
 )

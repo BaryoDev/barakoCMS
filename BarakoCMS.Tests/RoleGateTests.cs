@@ -184,6 +184,9 @@ public class RoleGateTests
         new("DELETE", "/api/users/{userId}/roles/{roleId}", $"/api/users/{NotAGuid}/roles/{NotAGuid}"),
         new("POST", "/api/users/{userId}/password", $"/api/users/{NotAGuid}/password"),
         new("POST", "/api/users/{userId}/mfa/reset", $"/api/users/{NotAGuid}/mfa/reset"),
+        new("GET", "/api/users/{userId}/passkeys", $"/api/users/{NotAGuid}/passkeys"),
+        new("DELETE", "/api/users/{userId}/passkeys", $"/api/users/{NotAGuid}/passkeys"),
+        new("DELETE", "/api/users/{userId}/passkeys/{passkeyId}", $"/api/users/{NotAGuid}/passkeys/{NotAGuid}"),
         new("POST", "/api/users/{userId}/block", $"/api/users/{NotAGuid}/block"),
         new("POST", "/api/users/{userId}/unblock", $"/api/users/{NotAGuid}/unblock"),
         // to before from: the endpoint answers 400 from its own range check, before any ledger read.
