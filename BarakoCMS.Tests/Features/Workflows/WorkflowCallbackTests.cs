@@ -795,7 +795,9 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
         paused.Status.Should().Be(HttpStatusCode.NotFound);
         paused.Hash.Should().Be(unknown.Hash);
-        _logs.ToList().Should().Contain(l => l.Contains($"Refused POST /api/workflow-callbacks/{tenant}/{{id}}"), "the paused tenant refusal logs the masked path");
+        // The callback route is tenantless, so the tenant middleware does not refuse a paused tenant here
+        // (and logs no "Refused" line): the receiver answers, and the request log holds the masked path.
+        _logs.ToList().Should().Contain(l => l.Contains($"HTTP POST /api/workflow-callbacks/{tenant}/{{id}} responded 404"), "the request log names the route and not the id");
         _logs.ToList().Should().NotContain(l => l.Contains(id, StringComparison.Ordinal));
         (await LoadAsync(run.Id, tenant)).Actions[0].Wait!.ResumedBy.Should().BeNull();
     }

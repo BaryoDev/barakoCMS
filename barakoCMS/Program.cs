@@ -49,6 +49,7 @@ if (!preserveStaticLogger)
     Log.Logger = new LoggerConfiguration()
         .ReadFrom.Configuration(builder.Configuration)
         .Enrich.FromLogContext()
+        .Enrich.With<barakoCMS.Infrastructure.Logging.RequestPathEnricher>()
         .WriteTo.Console()
         .CreateLogger();
 }
@@ -59,6 +60,7 @@ builder.Host.UseSerilog((context, services, configuration) =>
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
+        .Enrich.With<barakoCMS.Infrastructure.Logging.RequestPathEnricher>()
         .WriteTo.Console();
 
     if (context.Configuration.GetValue<bool>("Serilog:WriteToFile"))

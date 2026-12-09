@@ -37,17 +37,21 @@ internal static class LogSafe
     /// </remarks>
     public static string Path(string? path)
     {
-        const string prefix = "/api/workflow-callbacks/";
-
-        if (path is not null && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        if (IsCallbackPath(path))
         {
-            var rest = path[prefix.Length..];
+            var rest = path![CallbackPrefix.Length..];
             var slash = rest.IndexOf('/');
-            return Value(slash < 0 ? path : prefix + rest[..slash] + "/{id}");
+            return Value(slash < 0 ? CallbackPrefix + "{id}" : CallbackPrefix + rest[..slash] + "/{id}");
         }
 
         return Value(path);
     }
+
+    private const string CallbackPrefix = "/api/workflow-callbacks/";
+
+    /// <summary>Whether a path is under the workflow callback route, in any casing.</summary>
+    public static bool IsCallbackPath(string? path) =>
+        path is not null && path.StartsWith(CallbackPrefix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Strips control characters and caps the length.</summary>
     public static string Value(string? value)
