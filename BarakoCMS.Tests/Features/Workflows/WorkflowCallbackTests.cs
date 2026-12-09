@@ -1198,8 +1198,16 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     /// <summary>Every message and property of every log event the host writes, as text.</summary>
     private sealed class CapturingSink(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogEventSink
     {
-        public void Emit(LogEvent logEvent) =>
-            lines.Enqueue($"{logEvent.RenderMessage()} {string.Join(' ', logEvent.Properties.Select(p => $"{p.Key}={p.Value}"))} {logEvent.Exception}");
+        // Literal rendering, so a string property is not wrapped in quotes in the message text.
+        private static readonly Serilog.Formatting.Display.MessageTemplateTextFormatter Literal = new("{Message:lj}");
+
+        public void Emit(LogEvent logEvent)
+        {
+            using var message = new StringWriter();
+            Literal.Format(logEvent, message);
+            var properties = string.Join(' ', logEvent.Properties.Select(p => $"{p.Key}={(p.Value is ScalarValue { Value: { } raw } ? raw : p.Value)}"));
+            lines.Enqueue($"{message} {properties} {logEvent.Exception}");
+        }
     }
 
     /// <summary>A body that reports no length, so the size has to be counted as it is read.</summary>
