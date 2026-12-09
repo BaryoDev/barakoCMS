@@ -71,7 +71,7 @@ internal sealed class SingleAppendAdvancingContentWriter : IContentWriter
 /// field follows the lifecycle rule change-status already applies, and a rollback refuses to
 /// overwrite an entry that changed after it was read.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class StatusChangeGuardTests
 {
     private readonly IntegrationTestFixture _factory;

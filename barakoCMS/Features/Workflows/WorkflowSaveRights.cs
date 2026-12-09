@@ -24,7 +24,7 @@ namespace barakoCMS.Features.Workflows;
 /// </remarks>
 internal static class WorkflowSaveRights
 {
-    private static readonly string[] Branches = ["ThenActions", "ElseActions"];
+    private static readonly string[] Branches = ["ThenActions", "ElseActions", "OnTimeout"];
 
     /// <summary>The rights the user lacks, each said in a sentence. Empty when they hold them all.</summary>
     /// <param name="whole">
@@ -452,7 +452,8 @@ internal static class WorkflowSaveRights
     internal static IEnumerable<WorkflowAction> Expand(WorkflowAction action)
     {
         yield return action;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)) yield break;
+        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) yield break;
 
         foreach (var (name, json) in action.Parameters)
         {

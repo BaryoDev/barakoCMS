@@ -176,6 +176,37 @@ internal partial class WorkflowProjection : EventProjection
         using var origin = OriginOf(e);
         await ProcessEventAsync(
             barakoCMS.Models.WorkflowEvents.ForTransition(e.Data.Transition), e.Data.Id, e.TenantId, e.Sequence, ops);
+        await SignalEntryStateAsync(e, ct);
+    }
+
+    /// <summary>
+    /// Wakes the runs parked on this entry reaching the state the transition ended in.
+    /// </summary>
+    /// <remarks>
+    /// One indexed read by the entry's id, so an entry nothing waits on costs one query. Nothing but a
+    /// shutdown escapes, and a failure is logged and left: the wait still ends at its deadline, and
+    /// the check made when a wait is stored covers a transition that came before it. Not kept as a
+    /// missed trigger, since a replay would signal after the fact, which the event's time guards
+    /// against anyway.
+    /// </remarks>
+    private async Task SignalEntryStateAsync(IEvent<barakoCMS.Events.ContentTransitioned> e, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScopeForTenant(e.TenantId);
+            var waits = scope.ServiceProvider.GetRequiredService<barakoCMS.Core.Interfaces.IWorkflowWaits>();
+            await waits.SignalAsync(
+                EntryStateWaitTrigger.KindName, EntryStateWaitTrigger.KeyOf(e.Data.Id), e.Data.ToState, e.Timestamp, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var logger = _serviceProvider.GetService<ILogger<WorkflowProjection>>();
+            logger?.LogError(ex, "WorkflowProjection could not wake the runs waiting on content {ContentId} in tenant {TenantId}", e.Data.Id, e.TenantId);
+        }
     }
 
     /// <summary>

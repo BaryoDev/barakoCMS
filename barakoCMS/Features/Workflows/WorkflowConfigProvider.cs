@@ -533,10 +533,11 @@ internal sealed class WorkflowConfigProvider(
 
         var workflowId = workflow.Id;
         var queued = await session.Query<WorkflowRun>()
-            .CountAsync(r => r.WorkflowDefinitionId == workflowId && (r.Status == RunStatus.Pending || r.Status == RunStatus.Running), ct);
+            .CountAsync(r => r.WorkflowDefinitionId == workflowId
+                && (r.Status == RunStatus.Pending || r.Status == RunStatus.Running || r.Status == RunStatus.Parked), ct);
         if (queued > 0)
         {
-            return $"workflow '{workflow.Name}' has {queued} runs queued or running. Switch it off and let them finish, "
+            return $"workflow '{workflow.Name}' has {queued} runs queued, running or waiting. Switch it off and let them finish, "
                    + "or delete it with DELETE /api/workflows/{id}, which cancels them.";
         }
 

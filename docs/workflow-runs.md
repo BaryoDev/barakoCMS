@@ -420,6 +420,56 @@ nothing and records nothing.
 A cancel and the runner claiming the same run cannot both be saved. If the runner got there first the
 cancel answers 409 and can be sent again for what is left.
 
+## Waiting for an entry
+
+A `Wait` step parks the run until an entry reaches a lifecycle state, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
+
+```json
+{ "Type": "Wait", "Parameters": {
+    "Until": "EntryState", "State": "Approved", "Timeout": "48h",
+    "OnTimeout": "[{\"Type\":\"Email\",\"Parameters\":{\"To\":\"admin@example.com\",\"Subject\":\"Still waiting\",\"Body\":\"No decision yet.\"}}]" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `Timeout` | Required. A whole number and `m`, `h` or `d`: `30m`, `48h`, `7d`. At least 1 minute and at most 30 days. A save naming more is refused with a 400, and so is one with no unit. |
+| `Until` | Required. The trigger. Core ships one, `EntryState`. `GET /api/workflows/actions` lists the step with these parameters. |
+| `State` | Required for `EntryState`. A state the entry's content type declares. |
+| `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. |
+| `OnTimeout` | Optional. A list of child actions as a `Conditional` branch holds, run when the deadline passes first. Without it the step fails when the deadline passes. |
+
+What the step does:
+
+- If the entry is already in the state, the step succeeds at once and the run does not park.
+- Otherwise the attempt becomes `Parked` and the run `Parked`. A parked step holds no lease and no slot, and nothing after it is offered. It is stored with the run, so a restart loses nothing.
+- When the entry reaches the state, the step is called again and succeeds with the output `result` set to `ConditionMet`. The steps after it run as usual.
+- When the deadline passes first, the runner claims the step the way it claims any step. The `OnTimeout` steps run, and the step succeeds with `result` set to `TimedOut` if they all do. Without `OnTimeout` the step fails, for good, with a message that says it timed out, and its `onFailure` policy decides whether the steps after it run.
+- The condition and the deadline can arrive together. Each is one write of the run, and a run is saved with its version, so one write lands and the other finds the step no longer parked. The step is resumed once.
+
+An entry is found as the transition happens. The projection that observes `ContentTransitioned` signals the runs waiting on that entry, by an indexed read on the entry's id, so an entry nothing waits on costs one query. A transition recorded before the wait began does not resume it, and the check made when the step first runs and again once the park is stored covers a transition that landed in between. A signal the projection could not deliver is logged and the wait still ends at its deadline.
+
+Two bounds, both with a reason in the answer:
+
+| Bound | Where | What happens |
+| --- | --- | --- |
+| Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
+| Most waiting runs per tenant, `Workflows:MaxWaitingRuns`, default 1000 (1 to 100000) | When the step would park | The step fails for good with a message that says the tenant already has that many runs waiting. A tenant that parks at the same moment from two nodes can pass the bound by the number of nodes, and no further. |
+
+A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-runs/{id}` with the status `Parked`, and `status=Parked` filters to them. `statusCounts` has a `Parked` count. The run, and the action that is parked, carry `wait`: `kind`, a `description` of what it waits for, the `expect`ed value, the `deadline` and `parkedAt`, and once it ended `resumedBy` (`ConditionMet` or `TimedOut`) and `resumedAt`. The key a signal finds the wait by is not served. A parked run can be cancelled like any run. Deleting its workflow cancels it, and switching the workflow off cancels it when the runner next reaches it, which for a waiting run is its deadline. Its action cannot be retried while it waits.
+
+A `Wait` cannot be the undo of another step. A `Wait` inside a `Conditional` branch cannot park, since the branch runs inside one attempt: it fails the branch, and the failure shows at run time, not at save. Put the `Wait` at the top level of the workflow. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
+
+### Writing a trigger in a module
+
+`EntryState` is one `IWorkflowWaitTrigger`. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
+
+```csharp
+public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
+    waits.Add<PaymentSettledTrigger>("Payments.Settled");
+```
+
+The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed.
+
 ## Watching the runner
 
 The queue and the runner publish to `/metrics`, the Prometheus endpoint, which needs

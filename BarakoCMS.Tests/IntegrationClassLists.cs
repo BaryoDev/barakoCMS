@@ -459,6 +459,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Workflows.WorkflowTriggerContentTypesTests"] = "Features/Workflows/WorkflowTriggerContentTypesTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowTriggerEventsTests"] = "Features/Workflows/WorkflowTriggerEventsTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowUpdateTests"] = "Features/Workflows/WorkflowUpdateTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.WorkflowWaitTests"] = "Features/Workflows/WorkflowWaitTests.cs",
         ["BarakoCMS.Tests.FeedEscapingTests"] = "FeedEscapingTests.cs",
         ["BarakoCMS.Tests.FeedTests"] = "FeedTests.cs",
         ["BarakoCMS.Tests.FieldDefaultValueTests"] = "FieldDefaultValueTests.cs",

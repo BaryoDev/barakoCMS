@@ -56,12 +56,15 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private readonly bool _allowInsecureSignedUrls;
     private readonly WorkflowTriggerRegistry _triggers;
     private readonly WorkflowExecutors _executors;
+    private readonly IReadOnlyList<IWorkflowWaitTrigger> _waitTriggers;
 
     /// <summary>The validator the host builds, which also accepts the triggers modules registered.</summary>
+    /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the one core ships.</param>
     internal WorkflowSchemaValidator(
         IWorkflowPluginRegistry pluginRegistry, IQuerySession session, IConfiguration? configuration, WorkflowTriggerRegistry triggers,
-        WorkflowExecutors executors)
+        WorkflowExecutors executors, IEnumerable<IWorkflowWaitTrigger>? waitTriggers = null)
     {
+        _waitTriggers = waitTriggers?.ToList() ?? [new EntryStateWaitTrigger(session)];
         _executors = executors;
         _pluginRegistry = pluginRegistry;
         _session = session;
@@ -327,8 +330,9 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static bool IsBranch(string? actionType, string name) =>
-        actionType == "Conditional"
-        && (name.Equals("ThenActions", StringComparison.OrdinalIgnoreCase) || name.Equals("ElseActions", StringComparison.OrdinalIgnoreCase));
+        (actionType == "Conditional"
+            && (name.Equals("ThenActions", StringComparison.OrdinalIgnoreCase) || name.Equals("ElseActions", StringComparison.OrdinalIgnoreCase)))
+        || (actionType == "Wait" && name.Equals("OnTimeout", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// A branch's text with the attachments of its child emails left out. A step output named there
@@ -854,7 +858,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         return (transitionValid, spelling);
     }
 
-    private static readonly string[] ConditionalBranches = ["ThenActions", "ElseActions"];
+    private static readonly string[] ConditionalBranches = ["ThenActions", "ElseActions", "OnTimeout"];
 
     /// <summary>
     /// Refuses an onFailure on a child of a Conditional, in either branch.
@@ -870,7 +874,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseChildPolicies(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action.Parameters is null) return;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)) return;
+        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) return;
 
         foreach (var (name, json) in action.Parameters)
         {
@@ -1006,6 +1011,17 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         var undoPrefix = $"{fieldPrefix}.compensate";
+        if (string.Equals(undo.Type, "Wait", StringComparison.Ordinal))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{undoPrefix}.type",
+                Message = "A compensation runs once and cannot wait, so it cannot be a Wait"
+            });
+            result.IsValid = false;
+            return;
+        }
+
         if (string.Equals(undo.Type, "Conditional", StringComparison.Ordinal))
         {
             result.Errors.Add(new ValidationError
@@ -1134,6 +1150,40 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     {
         ValidateWebhookParameters(action, fieldPrefix, result);
         ValidateCreateEntryParameters(action, fieldPrefix, result);
+        ValidateWaitParameters(action, fieldPrefix, result);
+    }
+
+    /// <summary>
+    /// A Wait's timeout is a whole number and m, h or d within the bound, <c>Until</c> names a trigger
+    /// that is registered, and the trigger refuses what it cannot wait on. Missing parameters are
+    /// reported with the required ones.
+    /// </summary>
+    private void ValidateWaitParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (action.Type != "Wait") return;
+
+        var parameters = action.Parameters ?? [];
+
+        if (parameters.GetValueOrDefault(barakoCMS.Features.Workflows.Actions.WaitAction.TimeoutParameter) is { } timeout
+            && !string.IsNullOrWhiteSpace(timeout)
+            && !WorkflowWaitLimits.TryParseTimeout(timeout, out _, out var problem))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{barakoCMS.Features.Workflows.Actions.WaitAction.TimeoutParameter}", Message = problem! });
+            result.IsValid = false;
+        }
+
+        if (parameters.GetValueOrDefault(barakoCMS.Features.Workflows.Actions.WaitAction.UntilParameter) is not { } until || string.IsNullOrWhiteSpace(until)) return;
+
+        var trigger = _waitTriggers.FirstOrDefault(t => string.Equals(t.Kind, until.Trim(), StringComparison.Ordinal));
+        var errors = trigger is null
+            ? [$"Until must be one of: {string.Join(", ", _waitTriggers.Select(t => t.Kind).Order(StringComparer.Ordinal))}"]
+            : trigger.Validate(parameters);
+
+        foreach (var message in errors)
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{barakoCMS.Features.Workflows.Actions.WaitAction.UntilParameter}", Message = message });
+            result.IsValid = false;
+        }
     }
 
     private static void ValidateCreateEntryParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)

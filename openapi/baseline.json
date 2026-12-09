@@ -9878,6 +9878,15 @@
                 "$ref": "#/components/schemas/BarakoCMSModelsAttemptStatus"
               }
             ]
+          },
+          "wait": {
+            "description": "What the action waits for, or waited for, once it has parked. Null for an action that never did.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowRunsWaitResponse"
+              }
+            ]
           }
         },
         "type": "object"
@@ -10143,6 +10152,15 @@
             "nullable": true,
             "type": "string"
           },
+          "wait": {
+            "description": "What a parked run waits for and until when. Null for a run that is not parked. The wait of an\naction that was resumed is on the action.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowRunsWaitResponse"
+              }
+            ]
+          },
           "workflowDefinitionId": {
             "format": "guid",
             "type": "string"
@@ -10174,6 +10192,51 @@
             "description": "Runs created in the bucket, of any status.",
             "format": "int32",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowRunsWaitResponse": {
+        "additionalProperties": false,
+        "description": "What a step waits for. The key a signal finds it by is not served: it can be an entry id or another\nmodule's reference, and the description says what the wait is for.",
+        "properties": {
+          "deadline": {
+            "description": "When the wait ends if nothing resumed the run first.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "What the step waits for, in a sentence.",
+            "type": "string"
+          },
+          "expect": {
+            "description": "The value it waits to see, such as the state, or null for any.",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "The wait trigger, such as EntryState.",
+            "type": "string"
+          },
+          "parkedAt": {
+            "description": "When the run was parked.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "resumedAt": {
+            "description": "When the wait ended. Null while it is open.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "resumedBy": {
+            "description": "The name of a WorkflowResume: what ended the wait. Null while it is open.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsWorkflowResume"
+              }
+            ]
           }
         },
         "type": "object"
@@ -11801,7 +11864,8 @@
           "Failed",
           "Unknown",
           "Skipped",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ],
         "type": "string",
         "x-enumNames": [
@@ -11811,7 +11875,8 @@
           "Failed",
           "Unknown",
           "Skipped",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ]
       },
       "BarakoCMSModelsCompensationStatus": {
@@ -14479,7 +14544,8 @@
           "Succeeded",
           "Failed",
           "PartiallyFailed",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ],
         "type": "string",
         "x-enumNames": [
@@ -14488,7 +14554,8 @@
           "Succeeded",
           "Failed",
           "PartiallyFailed",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ]
       },
       "BarakoCMSModelsSensitivityLevel": {
@@ -14959,6 +15026,18 @@
         "x-enumNames": [
           "Continue",
           "Halt"
+        ]
+      },
+      "BarakoCMSModelsWorkflowResume": {
+        "description": "Why a parked step was resumed.",
+        "enum": [
+          "ConditionMet",
+          "TimedOut"
+        ],
+        "type": "string",
+        "x-enumNames": [
+          "ConditionMet",
+          "TimedOut"
         ]
       },
       "BarakoCMSModelsWorkflowValidationResult": {

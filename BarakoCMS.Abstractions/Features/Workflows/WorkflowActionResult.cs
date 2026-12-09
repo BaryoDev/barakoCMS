@@ -82,6 +82,25 @@ public sealed record WorkflowActionResult
     /// <summary>The entries the action created, or null when it reported none.</summary>
     public IReadOnlyList<barakoCMS.Models.CreatedRef>? Created { get; private init; }
 
+    /// <summary>
+    /// What the step waits for, when it parked the run with <see cref="Park"/>. Null for every other
+    /// outcome.
+    /// </summary>
+    /// <remarks>
+    /// A parked result is neither a success nor a failure: <see cref="Succeeded"/> is false and
+    /// <see cref="Retryable"/> is false. Only the runner can park a run, and it does so for a step of
+    /// the run itself. A step that runs inside another step, such as a branch of a Conditional, cannot
+    /// wait, and its caller reads a parked result as a permanent failure.
+    /// </remarks>
+    public barakoCMS.Models.WorkflowWait? Wait { get; private init; }
+
+    /// <summary>Whether the step parked the run. True exactly when <see cref="Wait"/> is set.</summary>
+    public bool Parked => Wait is not null;
+
+    /// <summary>What <see cref="Error"/> says on a parked result, for a caller that cannot park.</summary>
+    public const string ParkedError =
+        "The step waits for something, and only a step of the run itself may wait, not one inside another step.";
+
     /// <summary>The action completed.</summary>
     public static WorkflowActionResult Success() => new(true, null, retryable: false);
 
@@ -99,6 +118,25 @@ public sealed record WorkflowActionResult
     public static WorkflowActionResult Success(IReadOnlyDictionary<string, string>? outputs, IReadOnlyList<barakoCMS.Models.CreatedRef> created) =>
         new WorkflowActionResult(true, null, retryable: false,
             outputs is null ? null : new Dictionary<string, string>(outputs, StringComparer.Ordinal)) { Created = [.. created] };
+
+    /// <summary>
+    /// The step cannot finish yet. The run is parked until what it waits for happens or the deadline
+    /// passes, holds no lease while it waits, and the same step is called again when it is resumed.
+    /// </summary>
+    /// <param name="wait">
+    /// What the step waits for and the deadline. The deadline must be after now and no further than
+    /// 30 days out, and the kind and key must be set, or the runner records a permanent failure in
+    /// place of parking.
+    /// </param>
+    /// <remarks>
+    /// On the second call <see cref="WorkflowContext.Resumed"/> says why the run was resumed, and the
+    /// step returns its real outcome. A step that parks again on the second call is refused.
+    /// </remarks>
+    public static WorkflowActionResult Park(barakoCMS.Models.WorkflowWait wait)
+    {
+        ArgumentNullException.ThrowIfNull(wait);
+        return new WorkflowActionResult(false, ParkedError, retryable: false) { Wait = wait };
+    }
 
     /// <summary>The action did not complete, for the stated reason.</summary>
     /// <param name="error">

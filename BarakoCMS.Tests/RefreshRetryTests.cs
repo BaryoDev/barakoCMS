@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests;
 /// A refresh answer lost on the network can be retried once with the same token inside a short
 /// window, without revoking every session (#1391). Anything else is reuse, as before.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RefreshRetryTests(IntegrationTestFixture factory)
 {
     private const string Password = "P@ssword123!Ab";

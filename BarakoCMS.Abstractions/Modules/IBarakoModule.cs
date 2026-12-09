@@ -225,6 +225,17 @@ public interface IBarakoModule
     void ConfigureWorkflowActions(IModuleWorkflowActions actions) { }
 
     /// <summary>
+    /// Add the wait triggers this module provides for the <c>Wait</c> step. Optional. Each kind
+    /// starts with this module's <see cref="Name"/> and a dot, for example <c>Shop.OrderPaid</c>.
+    /// </summary>
+    /// <remarks>
+    /// Called once, when the host adds modules at startup. A kind outside the prefix, one core owns
+    /// or one already added stops the host with an error naming this module and the kind. The module
+    /// resumes the runs parked on it with <see cref="barakoCMS.Core.Interfaces.IWorkflowWaits"/>.
+    /// </remarks>
+    void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) { }
+
+    /// <summary>
     /// Add middleware to the request pipeline, at the one position core gives modules.
     /// </summary>
     /// <remarks>

@@ -349,7 +349,7 @@ internal sealed class DeleteWorkflowEndpoint(
 
         var queued = await session.Query<WorkflowRun>()
             .Where(r => r.WorkflowDefinitionId == workflowId
-                && (r.Status == RunStatus.Pending || r.Status == RunStatus.Running))
+                && (r.Status == RunStatus.Pending || r.Status == RunStatus.Running || r.Status == RunStatus.Parked))
             .OrderBy(r => r.CreatedAt)
             .Take(MaxRunsCancelled + 1)
             .Select(r => r.Id)
@@ -375,7 +375,7 @@ internal sealed class DeleteWorkflowEndpoint(
 
             // Looked at again, because the run may have finished since the query above listed it.
             // A run that succeeded or failed in between is history and is not marked cancelled.
-            if (run is null || run.Status is not (RunStatus.Pending or RunStatus.Running)) continue;
+            if (run is null || run.Status is not (RunStatus.Pending or RunStatus.Running or RunStatus.Parked)) continue;
 
             run.Cancel(now);
             session.Update(run);

@@ -34,6 +34,10 @@ public class PublicSurfaceTests
         "barakoCMS.Features.Workflows.IWorkflowAction",
         "barakoCMS.Features.Workflows.WorkflowActionResult",
         "barakoCMS.Features.Workflows.WorkflowContext",
+        // A module registers a wait trigger the way it registers an action, and the trigger hands the
+        // runner a WorkflowWaitTarget saying what to wait for.
+        "barakoCMS.Features.Workflows.IWorkflowWaitTrigger",
+        "barakoCMS.Features.Workflows.WorkflowWaitTarget",
     ];
 
     // Without this the two fields can silently become one assembly again, and every assertion below

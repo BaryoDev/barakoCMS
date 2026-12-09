@@ -67,7 +67,7 @@ internal sealed class LifecycleWorkflowRunScanner : ILifecycleScanner
         }
 
         var open = await session.Query<WorkflowRun>()
-            .Where(r => r.Status == RunStatus.Pending || r.Status == RunStatus.Running
+            .Where(r => r.Status == RunStatus.Pending || r.Status == RunStatus.Running || r.Status == RunStatus.Parked
                 || r.Compensation == RunCompensation.Compensating)
             .ToListAsync(ct);
         var blockers = new List<LifecycleBlocker>();
