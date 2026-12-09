@@ -1128,6 +1128,11 @@ internal sealed class WorkflowRunner(
             return NoHandler(handlers, actionType);
         }
 
+        if (await RefusedAsRunAsAsync(scope.ServiceProvider, run, ct) is { } refused)
+        {
+            return refused;
+        }
+
         // Resolved from the scope, not a separately opened store.LightweightSession(tenantId), and
         // not disposed here: an IWorkflowAction is constructed from this same scope (the handler
         // lookup above already built one, for every registered action type that could be built) and receives this exact
@@ -1158,6 +1163,7 @@ internal sealed class WorkflowRunner(
         try
         {
             var variables = scope.ServiceProvider.GetRequiredService<ITemplateVariableExtractor>();
+            ScheduledRunIdentity.Act(variables, run.RunAsUserId);
             var (parameters, credentialError) = barakoCMS.Features.Workflows.Actions.WebhookSigning.UnprotectCredentials(
                 stored, scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Security.ISecretProtector>());
 
@@ -1183,14 +1189,7 @@ internal sealed class WorkflowRunner(
 
             Stamp(resolved, run, idempotencyKey, attemptsSoFar, undo ? attempt.Ordinal : null);
 
-            var result = await handler.RunAsync(new WorkflowContext
-            {
-                Parameters = resolved,
-                Content = content,
-                TriggerEvent = run.TriggerEvent, EventSequence = run.TriggeringEventSequence,
-                TenantId = TenantScopes.SlugFor(tenantId),
-                Outputs = outputs, ProducedFiles = ActionOutputs.KeptFiles(run), Ordinal = attempt.Ordinal, Undoing = undo,
-            }, ct);
+            var result = await handler.RunAsync(ContextOf(run, attempt, undo, tenantId, resolved, content, outputs), ct);
             timer.Stop();
 
             if (result.Succeeded)
@@ -1211,6 +1210,36 @@ internal sealed class WorkflowRunner(
             timer.Stop();
             return Crashed(ex, actionType, run, timer.ElapsedMilliseconds);
         }
+    }
+
+    private static WorkflowContext ContextOf(
+        WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId, Dictionary<string, string> resolved,
+        barakoCMS.Models.Content content, IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> outputs) => new()
+    {
+        Parameters = resolved,
+        Content = content,
+        TriggerEvent = run.TriggerEvent, EventSequence = run.TriggeringEventSequence,
+        TenantId = TenantScopes.SlugFor(tenantId),
+        Outputs = outputs, ProducedFiles = ActionOutputs.KeptFiles(run), Ordinal = attempt.Ordinal, Undoing = undo,
+        RunAs = run.RunAsUserId,
+    };
+
+    /// <summary>
+    /// The failure to record instead of running an attempt of a scheduled run whose user may no longer
+    /// do what its steps do, or null when the run may go on. Asked of every attempt, undo included.
+    /// </summary>
+    /// <remarks>
+    /// Permanent: the same user holds the same rights on a retry a moment later. The next scheduled
+    /// run asks again, so a right given back lets that run go through. Nothing the steps would write
+    /// has been written, since this comes before the action is built from its parameters.
+    /// </remarks>
+    private static async Task<Outcome?> RefusedAsRunAsAsync(IServiceProvider services, WorkflowRun run, CancellationToken ct)
+    {
+        if (run.RunAsUserId is not { } user) return null;
+
+        return await ScheduledRunIdentity.RefusalAsync(services, run, user, ct) is { } reason
+            ? new Outcome(AttemptStatus.Failed, reason, 0, Retryable: false)
+            : null;
     }
 
     /// <summary>The outcome of an action that threw.</summary>

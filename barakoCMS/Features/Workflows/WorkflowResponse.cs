@@ -52,6 +52,14 @@ internal sealed class WorkflowResponse
     public string? NotifyRoleOnFailure { get; init; }
 
     /// <summary>
+    /// The person who last saved the workflow, which is whom its runs on a schedule act as. Left out
+    /// when none is recorded: a workflow saved before this was kept, by a service principal, or from
+    /// the host's own configuration file.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? LastSavedBy { get; init; }
+
+    /// <summary>
     /// The placeholder warnings, on the response to a save: an array, empty when there are none.
     /// </summary>
     /// <remarks>
@@ -85,6 +93,7 @@ internal sealed class WorkflowResponse
         ScheduleTimeZone = w.Schedule is null ? null : w.ScheduleTimeZone ?? WorkflowSchedule.TenantZone,
         ScheduleCatchUp = w.Schedule is null ? null : w.ScheduleCatchUp ?? WorkflowSchedule.CatchUpOnce,
         NotifyRoleOnFailure = w.NotifyRoleOnFailure,
+        LastSavedBy = w.LastSavedBy,
     };
 }
 

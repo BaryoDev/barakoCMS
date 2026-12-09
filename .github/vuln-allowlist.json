@@ -463,5 +463,134 @@
     "images": [
       "pgvector/pgvector"
     ]
+  },
+  {
+    "id": "CVE-2026-136270",
+    "package": "libc6",
+    "reason": "glibc 2.39-0ubuntu8.12 in the newest mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra image (digest ec3eec86 on 2026-12-09, scanned with trivy); Ubuntu ships the fix in 2.39-0ubuntu8.13 but the image is not rebuilt yet, and a chiseled image has no package manager to upgrade it in place. Move the runtime pin when a rebuilt image exists.",
+    "expires": "2026-12-23",
+    "images": [
+      "scan/barako-cms",
+      "scan/barako-cms-decaf",
+      "ghcr.io/baryodev/barako-cms",
+      "ghcr.io/baryodev/barako-cms-decaf"
+    ]
+  },
+  {
+    "id": "CVE-2026-136270",
+    "package": "libc-bin",
+    "reason": "glibc 2.36-9+deb12u14 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.36-9+deb12u15 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-136270",
+    "package": "libc-l10n",
+    "reason": "glibc 2.36-9+deb12u14 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.36-9+deb12u15 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-136270",
+    "package": "locales",
+    "reason": "glibc 2.36-9+deb12u14 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.36-9+deb12u15 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "bsdutils",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "libblkid1",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "libfdisk1",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "libmount1",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "libsmartcols1",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "libuuid1",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "mount",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "util-linux",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-53613",
+    "package": "util-linux-extra",
+    "reason": "util-linux 2.38.1-5+deb12u3 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.38.1-5+deb12u4 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-136270",
+    "package": "libc6",
+    "reason": "glibc 2.36-9+deb12u14 in the newest pgvector/pgvector:pg16 image (digest e6d8e5e3, built 2026-10-31, scanned with trivy on 2026-12-09); Debian ships the fix in 2.36-9+deb12u15 but the image is not rebuilt yet. Move the pin when it is.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
   }
 ]

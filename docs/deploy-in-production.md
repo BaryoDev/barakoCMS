@@ -670,7 +670,7 @@ changes nothing until you set one. Each has `PermitLimit` (requests), `WindowSec
 | --- | --- | --- |
 | `RateLimiting:Global` | 100 in 60 seconds, queue 10 | every request, per client IP |
 | `RateLimiting:Auth` | 5 in 900 seconds, queue 0 | login, OTP and MFA, per client IP, or per visitor behind a renderer (see below) |
-| `RateLimiting:Auth:Renderer` | 100 in 900 seconds, queue 0 | the same sign-in routes, for every visitor of one renderer together. Counted only when the renderer key is set |
+| `RateLimiting:Auth:Renderer` | off | an optional ceiling on the same sign-in routes, for every visitor of one renderer together. Set `PermitLimit` to turn it on, with `WindowSeconds` 900 and queue 0 unless you set them. Counted only when the renderer key is set |
 | `RateLimiting:Refresh` | 60 in 900 seconds, queue 0 | token refresh, per client IP |
 | `RateLimiting:Batch` | 20 in 60 seconds, queue 0 | anonymous telemetry batches, per client IP |
 | `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP. A tenant's submission policy replaces the registration count for that tenant (see `docs/multi-tenancy.md`) |
@@ -729,18 +729,22 @@ otherwise per socket address. See `docs/social-sign-in.md`.
 
 The routes that use the `Auth` limit are login, OTP request and verify, magic link request and
 confirm (the page and the endpoint), MFA verify, MFA step-up and MFA disable. They follow the same
-rule for the visitor, with a ceiling of their own. A request with the renderer key and a valid
-`X-Barako-Visitor-IP` is counted per visitor against `RateLimiting:Auth`, so one viewer's retries do
-not block sign in for the other viewers of a site. Every such attempt is also counted against
-`RateLimiting:Auth:Renderer` (100 in 900 seconds by default), shared by all visitors of that
-renderer. The ceiling bounds a holder of the key over made-up addresses to its limit in each window,
-and a fixed window lets a burst through at the boundary of two windows, so up to twice the limit can
+rule for the visitor. A request with the renderer key and a valid `X-Barako-Visitor-IP` is counted
+per visitor against `RateLimiting:Auth`, on that visitor's own bucket, the way a direct sign in from
+their own address is counted. One viewer's retries do not block sign in for the other viewers of a
+site, and there is no shared ceiling by default, so a busy renderer does not turn real viewers away.
+Without the key, with no visitor header, or with one that is not a single IP literal, the request is
+counted against its socket IP as before. The lockout on the account itself applies either way.
+
+Set `RateLimiting__Auth__Renderer__PermitLimit` to add a ceiling for all visitors of the renderer
+together. It bounds a holder of the key who spreads guesses over made-up addresses to its limit in
+each window, and it is off until you set it. `WindowSeconds` then defaults to 900 and `QueueLimit` to
+0. A fixed window lets a burst through at the boundary of two windows, so up to twice the limit can
 be tried in a short span across one boundary. A visitor's own bucket is spent first, and a request
 the ceiling refuses takes nothing from the visitor's bucket, so refused retries do not use up the
-ceiling and a refusal by the ceiling costs the visitor nothing. Without the key, with no visitor
-header, or with one that is not a single IP literal, the request is counted against its socket IP as
-before. The lockout on the account itself does not change. Size the ceiling to the sign-in attempts
-your busiest renderer makes in 15 minutes.
+ceiling and a refusal by the ceiling costs the visitor nothing. If you set it, size it to the
+sign-in attempts your busiest renderer makes in 15 minutes, since viewers get 429 once it is spent.
+A `PermitLimit` of 0 leaves it off.
 
 The sign-in routes count an IPv6 visitor by its /64, as they count a socket address. The other
 renderer-aware limits (site share, lookup, by-host) count the exact address the renderer names.
@@ -767,7 +771,7 @@ proxy's forwarded header widens who can choose the client IP; the key is a secre
 holds.
 
 `RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket, the per-visitor
-sign in buckets with their ceiling, a wrong key, and the device a sign-in is judged as.
+sign in buckets with and without the optional ceiling, a wrong key, and the device a sign-in is judged as.
 
 ### Limits that are off until you set them
 

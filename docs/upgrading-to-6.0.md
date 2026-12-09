@@ -281,13 +281,25 @@ connectors and requests, and restore what you want to keep.
 **Sign-in behind a renderer is limited and device-checked per visitor ([#1542](https://github.com/BaryoDev/barakoCMS/pull/1542)).**
 This changes behaviour with no setting change on a deployment that already sets
 `RateLimiting:Renderer:Key`. A request that carries the key and one valid `X-Barako-Visitor-IP` is
-counted per visitor against `RateLimiting:Auth` (5 in 900 seconds), under a ceiling for all of the
-renderer's visitors, `RateLimiting:Auth:Renderer` (100 in 900 seconds). Raise it if your busiest
-renderer makes more sign-in attempts than that in 15 minutes. The device gate judges and records such
-a visitor by the visitor's address, so a device recorded on 5.x for the renderer's address no longer
+counted per visitor against `RateLimiting:Auth` (5 in 900 seconds), on that visitor's own bucket,
+with no shared ceiling. To bound a leaked renderer key, set `RateLimiting__Auth__Renderer__PermitLimit`
+and all of the renderer's visitors are also held to that limit together. The device gate judges and
+records such a visitor by the visitor's address, so a device recorded on 5.x for the renderer's address no longer
 matches. A request with the key and no valid visitor records no device. When the key is set the host
 refuses to start if an `IDeviceGate` registered after `AddBarakoCMS` replaces the wrapped one. A host
 with no renderer key sees none of this. See `docs/deploy-in-production.md`.
+
+**A workflow on a clock runs as the user who last saved it ([#835](https://github.com/BaryoDev/barakoCMS/issues/835)).**
+A workflow saved before 6.0 has no recorded saver, so its scheduled runs read as nobody, as before,
+and nothing about them changes. Once a person saves it again (a `POST`, a `PUT`, a configuration apply, or switching it on),
+the definition records that person, and from the next run it acts as them: a step is refused, and
+the run fails with the reason, if they no longer have the rights the steps need, are blocked or have
+left the tenant. Check who last saved each scheduled workflow (`lastSavedBy` on
+`GET /api/workflows`) before you rely on it. A workflow a person saved with a `ForEach` over data a
+visitor cannot read was refused before and now saves when that person may read it. Switching a
+workflow that runs on a clock on is now judged like a save and answers 403 with the missing rights,
+including for a service principal key, since a key has no user to hold the step rights. See
+`docs/workflow-runs.md`.
 
 **Registration is counted once its tenant is known ([#925](https://github.com/BaryoDev/barakoCMS/issues/925)).**
 `POST /api/auth/register` is held to `RateLimiting:Registration` per client address as before, with
