@@ -396,8 +396,13 @@ internal sealed partial class AggregateQuery(
     private async Task<(Scope? Scope, string? Refusal)> ScopeAsync(
         string contentType, User user, ClaimsPrincipal caller, CancellationToken ct)
     {
-        var definition = await session.Query<ContentTypeDefinition>()
-            .FirstOrDefaultAsync(d => d.Name == contentType, ct);
+        // The account's definition wins over a tenant's own of the same name, as it does for every
+        // other reader. A name that differs only by case is not matched here, because the rows are
+        // found by the name as written.
+        var shared = await AccountContentTypes.FindDefinitionAsync(session, contentType, ct);
+        var definition = shared is not null && shared.Name == contentType
+            ? shared
+            : await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name == contentType, ct);
         if (definition is null) return (null, $"Content type '{contentType}' does not exist.");
 
         var predicate = await permissions.ReadPredicateAsync(user, contentType, ct);
