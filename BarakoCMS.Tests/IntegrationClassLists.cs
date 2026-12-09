@@ -184,6 +184,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Connectors.RequestSoftDeleteTests"] = "Features/Connectors/RequestSoftDeleteTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.RequestTests"] = "Features/Connectors/RequestTests.cs",
         ["BarakoCMS.Tests.Features.Connectors.TemplateEncodingTests"] = "Features/Connectors/TemplateEncodingTests.cs",
+        ["BarakoCMS.Tests.Features.ContentApi.AuthorizedContentCreateTests"] = "Features/ContentApi/AuthorizedContentCreateTests.cs",
         ["BarakoCMS.Tests.Features.ContentApi.BatchCreateThenTransitionTests"] = "Features/ContentApi/BatchCreateThenTransitionTests.cs",
         ["BarakoCMS.Tests.Features.ContentApi.CallerAttributeAccessTests"] = "Features/ContentApi/CallerAttributeAccessTests.cs",
         ["BarakoCMS.Tests.Features.ContentApi.ContentConcurrencyTests"] = "Features/ContentApi/ContentConcurrencyTests.cs",

@@ -26,14 +26,16 @@ Acme.Notes/
   Directory.Packages.props       package versions, in one place
   src/Acme.Notes/
     NotesModule.cs               IBarakoModule: contract version, scoped configuration, seeder
-    NotesCapabilities.cs         what the endpoint asks for, granted to Admin by the seeder
+    NotesCapabilities.cs         what the endpoints ask for, granted to Admin by the seeder
+    NotesScreens.cs              the console screens: a list of notes and a form that creates one
     NotesOptions.cs              bound from Modules:Notes
     NotesContentTypes.cs         the note content type the seeder adds, read through IContentReader
     Features/Notes/List/         GET /api/notes/notes, gated on the capability, bounded, tenant scoped
+    Features/Notes/Create/       POST /api/notes/notes, gated on its own capability
     README.md                    the package page
     assets/icon.png              a placeholder to replace
   tests/Acme.Notes.Tests/
-    NotesModuleTests.cs          three tests on BarakoCMS.Testing, over a real PostgreSQL
+    NotesModuleTests.cs          five tests on BarakoCMS.Testing, over a real PostgreSQL
 ```
 
 Options:

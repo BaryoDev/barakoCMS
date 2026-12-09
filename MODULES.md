@@ -344,6 +344,10 @@ route, and gives both the capability its admin routes require (`manage_feature_f
 delete paths use `{key}`, filled from the `key` field of the row. A test keeps every screen through the
 catalogue with no warning and checks each route and action against the routes the host serves.
 
+A module made from the `barakocms-module` template starts with the same shape: a `list` screen of its
+notes (the template's `GET` route) and a `form` screen that saves one (its `POST` route), each gated
+on the capability its route requires. See `ModuleNameScreens.cs` in the template.
+
 ### Schema preflight
 
 Production runs `AutoCreate.CreateOnly`, which creates a missing table with its indexes and never
@@ -1141,12 +1145,19 @@ dotnet test
 
 `-n Acme.Notes` gives a module named `Notes` in the `Acme.Notes` package: an `IBarakoModule` that
 declares `ContractVersion`, binds its options from `Modules:Notes`, seeds one content type and
-grants its capability to Admin at seed; one endpoint, `GET /api/notes/notes`, gated on that
-capability, paged and tenant scoped; a README in the structure below; an icon placeholder; a
-`Directory.Build.props` carrying the packaging metadata and the `barakocms-module` tag; and a test
-project on `BarakoCMS.Testing` with three tests. The tests need Docker. `--BarakoCMSVersion` and
+grants its capabilities to Admin at seed; two endpoints, `GET /api/notes/notes` (paged and tenant
+scoped) and `POST /api/notes/notes`, each gated on a capability; a `list` screen and a `form`
+screen over them (see Console screens above), with `ConsoleRoutePrefix` set to `/api/notes`; a
+README in the structure below; an icon placeholder; a `Directory.Build.props` carrying the
+packaging metadata and the `barakocms-module` tag; and a test project on `BarakoCMS.Testing` with
+five tests. The tests need Docker. `--BarakoCMSVersion` and
 `--TestingVersion` pin the packages the module builds against; the defaults are the versions the
 template shipped beside.
+
+### Writing content from your own route
+
+A route that creates content as the caller calls `IContentCreator.CreateAuthorizedAsync(permissions, contentType, data, HttpContext, ct)`.
+It does what `POST /api/contents` does for one entry, and answers in the same order: loads the caller, refuses undefined input, asks whether their role may create the type, refuses a type whose line type no longer points back at it, drops fields they may not write, validates, runs the type's hooks, applies the caller's create rule to the entry as it will be stored (on the branch it is written to), checks line totals, and commits the request's own session. That commit includes anything the route staged in the session before the call, so stage nothing you would not store with the entry. Call it inside a request, with the `IContentCreator` injected into the route: a creator from another scope, a null `HttpContext` or one with no `RequestServices` throws `InvalidOperationException`. Any answer but `Created`, or an exception, leaves nothing pending in the session: the entry and anything the route staged before the call are dropped, so the call is all or nothing. The route does not save. Handle every `AuthorizedCreateStatus` and save nothing after any but `Created`: `Created` 200 with the id, `Unauthorized` 401, `Forbidden` 403 (no detail), `RuleRefused` 422 (with the rule's message), `Invalid` 400 (with the errors), `Conflict` 409 (a client-allocated number another request took first). A null or blank `contentType` throws. Calling `CheckAsync` and `StageAsync` yourself skips steps and is the way a route ends up around a type's permissions. The template's `POST /api/<name>/notes` is the example, and it answers 200 with the new id, as `POST /api/contents` does.
 
 ### Test it on a real host
 

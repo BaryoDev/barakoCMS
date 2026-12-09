@@ -39,6 +39,9 @@
     <ProjectReference Include="..\barakoCMS\barakoCMS.csproj" />
     <ProjectReference Include="..\tests-fixtures\ContractOnlyProbe\ContractOnlyProbe.csproj" />
     <ProjectReference Include="..\tests-fixtures\ContractOnlyUnmarkedProbe\ContractOnlyUnmarkedProbe.csproj" />
+    <!-- The module template's module class, built apart from this assembly so module discovery,
+         which scans this one, never registers it in a test host. -->
+    <ProjectReference Include="..\tests-fixtures\ModuleTemplateProbe\ModuleTemplateProbe.csproj" />
     <ProjectReference Include="..\BarakoCMS.Diagnostics\BarakoCMS.Diagnostics.csproj" />
     <ProjectReference Include="..\BarakoCMS.Files.S3\BarakoCMS.Files.S3.csproj" />
     <ProjectReference Include="..\BarakoCMS.AI\BarakoCMS.AI.csproj" />
