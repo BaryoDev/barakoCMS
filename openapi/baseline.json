@@ -6303,6 +6303,90 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesModulesListModuleScreenActionSummary": {
+        "additionalProperties": false,
+        "description": "One call a screen offers: a method and a path under the module's own route prefix.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenFieldSummary": {
+        "additionalProperties": false,
+        "description": "One field on a screen. Label is null when the console should use the name.",
+        "properties": {
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenSummary": {
+        "additionalProperties": false,
+        "description": "One console screen a caller may see: its kind and the parameters the console renders it from.",
+        "properties": {
+          "actions": {
+            "description": "The calls a person can make from the screen.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenActionSummary"
+            },
+            "type": "array"
+          },
+          "contentType": {
+            "description": "ContentType, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields, by field type registry name.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenFieldSummary"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "Kind.",
+            "type": "string"
+          },
+          "order": {
+            "description": "The position among the screens this caller sees, 0 to n-1 in array order. Not the declared\nOrder, so a gap does not show a hidden screen.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "route": {
+            "description": "Route, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "slug": {
+            "description": "Slug.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title, trimmed.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesModulesListModuleSummary": {
         "additionalProperties": false,
         "description": "What core will say about a module: the name it registered under, the module contract version it\ndeclared, whether the enabled list let it run, and what the schema preflight found for it.\nNothing else is safe to publish here, because everything else a module knows is about the\ndeployment rather than about the module.",
@@ -6362,6 +6446,13 @@
           "schemaState": {
             "description": "One of ModuleSchemaState: ready when the preflight found\nnothing the store would refuse, needs-migration when the module wanted a change to an\nexisting object, unknown when the preflight did not run for it (switched off, or the\nmodule is not enabled).",
             "type": "string"
+          },
+          "screens": {
+            "description": "The console screens the module declared and core accepted, and only those whose capability the\ncaller holds, ordered by their declared position. Empty when the module is not enabled or declares none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSummary"
+            },
+            "type": "array"
           }
         },
         "type": "object"
