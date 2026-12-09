@@ -181,6 +181,7 @@ internal sealed class WorkflowConfigProvider(
             }
 
             workflow.Id = current?.Id ?? Guid.NewGuid();
+            ScheduledRunIdentity.Stamp(workflow, caller.Principal, session);
             if (current is not null)
             {
                 KeepCredentials(workflow, current);

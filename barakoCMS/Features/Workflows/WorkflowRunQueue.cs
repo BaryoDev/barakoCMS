@@ -124,10 +124,12 @@ internal interface IWorkflowRunQueue
     /// many it found. A run another writer inserted between the check and the save is skipped the
     /// same way, and the others in the batch are still saved. The caller has checked the workflow is
     /// on and each entry matches its conditions, as <see cref="StageManual"/> leaves to its caller.
+    /// A parent run that acts as a user hands that user on in <paramref name="runAs"/>, so each staged
+    /// run is judged against the user's rights for its own steps, as the parent is for its.
     /// </remarks>
     Task<StagedRuns> StageFanOutAsync(
         WorkflowDefinition workflow, IReadOnlyList<(barakoCMS.Models.Content Entry, Guid RunId)> entries,
-        string triggerKey, CancellationToken ct);
+        string triggerKey, CancellationToken ct, Guid? runAs = null);
 
     /// <summary>Whether any workflow fires on this event for this content type.</summary>
     Task<bool> ListensAsync(string contentType, string eventType, CancellationToken ct);
@@ -315,7 +317,7 @@ internal sealed class WorkflowRunQueue(
 
     public async Task<StagedRuns> StageFanOutAsync(
         WorkflowDefinition workflow, IReadOnlyList<(barakoCMS.Models.Content Entry, Guid RunId)> entries,
-        string triggerKey, CancellationToken ct)
+        string triggerKey, CancellationToken ct, Guid? runAs = null)
     {
         var wanted = entries.DistinctBy(e => e.RunId).ToList();
         if (wanted.Count == 0) return default;
@@ -332,6 +334,7 @@ internal sealed class WorkflowRunQueue(
         {
             var run = NewRun(workflow, e.Entry.Id, e.Entry.ContentType, WorkflowEvents.Manual, eventSequence: 0, e.RunId);
             run.TriggerKey = triggerKey;
+            run.RunAsUserId = runAs;
             return run;
         }).ToList();
 

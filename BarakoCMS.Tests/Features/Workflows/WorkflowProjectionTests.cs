@@ -181,7 +181,7 @@ public class WorkflowProjectionTests
             throw new NotSupportedException();
 
         public Task<StagedRuns> StageFanOutAsync(
-            WorkflowDefinition workflow, IReadOnlyList<(Content Entry, Guid RunId)> entries, string triggerKey, CancellationToken ct) =>
+            WorkflowDefinition workflow, IReadOnlyList<(Content Entry, Guid RunId)> entries, string triggerKey, CancellationToken ct, Guid? runAs = null) =>
             throw new NotSupportedException();
 
         public Task<bool> ListensAsync(string contentType, string eventType, CancellationToken ct) => Task.FromResult(true);
