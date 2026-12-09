@@ -24,7 +24,7 @@ refuses() { ! "$@" >/dev/null 2>&1; }
 
 echo "OpenAPI release check"
 GOOD="$WORK/good.json"
-printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/schemas":{}}}\n' > "$GOOD"
+printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/content-types":{}}}\n' > "$GOOD"
 runs bash scripts/openapi-release-check.sh "$GOOD"; check "a document with paths and the delivery path passes" $?
 runs bash scripts/openapi-release-check.sh "$GOOD" "$GOOD"; check "a document identical to the baseline passes" $?
 : > "$WORK/empty.json"
@@ -38,9 +38,9 @@ echo '[1,2]' > "$WORK/array.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/array.json"; check "a JSON array fails" $?
 echo 'not json' > "$WORK/text.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/text.json"; check "text that is not JSON fails" $?
-echo '{"paths":{"/api/schemas":{}}}' > "$WORK/nopublic.json"
+echo '{"paths":{"/api/content-types":{}}}' > "$WORK/nopublic.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/nopublic.json"; check "a document without /api/public/{type} fails" $?
-printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/schemas":{},"/api/new":{}}}\n' > "$WORK/changed.json"
+printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/content-types":{},"/api/new":{}}}\n' > "$WORK/changed.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/changed.json" "$GOOD"; check "a document that differs from the baseline fails" $?
 # An addition the baseline does not list is the case a pull request produces. It must fail, and the
 # message must name the command that refreshes the baseline.

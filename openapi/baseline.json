@@ -19376,7 +19376,7 @@
     },
     "/api/content-types": {
       "get": {
-        "operationId": "barakoCMSFeaturesContentTypeGetEndpoint1",
+        "operationId": "barakoCMSFeaturesContentTypeGetEndpoint",
         "parameters": [
           {
             "in": "query",
@@ -25675,62 +25675,6 @@
         "summary": "POST /api/roles/{id}/restore: brings a deleted role back with the permissions it had.",
         "tags": [
           "Roles"
-        ]
-      }
-    },
-    "/api/schemas": {
-      "get": {
-        "operationId": "barakoCMSFeaturesContentTypeGetEndpoint2",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pageSize",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sortOrder",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfContentTypeResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "tags": [
-          "ContentType"
         ]
       }
     },

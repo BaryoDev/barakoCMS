@@ -10,11 +10,10 @@ internal class Endpoint(
 {
     public override void Configure()
     {
-        // The content-type resource lived at two route names: read at /api/schemas, create at
-        // POST /api/content-types, and the delivery toggle at /api/content-types/{name}. It is
-        // consolidated on /api/content-types. /api/schemas stays as a deprecated alias so an
-        // existing client keeps working; it goes in 6.0.
-        Get("/api/content-types", "/api/schemas");
+        // The content-type resource once lived at two route names: read at /api/schemas, create at
+        // POST /api/content-types. It is consolidated on /api/content-types. The /api/schemas
+        // alias was removed in 6.0 and now answers 404.
+        Get("/api/content-types");
         Definition.RequireCapability(SystemCapabilities.ManageContentTypes, "SuperAdmin", "Admin");
     }
 

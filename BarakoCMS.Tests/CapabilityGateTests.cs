@@ -464,7 +464,6 @@ public class CapabilityGateTests
         var client = await AdminDefaultsClient();
 
         var list = await client.GetAsync("/api/content-types", TestContext.Current.CancellationToken);
-        var schemas = await client.GetAsync("/api/schemas", TestContext.Current.CancellationToken);
         var publicDelivery = await client.SendAsync(
             Probe("PUT", "/api/content-types/nosuchtype/public-delivery"), TestContext.Current.CancellationToken);
         var sensitivity = await client.SendAsync(
@@ -479,7 +478,6 @@ public class CapabilityGateTests
         var modules = await client.GetAsync("/api/modules", TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
-        schemas.StatusCode.Should().Be(HttpStatusCode.OK, "the alias is the same endpoint and the same gate");
         modules.StatusCode.Should().Be(HttpStatusCode.OK, "GET /api/modules was Roles(\"SuperAdmin\", \"Admin\") and view_modules is in Admin's defaults");
         blueprints.StatusCode.Should().Be(HttpStatusCode.OK, "blueprints are gated on manage_content_types, which Admin holds");
         applyBlueprint.StatusCode.Should().BeOneOf([HttpStatusCode.BadRequest, HttpStatusCode.NotFound],

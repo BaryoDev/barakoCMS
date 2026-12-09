@@ -167,7 +167,7 @@ digest and verify that same digest against `ghcr.io/baryodev/<image>@<digest>`.
 
 ```bash
 docker compose -f docker-compose.prod.yml ps
-curl -o /dev/null -w '%{http_code}\n' https://$DOMAIN_API/api/schemas   # 401, the endpoint is role gated
+curl -o /dev/null -w '%{http_code}\n' https://$DOMAIN_API/api/content-types   # 401, the endpoint is role gated
 ```
 
 A 401 means routing and TLS work and the endpoint still checks its role. A 404 means Caddy is not
