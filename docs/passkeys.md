@@ -44,7 +44,7 @@ without a password and outlives a password change and a revoked refresh token, s
 alone must not plant one or take the owner's away. The proof depends on the account:
 
 - With MFA enrolled: a step-up token from `POST /api/auth/mfa/step-up`, sent as `X-Step-Up`. Without it
-  the answer is 403 with `X-Step-Up-Required: true`.
+  the answer is 403 with `X-Step-Up-Required: true`. The CORS policy exposes that header, so a browser client can read it.
 - With a password and no MFA: `currentPassword` in the request body. A wrong or missing one answers 403.
   A wrong one counts toward the account's lock as a wrong password at sign-in does: after five the account
   is locked for 15 minutes. A right one clears the count.
