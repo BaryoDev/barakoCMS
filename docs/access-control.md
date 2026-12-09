@@ -1072,6 +1072,13 @@ it out for anyone else. A tenant admin editing a member who already holds one ma
 it, but not add another. Each refusal is
 a 403 with a message saying why.
 
+`POST /api/tenants/{handle}/erase` removes a tenant and everything it holds, so it asks for more than
+the gate on the other `/api/tenants` routes. The caller's `manage_tenants` has to come from one of their
+own global roles (or SuperAdmin), the way the deployment's mail settings do. A SuperAdmin membership in
+the tenant being erased, or an account manager's reach, is a 403. The body repeats the handle in
+`confirm`, the default tenant is refused, and the tenant has to be Suspended or Archived first.
+It takes no idempotency replay. See `docs/tenant-export-import.md`.
+
 API keys and the audit log are two capabilities for the opposite reason: their old gates were
 *identical*, so one name would have covered both and no seeded role would have noticed. They are
 split because a role that reads the audit trail without being able to mint credentials is the

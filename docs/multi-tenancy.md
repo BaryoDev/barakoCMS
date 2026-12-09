@@ -515,6 +515,8 @@ deployment with no memberships at all behaves exactly as it did before multi-ten
 - `/api/tenants` creates, lists and updates tenants, gated on `SuperAdmin`. A tenant here is its
   handle, name, domains and status.
 - `GET /api/tenants/{handle}/public` is the anonymous lookup a sign-in page needs.
+- `POST /api/tenants/{handle}/erase` removes a switched-off tenant and all its data, for a platform
+  administrator. See `docs/tenant-export-import.md`.
 
 ## The tenant profile
 

@@ -132,6 +132,21 @@ public interface IFileStore
         throw new NotSupportedException($"{GetType().Name} does not delete files.");
 
     /// <summary>
+    /// Removes up to <paramref name="batchSize"/> of the scope's tenant's files, public and private, with
+    /// their cached resizes, and the bytes behind each, and returns how many records it removed. Zero
+    /// means the tenant has none left. For erasing a tenant, so it checks no caller and leaves no
+    /// audit row in the tenant being erased.
+    /// </summary>
+    /// <remarks>
+    /// The bytes go before the record that names them, so a failure leaves the record for the next call
+    /// and no bytes without one. Deleting bytes that are already gone is not an error. It refuses to
+    /// start while the scope's session holds changes that are not saved yet.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The scope's session holds unsaved changes.</exception>
+    Task<int> EraseAllAsync(int batchSize, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not erase a tenant's files.");
+
+    /// <summary>
     /// The public files among <paramref name="ids"/>, keyed by id: each one
     /// <see cref="FindPublicAsync"/> would answer, and no entry for any other id.
     /// </summary>

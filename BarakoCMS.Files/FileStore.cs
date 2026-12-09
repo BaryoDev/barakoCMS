@@ -323,6 +323,56 @@ internal sealed class FileStore(
         return FileDeleteResult.Deleted;
     }
 
+    public async Task<int> EraseAllAsync(int batchSize, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+        RefuseStagedWork(nameof(EraseAllAsync));
+
+        // Originals and their resizes are all records of this type, each with its own key, so a batch
+        // needs no walk from an original to its resizes.
+        var files = await session.Query<StoredFile>().Take(batchSize).ToListAsync(cancellationToken);
+        if (files.Count == 0)
+        {
+            // The tenant's saved storage settings go with its rows. Dropping the cached copy keeps a tenant made
+            // later under the same handle from reading them.
+            storage.Forget();
+            return 0;
+        }
+
+        // Bytes first. A record kept after a failed byte delete is found again by the next call, and
+        // bytes with no record naming them could never be found.
+        var failures = new List<Exception>();
+        foreach (var file in files)
+        {
+            try
+            {
+                await (await storage.ForRemovalAsync(file, cancellationToken)).DeleteAsync(file.StorageKey, cancellationToken);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                failures.Add(e);
+            }
+        }
+
+        if (failures.Count == 1)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failures[0]);
+        }
+
+        if (failures.Count > 1)
+        {
+            throw new AggregateException(failures);
+        }
+
+        foreach (var file in files)
+        {
+            session.Delete(file);
+        }
+
+        await session.SaveChangesAsync(cancellationToken);
+        return files.Count;
+    }
+
     private static FileSaveResult Refuse(string reason, bool canRetry = false) =>
         new() { Refused = reason, CanRetry = canRetry };
 

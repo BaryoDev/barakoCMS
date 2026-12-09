@@ -107,6 +107,12 @@ public class Tenant
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>
+    /// Where an erase of this tenant has got to, or null when none has started. The row it sits in is
+    /// the last one an erase removes, so a call that stopped halfway finds this and carries on.
+    /// </summary>
+    public TenantErasure? Erasure { get; set; }
+
     /// <summary>The implicit tenant that existing single-tenant data and non-handle requests use.</summary>
     public const string DefaultSlug = "default";
 }
@@ -196,4 +202,17 @@ public class TenantSignInPolicy
     /// <summary>Whether <paramref name="method"/> is named in <see cref="Methods"/>. An empty list names nothing.</summary>
     public bool AllowsExplicitly(string method) =>
         Methods.Contains(method, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>An erase of a tenant that has started and not finished.</summary>
+public sealed class TenantErasure
+{
+    /// <summary>When the first call started.</summary>
+    public DateTime StartedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>The user who made the first call.</summary>
+    public Guid StartedBy { get; set; }
+
+    /// <summary>Rows removed so far, by table. Counts only, never a row's content.</summary>
+    public Dictionary<string, long> Deleted { get; set; } = new();
 }

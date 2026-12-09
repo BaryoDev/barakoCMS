@@ -20,6 +20,12 @@ internal static class CoreTenantDocuments
 {
     private const string Core = "core";
 
+    /// <summary>The uncounted store an erase handles by removing the tenant's rows of the projection floors table.</summary>
+    internal const string ProjectionFloorsStore = "mt_event_projection_floors";
+
+    /// <summary>The uncounted store an erase handles through the file store.</summary>
+    internal const string FileBytesStore = "stored file bytes outside Postgres";
+
     /// <param name="jobsOnWolverine">Whether durable work runs on Wolverine, which keeps queued payloads in its own tables.</param>
     public static void Declare(TenantDocumentCatalog catalog, bool jobsOnWolverine)
     {
@@ -47,12 +53,12 @@ internal static class CoreTenantDocuments
         }
 
         catalog.NotCounted(
-            "mt_event_projection_floors",
+            ProjectionFloorsStore,
             "one row per projection and tenant (tenant_id) holding a sequence number and no content. The table "
             + "is missing on a database that has not run migrations/5.6.1, so the walker does not count it");
 
         catalog.NotCounted(
-            "stored file bytes outside Postgres",
+            FileBytesStore,
             "with the Files module the bytes of a stored file can sit in object storage or on disk, named by "
             + "the stored file document, which is counted. The bytes are not");
     }

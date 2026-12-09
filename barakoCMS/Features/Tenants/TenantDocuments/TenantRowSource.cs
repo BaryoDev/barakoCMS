@@ -43,8 +43,42 @@ internal abstract class TenantRowSource
     /// <summary>How many rows the tenant has here. Another tenant's rows are never counted.</summary>
     public abstract Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct);
 
+    /// <summary>
+    /// Removes up to <paramref name="batchSize"/> of the tenant's rows and returns how many it removed,
+    /// so a caller loops until it returns zero. One call is one transaction, and rows another tenant
+    /// holds are never touched. Safe to call again after a failure: what it did not reach is still there.
+    /// </summary>
+    public abstract Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="limit"/> rows of a table whose <paramref name="column"/> holds
+    /// <paramref name="tenantId"/>, and says how many. Through the session and not a bare connection, so
+    /// a database that enforces tenancy sees the partition the session was opened for. The delete is
+    /// queued and saved, because a session commits only work it has queued: a query run in a transaction
+    /// the session never saved is rolled back when the session ends.
+    /// </summary>
+    internal static async Task<int> DeleteLimitedAsync(
+        IDocumentSession session, string table, string column, string tenantId, int limit, CancellationToken ct)
+    {
+        var counted = await session.QueryAsync<int>(
+            $"select count(*)::int from (select 1 from {table} where {column} = ? limit ?) as found", ct, tenantId, limit);
+        var rows = counted.Single();
+        if (rows == 0)
+        {
+            return 0;
+        }
+
+        session.QueueSqlCommand(
+            $"delete from {table} where ctid in (select ctid from {table} where {column} = ? limit ?)", tenantId, limit);
+        await session.SaveChangesAsync(ct);
+        return rows;
+    }
+
     /// <summary>A session that sees one partition of a conjoined table, named by the id Marten stores.</summary>
     internal static IQuerySession OpenPartition(IDocumentStore store, string partition) => store.QuerySession(partition);
+
+    /// <summary>The same partition, on a session that can write.</summary>
+    internal static IDocumentSession OpenWritePartition(IDocumentStore store, string partition) => store.LightweightSession(partition);
 
     /// <summary>
     /// The partitions that hold a tenant's conjoined rows. The default tenant is Marten's default
@@ -85,6 +119,30 @@ internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
             return await Rows(session).LongCountAsync(ct);
         });
     }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var removed = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = store.LightweightSession(partition);
+            var rows = await Rows(session).Take(batchSize - removed).ToListAsync(ct);
+            foreach (var row in rows)
+            {
+                session.Delete(row);
+            }
+
+            await session.SaveChangesAsync(ct);
+            removed += rows.Count;
+        }
+
+        return removed;
+    }
 }
 
 /// <summary>A single tenanted document that holds a tenant's rows beside other tenants', told apart by a filter.</summary>
@@ -99,6 +157,19 @@ internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T,
     {
         await using var session = store.QuerySession();
         return await Rows(session, tenantSlug).LongCountAsync(ct);
+    }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        var rows = await Rows(session, tenantSlug).Take(batchSize).ToListAsync(ct);
+        foreach (var row in rows)
+        {
+            session.Delete(row);
+        }
+
+        await session.SaveChangesAsync(ct);
+        return rows.Count;
     }
 
     /// <summary>The members of the document the filter reads, so the registry can say what keys it.</summary>
@@ -136,6 +207,53 @@ internal sealed class EventStoreSource() : TenantRowSource("events", null, Tenan
             return await session.Events.QueryAllRawEvents().LongCountAsync(ct);
         });
     }
+
+    /// <summary>
+    /// Removes events, archived ones included. The streams that held them are removed by
+    /// <see cref="EventStreamsErase"/> once the events are gone, because an event names its stream.
+    /// </summary>
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = OpenWritePartition(store, partition);
+            removed += await DeleteLimitedAsync(session, $"{schema}.mt_events", "tenant_id", partition, batchSize - removed, ct);
+        }
+
+        return removed;
+    }
+}
+
+/// <summary>
+/// The streams of a tenant whose events are gone. Not a counted source: a stream is a row of the event
+/// store with no content of its own, and the events count already says the tenant has data there.
+/// </summary>
+internal static class EventStreamsErase
+{
+    public static async Task<int> BatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var partition in TenantRowSource.PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = TenantRowSource.OpenWritePartition(store, partition);
+            removed += await TenantRowSource.DeleteLimitedAsync(session, $"{schema}.mt_streams", "tenant_id", partition, batchSize - removed, ct);
+        }
+
+        return removed;
+    }
 }
 
 /// <summary>A table that is not a document and holds a tenant id column of its own.</summary>
@@ -161,5 +279,23 @@ internal sealed class TenantColumnTableSource : TenantRowSource
                 $"select count(*) from {schema}.{_table} where {_column} = ?", ct, partition);
             return counted.Single();
         });
+    }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = OpenWritePartition(store, partition);
+            removed += await DeleteLimitedAsync(session, $"{schema}.{_table}", _column, partition, batchSize - removed, ct);
+        }
+
+        return removed;
     }
 }

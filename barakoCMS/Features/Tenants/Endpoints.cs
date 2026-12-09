@@ -438,6 +438,10 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         // A tenant of another account answers as a tenant that does not exist.
         if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
 
+        // An erase in progress needs the tenant to stay switched off, and a save here would put back what it removed.
+        if (tenant.Erasure is not null)
+            ThrowError("This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.", 409);
+
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
             if (!reach.IsGlobal) { await Send.ForbiddenAsync(ct); return; }
