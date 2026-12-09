@@ -383,7 +383,7 @@ public class WorkflowToolsApiTests : IAsyncLifetime
         response.IsSuccessStatusCode.Should().BeTrue();
         var result = await response.Content.ReadFromJsonAsync<TemplateVariableCollection>();
         result.Should().NotBeNull();
-        result!.SystemVariables.Should().HaveCount(18);
+        result!.SystemVariables.Should().HaveCount(20);
         result.SystemVariables.Should().Contain(v => v.Name == "{{id}}");
         result.SystemVariables.Should().Contain(v => v.Name == "{{links.public}}");
         result.SystemVariables.Should().Contain(v => v.Name == "{{contentType}}");

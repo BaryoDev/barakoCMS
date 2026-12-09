@@ -1,10 +1,12 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Callbacks;
+using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
@@ -912,6 +914,126 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         allowed.Handoff!.Url.Should().StartWith("http://cms.example.test/");
     }
 
+    // ---- Variables and the dry run -------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_variables_list_names_the_callback_address_and_where_it_exists()
+    {
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.GetAsync("/api/workflows/variables?contentType=ticket", Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var variables = (await res.Content.ReadFromJsonAsync<TemplateVariableCollection>(Ct))!.SystemVariables;
+        variables.Should().NotBeEmpty();
+        foreach (var name in new[] { "{{callback.url}}", "{{callback.id}}" })
+        {
+            var listed = variables.Where(v => v.Name == name).ToList();
+            listed.Should().HaveCount(1, name);
+            listed[0].Description.Should().Contain("Request step that has ResumeOn callback");
+        }
+    }
+
+    [Fact]
+    public async Task A_dry_run_of_a_callback_request_shows_stand_ins_and_stores_nothing()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        await AddHeaderAsync(request, "X-Callback-Id", "{{callback.id}}");
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=callback", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
+        preview.GetProperty("wouldSend").GetBoolean().Should().BeTrue(preview.ToString());
+        preview.GetProperty("body").GetString().Should().Contain(
+            "\"callback\":\"https://{App:BaseUrl}/api/workflow-callbacks/{tenant}/{callback-id}\"");
+        preview.GetProperty("headers").GetProperty("X-Callback-Id").GetString().Should().Be("{callback-id}");
+        preview.GetProperty("note").GetString().Should().Contain("App:BaseUrl", "this host names no public URL, which a real send would refuse");
+
+        await using var session = Store.QuerySession();
+        (await session.Query<WorkflowRun>().CountAsync(r => r.ContentId == entry, Ct)).Should().Be(0, "a dry run stores no run");
+    }
+
+    [Fact]
+    public async Task A_dry_run_without_resumeOn_leaves_the_callback_holes_as_written()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
+        preview.GetProperty("body").GetString().Should().Contain("{{callback.url}}", "a plain Request is not given an address");
+        (preview.TryGetProperty("note", out var note) ? note.ValueKind : JsonValueKind.Null).Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task A_dry_run_with_another_resumeOn_is_refused()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=poll", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await res.Content.ReadAsStringAsync(Ct)).Should().Contain("resumeOn must be 'callback'");
+    }
+
+    [Fact]
+    public async Task Each_listed_callback_variable_resolves_in_a_callback_send_and_in_its_dry_run()
+    {
+        var listed = (await (await _harness.AdminAsync()).GetFromJsonAsync<TemplateVariableCollection>("/api/workflows/variables", Ct))!
+            .SystemVariables.Where(v => v.Name.StartsWith("{{callback.", StringComparison.Ordinal)).Select(v => v.Name).ToList();
+        listed.Should().BeEquivalentTo(TemplateVariableExtractor.CallbackVariables);
+
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+        var handoff = new CallbackHandoff("an-id", "a-hash", DateTimeOffset.UtcNow.AddHours(1), "https://cms.example.test/api/workflow-callbacks/default/an-id");
+
+        foreach (var name in listed)
+        {
+            await SetBodyAsync(request, "{\"v\":\"" + name + "\"}");
+
+            var preview = JsonDocument.Parse(await (await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=callback", null, Ct))
+                .Content.ReadAsStringAsync(Ct)).RootElement;
+            preview.GetProperty("body").GetString().Should().NotContain("{{", name);
+
+            using var scope = fixture.Services.CreateScope();
+            var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+            var definition = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == request, Ct);
+            var connector = await session.Query<Connector>().FirstAsync(c => c.Slug == definition.ConnectorSlug, Ct);
+            var content = await session.LoadAsync<Content>(entry, Ct);
+            var composer = (ICallbackRequestComposer)scope.ServiceProvider.GetRequiredService<IRequestComposer>();
+
+            var sent = await composer.ComposeAsync(definition, connector, content!, null, handoff, Ct);
+
+            sent.Ok.Should().BeTrue(sent.Refusal);
+            sent.Body.Should().Be("{\"v\":\"" + (name == "{{callback.url}}" ? handoff.Url : handoff.Id) + "\"}");
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{}")]
+    public async Task A_dry_run_posted_as_json_with_an_empty_or_object_body_still_answers_with_the_preview(string body)
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync(
+            $"/api/requests/{request}/dry-run/{entry}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
+        JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("wouldSend").GetBoolean().Should().BeTrue();
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------------
 
     private static WorkflowAction Request(params (string Name, string Value)[] parameters)
@@ -1037,6 +1159,24 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         });
         await session.SaveChangesAsync(Ct);
         return slug;
+    }
+
+    private async Task SetBodyAsync(string requestSlug, string body)
+    {
+        await using var session = Store.LightweightSession();
+        var request = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == requestSlug, Ct);
+        request.BodyTemplate = body;
+        session.Store(request);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task AddHeaderAsync(string requestSlug, string name, string template)
+    {
+        await using var session = Store.LightweightSession();
+        var request = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == requestSlug, Ct);
+        request.HeaderTemplates[name] = template;
+        session.Store(request);
+        await session.SaveChangesAsync(Ct);
     }
 
     /// <summary>A connector and a request that post the callback address in the body, to a stub provider.</summary>

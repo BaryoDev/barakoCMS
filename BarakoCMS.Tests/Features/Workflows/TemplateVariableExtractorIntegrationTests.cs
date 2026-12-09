@@ -29,7 +29,7 @@ public class TemplateVariableExtractorIntegrationTests
 
         // Assert
         Assert.NotNull(result.SystemVariables);
-        Assert.Equal(18, result.SystemVariables.Count);
+        Assert.Equal(20, result.SystemVariables.Count);
         Assert.Contains(result.SystemVariables, v => v.Name == "{{id}}");
         Assert.Contains(result.SystemVariables, v => v.Name == "{{contentType}}");
         Assert.Contains(result.SystemVariables, v => v.Name == "{{status}}");
@@ -94,7 +94,14 @@ public class TemplateVariableExtractorIntegrationTests
                 ["lines"] = new("invoice-lines", [new() { ["Qty"] = 2m, ["Product.Name"] = "Widget", ["Total"] = 1250m }]),
             });
 
-        foreach (var listed in result.SystemVariables.Concat(result.Formats))
+        // These resolve only in the request a callback step sends. WorkflowCallbackTests checks them there.
+        foreach (var name in TemplateVariableExtractor.CallbackVariables)
+        {
+            Assert.Contains(result.SystemVariables, v => v.Name == name);
+        }
+
+        foreach (var listed in result.SystemVariables.Concat(result.Formats)
+                     .Where(v => !TemplateVariableExtractor.CallbackVariables.Contains(v.Name)))
         {
             var subject = listed.Name.StartsWith("{{schedule.", StringComparison.Ordinal)
                 ? new barakoCMS.Features.Workflows.ScheduledContent(

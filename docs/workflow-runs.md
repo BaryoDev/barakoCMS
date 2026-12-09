@@ -500,6 +500,8 @@ The request definition puts the address where the provider will read it, in the 
 
 `{{callback.url}}` is the whole address and `{{callback.id}}` is the id in it. They are filled in only in the body and in a header, never in the path, where a URL is logged, and only for a step with `ResumeOn`. The address is `POST {App:BaseUrl}/api/workflow-callbacks/{tenant}/{id}`, so the deployment needs `App:BaseUrl` set to its public `https` URL (`http` is accepted only in Development, since the id travels in clear text), and a step without it fails before it sends.
 
+`GET /api/workflows/variables` lists both with that scope in their description. To see a request as such a step sends it, `POST /api/requests/{slug}/dry-run/{contentId}?resumeOn=callback` fills them with stand-ins, `https://{App:BaseUrl}/api/workflow-callbacks/{tenant}/{callback-id}` and `{callback-id}`. Nothing is minted or stored, so the preview never holds a real id. The stand-in address is fixed text: it shows neither the configured `App:BaseUrl` nor the caller's tenant. The preview does check `App:BaseUrl` the way a real send does, and when it is not an https URL (http is allowed in Development) the response's `note` says a real send would refuse. Without `resumeOn` the holes are shown as written, as a plain `Request` sends them, and any other value is a 400. The workflow dry run (`POST /api/workflows/dry-run`) resolves a step's own parameters and does not compose its request, so it shows neither.
+
 What the step does:
 
 - Before it sends, the step mints the id (32 random bytes, 43 characters) and saves its SHA-256 and its deadline on the attempt. The id itself is never stored. A callback that arrives before the send has finished recording its answer finds the wait and is kept.
