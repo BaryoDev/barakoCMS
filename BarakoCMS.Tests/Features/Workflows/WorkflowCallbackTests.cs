@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -912,6 +913,74 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         allowed.Handoff!.Url.Should().StartWith("http://cms.example.test/");
     }
 
+    // ---- Variables and the dry run -------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_variables_list_names_the_callback_address_and_where_it_exists()
+    {
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.GetAsync("/api/workflows/variables?contentType=ticket", Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var variables = (await res.Content.ReadFromJsonAsync<TemplateVariableCollection>(Ct))!.SystemVariables;
+        variables.Should().NotBeEmpty();
+        foreach (var name in new[] { "{{callback.url}}", "{{callback.id}}" })
+        {
+            var listed = variables.Where(v => v.Name == name).ToList();
+            listed.Should().HaveCount(1, name);
+            listed[0].Description.Should().Contain("Request step that has ResumeOn callback");
+        }
+    }
+
+    [Fact]
+    public async Task A_dry_run_of_a_callback_request_shows_stand_ins_and_stores_nothing()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        await AddHeaderAsync(request, "X-Callback-Id", "{{callback.id}}");
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=callback", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
+        preview.GetProperty("wouldSend").GetBoolean().Should().BeTrue(preview.ToString());
+        preview.GetProperty("body").GetString().Should().Contain(
+            "\"callback\":\"https://{App:BaseUrl}/api/workflow-callbacks/{tenant}/{callback-id}\"");
+        preview.GetProperty("headers").GetProperty("X-Callback-Id").GetString().Should().Be("{callback-id}");
+
+        await using var session = Store.QuerySession();
+        (await session.Query<WorkflowRun>().CountAsync(r => r.ContentId == entry, Ct)).Should().Be(0, "a dry run stores no run");
+    }
+
+    [Fact]
+    public async Task A_dry_run_without_resumeOn_leaves_the_callback_holes_as_written()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
+        preview.GetProperty("body").GetString().Should().Contain("{{callback.url}}", "a plain Request is not given an address");
+    }
+
+    [Fact]
+    public async Task A_dry_run_with_another_resumeOn_is_refused()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=poll", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await res.Content.ReadAsStringAsync(Ct)).Should().Contain("resumeOn must be 'callback'");
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------------
 
     private static WorkflowAction Request(params (string Name, string Value)[] parameters)
@@ -1037,6 +1106,15 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         });
         await session.SaveChangesAsync(Ct);
         return slug;
+    }
+
+    private async Task AddHeaderAsync(string requestSlug, string name, string template)
+    {
+        await using var session = Store.LightweightSession();
+        var request = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == requestSlug, Ct);
+        request.HeaderTemplates[name] = template;
+        session.Store(request);
+        await session.SaveChangesAsync(Ct);
     }
 
     /// <summary>A connector and a request that post the callback address in the body, to a stub provider.</summary>

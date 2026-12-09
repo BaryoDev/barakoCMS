@@ -944,7 +944,25 @@ public class TemplateVariableExtractor(
     };
 
     private static List<TemplateVariable> GetSystemVariables() =>
-        [.. GetEntryVariables(), .. GetPeopleVariables(), .. GetLinkVariables(), .. GetScheduleVariables()];
+        [.. GetEntryVariables(), .. GetPeopleVariables(), .. GetLinkVariables(), .. GetScheduleVariables(), .. GetCallbackVariables()];
+
+    private static List<TemplateVariable> GetCallbackVariables() =>
+    [
+        new()
+        {
+            Name = "{{callback.url}}",
+            Description = "The one-time address the outside service posts to. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
+            Example = "https://cms.example.com/api/workflow-callbacks/default/{callback-id}",
+            Type = "string"
+        },
+        new()
+        {
+            Name = "{{callback.id}}",
+            Description = "The id inside that address. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
+            Example = "{callback-id}",
+            Type = "string"
+        },
+    ];
 
     private static List<TemplateVariable> GetScheduleVariables() =>
     [

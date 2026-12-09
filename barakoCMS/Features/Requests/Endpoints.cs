@@ -3,6 +3,7 @@ using barakoCMS.Features.Connectors;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
 using FastEndpoints;
@@ -534,6 +535,8 @@ internal sealed class DryRunRequestEndpoint(
             return;
         }
 
+        var standInCallback = AsksForCallbackStandIn();
+
         var definition = await session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
         if (definition is null)
         {
@@ -563,7 +566,7 @@ internal sealed class DryRunRequestEndpoint(
 
         // No workflow run behind a dry run, so no idempotency key exists to show: the preview
         // composes without one, the same as any other action invoked outside the runner.
-        var composed = await ComposeAsync(definition, connector, content, ct);
+        var composed = await ComposeAsync(definition, connector, content, standInCallback, ct);
 
         await Send.ResponseAsync(new DryRunResponse
         {
@@ -578,16 +581,42 @@ internal sealed class DryRunRequestEndpoint(
     }
 
     /// <summary>
+    /// Whether the caller asked to see the request as a Request step with <c>ResumeOn=callback</c> sends it,
+    /// from <c>?resumeOn=callback</c>. Any other value is a 400.
+    /// </summary>
+    private bool AsksForCallbackStandIn()
+    {
+        var resumeOn = Query<string>(CallbackAttempts.ResumeOnParameter, isRequired: false);
+        if (string.IsNullOrWhiteSpace(resumeOn))
+        {
+            return false;
+        }
+
+        if (string.Equals(resumeOn.Trim(), CallbackAttempts.CallbackValue, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        ThrowError($"resumeOn must be '{CallbackAttempts.CallbackValue}'.", 400);
+        return false;
+    }
+
+    /// <summary>
     /// A granted value the caller may not read is masked where it lands, per hole. A composer that
     /// cannot mask does not preview a connector that has grants: showing it would show the value.
     /// </summary>
     private async Task<ComposedRequest> ComposeAsync(
-        RequestDefinition definition, Connector connector, barakoCMS.Models.Content content, CancellationToken ct)
+        RequestDefinition definition, Connector connector, barakoCMS.Models.Content content, bool standInCallback, CancellationToken ct)
     {
         if (composer is IPreviewRequestComposer preview)
         {
             return await preview.PreviewAsync(definition, connector, content,
-                (type, field, entry) => sensitivity.MayReadFieldAsync(type, field, entry, User, ct), ct);
+                (type, field, entry) => sensitivity.MayReadFieldAsync(type, field, entry, User, ct), standInCallback, ct);
+        }
+
+        if (standInCallback)
+        {
+            return ComposedRequest.Refused("This host's composer cannot place a callback address, so the preview is not shown.");
         }
 
         return connector.AllowedFields is { Count: > 0 }
