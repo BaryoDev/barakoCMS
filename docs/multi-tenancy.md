@@ -70,6 +70,7 @@ granting in every tenant and only `manage_platform_roles` changes it.
 **Auth artifacts are global.** A refresh token, an OTP code, an MFA secret, an API key and a trusted
 device all belong to the global identity, not to the tenant whose subdomain happened to be in the URL
 when they were created. A device trusted once stays trusted; a revoked token is revoked everywhere.
+An OTP code is stored with the global rows but records the tenant it was issued in, and is spent only there.
 
 Changing `Events.TenancyStyle` on an existing store is not a live migration. The comment at the
 configuration site says so, and it is the reason this is settled rather than adjustable.
@@ -463,16 +464,38 @@ the strictest applies, and leaving them unset is what a tenant did before they e
   already gives (`mfaEnrollmentRequired` on the sign-in answer). A role whose own `RequireMfa` is set
   requires MFA in every tenant; this is how one tenant requires it of a role another does not.
 - `methods` names the ways a sign-in may start: `password` (`POST /api/auth/login`), `otp`
-  (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both, since a code records no
-  tenant and one requested elsewhere could otherwise be spent here), `social` and `magic-link`
+  (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both), `social` and `magic-link`
   (`POST /api/auth/magic-link/request` and both confirm routes, where the page answers 200 with a refusal line). Empty allows all four. A list that
   names `otp` and not `magic-link` still allows links, so a list stored before the id existed keeps
   working. A method the tenant does not allow answers 403 before any account is read, and social
   sign-in is refused. The code a password
-  sign-in emails to approve a new device is not a sign-in method, but it is spent at
-  `POST /api/auth/otp/verify`, which needs `otp`. Device approval is off unless a device-trust
-  module is installed. Where one is, a tenant that allows `password` and names methods without
-  `otp` mails the code and then refuses it with 403, so a new device cannot be approved there.
+  sign-in emails to approve a new device is not a sign-in method, and it is spent at
+  `POST /api/auth/otp/verify` without `otp`. Device approval is off unless a device-trust module
+  is installed. Where one is, a tenant that allows `password` and names methods without `otp`
+  mails the code and accepts it there, so a new device can be approved.
+  Every code is stored with its purpose (`sign-in` or `device-approval`) and the tenant it was
+  issued in, and an approval code also with the account it was issued to and a hash of a
+  challenge. A sign-in code is spent only where the tenant allows `otp`. An approval code is spent
+  only where the tenant allows `password`, only by that account, and where the tenant omits `otp`
+  only with its challenge: the `approvalChallenge` that `POST /api/auth/login` returns with
+  `requiresDeviceApproval`, sent back as `approvalChallenge` to `POST /api/auth/otp/verify`. Where the
+  tenant allows `otp` the field is optional, and one that is sent has to match. A code that is not
+  for this tenant, purpose or challenge is refused like a wrong code and does not use up an
+  attempt, except one for another account, which is spent. Issuing a sign-in code replaces the
+  unspent sign-in codes for the address in every tenant. Issuing an approval code replaces the
+  unspent approval codes for the address in that tenant. A request that sends `approvalChallenge`
+  looks only at the approval code it matches, so a sign-in code requested for the same address
+  does not stand in its way. A request that sends none takes the newest code, and a code at its
+  attempt cap stays the target instead of handing the caller an older one. The challenge is trimmed
+  like `code`, and an empty one counts as none. Where the tenant omits `otp`, every refusal at
+  `POST /api/auth/otp/verify` answers 403, a wrong approval code and one past its attempts
+  included, so the status does not say whether a code is pending for an address. No route trusts a
+  device for an account the tenant would refuse a token: login mails no approval code to one, and
+  the code, sign-in link, MFA and social sign-in routes trust none. The exception is a role grant
+  from a provider that makes the account a member in the same step. Attempt limits, expiry and
+  rate limits are the same for both purposes.
+  A code stored before purposes were recorded has neither a purpose nor a tenant, and is read as
+  a sign-in code that any tenant allowing `otp` accepts, as before.
   A module can add a method of its own by registering an `ISignInMethod`
   (`services.AddSingleton<ISignInMethod>(new MyMethod())`). A tenant can then name it in `methods`,
   and a write that names a method nobody registered is refused. Unlike the four above, a module

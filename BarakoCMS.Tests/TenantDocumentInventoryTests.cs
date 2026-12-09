@@ -41,6 +41,8 @@ public class TenantDocumentInventoryTests
     /// </summary>
     private static readonly Dictionary<Type, string> NamedForATenantButNotOwned = new()
     {
+        [typeof(barakoCMS.Models.OtpCode)] =
+            "TenantSlug names the tenant a code may be spent in; the code is a ten-minute secret for an email address, so it is neither exported nor kept with a tenant's rows, and an erased tenant's codes expire on their own",
         [typeof(BarakoCMS.FeatureFlags.FeatureFlag)] =
             "TenantSlugs lists the tenants a flag applies to; the flag is one definition for the deployment. Known residue: an erased slug stays in a flag's list, and a tenant made later with that slug inherits it",
     };

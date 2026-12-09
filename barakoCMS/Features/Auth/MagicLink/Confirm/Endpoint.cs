@@ -106,6 +106,14 @@ internal class Endpoint(
 
     private async Task IssueAsync(User user, CancellationToken ct)
     {
+        // Before the device is trusted: an account the tenant would refuse a token is refused here.
+        if (await tokenIssuer.TokenDenialAsync(user, tenant.Slug, ct) is not null)
+        {
+            await TrySaveAsync(ct);
+            ThrowError(Refused);
+            return;
+        }
+
         var device = DeviceContext.From(HttpContext);
         var deviceClaims = await deviceGate.TrustOnOtpAsync(user, device, ct);
 
