@@ -62,6 +62,7 @@ public class TokenCleanupService(
         Expired<RevokedToken>(t => t.ExpiresAt),
         Expired<OtpCode>(t => t.ExpiresAt),
         Expired<MagicLinkToken>(t => t.ExpiresAt),
+        Expired<PasskeyChallenge>(t => t.ExpiresAt),
         Expired<PendingRegistration>(t => t.ExpiresAt),
     ];
 

@@ -143,6 +143,7 @@ internal sealed class UserEraser(ISessionEpochService sessionEpoch)
         session.DeleteWhere<MagicLinkToken>(t => emails.Contains(t.Email));
         session.DeleteWhere<PendingRegistration>(r => emails.Contains(r.Email));
         session.Delete<MfaSecret>(id);
+        session.DeleteWhere<PasskeyCredential>(c => c.UserId == id);
 
         // Groups are tenanted, and the user may be listed in a group of any tenant. Each edit is
         // saved against the tenant the group lives in: storing it on this session would write a

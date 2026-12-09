@@ -212,9 +212,10 @@ public class TenantSignInPolicy
     public const string Otp = "otp";
     public const string Social = "social";
     public const string MagicLink = "magic-link";
+    public const string Passkey = "passkey";
 
     /// <summary>The methods <see cref="Methods"/> may name.</summary>
-    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink];
+    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink, Passkey];
 
     /// <summary>Every member needs a second factor here, whatever their roles.</summary>
     public bool RequireMfa { get; set; }
