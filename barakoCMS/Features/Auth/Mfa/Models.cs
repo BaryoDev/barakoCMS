@@ -1,4 +1,5 @@
 using FluentValidation;
+using barakoCMS.Infrastructure.Auth.Mfa;
 
 namespace barakoCMS.Features.Auth.Mfa;
 
@@ -64,6 +65,14 @@ internal class VerifyResponse
     public DateTime Expiry { get; set; }
     public string RefreshToken { get; set; } = string.Empty;
     public DateTime RefreshTokenExpiry { get; set; }
+
+    internal static VerifyResponse Of(MfaSignInResult result) => new()
+    {
+        Token = result.Token,
+        Expiry = result.Expiry,
+        RefreshToken = result.RefreshToken,
+        RefreshTokenExpiry = result.RefreshTokenExpiry,
+    };
 }
 
 internal class StepUpResponse

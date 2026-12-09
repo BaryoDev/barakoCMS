@@ -26,10 +26,11 @@ public class MfaChallengeMintTests
         })
         .Build();
 
-    private static IMfaService Core() =>
+    private static IMfaService Core(string requestTenant = "default") =>
         new MfaService(
             Substitute.For<IDocumentSession>(), Substitute.For<IMfaSecretProtector>(), Config,
-            new barakoCMS.Infrastructure.Auth.JwtMinter(Config, TimeProvider.System));
+            new barakoCMS.Infrastructure.Auth.JwtMinter(Config, TimeProvider.System),
+            new barakoCMS.Infrastructure.Multitenancy.TenantContext { Slug = requestTenant });
 
     /// <summary>An implementation compiled before the member existed: it declares none of it.</summary>
     private sealed class OlderImplementation : IMfaService
@@ -53,6 +54,29 @@ public class MfaChallengeMintTests
         challenge!.UserId.Should().Be(userId);
         challenge.FirstFactor.Should().Be("social:google");
         challenge.Grant.Should().BeNull("no roles were passed, so there is nothing to grant");
+    }
+
+    [Fact]
+    public void Core_names_the_tenant_of_the_request_and_a_grant_keeps_its_own()
+    {
+        var own = Core("acme").CreateChallengeToken(Guid.NewGuid(), "password");
+        var withGrant = Core("acme").CreateChallengeToken(Guid.NewGuid(), "social:google", "Globex", "google", [Guid.NewGuid()]);
+
+        MfaChallengeToken.ValidatedChallenge(Config, own, " ACME ")!.TenantSlug.Should().Be("acme");
+        MfaChallengeToken.ValidatedChallenge(Config, own, "globex").Should().BeNull("it names acme");
+        var challenge = MfaChallengeToken.ValidatedChallenge(Config, withGrant, "globex");
+        challenge.Should().NotBeNull("with a grant the token names the tenant the grant lands in, compared normalised");
+        challenge!.Grant!.TenantSlug.Should().Be("Globex");
+        MfaChallengeToken.ValidatedChallenge(Config, withGrant, "acme").Should().BeNull("the request tenant is not the one it names");
+    }
+
+    [Fact]
+    public void A_token_that_names_no_tenant_is_refused_at_every_tenant()
+    {
+        var (token, _) = MfaChallengeToken.Create(new barakoCMS.Infrastructure.Auth.JwtMinter(Config, TimeProvider.System), Config, Guid.NewGuid());
+
+        MfaChallengeToken.ValidatedChallenge(Config, token, "default").Should().BeNull();
+        MfaChallengeToken.ValidatedChallenge(Config, token).Should().NotBeNull("the user and factor still read back");
     }
 
     [Fact]

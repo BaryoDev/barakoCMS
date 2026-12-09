@@ -17,6 +17,10 @@ internal static class PasskeyChallenges
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
+    /// <summary>What ties a second-factor challenge to one MFA challenge token: the hash of the token.</summary>
+    public static string BindingFor(string mfaChallengeToken) =>
+        Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(mfaChallengeToken)));
+
     public static string IdFor(byte[] challenge) => Convert.ToHexStringLower(SHA256.HashData(challenge));
 
     /// <summary>The id of the challenge a client data blob answers, or null when it does not carry one.</summary>
@@ -47,7 +51,8 @@ internal static class PasskeyChallenges
 
     /// <summary>Stages a new challenge. The caller saves.</summary>
     public static PasskeyChallenge Stage(
-        IDocumentSession session, string purpose, string tenantSlug, Guid? userId, byte[] challenge, string optionsJson)
+        IDocumentSession session, string purpose, string tenantSlug, Guid? userId, byte[] challenge, string optionsJson,
+        string? binding = null)
     {
         var row = new PasskeyChallenge
         {
@@ -55,6 +60,7 @@ internal static class PasskeyChallenges
             Purpose = purpose,
             TenantSlug = tenantSlug,
             UserId = userId,
+            Binding = binding,
             OptionsJson = optionsJson,
             ExpiresAt = DateTime.UtcNow.Add(Lifetime),
         };
@@ -64,10 +70,11 @@ internal static class PasskeyChallenges
 
     /// <summary>
     /// Spends the challenge and returns it, or null when there is none, it is spent, expired, or was
-    /// started for another purpose, tenant or user. The spend is saved before this returns.
+    /// started for another purpose, tenant, user or binding. The spend is saved before this returns.
     /// </summary>
     public static async Task<PasskeyChallenge?> TakeAsync(
-        IDocumentSession session, string? id, string purpose, string tenantSlug, Guid? userId, CancellationToken ct)
+        IDocumentSession session, string? id, string purpose, string tenantSlug, Guid? userId, CancellationToken ct,
+        string? binding = null)
     {
         if (string.IsNullOrEmpty(id))
         {
@@ -76,7 +83,7 @@ internal static class PasskeyChallenges
 
         var row = await session.LoadAsync<PasskeyChallenge>(id, ct);
         if (row is null || row.Consumed || row.ExpiresAt < DateTime.UtcNow
-            || row.Purpose != purpose || row.UserId != userId
+            || row.Purpose != purpose || row.UserId != userId || row.Binding != binding
             || !string.Equals(row.TenantSlug, tenantSlug, StringComparison.OrdinalIgnoreCase))
         {
             return null;
