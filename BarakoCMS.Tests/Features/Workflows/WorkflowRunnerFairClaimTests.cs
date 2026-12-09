@@ -319,12 +319,17 @@ public class WorkflowRunnerFairClaimTests
     }
 
     /// <summary>
-    /// The filter of the partition scan can be served by the Status index.
+    /// The filter of the partition scan can be served by an index on Status.
     /// </summary>
     /// <remarks>
     /// The filter alone, without the distinct. With it the planner may walk the primary key, which
     /// leads with tenant_id, and apply the filter row by row, and that plan says nothing about the
     /// cast. Sequential scans are switched off so the size of the table does not decide.
+    /// What is checked is that the cast is an index condition, not which index carries it: the table
+    /// is shared, so its statistics come from whatever earlier tests left, and the planner can pick
+    /// the status index or the content, status and tenant index (#1353) for the same filter. Either
+    /// proves the cast matches the index expression. A filter whose cast did not match would show up
+    /// as a Filter line on a scan of some other index, never as an Index Cond.
     /// </remarks>
     [Fact]
     public async Task The_partition_scan_filter_uses_the_status_index()
@@ -354,7 +359,8 @@ public class WorkflowRunnerFairClaimTests
         WorkflowRunner.PartitionsWithWorkSql.Should().EndWith(WorkflowRunner.UnfinishedFilter,
             "the plan above has to be for the filter the runner sends");
         plan.Should().NotBeEmpty();
-        string.Join(' ', plan).Should().Contain("mt_doc_workflow_runs_idx_status");
+        plan.Should().Contain(line => line.TrimStart().StartsWith("Index Cond:") && line.Contains("((data ->> 'Status'::text))::integer"),
+            "the Status cast in the filter has to be served as an index condition");
     }
 
     /// <summary>
