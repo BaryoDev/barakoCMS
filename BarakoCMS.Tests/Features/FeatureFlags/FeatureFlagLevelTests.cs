@@ -10,7 +10,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.FeatureFlags;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FeatureFlagLevelTests(IntegrationTestFixture factory)
 {
     private const string Ofrep = "/ofrep/v1/evaluate/flags";

@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// A content type's icon over HTTP: set with PUT, stored sanitised, read back from the type list
 /// and, for a publicly deliverable type, from the public type description.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ContentTypeIconTests : IAsyncLifetime
 {
     private const string Hostile =

@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// What the connector endpoints do with <c>allowedFields</c>: who may grant, what a save keeps or
 /// clears, who sees the list and what the audit trail holds (#1423).
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConnectorGrantApiTests(IntegrationTestFixture fixture)
 {
     private const string Home = "https://crm.example.com/v1";

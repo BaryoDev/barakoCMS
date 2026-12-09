@@ -237,6 +237,7 @@ SKIP=security/zap/signed-in-skip.tsv
 NOT_SKIPPED=(
   "POST /api/auth/refresh|anonymous route: reads the refresh cookie, which ZAP does not send, and ignores the bearer"
   "POST /api/me/sessions/revoke-others|ends the user's other sessions and keeps the one the bearer belongs to"
+  "POST /api/auth/passkeys/register/finish|ends the user's other sessions only after a valid passkey registration, which ZAP cannot make, and keeps the one the bearer belongs to"
   "POST /api/users/{userId}/block|admin only: needs ManageUsers or SuperAdmin, a User-role token is refused"
   "POST /api/users/{userId}/unblock|admin only: needs ManageUsers or SuperAdmin"
   "POST /api/users/{userId}/mfa/reset|admin only: needs ManageUsers or SuperAdmin"

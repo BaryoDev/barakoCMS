@@ -26,6 +26,14 @@ RUN dotnet build "barakoCMS.csproj" -c Release -o /app/build
 
 FROM build AS publish
 RUN dotnet publish "barakoCMS.csproj" -c Release -o /app/publish /p:UseAppHost=false
+# Passkeys use Fido2 (MIT), which brings NSec.Cryptography (MIT) and the native libsodium (ISC). Their
+# notices travel with the binary under /app/licenses. One match each, so a version bump cannot copy nothing.
+RUN set -- /root/.nuget/packages/nsec.cryptography/*/LICENSE /root/.nuget/packages/nsec.cryptography/*/NOTICE /root/.nuget/packages/libsodium/*/LICENSE \
+    && test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" \
+    && mkdir -p /app/publish/licenses \
+    && cp "$1" /app/publish/licenses/NSec-LICENSE.txt \
+    && cp "$2" /app/publish/licenses/NSec-NOTICE.txt \
+    && cp "$3" /app/publish/licenses/libsodium-LICENSE.txt
 
 # mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra@sha256:c8dd08a50d8ffd19bd8da72edee05a7ac15b486a5b1869cf46fdb370bf1fbc76 AS final

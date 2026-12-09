@@ -251,6 +251,23 @@ public partial class TenantSignInPolicyTests
         (await SetAsync(slug, new { mfaRoleIds = new[] { Guid.NewGuid() } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [Fact]
+    public async Task A_methods_list_naming_passkey_and_nothing_else_is_refused_at_save()
+    {
+        var slug = await TenantAsync(new TenantSignInPolicy());
+
+        var alone = await SetAsync(slug, new { methods = new[] { "passkey" } });
+        var repeated = await SetAsync(slug, new { methods = new[] { "Passkey", " passkey " } });
+        var withPassword = await SetAsync(slug, new { methods = new[] { "passkey", "password" } });
+
+        alone.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await alone.Content.ReadAsStringAsync(Ct)).Should().Contain("locks every member out");
+        repeated.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        withPassword.StatusCode.Should().Be(HttpStatusCode.OK, await withPassword.Content.ReadAsStringAsync(Ct));
+        (await withPassword.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("signIn").GetProperty("methods")
+            .EnumerateArray().Select(e => e.GetString()).Should().Equal("passkey", "password");
+    }
+
     private sealed class SmsMethod : ISignInMethod
     {
         public string Name => "sms";
@@ -286,7 +303,7 @@ public partial class TenantSignInPolicyTests
         var set = await SetAsync(slug, new { methods = new[] { "fax" } });
 
         set.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await set.Content.ReadAsStringAsync(Ct)).Should().Contain("A sign-in method is one of: password, otp, social, magic-link");
+        (await set.Content.ReadAsStringAsync(Ct)).Should().Contain("A sign-in method is one of: password, otp, social, magic-link, passkey");
     }
 
     [Fact]

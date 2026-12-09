@@ -30,7 +30,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// The runner is stopped while the sweep fires and drains, so no other thread claims its runs.
 /// </para>
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class AttendanceSweepTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

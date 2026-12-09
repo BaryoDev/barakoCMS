@@ -8,7 +8,7 @@ using static BarakoCMS.Tests.Features.Connectors.QueryKit;
 namespace BarakoCMS.Tests.Features.Connectors;
 
 /// <summary>A number filter compares as a decimal, so the value written is the value matched.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryNumberTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

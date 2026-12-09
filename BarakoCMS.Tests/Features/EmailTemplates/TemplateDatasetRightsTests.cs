@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// workflow that sends it, must be able to read every field the saved query reads, and the run reads
 /// the rows as the event's actor, so the stricter of the two holds.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TemplateDatasetRightsTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

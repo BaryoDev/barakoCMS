@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Config;
 /// the edit that is being made, and the apply is started and waits on it. Nothing sleeps: the one
 /// wait is a bounded poll of pg_locks for the queued apply.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConfigApplyLockTests(IntegrationTestFixture fixture)
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);

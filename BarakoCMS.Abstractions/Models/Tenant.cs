@@ -212,9 +212,10 @@ public class TenantSignInPolicy
     public const string Otp = "otp";
     public const string Social = "social";
     public const string MagicLink = "magic-link";
+    public const string Passkey = "passkey";
 
     /// <summary>The methods <see cref="Methods"/> may name.</summary>
-    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink];
+    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink, Passkey];
 
     /// <summary>Every member needs a second factor here, whatever their roles.</summary>
     public bool RequireMfa { get; set; }
@@ -223,8 +224,9 @@ public class TenantSignInPolicy
     public List<Guid> MfaRoleIds { get; set; } = new();
 
     /// <summary>
-    /// The ways to start a sign-in here. Empty allows every built-in method. A method a module adds
-    /// through <c>ISignInMethod</c> is allowed only when named here.
+    /// The ways to start a sign-in here. Empty allows every built-in method that existed before
+    /// <c>passkey</c> did, which is the same as it allowed then. <c>passkey</c> and a method a module
+    /// adds through <c>ISignInMethod</c> are allowed only when named here.
     /// </summary>
     public List<string> Methods { get; set; } = new();
 
@@ -237,7 +239,8 @@ public class TenantSignInPolicy
 
     /// <summary>Whether <paramref name="method"/> may start a sign-in here.</summary>
     public bool Allows(string method) =>
-        Methods.Count == 0 || Methods.Contains(method, StringComparer.OrdinalIgnoreCase);
+        Methods.Contains(method, StringComparer.OrdinalIgnoreCase)
+        || (Methods.Count == 0 && !string.Equals(method, Passkey, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether an emailed sign-in link may start a sign-in here. Links were gated by <c>otp</c> before

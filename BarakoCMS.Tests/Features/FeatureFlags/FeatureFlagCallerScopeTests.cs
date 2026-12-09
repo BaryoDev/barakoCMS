@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.FeatureFlags;
 /// A flag is targeted by the email stored on the user's record, not by the username they chose, and
 /// a flag limited to some tenants is not listed to a caller of another one.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class FeatureFlagCallerScopeTests(IntegrationTestFixture factory)
 {
     private static int _ipCounter;

@@ -15,7 +15,7 @@ using Xunit;
 namespace BarakoCMS.Tests.Features.Auth;
 
 /// <summary>GET /api/auth/methods lists the ids of the ways in, and nothing else (#1253).</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SignInMethodsTests
 {
     private static int _ip;
@@ -192,6 +192,7 @@ public class SignInMethodsTests
     [InlineData("password")]
     [InlineData("email-code")]
     [InlineData("magic-link")]
+    [InlineData("passkey")]
     public async Task A_module_cannot_announce_a_built_in_id(string id)
     {
         using var host = HostWith(id);

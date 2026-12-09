@@ -157,7 +157,7 @@ public class FacebookSignedRequestTests
 }
 
 /// <summary>Facebook's data deletion callback and its status route, over real HTTP.</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FacebookDataDeletionTests
 {
     private const string BaseUrl = "https://cms.test.example";

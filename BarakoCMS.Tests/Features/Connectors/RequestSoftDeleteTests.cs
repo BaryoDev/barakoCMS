@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// Most tests run in a tenant of their own, so a list holds only what the test made. Every
 /// assertion about what is gone first asserts that the thing existed.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RequestSoftDeleteTests
 {
     private readonly IntegrationTestFixture _factory;

@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.Roles;
 /// The agreement test is the one that matters. A preview that disagrees with what the saved role
 /// does is worse than none, because an admin acts on it.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RolePreviewTests
 {
     private readonly IntegrationTestFixture _fixture;

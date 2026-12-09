@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// host's own scheduler never reaches the definition and a run is found by the time it was due.
 /// The runner is stopped while a test queues and drains, so the run is not claimed by another thread.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ScheduledRunIdentityTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

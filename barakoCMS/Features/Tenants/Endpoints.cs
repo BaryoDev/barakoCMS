@@ -213,6 +213,10 @@ internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest
             .Must(m => methods.Contains((m ?? string.Empty).Trim().ToLowerInvariant()))
             .When(r => r.SignIn is not null)
             .WithMessage($"A sign-in method is one of: {string.Join(", ", methods)}.");
+        RuleFor(r => r.SignIn!.Methods)
+            .Must(m => !NamesPasskeyAlone(m))
+            .When(r => r.SignIn is not null)
+            .WithMessage(PasskeyAloneMessage);
         RuleFor(r => r.SignIn!.SessionMinutes)
             .InclusiveBetween(TenantSignInBody.MinSessionMinutes, TenantSignInBody.MaxSessionMinutes)
             .When(r => r.SignIn?.SessionMinutes is not null)
@@ -236,6 +240,21 @@ internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest
             true => TenantStatus.Active,
             null => current,
         });
+
+    internal const string PasskeyAloneMessage =
+        "A methods list that names passkey and nothing else locks every member out: a passkey is added by someone "
+      + "who is already signed in, so nobody could sign in to add one. Name another method with it, such as password or otp.";
+
+    /// <summary>Whether <paramref name="methods"/> names <c>passkey</c> and no other method.</summary>
+    private static bool NamesPasskeyAlone(List<string>? methods)
+    {
+        var named = (methods ?? [])
+            .Select(m => (m ?? string.Empty).Trim().ToLowerInvariant())
+            .Where(m => m.Length > 0)
+            .Distinct()
+            .ToList();
+        return named is [TenantSignInPolicy.Passkey];
+    }
 
     private static bool BeBlank(string? value) => string.IsNullOrWhiteSpace(value);
 
