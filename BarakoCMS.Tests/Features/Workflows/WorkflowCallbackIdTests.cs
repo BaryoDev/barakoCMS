@@ -6,6 +6,7 @@ using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -154,20 +155,93 @@ public class WorkflowCallbackIdTests
     }
 
     [Fact]
-    public void The_rate_limit_partition_is_the_tenant_in_the_address_and_the_caller()
+    public void The_rate_limit_partition_does_not_grow_with_the_slugs_a_caller_makes_up()
     {
-        string KeyOf(string tenant, string ip)
+        string KeyOf(string tenant, string ip, bool multi)
         {
-            var context = new DefaultHttpContext();
+            var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+            services.AddSingleton(new barakoCMS.Infrastructure.Multitenancy.TenancyOptions
+            {
+                Mode = multi ? barakoCMS.Infrastructure.Multitenancy.TenancyMode.Multi : barakoCMS.Infrastructure.Multitenancy.TenancyMode.Single,
+            });
+            var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
             context.Request.RouteValues["tenant"] = tenant;
             context.Connection.RemoteIpAddress = IPAddress.Parse(ip);
             return RateLimitSetup.WorkflowCallbackPartitionKey(context);
         }
 
-        KeyOf("acme", "10.0.0.1").Should().Be(KeyOf("ACME", "10.0.0.1"), "a tenant handle is read in lowercase");
-        KeyOf("acme", "10.0.0.1").Should().NotBe(KeyOf("other", "10.0.0.1"));
-        KeyOf("acme", "10.0.0.1").Should().NotBe(KeyOf("acme", "10.0.0.2"));
-        KeyOf(new string('a', 500), "10.0.0.1").Length.Should().BeLessThan(200, "the partitions a caller can make up are bounded by what it may send");
+        var made = Enumerable.Range(0, 5000).Select(i => KeyOf($"slug-{i}", "10.0.0.1", multi: true)).Distinct().ToList();
+        made.Count.Should().BeLessThanOrEqualTo(RateLimitSetup.WorkflowCallbackBuckets, "varying the slug cannot make a new limiter each time");
+
+        Enumerable.Range(0, 500).Select(i => KeyOf($"not a tenant {i}/../", "10.0.0.1", multi: true)).Distinct()
+            .Should().HaveCount(1, "a value that is not shaped like a tenant shares one bucket");
+        Enumerable.Range(0, 500).Select(i => KeyOf($"slug-{i}", "10.0.0.1", multi: false)).Distinct()
+            .Should().HaveCount(1, "a single-tenant deployment has one key");
+
+        KeyOf("acme", "10.0.0.1", true).Should().Be(KeyOf("ACME", "10.0.0.1", true), "a tenant handle is read in lowercase");
+        KeyOf("acme", "10.0.0.1", true).Should().NotBe(KeyOf("acme", "10.0.0.2", true), "callers still have a bucket each");
+    }
+
+    private static WorkflowRun RunOf(params WorkflowActionAttempt[] attempts)
+    {
+        var run = new WorkflowRun { Id = Guid.NewGuid(), WorkflowName = "w", ContentType = "t" };
+        for (var i = 0; i < attempts.Length; i++)
+        {
+            attempts[i].Ordinal = i;
+            run.Actions.Add(attempts[i]);
+        }
+
+        run.Recompute();
+        return run;
+    }
+
+    [Fact]
+    public void A_wait_step_after_a_callback_step_keeps_its_own_parked_key_and_the_callback_does_not_take_its_place()
+    {
+        var id = CallbackIds.NewId();
+        var callback = ParkedOn(id);
+        callback.Status = AttemptStatus.Succeeded;
+        callback.Wait!.ResumedBy = WorkflowResume.ConditionMet;
+        var wait = new WorkflowActionAttempt
+        {
+            ActionType = "Wait",
+            Status = AttemptStatus.Parked,
+            Wait = new WorkflowWait { Kind = "EntryState", Key = "entry-key", Description = "d", Deadline = DateTimeOffset.UtcNow.AddHours(1) },
+        };
+
+        var run = RunOf(callback, wait);
+
+        run.ParkedKey.Should().Be("entry-key", "the index meant for the runs that are waiting holds the wait's own key");
+        run.UsedCallbackKey.Should().Be(CallbackIds.Hash(id));
+
+        wait.Wait!.Key = null!;
+        run.Recompute();
+        run.ParkedKey.Should().BeNull("a wait with no key does not fall back to the hash of an old callback");
+    }
+
+    [Fact]
+    public void A_run_holds_a_callbacks_key_as_parked_only_while_the_callback_is_open_and_as_used_after()
+    {
+        var id = CallbackIds.NewId();
+        var step = ParkedOn(id);
+
+        var parked = RunOf(step);
+        parked.ParkedKey.Should().Be(CallbackIds.Hash(id));
+        parked.UsedCallbackKey.Should().BeNull();
+
+        var sending = RunOf(new WorkflowActionAttempt
+        {
+            ActionType = "Request",
+            Status = AttemptStatus.Running,
+            Wait = new WorkflowWait { Kind = WorkflowWait.CallbackKind, Key = CallbackIds.Hash(id), Deadline = DateTimeOffset.UtcNow.AddHours(1) },
+        });
+        sending.ParkedKey.Should().Be(CallbackIds.Hash(id), "a callback can come before the send is recorded");
+
+        step.Wait!.ResumedBy = WorkflowResume.ConditionMet;
+        step.Status = AttemptStatus.Succeeded;
+        parked.Recompute();
+        parked.ParkedKey.Should().BeNull();
+        parked.UsedCallbackKey.Should().Be(CallbackIds.Hash(id), "a repeat is still found, and answered 200");
     }
 
     [Fact]

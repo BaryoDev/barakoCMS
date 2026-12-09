@@ -26,6 +26,29 @@ internal static class LogSafe
 {
     public const int MaxLength = 256;
 
+    /// <summary>
+    /// A request path, safe to log. The id in a workflow callback address is the credential for one send,
+    /// so that segment is written as <c>{id}</c> and the tenant is kept. Anything else is
+    /// <see cref="Value"/>.
+    /// </summary>
+    /// <remarks>
+    /// This covers this application's own log lines. A reverse proxy's access log still holds the whole
+    /// path, so an operator treats it like any other secret in a URL.
+    /// </remarks>
+    public static string Path(string? path)
+    {
+        const string prefix = "/api/workflow-callbacks/";
+
+        if (path is not null && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = path[prefix.Length..];
+            var slash = rest.IndexOf('/');
+            return Value(slash < 0 ? path : prefix + rest[..slash] + "/{id}");
+        }
+
+        return Value(path);
+    }
+
     /// <summary>Strips control characters and caps the length.</summary>
     public static string Value(string? value)
     {

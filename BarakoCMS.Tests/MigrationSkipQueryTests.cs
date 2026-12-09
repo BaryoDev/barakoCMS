@@ -133,6 +133,9 @@ public class MigrationSkipQueryTests
         // The run table with no index on the key a parked run waits on, as 5.9 left it. The file adds it.
         ["core/6.0.0/workflow-run-parked-key-index"] = (RunTableBefore, ValidIndex("mt_doc_workflow_runs_idx_parked_key")),
 
+        // The run table with no index on the key a callback repeat is found by. The file adds it.
+        ["core/6.0.0/workflow-run-used-callback-key-index"] = (RunTableBefore, ValidIndex("mt_doc_workflow_runs_idx_used_callback_key")),
+
         ["Files/4.2.0/stored-files-parent-index"] = (
             "create table public.mt_doc_stored_files (id uuid primary key, data jsonb not null);",
             "select to_regclass('public.mt_doc_stored_files_idx_parent_file_id') is not null"),

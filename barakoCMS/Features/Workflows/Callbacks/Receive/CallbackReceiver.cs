@@ -48,6 +48,12 @@ internal sealed record CallbackAnswer(CallbackStatus Status, string? Problem = n
 /// whether the id was well formed.
 /// </para>
 /// <para>
+/// A malformed or unknown id, an unregistered or paused tenant and a tenant that is not shaped like one
+/// are answered before the database is read, or after a read that finds nothing. The tenant slug is public
+/// elsewhere (the registry and the public profile route answer for it), so the time that tells a
+/// registered tenant from an unregistered one is accepted, and no dummy query is made to hide it.
+/// </para>
+/// <para>
 /// Every way the id can be wrong answers <see cref="CallbackStatus.Unknown"/>, and the hash is compared in
 /// a fixed time. Only a caller holding a live id can tell the other answers apart, and the id is never
 /// stored, logged or returned.
@@ -121,9 +127,11 @@ internal sealed class CallbackReceiver(
     {
         await using var read = store.QuerySession(tenantId);
 
-        var runs = await read.Query<WorkflowRun>().Where(r => r.ParkedKey == hash).Take(2).ToListAsync(ct);
+        // Both reads are made for every id, found or not, so the work done does not say which it was.
+        var waiting = await read.Query<WorkflowRun>().Where(r => r.ParkedKey == hash).Take(2).ToListAsync(ct);
+        var ended = await read.Query<WorkflowRun>().Where(r => r.UsedCallbackKey == hash).Take(2).ToListAsync(ct);
 
-        foreach (var run in runs)
+        foreach (var run in waiting.Concat(ended))
         {
             var attempt = run.Actions.FirstOrDefault(a => a.Wait is { Kind: WorkflowWait.CallbackKind } w && CallbackIds.SameHash(w.Key, hash));
             if (attempt?.Wait is not { } wait) continue;

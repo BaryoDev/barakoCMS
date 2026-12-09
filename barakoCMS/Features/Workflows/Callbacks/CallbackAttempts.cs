@@ -95,17 +95,18 @@ internal static class CallbackAttempts
     /// </remarks>
     public static async Task<Minted> MintAsync(
         IDocumentStore store, IConfiguration config, string tenantId, Guid runId, int ordinal, string node,
-        IReadOnlyDictionary<string, string> parameters, CancellationToken ct)
+        IReadOnlyDictionary<string, string> parameters, CancellationToken ct, bool allowPlainHttp = false)
     {
         if (!WorkflowWaitLimits.TryParseTimeout(Option(parameters, TimeoutParameter), out var timeout, out var problem))
         {
             return Minted.Refused(problem!, retryable: false);
         }
 
-        if (BaseUrl(config) is not { } baseUrl)
+        if (BaseUrl(config, allowPlainHttp) is not { } baseUrl)
         {
             return Minted.Refused(
-                $"A callback address needs the deployment's public URL, and {CanonicalHost.BaseUrlKey} is not set to an absolute http or https URL.",
+                $"A callback address needs the deployment's public URL, and {CanonicalHost.BaseUrlKey} is not set to an absolute https URL. "
+                + "(http is accepted only in Development, since the address travels in clear text.)",
                 retryable: false);
         }
 
@@ -162,9 +163,11 @@ internal static class CallbackAttempts
         return Minted.Refused("The run was changing while the callback address was being saved, so the step did not send.", retryable: true);
     }
 
-    private static string? BaseUrl(IConfiguration config)
+    private static string? BaseUrl(IConfiguration config, bool allowPlainHttp)
     {
         var value = config[CanonicalHost.BaseUrlKey]?.Trim();
-        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? value!.TrimEnd('/') : null;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return null;
+
+        return uri.Scheme == Uri.UriSchemeHttps || (allowPlainHttp && uri.Scheme == Uri.UriSchemeHttp) ? value!.TrimEnd('/') : null;
     }
 }

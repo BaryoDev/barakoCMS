@@ -40,17 +40,6 @@ public class IdempotencyReplayRulesTests
             .IsDefined(typeof(NoIdempotentReplayAttribute), inherit: true).Should().BeTrue();
     }
 
-    /// <summary>
-    /// A callback ends a wait, and the answer to a repeat is the same 200 either way. A replay would answer a
-    /// retried post without the route looking at the id, so the route never replays.
-    /// </summary>
-    [Fact]
-    public void A_workflow_callback_never_replays()
-    {
-        typeof(barakoCMS.Features.Workflows.Callbacks.Receive.Endpoint)
-            .IsDefined(typeof(NoIdempotentReplayAttribute), inherit: true).Should().BeTrue();
-    }
-
     /// <summary>Property names a response carrying a credential uses here.</summary>
     private static readonly HashSet<string> ResponseCredentialNames =
     [

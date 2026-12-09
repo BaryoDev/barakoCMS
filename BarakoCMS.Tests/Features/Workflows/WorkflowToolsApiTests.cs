@@ -115,7 +115,9 @@ public class WorkflowToolsApiTests : IAsyncLifetime
         byType["ForEach"].RequiredParameters.Should().Equal("Query", "Workflow");
         byType["ForEach"].OptionalParameters.Should().Equal("Cap");
 
-        foreach (var type in new[] { "SMS", "Request", "Query" })
+        byType["Request"].OptionalParameters.Should().Equal("ResumeOn", "Timeout", "OnTimeout");
+
+        foreach (var type in new[] { "SMS", "Query" })
         {
             byType[type].OptionalParameters.Should().BeEmpty(type);
         }

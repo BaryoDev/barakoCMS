@@ -498,7 +498,7 @@ The request definition puts the address where the provider will read it, in the 
 | `Timeout` | Required with `ResumeOn`. A whole number and `m`, `h` or `d`, at least 1 minute and at most 30 days, as a `Wait` has. It is also when the address stops working. Refused at save without `ResumeOn`. |
 | `OnTimeout` | Optional. A list of child actions run when the deadline passes first, as a `Wait` has. Without it the step fails for good with the timeout as the reason. |
 
-`{{callback.url}}` is the whole address and `{{callback.id}}` is the id in it. They are filled in only in the body and in a header, never in the path, where a URL is logged, and only for a step with `ResumeOn`. The address is `POST {App:BaseUrl}/api/workflow-callbacks/{tenant}/{id}`, so the deployment needs `App:BaseUrl` set to its public URL, and a step without it fails before it sends.
+`{{callback.url}}` is the whole address and `{{callback.id}}` is the id in it. They are filled in only in the body and in a header, never in the path, where a URL is logged, and only for a step with `ResumeOn`. The address is `POST {App:BaseUrl}/api/workflow-callbacks/{tenant}/{id}`, so the deployment needs `App:BaseUrl` set to its public `https` URL (`http` is accepted only in Development, since the id travels in clear text), and a step without it fails before it sends.
 
 What the step does:
 
@@ -519,9 +519,9 @@ The route is anonymous. The id is the credential. It is checked like this:
 | An output that is missing, longer than 2000 characters, or holds the id, or a step that keeps more than 20 outputs | 422 naming the output. The run keeps waiting, and the service can post again. |
 | The run was being changed by something else and kept changing | 503 with `Retry-After`. Nothing changed. |
 
-Outputs are read from the JSON body by the paths the request definition declares, in the form a `Request` step's response outputs use, at most 20 outputs of 2000 characters each. They are readable by the next step as `{{actions.N.receipt}}` when the step lists them in `Capture`. Nothing else of the body is stored. The repeat-200 answer is found by the address, which a run keeps after it ends, so a workflow with two callback steps still answers a repeat of the first step's address with 200.
+Outputs are read from the JSON body by the paths the request definition declares, in the form a `Request` step's response outputs use, at most 20 outputs of 2000 characters each. They are readable by the next step as `{{actions.N.receipt}}` when the step lists them in `Capture`. Nothing else of the body is stored. The repeat-200 answer is found by the hash of the address, kept on the run (`UsedCallbackKey`, in its own index from `migrations/6.0.0/workflow-run-used-callback-key-index.sql`) and removed with the run, so a workflow with two callback steps still answers a repeat of the first step's address with 200.
 
-The address is a secret and is redacted wherever the request leaves a copy. The delivery row (`GET /api/connector-deliveries`), the execution log and the run view hold the hash or nothing, and the row's URL, headers and response body are scrubbed of the id even when the service echoes it back. The run view gives the wait's `kind`, `description` and `deadline`, never its key.
+The address is a secret and is redacted wherever the request leaves a copy. The application's own request log writes the path of a callback with the id as `{id}`. A reverse proxy's access log still holds the whole path, so treat that log like any other secret in a URL, or drop the query and path of this route from it. The delivery row (`GET /api/connector-deliveries`), the execution log and the run view hold the hash or nothing, and the row's URL, headers and response body are scrubbed of the id even when the service echoes it back. The run view gives the wait's `kind`, `description` and `deadline`, never its key.
 
 `Request` has `onFailure` `Continue` by default, so a deadline with no `OnTimeout` lets the steps after it run. Set `onFailure` to `Halt` on the step to stop the run instead.
 
@@ -530,8 +530,8 @@ Bounds:
 | Bound | Where | What happens |
 | --- | --- | --- |
 | Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
-| `Workflows:MaxWaitingRuns`, default 1000 per tenant, shared with `Wait` | Before the send | The step fails without sending, with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff. |
-| 120 callbacks a minute for each tenant and caller (`workflow-callback`, fixed) | The route | 429. A flood of guessed ids at one tenant cannot use up another's. |
+| `Workflows:MaxWaitingRuns`, default 1000 per tenant, shared with `Wait` | Before the send | The step fails without sending, with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff. The bound is soft: the count and the save are not one atomic step, and a step that has sent but not yet parked is not counted, so runs that start at the same moment can pass it by as many as the runners work on at once. |
+| 120 callbacks a minute for each caller and tenant bucket (`workflow-callback`, fixed) | The route | 429. The tenant in the address is folded into 64 buckets (one bucket for a value that is not a tenant, one key in a single-tenant deployment), so varying the slug does not get past the limit. |
 | Body 64 KB, 20 outputs of 2000 characters | The route | As in the table above. |
 
 A `Request` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.

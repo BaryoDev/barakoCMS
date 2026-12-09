@@ -31,7 +31,7 @@ public class TokenValidationMiddleware(RequestDelegate next, ILogger<TokenValida
                 {
                     logger.LogWarning(
                         "Revoked token attempted to access {Path}. JTI: {Jti}",
-                        LogSafe.Value(context.Request.Path), jti);
+                        LogSafe.Path(context.Request.Path.Value), jti);
 
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     await context.Response.WriteAsJsonAsync(new

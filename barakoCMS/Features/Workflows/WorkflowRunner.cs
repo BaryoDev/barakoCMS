@@ -1356,7 +1356,8 @@ internal sealed class WorkflowRunner(
         undo || !CallbackAttempts.WantsCallback(attempt.ActionType, resolved) || CallbackAttempts.IsResumed(attempt)
             ? null
             : await CallbackAttempts.MintAsync(
-                scope.GetRequiredService<IDocumentStore>(), config, tenantId, run.Id, attempt.Ordinal, _node, resolved, ct);
+                scope.GetRequiredService<IDocumentStore>(), config, tenantId, run.Id, attempt.Ordinal, _node, resolved, ct,
+                allowPlainHttp: scope.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.IsDevelopment() == true);
 
     /// <summary>The failure of a step that refused to send, because its callback address could not be minted.</summary>
     private static Outcome NotSent(Stopwatch timer, CallbackAttempts.Minted minted)

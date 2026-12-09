@@ -32,6 +32,7 @@ internal sealed class Response
 /// </para>
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
+[barakoCMS.Infrastructure.Filters.ReadsOwnIdempotencyKey]
 internal sealed class Endpoint(CallbackReceiver receiver) : EndpointWithoutRequest<Response>
 {
     public override void Configure()
@@ -39,6 +40,20 @@ internal sealed class Endpoint(CallbackReceiver receiver) : EndpointWithoutReque
         Post(CallbackIds.RoutePrefix + "/{tenant}/{id}");
         AllowAnonymous();
         Options(x => x.RequireRateLimiting(RateLimitSetup.WorkflowCallbackPolicy));
+        Description(b => b
+            .Produces<Response>(200)
+            .Produces(400)
+            .Produces(404)
+            .Produces(413)
+            .Produces(422)
+            .Produces(429)
+            .Produces(503)
+            .WithTags("Workflows"));
+        Summary(s =>
+        {
+            s.Summary = "Resume a waiting workflow run from a callback.";
+            s.Description = "The one-time address of a Request step's send. The first valid post resumes the run and a repeat answers 200.";
+        });
     }
 
     public override async Task HandleAsync(CancellationToken ct)

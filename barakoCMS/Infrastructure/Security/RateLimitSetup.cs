@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
 namespace barakoCMS.Infrastructure.Security;
@@ -608,13 +609,30 @@ internal static class RateLimitSetup
         options.AddPolicy(WorkflowCallbackPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter(WorkflowCallbackPartitionKey(context), _ => Options(WorkflowCallback)));
 
+    /// <summary>The number of buckets the tenants of the callback route are spread over.</summary>
+    internal const int WorkflowCallbackBuckets = 64;
+
+    /// <summary>
+    /// The bucket of a callback: the tenant it names, folded into a fixed number of buckets, and the caller.
+    /// </summary>
+    /// <remarks>
+    /// The route is anonymous and the tenant is whatever the caller wrote, so a key per slug would give a
+    /// caller as many limiters as it can invent slugs, and varying the slug would dodge the limit. A value
+    /// that is not shaped like a tenant goes to one bucket of its own, a single-tenant deployment has one
+    /// key, and a made-up slug lands in one of <see cref="WorkflowCallbackBuckets"/> buckets, so the
+    /// limiters one caller can make are bounded. The string hash is seeded per process, so which tenants
+    /// share a bucket cannot be worked out in advance.
+    /// </remarks>
     internal static string WorkflowCallbackPartitionKey(HttpContext context)
     {
-        // The tenant is the one in the address, which no header changes. It is cut short, so the number of
-        // partitions a caller can make up is bounded by the length it may send.
         var tenant = context.Request.RouteValues.TryGetValue("tenant", out var named) ? named?.ToString() : null;
-        tenant = tenant is { Length: > 63 } ? tenant[..63] : tenant;
-        return $"workflow-callback|{tenant?.ToLowerInvariant()}|{ClientIp(context)}";
+        var multi = context.RequestServices?.GetService<barakoCMS.Infrastructure.Multitenancy.TenancyOptions>()?.IsMulti == true;
+
+        var bucket = !multi ? "single"
+            : !barakoCMS.Features.Workflows.Callbacks.CallbackIds.LooksLikeTenant(tenant) ? "not-a-tenant"
+            : ((uint)tenant!.ToLowerInvariant().GetHashCode(StringComparison.Ordinal) % WorkflowCallbackBuckets).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return $"workflow-callback|{bucket}|{ClientIp(context)}";
     }
 
     /// <summary>

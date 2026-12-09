@@ -5,6 +5,8 @@ using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Callbacks;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Connectors;
@@ -40,12 +42,27 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
     private readonly WorkflowStopHarness _harness = new(fixture);
     private WebApplicationFactory<Program>? _host;
+    private readonly CapturingMartenLogger _sql = new(keepRaw: false);
+    private readonly ConflictListener _conflict = new();
+    private readonly LogSink _logs = new();
 
     private WebApplicationFactory<Program> Host => _host ??= fixture.WithWebHostBuilder(b =>
     {
         b.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> { ["App:BaseUrl"] = PublicUrl }));
-        b.ConfigureServices(services => services.AddHttpClient("ExternalApi").ConfigurePrimaryHttpMessageHandler(() => new OAuthProviderStub()));
+        b.ConfigureLogging(logging => logging.AddProvider(_logs));
+        b.ConfigureServices(services =>
+        {
+            services.AddHttpClient("ExternalApi").ConfigurePrimaryHttpMessageHandler(() => new OAuthProviderStub());
+            services.ConfigureMarten(options =>
+            {
+                options.Logger(_sql);
+                options.Listeners.Add(_conflict);
+            });
+        });
     });
+
+    /// <summary>A client of the stub host. The fixture gives each client its own address, so none shares a rate limit bucket.</summary>
+    private HttpClient Client() => Host.CreateClient();
 
     private IDocumentStore Store => fixture.Services.GetRequiredService<IDocumentStore>();
 
@@ -114,7 +131,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            var posts = Enumerable.Range(0, 6).Select(i => (i % 2 == 0 ? Host.CreateClient() : other).PostAsync(
+            var posts = Enumerable.Range(0, 6).Select(i => (i % 2 == 0 ? Client() : other).PostAsync(
                 $"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct));
             var answers = await Task.WhenAll(posts);
 
@@ -185,7 +202,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
         done.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
-        fixture.Email.Messages.Count(m => m.To == address).Should().Be(1, "the timeout branch sends once");
+        Host.Services.GetRequiredService<RecordingEmailService>().Messages.Count(m => m.To == address).Should().Be(1, "the timeout branch sends once");
         WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
 
         (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "the wait ended at the deadline");
@@ -283,7 +300,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             {
                 var path = $"{Route}/{tenant}/{id()}";
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                using var res = await Host.CreateClient().PostAsync(path, new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
+                using var res = await Client().PostAsync(path, new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
                 times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
 
@@ -332,7 +349,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
         using var content = new StreamContent(new OneWayStream(big));
         content.Headers.ContentType = new("application/json");
-        using var res = await Host.CreateClient().PostAsync($"{Route}/default/{id}", content, Ct);
+        using var res = await Client().PostAsync($"{Route}/default/{id}", content, Ct);
 
         res.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull();
@@ -392,10 +409,10 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (type, entry) = await StoreTicketAsync();
         var (_, id) = await SeedParkedAsync(entry, type);
 
-        using var posted = await Host.CreateClient().PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
+        using var posted = await Client().PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
         posted.Headers.CacheControl!.NoStore.Should().BeTrue();
 
-        using var got = await Host.CreateClient().GetAsync($"{Route}/default/{id}", Ct);
+        using var got = await Client().GetAsync($"{Route}/default/{id}", Ct);
         got.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
     }
 
@@ -508,14 +525,14 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             [WorkflowWaitLimits.MaxWaitingRunsKey] = "1",
         }).Build();
 
-        var refused = await CallbackAttempts.MintAsync(Store, config, tenant, running.Id, 0, "n", new Dictionary<string, string>(), Ct);
+        var refused = await CallbackAttempts.MintAsync(Store, config, tenant, running.Id, 0, "n", new Dictionary<string, string> { ["Timeout"] = "1h" }, Ct);
 
         refused.Handoff.Should().BeNull();
         refused.Retryable.Should().BeTrue("a place may open");
         refused.Refusal.Should().Contain("runs waiting");
         (await LoadAsync(running.Id, tenant)).Actions[0].Wait.Should().BeNull("nothing was written");
 
-        var other = await CallbackAttempts.MintAsync(Store, config, "cbk-" + Guid.NewGuid().ToString("n")[..8], running.Id, 0, "n", new Dictionary<string, string>(), Ct);
+        var other = await CallbackAttempts.MintAsync(Store, config, "cbk-" + Guid.NewGuid().ToString("n")[..8], running.Id, 0, "n", new Dictionary<string, string> { ["Timeout"] = "1h" }, Ct);
         other.Handoff.Should().BeNull("the run is not in that tenant, so there is nothing to hold the address");
     }
 
@@ -594,9 +611,211 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var bad = JsonSerializer.Serialize(new[] { new { Type = "NoSuchAction", Parameters = new Dictionary<string, string>() } });
 
-        var errors = await ErrorsAsync(Workflow(Request(("ResumeOn", "callback"), ("OnTimeout", bad))));
+        var errors = await ErrorsAsync(Workflow(Request(("ResumeOn", "callback"), ("Timeout", "2h"), ("OnTimeout", bad))));
 
         errors.Should().Contain(e => e.Contains("OnTimeout") || e.Contains("NoSuchAction"));
+    }
+
+    // ---- Logs, idempotency keys, rate limit, tenants, the lookup ------------------------------------
+
+    [Fact]
+    public async Task The_id_is_in_no_log_line_whether_the_call_is_answered_200_404_or_413()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (_, id) = await SeedParkedAsync(entry, type);
+        var (_, other) = await SeedParkedAsync(entry, type);
+        var big = "{\"pad\":\"" + new string('x', 64 * 1024) + "\"}";
+
+        (await PostAsync("default", other, big)).StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PostAsync("default", CallbackIds.NewId(), "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var unknown = CallbackIds.NewId();
+        (await PostAsync("default", unknown, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var lines = _logs.Lines();
+        lines.Should().Contain(l => l.Contains("/api/workflow-callbacks/default/{id}"), "the request log names the route and not the id");
+        foreach (var secret in new[] { id, other, unknown })
+        {
+            lines.Should().NotContain(l => l.Contains(secret, StringComparison.Ordinal), "no log message or property holds an id");
+        }
+    }
+
+    [Fact]
+    public async Task An_idempotency_key_does_not_store_the_id_or_turn_a_repeat_into_a_409()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (run, id) = await SeedParkedAsync(entry, type);
+        var key = "cbk-" + Guid.NewGuid().ToString("N");
+
+        async Task<HttpStatusCode> PostKeyedAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{Route}/default/{id}")
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Add("Idempotency-Key", key);
+            using var res = await Client().SendAsync(request, Ct);
+            return res.StatusCode;
+        }
+
+        (await PostKeyedAsync()).Should().Be(HttpStatusCode.OK);
+        (await PostKeyedAsync()).Should().Be(HttpStatusCode.OK, "the route answers a repeat itself");
+
+        await using var session = Store.QuerySession();
+        var records = await session.Query<IdempotencyRecord>().Where(r => r.Path.Contains(id)).ToListAsync(Ct);
+        records.Should().BeEmpty("the filter leaves this route alone, so the path is not stored");
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+    }
+
+    [Fact]
+    public async Task Calls_over_the_limit_are_refused_with_a_429_whatever_slug_they_name()
+    {
+        var host = fixture.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+            new Dictionary<string, string?> { [$"{RateLimitSetup.Section}:Global:PermitLimit"] = "100000" })));
+        using var client = host.CreateClient();
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 125; i++)
+        {
+            using var res = await client.PostAsync(
+                $"{Route}/slug-{i}/{CallbackIds.NewId()}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
+            statuses.Add(res.StatusCode);
+        }
+
+        statuses.Take(100).Should().OnlyContain(s => s == HttpStatusCode.NotFound);
+        statuses.Should().Contain(HttpStatusCode.TooManyRequests, "varying the slug did not get past the limit");
+    }
+
+    [Fact]
+    public async Task A_paused_tenant_answers_like_an_unknown_id()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var tenant = "cbk-" + Guid.NewGuid().ToString("n")[..8];
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(new Tenant { Id = Guid.NewGuid(), Slug = tenant, Name = tenant, Status = TenantStatus.Suspended });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        Host.Services.GetRequiredService<ITenantDomainSource>().Invalidate();
+        var (run, id) = await SeedParkedAsync(entry, type, tenant: tenant);
+
+        var paused = await AnswerOfAsync(tenant, id);
+        var unknown = await AnswerOfAsync("default", CallbackIds.NewId());
+
+        paused.Status.Should().Be(HttpStatusCode.NotFound);
+        paused.Hash.Should().Be(unknown.Hash);
+        (await LoadAsync(run.Id, tenant)).Actions[0].Wait!.ResumedBy.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_malformed_id_runs_the_same_lookups_as_one_that_was_never_minted()
+    {
+        async Task<(int Waiting, int Ended)> LookupsOfAsync(string id)
+        {
+            var before = Counts();
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            var after = Counts();
+            return (after.Waiting - before.Waiting, after.Ended - before.Ended);
+        }
+
+        var never = await LookupsOfAsync(CallbackIds.NewId());
+        var malformed = await LookupsOfAsync("not-an-id");
+        var twoKb = await LookupsOfAsync(new string('A', 2048));
+
+        never.Ended.Should().Be(1, "the id is looked up on both keys");
+        never.Waiting.Should().Be(1);
+        malformed.Should().Be(never, "a malformed id is hashed and looked up all the same");
+        twoKb.Should().Be(never);
+    }
+
+    [Fact]
+    public async Task A_write_that_loses_to_another_writer_is_read_again_and_answers_200_never_404_or_500()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (run, id) = await SeedParkedAsync(entry, type);
+        _conflict.Arm(() => Host.Services.GetRequiredService<IDocumentStore>(), run.Id, times: 1);
+
+        var res = await PostAsync("default", id, "{}");
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        _conflict.Fired.Should().Be(1, "the first write was made to lose");
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+    }
+
+    [Fact]
+    public async Task A_run_that_keeps_changing_answers_503_with_a_retry_hint_and_the_next_call_still_works()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (run, id) = await SeedParkedAsync(entry, type);
+        _conflict.Arm(() => Host.Services.GetRequiredService<IDocumentStore>(), run.Id, times: int.MaxValue);
+
+        var busy = await PostAsync("default", id, "{}");
+
+        busy.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        busy.Headers.RetryAfter.Should().NotBeNull();
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull("nothing changed");
+
+        _conflict.Disarm();
+        (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_waiting_run_survives_a_host_restart_and_resumes_once_there()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, slug) = await StoreProviderAsync(echo: false, outputs: []);
+        var run = await SeedRequestRunAsync(entry, type, slug);
+        string id = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
+            id = IdSentTo(host, 0);
+
+            // A host started after the run was parked: same database, nothing in memory from before.
+            var restarted = fixture.WithWebHostBuilder(_ => { });
+            using var client = restarted.CreateClient();
+
+            using var first = await client.PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
+            using var again = await client.PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
+            first.StatusCode.Should().Be(HttpStatusCode.OK);
+            again.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var services = restarted.Services;
+            var runner = new WorkflowRunner(
+                services, services.GetRequiredService<ILogger<WorkflowRunner>>(), services.GetRequiredService<IConfiguration>(),
+                services.GetRequiredService<WorkflowMetrics>());
+            while (await runner.RunOnceAsync(Ct))
+            {
+            }
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+        OAuthProviderStub.CallsTo(host).Should().HaveCount(1, "the restarted host did not send again");
+    }
+
+    [Fact]
+    public async Task A_plain_http_public_url_is_refused_outside_development()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:BaseUrl"] = "http://cms.example.test" }).Build();
+        var (_, entry) = await StoreTicketAsync();
+        var running = await _harness.SeedRunAsync(
+            Guid.NewGuid(), entry, [new WorkflowActionAttempt { ActionType = "Request", Status = AttemptStatus.Running, LeasedBy = "n", LeaseExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5) }]);
+        var parameters = new Dictionary<string, string> { ["Timeout"] = "1h" };
+
+        var refused = await CallbackAttempts.MintAsync(Store, config, StorageConstants.DefaultTenantId, running.Id, 0, "n", parameters, Ct);
+        refused.Handoff.Should().BeNull();
+        refused.Retryable.Should().BeFalse();
+        refused.Refusal.Should().Contain("https");
+
+        var allowed = await CallbackAttempts.MintAsync(
+            Store, config, StorageConstants.DefaultTenantId, running.Id, 0, "n", parameters, Ct, allowPlainHttp: true);
+        allowed.Handoff.Should().NotBeNull(allowed.Refusal);
+        allowed.Handoff!.Url.Should().StartWith("http://cms.example.test/");
     }
 
     // ---- Helpers -------------------------------------------------------------------------------------
@@ -624,7 +843,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     }
 
     private async Task<HttpResponseMessage> PostAsync(string tenant, string id, string body) =>
-        await Host.CreateClient().PostAsync($"{Route}/{tenant}/{id}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
+        await Client().PostAsync($"{Route}/{tenant}/{id}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
 
     /// <summary>The status and a hash of the whole answer, so cases are compared and no id is ever printed.</summary>
     private async Task<(HttpStatusCode Status, string Hash)> AnswerOfAsync(string tenant, string id)
@@ -821,6 +1040,100 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             Guid.NewGuid(), batch: null, Ct);
         await session.SaveChangesAsync(Ct);
         return (type, created.Id);
+    }
+
+    /// <summary>How many statements asking for a run by each key Marten has run so far.</summary>
+    private (int Waiting, int Ended) Counts()
+    {
+        var sql = _sql.Commands.Select(c => c.Sql).ToList();
+        return (sql.Count(q => q.Contains("'ParkedKey'")), sql.Count(q => q.Contains("'UsedCallbackKey'")));
+    }
+
+    /// <summary>The id in the address the nth call to the provider carried in its body.</summary>
+    private static string IdSentTo(string host, int index)
+    {
+        using var doc = JsonDocument.Parse(OAuthProviderStub.CallsTo(host)[index].Body!);
+        return doc.RootElement.GetProperty("callback").GetString()!.Split('/')[^1];
+    }
+
+    /// <summary>
+    /// Makes the next writes of one run lose: before the session saves it, another session writes the same
+    /// run, so the version the first one holds is out of date.
+    /// </summary>
+    private sealed class ConflictListener : DocumentSessionListenerBase
+    {
+        private readonly AsyncLocal<bool> _inside = new();
+        private Func<IDocumentStore>? _store;
+        private Guid _run;
+        private int _remaining;
+        private int _fired;
+
+        public int Fired => _fired;
+
+        public void Arm(Func<IDocumentStore> store, Guid run, int times)
+        {
+            _store = store;
+            _run = run;
+            _fired = 0;
+            Volatile.Write(ref _remaining, times);
+        }
+
+        public void Disarm() => Volatile.Write(ref _remaining, 0);
+
+        public override async Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
+        {
+            if (_inside.Value || Volatile.Read(ref _remaining) <= 0 || _store is null) return;
+            if (!session.PendingChanges.AllChangedFor<WorkflowRun>().Any(r => r.Id == _run)) return;
+
+            if (Interlocked.Decrement(ref _remaining) < 0) return;
+            Interlocked.Increment(ref _fired);
+
+            _inside.Value = true;
+            try
+            {
+                await using var other = _store().LightweightSession(session.TenantId);
+                var current = await other.LoadAsync<WorkflowRun>(_run, token);
+                other.Store(current!);
+                await other.SaveChangesAsync(token);
+            }
+            finally
+            {
+                _inside.Value = false;
+            }
+        }
+    }
+
+    /// <summary>Every message and property of every log line the host writes, as text.</summary>
+    private sealed class LogSink : ILoggerProvider
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+
+        public List<string> Lines() => [.. _lines];
+
+        public ILogger CreateLogger(string categoryName) => new Recorder(_lines);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Recorder(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                var text = new StringBuilder(formatter(state, exception));
+                if (state is IEnumerable<KeyValuePair<string, object?>> properties)
+                {
+                    foreach (var (key, value) in properties) text.Append(' ').Append(key).Append('=').Append(value);
+                }
+
+                if (exception is not null) text.Append(' ').Append(exception);
+                lines.Enqueue(text.ToString());
+            }
+        }
     }
 
     /// <summary>A body that reports no length, so the size has to be counted as it is read.</summary>

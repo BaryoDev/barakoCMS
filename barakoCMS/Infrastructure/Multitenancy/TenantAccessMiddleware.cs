@@ -102,7 +102,7 @@ public class TenantAccessMiddleware(RequestDelegate next, ILogger<TenantAccessMi
 
         logger.LogInformation(
             "Refused {Method} {Path}: tenant '{Tenant}' is {Status}.",
-            LogSafe.Value(context.Request.Method), LogSafe.Value(context.Request.Path.Value), slug, paused);
+            LogSafe.Value(context.Request.Method), LogSafe.Path(context.Request.Path.Value), slug, paused);
 
         if (ownSession && !delivery)
         {
