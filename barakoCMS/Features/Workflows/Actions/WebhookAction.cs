@@ -297,7 +297,7 @@ internal class WebhookAction : IWorkflowAction
             },
         };
 
-        AddIdempotencyKey(request, parameters);
+        AddIdempotencyKey(request, parameters, handoff);
 
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         request.Headers.TryAddWithoutValidation(WebhookSigning.DeliveryHeader, delivery.Id.ToString());
@@ -452,7 +452,7 @@ internal class WebhookAction : IWorkflowAction
 
     private sealed record ContentPayload(
         string? Event, string Tenant, Guid ContentId, string ContentType, string Status,
-        Dictionary<string, object> Data, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+        Dictionary<string, object> Data, DateTime CreatedAt, DateTime UpdatedAt,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CallbackAddress? Callback);
 
     /// <summary>
@@ -519,7 +519,7 @@ internal class WebhookAction : IWorkflowAction
         return headers;
     }
 
-    private static void AddIdempotencyKey(HttpRequestMessage request, Dictionary<string, string> parameters)
+    private static void AddIdempotencyKey(HttpRequestMessage request, Dictionary<string, string> parameters, CallbackHandoff? handoff)
     {
         // The key the runner computed for this attempt, sent so the receiver can recognise a
         // duplicate. It is stable across retries of the same action, which is what makes a
@@ -532,7 +532,11 @@ internal class WebhookAction : IWorkflowAction
         if (parameters.TryGetValue("IdempotencyKey", out var idempotencyKey)
             && !string.IsNullOrWhiteSpace(idempotencyKey))
         {
-            request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
+            // A step that resumes on a callback sends a new address each time it is minted afresh, so the
+            // key carries a digest of that address's hash. A receiver that dedupes on the key then sees a
+            // new key with the new address, and not the old key bound to a voided one.
+            request.Headers.TryAddWithoutValidation(
+                "Idempotency-Key", handoff is null ? idempotencyKey : CallbackAttempts.KeyFor(idempotencyKey, handoff));
         }
     }
 

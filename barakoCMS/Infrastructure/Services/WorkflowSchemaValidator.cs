@@ -348,7 +348,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// Webhook that resumes on a callback.
     /// </summary>
     private static bool CarriesTimeoutBranch(string? actionType) =>
-        actionType == "Wait" || CallbackAttempts.ResumingTypes.Contains(actionType);
+        actionType == "Wait" || CallbackAttempts.CanResumeOnCallback(actionType);
 
     /// <summary>
     /// Whether an action carries branches of child actions at all. A Webhook does only when it names a
@@ -1006,8 +1006,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// The type, as the registry names it, of a child action in a branch that names a <c>ResumeOn</c>, in any
-    /// casing, or null when it is not a step that may resume on a callback or names none.
+    /// The type of a child action in a branch that names a <c>ResumeOn</c> (in any casing of the parameter),
+    /// or null when it is not a step that may resume on a callback or names none.
     /// </summary>
     private static string? ResumingType(System.Text.Json.JsonElement child)
     {
@@ -1015,7 +1015,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
         if (type.ValueKind != System.Text.Json.JsonValueKind.String) return null;
 
-        var named = CallbackAttempts.ResumingTypes.FirstOrDefault(t => string.Equals(t, type.GetString(), StringComparison.OrdinalIgnoreCase));
+        var named = CallbackAttempts.CanResumeOnCallback(type.GetString()) ? type.GetString() : null;
         if (named is null) return null;
 
         var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "parameters", StringComparison.OrdinalIgnoreCase)).Value;
@@ -1317,7 +1317,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// </summary>
     private static void ValidateCallbackParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
-        if (!CallbackAttempts.ResumingTypes.Contains(action.Type)) return;
+        if (!CallbackAttempts.CanResumeOnCallback(action.Type)) return;
 
         var parameters = action.Parameters ?? [];
         var resumeOn = CallbackAttempts.Option(parameters, CallbackAttempts.ResumeOnParameter);

@@ -42,9 +42,12 @@ internal static class CallbackAttempts
     /// <summary>The step types that may resume on a callback, as the registry names them.</summary>
     public static readonly IReadOnlyList<string> ResumingTypes = ["Request", "Webhook"];
 
-    /// <summary>Whether a step of this type may name <c>ResumeOn</c>, in any casing of the type.</summary>
+    /// <summary>
+    /// Whether a step of this type may name <c>ResumeOn</c>. The type is matched exactly, as the runner
+    /// looks a step's type up, so this is the one answer everywhere it is asked.
+    /// </summary>
     public static bool CanResumeOnCallback(string? actionType) =>
-        ResumingTypes.Any(type => string.Equals(type, actionType, StringComparison.OrdinalIgnoreCase));
+        ResumingTypes.Any(type => string.Equals(type, actionType, StringComparison.Ordinal));
 
     /// <summary>
     /// Whether a step of a type that may resume on a callback names a <c>ResumeOn</c> at all, which only
@@ -71,6 +74,13 @@ internal static class CallbackAttempts
             handoff.Url.Replace("/", "\\/", StringComparison.Ordinal),
             Uri.EscapeDataString(handoff.Url),
         }.Distinct(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// The idempotency key to send with a callback address: the runner's key and a digest of the address's
+    /// hash, so a send that mints a new address carries a new key. The digest is not the stored hash.
+    /// </summary>
+    public static string KeyFor(string key, CallbackHandoff handoff) =>
+        $"{key}-{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(handoff.Hash)))[..16]}";
 
     /// <summary>Whether the attempt holds a callback wait that a callback has already ended.</summary>
     public static bool IsResumed(WorkflowActionAttempt attempt) =>

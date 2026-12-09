@@ -341,10 +341,11 @@ internal static class WebhookSigning
     // Whether the action carries branches of child actions: a Conditional in ThenActions and
     // ElseActions, a Wait or a Request or Webhook that resumes on a callback in OnTimeout. Named for the
     // first, which came first.
-    private static bool IsConditional(string? type) =>
+    private static bool IsConditional(string? type, IReadOnlyDictionary<string, string>? parameters) =>
         string.Equals(type, ConditionalType, StringComparison.OrdinalIgnoreCase)
         || string.Equals(type, WaitType, StringComparison.OrdinalIgnoreCase)
-        || Callbacks.CallbackAttempts.CanResumeOnCallback(type);
+        || string.Equals(type, "Request", StringComparison.OrdinalIgnoreCase)
+        || Callbacks.CallbackAttempts.NamesResumeOn(type, parameters);
 
     // Any casing, the way ActionParameters.IsResolvedByTheAction matches them, although the action
     // runs only the two exact names.
@@ -387,7 +388,7 @@ internal static class WebhookSigning
         string? type, Dictionary<string, string> parameters, Func<string?, Dictionary<string, string>, bool> rewrite,
         Action<string>? unreadableBranch = null)
     {
-        if (!IsConditional(type)) return false;
+        if (!IsConditional(type, parameters)) return false;
 
         var changed = false;
         foreach (var branch in parameters.Keys.Where(IsBranchParameter).ToList())
@@ -564,7 +565,22 @@ internal static class WebhookSigning
     private static bool NestsBranches(JsonObject child) =>
         child.Any(property =>
             string.Equals(property.Key, ChildTypeProperty, StringComparison.OrdinalIgnoreCase)
-            && IsConditional(StringOf(property.Value)));
+            && IsConditional(StringOf(property.Value), ParameterTexts(child)));
+
+    // The text values of the child's parameters, so a Webhook counts only once it names a ResumeOn.
+    private static Dictionary<string, string> ParameterTexts(JsonObject child)
+    {
+        var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var parameters in ParameterObjects(child))
+        {
+            foreach (var property in parameters)
+            {
+                if (StringOf(property.Value) is { } text) texts[property.Key] = text;
+            }
+        }
+
+        return texts;
+    }
 
     private static List<JsonObject> ParameterObjects(JsonObject child) =>
         child.Where(property => IsChildParametersProperty(property.Key))
@@ -738,7 +754,7 @@ internal static class WebhookSigning
         unreadableBranches = [];
 
         var copy = WithoutSecret(parameters);
-        if (!IsConditional(type)) return copy;
+        if (!IsConditional(type, parameters)) return copy;
 
         foreach (var branch in copy.Keys.Where(IsBranchParameter).ToList())
         {
