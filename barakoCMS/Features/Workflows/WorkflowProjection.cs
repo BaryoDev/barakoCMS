@@ -183,11 +183,14 @@ internal partial class WorkflowProjection : EventProjection
     /// Wakes the runs parked on this entry reaching the state the transition ended in.
     /// </summary>
     /// <remarks>
-    /// One indexed read by the entry's id, so an entry nothing waits on costs one query. Nothing but a
-    /// shutdown escapes, and a failure is logged and left: the wait still ends at its deadline, and
-    /// the check made when a wait is stored covers a transition that came before it. Not kept as a
-    /// missed trigger, since a replay would signal after the fact, which the event's time guards
-    /// against anyway.
+    /// One indexed read by the entry's id, so an entry nothing waits on costs one query, and the work
+    /// is bounded: at most a page of runs is resumed here, and the rest, with any run the signal
+    /// failed on, are marked due for the runner (<see cref="WorkflowWaits"/>). A run that fails is
+    /// logged with its id and does not stop the others. Nothing but a shutdown escapes, and a failure
+    /// that does, such as the read of the key, is logged and left: the wait still ends at its
+    /// deadline, where the step reads the entry before it takes the timeout, and the check made when a
+    /// wait is stored covers a transition that came before it. Not kept as a missed trigger, which
+    /// starts runs and does not resume them.
     /// </remarks>
     private async Task SignalEntryStateAsync(IEvent<barakoCMS.Events.ContentTransitioned> e, CancellationToken ct)
     {

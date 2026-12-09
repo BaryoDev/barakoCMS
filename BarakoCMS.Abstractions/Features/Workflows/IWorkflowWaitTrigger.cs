@@ -59,7 +59,8 @@ public interface IWorkflowWaitTrigger
     /// </summary>
     /// <remarks>
     /// A signal for such a trigger resumes the run when <see cref="IsMetAsync"/> says yes, whatever the
-    /// signal's value or time. That does not depend on a clock the signal and the runner share, and a
+    /// signal's value or time. One signal asks it once per expected value, so the answer has to depend
+    /// on the wait's kind, key and expected value only. That does not depend on a clock the signal and the runner share, and a
     /// signal that is replayed or late is harmless. A trigger that leaves this false is trusted on the
     /// signal's kind, key and value, and a signal older than the wait is ignored. The deadline asks
     /// <see cref="IsMetAsync"/> too, whatever this says, so a signal that never arrived still ends a

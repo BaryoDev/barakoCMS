@@ -19,8 +19,12 @@ internal static class WorkflowWaitLimits
     /// <summary>The setting for how many runs one tenant may have parked.</summary>
     public const string MaxWaitingRunsKey = "Workflows:MaxWaitingRuns";
 
-    /// <summary>The most parked runs one signal resumes. More than the tenant bound ever allows by default.</summary>
-    public const int MaxSignalFanOut = 5000;
+    /// <summary>
+    /// The most parked runs one signal reads at a time, and for a trigger that reads the truth the most it
+    /// resumes itself. The rest are marked due for the runner, so a signal from the projection daemon does
+    /// a bounded amount of work however many runs wait on one key.
+    /// </summary>
+    public const int MaxSignalFanOut = 50;
 
     /// <summary>The setting, or the default when it is missing or not between 1 and 100000.</summary>
     public static int MaxWaitingRuns(Microsoft.Extensions.Configuration.IConfiguration? config)

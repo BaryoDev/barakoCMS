@@ -568,7 +568,7 @@ internal sealed class WorkflowRunner(
                 return await CancelRemainingAsync(session, run, ct) ? new Claim(run, null) : null;
             }
 
-            var claimed = NextDue(run);
+            var claimed = NextDue(run) ?? await WokenAsync(session, run, tenantId, ct);
             if (claimed is null && run.NextCompensation(DateTimeOffset.UtcNow) is { Compensation: not null } undoing)
             {
                 return await ClaimUndoAsync(session, run, undoing, tenantId, ct);
@@ -609,6 +609,68 @@ internal sealed class WorkflowRunner(
             }
 
             return new Claim(run, claimed);
+        }
+    }
+
+    /// <summary>
+    /// A run a signal marked due before the deadline of its parked step (<c>WorkflowWaits</c> hands the
+    /// runs past its batch, and the ones it failed on, to the runner that way). The trigger is asked, and
+    /// a wait that is met is resumed in the claim's own write.
+    /// </summary>
+    /// <remarks>
+    /// When a step ahead of the resumed one holds it back, the resume is saved alone and the step is
+    /// claimed when its turn comes. A wait that is not met, or a trigger that cannot answer, returns
+    /// null, and the claim writes the deadline back as the run's next due time.
+    /// </remarks>
+    /// <returns>The attempt to claim, or null.</returns>
+    private async Task<WorkflowActionAttempt?> WokenAsync(IDocumentSession session, WorkflowRun run, string tenantId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!MarkedBySignal(run, now)) return null;
+
+        var parked = run.Actions.First(a => a.Status == AttemptStatus.Parked);
+        if (!await IsMetAsync(parked.Wait!, run.Id, tenantId, ct) || !run.Resume(parked, WorkflowResume.ConditionMet, now)) return null;
+
+        if (NextDue(run) is { } next) return next;
+
+        session.Update(run);
+
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ConcurrencyConflict.Is(ex))
+        {
+            // Another writer got there first. The wait is still the deadline's to end.
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether a signal marked this run due: its stored next due time has passed and the deadline of its
+    /// parked step has not. Nothing else gives a parked step a due time before its deadline.
+    /// </summary>
+    internal static bool MarkedBySignal(WorkflowRun run, DateTimeOffset now) =>
+        run.NextDueAt <= now
+        && run.Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait is { ResumedBy: null } wait
+        && wait.Deadline > now;
+
+    /// <summary>Asks the wait's trigger whether it is met. False when there is no trigger or it fails, which is logged.</summary>
+    private async Task<bool> IsMetAsync(WorkflowWait wait, Guid runId, string tenantId, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = services.CreateScopeForTenant(tenantId);
+            var trigger = scope.ServiceProvider.GetServices<IWorkflowWaitTrigger>()
+                .FirstOrDefault(t => string.Equals(t.Kind, wait.Kind, StringComparison.Ordinal));
+
+            return trigger is not null && await trigger.IsMetAsync(wait, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not check the wait of run {RunId}, which a signal marked due. It waits for its deadline", runId);
+            return false;
         }
     }
 
@@ -1098,15 +1160,17 @@ internal sealed class WorkflowRunner(
 
     /// <summary>Whether a pass would take a slot for this run now: an attempt or an undo to claim, or a stop to apply.</summary>
     /// <remarks>
-    /// The same three tests as <see cref="TryClaimAsync"/>, in the same order. A due run that fails
-    /// all of them is offered and passed over, never claimed. Two things only the claim can learn:
+    /// The same tests as <see cref="TryClaimAsync"/>, in the same order. A due run that fails
+    /// all of them is offered and passed over, never claimed. Three things only the claim can learn:
     /// a stopped run counts here even when nothing of it is left to cancel, where the claim writes
-    /// nothing, and a workflow switched off needs the database, so a run of one counts only when it
-    /// has an attempt or an undo due.
+    /// nothing, a workflow switched off needs the database, so a run of one counts only when it
+    /// has an attempt or an undo due, and a run a signal marked counts whether or not its wait turns
+    /// out to be met, since the claim writes either way.
     /// </remarks>
     internal static bool CanClaim(WorkflowRun run) =>
         run.CancelledAt is not null
         || NextDue(run) is not null
+        || MarkedBySignal(run, DateTimeOffset.UtcNow)
         || run.NextCompensation(DateTimeOffset.UtcNow) is { Compensation: not null };
 
     /// <summary>

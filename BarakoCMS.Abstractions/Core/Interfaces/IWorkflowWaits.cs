@@ -8,6 +8,12 @@ namespace barakoCMS.Core.Interfaces;
 /// Scoped to a tenant, like the session it writes through. Parked runs are found by kind and key
 /// without reading the others, and each is resumed through one claim: if the step's deadline or
 /// another caller resumes it first, this call leaves it alone and does not count it.
+///
+/// For a trigger whose <see cref="barakoCMS.Features.Workflows.IWorkflowWaitTrigger.ChecksCurrentState"/>
+/// is true the work of one call is bounded: the condition is asked once per expected value, a first
+/// page of runs is resumed here, and the rest are handed to the workflow runner, which asks the
+/// trigger again for each. A trigger trusted on the value is resumed in full by this call, a page at
+/// a time, since nothing can ask it later. A run that fails is logged and does not stop the others.
 /// </remarks>
 public interface IWorkflowWaits
 {
@@ -24,6 +30,6 @@ public interface IWorkflowWaits
     /// before the wait began.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>How many runs this call resumed.</returns>
+    /// <returns>How many runs this call resumed. Runs it handed to the runner are not counted.</returns>
     Task<int> SignalAsync(string kind, string key, string? value, DateTimeOffset? occurredAt, CancellationToken ct);
 }
