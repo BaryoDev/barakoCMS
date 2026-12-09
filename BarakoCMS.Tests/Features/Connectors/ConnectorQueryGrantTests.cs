@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// The rows a request's query adds follow the connector's grants: a granted field may be projected,
 /// filtered and sorted on, and a followed reference field needs a grant on the type it points at.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConnectorQueryGrantTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

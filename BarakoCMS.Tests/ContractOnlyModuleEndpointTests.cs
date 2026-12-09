@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests;
 /// ones that reference core or the contract. A scan that only recognised core-reaching assemblies
 /// would leave a core-less module's endpoints unmapped and answer 404.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ContractOnlyModuleEndpointTests
 {
     private readonly IntegrationTestFixture _factory;

@@ -26,7 +26,7 @@ namespace BarakoCMS.Tests.Features.Auth;
 /// refresh, switch tenant or step up, gets no codes or links, and every token and owned API key
 /// stops working. Unblocking restores sign-in and the keys, and nothing the block ended.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class BlockUserTests
 {
     private const string Password = "P@ssword123!Ab";

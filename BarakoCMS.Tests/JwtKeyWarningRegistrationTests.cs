@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests;
 /// The host built by <c>AddBarakoCMS</c> runs the non-ASCII <c>JWT:Key</c> warning check (#1411).
 /// Without the registration no host logs the warning, even though the check itself works.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class JwtKeyWarningRegistrationTests(IntegrationTestFixture fixture)
 {
     [Fact]

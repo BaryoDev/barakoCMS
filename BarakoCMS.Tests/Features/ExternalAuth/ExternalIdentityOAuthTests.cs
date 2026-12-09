@@ -80,7 +80,7 @@ internal sealed class OAuthStubHandler : HttpMessageHandler
 /// Each grant or refusal is paired with the same request under a different input, so an endpoint
 /// that always signed in, or always refused, fails one of them.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ExternalIdentityOAuthTests
 {
     private const string BaseUrl = "https://cms.test.example";

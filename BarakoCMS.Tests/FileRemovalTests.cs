@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests;
 /// What removing a file does, and in which order, against a real database and a storage that
 /// records what it was asked to do.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FileRemovalTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// <c>ExpressionTemplates.ListAsync</c> reads email templates and workflows across tenants and
 /// names each one that holds an expression, the way <c>db-migrate --status</c> prints it.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class StoredExpressionTemplatesListTests
 {
     private readonly IntegrationTestFixture _fixture;

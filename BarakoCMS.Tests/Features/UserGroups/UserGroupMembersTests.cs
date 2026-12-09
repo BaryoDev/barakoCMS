@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace BarakoCMS.Tests.Features.UserGroups;
 
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class UserGroupMembersTests
 {
     private readonly HttpClient _client;

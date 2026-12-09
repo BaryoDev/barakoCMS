@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// The step after the query is the test runner action that records the parameters it was given, in
 /// place of an Email step. What the Email step would send to is exactly the resolved parameter.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryActionTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

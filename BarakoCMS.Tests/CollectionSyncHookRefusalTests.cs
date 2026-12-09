@@ -10,7 +10,7 @@ using Xunit;
 namespace BarakoCMS.Tests;
 
 /// <summary>A sync row a hook refuses leaves nothing the hook staged for the next row to commit.</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CollectionSyncHookRefusalTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests;
 /// Types here are stored straight into the database, the way a type from before the save-time
 /// audience check can be, because a public formula over a hidden field is refused when saved.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ComputedExpressionVisibilityTests
 {
     private const string CostValue = "43.21";

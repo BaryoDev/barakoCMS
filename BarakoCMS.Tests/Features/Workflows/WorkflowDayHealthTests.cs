@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// The tenant verdict on GET /api/workflows/health: runs in the last 24 hours, the newest ten, the
 /// rate and the verdict. Each test reads a tenant of its own, so other tests' runs never count.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowDayHealthTests
 {
     private readonly IntegrationTestFixture _fixture;

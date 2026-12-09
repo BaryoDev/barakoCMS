@@ -16,6 +16,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.AiModuleListingTests"] = "AiModuleListingTests.cs",
         ["BarakoCMS.Tests.AiSemanticRateLimitTests"] = "AiSemanticRateLimitTests.cs",
         ["BarakoCMS.Tests.AiSemanticTests"] = "AiSemanticTests.cs",
+        ["BarakoCMS.Tests.AiVectorExtensionCheckDatabaseTests"] = "AiVectorExtensionCheckDatabaseTests.cs",
         ["BarakoCMS.Tests.ApiContractVersionHeaderTests"] = "ApiContractVersionHeaderTests.cs",
         ["BarakoCMS.Tests.ApiKeyAuthoringReadsTests"] = "ApiKeyAuthoringReadsTests.cs",
         ["BarakoCMS.Tests.ApiKeyIntegrationTests"] = "ApiKeyIntegrationTests.cs",

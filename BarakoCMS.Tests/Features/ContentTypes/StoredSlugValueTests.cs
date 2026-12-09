@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// entry: an edit of another field that sends it back unchanged is accepted, and a new value is
 /// checked.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class StoredSlugValueTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;

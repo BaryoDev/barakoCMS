@@ -30,7 +30,7 @@ namespace BarakoCMS.Tests.Features.Auth;
 /// the session end writes (a RevokedToken keyed <c>sid:&lt;id&gt;</c> and a revoked row with reason
 /// <c>session_revoked</c>), so the file builds before the change exists and fails on what it checks.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class SessionTests
 {
     private const string Password = "P@ssword123!Ab";

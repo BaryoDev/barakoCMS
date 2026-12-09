@@ -26,7 +26,7 @@ namespace BarakoCMS.Tests;
 /// assertions that look for one name what they looked for, not the text they searched.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public sealed class DbAppRoleScriptTests(DbAppRoleScriptTests.Postgres postgres)
     : IClassFixture<DbAppRoleScriptTests.Postgres>
 {

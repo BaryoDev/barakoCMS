@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests;
 /// <summary>
 /// What Marten really throws when a save loses on more than one versioned document.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConcurrencyConflictMartenTests
 {
     private readonly IntegrationTestFixture _fixture;

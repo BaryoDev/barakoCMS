@@ -8,7 +8,7 @@ using static BarakoCMS.Tests.Features.Connectors.QueryKit;
 namespace BarakoCMS.Tests.Features.Connectors;
 
 /// <summary>select may follow one reference, read as the user this run reads as may read it.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryReferenceSelectTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
