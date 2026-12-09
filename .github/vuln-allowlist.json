@@ -463,5 +463,17 @@
     "images": [
       "pgvector/pgvector"
     ]
+  },
+  {
+    "id": "CVE-2026-136270",
+    "package": "libc6",
+    "reason": "glibc 2.39-0ubuntu8.12 in the newest mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra image (digest ec3eec86 on 2026-12-09, scanned with trivy); Ubuntu ships the fix in 2.39-0ubuntu8.13 but the image is not rebuilt yet, and a chiseled image has no package manager to upgrade it in place. Move the runtime pin when a rebuilt image exists.",
+    "expires": "2026-12-23",
+    "images": [
+      "scan/barako-cms",
+      "scan/barako-cms-decaf",
+      "ghcr.io/baryodev/barako-cms",
+      "ghcr.io/baryodev/barako-cms-decaf"
+    ]
   }
 ]
