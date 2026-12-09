@@ -121,13 +121,17 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
         Guid? userId, string type, Dictionary<string, object> data,
         Func<IContentCreator, IServiceProvider, SpyCreator>? spy = null,
         ContentStatus status = ContentStatus.Draft, SensitivityLevel sensitivity = SensitivityLevel.Public,
-        Func<IDocumentSession, Task>? then = null)
+        Func<IDocumentSession, Task>? then = null,
+        Action<IDocumentSession>? before = null)
     {
         using var scope = fixture.Services.CreateScope();
         var services = scope.ServiceProvider;
         var real = services.GetRequiredService<IContentCreator>();
         var creator = spy?.Invoke(real, services) ?? new SpyCreator(real) { Services = services };
         var http = new DefaultHttpContext { RequestServices = new RequestScope(services, creator), User = Caller(userId) };
+
+        // What the route staged in the request's session before calling the seam.
+        before?.Invoke(services.GetRequiredService<IDocumentSession>());
 
         // No save here: the seam commits, so what is stored is what the seam stored.
         AuthorizedCreateResult result;
@@ -192,6 +196,26 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
         result.Entry.Should().BeNull();
         stored.Should().Be(0);
         spy.CheckCalls.Should().Be(0, "the role check comes first, so no hook or rule ran for a caller who may not write");
+    }
+
+    [Fact]
+    public async Task A_refusal_drops_what_the_route_staged_before_the_call_so_a_later_save_writes_nothing()
+    {
+        var type = await StoreTypeAsync();
+        var userId = await UserAsync(type, create: null);
+        var staged = $"staged-{Guid.NewGuid():N}";
+
+        var (result, stored, _) = await CreateAsync(userId, type, new() { ["Title"] = "t" },
+            before: session => session.Store(new Content { Id = Guid.NewGuid(), ContentType = staged }),
+            then: async session =>
+            {
+                NothingPending(session);
+                await session.SaveChangesAsync(Ct);
+            });
+
+        result.Status.Should().Be(AuthorizedCreateStatus.Forbidden);
+        stored.Should().Be(0);
+        (await StoredAsync(staged)).Should().Be(0, "a refused call is all or nothing, so the route's staged write goes with it");
     }
 
     [Fact]

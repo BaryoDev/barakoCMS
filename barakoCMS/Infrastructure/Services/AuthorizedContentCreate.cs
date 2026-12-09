@@ -50,7 +50,9 @@ public sealed record AuthorizedCreateResult(AuthorizedCreateStatus Status, Conte
 /// It must be called inside a request, with the request's own creator. It commits the request's
 /// session, so a change the route staged in that session before the call is committed with the entry.
 /// A collision on a client-allocated number is answered as <see cref="AuthorizedCreateStatus.Conflict"/>
-/// rather than escaping as a 500, and a failed commit leaves nothing pending in the session. A route
+/// rather than escaping as a 500. Any answer but <see cref="AuthorizedCreateStatus.Created"/>, or an
+/// exception, leaves nothing pending in the session: the entry and anything the route staged before
+/// the call are dropped, so the call is all or nothing. A route
 /// handles every status and must not save after anything but <see cref="AuthorizedCreateStatus.Created"/>.
 /// </para>
 /// </remarks>
@@ -88,7 +90,34 @@ public static class AuthorizedContentCreate
         ArgumentException.ThrowIfNullOrWhiteSpace(contentType);
         ArgumentNullException.ThrowIfNull(data);
         var session = RequestSession(creator, httpContext);
+        try
+        {
+            var result = await RunAsync(creator, permissions, session, contentType, data, httpContext, ct, status, sensitivity);
+            // All or nothing: any answer but Created leaves the request's session empty, so neither
+            // the idempotency finalizer nor a later save commits a refused create or what the route
+            // staged before the call.
+            if (result.Status != AuthorizedCreateStatus.Created)
+                session.EjectAllPendingChanges();
+            return result;
+        }
+        catch
+        {
+            session.EjectAllPendingChanges();
+            throw;
+        }
+    }
 
+    private static async Task<AuthorizedCreateResult> RunAsync(
+        IContentCreator creator,
+        IPermissionResolver permissions,
+        IDocumentSession session,
+        string contentType,
+        Dictionary<string, object> data,
+        HttpContext httpContext,
+        CancellationToken ct,
+        ContentStatus status,
+        SensitivityLevel sensitivity)
+    {
         // The same order as POST /api/contents: no caller is 401 before the input is looked at, and
         // bad input is 400 before the role is asked.
         var user = await ActingCaller.LoadAsync(session, httpContext.User, ct);
