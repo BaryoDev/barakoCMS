@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// The create checks mark a request busy only when a field change running on the type is the one
 /// reason it is refused, and the writer refuses a write to a busy type with the same exception.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentCreatorBusyTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
