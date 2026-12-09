@@ -291,10 +291,10 @@ step "the 5.9.0 item reads back and a new one is written"
 login
 resp="$(api_call GET "/api/contents/$OLD_ITEM" "$TOKEN")" || fail "could not reach the API to read the old item"
 [ "$(api_status "$resp")" = "200" ] || fail "the old item returned status $(api_status "$resp")"
-api_body "$resp" | grep -qF "written on 5.9.0" || fail "the old item does not hold what 5.9.0 wrote"
+api_body "$resp" | grep -F "written on 5.9.0" >/dev/null || fail "the old item does not hold what 5.9.0 wrote"
 NEW_ITEM="$(create_item "written after the upgrade")"
 resp="$(api_call GET "/api/contents/$NEW_ITEM" "$TOKEN")" || fail "could not reach the API to read the new item"
-api_body "$resp" | grep -qF "written after the upgrade" || fail "the new item does not read back"
+api_body "$resp" | grep -F "written after the upgrade" >/dev/null || fail "the new item does not read back"
 
 step "Caddy is back on the one address the API trusts, and the API is on another"
 caddy_id="$(dc ps -q caddy)"

@@ -151,6 +151,16 @@ jobs:
       - name: Prove the DAST summary prints counts only and cannot pass unread
         run: bash scripts/test-dast.sh
 
+      # A pipe that ends in grep -q fails at random under pipefail: grep exits at its first match, the
+      # command before it gets SIGPIPE, and the pipeline reports the failure. It failed a run of
+      # test-dast.sh with the match present. The check reads every script for the pattern, and the
+      # proof shows it refuses each spelling.
+      - name: Prove the grep -q pipe check can fail
+        run: bash scripts/test-check-grep-q-pipes.sh
+
+      - name: No script pipes into grep -q
+        run: bash scripts/check-grep-q-pipes.sh
+
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:

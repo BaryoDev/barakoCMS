@@ -71,13 +71,13 @@ for p in "${PROJECTS[@]}"; do
     ok=0
     for _ in $(seq 1 60); do
         logs=$(cd "$WORK/$p" && docker compose -p "$p" logs --no-color db-backup 2>&1 || true)
-        if printf '%s' "$logs" | grep -q "Backup OK"; then ok=1; break; fi
-        if printf '%s' "$logs" | grep -qE "BACKUP FAILED|No such file or directory"; then break; fi
+        if printf '%s' "$logs" | grep "Backup OK" >/dev/null; then ok=1; break; fi
+        if printf '%s' "$logs" | grep -E "BACKUP FAILED|No such file or directory" >/dev/null; then break; fi
         sleep 2
     done
     printf '%s\n' "$logs" | tail -20
     [ "$ok" = 1 ] || fail "the backup container in $p did not log a successful backup"
-    if printf '%s' "$logs" | grep -qi "offsite"; then
+    if printf '%s' "$logs" | grep -i "offsite" >/dev/null; then
         fail "the backup in $p mentions an offsite copy with BACKUP_S3_BUCKET unset; that run must be unchanged"
     fi
 

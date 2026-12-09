@@ -57,9 +57,9 @@ for name in Breaking Security; do
   [ -s "$WORK/want-$name" ] && cmp -s "$WORK/want-$name" "$WORK/got-$name"; check "$name is printed in full" $?
 done
 grep -qF 'blob/v9.1.0/CHANGELOG.md#910---2026-01-02' "$WORK/long.md"; check "it links to the version's changelog anchor" $?
-subsection "$WORK/long.md" Added | grep -q '^3 entries\. '; check "Added becomes a count of its 3 entries" $?
-subsection "$WORK/long.md" Fixed | grep -q '^2 entries\. '; check "Fixed becomes a count of its 2 entries" $?
-subsection "$WORK/long.md" Removed | grep -q '^1 entry\. '; check "Removed becomes a count of its 1 entry" $?
+subsection "$WORK/long.md" Added | grep '^3 entries\. ' >/dev/null; check "Added becomes a count of its 3 entries" $?
+subsection "$WORK/long.md" Fixed | grep '^2 entries\. ' >/dev/null; check "Fixed becomes a count of its 2 entries" $?
+subsection "$WORK/long.md" Removed | grep '^1 entry\. ' >/dev/null; check "Removed becomes a count of its 1 entry" $?
 ! grep -q 'Added entry one' "$WORK/long.md"; check "the summarised entries are not printed" $?
 grep -q '^A release with more notes' "$WORK/long.md"; check "the intro above the first subsection is kept" $?
 
