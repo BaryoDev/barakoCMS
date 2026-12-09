@@ -10,6 +10,19 @@ namespace barakoCMS.Features.Requests;
 internal static class RequestErasure
 {
     /// <summary>
+    /// The whole erase: queues the delete of the request and the <c>request.erased</c> audit row. The
+    /// erase route and the retention sweep both call this. The caller holds the slug's lock and saves.
+    /// </summary>
+    internal static Task EraseAsync(
+        IDocumentSession session, string tenantSlug, RequestDefinition request, ClaimsPrincipal user, string? reason, CancellationToken ct)
+    {
+        session.Delete(request);
+
+        return RecordAsync(session, tenantSlug, "request.erased", request, user,
+            reason is null ? null : new Dictionary<string, object> { ["reason"] = reason }, ct);
+    }
+
+    /// <summary>
     /// Frees a slug a deleted request still holds, so a new request can take it, as it always could
     /// after a delete. Queues the delete of the deleted request and the audit row, and returns
     /// whether there was one. The caller stores the new request, under a fresh id, and saves once,

@@ -1,6 +1,7 @@
 using FastEndpoints;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Retention;
 using Marten;
 using barakoCMS.Models;
 
@@ -20,6 +21,7 @@ internal class Endpoint(
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.GroupKey(req.Id), ct);
         var group = await session.LoadAsync<UserGroup>(req.Id, ct);
         if (group == null || group.DeletedAt is null)
         {

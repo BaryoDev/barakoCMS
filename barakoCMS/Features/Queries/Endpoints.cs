@@ -2,6 +2,7 @@ using barakoCMS.Infrastructure;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Retention;
 using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
@@ -334,6 +335,9 @@ internal sealed class SaveQueryEndpoint(
         var listRefusal = ListRefusal(req);
         if (listRefusal is not null) { ThrowError(listRefusal, 400); return; }
 
+        // Saving over a deleted slug clears its deleted mark, as a restore does, so it takes the lock
+        // the restore, the erase and the retention sweep take before they read.
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.QueryKey(session.TenantId, req.Slug), ct);
         var existing = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == req.Slug, ct);
         // A deleted query still holds the slug. Saving over it reuses the row, so creating after a
         // delete works as it always did, and the old definition is gone for good.
@@ -483,6 +487,7 @@ internal sealed class RestoreQueryEndpoint(
             return;
         }
 
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.QueryKey(session.TenantId, slug), ct);
         var found = await session.Query<QueryDefinition>()
             .FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt != null, ct);
         if (found is null)
@@ -529,6 +534,7 @@ internal sealed class EraseQueryEndpoint(
             return;
         }
 
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.QueryKey(session.TenantId, slug), ct);
         var found = await session.Query<QueryDefinition>()
             .FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt != null, ct);
         if (found is null)
@@ -537,13 +543,8 @@ internal sealed class EraseQueryEndpoint(
             return;
         }
 
-        session.Delete(found);
-
-        var actorId = ActingCaller.IdOf(User);
-        await AuditLog.RecordAsync(session, tenant.Slug, "query.erased", actorId,
-            User.FindFirst("Username")?.Value,
-            targetType: nameof(QueryDefinition), targetId: found.Id.ToString(),
-            metadata: new Dictionary<string, object> { ["slug"] = found.Slug }, ct: ct);
+        await QueryErasure.QueueEraseAsync(session, tenant.Slug, found, ActingCaller.IdOf(User),
+            User.FindFirst("Username")?.Value, reason: null, ct);
 
         await session.SaveChangesAsync(ct);
         await Send.NoContentAsync(ct);
