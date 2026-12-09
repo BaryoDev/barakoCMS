@@ -245,6 +245,8 @@ plus init properties:
   global role, not through a membership in one tenant (a table stored once for the whole deployment, as
   Feature Flags does). `GET /api/modules` then lists the screen only to a caller who holds `Capability`
   through a global role, the check those routes make, so the screen does not lead to a 403.
+  The global check grants the capability's Admin legacy roles too, as `PlatformScope.HoldsGloballyAsync` does
+  for Feature Flags. A module whose routes name other legacy roles should check that its screens match.
 - `Order`: nav position, 0 or more, lower first. Ties keep declared order.
 
 What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
