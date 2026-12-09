@@ -8,7 +8,7 @@ using static BarakoCMS.Tests.Rules.RuleRows;
 
 namespace BarakoCMS.Tests.Rules;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RuleRefTests(IntegrationTestFixture host)
 {
     private static string Name(string prefix) => $"{prefix}{Guid.NewGuid():n}"[..20];

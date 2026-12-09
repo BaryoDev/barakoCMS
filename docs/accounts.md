@@ -14,7 +14,9 @@ you set its branding, so a deployment that never creates an account behaves as i
 - A caller holding `manage_tenants` (or SuperAdmin) manages every tenant and every account, as before.
 - A user made a manager of an account lists and edits only that account's tenants through
   `GET /api/tenants`, `POST /api/tenants` and `PUT /api/tenants/{handle}`. A tenant of another
-  account answers 404 on update. Moving a tenant between accounts needs `manage_tenants`.
+  account answers 404 on update. Moving a tenant between accounts needs `manage_tenants`. The same
+  reach applies to `GET` and `PUT /api/tenants/{handle}/site-mode` and `/email`
+  ([multi-tenancy.md](multi-tenancy.md)).
 - On create, a manager of exactly one account creates into it. A manager of several names `accountId`.
 
 Grants are read on every request, so revoking one takes effect without a new token.

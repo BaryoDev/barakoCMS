@@ -12,7 +12,7 @@ using Moq;
 namespace BarakoCMS.Tests.Features.WorkflowRuns;
 
 /// <summary>An action's label is stored on the definition, copied onto the run when it is queued, and checked on save.</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class WorkflowRunActionLabelTests
 {
     private readonly WorkflowStopHarness _harness;
