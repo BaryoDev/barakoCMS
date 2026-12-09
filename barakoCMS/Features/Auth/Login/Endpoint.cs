@@ -63,7 +63,7 @@ internal class Endpoint : Endpoint<Request, Response>
     {
         Post("/api/auth/login");
         AllowAnonymous();
-        Options(x => x.RequireRateLimiting("auth")); // 5 attempts per 15 minutes
+        Options(x => x.RequireRateLimiting("auth")); // RateLimiting:Auth, per client IP or per renderer visitor
     }
 
     // Dummy password hash for timing attack prevention. Made at the current work factor, so the miss

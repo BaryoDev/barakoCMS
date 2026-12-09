@@ -726,29 +726,47 @@ The social sign-in code exchange (`POST /api/auth/social/exchange`) follows the 
 visitor: with the renderer key and a valid `X-Barako-Visitor-IP` it is counted per visitor, and
 otherwise per socket address. See `docs/social-sign-in.md`.
 
-Sign in, OTP and MFA (the routes that use the `Auth` limit) follow the same rule for the visitor, with
-a ceiling of their own. A request with the renderer key and a valid `X-Barako-Visitor-IP` is counted
-per visitor against `RateLimiting:Auth`, so one viewer's retries do not block sign in for the other
-viewers of a site. An IPv6 visitor is counted by its /64, as a socket address is. Every such attempt
-is also counted against `RateLimiting:Auth:Renderer` (100 in 900 seconds by default), shared by all
-visitors of that renderer, so a holder of the key cannot try more than that over made-up addresses.
-A visitor's own bucket is spent first, so one visitor's refused retries do not use up the ceiling.
-Without the key, with no visitor header, or with one that is not a single IP literal, the request is
-counted against its socket IP as before. The lockout on the account itself does not change. Size the
-ceiling to the sign-in attempts your busiest renderer makes in 15 minutes.
+The routes that use the `Auth` limit are login, OTP request and verify, magic link request and
+confirm (the page and the endpoint), MFA verify, MFA step-up and MFA disable. They follow the same
+rule for the visitor, with a ceiling of their own. A request with the renderer key and a valid
+`X-Barako-Visitor-IP` is counted per visitor against `RateLimiting:Auth`, so one viewer's retries do
+not block sign in for the other viewers of a site. Every such attempt is also counted against
+`RateLimiting:Auth:Renderer` (100 in 900 seconds by default), shared by all visitors of that
+renderer. The ceiling bounds a holder of the key over made-up addresses to its limit in each window,
+and a fixed window lets a burst through at the boundary of two windows, so up to twice the limit can
+be tried in a short span across one boundary. A visitor's own bucket is spent first, and a request
+the ceiling refuses takes nothing from the visitor's bucket, so refused retries do not use up the
+ceiling and a refusal by the ceiling costs the visitor nothing. Without the key, with no visitor
+header, or with one that is not a single IP literal, the request is counted against its socket IP as
+before. The lockout on the account itself does not change. Size the ceiling to the sign-in attempts
+your busiest renderer makes in 15 minutes.
 
-A sign-in a renderer completes for a visitor (MFA, OTP or magic link, or a social sign-in) does not
-mark a device as trusted, because the address the CMS sees is the renderer's and not the visitor's.
-The sign-in succeeds and its token carries no device claim. A request that only claims to be a
-renderer, with a wrong or missing key or a bad visitor header, is a direct request and records trust
-as before.
+The sign-in routes count an IPv6 visitor by its /64, as they count a socket address. The other
+renderer-aware limits (site share, lookup, by-host) count the exact address the renderer names.
+
+Device trust follows the same key. The address the CMS sees on a request from a renderer is the
+renderer's own, so the device gate never sees it for a request that carries the renderer key:
+
+- With the key and one valid `X-Barako-Visitor-IP`, MFA, OTP, magic link and social sign-in record
+  the device with the visitor's address in place of the renderer's, and the password check looks the
+  device up the same way. A device recorded for the renderer's address never matches a visitor. The
+  user agent and `X-Device-Id` are the ones on the request the CMS receives, so a renderer that wants
+  a visitor's own to count has to forward them.
+- With the key and no valid visitor header (none, two, or one that is not an IP literal), no device
+  is recorded, and the password check sees a device that matches nothing stored.
+- Without the key, whatever other headers the request carries, it is a direct request and is
+  checked and recorded as the connection it came from.
+
+When `RateLimiting:Renderer:Key` is set, the host refuses to start if the `IDeviceGate` a sign-in
+resolves is not the one barakoCMS wraps for this. A gate registered after `AddBarakoCMS` replaces it,
+so register your own before `AddBarakoCMS` or in a module.
 
 A renderer behind a proxy should use the key rather than rely on `X-Forwarded-For`. Trusting another
 proxy's forwarded header widens who can choose the client IP; the key is a secret only the renderer
 holds.
 
 `RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket, the per-visitor
-sign in buckets with their ceiling, a wrong key, and which sign-ins record device trust.
+sign in buckets with their ceiling, a wrong key, and the device a sign-in is judged as.
 
 ### Limits that are off until you set them
 

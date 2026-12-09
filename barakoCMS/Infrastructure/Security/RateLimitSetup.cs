@@ -331,9 +331,15 @@ internal static class RateLimitSetup
 
     private static void AddAuthPolicy(RateLimiterOptions options, RateLimitSettings settings, byte[]? rendererKeyHash)
     {
+        if (rendererKeyHash is null)
+        {
+            options.AddPolicy(AuthPolicy, context => AuthIpPartition(context, settings.Auth));
+            return;
+        }
+
         // One limiter for the whole renderer, shared by every visitor bucket it counts. Only a host
         // with a renderer key can send a request that reaches it.
-        RateLimiter? ceiling = rendererKeyHash is null ? null : new FixedWindowRateLimiter(Options(settings.AuthRenderer));
+        RateLimiter ceiling = new FixedWindowRateLimiter(Options(settings.AuthRenderer));
         options.AddPolicy(AuthPolicy, context => AuthPartition(context, settings.Auth, rendererKeyHash, ceiling));
     }
 
@@ -548,16 +554,20 @@ internal static class RateLimitSetup
     /// retries never use up the ceiling for the rest.
     /// </remarks>
     internal static RateLimitPartition<string> AuthPartition(
-        HttpContext context, RateLimitWindow window, byte[]? rendererKeyHash, RateLimiter? rendererCeiling)
+        HttpContext context, RateLimitWindow window, byte[] rendererKeyHash, RateLimiter rendererCeiling)
     {
-        if (rendererCeiling is not null && TrustedVisitorIp(context, rendererKeyHash) is { } visitor)
+        if (TrustedVisitorIp(context, rendererKeyHash) is { } visitor)
         {
             var key = $"auth|visitor|{ClientKey(System.Net.IPAddress.Parse(visitor))}";
-            return RateLimitPartition.Get(key, _ => new UnderCeilingLimiter(new FixedWindowRateLimiter(Options(window)), rendererCeiling));
+            return RateLimitPartition.Get(key, _ => new UnderCeilingLimiter(
+                new FixedWindowRateLimiter(PartitionerReplenished(window)), rendererCeiling));
         }
 
-        return RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
+        return AuthIpPartition(context, window);
     }
+
+    private static RateLimitPartition<string> AuthIpPartition(HttpContext context, RateLimitWindow window) =>
+        RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
 
     /// <summary>
     /// The bucket of the name a TLS ask is about, not of the caller: a flood of made-up names then
@@ -609,7 +619,11 @@ internal static class RateLimitSetup
     internal static string? TrustedVisitorIp(HttpContext context, byte[]? rendererKeyHash) =>
         HasRendererKey(context, rendererKeyHash) ? VisitorIp(context) : null;
 
-    private static bool HasRendererKey(HttpContext context, byte[]? rendererKeyHash) =>
+    /// <summary>
+    /// Whether the request carries the configured renderer key, compared in constant time. It says
+    /// the caller is the renderer, and nothing about whether it named a visitor.
+    /// </summary>
+    internal static bool HasRendererKey(HttpContext context, byte[]? rendererKeyHash) =>
         rendererKeyHash is not null
         && context.Request.Headers.TryGetValue(RendererHeader, out var presented)
         && presented.Count == 1
@@ -671,6 +685,17 @@ internal static class RateLimitSetup
         var bytes = address.GetAddressBytes();
         Array.Clear(bytes, 8, 8);
         return new System.Net.IPAddress(bytes) + "/64";
+    }
+
+    /// <summary>
+    /// The window of a limiter the partitioned limiter holds itself: it replenishes it with the rest
+    /// and, when the limiter is idle, drops it, so no partition keeps a timer of its own.
+    /// </summary>
+    private static FixedWindowRateLimiterOptions PartitionerReplenished(RateLimitWindow window)
+    {
+        var options = Options(window);
+        options.AutoReplenishment = false;
+        return options;
     }
 
     internal static FixedWindowRateLimiterOptions Options(RateLimitWindow window) => new()
