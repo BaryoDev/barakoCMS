@@ -182,7 +182,7 @@ The tombstone:
   runs in every tenancy mode, with no new code on the request path, and so that a late write cannot make
   the slug look free. Without it a write racing the erase would leave rows under a slug nobody serves and
   that a later tenant of the same handle would inherit.
-- `PUT /api/tenants/{handle}` on it is a 409, and `Erased` cannot be sent as a status. A later
+- A tombstone is not a tenant any more, so it is left out of `GET /api/tenants` and every count over tenants, and `PUT /api/tenants/{handle}`, the domain verify route and the export answer 404 for it. `Erased` cannot be sent as a status. Only the erase route, `POST /api/tenants` (which replaces it) and the request refusal see it. A later
   `POST /api/tenants/{handle}/erase` on it sweeps again, with a new record and a new audit row.
   `POST /api/tenants` with the handle replaces the tombstone with a new tenant.
 - A seed file (`Seed:File`) leaves a tenant that is being erased or was erased alone, with a warning.

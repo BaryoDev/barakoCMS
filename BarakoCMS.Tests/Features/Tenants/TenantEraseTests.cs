@@ -626,7 +626,7 @@ public class TenantEraseTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_save_cannot_set_the_erased_status_and_an_erased_tenant_cannot_be_saved()
+    public async Task A_save_cannot_set_the_erased_status_and_an_erased_tenant_is_not_found_by_a_save()
     {
         var slug = await SeedAsync(1);
         var client = await PlatformAsync();
@@ -636,7 +636,7 @@ public class TenantEraseTests : IAsyncLifetime
 
         (await PostEraseAsync(client, slug, slug)).StatusCode.Should().Be(HttpStatusCode.OK);
         var saved = await client.PutAsJsonAsync($"/api/tenants/{slug}", new { name = slug, status = "Active" }, Ct);
-        saved.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        saved.StatusCode.Should().Be(HttpStatusCode.NotFound, "a tombstone is not a tenant any more");
         (await StoredAsync(slug)).Status.Should().Be(TenantStatus.Erased);
     }
 
@@ -962,5 +962,34 @@ public class TenantEraseTests : IAsyncLifetime
         after.PrevHash.Should().Be(before.PrevHash);
         after.ActorUsername.Should().Be("first");
         (await query.Query<AuditEvent>().Where(e => e.TenantSlug == slug).CountAsync(Ct)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_tombstone_is_not_in_the_tenant_list_and_every_per_tenant_admin_route_answers_404()
+    {
+        var slug = await SeedAsync(1);
+        var client = await PlatformAsync();
+        var before = await ListedAsync(client);
+        before.Slugs.Should().Contain(slug, "the control: the list reads the tenant before it is erased");
+
+        (await PostEraseAsync(client, slug, slug)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var after = await ListedAsync(client);
+        after.Slugs.Should().NotContain(slug);
+        after.Total.Should().Be(before.Total - 1, "no count over tenants includes the tombstone");
+        (await StoredAsync(slug)).Status.Should().Be(TenantStatus.Erased, "the row is still there for the erase and the request refusal");
+
+        (await client.GetAsync($"/api/tenants/{slug}/public", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync($"/api/tenants/{slug}/export", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.PutAsJsonAsync($"/api/tenants/{slug}", new { name = slug }, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.PostAsync($"/api/tenants/{slug}/domains/{slug}.erase.test/verify", null, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private async Task<(List<string> Slugs, int Total)> ListedAsync(HttpClient client)
+    {
+        var response = await client.GetAsync("/api/tenants?pageSize=100", Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        return ([.. body.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("slug").GetString()!)], body.GetProperty("totalItems").GetInt32());
     }
 }

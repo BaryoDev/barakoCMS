@@ -73,7 +73,7 @@ internal sealed class VerifyDomainEndpoint(
 
         var handle = Route<string>("handle")?.ToLowerInvariant();
         var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
-        if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+        if (tenant is null || tenant.Status == TenantStatus.Erased || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
 
         var host = TenantDomainMap.Normalise(Route<string>("domain"));
         var row = host is null ? null : await session.LoadAsync<TenantDomain>(host, ct);

@@ -448,7 +448,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         var handle = Route<string>("handle")?.ToLowerInvariant();
         var tenant = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
         // A tenant of another account answers as a tenant that does not exist.
-        if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+        if (tenant is null || tenant.Status == TenantStatus.Erased || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
 
         // A save and an erase of one tenant do not run together: the erase holds this lock, and a save takes it for
         // as long as it writes. Under it the row is read again, because an erase may have started since it was loaded.
@@ -512,9 +512,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
     {
         await using var current = _store.QuerySession();
         var latest = await current.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == slug, ct);
-        if (latest is null) return false;
-        if (latest.Status == TenantStatus.Erased)
-            ThrowError("This tenant was erased. Create a tenant with the handle to use it again.", 409);
+        if (latest is null || latest.Status == TenantStatus.Erased) return false;
         if (latest.Erasure is not null)
             ThrowError("This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.", 409);
         return true;
