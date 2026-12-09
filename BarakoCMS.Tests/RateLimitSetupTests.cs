@@ -104,7 +104,7 @@ public class RateLimitSetupTests
         settings.Batch.Should().Be(new RateLimitWindow(20, 60, 0));
         settings.Registration.Should().Be(new RateLimitWindow(5, 3600, 0));
         settings.SiteShare.Should().Be(new RateLimitWindow(10, 60, 0));
-        settings.AuthRenderer.Should().Be(new RateLimitWindow(200, 900, 0));
+        settings.AuthRenderer.Should().Be(new RateLimitWindow(100, 900, 0));
         settings.RendererKey.Should().BeNull("no key configured means no renderer partition");
     }
 
