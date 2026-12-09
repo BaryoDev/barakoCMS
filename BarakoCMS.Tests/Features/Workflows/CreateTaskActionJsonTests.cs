@@ -17,7 +17,8 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// <summary>
 /// <c>CreateTaskAction</c> with <c>Data.*</c> on a json field. Its parameters are text, so JSON text
 /// for a field that holds a list or an object is stored as that list or object, never as the text.
-/// A uniqueness rule that refuses the entry fails the action for good, with the rule's words.
+/// A uniqueness rule that refuses the entry fails the action for good, with the rule's words. The
+/// entry's id comes from the attempt's idempotency key, so a rerun of one attempt finds its task.
 /// </summary>
 [Collection("Integration1")]
 public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
@@ -156,4 +157,165 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
         Id = Guid.NewGuid(),
         Data = new() { ["Src"] = barakoCMS.Core.Validation.JsonTextFields.TryRead(value, out var read) ? read : value },
     };
+
+    [Fact]
+    public async Task A_second_run_of_one_attempt_creates_no_second_task_and_names_the_same_entry()
+    {
+        var type = await StoreChoreTypeAsync();
+        var source = Subject();
+        var key = "run-a-0-" + Guid.NewGuid().ToString("n");
+
+        var first = await RunKeyedAsync(KeyedParameters(type, key), source);
+        var second = await RunKeyedAsync(KeyedParameters(type, key), source);
+
+        first.Succeeded.Should().BeTrue(first.Error);
+        second.Succeeded.Should().BeTrue(second.Error);
+        second.Outputs.Should().BeEquivalentTo(first.Outputs);
+        var tasks = await TasksAsync(type);
+        tasks.Should().ContainSingle();
+        tasks[0].Id.Should().Be(DeterministicId.From(key), "the id comes from the key, so every rerun names the same entry");
+    }
+
+    [Fact]
+    public async Task A_different_key_creates_a_second_task()
+    {
+        var type = await StoreChoreTypeAsync();
+        var source = Subject();
+
+        (await RunKeyedAsync(KeyedParameters(type, "key-one-" + Guid.NewGuid().ToString("n")), source)).Succeeded.Should().BeTrue();
+        (await RunKeyedAsync(KeyedParameters(type, "key-two-" + Guid.NewGuid().ToString("n")), source)).Succeeded.Should().BeTrue();
+
+        var tasks = await TasksAsync(type);
+        tasks.Should().HaveCount(2);
+        tasks.Select(t => t.Id).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task A_rerun_on_a_type_with_a_uniqueness_rule_succeeds_instead_of_failing_on_the_task_it_made()
+    {
+        var type = await StoreChoreTypeAsync(unique: true);
+        var source = Subject();
+        var key = "run-u-0-" + Guid.NewGuid().ToString("n");
+        var parameters = KeyedParameters(type, key);
+        parameters["Data.Badge"] = "B-1";
+
+        var first = await RunKeyedAsync(parameters, source);
+        var rerun = await RunKeyedAsync(parameters, source);
+        var another = await RunKeyedAsync(new(parameters) { ["IdempotencyKey"] = "other-" + Guid.NewGuid().ToString("n") }, source);
+
+        first.Succeeded.Should().BeTrue(first.Error);
+        rerun.Succeeded.Should().BeTrue(rerun.Error);
+        another.Succeeded.Should().BeFalse("another attempt with the same badge is still refused by the rule");
+        another.Retryable.Should().BeFalse();
+        (await TasksAsync(type)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_call_with_no_key_creates_a_task_each_time()
+    {
+        var type = await StoreChoreTypeAsync();
+        var source = Subject();
+        var parameters = new Dictionary<string, string> { ["ContentType"] = type, ["Title"] = "Follow up" };
+
+        (await RunKeyedAsync(parameters, source)).Succeeded.Should().BeTrue();
+        (await RunKeyedAsync(parameters, source)).Succeeded.Should().BeTrue();
+
+        (await TasksAsync(type)).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task An_entry_of_another_type_under_the_id_is_a_permanent_failure_and_no_task_is_made()
+    {
+        var type = await StoreChoreTypeAsync();
+        var other = await StoreChoreTypeAsync();
+        var key = "run-o-0-" + Guid.NewGuid().ToString("n");
+        var source = Subject();
+        await StoreEntryAsync(DeterministicId.From(key), other, source.Id);
+
+        var result = await RunKeyedAsync(KeyedParameters(type, key), source);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse();
+        result.Error.Should().Contain("not made by this action");
+        (await TasksAsync(type)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_entry_of_the_type_made_from_another_entry_under_the_id_is_a_permanent_failure()
+    {
+        var type = await StoreChoreTypeAsync();
+        var key = "run-s-0-" + Guid.NewGuid().ToString("n");
+        await StoreEntryAsync(DeterministicId.From(key), type, Guid.NewGuid());
+
+        var result = await RunKeyedAsync(KeyedParameters(type, key), Subject());
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse();
+        result.Error.Should().Contain("not made by this action");
+        (await TasksAsync(type)).Should().ContainSingle("only the stranger's entry is there");
+    }
+
+    [Fact]
+    public void The_action_says_it_honours_the_key_so_a_lapsed_lease_reruns_it()
+    {
+        using var scope = fixture.Services.CreateScope();
+        ActivatorUtilities.CreateInstance<CreateTaskAction>(scope.ServiceProvider).HonoursIdempotencyKey.Should().BeTrue();
+    }
+
+    private static Dictionary<string, string> KeyedParameters(string type, string key) => new()
+    {
+        ["ContentType"] = type,
+        ["Title"] = "Follow up",
+        ["IdempotencyKey"] = key,
+    };
+
+    private static Content Subject() => new() { Id = Guid.NewGuid(), ContentType = "Order", LastModifiedBy = Guid.NewGuid() };
+
+    private async Task<WorkflowActionResult> RunKeyedAsync(Dictionary<string, string> parameters, Content subject)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var action = ActivatorUtilities.CreateInstance<CreateTaskAction>(scope.ServiceProvider);
+        return await action.RunAsync(parameters, subject, Ct);
+    }
+
+    private async Task<IReadOnlyList<Content>> TasksAsync(string type)
+    {
+        using var scope = fixture.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IDocumentSession>()
+            .Query<Content>().Where(c => c.ContentType == type).ToListAsync(Ct);
+    }
+
+    /// <summary>An entry made through the writer under a fixed id, as a stranger's would be.</summary>
+    private async Task StoreEntryAsync(Guid id, string type, Guid sourceId)
+    {
+        using var scope = fixture.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IContentWriter>().CreateAsync(
+            new ContentCreated(
+                id, type,
+                new Dictionary<string, object> { ["Title"] = "Other", ["SourceContentId"] = sourceId.ToString(), ["SourceContentType"] = "Order" },
+                ContentStatus.Draft, Guid.NewGuid(), null, SensitivityLevel.Public, DateTime.UtcNow),
+            Ct);
+        await scope.ServiceProvider.GetRequiredService<IDocumentSession>().SaveChangesAsync(Ct);
+    }
+
+    private async Task<string> StoreChoreTypeAsync(bool unique = false)
+    {
+        var name = "chore" + Guid.NewGuid().ToString("n")[..10];
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            DisplayName = name,
+            Fields =
+            [
+                new FieldDefinition { Name = "Title", DisplayName = "Title", Type = "string" },
+                new FieldDefinition { Name = "Badge", DisplayName = "Badge", Type = "string" },
+            ],
+            Uniqueness = unique ? [new UniquenessRule { Name = "OneHolderPerBadge", Fields = ["Badge"] }] : [],
+        });
+        await session.SaveChangesAsync(Ct);
+        return name;
+    }
 }
