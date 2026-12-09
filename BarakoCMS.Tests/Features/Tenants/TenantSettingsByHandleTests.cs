@@ -291,6 +291,7 @@ public class TenantSettingsByHandleTests
 
         stale.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed, await stale.Content.ReadAsStringAsync(Ct));
         (await StoredModeAsync(b, entryB)).Should().Be("Holding", "the second write named a version that was already replaced");
+        await AssertEraseLockFreeAsync(b);
     }
 
     [Fact]
@@ -435,6 +436,7 @@ public class TenantSettingsByHandleTests
         write.StatusCode.Should().Be(HttpStatusCode.Conflict, await write.Content.ReadAsStringAsync(Ct));
         (await write.Content.ReadAsStringAsync(Ct)).Should().Contain("more than one published site entry");
         (await StoredModeAsync(b, firstEntry)).Should().Be("Live");
+        await AssertEraseLockFreeAsync(b);
     }
 
     [Fact]
@@ -627,6 +629,13 @@ public class TenantSettingsByHandleTests
         await session.SaveChangesAsync(Ct);
     }
 
+    /// <summary>The erase lock is free again, so a refusal or a thrown answer did not leave the guard's lease held.</summary>
+    private async Task AssertEraseLockFreeAsync(string slug)
+    {
+        await using var lease = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(slug), Ct);
+        lease.Should().NotBeNull("the route released the erase lock when it answered");
+    }
+
     private static void StartErase(Tenant tenant) =>
         tenant.Erasure = new TenantErasure { StartedBy = Guid.NewGuid() };
 
@@ -647,6 +656,34 @@ public class TenantSettingsByHandleTests
     {
         (await EmailRowAsync(slug)).Should().BeNull("the refused write stored no mail row");
         (await AuditCountAsync("settings.email.tenant.changed", slug)).Should().Be(0);
+    }
+
+    // ManagedTenants carries the erased 404 for every route. The guard's own Erased branch is the race where
+    // an erase finishes between the lookup and the re-read, and no test reaches it.
+
+    [Fact]
+    public async Task A_mode_read_for_an_erased_tenant_answers_404_with_no_data()
+    {
+        var (slug, entry) = await TenantWithSiteAsync("Live");
+        await ChangeTenantAsync(slug, FinishErase);
+
+        var response = await (await PlatformAdminAsync()).GetAsync($"/api/tenants/{slug}/site-mode", Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        body.Should().NotContain(entry.ToString()).And.NotContain("Live");
+    }
+
+    [Fact]
+    public async Task A_sender_read_for_an_erased_tenant_answers_404_with_no_data()
+    {
+        var slug = await TenantProfileSeed.TenantAsync(_fixture, Ct, FinishErase);
+
+        var response = await (await PlatformAdminAsync()).GetAsync($"/api/tenants/{slug}/email", Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        body.Should().NotContain("apiKeySet").And.NotContain("fromAddress");
     }
 
     [Fact]
@@ -681,6 +718,7 @@ public class TenantSettingsByHandleTests
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("being erased");
         await AssertSiteModeUntouchedAsync(slug, entry, version);
+        await AssertEraseLockFreeAsync(slug);
     }
 
     [Fact]
@@ -727,6 +765,7 @@ public class TenantSettingsByHandleTests
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("being erased");
         await AssertNoSenderWrittenAsync(slug);
+        await AssertEraseLockFreeAsync(slug);
     }
 
     [Fact]
