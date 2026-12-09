@@ -1,3 +1,4 @@
+using barakoCMS.Features.Settings.Email;
 using barakoCMS.Infrastructure.Auth.Mfa;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Security;
@@ -143,6 +144,61 @@ public class SecretRewrapTests
             if (original is null) session.Delete<EmailSettings>(EmailSettings.SingletonId);
             else session.Store(original);
             await session.SaveChangesAsync(ct);
+        }
+    }
+
+    /// <summary>
+    /// A save of a tenant's mail row loads the whole document and stores it back, so a re-wrap that
+    /// landed between its read and its store would be undone. The pass waits for the row's lock, which
+    /// a session standing in for a save holds here, and then moves the key without touching the sender
+    /// the save changed.
+    /// </summary>
+    [Fact]
+    public async Task The_pass_waits_for_a_save_of_the_mail_row_and_keeps_what_the_save_changed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var ringA = Ring(("a", KeyA));
+        var ringAB = Ring(("a", KeyA), ("b", KeyB));
+        var slug = $"rewrap-{Guid.NewGuid():N}"[..20];
+        var id = EmailSettings.IdForTenant(slug);
+
+        await using (var seed = store.LightweightSession())
+        {
+            seed.Store(new EmailSettings
+            {
+                Id = id, TenantSlug = slug, FromAddress = "before@example.com",
+                ProtectedApiKey = new SecretProtector(ringA).Protect("re_waits"),
+            });
+            await seed.SaveChangesAsync(ct);
+        }
+
+        try
+        {
+            await using var save = store.LightweightSession();
+            await EmailSettingsLock.TakeAsync(save, id, ct);
+            var row = await save.LoadAsync<EmailSettings>(id, ct);
+
+            var pass = Task.Run(() => Pass(ringAB).RewrapAllAsync(ct), ct);
+            var queued = await EmailRowLockProbe.WaitForQueuedAsync(store, id, 1, pass, ct);
+            queued.Should().BeTrue("the pass waits for the row while a save holds it");
+
+            row!.FromAddress = "after@example.com";
+            save.Store(row);
+            await save.SaveChangesAsync(ct);
+            await pass;
+
+            await using var check = store.QuerySession();
+            var stored = await check.LoadAsync<EmailSettings>(id, ct);
+            stored!.FromAddress.Should().Be("after@example.com", "the pass did not store the row it read earlier");
+            stored.ProtectedApiKey.Should().StartWith("enc:v1:b:", "the pass moved the key once the save let go");
+            new SecretProtector(ringAB).Unprotect(stored.ProtectedApiKey).Should().Be("re_waits");
+        }
+        finally
+        {
+            await using var cleanup = store.LightweightSession();
+            cleanup.Delete<EmailSettings>(id);
+            await cleanup.SaveChangesAsync(ct);
         }
     }
 
