@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// A uniqueness rule that refuses the entry fails the action for good, with the rule's words. The
 /// entry's id comes from the attempt's idempotency key, so a rerun of one attempt finds its task.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

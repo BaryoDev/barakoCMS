@@ -76,6 +76,8 @@ internal static class CoreTenantDocuments
         catalog.TenantKeyed<AuditEvent>(Core, slug => x => x.TenantSlug == slug);
         catalog.TenantKeyed<TenantDomain>(Core, slug => x => x.TenantSlug == slug);
         catalog.TenantKeyed<MagicLinkToken>(Core, slug => x => x.TenantSlug == slug);
+        catalog.TenantKeyed<PasskeyChallenge>(Core, slug => x => x.TenantSlug == slug);
+        catalog.TenantKeyed<PasskeyCredential>(Core, slug => x => x.TenantSlug == slug);
         catalog.TenantKeyed<PendingRegistration>(Core, slug => x => x.TenantSlug == slug);
 
         // The mail row with no tenant is the host's own default and is nobody's.

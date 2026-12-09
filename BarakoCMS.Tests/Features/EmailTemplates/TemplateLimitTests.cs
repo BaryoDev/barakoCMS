@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// The bounds a template runs inside: a reference loop of 50, a loop that does not nest, an output
 /// of 1 MB, and a template that is read in full or refused.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TemplateLimitTests(IntegrationTestFixture fixture)
 {
     private const string Loop = "{{#each data.Runners}}{{data.FirstName}},{{/each}}";

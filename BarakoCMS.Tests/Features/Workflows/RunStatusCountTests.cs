@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// <summary>
 /// The per-status counts on the run list read at most a cap of runs per status, and stay inside the tenant.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RunStatusCountTests
 {
     private readonly IntegrationTestFixture _fixture;

@@ -30,7 +30,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// <see cref="HostTenantRoutingTests.A_token_for_A_is_refused_on_Bs_domain_with_and_without_X_Tenant_A"/>
 /// and is not repeated here.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SecondTenantOwnDomainTests
 {
     private const string Password = "P@ssword123!";

@@ -9,7 +9,7 @@ using static BarakoCMS.Tests.Features.Connectors.QueryKit;
 namespace BarakoCMS.Tests.Features.Connectors;
 
 /// <summary>The statement that reads the rows stops at the time the run states.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryTimeoutTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
