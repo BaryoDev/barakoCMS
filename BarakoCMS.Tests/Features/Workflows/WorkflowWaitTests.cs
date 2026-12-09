@@ -376,6 +376,10 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
         await runner.RunOnceAsync(Ct);
         (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
 
+        // A signal for the entry state trigger says look again, and the entry is read: it has to be in the
+        // state. Set on the document, so the only thing that wakes the run is the restarted host's signal.
+        await SetStateAsync(entry, "Approved");
+
         using (var scope = services.CreateScope())
         {
             var woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
@@ -393,7 +397,7 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task A_signal_from_before_the_wait_began_does_not_resume_it()
+    public async Task A_signal_does_not_resume_a_run_while_the_entry_is_not_in_the_state()
     {
         var (type, entry) = await StoreTicketAsync();
         WorkflowRun run = null!;
@@ -406,11 +410,11 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
             using var scope = fixture.Services.CreateScope();
             var woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
                 .SignalAsync(EntryStateWaitTrigger.KindName, entry.ToString("N"), "Approved", DateTimeOffset.UtcNow.AddHours(-1), Ct);
-            woken.Should().Be(0, "an event older than the wait is history, as a rebuild of the projection replays it");
+            woken.Should().Be(0, "the entry is not in the state, so a replayed or old event does not resume the run");
 
             var wrongState = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
                 .SignalAsync(EntryStateWaitTrigger.KindName, entry.ToString("N"), "Rejected", DateTimeOffset.UtcNow.AddSeconds(1), Ct);
-            wrongState.Should().Be(0, "the wait is for another state");
+            wrongState.Should().Be(0, "the entry is still in another state");
         });
 
         (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);

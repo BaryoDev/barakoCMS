@@ -71,6 +71,14 @@ internal static class WorkflowTriggers
         var events = Events(workflow);
         workflow.TriggerEvents = events;
         workflow.TriggerEvent = events.Count > 0 ? events[0] : string.Empty;
+
+        // A stored definition and the API always carry the policy the run will use: what the action
+        // says, and for one that says nothing Halt for a Wait and Continue for the rest. The runner
+        // still reads it through the same rule for a definition stored without one.
+        foreach (var action in workflow.Actions ?? [])
+        {
+            if (action is not null) action.OnFailure = Actions.WaitAction.PolicyOf(action);
+        }
     }
 
     private static List<string> Merge(string? single, List<string>? listed)
