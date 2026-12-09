@@ -47,7 +47,7 @@ internal class VerifyEndpoint(
     {
         var device = DeviceContext.From(HttpContext);
 
-        var challenge = MfaChallengeToken.ValidatedChallenge(config, req.ChallengeToken);
+        var challenge = MfaChallengeToken.ValidatedChallenge(config, req.ChallengeToken, tenant.Slug);
         if (challenge is null)
         {
             ThrowError("Your sign-in session expired. Enter your password again.");

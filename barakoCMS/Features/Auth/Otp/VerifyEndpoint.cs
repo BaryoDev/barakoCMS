@@ -287,7 +287,7 @@ internal class VerifyEndpoint(
             // Refuse on a lost race instead of issuing the challenge: the code was consumed by
             // the request that won, and one code must not yield two challenges.
             if (!await TrySaveAsync(ct)) { Fail("Invalid or expired code."); return; }
-            var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(minter, config, user.Id, null, "code");
+            var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(minter, config, user.Id, null, "code", tenant.Slug);
             await Send.ResponseAsync(new OtpVerifyResponse
             {
                 RequiresMfa = true,

@@ -53,7 +53,7 @@ internal class Endpoint(
             return;
         }
 
-        var challenge = MfaChallengeToken.ValidatedChallenge(config, req.ChallengeToken);
+        var challenge = MfaChallengeToken.ValidatedChallenge(config, req.ChallengeToken, tenant.Slug);
         if (challenge is null)
         {
             ThrowError(MfaFactors.ExpiredMessage);

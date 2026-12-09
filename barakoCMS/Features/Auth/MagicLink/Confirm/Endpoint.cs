@@ -67,7 +67,7 @@ internal class Endpoint(
         if (await mfa.IsEnabledAsync(user.Id, ct))
         {
             if (!await TrySaveAsync(ct)) { ThrowError(Refused); return; }
-            var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, "link");
+            var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, "link", tenant.Slug);
             await Send.ResponseAsync(new MagicLinkConfirmResponse
             {
                 RequiresMfa = true,

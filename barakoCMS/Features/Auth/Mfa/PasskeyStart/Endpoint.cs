@@ -51,7 +51,7 @@ internal class Endpoint(
             return;
         }
 
-        var challenge = MfaChallengeToken.ValidatedChallenge(config, req.ChallengeToken);
+        var challenge = MfaChallengeToken.ValidatedChallenge(config, req.ChallengeToken, tenant.Slug);
         if (challenge is null)
         {
             ThrowError(MfaFactors.ExpiredMessage);
@@ -84,21 +84,11 @@ internal class Endpoint(
         }
 
         var held = await factors.PasskeysAsync(user.Id, challenge.FirstFactor, ct);
-        if (held.Count == 0)
+        if (AssertionOptionsFor(fido2, held) is not { } options)
         {
             ThrowError(MfaFactors.NoPasskeyMessage);
             return;
         }
-
-        var options = fido2.GetAssertionOptions(new GetAssertionOptionsParams
-        {
-            AllowedCredentials = held
-                .Select(c => PasskeyJson.Decode(c.CredentialId))
-                .OfType<byte[]>()
-                .Select(id => new PublicKeyCredentialDescriptor(id))
-                .ToList(),
-            UserVerification = UserVerificationRequirement.Required,
-        });
 
         var row = PasskeyChallenges.Stage(
             session, PasskeyChallenge.MfaPurpose, TenantSlugs.Normalise(tenant.Slug), user.Id, options.Challenge,
@@ -110,5 +100,25 @@ internal class Endpoint(
             Options = PasskeyJson.Element(row.OptionsJson),
             ExpiresAt = row.ExpiresAt,
         }, cancellation: ct);
+    }
+
+    /// <summary>
+    /// The request options for the user's own passkeys, or null when none of them decodes to a credential id:
+    /// an empty list would make the options discoverable, so it counts as no passkey.
+    /// </summary>
+    private static AssertionOptions? AssertionOptionsFor(IFido2 fido2, IReadOnlyList<PasskeyCredential> held)
+    {
+        var allowed = held
+            .Select(c => PasskeyJson.Decode(c.CredentialId))
+            .OfType<byte[]>()
+            .Select(id => new PublicKeyCredentialDescriptor(id))
+            .ToList();
+        return allowed.Count == 0
+            ? null
+            : fido2.GetAssertionOptions(new GetAssertionOptionsParams
+            {
+                AllowedCredentials = allowed,
+                UserVerification = UserVerificationRequirement.Required,
+            });
     }
 }

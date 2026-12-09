@@ -22,6 +22,8 @@ public static class MfaChallengeToken
     private const string FactorClaim = "mfafactor";
     private const int MaxFactorLength = 64;
 
+    private const string TenantClaim = "mfatenant";
+
     private const string PurposeClaim = "purpose";
     private const string PurposeValue = "mfa";
     private const string UserClaim = "mfauid";
@@ -46,7 +48,17 @@ public static class MfaChallengeToken
     /// <c>social:&lt;provider&gt;</c>) so the session that verify starts records how it began.
     /// </summary>
     public static (string Token, DateTime ExpiresAt) Create(
-        IJwtMinter minter, IConfiguration config, Guid userId, PendingExternalGrant? grant, string? firstFactor)
+        IJwtMinter minter, IConfiguration config, Guid userId, PendingExternalGrant? grant, string? firstFactor) =>
+        Create(minter, config, userId, grant, firstFactor, null);
+
+    /// <summary>
+    /// As above, naming the tenant the sign-in began in. The MFA challenge token names its tenant and is
+    /// refused at any other: <see cref="ValidatedChallenge(IConfiguration, string, string?)"/> checks it
+    /// against the tenant of the request. A token minted without one is refused there.
+    /// </summary>
+    public static (string Token, DateTime ExpiresAt) Create(
+        IJwtMinter minter, IConfiguration config, Guid userId, PendingExternalGrant? grant, string? firstFactor,
+        string? tenantSlug)
     {
         var expiresAt = DateTime.UtcNow.Add(Lifetime);
         var claims = new List<Claim>
@@ -57,6 +69,10 @@ public static class MfaChallengeToken
         if (!string.IsNullOrEmpty(firstFactor))
         {
             claims.Add(new(FactorClaim, firstFactor.Length > MaxFactorLength ? firstFactor[..MaxFactorLength] : firstFactor));
+        }
+        if (!string.IsNullOrEmpty(tenantSlug))
+        {
+            claims.Add(new(TenantClaim, TenantSlugs.Normalise(tenantSlug)));
         }
         if (grant is { RoleIds.Count: > 0 and <= MaxGrantRoles })
         {
@@ -78,7 +94,21 @@ public static class MfaChallengeToken
         ValidatedChallenge(config, token) is { } c ? (c.UserId, c.Grant) : null;
 
     /// <summary>What a verified challenge carries: the user, any external grant and the first factor.</summary>
-    internal sealed record Challenge(Guid UserId, PendingExternalGrant? Grant, string? FirstFactor);
+    internal sealed record Challenge(Guid UserId, PendingExternalGrant? Grant, string? FirstFactor, string? TenantSlug = null);
+
+    /// <summary>
+    /// The challenge when the token verifies and names <paramref name="requestTenantSlug"/>, compared as
+    /// normalised slugs. A token for another tenant, or one that names none, is null, as is any token that
+    /// does not verify, so the caller answers all of them alike.
+    /// </summary>
+    internal static Challenge? ValidatedChallenge(IConfiguration config, string token, string? requestTenantSlug)
+    {
+        var challenge = ValidatedChallenge(config, token);
+        return challenge?.TenantSlug is { Length: > 0 } named
+            && string.Equals(named, TenantSlugs.Normalise(requestTenantSlug), StringComparison.Ordinal)
+            ? challenge
+            : null;
+    }
 
     internal static Challenge? ValidatedChallenge(IConfiguration config, string token)
     {
@@ -105,7 +135,7 @@ public static class MfaChallengeToken
             if (principal.FindFirst(PurposeClaim)?.Value != PurposeValue) return null;
             if (!Guid.TryParse(principal.FindFirst(UserClaim)?.Value, out var id)) return null;
             return new Challenge(id, PendingExternalGrant.Decode(principal.FindFirst(GrantClaim)?.Value),
-                principal.FindFirst(FactorClaim)?.Value);
+                principal.FindFirst(FactorClaim)?.Value, principal.FindFirst(TenantClaim)?.Value);
         }
         catch
         {

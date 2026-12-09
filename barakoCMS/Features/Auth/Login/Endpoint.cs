@@ -100,22 +100,6 @@ internal class Endpoint : Endpoint<Request, Response>
     /// A failure is logged and the sign-in goes on. The password was correct, and the next sign-in tries
     /// again. The extra hash is paid once per account after the factor rises, not on every sign-in.
     /// </remarks>
-    private async Task ChallengeAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
-    {
-        var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(_minter, _config, user.Id, null, "password");
-        await AuditLog.RecordAsync(_documentSession, _tenant.Slug, "auth.mfa.challenge", user.Id, user.Username,
-            ipAddress: device.IpAddress, ct: ct);
-        await _documentSession.SaveChangesAsync(ct);
-        _logger.LogInformation("Password OK for {Username}; MFA required", user.Username);
-        await Send.ResponseAsync(new Response
-        {
-            RequiresMfa = true,
-            MfaChallengeToken = challenge,
-            MfaMethods = await _factors.OfferedAsync(user.Id, "password", ct),
-            Message = "Enter the code from your authenticator app.",
-        });
-    }
-
     private async Task UpgradePasswordHashAsync(User user, string password, CancellationToken ct)
     {
         try
@@ -141,6 +125,26 @@ internal class Endpoint : Endpoint<Request, Response>
         {
             _logger.LogWarning(ex, "Could not upgrade the password hash for user {UserId}; the next sign-in will try again", user.Id);
         }
+    }
+
+    /// <summary>
+    /// A password that checks out for an account with MFA enrolled: no tokens, a challenge token naming this
+    /// tenant, and the second factors that can answer it.
+    /// </summary>
+    private async Task ChallengeAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+    {
+        var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(_minter, _config, user.Id, null, "password", _tenant.Slug);
+        await AuditLog.RecordAsync(_documentSession, _tenant.Slug, "auth.mfa.challenge", user.Id, user.Username,
+            ipAddress: device.IpAddress, ct: ct);
+        await _documentSession.SaveChangesAsync(ct);
+        _logger.LogInformation("Password OK for {Username}; MFA required", user.Username);
+        await Send.ResponseAsync(new Response
+        {
+            RequiresMfa = true,
+            MfaChallengeToken = challenge,
+            MfaMethods = await _factors.OfferedAsync(user.Id, "password", ct),
+            Message = "Enter the code from your authenticator app.",
+        });
     }
 
     /// <summary>

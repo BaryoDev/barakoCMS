@@ -127,7 +127,12 @@ Rules:
   the challenge is spent. A missing, spent, expired or foreign challenge guesses nothing and is not counted.
 - On success the session's `SignInMethod` is the first factor with `+mfa:passkey` (`password+mfa:passkey`, against
   `password+mfa` for a code), and `auth.mfa.succeeded` is audited with `method` set to `passkey`.
-- Both routes share the `auth` rate limit, and the finish route never replays a stored answer.
+- Both routes share the `auth` rate limit with sign-in, as the passkey sign-in routes do, so answering with a passkey
+  takes three requests from that limit (the first factor, start, finish) where a code takes two. The finish route never
+  replays a stored answer.
+- The MFA challenge token names its tenant and is refused at any other, at `POST /api/auth/mfa/verify` and at both
+  passkey routes, with the same answer as a token that does not verify. A sign-in started before this was added has to
+  start again, since its token names no tenant.
 - Step-up (`POST /api/auth/mfa/step-up`) takes a code from a signed-in caller and has no challenge, so it is unchanged.
 
 ## Rules

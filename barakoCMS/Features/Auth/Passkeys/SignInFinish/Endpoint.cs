@@ -138,7 +138,7 @@ internal class Endpoint(
         {
             await AuditLog.RecordAsync(session, slug, "auth.mfa.challenge", user.Id, user.Username, ipAddress: device.IpAddress, ct: ct);
             if (!await TrySaveAsync(ct)) { ThrowError(PasskeyRefusals.Failed); return; }
-            var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, TenantSignInPolicy.Passkey);
+            var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, TenantSignInPolicy.Passkey, slug);
             await Send.ResponseAsync(new PasskeySignInFinishResponse { RequiresMfa = true, MfaChallengeToken = challenge, MfaMethods = [MfaFactors.Totp] });
             return;
         }
