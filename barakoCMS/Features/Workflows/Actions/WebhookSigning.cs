@@ -328,7 +328,6 @@ internal static class WebhookSigning
 
     private const string ConditionalType = "Conditional";
     private const string WaitType = "Wait";
-    private const string RequestType = "Request";
     private const string ChildTypeProperty = "Type";
     private const string ChildParametersProperty = "Parameters";
     private const string ChildSecretSetProperty = "SecretSet";
@@ -340,12 +339,12 @@ internal static class WebhookSigning
     private static readonly JsonSerializerOptions BranchJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     // Whether the action carries branches of child actions: a Conditional in ThenActions and
-    // ElseActions, a Wait or a Request that resumes on a callback in OnTimeout. Named for the first,
-    // which came first.
+    // ElseActions, a Wait or a Request or Webhook that resumes on a callback in OnTimeout. Named for the
+    // first, which came first.
     private static bool IsConditional(string? type) =>
         string.Equals(type, ConditionalType, StringComparison.OrdinalIgnoreCase)
         || string.Equals(type, WaitType, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(type, RequestType, StringComparison.OrdinalIgnoreCase);
+        || Callbacks.CallbackAttempts.CanResumeOnCallback(type);
 
     // Any casing, the way ActionParameters.IsResolvedByTheAction matches them, although the action
     // runs only the two exact names.

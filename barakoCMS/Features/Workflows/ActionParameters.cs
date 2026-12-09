@@ -52,7 +52,7 @@ internal static class ActionParameters
          && (parameter.Equals("Condition", StringComparison.OrdinalIgnoreCase)
              || parameter.Equals("ThenActions", StringComparison.OrdinalIgnoreCase)
              || parameter.Equals("ElseActions", StringComparison.OrdinalIgnoreCase)))
-        || ((actionType is "Wait" or "Request") && parameter.Equals(Actions.WaitAction.OnTimeoutParameter, StringComparison.OrdinalIgnoreCase))
+        || ((actionType is "Wait" || Callbacks.CallbackAttempts.CanResumeOnCallback(actionType)) && parameter.Equals(Actions.WaitAction.OnTimeoutParameter, StringComparison.OrdinalIgnoreCase))
         || (actionType == "Publish" && parameter.Equals(Actions.PublishPayload.PayloadParameter, StringComparison.OrdinalIgnoreCase))
         || (actionType == "Email"
             && (parameter.Equals(Actions.EmailAction.AttachmentsParameter, StringComparison.OrdinalIgnoreCase)

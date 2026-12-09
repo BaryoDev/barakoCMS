@@ -344,17 +344,21 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         || (CarriesTimeoutBranch(actionType) && name.Equals("OnTimeout", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// Whether an action takes an <c>OnTimeout</c> branch of child actions: a Wait, and a Request that
-    /// resumes on a callback.
+    /// Whether an action takes an <c>OnTimeout</c> branch of child actions: a Wait, and a Request or
+    /// Webhook that resumes on a callback.
     /// </summary>
     private static bool CarriesTimeoutBranch(string? actionType) =>
-        actionType is "Wait" or "Request";
+        actionType == "Wait" || CallbackAttempts.ResumingTypes.Contains(actionType);
 
-    /// <summary>Whether an action carries branches of child actions at all.</summary>
-    private static bool CarriesBranches(string? actionType) =>
+    /// <summary>
+    /// Whether an action carries branches of child actions at all. A Webhook does only when it names a
+    /// <c>ResumeOn</c>, so a Webhook that never had branches is not read for them now.
+    /// </summary>
+    private static bool CarriesBranches(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
         string.Equals(actionType, "Conditional", StringComparison.OrdinalIgnoreCase)
         || string.Equals(actionType, "Wait", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase);
+        || string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase)
+        || CallbackAttempts.NamesResumeOn(actionType, parameters);
 
     /// <summary>
     /// A branch's text with the attachments of its child emails left out. A step output named there
@@ -896,7 +900,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseChildPolicies(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action.Parameters is null) return;
-        if (!CarriesBranches(action.Type)) return;
+        if (!CarriesBranches(action.Type, action.Parameters)) return;
 
         foreach (var (name, json) in action.Parameters)
         {
@@ -946,7 +950,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action?.Parameters is null) return;
-        if (!CarriesBranches(action.Type)) return;
+        if (!CarriesBranches(action.Type, action.Parameters)) return;
 
         foreach (var (name, json) in action.Parameters)
         {
@@ -976,12 +980,12 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                             });
                             result.IsValid = false;
                         }
-                        else if (ResumesOnCallback(element))
+                        else if (ResumingType(element) is { } resuming)
                         {
                             result.Errors.Add(new ValidationError
                             {
                                 Field = $"{field}.parameters",
-                                Message = "A Request that resumes on a callback cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the Request among the workflow's own actions"
+                                Message = $"A {resuming} that resumes on a callback cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the {resuming} among the workflow's own actions"
                             });
                             result.IsValid = false;
                         }
@@ -1001,18 +1005,25 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
     }
 
-    /// <summary>Whether a child action in a branch is a Request that names a <c>ResumeOn</c>, in any casing.</summary>
-    private static bool ResumesOnCallback(System.Text.Json.JsonElement child)
+    /// <summary>
+    /// The type, as the registry names it, of a child action in a branch that names a <c>ResumeOn</c>, in any
+    /// casing, or null when it is not a step that may resume on a callback or names none.
+    /// </summary>
+    private static string? ResumingType(System.Text.Json.JsonElement child)
     {
         var json = System.Text.Json.JsonValueKind.Object;
         var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
-        if (type.ValueKind != System.Text.Json.JsonValueKind.String
-            || !string.Equals(type.GetString(), "Request", StringComparison.OrdinalIgnoreCase)) return false;
+        if (type.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+
+        var named = CallbackAttempts.ResumingTypes.FirstOrDefault(t => string.Equals(t, type.GetString(), StringComparison.OrdinalIgnoreCase));
+        if (named is null) return null;
 
         var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "parameters", StringComparison.OrdinalIgnoreCase)).Value;
-        return parameters.ValueKind == json
+        var resumes = parameters.ValueKind == json
             && parameters.EnumerateObject().Any(p => string.Equals(p.Name, "ResumeOn", StringComparison.OrdinalIgnoreCase)
                 && p.Value.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()));
+
+        return resumes ? named : null;
     }
 
     /// <summary>
@@ -1300,12 +1311,13 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// A Request that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c> within the
-    /// bound a Wait's is. <c>Timeout</c> and <c>OnTimeout</c> mean nothing without it, so they are refused.
+    /// A Request or Webhook that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c>
+    /// within the bound a Wait's is. <c>Timeout</c> and <c>OnTimeout</c> mean nothing without it, so they
+    /// are refused.
     /// </summary>
     private static void ValidateCallbackParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
-        if (!string.Equals(action.Type, "Request", StringComparison.Ordinal)) return;
+        if (!CallbackAttempts.ResumingTypes.Contains(action.Type)) return;
 
         var parameters = action.Parameters ?? [];
         var resumeOn = CallbackAttempts.Option(parameters, CallbackAttempts.ResumeOnParameter);
@@ -1316,14 +1328,14 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             {
                 if (string.IsNullOrWhiteSpace(CallbackAttempts.Option(parameters, name))) continue;
 
-                result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{name}", Message = $"{name} applies only to a Request with ResumeOn set to callback" });
+                result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{name}", Message = $"{name} applies only to a {action.Type} with ResumeOn set to callback" });
                 result.IsValid = false;
             }
 
             return;
         }
 
-        if (!CallbackAttempts.WantsCallback("Request", parameters))
+        if (!CallbackAttempts.WantsCallback(action.Type, parameters))
         {
             result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{CallbackAttempts.ResumeOnParameter}", Message = $"ResumeOn must be '{CallbackAttempts.CallbackValue}'" });
             result.IsValid = false;

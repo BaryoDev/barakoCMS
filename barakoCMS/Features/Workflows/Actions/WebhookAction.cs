@@ -3,8 +3,10 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Public;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Attributes;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Http;
@@ -26,12 +28,19 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// behind saying what was sent and what came back. A <c>Connector</c> parameter names a connector of
 /// the same tenant in place of <c>Url</c> and <c>Secret</c>: its base URL is the target and its
 /// <c>SigningSecret</c> signs the delivery. In that case <c>Url</c> is not required.
+///
+/// A step with <c>ResumeOn: callback</c> sends, parks, and resumes when the receiver posts to the one-time
+/// address the runner minted for the send. The address is added to the default body as
+/// <c>callback: { url, id }</c> and goes nowhere else: not a header, not the delivery row, not the stored
+/// answer, not a log line. The run resumes with no outputs. <c>Timeout</c> and <c>OnTimeout</c> work as on
+/// a Request step. A step without <c>ResumeOn</c> sends the body and headers it always has.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Send HTTP POST requests to external webhooks, signed when a Secret is set",
     Group = WorkflowActionGroup.Delivery,
     RequiredParameters = new[] { "Url" },
-    OptionalParameters = new[] { "Secret", "Connector" },
+    OptionalParameters = new[] { "Secret", "Connector", "ResumeOn", "Timeout", "OnTimeout" },
+    SelfResolvedParameters = new[] { "OnTimeout" },
     ExampleJson = @"{""Type"":""Webhook"",""Parameters"":{""Url"":""https://example.com/webhook"",""Secret"":""a shared secret, optional""}}"
 )]
 internal class WebhookAction : IWorkflowAction
@@ -45,6 +54,7 @@ internal class WebhookAction : IWorkflowAction
     private readonly ILogger<WebhookAction> _logger;
     private readonly bool _allowInsecureSignedUrls;
     private readonly IConnectorSecretProtector? _connectorProtector;
+    private readonly IServiceProvider? _services;
 
     /// <summary>The parameter that names a connector in place of a URL and a secret.</summary>
     public const string ConnectorParameter = "Connector";
@@ -59,8 +69,10 @@ internal class WebhookAction : IWorkflowAction
         OutboundAddressGuard addressGuard,
         ILogger<WebhookAction> logger,
         IConfiguration? configuration = null,
-        IConnectorSecretProtector? connectorProtector = null)
+        IConnectorSecretProtector? connectorProtector = null,
+        IServiceProvider? services = null)
     {
+        _services = services;
         _connectorProtector = connectorProtector;
         _httpClientFactory = httpClientFactory;
         _session = session;
@@ -85,15 +97,35 @@ internal class WebhookAction : IWorkflowAction
     /// which is why a webhook could answer 500 for a week without the workflow looking unhealthy.
     /// </remarks>
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
-        => RunAsync(parameters, content, null, ct);
+        => CallbackSteps.RefuseOutsideARun(Type, parameters) is { } refused
+            ? Task.FromResult(refused)
+            : SendAsync(parameters, content, null, null, ct);
+
+    /// <inheritdoc />
+    public async Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
+    {
+        if (!CallbackAttempts.NamesResumeOn(Type, context.Parameters))
+        {
+            return await SendAsync(context.Parameters, context.Content, null, null, ct);
+        }
+
+        return await CallbackSteps.BeforeSendAsync(Type, context, _services, ct) is { } result
+            ? result
+            : await SendAsync(context.Parameters, context.Content, null, context.Callback, ct);
+    }
 
     /// <summary>
     /// The same delivery, with the body and extra headers a build hook preset needs in place of the
     /// content payload. The address checks, the delivery row and the failure results are the
     /// webhook's own.
     /// </summary>
-    internal async Task<WorkflowActionResult> RunAsync(
+    internal Task<WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, barakoCMS.Models.Content content, OutboundOverride? custom, CancellationToken ct)
+        => SendAsync(parameters, content, custom, null, ct);
+
+    private async Task<WorkflowActionResult> SendAsync(
+        Dictionary<string, string> parameters, barakoCMS.Models.Content content, OutboundOverride? custom,
+        CallbackHandoff? handoff, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(parameters.GetValueOrDefault(ConnectorParameter)))
         {
@@ -153,50 +185,9 @@ internal class WebhookAction : IWorkflowAction
         try
         {
             var client = _httpClientFactory.CreateClient(HttpClientNames.ExternalApi);
+            var secrets = handoff is null ? null : CallbackAttempts.Secrets(handoff);
 
-            // The trigger, so one URL behind several events can tell them apart. Null when the
-            // caller is not the runner and did not say.
-            var triggerEvent = parameters.GetValueOrDefault("TriggerEvent");
-
-            var body = custom?.Body ?? await DefaultBodyAsync(content, tenant, triggerEvent, ct);
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, url)
-            {
-                Content = new ByteArrayContent(body)
-                {
-                    Headers = { ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" } },
-                },
-            };
-
-            AddIdempotencyKey(request, parameters);
-
-            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            request.Headers.TryAddWithoutValidation(WebhookSigning.DeliveryHeader, delivery.Id.ToString());
-            request.Headers.TryAddWithoutValidation(WebhookSigning.TimestampHeader, timestamp.ToString(CultureInfo.InvariantCulture));
-
-            // A header the client cannot encode fails the whole send, and the body already says it.
-            if (tenant.All(c => c is > ' ' and <= '~'))
-            {
-                request.Headers.TryAddWithoutValidation(WebhookSigning.TenantHeader, tenant);
-            }
-
-            foreach (var (name, value) in custom?.Headers ?? new Dictionary<string, string>())
-            {
-                request.Headers.TryAddWithoutValidation(name, value);
-            }
-
-            if (secret is not null)
-            {
-                request.Headers.TryAddWithoutValidation(WebhookSigning.SignatureHeader, WebhookSigning.Sign(secret, timestamp, body));
-            }
-
-            delivery.RequestHeaders = RecordableHeaders(request);
-
-            // Safe to resend inside this attempt after a timeout or a 502: every try carries the same
-            // X-Barako-Delivery id, and the Idempotency-Key when the runner supplied one, so a
-            // receiver that already took the first one can tell the second is the same delivery.
-            request.Options.Set(OutboundResilienceHandler.Replayable, true);
-            OutboundResilienceHandler.SetTenant(request, tenant);
+            using var request = await BuildRequestAsync(url, parameters, content, custom, handoff, secret, secrets, tenant, delivery, ct);
 
             // Headers only. The default completion option holds the whole body in memory before
             // returning, so the 4 KB cut below would apply after a receiver's 100 MB answer had
@@ -204,7 +195,7 @@ internal class WebhookAction : IWorkflowAction
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
 
             delivery.ResponseStatus = (int)response.StatusCode;
-            var late = await ReadBodyWithinAllowanceAsync(response, delivery, url, timer, ct);
+            var late = await ReadBodyWithinAllowanceAsync(response, delivery, url, secrets, timer, ct);
             if (late is not null) return late;
 
             timer.Stop();
@@ -214,7 +205,9 @@ internal class WebhookAction : IWorkflowAction
             if (response.IsSuccessStatusCode)
             {
                 _logger.LogInformation("Webhook successfully sent to {Url} for content {ContentId}", Redact(url), content.Id);
-                return WorkflowActionResult.Success() with { ResponseStatus = (int)response.StatusCode };
+                return handoff is null
+                    ? WorkflowActionResult.Success() with { ResponseStatus = (int)response.StatusCode }
+                    : WorkflowActionResult.Park(CallbackSteps.WaitFor(handoff));
             }
 
             _logger.LogWarning("Webhook to {Url} returned status {StatusCode}", Redact(url), response.StatusCode);
@@ -279,6 +272,62 @@ internal class WebhookAction : IWorkflowAction
             return WorkflowActionResult.Failure(
                 $"Webhook to {Redact(url)} failed unexpectedly ({ex.GetType().Name}).");
         }
+    }
+
+    /// <summary>
+    /// The request for one delivery: the body, the delivery, idempotency, timestamp, tenant and signature
+    /// headers, and what the row records of them.
+    /// </summary>
+    private async Task<HttpRequestMessage> BuildRequestAsync(
+        string url, Dictionary<string, string> parameters, barakoCMS.Models.Content content, OutboundOverride? custom,
+        CallbackHandoff? handoff, string? secret, IReadOnlyCollection<string>? callbackSecrets, string tenant,
+        WebhookDelivery delivery, CancellationToken ct)
+    {
+        // The trigger, so one URL behind several events can tell them apart. Null when the
+        // caller is not the runner and did not say.
+        var triggerEvent = parameters.GetValueOrDefault("TriggerEvent");
+
+        var body = custom?.Body ?? await DefaultBodyAsync(content, tenant, triggerEvent, handoff, ct);
+
+        var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new ByteArrayContent(body)
+            {
+                Headers = { ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" } },
+            },
+        };
+
+        AddIdempotencyKey(request, parameters);
+
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        request.Headers.TryAddWithoutValidation(WebhookSigning.DeliveryHeader, delivery.Id.ToString());
+        request.Headers.TryAddWithoutValidation(WebhookSigning.TimestampHeader, timestamp.ToString(CultureInfo.InvariantCulture));
+
+        // A header the client cannot encode fails the whole send, and the body already says it.
+        if (tenant.All(c => c is > ' ' and <= '~'))
+        {
+            request.Headers.TryAddWithoutValidation(WebhookSigning.TenantHeader, tenant);
+        }
+
+        foreach (var (name, value) in custom?.Headers ?? new Dictionary<string, string>())
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        if (secret is not null)
+        {
+            request.Headers.TryAddWithoutValidation(WebhookSigning.SignatureHeader, WebhookSigning.Sign(secret, timestamp, body));
+        }
+
+        delivery.RequestHeaders = RecordableHeaders(request, callbackSecrets);
+
+        // Safe to resend inside this attempt after a timeout or a 502: every try carries the same
+        // X-Barako-Delivery id, and the Idempotency-Key when the runner supplied one, so a
+        // receiver that already took the first one can tell the second is the same delivery.
+        request.Options.Set(OutboundResilienceHandler.Replayable, true);
+        OutboundResilienceHandler.SetTenant(request, tenant);
+
+        return request;
     }
 
     /// <summary>
@@ -378,30 +427,33 @@ internal class WebhookAction : IWorkflowAction
     /// the wire and the receiver recomputes it over the exact bytes it read. A body serialised twice,
     /// once to sign and once to send, is only the same body by luck.
     /// </remarks>
-    private async Task<byte[]> DefaultBodyAsync(barakoCMS.Models.Content content, string tenant, string? triggerEvent, CancellationToken ct)
+    private async Task<byte[]> DefaultBodyAsync(
+        barakoCMS.Models.Content content, string tenant, string? triggerEvent, CallbackHandoff? handoff, CancellationToken ct)
     {
+        // The one place the address of a callback joins the body. Null when the step does not resume on a
+        // callback, and a null field is left out, so the body is the one a step without ResumeOn has always sent.
+        var callback = handoff is null ? null : new CallbackAddress(handoff.Url, handoff.Id);
+
         object payload = content is ErasedContent || triggerEvent == WorkflowEvents.Deleted
-            ? new
-            {
-                @event = triggerEvent,
-                tenant,
-                contentId = content.Id,
-                contentType = content.ContentType
-            }
-            : new
-            {
-                @event = triggerEvent,
-                tenant,
-                contentId = content.Id,
-                contentType = content.ContentType,
-                status = content.Status.ToString(),
-                data = await DeliverableDataAsync(content, ct),
-                createdAt = content.CreatedAt,
-                updatedAt = content.UpdatedAt
-            };
+            ? new DeletedPayload(triggerEvent, tenant, content.Id, content.ContentType, callback)
+            : new ContentPayload(
+                triggerEvent, tenant, content.Id, content.ContentType, content.Status.ToString(),
+                await DeliverableDataAsync(content, ct), content.CreatedAt, content.UpdatedAt, callback);
 
         return JsonSerializer.SerializeToUtf8Bytes(payload, PayloadJson);
     }
+
+    /// <summary>The address a callback is posted to, as the body carries it. Secret.</summary>
+    private sealed record CallbackAddress(string Url, string Id);
+
+    private sealed record DeletedPayload(
+        string? Event, string Tenant, Guid ContentId, string ContentType,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CallbackAddress? Callback);
+
+    private sealed record ContentPayload(
+        string? Event, string Tenant, Guid ContentId, string ContentType, string Status,
+        Dictionary<string, object> Data, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CallbackAddress? Callback);
 
     /// <summary>
     /// The row this delivery will leave behind, filled from what the runner put in the parameters.
@@ -431,8 +483,11 @@ internal class WebhookAction : IWorkflowAction
         return delivery;
     }
 
-    /// <summary>Every header on the request except the signature and any bearer token.</summary>
-    private static Dictionary<string, string> RecordableHeaders(HttpRequestMessage request)
+    /// <summary>
+    /// Every header on the request except the signature and any bearer token, and with the value of any
+    /// that holds one of the <paramref name="secrets"/> replaced.
+    /// </summary>
+    private static Dictionary<string, string> RecordableHeaders(HttpRequestMessage request, IReadOnlyCollection<string>? secrets)
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -448,6 +503,16 @@ internal class WebhookAction : IWorkflowAction
             foreach (var (name, values) in request.Content.Headers)
             {
                 headers[name] = string.Join(", ", values);
+            }
+        }
+
+        if (secrets is null) return headers;
+
+        foreach (var (name, value) in headers.ToList())
+        {
+            if (secrets.Any(secret => value.Contains(secret, StringComparison.Ordinal)))
+            {
+                headers[name] = ConnectorDeliveryRedaction.Marker;
             }
         }
 
@@ -477,13 +542,16 @@ internal class WebhookAction : IWorkflowAction
     /// lapsed. Returns the failure to hand back when the body did not arrive in time, else null.
     /// </summary>
     private async Task<WorkflowActionResult?> ReadBodyWithinAllowanceAsync(
-        HttpResponseMessage response, WebhookDelivery delivery, string url, Stopwatch timer, CancellationToken ct)
+        HttpResponseMessage response, WebhookDelivery delivery, string url, IReadOnlyCollection<string>? secrets,
+        Stopwatch timer, CancellationToken ct)
     {
         using var allowance = CancellationTokenSource.CreateLinkedTokenSource(ct);
         allowance.CancelAfter(BodyTimeout);
         try
         {
-            delivery.ResponseBody = await ReadBoundedAsync(response.Content, allowance.Token);
+            delivery.ResponseBody = secrets is null
+                ? await ReadBoundedAsync(response.Content, allowance.Token)
+                : await ConnectorDeliveryRedaction.ReadBodyAsync(response.Content, secrets, allowance.Token);
             return null;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

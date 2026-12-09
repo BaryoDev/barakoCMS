@@ -6,8 +6,8 @@ using Marten;
 namespace barakoCMS.Features.Workflows.Callbacks;
 
 /// <summary>
-/// A Request step that resumes on a callback: how the runner reads its options, mints the address before
-/// the send, and keeps the wait on the attempt through the send's outcome.
+/// A Request or Webhook step that resumes on a callback: how the runner reads its options, mints the
+/// address before the send, and keeps the wait on the attempt through the send's outcome.
 /// </summary>
 /// <remarks>
 /// The wait is an ordinary <see cref="WorkflowWait"/> of kind <see cref="WorkflowWait.CallbackKind"/> on the
@@ -39,15 +39,38 @@ internal static class CallbackAttempts
         return null;
     }
 
-    /// <summary>Whether a Request step names a <c>ResumeOn</c> at all, which only <c>callback</c> may be.</summary>
+    /// <summary>The step types that may resume on a callback, as the registry names them.</summary>
+    public static readonly IReadOnlyList<string> ResumingTypes = ["Request", "Webhook"];
+
+    /// <summary>Whether a step of this type may name <c>ResumeOn</c>, in any casing of the type.</summary>
+    public static bool CanResumeOnCallback(string? actionType) =>
+        ResumingTypes.Any(type => string.Equals(type, actionType, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether a step of a type that may resume on a callback names a <c>ResumeOn</c> at all, which only
+    /// <c>callback</c> may be.
+    /// </summary>
     public static bool NamesResumeOn(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
-        string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase)
+        CanResumeOnCallback(actionType)
         && !string.IsNullOrWhiteSpace(Option(parameters, ResumeOnParameter));
 
-    /// <summary>Whether a Request step resumes on a callback.</summary>
+    /// <summary>Whether a step resumes on a callback.</summary>
     public static bool WantsCallback(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
         NamesResumeOn(actionType, parameters)
         && string.Equals(Option(parameters, ResumeOnParameter)!.Trim(), CallbackValue, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Every spelling of the address and the id that a delivery row must not keep, whether the receiver
+    /// echoes them back as written, with the slashes escaped as JSON may write them, or URL-encoded.
+    /// </summary>
+    public static IReadOnlyCollection<string> Secrets(CallbackHandoff handoff) =>
+        [.. new[]
+        {
+            handoff.Id,
+            handoff.Url,
+            handoff.Url.Replace("/", "\\/", StringComparison.Ordinal),
+            Uri.EscapeDataString(handoff.Url),
+        }.Distinct(StringComparer.Ordinal)];
 
     /// <summary>Whether the attempt holds a callback wait that a callback has already ended.</summary>
     public static bool IsResumed(WorkflowActionAttempt attempt) =>
