@@ -37,7 +37,7 @@ public class RequestPathEnricherTests
     [Theory]
     [InlineData($"/api/workflow-callbacks/default/{Id}", "/api/workflow-callbacks/default/{id}")]
     [InlineData($"/api/workflow-callbacks/default/{Id}/", "/api/workflow-callbacks/default/{id}")]
-    [InlineData($"/API/Workflow-Callbacks/default/{Id}", "/API/Workflow-Callbacks/default/{id}")]
+    [InlineData($"/API/Workflow-Callbacks/default/{Id}", "/api/workflow-callbacks/default/{id}")]
     [InlineData($"/api/workflow-callbacks/{Id}", "/api/workflow-callbacks/{id}")]
     public void A_callback_address_in_RequestPath_loses_its_id(string raw, string expected)
     {
