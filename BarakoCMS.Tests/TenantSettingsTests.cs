@@ -25,7 +25,7 @@ namespace BarakoCMS.Tests;
 /// The fixture host runs no modules and so has an empty catalogue. These tests use a derived host
 /// that knows the SMTP and S3 modules, built once for the class.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TenantSettingsTests
 {
     private const string SecretValue = "AKIA-tenant-secret-nobody-should-read-back";

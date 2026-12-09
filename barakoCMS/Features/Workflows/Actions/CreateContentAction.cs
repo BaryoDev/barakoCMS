@@ -28,7 +28,8 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// on every rerun of one attempt. The run's own attempt record is committed apart from this
 /// action's write, so a rerun after the write but before the record finds the entry under that id
 /// and reports it again instead of creating a second one. A rule or validation refusal is
-/// permanent: the same values are refused on every retry.
+/// permanent: the same values are refused on every retry. A type with a field change running refuses
+/// every write until the change completes, so that refusal is retried.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Creates an entry with numbering, initial state and rules.",
@@ -101,7 +102,7 @@ internal sealed class CreateContentAction(
 
         var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, new DefaultHttpContext { User = ScheduledRunIdentity.PrincipalOf(runAs) }, batch: null, ct);
         if (errors.Count > 0)
-            return WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
+            return CheckRefusal(request, errors);
 
         var (created, refusedStage) = await StageAsync(request, runAs, ct);
         if (refusedStage is not null)
@@ -121,6 +122,15 @@ internal sealed class CreateContentAction(
     }
 
     /// <summary>
+    /// The refusal of the checks. A field change running on the type is the one that passes later, so
+    /// it is retried; every other is the same on each try.
+    /// </summary>
+    private static WorkflowActionResult CheckRefusal(ContentCreateRequest request, IReadOnlyList<string> errors) =>
+        request.Busy
+            ? WorkflowActionResult.Failure(ContentTypeBusyException.StepMessage(request.ContentType, string.Join(" ", errors)))
+            : WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
+
+    /// <summary>
     /// Stages the entry. A refusal the same values meet on every retry is permanent and keeps the
     /// words it was given: a number that does not fit, or a uniqueness rule another entry already
     /// holds. Another write of the same values not yet finished is not, so it is thrown and retried.
@@ -131,6 +141,11 @@ internal sealed class CreateContentAction(
         try
         {
             return (await creator.StageAsync(request, runAs ?? Guid.Empty, batch: null, ct), null);
+        }
+        catch (ContentTypeBusyException busy)
+        {
+            // The writer refuses while a field change runs on the type, as the checks do, and it ends the same way.
+            return (null, WorkflowActionResult.Failure(ContentTypeBusyException.StepMessage(request.ContentType, busy.Message)));
         }
         catch (ContentCreateRefusedException refused)
         {

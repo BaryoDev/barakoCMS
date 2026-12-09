@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// Each test seeds the abandoned attempt with the hosted runner paused and drains with a runner of
 /// its own, so the only claim is the one under test.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowRunnerTakeoverTests
 {
     private readonly WorkflowStopHarness _harness;

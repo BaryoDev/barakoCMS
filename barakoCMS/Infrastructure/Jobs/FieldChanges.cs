@@ -251,6 +251,10 @@ internal static class FieldChanges
     public static string Busy(FieldChange running) =>
         $"'{running.ContentType}' has a field change running ({running.Id}). Try again when it completes.";
 
+    /// <summary>The refusal the content validator gives a write to a type while <paramref name="running"/> runs on it.</summary>
+    public static string WritesWait(FieldChange running) =>
+        $"'{running.ContentType}' has a field change running ({running.Id}). Writes to it resume when the change completes.";
+
     /// <summary>The change running on a type, if any. Entry writes to the type wait for it.</summary>
     public static Task<FieldChange?> RunningAsync(IQuerySession session, string contentType, CancellationToken ct)
     {
