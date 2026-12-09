@@ -80,6 +80,13 @@ internal sealed class PasskeyRelyingParty(IConfiguration config, ILogger<Passkey
         var rpId = config[RpIdKey]?.Trim();
         if (string.IsNullOrEmpty(rpId))
         {
+            if (baseUrl is { HostNameType: not UriHostNameType.Dns })
+            {
+                problems.Add($"{barakoCMS.Infrastructure.Security.CanonicalHost.BaseUrlKey} names an IP address, and a passkey id "
+                    + $"must be a host name. Set {RpIdKey} or use a host name in {barakoCMS.Infrastructure.Security.CanonicalHost.BaseUrlKey}. Passkeys are off.");
+                return null;
+            }
+
             rpId = baseUrl?.IdnHost;
         }
         else if (AsciiHostName(rpId) is { } ascii)

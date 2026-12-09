@@ -89,12 +89,14 @@ internal class Endpoint(
             return;
         }
 
+        // The owner hears about the new passkey even if ending the other sessions fails below.
+        await PasskeyNotice.SendAsync(email, config, logger, user, added: true, row.Name, ct);
+
         // A session someone else holds must not outlive the passkey they may just have planted. Every
         // other session ends, in every tenant, and the access tokens they hold stop working with them.
         await SessionRoutes.EndAllAsync(
             session, cache, slug, user.Id, user.Username, user.Id, SessionRoutes.CurrentOf(User), ct);
 
-        await PasskeyNotice.SendAsync(email, config, logger, user, added: true, row.Name, ct);
         await Send.ResponseAsync(PasskeyViews.Of(row), 201, ct);
     }
 

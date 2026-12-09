@@ -35,8 +35,11 @@ internal static class PasskeyPolicy
 
     /// <summary>
     /// The same answer, for a caller with a session and no relying party. A store no host has bound
-    /// answers no for the default tenant, which is the answer when nothing turned passkeys on.
+    /// answers no, and so do settings that leave passkeys unavailable, as the routes and the methods list do.
     /// </summary>
-    public static Task<bool> AllowsAsync(IQuerySession session, string? tenantSlug, CancellationToken ct) =>
-        AllowsAsync(session, Parties.TryGetValue(session.DocumentStore, out var party) ? party : null, tenantSlug, ct);
+    public static async Task<bool> AllowsAsync(IQuerySession session, string? tenantSlug, CancellationToken ct)
+    {
+        var party = Parties.TryGetValue(session.DocumentStore, out var bound) ? bound : null;
+        return party?.IsAvailable() == true && await AllowsAsync(session, party, tenantSlug, ct);
+    }
 }

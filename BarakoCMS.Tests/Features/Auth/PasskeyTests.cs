@@ -1270,5 +1270,13 @@ public class PasskeyTests
             (await TenantSignIn.AllowsAsync(query, Tenant.DefaultSlug, TenantSignInPolicy.Passkey, Ct)).Should().BeFalse("this host does not set Passkeys:Enabled");
             (await TenantSignIn.AllowsAsync(query, named.Slug, TenantSignInPolicy.Passkey, Ct)).Should().BeTrue();
         }
+
+        using var unavailable = HostWith(("App:BaseUrl", "http://cms.example.com"));
+        using (var scope = unavailable.Services.CreateScope())
+        {
+            var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+            (await TenantSignIn.AllowsAsync(query, named.Slug, TenantSignInPolicy.Passkey, Ct))
+                .Should().BeFalse("plain http on a public host leaves passkeys unavailable, and the routes answer 503");
+        }
     }
 }

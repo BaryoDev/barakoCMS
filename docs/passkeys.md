@@ -75,7 +75,8 @@ devices were signed out, and when one is removed.
 `GET /api/auth/passkeys` lists the caller's own passkeys in this tenant (paged, newest first) and
 `DELETE /api/auth/passkeys/{id}` removes one. The removal takes the same proof as adding one: a JSON body
 `{ "currentPassword": "..." }`, or the `X-Step-Up` header, or a recent sign-in. Another user's passkey, or one
-in another tenant, answers 404. The credential id and the key are never returned.
+in another tenant, answers 404. The credential id and the key are never returned. A proxy in front of the API
+must pass DELETE bodies through, since an account without MFA has no other way to send its password.
 
 A user holds up to 20 passkeys per tenant, checked at start and again at finish. Registering and deleting are
 audited as `auth.passkey.registered` and `auth.passkey.deleted`. A credential id that another account already

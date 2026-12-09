@@ -88,6 +88,8 @@ public class PasskeyRelyingPartyTests
     [InlineData("Passkeys:RpId", "https://cms.example.com", "Passkeys:RpId")]
     [InlineData("Passkeys:RpId", "has space", "Passkeys:RpId")]
     [InlineData("App:BaseUrl", "cms.example.com", "App:BaseUrl")]
+    [InlineData("App:BaseUrl", "https://192.168.1.5", "App:BaseUrl")]
+    [InlineData("App:BaseUrl", "https://[::1]", "App:BaseUrl")]
     public void A_bad_value_turns_passkeys_off_without_throwing_and_names_the_setting(string key, string value, string named)
     {
         var (party, log) = Party(("App:BaseUrl", "https://cms.example.com"), (key, value));
