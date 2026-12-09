@@ -32,7 +32,18 @@ namespace barakoCMS.Modules;
 /// <item><c>list</c>: a source (<see cref="ContentType"/> or <see cref="Route"/>) and at least one field.</item>
 /// <item><c>detail</c>: a source and at least one field.</item>
 /// <item><c>form</c>: at least one field, and either a <see cref="ContentType"/> to save to or at least one action.</item>
+/// <item>
+/// <c>chart</c>: a <see cref="Route"/> that returns the series, a <see cref="ChartType"/> from
+/// <see cref="ModuleScreenChartType"/>, an <see cref="XField"/> and at least one <see cref="Series"/> entry, all
+/// named among the fields, each series field of a numeric type. A pie or a donut takes one series.
+/// </item>
+/// <item>
+/// <c>table</c>: a <see cref="Route"/> that returns the rows and a <c>totals</c> object, at least one
+/// field, and at least one <see cref="TotalsFields"/> entry naming a numeric field.
+/// </item>
 /// </list>
+/// The route computes every aggregate. The descriptor only says how to show them, and the console never
+/// sums, groups or averages.
 /// </remarks>
 public sealed record ModuleScreen(string Kind, string Slug, string Title, string Capability)
 {
@@ -68,6 +79,50 @@ public sealed record ModuleScreen(string Kind, string Slug, string Title, string
     /// who holds <see cref="Capability"/> through a global role, the check those routes make.
     /// </remarks>
     public bool DeploymentWide { get; init; }
+
+    /// <summary>
+    /// For a <c>chart</c>: one of <see cref="ModuleScreenChartType"/>. Null for every other kind, and a
+    /// screen of another kind that sets it is dropped.
+    /// </summary>
+    public string? ChartType { get; init; }
+
+    /// <summary>
+    /// For a <c>chart</c>: the name of the field on the x axis, or the label of each slice for a pie or
+    /// donut. One of the screen's fields. The route returns the series as rows with this JSON property.
+    /// </summary>
+    public string? XField { get; init; }
+
+    /// <summary>
+    /// For a <c>chart</c>: what to plot on the y axis, one entry per series, at most 8. See <see cref="ModuleScreenSeries"/>.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenSeries> Series { get; init; } = [];
+
+    /// <summary>
+    /// For a <c>table</c>: the names of the fields that have a total. The route returns the totals in a
+    /// <c>totals</c> object keyed by field name, next to the rows. Each is one of the screen's
+    /// fields, of a numeric type.
+    /// </summary>
+    public IReadOnlyList<string> TotalsFields { get; init; } = [];
+}
+
+/// <summary>One series a chart plots: a numeric field of the route's rows.</summary>
+/// <param name="Field">The name of one of the screen's fields, of a numeric type.</param>
+/// <param name="Label">A name for the series, 1 to 60 characters after trimming, or null to use the field's label.</param>
+/// <param name="Unit">A unit shown with the values, such as <c>PHP</c> or <c>%</c>, 1 to 60 characters after trimming, or null for none.</param>
+public sealed record ModuleScreenSeries(string Field, string? Label = null, string? Unit = null);
+
+/// <summary>
+/// The chart types the console draws. A closed set: a type outside it drops the screen.
+/// </summary>
+public static class ModuleScreenChartType
+{
+    public const string Line = "line";
+    public const string Bar = "bar";
+    public const string Pie = "pie";
+    public const string Donut = "donut";
+
+    /// <summary>Every chart type, in the order above.</summary>
+    public static IReadOnlyList<string> All { get; } = [Line, Bar, Pie, Donut];
 }
 
 /// <summary>One field a screen shows or edits.</summary>
@@ -101,7 +156,9 @@ public static class ModuleScreenKind
     public const string List = "list";
     public const string Form = "form";
     public const string Detail = "detail";
+    public const string Chart = "chart";
+    public const string Table = "table";
 
     /// <summary>Every kind, in the order above.</summary>
-    public static IReadOnlyList<string> All { get; } = [List, Form, Detail];
+    public static IReadOnlyList<string> All { get; } = [List, Form, Detail, Chart, Table];
 }

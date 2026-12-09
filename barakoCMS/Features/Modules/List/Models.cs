@@ -85,6 +85,10 @@ internal sealed record ModuleCardSummary(string Id, string Title, string Route, 
 /// <param name="Route"><see cref="barakoCMS.Modules.ModuleScreen.Route"/>, or null.</param>
 /// <param name="Fields">The fields, by field type registry name.</param>
 /// <param name="Actions">The calls a person can make from the screen.</param>
+/// <param name="ChartType"><see cref="barakoCMS.Modules.ModuleScreen.ChartType"/> of a chart, else null.</param>
+/// <param name="XField"><see cref="barakoCMS.Modules.ModuleScreen.XField"/> of a chart, else null.</param>
+/// <param name="Series">The series of a chart, empty for any other kind.</param>
+/// <param name="TotalsFields">The fields of a table the route returns a total for, empty for any other kind.</param>
 /// <param name="Order">
 /// The position among the screens this caller sees, 0 to n-1 in array order. Not the declared
 /// <see cref="barakoCMS.Modules.ModuleScreen.Order"/>, so a gap does not show a hidden screen.
@@ -97,7 +101,11 @@ internal sealed record ModuleScreenSummary(
     string? Route,
     IReadOnlyList<ModuleScreenFieldSummary> Fields,
     IReadOnlyList<ModuleScreenActionSummary> Actions,
-    int Order)
+    int Order,
+    string? ChartType,
+    string? XField,
+    IReadOnlyList<ModuleScreenSeriesSummary> Series,
+    IReadOnlyList<string> TotalsFields)
 {
     public static ModuleScreenSummary From(barakoCMS.Modules.ModuleScreen screen, int position) => new(
         screen.Kind,
@@ -107,7 +115,11 @@ internal sealed record ModuleScreenSummary(
         screen.Route,
         screen.Fields.Select(f => new ModuleScreenFieldSummary(f.Name, f.Type, f.Label)).ToArray(),
         screen.Actions.Select(a => new ModuleScreenActionSummary(a.Name, a.Label, a.Method, a.Path)).ToArray(),
-        position);
+        position,
+        screen.ChartType,
+        screen.XField,
+        screen.Series.Select(x => new ModuleScreenSeriesSummary(x.Field, x.Label, x.Unit)).ToArray(),
+        screen.TotalsFields.ToArray());
 }
 
 /// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
@@ -115,3 +127,6 @@ internal sealed record ModuleScreenFieldSummary(string Name, string Type, string
 
 /// <summary>One call a screen offers: a method and a path under the module's own route prefix.</summary>
 internal sealed record ModuleScreenActionSummary(string Name, string Label, string Method, string Path);
+
+/// <summary>One series a chart plots. <paramref name="Label"/> and <paramref name="Unit"/> are null when the console should use the field's label and show no unit.</summary>
+internal sealed record ModuleScreenSeriesSummary(string Field, string? Label, string? Unit);

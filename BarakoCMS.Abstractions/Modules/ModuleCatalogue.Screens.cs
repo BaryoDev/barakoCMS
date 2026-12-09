@@ -81,6 +81,8 @@ internal sealed partial class ModuleCatalogue
             .Select(f => f with { Type = canonicalFieldType?.Invoke(f.Type) ?? f.Type, Label = f.Label?.Trim() })
             .ToArray(),
         Actions = (screen.Actions ?? []).Select(a => a with { Label = a.Label.Trim() }).ToArray(),
+        Series = (screen.Series ?? []).Select(x => x with { Label = x.Label?.Trim(), Unit = x.Unit?.Trim() }).ToArray(),
+        TotalsFields = (screen.TotalsFields ?? []).ToArray(),
     };
 
     private static string? ValidPrefix(string? prefix, string moduleName, Action<string>? warn)
@@ -106,7 +108,7 @@ internal sealed partial class ModuleCatalogue
             ?? SourceProblem(screen, prefix)
             ?? FieldsProblem(screen.Fields ?? [], canonicalFieldType)
             ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
-            ?? KindProblem(screen);
+            ?? KindProblem(screen, canonicalFieldType);
     }
 
     private static string? IdentityProblem(ModuleScreen screen, HashSet<string> slugs)
@@ -245,12 +247,16 @@ internal sealed partial class ModuleCatalogue
         return null;
     }
 
-    private static string? KindProblem(ModuleScreen screen)
+    private static string? KindProblem(ModuleScreen screen, Func<string, string?>? canonicalFieldType)
     {
         var fields = screen.Fields?.Count ?? 0;
         var hasSource = screen.ContentType is not null || screen.Route is not null;
         switch (screen.Kind)
         {
+            case ModuleScreenKind.Chart:
+                return ChartProblem(screen, canonicalFieldType);
+            case ModuleScreenKind.Table:
+                return TableProblem(screen, canonicalFieldType);
             case ModuleScreenKind.Form:
                 if (fields == 0)
                 {
@@ -259,14 +265,19 @@ internal sealed partial class ModuleCatalogue
 
                 return screen.ContentType is null && (screen.Actions?.Count ?? 0) == 0
                     ? "a form needs a content type to save to or at least one action"
-                    : null;
+                    : OtherKindParametersProblem(screen, allowChart: false, allowTotals: false);
             default:
                 if (!hasSource)
                 {
                     return $"a {screen.Kind} needs a content type or a route";
                 }
 
-                return fields == 0 ? $"a {screen.Kind} needs at least one field" : null;
+                if (fields == 0)
+                {
+                    return $"a {screen.Kind} needs at least one field";
+                }
+
+                return OtherKindParametersProblem(screen, allowChart: false, allowTotals: false);
         }
     }
 

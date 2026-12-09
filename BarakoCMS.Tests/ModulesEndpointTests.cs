@@ -39,6 +39,7 @@ public class ModulesEndpointTests
     private const string Mike = "Mike Probe Module";
     private const string ViewScreens = "view_probe_screens";
     private const string ManageScreens = "manage_probe_screens";
+    private const string ViewCharts = "view_probe_charts";
 
     // One derived host for the whole class. Each WithWebHostBuilder call builds another server
     // against the shared database, and this needs exactly one.
@@ -58,6 +59,55 @@ public class ModulesEndpointTests
                 {
                     var module = new FeatureFlagsModule();
                     services.AddSingleton(ModuleCatalogue.Of([module], [module], FlagWarnings.Add, FieldTypeRegistry.CanonicalName));
+                }));
+        }
+    }
+
+    private sealed class ChartModule : IBarakoModule
+    {
+        public string Name => "Charts Probe Module";
+        public string? ConsoleRoutePrefix => "/api/charts-probe";
+        public IReadOnlyList<ModuleScreen> ConsoleScreens { get; } =
+        [
+            new ModuleScreen(ModuleScreenKind.Chart, "sales", "Sales", ViewCharts)
+            {
+                Route = "/api/charts-probe/sales",
+                ChartType = ModuleScreenChartType.Bar,
+                XField = "month",
+                Fields = [new ModuleScreenField("month", "string"), new ModuleScreenField("revenue", "money"), new ModuleScreenField("orders", "Integer")],
+                Series = [new ModuleScreenSeries("revenue", " Revenue ", "PHP"), new ModuleScreenSeries("orders")],
+                Order = 1,
+            },
+            new ModuleScreen(ModuleScreenKind.Table, "ledger", "Ledger", ViewCharts)
+            {
+                Route = "/api/charts-probe/ledger",
+                Fields = [new ModuleScreenField("account", "string", "Account"), new ModuleScreenField("debit", "money")],
+                TotalsFields = ["debit"],
+                Order = 2,
+            },
+            new ModuleScreen(ModuleScreenKind.Chart, "broken", "Broken", ViewCharts)
+            {
+                Route = "/api/charts-probe/broken",
+                ChartType = "area",
+                XField = "month",
+                Fields = [new ModuleScreenField("month", "string"), new ModuleScreenField("revenue", "money")],
+                Series = [new ModuleScreenSeries("revenue")],
+            },
+        ];
+    }
+
+    private static readonly List<string> ChartWarnings = [];
+    private static WebApplicationFactory<Program>? _withCharts;
+
+    private WebApplicationFactory<Program> HostWithCharts()
+    {
+        lock (Gate)
+        {
+            return _withCharts ??= _factory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
+                {
+                    var module = new ChartModule();
+                    services.AddSingleton(ModuleCatalogue.Of([module], [module], ChartWarnings.Add, FieldTypeRegistry.CanonicalName));
                 }));
         }
     }
@@ -287,7 +337,11 @@ public class ModulesEndpointTests
         var screens = ScreensOf(items, Zulu).Where(s => s.GetProperty("slug").GetString() != "audit").ToArray();
         screens.Should().HaveCount(2);
         screens[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order"]);
+            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order", "chartType", "xField", "series", "totalsFields"]);
+        screens[0].GetProperty("chartType").ValueKind.Should().Be(JsonValueKind.Null);
+        screens[0].GetProperty("xField").ValueKind.Should().Be(JsonValueKind.Null);
+        screens[0].GetProperty("series").GetArrayLength().Should().Be(0);
+        screens[0].GetProperty("totalsFields").GetArrayLength().Should().Be(0);
         screens[0].GetProperty("kind").GetString().Should().Be("list");
         screens[0].GetProperty("contentType").GetString().Should().Be("probe-report");
         screens[0].GetProperty("route").ValueKind.Should().Be(JsonValueKind.Null);
@@ -300,6 +354,49 @@ public class ModulesEndpointTests
         action.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "label", "method", "path"]);
         action.GetProperty("method").GetString().Should().Be("POST");
         action.GetProperty("path").GetString().Should().Be("/api/zulu/settle/{id}");
+    }
+
+    [Fact]
+    public async Task It_reports_the_chart_and_table_parameters_and_leaves_out_the_chart_that_broke_a_rule()
+    {
+        var client = await ClientWithCapabilitiesAsync(HostWithCharts(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewCharts);
+
+        var screens = ScreensOf(await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken)), "Charts Probe Module");
+
+        screens.Select(s => s.GetProperty("slug").GetString()).Should().Equal("sales", "ledger");
+        ChartWarnings.Should().ContainSingle().Which.Should().Contain("'broken'").And.Contain("chart type");
+        var chart = screens[0];
+        chart.GetProperty("kind").GetString().Should().Be("chart");
+        chart.GetProperty("route").GetString().Should().Be("/api/charts-probe/sales");
+        chart.GetProperty("chartType").GetString().Should().Be("bar");
+        chart.GetProperty("xField").GetString().Should().Be("month");
+        chart.GetProperty("totalsFields").GetArrayLength().Should().Be(0);
+        var series = chart.GetProperty("series").EnumerateArray().ToArray();
+        series.Should().HaveCount(2);
+        series[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["field", "label", "unit"]);
+        series[0].GetProperty("field").GetString().Should().Be("revenue");
+        series[0].GetProperty("label").GetString().Should().Be("Revenue");
+        series[0].GetProperty("unit").GetString().Should().Be("PHP");
+        series[1].GetProperty("label").ValueKind.Should().Be(JsonValueKind.Null);
+        series[1].GetProperty("unit").ValueKind.Should().Be(JsonValueKind.Null);
+        chart.GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("type").GetString()).Should().Equal("string", "money", "int");
+
+        var table = screens[1];
+        table.GetProperty("kind").GetString().Should().Be("table");
+        table.GetProperty("route").GetString().Should().Be("/api/charts-probe/ledger");
+        table.GetProperty("totalsFields").EnumerateArray().Select(f => f.GetString()).Should().Equal("debit");
+        table.GetProperty("chartType").ValueKind.Should().Be(JsonValueKind.Null);
+        table.GetProperty("series").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_chart_or_table_gated_by_a_capability_the_caller_lacks_is_absent()
+    {
+        var client = await ClientWithCapabilitiesAsync(HostWithCharts(), barakoCMS.Models.SystemCapabilities.ViewModules);
+
+        var body = await (await client.GetAsync("/api/modules", TestContext.Current.CancellationToken)).Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        body.Should().Contain("Charts Probe Module", "the module itself is listed").And.NotContain("\"sales\"").And.NotContain("\"ledger\"").And.NotContain(ViewCharts);
     }
 
     [Fact]
