@@ -27,6 +27,10 @@ public sealed class FeatureFlagsModule : IBarakoModule
 
     public string? Glyph => "flag";
 
+    public string? ConsoleRoutePrefix => FeatureFlagScreens.RoutePrefix;
+
+    public IReadOnlyList<ModuleScreen> ConsoleScreens => FeatureFlagScreens.All;
+
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<FeatureFlagService>();

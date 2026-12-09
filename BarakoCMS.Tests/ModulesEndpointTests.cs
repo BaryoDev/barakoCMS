@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using barakoCMS.Core.Validation;
 using barakoCMS.Modules;
+using BarakoCMS.FeatureFlags;
 using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -40,6 +43,23 @@ public class ModulesEndpointTests
     // against the shared database, and this needs exactly one.
     private static readonly Lock Gate = new();
     private static WebApplicationFactory<Program>? _withModules;
+
+    private static readonly List<string> FlagWarnings = [];
+    private static WebApplicationFactory<Program>? _withFlags;
+
+    /// <summary>The real Feature Flags module in the catalogue, built the way the host builds it.</summary>
+    private WebApplicationFactory<Program> HostWithFeatureFlags()
+    {
+        lock (Gate)
+        {
+            return _withFlags ??= _factory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
+                {
+                    var module = new FeatureFlagsModule();
+                    services.AddSingleton(ModuleCatalogue.Of([module], [module], FlagWarnings.Add, FieldTypeRegistry.CanonicalName));
+                }));
+        }
+    }
 
     private WebApplicationFactory<Program> HostWithModules()
     {
@@ -333,6 +353,54 @@ public class ModulesEndpointTests
         var response = await client.GetAsync("/api/modules", TestContext.Current.CancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    /// <summary>
+    /// Feature Flags declares one capability for every route it has, so there is no read-only caller
+    /// to hide the edit screen from: a caller holds it and sees both screens, or does not and sees none.
+    /// </summary>
+    [Fact]
+    public async Task Feature_flags_screens_show_for_a_caller_who_manages_flags_with_no_warning()
+    {
+        var client = await ClientWithCapabilitiesAsync(HostWithFeatureFlags(),
+            barakoCMS.Models.SystemCapabilities.ViewModules, FeatureFlagCapabilities.ManageFeatureFlags);
+
+        var screens = ScreensOf(await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken)), "FeatureFlags");
+
+        FlagWarnings.Should().BeEmpty();
+        screens.Select(s => s.GetProperty("slug").GetString()).Should().Equal("flags", "flag");
+        screens.Select(s => s.GetProperty("kind").GetString()).Should().Equal("list", "form");
+        screens[0].GetProperty("route").GetString().Should().Be("/api/feature-flags/admin");
+    }
+
+    [Fact]
+    public async Task Feature_flags_screens_are_hidden_from_a_caller_who_can_list_modules_but_not_manage_flags()
+    {
+        var client = await ClientWithCapabilitiesAsync(HostWithFeatureFlags(), barakoCMS.Models.SystemCapabilities.ViewModules);
+
+        var items = await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+
+        ScreensOf(items, "FeatureFlags").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Every_route_and_action_a_feature_flags_screen_names_is_a_route_the_host_serves()
+    {
+        var served = HostWithFeatureFlags().Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
+                .Select(m => (Method: m, Path: "/" + e.RoutePattern.RawText!.TrimStart('/').ToLowerInvariant())))
+            .ToHashSet();
+
+        var named = new FeatureFlagsModule().ConsoleScreens
+            .SelectMany(s => s.Actions.Select(a => (a.Method, a.Path)).Concat(s.Route is null ? [] : [("GET", s.Route)]))
+            .ToArray();
+
+        named.Should().HaveCount(4);
+        foreach (var (method, path) in named)
+        {
+            served.Should().Contain((method, path.ToLowerInvariant()), $"a screen names {method} {path}");
+        }
     }
 
     private static async Task<IReadOnlyList<JsonElement>> ItemsAsync(HttpResponseMessage response)

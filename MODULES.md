@@ -272,6 +272,13 @@ public IReadOnlyList<ModuleScreen> ConsoleScreens =>
 ];
 ```
 
+`BarakoCMS.FeatureFlags` is the worked example: see `FeatureFlagScreens.cs`. It sets
+`ConsoleRoutePrefix` to `/api/feature-flags`, declares a `list` screen of flags (source route
+`/api/feature-flags/admin`, with toggle and delete actions) and a `form` screen that saves to the same
+route, and gives both the capability its admin routes require (`manage_feature_flags`), so a screen
+shows for exactly the callers whose routes would answer. A test keeps every screen through the
+catalogue with no warning and checks each route and action against the routes the host serves.
+
 ### Schema preflight
 
 Production runs `AutoCreate.CreateOnly`, which creates a missing table with its indexes and never

@@ -69,6 +69,9 @@ its declared route prefix, and does not list core's own routes to keep a prefix 
 module is installed code, the console calls the route with the caller's own token, and the route's own
 permission check decides.
 
+`BarakoCMS.FeatureFlags` is the first-party example: a `flags` list and a `flag` form, both gated on
+`manage_feature_flags`, the capability its admin routes require. Its source is `FeatureFlagScreens.cs`.
+
 `enabled` says whether the module runs in this process. False means the host added it or discovery
 found it and `BarakoCMS:Modules:Enabled` left it off; its endpoints answer 404 and its data is still
 in the database. A module that is not installed at all is not listed. See
