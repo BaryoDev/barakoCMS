@@ -131,9 +131,11 @@ public class CollectionPushTests
         status.Should().Be(HttpStatusCode.OK, body.ToString());
         Count(body, "unchanged").Should().Be(1);
 
-        // Room for the daemon to produce a delivery if the unchanged push appended anything.
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        // The daemon has to have seen the unchanged push before a missing second run means anything.
+        await WorkflowProjectionProgress.WaitAsync(_factory.Services);
 
+        (await WorkflowProjectionProgress.RunsForWorkflowAsync(_factory.Services, workflowId)).Should().Be(1,
+            "the changed push queued one run and the unchanged push queued none");
         (await DeliveriesAsync(workflowId)).Should().Be(1,
             "the changed push delivered once and the unchanged push delivered nothing");
         (await StreamVersionsAsync(await EntriesAsync(type)))[id].Should().Be(version,

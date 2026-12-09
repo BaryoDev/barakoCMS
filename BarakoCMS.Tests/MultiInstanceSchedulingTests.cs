@@ -286,8 +286,8 @@ public class MultiInstanceSchedulingTests
             runs = (await query.Query<WorkflowRun>().Where(r => r.WorkflowDefinitionId == workflowId).ToListAsync()).ToList();
         }
 
-        // Long enough for a duplicate event to reach the projection if one was written.
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        // A duplicate event would be projected by now only once the shard has seen every event.
+        await WorkflowProjectionProgress.WaitAsync(_fixture.Services);
         using (var scope = _fixture.Services.CreateScope())
         {
             var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
