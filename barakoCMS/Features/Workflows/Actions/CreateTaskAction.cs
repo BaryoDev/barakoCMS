@@ -15,7 +15,10 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// action's write, so a rerun after the write but before the record finds the entry under that id
 /// and reports success again instead of creating a second one, or failing on a uniqueness rule the
 /// first try's entry now holds. An entry under that id that this step did not make is a permanent
-/// failure. A call with no key, as a direct call is, gets a new id each time.
+/// failure: the task is marked with the run's id in <c>SourceRunId</c>, as CreateContent marks its
+/// entries, and a rerun takes the entry as its own only when the type and that run id match. A call
+/// with no key, as a direct call is, gets a new id each time. A task that was erased is not found, so
+/// a rerun or a manual retry after the erasure makes it again under the same id.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Create new content items automatically (tasks, tickets, etc.)",
@@ -67,8 +70,9 @@ internal class CreateTaskAction : IWorkflowAction
     {
         var contentType = parameters.GetValueOrDefault("ContentType", "Task");
         var contentId = ResolveId(parameters);
+        var runId = Guid.TryParse(parameters.GetValueOrDefault("RunId"), out var parsedRun) ? parsedRun : (Guid?)null;
 
-        if (await RerunOutcomeAsync(contentId, contentType, parameters, content, ct) is { } rerun)
+        if (await RerunOutcomeAsync(contentId, contentType, runId, parameters, ct) is { } rerun)
             return rerun;
 
         var copied = parameters.Keys.Where(k => k.StartsWith("Data.")).Select(k => k.Substring(5)).ToList();
@@ -116,11 +120,12 @@ internal class CreateTaskAction : IWorkflowAction
             null,
             barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow);
 
-        return await WriteAsync(created, contentType, content.Id, ct);
+        return await WriteAsync(created, contentType, content.Id, runId, ct);
     }
 
     /// <summary>Writes the task and commits it. A uniqueness refusal is permanent; a collision on the id means another node ran this attempt.</summary>
-    private async Task<WorkflowActionResult> WriteAsync(barakoCMS.Events.ContentCreated created, string contentType, Guid sourceId, CancellationToken ct)
+    private async Task<WorkflowActionResult> WriteAsync(
+        barakoCMS.Events.ContentCreated created, string contentType, Guid sourceId, Guid? runId, CancellationToken ct)
     {
         barakoCMS.Models.Content newContent;
         try
@@ -134,14 +139,22 @@ internal class CreateTaskAction : IWorkflowAction
             return WorkflowActionResult.PermanentFailure($"The {contentType} entry was refused: {refused.Message}");
         }
 
+        // On the document, as CreateContent does: ContentCreated is public API and has no place for it.
+        if (runId is { } run)
+        {
+            newContent.SourceRunId = run;
+            _session.Store(newContent);
+        }
+
         try
         {
             await _session.SaveChangesAsync(ct);
         }
         catch (Marten.Exceptions.ExistingStreamIdCollisionException)
         {
-            // Another node ran this attempt first. The next try finds its entry and reports it.
-            return WorkflowActionResult.Failure("The entry was created by another run of this attempt.");
+            // Another node may have run this attempt first, in which case the next try finds its entry
+            // and reports it. A stream with no document holds the id the same way, and then it fails again.
+            return WorkflowActionResult.Failure("An entry or event stream with that id already exists.");
         }
 
         _logger.LogInformation(
@@ -158,30 +171,20 @@ internal class CreateTaskAction : IWorkflowAction
 
     /// <summary>
     /// The outcome of a rerun of an attempt whose entry is already written under its id, or null when
-    /// there is no such entry and the step goes on to create it. Done only when the entry is the task
-    /// an earlier try of this step made from this entry. An entry that is not is a permanent failure,
+    /// there is no such entry and the step goes on to create it. Done only when the entry is a task of
+    /// this type that an earlier try of this step made in this run. An entry that is not is a permanent failure,
     /// and is not reported as a task that was created.
     /// </summary>
     private async Task<WorkflowActionResult?> RerunOutcomeAsync(
-        Guid contentId, string contentType, Dictionary<string, string> parameters, barakoCMS.Models.Content source, CancellationToken ct)
+        Guid contentId, string contentType, Guid? runId, Dictionary<string, string> parameters, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(parameters.GetValueOrDefault("IdempotencyKey"))
             || await _session.LoadAsync<barakoCMS.Models.Content>(contentId, ct) is not { } existing)
             return null;
 
-        return IsThisTask(existing, contentType, parameters, source)
+        return barakoCMS.Core.ContentTypeName.Same(existing.ContentType, contentType) && existing.SourceRunId == runId
             ? WorkflowActionResult.Success()
             : WorkflowActionResult.PermanentFailure("An entry with that id exists and was not made by this action.");
-    }
-
-    /// <summary>Whether the entry is the task this step makes: the same type, from the same entry.</summary>
-    private static bool IsThisTask(
-        barakoCMS.Models.Content existing, string contentType, Dictionary<string, string> parameters, barakoCMS.Models.Content source)
-    {
-        var from = parameters.GetValueOrDefault("Data.SourceContentId", source.Id.ToString());
-        return barakoCMS.Core.ContentTypeName.Same(existing.ContentType, contentType)
-            && existing.Data.TryGetValue("SourceContentId", out var held)
-            && string.Equals(held?.ToString(), from, StringComparison.Ordinal);
     }
 
     /// <summary>

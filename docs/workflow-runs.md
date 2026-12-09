@@ -101,10 +101,10 @@ its own ids from it, is run again: Request, Webhook, CreateEntry, CreateContent,
 UpdateField, Publish, BuildHook and ForEach. That does not make the repeat harmless: a receiver that
 ignores the key, or a build provider, may still act twice. CreateTask takes its entry's id from the
 key, so a rerun after the first try committed finds that task and reports success, and makes no
-second one. Email, SMS, Conditional and Transition do not pass it on, so a takeover of one ends it as
-`Unknown` without a second call, and a person can run it again by hand. A custom action is treated
-the same way unless it returns true from
-`HonoursIdempotencyKey`.
+second one. A task that was erased is not found, so a rerun or a manual retry after the erasure makes
+it again under the same id. Email, SMS, Conditional and Transition do not pass it on, so a takeover
+of one ends it as `Unknown` without a second call, and a person can run it again by hand. A custom
+action is treated the same way unless it returns true from `HonoursIdempotencyKey`.
 
 The attempt number an action is given does not move on a takeover, so UpdateField still finds the
 marker its lost try wrote and applies the change once. A run ended this way halts the actions

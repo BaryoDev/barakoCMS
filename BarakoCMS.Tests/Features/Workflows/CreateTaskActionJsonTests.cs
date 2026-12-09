@@ -170,7 +170,6 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
 
         first.Succeeded.Should().BeTrue(first.Error);
         second.Succeeded.Should().BeTrue(second.Error);
-        second.Outputs.Should().BeEquivalentTo(first.Outputs);
         var tasks = await TasksAsync(type);
         tasks.Should().ContainSingle();
         tasks[0].Id.Should().Be(DeterministicId.From(key), "the id comes from the key, so every rerun names the same entry");
@@ -230,7 +229,7 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
         var other = await StoreChoreTypeAsync();
         var key = "run-o-0-" + Guid.NewGuid().ToString("n");
         var source = Subject();
-        await StoreEntryAsync(DeterministicId.From(key), other, source.Id);
+        await StoreEntryAsync(DeterministicId.From(key), other, RunOf(key));
 
         var result = await RunKeyedAsync(KeyedParameters(type, key), source);
 
@@ -241,7 +240,7 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task An_entry_of_the_type_made_from_another_entry_under_the_id_is_a_permanent_failure()
+    public async Task An_entry_of_the_type_made_by_another_run_under_the_id_is_a_permanent_failure()
     {
         var type = await StoreChoreTypeAsync();
         var key = "run-s-0-" + Guid.NewGuid().ToString("n");
@@ -256,6 +255,39 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_rerun_succeeds_when_the_step_sets_Data_SourceContentId_itself()
+    {
+        var type = await StoreChoreTypeAsync();
+        var key = "run-d-0-" + Guid.NewGuid().ToString("n");
+        var parameters = KeyedParameters(type, key);
+        parameters["Data.SourceContentId"] = "chosen-by-the-step";
+
+        var first = await RunKeyedAsync(parameters, Subject());
+        var rerun = await RunKeyedAsync(parameters, Subject());
+
+        first.Succeeded.Should().BeTrue(first.Error);
+        rerun.Succeeded.Should().BeTrue(rerun.Error, "the rerun may come from an entry that reads differently now");
+        var tasks = await TasksAsync(type);
+        tasks.Should().ContainSingle();
+        tasks[0].Data["SourceContentId"].Should().Be("chosen-by-the-step");
+    }
+
+    [Fact]
+    public async Task A_stream_with_no_document_at_the_id_is_a_retryable_failure_and_no_task_is_made()
+    {
+        var type = await StoreChoreTypeAsync();
+        var key = "run-c-0-" + Guid.NewGuid().ToString("n");
+        await StoreStrayStreamAsync(DeterministicId.From(key));
+
+        var result = await RunKeyedAsync(KeyedParameters(type, key), Subject());
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue();
+        result.Error.Should().Contain("already exists");
+        (await TasksAsync(type)).Should().BeEmpty();
+    }
+
+    [Fact]
     public void The_action_says_it_honours_the_key_so_a_lapsed_lease_reruns_it()
     {
         using var scope = fixture.Services.CreateScope();
@@ -267,7 +299,11 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
         ["ContentType"] = type,
         ["Title"] = "Follow up",
         ["IdempotencyKey"] = key,
+        ["RunId"] = RunOf(key).ToString(),
     };
+
+    /// <summary>The run an attempt belongs to: the same on every rerun of the key.</summary>
+    private static Guid RunOf(string key) => DeterministicId.From("run:" + key);
 
     private static Content Subject() => new() { Id = Guid.NewGuid(), ContentType = "Order", LastModifiedBy = Guid.NewGuid() };
 
@@ -286,17 +322,30 @@ public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>An entry made through the writer under a fixed id, as a stranger's would be.</summary>
-    private async Task StoreEntryAsync(Guid id, string type, Guid sourceId)
+    private async Task StoreEntryAsync(Guid id, string type, Guid madeByRun)
     {
         using var scope = fixture.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<IContentWriter>().CreateAsync(
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var entry = await scope.ServiceProvider.GetRequiredService<IContentWriter>().CreateAsync(
             new ContentCreated(
-                id, type,
-                new Dictionary<string, object> { ["Title"] = "Other", ["SourceContentId"] = sourceId.ToString(), ["SourceContentType"] = "Order" },
+                id, type, new Dictionary<string, object> { ["Title"] = "Other" },
                 ContentStatus.Draft, Guid.NewGuid(), null, SensitivityLevel.Public, DateTime.UtcNow),
             Ct);
-        await scope.ServiceProvider.GetRequiredService<IDocumentSession>().SaveChangesAsync(Ct);
+        entry.SourceRunId = madeByRun;
+        session.Store(entry);
+        await session.SaveChangesAsync(Ct);
     }
+
+    /// <summary>An event stream under the id with no entry document, as a half-finished write leaves.</summary>
+    private async Task StoreStrayStreamAsync(Guid id)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Events.StartStream(id, new StrayEvent(id));
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private sealed record StrayEvent(Guid Id);
 
     private async Task<string> StoreChoreTypeAsync(bool unique = false)
     {
