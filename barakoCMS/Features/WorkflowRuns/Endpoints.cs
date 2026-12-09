@@ -838,16 +838,7 @@ internal sealed class RetryAttemptEndpoint(
         // its failure skipped, and the audit entry says how many more this retry set going.
         var skippedBehind = run.Actions.Count(a => a.Status == AttemptStatus.Skipped && a.HaltedBy == ordinal);
 
-        attempt.Status = AttemptStatus.Pending;
-
-        // A retried Wait waits again, with a deadline from now: left as it was it would be called as
-        // resumed by a deadline that has already passed, and fail at once with the same reason.
-        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)) attempt.Wait = null;
-
-        attempt.Retryable = null;
-        attempt.NextAttemptAt = null;
-        attempt.LeasedBy = null;
-        attempt.LeaseExpiresAt = null;
+        ResetAttempt(attempt);
         // The count is not reset. A retried action that keeps failing should still stop, and an
         // operator who wants more than the cap allows is asking for a different decision from the
         // one this button makes.
@@ -891,6 +882,20 @@ internal sealed class RetryAttemptEndpoint(
         }
 
         await Send.ResponseAsync(await RunResponse.FromWithTitleAsync(run, session, HttpContext, User, ct), cancellation: ct);
+    }
+
+    private static void ResetAttempt(WorkflowActionAttempt attempt)
+    {
+        attempt.Status = AttemptStatus.Pending;
+
+        // A retried Wait waits again, with a deadline from now: left as it was it would be called as
+        // resumed by a deadline that has already passed, and fail at once with the same reason.
+        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)) attempt.Wait = null;
+
+        attempt.Retryable = null;
+        attempt.NextAttemptAt = null;
+        attempt.LeasedBy = null;
+        attempt.LeaseExpiresAt = null;
     }
 
     /// <summary>Why this attempt of the run cannot be retried as it stands, or null when it can.</summary>

@@ -1326,18 +1326,7 @@ internal sealed class WorkflowRunner(
             var result = await handler.RunAsync(ContextOf(run, attempt, undo, tenantId, resolved, content, outputs), ct);
             timer.Stop();
 
-            if (result.Parked)
-            {
-                return ParkedOutcome(result.Wait!, undo, attempt, timer.ElapsedMilliseconds);
-            }
-
-            if (result.Succeeded)
-            {
-                var succeeded = Succeeded(result, undo ? null : attempt.Capture, variables.Notes, timer.ElapsedMilliseconds);
-                return staging is { Messages.Count: > 0 } ? succeeded with { Outbox = [.. staging.Messages] } : succeeded;
-            }
-
-            return new Outcome(AttemptStatus.Failed, result.Error, timer.ElapsedMilliseconds, result.Retryable, ResponseStatus: result.ResponseStatus);
+            return OutcomeOf(result, undo, attempt, variables.Notes, staging, timer.ElapsedMilliseconds);
         }
         catch (Exception ex) when (UnknownOutcome(ex, ct) is { } unknown)
         {
@@ -1349,6 +1338,24 @@ internal sealed class WorkflowRunner(
             timer.Stop();
             return Crashed(ex, actionType, run, timer.ElapsedMilliseconds);
         }
+    }
+
+    private static Outcome OutcomeOf(
+        WorkflowActionResult result, bool undo, WorkflowActionAttempt attempt, IReadOnlyList<string> notes,
+        Outbox.OutboxStaging? staging, long elapsedMs)
+    {
+        if (result.Parked)
+        {
+            return ParkedOutcome(result.Wait!, undo, attempt, elapsedMs);
+        }
+
+        if (result.Succeeded)
+        {
+            var succeeded = Succeeded(result, undo ? null : attempt.Capture, notes, elapsedMs);
+            return staging is { Messages.Count: > 0 } ? succeeded with { Outbox = [.. staging.Messages] } : succeeded;
+        }
+
+        return new Outcome(AttemptStatus.Failed, result.Error, elapsedMs, result.Retryable, ResponseStatus: result.ResponseStatus);
     }
 
     private static WorkflowContext ContextOf(

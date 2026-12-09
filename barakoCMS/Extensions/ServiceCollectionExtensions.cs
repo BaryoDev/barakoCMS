@@ -1234,25 +1234,7 @@ public static class ServiceCollectionExtensions
                 idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
             });
 
-        options.Schema.For<WorkflowRun>()
-            .MultiTenanted()
-            .DocumentAlias("workflow_runs")
-            // The claim is a read, a check and a write with nothing between them, and two nodes
-            // must not both take the same attempt. This is what refuses the second one.
-            .UseOptimisticConcurrency(true)
-            .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at")
-            // Waking the runs parked on one entry reads by this key. migrations/6.0.0/workflow-run-parked-key-index.sql
-            // creates the index in an existing database.
-            // Partial: only the runs that are parked have a key, and a table of finished runs
-            // would otherwise carry an entry for each.
-            .Index(x => x.ParkedKey, idx =>
-            {
-                idx.Name = "mt_doc_workflow_runs_idx_parked_key";
-                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
-                idx.Predicate = "(data ->> 'ParkedKey') is not null";
-            })
-            .WithRunCountIndexes();
-        options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
+        MapWorkflowRunDocument(options);
 
         options.Schema.For<barakoCMS.Features.Workflows.ScheduleClaim>()
             .MultiTenanted()
@@ -1299,6 +1281,29 @@ public static class ServiceCollectionExtensions
             .Index(x => x.QueueID)
             .Index(x => x.State)
             .Index(x => x.ExecuteAfter);
+    }
+
+    private static void MapWorkflowRunDocument(StoreOptions options)
+    {
+        options.Schema.For<WorkflowRun>()
+            .MultiTenanted()
+            .DocumentAlias("workflow_runs")
+            // The claim is a read, a check and a write with nothing between them, and two nodes
+            // must not both take the same attempt. This is what refuses the second one.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at")
+            // Waking the runs parked on one entry reads by this key. migrations/6.0.0/workflow-run-parked-key-index.sql
+            // creates the index in an existing database.
+            // Partial: only the runs that are parked have a key, and a table of finished runs
+            // would otherwise carry an entry for each.
+            .Index(x => x.ParkedKey, idx =>
+            {
+                idx.Name = "mt_doc_workflow_runs_idx_parked_key";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'ParkedKey') is not null";
+            })
+            .WithRunCountIndexes();
+        options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
     }
 
     private static void MapIdempotencyRecords(StoreOptions options)

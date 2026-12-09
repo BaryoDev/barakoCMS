@@ -166,6 +166,13 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         ValidateExecutor(workflow, result);
         ValidateSchedule(workflow, result);
 
+        ValidateActionList(workflow, result);
+
+        return result;
+    }
+
+    private void ValidateActionList(WorkflowDefinition workflow, WorkflowValidationResult result)
+    {
         // Validate actions
         if (workflow.Actions == null || workflow.Actions.Count == 0)
         {
@@ -188,8 +195,6 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
             AddWarnings(workflow, result);
         }
-
-        return result;
     }
 
     /// <summary>
