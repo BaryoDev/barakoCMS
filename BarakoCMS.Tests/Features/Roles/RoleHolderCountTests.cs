@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Roles;
 /// The role list says how many people hold each role of the page, in one statement for the page,
 /// and only to a caller who may see people or manage roles.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RoleHolderCountTests
 {
     private readonly IntegrationTestFixture _fixture;

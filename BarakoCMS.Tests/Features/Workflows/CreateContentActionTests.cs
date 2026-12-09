@@ -242,6 +242,53 @@ public class CreateContentActionTests(IntegrationTestFixture fixture)
         (await act.Should().ThrowAsync<ContentUniquenessException>()).Which.IsInProgress.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_type_with_a_field_change_running_fails_the_step_but_is_retried_and_creates_nothing(bool accountOwned)
+    {
+        var run = new BusyTypeRun(fixture);
+        await run.StoreBusyTypeAsync(accountOwned);
+
+        var result = await RunAsync(new() { ["ContentType"] = run.Type, ["Data.Title"] = "T", ["IdempotencyKey"] = "k-busy" });
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue("the field change completes and the same create then passes");
+        result.Error.Should().Contain($"The {run.Type} type is busy").And.Contain("field change running");
+        (await run.EntryCountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_type_the_writer_finds_busy_fails_the_step_the_same_way()
+    {
+        var creator = Substitute.For<IContentCreator>();
+        creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(Array.Empty<string>());
+        creator.StageAsync(default!, default, default, default).ThrowsAsyncForAnyArgs(
+            new ContentTypeBusyException("'ticket' has a field change running (7). Try again when it completes."));
+        using var scope = fixture.Services.CreateScope();
+        var action = ActivatorUtilities.CreateInstance<CreateContentAction>(scope.ServiceProvider, creator);
+
+        var result = await action.RunAsync(
+            new() { ["ContentType"] = "ticket", ["Data.Badge"] = "B-1" }, new Content { Id = Guid.NewGuid(), ContentType = "Order" }, Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue();
+        result.Error.Should().Contain("ticket type is busy").And.Contain("field change running");
+    }
+
+    [Fact]
+    public async Task Through_the_runner_a_busy_type_leaves_the_step_waiting_to_try_again()
+    {
+        var run = new BusyTypeRun(fixture);
+        await run.StoreBusyTypeAsync();
+
+        var attempt = await run.RunStepAsync(
+            "CreateContent", new() { ["ContentType"] = run.Type, ["Data.Title"] = "T" }, await run.StoreSubjectAsync());
+
+        run.ShouldWaitToRetry(attempt);
+        (await run.EntryCountAsync()).Should().Be(0);
+    }
+
     [Fact]
     public async Task A_number_already_issued_is_refused_however_it_is_spelled()
     {

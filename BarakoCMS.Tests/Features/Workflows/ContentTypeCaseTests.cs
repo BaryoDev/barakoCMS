@@ -108,9 +108,11 @@ public class ContentTypeCaseTests
         var probe = NewName("probe");
         await StoreWorkflowAsync(Mixed(type), WorkflowEvents.Created, probe);
 
-        await CreateContentAsync(other);
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        var otherId = await CreateContentAsync(other);
+        await WorkflowProjectionProgress.WaitAsync(_factory.Services);
 
+        (await WorkflowProjectionProgress.RunsForContentAsync(_factory.Services, otherId)).Should().Be(0,
+            "a type that differs by more than case is another type, so the projection queued no run");
         (await CountAsync(probe)).Should().Be(0);
 
         await CreateContentAsync(type);
@@ -328,7 +330,7 @@ public class ContentTypeCaseTests
         {
             if (await CountAsync(probeContentType) >= 1)
             {
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                await WorkflowProjectionProgress.WaitForProbeRunsAsync(_factory.Services, probeContentType);
                 return await CountAsync(probeContentType);
             }
 

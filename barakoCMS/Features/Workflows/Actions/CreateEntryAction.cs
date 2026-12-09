@@ -22,7 +22,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// uniqueness rule as done instead: the step succeeds with <c>skipped</c> <c>true</c> and writes
 /// nothing, as a Transition of an entry already in the end state does. The refusal does not say
 /// which entry holds the values, since the reader may have no right to see it, so no id is
-/// returned. It covers nothing else: a missing field or a failed check still fails the step.
+/// returned. It covers nothing else: a missing field or a failed check still fails the step. A type
+/// with a field change running refuses every write until the change completes, which the checks and
+/// the writer both report as busy: that fails the step but is retried, since a later try passes.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Create an entry of a content type, validated like any other write",
@@ -111,8 +113,10 @@ internal partial class CreateEntryAction(
         var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, context, batch: null, ct);
         if (errors.Count > 0)
         {
-            return WorkflowActionResult.PermanentFailure(
-                $"The {contentType} entry was refused: {string.Join("; ", errors)}");
+            // A field change running on the type is the one refusal that passes later, so it is retried.
+            return request.Busy
+                ? WorkflowActionResult.Failure(ContentTypeBusyException.StepMessage(contentType, string.Join("; ", errors)))
+                : WorkflowActionResult.PermanentFailure($"The {contentType} entry was refused: {string.Join("; ", errors)}");
         }
 
         return await StageAsync(request, runAs, content, skipIfExists, ct);
@@ -135,6 +139,11 @@ internal partial class CreateEntryAction(
             return skipIfExists
                 ? WorkflowActionResult.Success(new Dictionary<string, string> { ["skipped"] = "true" })
                 : WorkflowActionResult.PermanentFailure($"The {request.ContentType} entry was refused: {refused.Message}");
+        }
+        catch (ContentTypeBusyException busy)
+        {
+            // The writer refuses while a field change runs on the type, as the checks do, and it ends the same way.
+            return WorkflowActionResult.Failure(ContentTypeBusyException.StepMessage(request.ContentType, busy.Message));
         }
         catch (ContentCreateRefusedException refused)
         {

@@ -7,7 +7,7 @@ using FluentAssertions;
 namespace BarakoCMS.Tests.Features.WorkflowRuns;
 
 /// <summary>GET /api/workflow-runs takes one status or a comma list, and the counts and ETag follow.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowRunStatusFilterTests
 {
     private const string Message = "Status must be one of: Pending, Running, Succeeded, Failed, PartiallyFailed, Cancelled, Parked.";
