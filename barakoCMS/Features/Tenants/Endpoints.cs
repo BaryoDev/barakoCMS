@@ -127,8 +127,9 @@ internal sealed class TenantWriteRequest
     public TenantSignInBody? SignIn { get; set; }
 
     /// <summary>
-    /// The tenant's submission policy, replaced whole. Null on an update leaves it as it is. Naming a
-    /// rate limit that is not defined, or does not count by IP, is a 400.
+    /// The tenant's submission policy, replaced whole. Null on an update leaves it as it is. Only a
+    /// caller who manages every account may change it (403 otherwise). Naming a rate limit that is not
+    /// defined, or does not count by IP, is a 400; a name the tenant already holds is not checked again.
     /// </summary>
     public TenantSubmissionBody? Submission { get; set; }
 
@@ -187,7 +188,7 @@ internal sealed class TenantSignInBody
 /// </remarks>
 internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest>
 {
-    public TenantWriteRequestValidator(IEnumerable<ISignInMethod> moduleMethods, IConfiguration configuration)
+    public TenantWriteRequestValidator(IEnumerable<ISignInMethod> moduleMethods)
     {
         var methods = TenantSignInPolicy.KnownMethods
             .Concat(moduleMethods.Select(m => m.Name.Trim().ToLowerInvariant()))
@@ -215,10 +216,6 @@ internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest
             .When(r => r.SignIn?.SessionMinutes is not null)
             .WithMessage($"sessionMinutes is between {TenantSignInBody.MinSessionMinutes} and {TenantSignInBody.MaxSessionMinutes}, or null for the deployment's length.");
         RuleFor(r => r.Submission!.Partition).IsInEnum().When(r => r.Submission is not null);
-        RuleFor(r => r.Submission!.RateLimit)
-            .Must((_, name) => TenantSubmissionBody.Refusal(configuration, name) is null)
-            .WithMessage((_, name) => TenantSubmissionBody.Refusal(configuration, name)!)
-            .When(r => r.Submission is not null);
         RuleFor(r => r.SignUpRoleId).NotNull().When(r => r.SignUp == TenantSignUp.Open)
             .WithMessage("An Open sign-up policy needs signUpRoleId, the role a person who signs up is given.");
         RuleFor(r => r.SignUpRoleId).Null().When(r => r.SignUp != TenantSignUp.Open)
@@ -357,9 +354,13 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         var handle = req.Handle?.Trim().ToLowerInvariant() ?? string.Empty;
         if (!TenantHandles.IsValidHandle(handle))
         { AddError(r => r.Handle, "Invalid or reserved handle (3-40 chars, a-z, 0-9, hyphens)."); }
+        if (!TenantSubmissionBody.MayBeSetBy(reach, new TenantSubmissionPolicy(), req.Submission))
+        { await Send.ForbiddenAsync(ct); return; }
         var domains = TenantDomains.Normalise(req.Domains ?? new List<string>(), TenantDomains.DeploymentHost(_configuration), out var domainErrors);
         foreach (var error in domainErrors)
         { AddError(r => r.Domains, error); }
+        if (req.Submission?.NameRefusal(_configuration, new TenantSubmissionPolicy()) is { } unknownLimit)
+        { AddError(r => r.Submission, unknownLimit); }
         ThrowIfAnyErrors();
 
         if (await _session.Query<Tenant>().AnyAsync(x => x.Slug == handle, ct))
@@ -451,6 +452,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         var tenant = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
         // A tenant of another account answers as a tenant that does not exist.
         if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+        if (!TenantSubmissionBody.MayBeSetBy(reach, tenant.Submission, req.Submission)) { await Send.ForbiddenAsync(ct); return; }
 
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
@@ -474,6 +476,8 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
             AddError(r => r.SignUpRoleId, refusal);
         if (req.SignIn is not null && !await TenantSignUpRole.AllExistAsync(_session, req.SignIn.MfaRoleIds, tenant.Slug, ct))
             AddError(r => r.SignIn, "One or more MFA roles do not exist.");
+        if (req.Submission?.NameRefusal(_configuration, tenant.Submission ?? new TenantSubmissionPolicy()) is { } unknownLimit)
+            AddError(r => r.Submission, unknownLimit);
         ThrowIfAnyErrors();
 
         if (domains is not null

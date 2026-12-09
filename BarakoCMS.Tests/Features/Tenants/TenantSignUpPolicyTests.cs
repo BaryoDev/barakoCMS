@@ -451,14 +451,17 @@ public class TenantSignUpPolicyTests
 
     private async Task<string> SubmissionTenantAsync(
         string? rateLimit = null, TenantSubmissionPartition partition = TenantSubmissionPartition.Address,
-        TenantSignUp signUp = TenantSignUp.NotSet, Guid? signUpRoleId = null)
+        TenantSignUp? signUp = null, Guid? signUpRoleId = null)
     {
+        // A policy applies only to a tenant a registration joins, so one that names a limit is Open unless told otherwise.
+        var mode = signUp ?? (rateLimit is null ? TenantSignUp.NotSet : TenantSignUp.Open);
+        var role = mode == TenantSignUp.Open ? signUpRoleId ?? Guid.NewGuid() : (Guid?)null;
         var slug = $"sp-{Guid.NewGuid():N}"[..16];
         using var scope = _fixture.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
         session.Store(new Tenant
         {
-            Id = Guid.NewGuid(), Slug = slug, Name = slug, SignUp = signUp, SignUpRoleId = signUpRoleId,
+            Id = Guid.NewGuid(), Slug = slug, Name = slug, SignUp = mode, SignUpRoleId = role,
             Submission = new TenantSubmissionPolicy { RateLimit = rateLimit, Partition = partition },
         });
         await session.SaveChangesAsync(Ct);
@@ -550,7 +553,7 @@ public class TenantSignUpPolicyTests
     [Fact]
     public async Task A_policy_saved_through_the_API_limits_that_tenant_while_another_keeps_the_default()
     {
-        var strict = await SubmissionTenantAsync();
+        var strict = await SubmissionTenantAsync(signUp: TenantSignUp.Open);
         var plain = await SubmissionTenantAsync();
         var admin = await SubmissionAdminAsync();
         (await admin.PutAsJsonAsync($"/api/tenants/{strict}", new { name = strict, submission = new { rateLimit = "tight" } }, Ct))
@@ -568,7 +571,8 @@ public class TenantSignUpPolicyTests
         var ip = NextIp();
 
         (await RegistrationsAsync(3, () => SubmissionClient(plain, ip))).Should().Equal(Ok, Ok, Refused);
-        (await RegistrationsAsync(3, () => SubmissionClient(null, NextIp()))).Should().BeEquivalentTo(new[] { Ok, Ok, Refused }, o => o.WithStrictOrdering(), "the default tenant has no policy and counts the same way");
+        var defaultIp = NextIp();
+        (await RegistrationsAsync(3, () => SubmissionClient(null, defaultIp))).Should().BeEquivalentTo(new[] { Ok, Ok, Refused }, o => o.WithStrictOrdering(), "the default tenant has no policy and counts the same way");
         (await RegistrationsAsync(1, () => SubmissionClient(plain, NextIp()))).Should().BeEquivalentTo(new[] { Ok }, o => o.WithStrictOrdering(), "another address has its own bucket");
     }
 
@@ -631,6 +635,38 @@ public class TenantSignUpPolicyTests
         pending.Should().HaveCount(1);
 
         (await RegistrationsAsync(4, () => SubmissionClient(null, ip, host: $"{roomy}.barako.test")))
-            .Should().OnlyContain(c => c == Ok, "with no header the host names the tenant, so its own policy counts");
+            .Should().HaveCount(4).And.OnlyContain(c => c == Ok, "with no header the host names the tenant, so its own policy counts");
+    }
+
+    [Fact]
+    public async Task A_tenant_with_a_policy_but_no_open_sign_up_is_counted_by_the_default_limit()
+    {
+        // A caller can name any Active tenant in X-Tenant. An account made under this one joins nothing,
+        // so the tenant's roomy policy must not be what limits it.
+        var lax = await SubmissionTenantAsync("roomy", signUp: TenantSignUp.NotSet);
+        var ip = NextIp();
+
+        (await RegistrationsAsync(3, () => SubmissionClient(lax, ip))).Should()
+            .BeEquivalentTo(new[] { Ok, Ok, Refused }, o => o.WithStrictOrdering(), "the default of two applies, not the policy's fifty");
+    }
+
+    [Fact]
+    public async Task Changing_the_policy_writes_one_audit_entry_to_the_tenants_log_and_saving_it_again_writes_none()
+    {
+        var slug = await SubmissionTenantAsync();
+        var admin = await SubmissionAdminAsync();
+        var body = new { name = slug, submission = new { rateLimit = "tight", partition = "Tenant" } };
+
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}", body, Ct)).StatusCode.Should().Be(Ok);
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}", body, Ct)).StatusCode.Should().Be(Ok);
+
+        using var scope = _fixture.Services.CreateScope();
+        var entries = await scope.ServiceProvider.GetRequiredService<IQuerySession>().Query<AuditEvent>()
+            .Where(e => e.Action == "tenant.submission_changed" && e.TenantSlug == slug).ToListAsync(Ct);
+        entries.Should().HaveCount(1);
+        entries[0].Metadata.Should().NotBeNull();
+        entries[0].Metadata!["rateLimit"].ToString().Should().Be("tight");
+        entries[0].Metadata!["partition"].ToString().Should().Be("Tenant");
+        entries[0].TargetId.Should().Be(slug);
     }
 }

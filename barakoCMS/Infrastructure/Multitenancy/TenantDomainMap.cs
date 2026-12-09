@@ -93,7 +93,7 @@ public sealed class TenantDomainMap
         new Dictionary<string, TenantSubmissionPolicy>(StringComparer.Ordinal);
 
     /// <summary>
-    /// The submission policy of each active tenant that names a rate limit, by slug as stored. It
+    /// The submission policy of each active tenant with Open sign-up that names a rate limit, by slug as stored. It
     /// rides in this snapshot so a registration reads it with no database read, and drops with the
     /// map whenever a tenant is written.
     /// </summary>
@@ -104,7 +104,8 @@ public sealed class TenantDomainMap
 
     /// <summary>
     /// The submission policy of an active tenant that names a rate limit, or null for every other
-    /// slug: the default tenant, one nobody registered, one that is not Active, and one that names none.
+    /// slug: the default tenant, one nobody registered, one that is not Active, one whose sign-up is not
+    /// Open (a registration does not join it), and one that names none.
     /// </summary>
     internal TenantSubmissionPolicy? SubmissionOf(string? slug) =>
         slug is not null && _submission.TryGetValue(slug, out var policy) ? policy : null;

@@ -147,7 +147,11 @@ public sealed class TenantDomainSource : ITenantDomainSource
             .ToList();
 
         var submission = new Dictionary<string, TenantSubmissionPolicy>(StringComparer.Ordinal);
-        foreach (var t in tenants.Where(t => !string.IsNullOrWhiteSpace(t.Submission?.RateLimit)))
+        // Only a tenant a registration joins (Open with a role, the Join outcome of SignUpPolicy). A caller
+        // can name any Active tenant in X-Tenant, and an account made under one that is not Open does
+        // not join it, so its policy has no business limiting that caller.
+        var joinable = tenants.Where(t => t.SignUp == TenantSignUp.Open && t.SignUpRoleId is not null);
+        foreach (var t in joinable.Where(t => !string.IsNullOrWhiteSpace(t.Submission?.RateLimit)))
         {
             submission[t.Slug] = new TenantSubmissionPolicy { RateLimit = t.Submission.RateLimit!.Trim(), Partition = t.Submission.Partition };
         }

@@ -1,3 +1,4 @@
+using barakoCMS.Features.Accounts;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
 
@@ -26,6 +27,22 @@ internal sealed class TenantSubmissionBody
     /// <summary>Whether a saved policy differs from the one stored, for the audit entry.</summary>
     public static bool Differs(TenantSubmissionPolicy? stored, TenantSubmissionPolicy sent) =>
         stored is null || stored.RateLimit != sent.RateLimit || stored.Partition != sent.Partition;
+
+    /// <summary>
+    /// Whether a caller may save <paramref name="sent"/> over <paramref name="stored"/>. Leaving it out
+    /// or sending what is stored is open to anyone who may write the tenant, so a read then write
+    /// round trip works. A change is for a caller who manages every account: the named limit is
+    /// the operator's, and a tenant owner must not be able to loosen the limit on its own sign-ups.
+    /// </summary>
+    public static bool MayBeSetBy(AccountReach reach, TenantSubmissionPolicy? stored, TenantSubmissionBody? sent) =>
+        sent is null || reach.IsGlobal || !Differs(stored, sent.ToPolicy());
+
+    /// <summary>
+    /// Why the sent name cannot be used, or null. A name the tenant already holds is not checked again,
+    /// so a tenant whose policy was removed from configuration can still be saved.
+    /// </summary>
+    public string? NameRefusal(IConfiguration configuration, TenantSubmissionPolicy stored) =>
+        string.Equals(ToPolicy().RateLimit, stored.RateLimit, StringComparison.Ordinal) ? null : Refusal(configuration, RateLimit);
 
     /// <summary>
     /// Why <paramref name="name"/> cannot be a tenant's submission limit, or null when it can. It has

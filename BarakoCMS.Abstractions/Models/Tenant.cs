@@ -101,7 +101,8 @@ public class Tenant
 
     /// <summary>
     /// How often a person may submit to this tenant anonymously, today by registering. Unset keeps the
-    /// deployment's registration limit.
+    /// deployment's registration limit. It applies only while <see cref="SignUp"/> is Open, since only
+    /// then does a registration join this tenant.
     /// </summary>
     public TenantSubmissionPolicy Submission { get; set; } = new();
 

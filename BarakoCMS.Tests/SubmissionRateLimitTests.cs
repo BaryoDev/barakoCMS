@@ -40,15 +40,23 @@ public class SubmissionRateLimitTests
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
+    /// <summary>A tenant. One that names a limit has Open sign-up unless told otherwise, since a policy applies only to a tenant a registration joins.</summary>
     private static Tenant Stored(string slug, string? rateLimit = null,
-        TenantSubmissionPartition partition = TenantSubmissionPartition.Address, TenantStatus status = TenantStatus.Active) => new()
+        TenantSubmissionPartition partition = TenantSubmissionPartition.Address, TenantStatus status = TenantStatus.Active,
+        TenantSignUp? signUp = null)
     {
-        Id = Guid.NewGuid(),
-        Slug = slug,
-        Name = slug,
-        Status = status,
-        Submission = new TenantSubmissionPolicy { RateLimit = rateLimit, Partition = partition },
-    };
+        var mode = signUp ?? (rateLimit is null ? TenantSignUp.NotSet : TenantSignUp.Open);
+        return new Tenant
+        {
+            Id = Guid.NewGuid(),
+            Slug = slug,
+            Name = slug,
+            Status = status,
+            SignUp = mode,
+            SignUpRoleId = mode == TenantSignUp.Open ? Guid.NewGuid() : null,
+            Submission = new TenantSubmissionPolicy { RateLimit = rateLimit, Partition = partition },
+        };
+    }
 
     private static TenantDomainMap MapOf(params Tenant[] tenants) =>
         TenantDomainSource.Build(tenants, [], NullLogger<TenantDomainSource>.Instance);
@@ -173,7 +181,7 @@ public class SubmissionRateLimitTests
 
         (await Many(2, () => Register(client, "strict-shop", ip: "203.0.113.31"))).Should().BeEquivalentTo(new[] { Ok, Refused }, o => o.WithStrictOrdering(), "the tenant's policy allows one");
         (await Many(4, () => Register(client, "plain", ip: "203.0.113.31"))).Should().BeEquivalentTo(new[] { Ok, Ok, Ok, Refused }, o => o.WithStrictOrdering(), "another tenant keeps the default of three");
-        (await Many(6, () => Register(client, "roomy-shop", ip: "203.0.113.31"))).Should().OnlyContain(c => c == Ok, "a policy may allow more than the default");
+        (await Many(6, () => Register(client, "roomy-shop", ip: "203.0.113.31"))).Should().HaveCount(6).And.OnlyContain(c => c == Ok, "a policy may allow more than the default");
         (await Register(client, "roomy-shop", ip: "203.0.113.31")).Should().Be(Refused);
     }
 
@@ -228,7 +236,7 @@ public class SubmissionRateLimitTests
         var client = host.GetTestClient();
 
         (await Many(3, () => Register(client, "shop", key: Key))).Should().Equal(Ok, Ok, Refused);
-        (await Many(3, () => Register(client, "shop", key: Key, visitor: "not an address"))).Should().OnlyContain(c => c == Refused);
+        (await Many(3, () => Register(client, "shop", key: Key, visitor: "not an address"))).Should().HaveCount(3).And.OnlyContain(c => c == Refused);
     }
 
     [Fact]
@@ -257,6 +265,61 @@ public class SubmissionRateLimitTests
         (await Many(5, () => Register(client, "shop", key: Key, visitor: "198.51.100.1"))).Should().Equal(Ok, Ok, Refused, Refused, Refused);
         (await Register(client, "shop", key: Key, visitor: "198.51.100.2")).Should().Be(Ok, "the first visitor's refused retries took nothing from the ceiling");
         (await Register(client, "shop", key: Key, visitor: "198.51.100.3")).Should().Be(Refused, "three registrations used the tenant's ceiling");
+    }
+
+    [Fact]
+    public async Task A_visitor_refused_by_the_ceiling_leaves_its_own_bucket_untouched()
+    {
+        // A short ceiling window, so the ceiling can refill while the visitor's own bucket (an hour) does not.
+        var config = Config(("Renderer:Key", Key), ("Registration:Renderer:PermitLimit", "2"), ("Registration:Renderer:WindowSeconds", "2"),
+            ("Policies:signups:PermitLimit", "2"), ("Policies:signups:WindowSeconds", "3600"));
+        var (host, _) = await StartHost(config, MapOf(Stored("shop", "signups")));
+        using var running = host;
+        var client = host.GetTestClient();
+
+        (await Register(client, "shop", key: Key, visitor: "198.51.100.1")).Should().Be(Ok);
+        (await Register(client, "shop", key: Key, visitor: "198.51.100.2")).Should().Be(Ok);
+        (await Register(client, "shop", key: Key, visitor: "198.51.100.2")).Should().Be(Refused, "the tenant's ceiling of two is used up");
+
+        await Task.Delay(TimeSpan.FromSeconds(5));
+
+        (await Register(client, "shop", key: Key, visitor: "198.51.100.2"))
+            .Should().Be(Ok, "the refused request took nothing from the visitor's own bucket, so this is its second of two");
+        (await Register(client, "shop", key: Key, visitor: "198.51.100.2")).Should().Be(Refused, "the visitor's own limit of two is spent now");
+    }
+
+    [Theory]
+    [InlineData(TenantSignUp.NotSet)]
+    [InlineData(TenantSignUp.InviteOnly)]
+    [InlineData(TenantSignUp.Closed)]
+    public async Task A_tenants_policy_is_not_applied_to_a_registration_that_does_not_join_it(TenantSignUp signUp)
+    {
+        var config = Config(("Registration:PermitLimit", "2"), ("Policies:roomy:PermitLimit", "50"), ("Policies:roomy:WindowSeconds", "3600"));
+        var map = MapOf(Stored("lax", "roomy", signUp: signUp));
+        var (host, _) = await StartHost(config, map);
+        using var running = host;
+        var client = host.GetTestClient();
+
+        map.SubmissionOf("lax").Should().BeNull("a caller naming this tenant would not join it, so its policy is not theirs to pick");
+        (await Many(3, () => Register(client, "lax"))).Should().Equal(Ok, Ok, Refused);
+    }
+
+    [Fact]
+    public async Task The_default_bucket_refuses_with_the_status_header_and_body_the_registration_limit_always_sent()
+    {
+        var (host, _) = await StartHost(Config(("Registration:PermitLimit", "1")), MapOf(Stored("plain")));
+        using var running = host;
+        var client = host.GetTestClient();
+        (await Register(client, "plain")).Should().Be(Ok);
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/register");
+        request.Headers.Add(IpHeader, SocketIp);
+        request.Headers.Add("X-Tenant", "plain");
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(Refused);
+        response.Headers.GetValues("Retry-After").Should().Equal("3600");
+        (await response.Content.ReadAsStringAsync()).Should().Be("Too many requests. Please try again later.");
     }
 
     [Fact]
@@ -307,8 +370,8 @@ public class SubmissionRateLimitTests
 
         map.SubmissionOf("paused").Should().BeNull();
         map.SubmissionOf("nobody").Should().BeNull();
-        (await Many(3, () => Register(client, "paused"))).Should().Equal(Ok, Ok, Refused);
-        (await Many(3, () => Register(client, "nobody"))).Should().Equal(Ok, Ok, Refused);
+        (await Many(3, () => Register(client, "paused", ip: "203.0.113.61"))).Should().Equal(Ok, Ok, Refused);
+        (await Many(3, () => Register(client, "nobody", ip: "203.0.113.62"))).Should().Equal(Ok, Ok, Refused);
     }
 
     [Fact]
@@ -329,6 +392,6 @@ public class SubmissionRateLimitTests
         using var running = host;
         var client = host.GetTestClient();
 
-        (await Many(4, () => Register(client, "shop", path: "/verify"))).Should().OnlyContain(c => c == Ok);
+        (await Many(4, () => Register(client, "shop", path: "/verify"))).Should().HaveCount(4).And.OnlyContain(c => c == Ok);
     }
 }

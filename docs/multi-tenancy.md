@@ -451,31 +451,37 @@ creates nothing.
 ## How often people may sign up
 
 A tenant's `submission` policy sets the rate limit its registrations are held to, and what they are
-counted by. Set it whole with `PUT /api/tenants/{handle}` (the same route and capability as `signUp`),
-or when the tenant is created:
+counted by. Set it whole with `PUT /api/tenants/{handle}`, or when the tenant is created:
 
 ```json
-{ "name": "Shop", "submission": { "rateLimit": "shop-signups", "partition": "Address" } }
+{ "name": "Shop", "signUp": "Open", "signUpRoleId": "<role id>", "submission": { "rateLimit": "shop-signups", "partition": "Address" } }
 ```
 
+- Only a caller who manages every account (a platform manager) may change it. A manager of some
+  accounts gets 403 for a value that differs from the stored one, and may send the stored value back,
+  so a read then write round trip works. The named limit is the operator's to choose.
 - `rateLimit` is the name of a policy the operator defines under `RateLimiting:Policies` (see
   `docs/configuration.md`). It has to match exactly, case included, and it has to count by `Ip`, since
   a sign-up has no user or API key. A name that is not defined, or counts by user or API key, is a 400
-  and nothing is stored. Null or blank clears it. A save that leaves `submission` out leaves it as it is.
+  and nothing is stored. It is checked only when the name changes, so a tenant whose policy was removed
+  from configuration can still be edited. Null or blank clears it. A save that leaves `submission` out
+  leaves it as it is.
 - `partition` is `Address` (the default) or `Tenant`. `Address` counts each client address on its own.
   Behind a renderer that sends the renderer key (`RateLimiting:Renderer:Key`) and one valid
   `X-Barako-Visitor-IP`, it counts each visitor on its own, as sign-in does, and holds all of one
   tenant's visitors under `RateLimiting:Registration:Renderer` (100 in 3600 seconds), so a leaked key
   cannot spread registrations over made-up addresses. Without the key the header is ignored.
-  `Tenant` counts every registration to the tenant together, whoever sends it. It does nothing while
-  no `rateLimit` is named.
+  `Tenant` counts every registration to the tenant together, whoever sends it. Anyone who can name the
+  tenant can use up that whole allowance, so nobody else can register until the window passes. Use it
+  only where that is acceptable. It does nothing while no `rateLimit` is named.
 
-With no `rateLimit`, registration is held to `RateLimiting:Registration` per client address, as it
-was before the policy existed. The default tenant has no tenant document, so it is always on that
-limit. The count is kept per tenant and policy name, so two tenants that name one policy do not share
-a bucket, and it is made once the request is resolved to its tenant: the tenant counted is the one the
-account would join, never one the caller only names elsewhere in the request. Only a tenant that is
-Active has a policy.
+The policy applies only to a registration that joins the tenant, which means the tenant's `signUp` is
+`Open`. A caller can name any Active tenant in `X-Tenant`, and a registration under a tenant that is
+not `Open` does not join it, so it is counted like any other: `RateLimiting:Registration` per client
+address, as it was before the policy existed. The same holds for the default tenant, which has no
+tenant document, for a tenant that is not Active, and for a tenant whose policy no longer names a
+usable limit. The count is kept per tenant and policy name, so two tenants that name one policy do not
+share a bucket, and it is made once the request is resolved to its tenant.
 
 If a policy named by a tenant is later removed from configuration, or changed to count by user or API
 key, registration for that tenant falls back to the `RateLimiting:Registration` limit and the host logs

@@ -16,13 +16,16 @@ namespace barakoCMS.Infrastructure.Security;
 /// The built-in limiter runs before tenant resolution, and a route names its policy once, at startup,
 /// so a tenant's own limit cannot be chosen there. This runs after resolution and counts against the
 /// tenant the endpoint writes to: the same <see cref="TenantContext"/> slug the sign-up policy is read
-/// for, never a tenant the caller merely names. The tenant's policy comes from the cached tenant map,
+/// for. A caller can name any Active tenant, so a policy that does not govern where the account lands
+/// (a tenant that is not Open) is never applied. The tenant's policy comes from the cached tenant map,
 /// so a request costs no database read, and only an active registered tenant has one.
 /// </para>
 /// <para>
-/// A tenant with no policy, the default tenant, a tenant that is not active and a tenant whose
-/// policy no longer names a usable limit (see <see cref="TenantSubmissionPolicy"/>) are counted as
-/// before: <c>RateLimiting:Registration</c> per client address. The last is logged once and never an
+/// A tenant's policy applies only to a registration that joins that tenant, which is a tenant with
+/// Open sign-up (the same decision <see cref="SignUpPolicy"/> makes, held in the cached tenant map). A
+/// tenant with no policy, the default tenant, a tenant that is not active, one whose sign-up is not
+/// Open, and one whose policy no longer names a usable limit (see <see cref="TenantSubmissionPolicy"/>)
+/// are counted as before: <c>RateLimiting:Registration</c> per client address. The last is logged once and never an
 /// error, so removing a policy from configuration cannot break registration.
 /// </para>
 /// <para>
@@ -78,17 +81,19 @@ internal sealed class SubmissionRateLimit
         var map = await domains.GetAsync(context.RequestAborted);
         var counting = CountFor(context, TenantSlugs.Normalise(tenant.Slug), map);
 
-        if (counting.Ceiling is { } ceiling && !await Acquire(context, ceiling, permits: 0))
+        // The probe and the two spends are separate calls, so a permit taken between them cannot be
+        // given back. That only costs a caller one attempt when another caller takes the last one.
+        if (counting.Ceiling is { } ceiling && !await Probe(context, ceiling))
         {
             return;
         }
 
-        if (!await Acquire(context, counting.Own, permits: 1))
+        if (!await Acquire(context, counting.Own))
         {
             return;
         }
 
-        if (counting.Ceiling is { } shared && !await Acquire(context, shared, permits: 1))
+        if (counting.Ceiling is { } shared && !await Acquire(context, shared))
         {
             return;
         }
@@ -145,16 +150,32 @@ internal sealed class SubmissionRateLimit
         {
             _logger.LogWarning(
                 "Tenant {Tenant} names the submission rate limit {RateLimit}, which is not a policy under {Section}:Policies "
-              + "that counts by IP. Registration for it uses the {Section}:Registration limit until the setting or the policy is fixed.",
+              + "that counts by IP. Registration for it uses the registration limit until the setting or the policy is fixed.",
                 LogSafe.Text(slug), LogSafe.Text(name), RateLimitSetup.Section);
         }
 
         return null;
     }
 
-    private async Task<bool> Acquire(HttpContext context, Bucket bucket, int permits)
+    /// <summary>
+    /// Whether the bucket has a permit left, taking none. AcquireAsync with zero permits would wait
+    /// for the next window instead of answering, so this is an attempt.
+    /// </summary>
+    private async Task<bool> Probe(HttpContext context, Bucket bucket)
     {
-        using var lease = await _limiter.AcquireAsync(bucket, permits, context.RequestAborted);
+        using var lease = _limiter.AttemptAcquire(bucket, 0);
+        if (lease.IsAcquired)
+        {
+            return true;
+        }
+
+        await RateLimitSetup.Reject(context, lease, context.RequestAborted);
+        return false;
+    }
+
+    private async Task<bool> Acquire(HttpContext context, Bucket bucket)
+    {
+        using var lease = await _limiter.AcquireAsync(bucket, 1, context.RequestAborted);
         if (lease.IsAcquired)
         {
             return true;
