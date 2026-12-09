@@ -288,6 +288,10 @@ route, and gives both the capability its admin routes require (`manage_feature_f
 delete paths use `{key}`, filled from the `key` field of the row. A test keeps every screen through the
 catalogue with no warning and checks each route and action against the routes the host serves.
 
+A module made from the `barakocms-module` template starts with the same shape: a `list` screen of its
+notes (the template's `GET` route) and a `form` screen that saves one (its `POST` route), each gated
+on the capability its route requires. See `ModuleNameScreens.cs` in the template.
+
 ### Schema preflight
 
 Production runs `AutoCreate.CreateOnly`, which creates a missing table with its indexes and never
@@ -1085,10 +1089,12 @@ dotnet test
 
 `-n Acme.Notes` gives a module named `Notes` in the `Acme.Notes` package: an `IBarakoModule` that
 declares `ContractVersion`, binds its options from `Modules:Notes`, seeds one content type and
-grants its capability to Admin at seed; one endpoint, `GET /api/notes/notes`, gated on that
-capability, paged and tenant scoped; a README in the structure below; an icon placeholder; a
-`Directory.Build.props` carrying the packaging metadata and the `barakocms-module` tag; and a test
-project on `BarakoCMS.Testing` with three tests. The tests need Docker. `--BarakoCMSVersion` and
+grants its capabilities to Admin at seed; two endpoints, `GET /api/notes/notes` (paged and tenant
+scoped) and `POST /api/notes/notes`, each gated on a capability; a `list` screen and a `form`
+screen over them (see Console screens above), with `ConsoleRoutePrefix` set to `/api/notes`; a
+README in the structure below; an icon placeholder; a `Directory.Build.props` carrying the
+packaging metadata and the `barakocms-module` tag; and a test project on `BarakoCMS.Testing` with
+four tests. The tests need Docker. `--BarakoCMSVersion` and
 `--TestingVersion` pin the packages the module builds against; the defaults are the versions the
 template shipped beside.
 

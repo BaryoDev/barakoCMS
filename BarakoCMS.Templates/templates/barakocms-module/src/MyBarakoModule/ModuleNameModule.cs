@@ -28,6 +28,12 @@ public sealed class ModuleNameModule : IBarakoModule
     public ContentPermissionDefaults? ContentPermissions => ContentPermissionDefaults.None()
         .Allow(ModuleNameContentTypes.Note, SystemRoles.Admin, ContentAction.Create, ContentAction.Read);
 
+    /// <summary>Where this module's own routes live. Every screen route and action path sits at or under it.</summary>
+    public string? ConsoleRoutePrefix => ModuleNameScreens.RoutePrefix;
+
+    /// <summary>The console screens: a list of notes and a form that creates one. See <see cref="ModuleNameScreens"/>.</summary>
+    public IReadOnlyList<ModuleScreen> ConsoleScreens => ModuleNameScreens.All;
+
     /// <summary>
     /// <paramref name="configuration"/> is this module's own section, <c>Modules:ModuleName</c>,
     /// never the application root. Bind it whole, or read keys directly.

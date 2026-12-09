@@ -60,4 +60,32 @@ public class ModuleNameModuleTests : IClassFixture<ModuleNameHost>
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    [Fact]
+    public async Task The_console_screens_are_listed_and_every_route_they_name_answers()
+    {
+        var admin = await _host.CreateClientAsync("Admin", TestContext.Current.CancellationToken);
+
+        var modules = await admin.GetFromJsonAsync<JsonElement>("/api/modules", TestContext.Current.CancellationToken);
+        var screens = modules.GetProperty("items").EnumerateArray()
+            .Single(m => m.GetProperty("name").GetString() == "ModuleName").GetProperty("screens").EnumerateArray().ToList();
+
+        // A screen the catalogue refused would be missing here, and the host would have logged why.
+        Assert.Equal(["list", "form"], screens.Select(s => s.GetProperty("kind").GetString()));
+        var list = screens.Single(s => s.GetProperty("kind").GetString() == "list");
+        var form = screens.Single(s => s.GetProperty("kind").GetString() == "form");
+
+        // The form posts the fields it declares, under the names it declares, to the route its action names.
+        var action = form.GetProperty("actions").EnumerateArray().Single();
+        var fields = form.GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("name").GetString()!).ToList();
+        var body = fields.ToDictionary(name => name, name => (object)"from a screen");
+        var saved = await admin.PostAsJsonAsync(action.GetProperty("path").GetString(), body, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+
+        // The list reads the rows from its route and finds each declared field in them.
+        var rows = await admin.GetFromJsonAsync<JsonElement>(list.GetProperty("route").GetString(), TestContext.Current.CancellationToken);
+        var row = rows.GetProperty("items").EnumerateArray().Single(n => n.GetProperty("title").GetString() == "from a screen");
+        foreach (var field in list.GetProperty("fields").EnumerateArray())
+            Assert.True(row.TryGetProperty(field.GetProperty("name").GetString()!, out _));
+    }
 }
