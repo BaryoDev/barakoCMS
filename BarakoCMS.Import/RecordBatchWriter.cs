@@ -32,6 +32,16 @@ internal static class RecordBatchWriter
     /// writes nothing. What it changes commits with the rows or rolls back with them, so a batch that
     /// is refused, times out or fails leaves it as it was.
     /// </param>
+    /// <param name="entryIds">
+    /// The id each record's entry is written under, in step with <paramref name="records"/>. Null
+    /// gives each a fresh one. A background import derives them from its job and row, so a batch run
+    /// twice names the same entries.
+    /// </param>
+    /// <param name="settle">
+    /// Run once the rows are written and before the commit, in the batch's own transaction, and only
+    /// for a batch that commits. What it stores commits with the rows, so progress cannot be ahead of
+    /// or behind what was written.
+    /// </param>
     public static Task<BatchResult> WriteAsync(
         IContentBatchRunner runner,
         IPermissionResolver permissions,
@@ -46,7 +56,9 @@ internal static class RecordBatchWriter
         TimeSpan? loopLimit,
         Microsoft.AspNetCore.Http.HttpContext httpContext,
         CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task<bool>>? claim = null)
+        Func<IDocumentSession, CancellationToken, Task<bool>>? claim = null,
+        IReadOnlyList<Guid>? entryIds = null,
+        Func<IDocumentSession, BatchResult, CancellationToken, Task>? settle = null)
     {
         var batch = NewBatch(permissions, user, definition);
 
@@ -72,7 +84,10 @@ internal static class RecordBatchWriter
             {
                 var record = records[i] ?? new Dictionary<string, object>();
                 ReadAmounts(definition, record);
-                var request = new ContentCreateRequest { ContentType = contentType, Data = record, Status = status };
+                var request = new ContentCreateRequest
+                {
+                    Id = entryIds?[i], ContentType = contentType, Data = record, Status = status,
+                };
 
                 var error = await WriteRowAsync(creator, batchSession, request, user.Id, batch, httpContext, token);
                 if (error is null)
@@ -83,7 +98,11 @@ internal static class RecordBatchWriter
 
             var commit = !dryRun && (rowErrors.Count == 0 || continueOnError);
             var created = rowErrors.Count == 0 || continueOnError ? written : 0;
-            return new ContentBatchOutcome<BatchResult>(new BatchResult(created, rowErrors), commit);
+            var result = new BatchResult(created, rowErrors);
+            if (commit && settle is not null)
+                await settle(batchSession, result, token);
+
+            return new ContentBatchOutcome<BatchResult>(result, commit);
         }, ct);
     }
 

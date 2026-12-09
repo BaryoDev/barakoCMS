@@ -475,6 +475,8 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.IdempotencyTests"] = "IdempotencyTests.cs",
         ["BarakoCMS.Tests.ImageDimensionTests"] = "ImageDimensionTests.cs",
         ["BarakoCMS.Tests.ImageVariantTests"] = "ImageVariantTests.cs",
+        ["BarakoCMS.Tests.ImportBackgroundTests"] = "ImportBackgroundTests.cs",
+        ["BarakoCMS.Tests.ImportJobMigrationTests"] = "ImportJobMigrationTests.cs",
         ["BarakoCMS.Tests.InboundWebhookReceiverTests"] = "InboundWebhookReceiverTests.cs",
         ["BarakoCMS.Tests.Infrastructure.AuditLogIntegrationTests"] = "Infrastructure/AuditLogIntegrationTests.cs",
         ["BarakoCMS.Tests.Infrastructure.ConditionEvaluatorIntegrationTests"] = "Infrastructure/ConditionEvaluatorIntegrationTests.cs",

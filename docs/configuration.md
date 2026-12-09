@@ -454,6 +454,10 @@ Limits for spreadsheet and CSV import. These keys sit at the root. Every limit h
 | `Import:KeepSheets` | `Import__KeepSheets` | true | true or false. | False keeps no analyzed sheet, and analyze answers with no `sheetId`. Blank keeps true. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheets` | `Import__MaxStoredSheets` | 10 | Greater than 0. | Analyzed sheets one user keeps in one tenant; the oldest go first. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheetsPerTenant` | `Import__MaxStoredSheetsPerTenant` | 100 | Greater than 0. | Unexpired analyzed sheets one tenant holds; past it analyze keeps nothing. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
+| `Import:MaxSheetRows` | `Import__MaxSheetRows` | 50000 | Greater than 0. | Most rows an analyzed sheet may use, the header included, and so the most a background import creates. Analyze answers 400 above it. Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
+| `Import:InlineRows` | `Import__InlineRows` | 500 | Greater than 0. | Data rows up to which an import by sheet id runs inside the request. Above it, and above `Import:MaxRecords` when that is lower, it runs in the background. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
+| `Import:MaxReportedErrors` | `Import__MaxReportedErrors` | 500 | Greater than 0. | Refused rows one background import lists on its status. The count of failed rows is never cut. Blank or 0 or less keeps the default. Malformed throws on the job that reads it. |
+| `Import:JobRetentionDays` | `Import__JobRetentionDays` | 7 | Greater than 0. | How long a finished background import stays readable. Blank or 0 or less keeps the default. Malformed throws on the sweep that reads it. |
 
 ## Module: Kubernetes
 

@@ -2,6 +2,7 @@
 
 `POST /api/import/analyze` previews at most 500 rows and keeps the file for 24 hours.
 `POST /api/import/spreadsheet` imports the whole file, sent again or named by the id analyze returned.
+A kept sheet with more than 500 rows is imported in the background, up to 50,000 rows.
 
 ## Request
 
@@ -17,7 +18,7 @@ Multipart form. Needs the create permission on the target content type, the same
 | `mapping` | JSON object of field name to zero-based column index, for example `{"Title":0,"Body":2}`. |
 | `continueOnError` | `false` (default): one bad row writes nothing. `true`: good rows are written, bad ones reported. |
 | `status` | `Draft`, `Published` or `Archived`, by name. Default `Published`. Anything else, a number included, is a 400. |
-| `dryRun` | `true` checks every row and writes nothing. |
+| `dryRun` | `true` checks every row and writes nothing. A dry run always answers in the request. |
 
 Mapping keys that differ only by case are refused. Blank cells are left out of the entry, so a required field fails on that row. A row with every
 mapped cell blank is skipped and counted in `skippedBlankRows`.
@@ -59,29 +60,101 @@ The sweep runs inside the module, so a host that has the Import module switched 
 Files kept before it was switched off stay in the table, and answer nothing, until the module runs
 again or the table is dropped.
 
+## Importing in the background
+
+A request with a `sheetId`, no file and no `dryRun` whose sheet holds more than 500 data rows
+(`Import:InlineRows`) does not write inside the request. It checks the type, the permission, the
+mapping and the header row, hands the sheet to a job and answers **202**:
+
+```json
+{ "created": 0, "failed": 0, "dataRows": 1200, "skippedBlankRows": 0, "dryRun": false, "errors": [],
+  "jobId": "5c0f...", "statusUrl": "/api/import/jobs/5c0f..." }
+```
+
+Up to 500 rows, or when a file is sent, the import is the one above and answers 200 as it did. The
+202 carries the same body with two more fields, `jobId` and `statusUrl`, and a `Location` header. A
+sheet over the inline limit, `Import:MaxRecords` included when that is lower, goes to the job, so
+the first-run limit for a kept sheet is `Import:MaxSheetRows` and not `Import:MaxRecords`.
+
+The job writes 200 rows at a time, each batch in a transaction of its own, through the same write
+path as the request: field sensitivity, validation, the type's lifecycle hooks, and the create check
+for each row as stored. A batch writes its events together just before it commits and runs
+after-commit work (workflows, listeners, the change feed) once it has, as `POST /api/import/content`
+does for its one batch. For a job that is once per 200 rows, not once at the end of the import.
+
+Because batches commit one by one, a background import is not all or nothing. A row that is refused
+is reported on the job and the rest are written, whatever `continueOnError` says.
+
+### Reading the job
+
+`GET /api/import/jobs/{id}` answers for the user who started the job, in its tenant:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `Queued`, `Running`, `Completed`, `Failed` or `Stopped`. |
+| `dataRows`, `skippedBlankRows` | Counted when the job started. |
+| `created`, `failed`, `rowsDone` | Entries written, rows refused, and the two added. |
+| `errors` | The first refused rows, each `{ "row": 7, "messages": [...] }`, with `row` the zero-based sheet row as analyze numbers it. At most `Import:MaxReportedErrors` (500) are listed. |
+| `errorsTruncated` | True when more rows were refused than `errors` lists. `failed` is never cut. |
+| `message` | Why the job `Failed` or was `Stopped`, or that a batch failed and it will try again. A fixed sentence, never an exception's text. |
+| `startedAt`, `updatedAt`, `finishedAt` | `finishedAt` is null until the job is `Completed`, `Failed` or `Stopped`. |
+
+An id that is unknown, not a guid, another user's or another tenant's answers the same 404. No
+permission on the type is asked to read a job, so a user who lost the right to create still sees
+that the job stopped and why. A finished job stays readable for 7 days (`Import:JobRetentionDays`).
+
+### Rights, resuming and the sheet
+
+- **Rights.** The start needs the create permission on the type, as the request does, and answers 403
+  without it. The job asks again before every batch, with the starter's rights as they are then: roles
+  and memberships are read again, and a blocked user fails the check. A starter who lost the right
+  stops the job (`Stopped`). Rows written by earlier batches stay, and no more are written. A removed
+  content type fails it.
+- **Resuming.** Each batch writes its rows and moves the job's cursor in one commit. A job that dies
+  anywhere, a restart or a lost lease included, is queued again by the job queue and continues at the
+  first row no committed batch covers. Every entry has an id derived from the job and its sheet row,
+  so a row an earlier pass wrote is found and counted, not written again. A run lasts half of
+  `Jobs:LeaseSeconds` and then queues itself again, so a long import does not depend on one lease.
+- **Two nodes.** The request takes the sheet in the transaction that stores the job, so a second
+  request on the same id answers 404. A batch takes a lock on the job and checks the cursor under it,
+  so two nodes running one job cannot write the same batch.
+- **The sheet.** It is deleted in the commit of the job's last batch, or when the job fails or stops.
+  A job that never finishes, because the queue gave up on it or never ran it, loses its sheet at the
+  sweep after 24 hours from analyze, and the sweep marks that job `Failed`. A sheet a job holds is
+  not evicted by newer analyses. Rows already written are kept in every case.
+
+The queue retries a batch that fails (a database error, a timeout over `Import:MaxSeconds`) with its
+own backoff, `Jobs:MaxAttempts` times. After that the job stays `Running` with a message saying a
+batch failed, until the sweep fails it with its sheet. See [background-jobs.md](background-jobs.md).
+
 ## Response
 
-`created`, `failed`, `dataRows`, `skippedBlankRows`, `dryRun` and `errors`. Each error's `row` is
+`created`, `failed`, `dataRows`, `skippedBlankRows`, `dryRun` and `errors`, and `jobId` and `statusUrl`
+in a 202. Each error's `row` is
 the zero-based sheet row, so it matches the analyze grid. With `continueOnError` off and any bad
 row the answer is 400 with the same body and nothing is written.
 
 ## Limits
 
-Analyze applies the column check and caps row addresses at Excel's own 1,048,576, so a sheet with a cell far past those is refused there too; it accepts every sheet it accepted before. Nothing is truncated. Past a limit the request is refused and nothing is written.
+Analyze applies the column check and caps row addresses at Excel's own 1,048,576, so a sheet with a cell far past those is refused there too. It also refuses a sheet that uses more than 50,000 rows, the header included, and keeps nothing of it; a trailing run of blank rows does not count. Nothing is truncated. Past a limit the request is refused and nothing is written.
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
 | Upload size | 10 MB | `Import:MaxUploadBytes` | 400 |
 | Expanded size of an .xlsx | 8 MB | `Import:MaxExpandedBytes` | 400 |
-| Data rows | 5000 | `Import:MaxRecords` | 400 |
+| Data rows, in the request | 5000, and 500 for a kept sheet | `Import:MaxRecords`, `Import:InlineRows` | 400 for a file or a dry run. A kept sheet over the lower of the two goes to the background |
+| Rows, in the background | 50000 | `Import:MaxSheetRows` | Analyze answers 400 and keeps nothing. A kept sheet over it at import answers 400 |
+| Refused rows listed on a job | 500 | `Import:MaxReportedErrors` | The list stops, the count goes on |
+| Finished jobs kept | 7 days | `Import:JobRetentionDays` | The sweep deletes the job |
 | Columns, and row index of any cell | 256 columns, `Import:MaxRecords` plus the header row and 100 rows | `Import:MaxColumns`, `Import:MaxRecords` | 400, before the sheet is read |
 | Run time | 120 seconds | `Import:MaxSeconds` | 408, rolled back |
 | Kept files | 10 per user and tenant, 100 per tenant | `Import:MaxStoredSheets`, `Import:MaxStoredSheetsPerTenant` | The user's oldest is removed, or at the tenant limit no id is given |
 
 ## Crash and repeat runs
 
-The import is one database transaction. A crash, a timeout or a dropped connection midway commits
-nothing, so there is no half import to clean up. Rows are committed together at the end.
+An import in the request is one database transaction. A crash, a timeout or a dropped connection
+midway commits nothing, so there is no half import to clean up. Rows are committed together at the
+end. A background import commits per batch and resumes, as described above.
 
 A second run creates the entries again. A file sent with the request is not remembered, and a kept
 file is deleted in the transaction that commits its rows, so an id imports once. Run with `dryRun` first, and put
@@ -97,7 +170,9 @@ the creation time. `rollback-import-stored-sheets.sql` drops the table and loses
 last 24 hours. A host creates the table on its first start when its database role may, and
 `db-assert` reports it missing until the file has run.
 
-## Not covered yet
+The background jobs live in a second table, `mt_doc_import_jobs`, from `migrations/6.0.0/import-jobs.sql`,
+applied the same way. `rollback-import-jobs.sql` drops it and loses only the status of imports kept
+for the retention window. No entry a job wrote is touched.
 
-The import still runs inside the request. Sheets past the row limit run as several imports of split
-files, not as background work with progress.
+The module's HTTP contract number moves from 1 to 2, because analyze now refuses a sheet over 50,000
+rows that it used to accept.

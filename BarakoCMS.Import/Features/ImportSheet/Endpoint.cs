@@ -1,10 +1,10 @@
-using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using BarakoCMS.Import.Features.BulkCreate;
 using FastEndpoints;
 using Marten;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Talaan;
 using barakoCMS.Modules;
@@ -30,6 +30,13 @@ namespace BarakoCMS.Import.Features.ImportSheet;
 /// midway cannot leave a file that imports twice. A dry run and a refusal before the write, such as
 /// a bad mapping, leave it for the next try. A file sent with the request is used as it always was,
 /// and a <c>sheetId</c> sent beside it is ignored.
+///
+/// A kept sheet with more than <see cref="ImportLimits.InlineRowsKey"/> data rows, and no dry run,
+/// is imported in the background instead: the request validates the mapping, hands the sheet to an
+/// <see cref="ImportJob"/> and answers 202 with its id, and the job writes in batches. The same limits
+/// apply, except that the row limit is <see cref="ImportLimits.MaxSheetRowsKey"/> and not
+/// <see cref="ImportLimits.MaxRecordsKey"/>. A background import is not all or nothing, since its
+/// batches commit one by one: a refused row is reported on the job and the rest are written.
 /// </remarks>
 internal sealed class Endpoint(
     IDocumentSession session,
@@ -42,6 +49,7 @@ internal sealed class Endpoint(
     {
         Post("/api/import/spreadsheet");
         AllowFileUploads();
+        Description(b => b.Produces<Response>(StatusCodes.Status202Accepted));
     }
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
@@ -83,6 +91,10 @@ internal sealed class Endpoint(
 
         var source = await ReadSheetAsync(req, user, ct);
         if (source is null)
+            return;
+
+        if (source.Kept is not null && !req.DryRun
+            && await StartInBackgroundAsync(req, user, definition, status, source.Sheet, source.Kept, ct))
             return;
 
         var plan = Plan(req, definition, source.Sheet);
@@ -161,7 +173,7 @@ internal sealed class Endpoint(
             return null;
 
         var sheet = await SpreadsheetUpload.ReadAsync(
-            file, configuration, GuardFor(req), message => RefuseAsync(message, ct), ct);
+            file, configuration, GuardFor(req, kept: false), message => RefuseAsync(message, ct), ct);
         return sheet is null ? null : new SheetSource(sheet, null);
     }
 
@@ -182,7 +194,7 @@ internal sealed class Endpoint(
             return null;
 
         var sheet = await SpreadsheetUpload.ReadKeptAsync(
-            kept.Content, kept.FileName, configuration, GuardFor(req), message => RefuseAsync(message, ct));
+            kept.Content, kept.FileName, configuration, GuardFor(req, kept: true), message => RefuseAsync(message, ct));
         return sheet is null ? null : new SheetSource(sheet, kept);
     }
 
@@ -198,24 +210,76 @@ internal sealed class Endpoint(
         return false;
     }
 
-    private Func<Stream, string?> GuardFor(Request req) =>
+    private Func<Stream, string?> GuardFor(Request req, bool kept) =>
         buffer => SpreadsheetGuard.Check(
             buffer, SpreadsheetLimits.MaxColumns(configuration),
-            (long)ImportLimits.MaxRecords(configuration) + Math.Max(req.HeaderRow, 0) + SpreadsheetGuard.RowMargin);
+            SheetRows.RowIndexLimit(configuration, req.HeaderRow, kept), SheetRows.RowSetting(configuration, kept));
+
+    /// <summary>
+    /// Hands a large kept sheet to a background job and answers 202, or answers nothing and returns
+    /// false when the sheet is small enough to import here. Returns true when it answered, a refusal included.
+    /// </summary>
+    /// <remarks>
+    /// A mapping or header the sheet does not fit is left to the inline path, which refuses it the
+    /// way it always did, so the job only ever starts from a request that would have been accepted.
+    /// </remarks>
+    private async Task<bool> StartInBackgroundAsync(
+        Request req, User user, ContentTypeDefinition definition, ContentStatus status, SheetData sheet,
+        StoredSheet kept, CancellationToken ct)
+    {
+        var mapping = SheetRows.ReadMapping(req.Mapping, definition, sheet.ColumnCount, out _);
+        if (mapping is null || SheetRows.HeaderProblem(req.HeaderRow, sheet) is not null)
+            return false;
+
+        var (data, blank) = SheetRows.Count(sheet, req.HeaderRow, mapping);
+        if (data <= Math.Min(ImportLimits.InlineRows(configuration), ImportLimits.MaxRecords(configuration)))
+            return false;
+
+        var maxRows = ImportLimits.MaxSheetRows(configuration);
+        if (data > maxRows)
+        {
+            await RefuseAsync(
+                $"One import may create at most {maxRows} entries and this sheet holds {data}. "
+              + $"Nothing was written. Split the file, or raise {ImportLimits.MaxSheetRowsKey}.", ct);
+            return true;
+        }
+
+        var now = clock.GetUtcNow();
+        var job = new ImportJob
+        {
+            Id = Guid.NewGuid(), OwnerUserId = user.Id, ContentType = definition.Name, SheetId = kept.Id,
+            HeaderRow = req.HeaderRow, Mapping = req.Mapping, Status = status, DataRows = data,
+            SkippedBlankRows = blank, NextRow = req.HeaderRow + 1, CreatedAt = now, UpdatedAt = now,
+        };
+
+        // A second request on the same id finds the sheet already taken, so one job reads it.
+        if (!await ImportRunner.StartAsync(session, job, ct))
+        {
+            await Send.NotFoundAsync(ct);
+            return true;
+        }
+
+        HttpContext.Response.Headers.Location = $"/api/import/jobs/{job.Id}";
+        await Send.ResponseAsync(new Response
+        {
+            DataRows = data, SkippedBlankRows = blank, JobId = job.Id, StatusUrl = $"/api/import/jobs/{job.Id}",
+        }, StatusCodes.Status202Accepted, ct);
+        return true;
+    }
 
     /// <summary>The mapped data rows, ready to write, or null after answering 400.</summary>
     private SheetPlan? Plan(Request req, ContentTypeDefinition definition, SheetData sheet)
     {
-        var mapping = ReadMapping(req.Mapping, definition, sheet.ColumnCount, out var problem);
+        var mapping = SheetRows.ReadMapping(req.Mapping, definition, sheet.ColumnCount, out var problem);
         if (mapping is null)
         {
             AddError(problem!);
             return null;
         }
 
-        if (req.HeaderRow < 0 || req.HeaderRow >= sheet.RowCount)
+        if (SheetRows.HeaderProblem(req.HeaderRow, sheet) is { } headerProblem)
         {
-            AddError($"HeaderRow {req.HeaderRow} is outside the sheet, which has {sheet.RowCount} rows.");
+            AddError(headerProblem);
             return null;
         }
 
@@ -226,7 +290,7 @@ internal sealed class Endpoint(
 
         for (var r = req.HeaderRow + 1; r < sheet.RowCount; r++)
         {
-            var record = ReadRow(sheet, r, mapping);
+            var record = SheetRows.ReadRow(sheet, r, mapping);
             if (record.Count == 0)
             {
                 skipped++;
@@ -252,60 +316,6 @@ internal sealed class Endpoint(
         }
 
         return new SheetPlan(records, rowNumbers, skipped);
-    }
-
-    private static Dictionary<string, object> ReadRow(SheetData sheet, int row, Dictionary<string, int> mapping)
-    {
-        var record = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (field, column) in mapping)
-        {
-            var cell = sheet.At(row, column);
-            if (!cell.IsBlank)
-                record[field] = cell.AsString();
-        }
-
-        return record;
-    }
-
-    private static Dictionary<string, int>? ReadMapping(
-        string json, ContentTypeDefinition definition, int columns, out string? problem)
-    {
-        problem = null;
-        Dictionary<string, int>? mapping;
-        try
-        {
-            mapping = JsonSerializer.Deserialize<Dictionary<string, int>>(json);
-        }
-        catch (JsonException)
-        {
-            mapping = null;
-        }
-
-        if (mapping is null || mapping.Count == 0)
-        {
-            problem = "Mapping must be a JSON object of field name to column index, for example {\"Title\":0}.";
-            return null;
-        }
-
-        var repeated = mapping.Keys.GroupBy(k => k, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
-        if (repeated is not null)
-        {
-            problem = $"Mapping names {repeated.Key} more than once, differing only by case.";
-            return null;
-        }
-
-        foreach (var (field, column) in mapping)
-        {
-            if (!definition.Fields.Any(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase)))
-                problem = $"{definition.Name} has no field named {field}.";
-            else if (column < 0 || column >= columns)
-                problem = $"Column {column} for {field} is outside the sheet, which has {columns} columns.";
-
-            if (problem is not null)
-                return null;
-        }
-
-        return mapping;
     }
 
     private static bool TryReadStatus(string text, out ContentStatus status)

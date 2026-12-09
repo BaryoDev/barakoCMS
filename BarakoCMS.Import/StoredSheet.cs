@@ -24,4 +24,11 @@ public sealed class StoredSheet
 
     /// <summary>From here the sheet answers as if it did not exist, whether or not the sweep has removed it yet.</summary>
     public DateTimeOffset ExpiresAt { get; set; }
+
+    /// <summary>
+    /// The background import that took this sheet, or null. Set once, in the request that starts the
+    /// job: a sheet with a job answers no other import, and is not evicted to make room. The job
+    /// deletes the sheet when it finishes.
+    /// </summary>
+    public Guid? JobId { get; set; }
 }

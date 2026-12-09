@@ -75,7 +75,7 @@ internal static class SheetKeeper
 
         // Ids only, so the bytes of the sheets being replaced are not read.
         var evicted = await session.Query<StoredSheet>()
-            .Where(s => s.OwnerUserId == owner)
+            .Where(s => s.OwnerUserId == owner && s.JobId == null)
             .OrderByDescending(s => s.CreatedAt)
             .Select(s => s.Id)
             .Skip(Math.Max(maxPerOwner - 1, 0))
@@ -90,8 +90,8 @@ internal static class SheetKeeper
 
     /// <summary>
     /// The caller's own unexpired sheet in the session's tenant, or null. An unknown id, one that is
-    /// not a guid, another tenant's, another user's and an expired one all come back the same, so a
-    /// caller cannot tell which of them it holds.
+    /// not a guid, another tenant's, another user's, an expired one and one a background import has
+    /// taken all come back the same, so a caller cannot tell which of them it holds.
     /// </summary>
     public static async Task<StoredSheet?> FindAsync(
         IQuerySession session, string? id, Guid owner, DateTimeOffset now, CancellationToken ct)
@@ -100,7 +100,26 @@ internal static class SheetKeeper
             return null;
 
         var sheet = await session.LoadAsync<StoredSheet>(sheetId, ct);
-        return sheet is not null && sheet.OwnerUserId == owner && sheet.ExpiresAt > now ? sheet : null;
+        return sheet is not null && sheet.OwnerUserId == owner && sheet.ExpiresAt > now && sheet.JobId is null
+            ? sheet
+            : null;
+    }
+
+    /// <summary>
+    /// Hands the sheet to the background job in the session's own transaction and says whether this
+    /// call did. It commits with the job and its queue entry, or not at all. The update takes the row
+    /// lock: a second request naming the same id waits for the first to commit, finds the sheet taken
+    /// and gets false, so only one job reads a sheet.
+    /// </summary>
+    public static async Task<bool> AttachAsync(IDocumentSession session, Guid sheetId, Guid jobId, CancellationToken ct)
+    {
+        await session.BeginTransactionAsync(ct);
+        var table = $"{session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets";
+        var attached = await session.QueryAsync<int>(
+            $"with taken as (update {table} set data = jsonb_set(data, '{{JobId}}', to_jsonb(?::text)) "
+          + "where tenant_id = ? and id = ? and data ->> 'JobId' is null returning 1) select count(*)::int from taken",
+            ct, jobId.ToString(), session.TenantId, sheetId);
+        return attached.Count == 1 && attached[0] == 1;
     }
 
     /// <summary>
