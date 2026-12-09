@@ -37,7 +37,7 @@ internal sealed class Response
     public string Account { get; init; } = string.Empty;
     public string ContentType { get; init; } = string.Empty;
 
-    /// <summary>True when every tenant asked for ran. False when a tenant is listed as skipped or refused: the totals leave it out.</summary>
+    /// <summary>True when at least one tenant ran and every tenant asked for did. False when a tenant is listed as skipped or refused, the totals leave it out, or Notes is not empty.</summary>
     public bool Complete { get; init; }
 
     /// <summary>Every measure over the tenants that ran, ignoring the grouping.</summary>
@@ -48,6 +48,9 @@ internal sealed class Response
 
     /// <summary>One entry per tenant asked for, whether it ran or not.</summary>
     public List<TenantResult> Tenants { get; init; } = [];
+
+    /// <summary>Anything else that makes the totals incomplete, such as a total too large to report.</summary>
+    public List<string> Notes { get; init; } = [];
 
     /// <summary>The most tenants one run reads.</summary>
     public int MaxTenants { get; init; }

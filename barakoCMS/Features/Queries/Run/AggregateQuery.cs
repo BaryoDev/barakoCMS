@@ -15,14 +15,17 @@ using Entry = barakoCMS.Models.Content;
 
 namespace barakoCMS.Features.Queries.Run;
 
+/// <param name="FromTenantSetting">True when the refusal names a value the tenant's own settings hold, such as its time zone, which a caller who reads many tenants should not be handed.</param>
 internal sealed record AggregateResult(
     IReadOnlyList<Dictionary<string, object?>> Rows,
     Dictionary<string, object?> Totals,
-    string? Refusal)
+    string? Refusal,
+    bool FromTenantSetting = false)
 {
     public bool Ok => Refusal is null;
 
-    public static AggregateResult Refused(string reason) => new([], new Dictionary<string, object?>(), reason);
+    public static AggregateResult Refused(string reason, bool fromTenantSetting = false) =>
+        new([], new Dictionary<string, object?>(), reason, fromTenantSetting);
 }
 
 /// <summary>
@@ -46,7 +49,7 @@ internal sealed partial class AggregateQuery(
 {
     public const int MaxGroups = 1000;
     private const int MaxFilters = 10;
-    private const int MaxMeasures = 20;
+    internal const int MaxMeasures = 20;
     private const int MaxGroupBy = 3;
     private const int MaxFilterValueLength = 256;
     private const int TimeoutSeconds = 30;
@@ -72,16 +75,21 @@ internal sealed partial class AggregateQuery(
     [GeneratedRegex(@"\$(\d+)")]
     private static partial Regex PositionalParameter();
 
+    /// <param name="hiddenMeasures">
+    /// Measures at the end of the definition that the caller added for its own bookkeeping. They do not
+    /// count against <see cref="MaxMeasures"/>, which limits what a person asked for.
+    /// </param>
     public async Task<AggregateResult> RunAsync(
-        QueryDefinition definition, ClaimsPrincipal caller, string? from, string? to, bool execute, CancellationToken ct)
+        QueryDefinition definition, ClaimsPrincipal caller, string? from, string? to, bool execute, CancellationToken ct,
+        int hiddenMeasures = 0)
     {
         if (await barakoCMS.Infrastructure.Auth.ActingCaller.LoadAsync(session, caller, ct) is not { } user)
         {
             return AggregateResult.Refused("Sign in to run this query.");
         }
 
-        var plan = await PlanAsync(definition, user, caller, from, to, ct);
-        if (plan.Refusal is not null) return AggregateResult.Refused(plan.Refusal);
+        var plan = await PlanAsync(definition, user, caller, from, to, hiddenMeasures, ct);
+        if (plan.Refusal is not null) return AggregateResult.Refused(plan.Refusal, plan.FromTenantSetting);
         if (!execute) return new AggregateResult([], new Dictionary<string, object?>(), null);
 
         try
@@ -94,7 +102,7 @@ internal sealed partial class AggregateQuery(
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InvalidParameterValue)
         {
-            return AggregateResult.Refused($"The site's time zone '{plan.ZoneId}' is not one the database knows, so days cannot be told apart.");
+            return AggregateResult.Refused($"The site's time zone '{plan.ZoneId}' is not one the database knows, so days cannot be told apart.", fromTenantSetting: true);
         }
         catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.DatetimeFieldOverflow
                                           or PostgresErrorCodes.InvalidTimeZoneDisplacementValue
@@ -118,7 +126,7 @@ internal sealed partial class AggregateQuery(
     // ---- planning ---------------------------------------------------------------------------
 
     private sealed record Scope(
-        ContentTypeDefinition Definition, Dictionary<string, FieldDefinition> Readable, ReadPredicate Predicate);
+        ContentTypeDefinition Definition, Dictionary<string, FieldDefinition> Readable, ReadPredicate Predicate, bool Shared);
 
     private sealed record GroupPlan(string Field, string? Bucket, string Type);
 
@@ -127,6 +135,7 @@ internal sealed partial class AggregateQuery(
     private sealed class Plan
     {
         public string? Refusal;
+        public bool FromTenantSetting;
         public string ContentType = string.Empty;
         public IQueryable<Entry> Header = null!;
         public readonly List<GroupPlan> Groups = [];
@@ -139,13 +148,13 @@ internal sealed partial class AggregateQuery(
     }
 
     private async Task<Plan> PlanAsync(
-        QueryDefinition definition, User user, ClaimsPrincipal caller, string? from, string? to, CancellationToken ct)
+        QueryDefinition definition, User user, ClaimsPrincipal caller, string? from, string? to, int hiddenMeasures, CancellationToken ct)
     {
         var plan = new Plan { ContentType = definition.ContentType };
 
         if (definition.Measures is not { Count: > 0 } measures)
             return Fail(plan, "An aggregate query needs at least one measure.");
-        if (measures.Count > MaxMeasures)
+        if (measures.Count - hiddenMeasures > MaxMeasures)
             return Fail(plan, $"Too many measures. At most {MaxMeasures} are allowed.");
 
         var groupBy = definition.GroupBy ?? [];
@@ -159,7 +168,7 @@ internal sealed partial class AggregateQuery(
         var (scope, scopeRefusal) = await ScopeAsync(definition.ContentType, user, caller, ct);
         if (scope is null) return Fail(plan, scopeRefusal!);
 
-        var query = await ScopedAsync(definition.ContentType, scope.Predicate, caller, ct);
+        var query = await ScopedAsync(scope, caller, ct);
 
         var lists = DeliveryQuery.ListFields(scope.Definition);
         var filterRefusal = ApplyFilters(scope, definition.ContentType, filters, lists, ref query);
@@ -185,7 +194,12 @@ internal sealed partial class AggregateQuery(
         if (needsZone)
         {
             var (zone, zoneRefusal) = await ZoneAsync(ct);
-            if (zone is null) return Fail(plan, zoneRefusal!);
+            if (zone is null)
+            {
+                plan.FromTenantSetting = true;
+                return Fail(plan, zoneRefusal!);
+            }
+
             plan.ZoneId = zone.Id;
 
             if (definition.Range is { } range)
@@ -295,7 +309,7 @@ internal sealed partial class AggregateQuery(
             typeName = link.ReferenceType;
 
             if (!plan.Targets.ContainsKey(via))
-                plan.Targets[via] = await ScopedAsync(link.ReferenceType, target.Predicate, caller, ct);
+                plan.Targets[via] = await ScopedAsync(target, caller, ct);
         }
 
         string? field = null;
@@ -396,14 +410,18 @@ internal sealed partial class AggregateQuery(
     private async Task<(Scope? Scope, string? Refusal)> ScopeAsync(
         string contentType, User user, ClaimsPrincipal caller, CancellationToken ct)
     {
-        // The account's definition wins over a tenant's own of the same name, as it does for every
-        // other reader. A name that differs only by case is not matched here, because the rows are
-        // found by the name as written.
+        // The account's definition wins over a tenant's own of the same name, whatever the case, as
+        // it does for every other reader (AccountContentTypes.ResolveAsync). A tenant's own copy under
+        // another spelling must not loosen the account's Sensitivity or VisibleToRoles. A tenant's own
+        // type is still found by the name as written, as it always was here.
         var shared = await AccountContentTypes.FindDefinitionAsync(session, contentType, ct);
-        var definition = shared is not null && shared.Name == contentType
-            ? shared
-            : await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name == contentType, ct);
+        var definition = shared
+            ?? await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name == contentType, ct);
         if (definition is null) return (null, $"Content type '{contentType}' does not exist.");
+
+        // Rights and rows are read under the name the definition carries, so a different spelling of
+        // an account's type is judged by the same rules as the spelling it was defined under.
+        contentType = definition.Name;
 
         var predicate = await permissions.ReadPredicateAsync(user, contentType, ct);
         if (!predicate.Compiled)
@@ -428,13 +446,20 @@ internal sealed partial class AggregateQuery(
         foreach (var name in withheld)
             readable.Remove(name);
 
-        return (new Scope(definition, readable, predicate), null);
+        return (new Scope(definition, readable, predicate, shared is not null), null);
     }
 
-    private async Task<IQueryable<Entry>> ScopedAsync(
-        string contentType, ReadPredicate predicate, ClaimsPrincipal caller, CancellationToken ct)
+    private async Task<IQueryable<Entry>> ScopedAsync(Scope scope, ClaimsPrincipal caller, CancellationToken ct)
     {
-        var query = session.Query<Entry>().Where(c => c.ContentType == contentType);
+        var predicate = scope.Predicate;
+        var contentType = scope.Definition.Name;
+
+        // An entry carries the type name as its writer spelled it, and an account's type is matched
+        // to a write without regard to case, so its entries may carry any spelling of the name.
+        var lowered = contentType.ToLower();
+        var query = scope.Shared
+            ? session.Query<Entry>().Where(c => c.ContentType.ToLower() == lowered)
+            : session.Query<Entry>().Where(c => c.ContentType == contentType);
 
         if (predicate.Sql != ReadPredicate.All.Sql)
             query = query.Where(c => c.MatchesSql(predicate.Sql!, predicate.Parameters));

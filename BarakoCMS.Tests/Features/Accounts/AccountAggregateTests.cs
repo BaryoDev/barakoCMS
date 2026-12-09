@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using barakoCMS.Features.Accounts.Aggregate;
+using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using FluentAssertions;
@@ -341,6 +342,7 @@ public class AccountAggregateTests
     {
         var (_, type, a, b, _) = await ThreeTenantsAsync(("A", 10m), ("B", 5m));
         await SeedAsync(b, type, ("A", 500m));
+        await StoreInTenantAsync(a, Order(type.ToUpperInvariant(), "A", 7m));
         var member = await TenantSuperAdminAsync(a);
         var slug = "agg" + Guid.NewGuid().ToString("n")[..10];
 
@@ -354,8 +356,247 @@ public class AccountAggregateTests
 
         run.StatusCode.Should().Be(HttpStatusCode.OK, await run.Content.ReadAsStringAsync(Ct));
         var totals = (await run.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("totals");
-        totals.GetProperty("total").GetDecimal().Should().Be(15m, "tenant a's rows only, where b's 500 would make 515");
-        totals.GetProperty("orders").GetDecimal().Should().Be(2m);
+        totals.GetProperty("total").GetDecimal().Should().Be(22m,
+            "tenant a's three rows, one of them written under another spelling of the type's name, where b's 500 would make 522");
+        totals.GetProperty("orders").GetDecimal().Should().Be(3m);
+    }
+
+    // ---- tenants that are not read ----------------------------------------------------------
+
+    [Fact]
+    public async Task An_archived_tenant_and_one_being_erased_are_skipped_with_their_reasons()
+    {
+        var (account, type, a, _, _) = await ThreeTenantsAsync(("A", 10m));
+        var archived = await TenantAsync(account.Id, status: TenantStatus.Archived);
+        var erasing = await TenantAsync(account.Id);
+        await SeedAsync(archived, type, ("A", 400m));
+        await SeedAsync(erasing, type, ("A", 300m));
+        await using (var session = _fixture.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var tenant = await session.Query<barakoCMS.Models.Tenant>().SingleAsync(t => t.Slug == erasing, Ct);
+            tenant.Erasure = new TenantErasure { StartedBy = Guid.NewGuid() };
+            session.Store(tenant);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var admin = await _fixture.CreateClientAsync("SuperAdmin");
+        var (status, body) = await RunAsync(admin, account.Slug, new { contentType = type, measures = SumAndCount });
+
+        status.Should().Be(HttpStatusCode.OK, body.ToString());
+        var tenants = body.GetProperty("tenants").EnumerateArray().ToList();
+        Tenant(tenants, archived).GetProperty("status").GetString().Should().Be("skipped");
+        Tenant(tenants, archived).GetProperty("reason").GetString().Should().Contain("archived");
+        Tenant(tenants, erasing).GetProperty("status").GetString().Should().Be("skipped");
+        Tenant(tenants, erasing).GetProperty("reason").GetString().Should().Contain("erased");
+        Tenant(tenants, a).GetProperty("status").GetString().Should().Be("ok");
+        body.GetProperty("totals").GetProperty("total").GetDecimal().Should().Be(10m, "neither skipped tenant's rows are in it");
+        body.GetProperty("complete").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_handle_nobody_has_and_a_handle_of_another_account_are_answered_alike()
+    {
+        var (account, type, a, _, _) = await ThreeTenantsAsync(("A", 10m));
+        var theirs = await TenantAsync((await AccountAsync()).Id);
+        await SeedAsync(theirs, type, ("A", 900m));
+        var nobody = Unique("nobody");
+        var admin = await _fixture.CreateClientAsync("SuperAdmin");
+
+        var (status, body) = await RunAsync(admin, account.Slug, new
+        {
+            contentType = type, measures = SumAndCount, tenants = new[] { a, theirs, nobody },
+        });
+
+        status.Should().Be(HttpStatusCode.OK, body.ToString());
+        var tenants = body.GetProperty("tenants").EnumerateArray().ToList();
+        var other = Tenant(tenants, theirs);
+        var none = Tenant(tenants, nobody);
+        other.GetProperty("status").GetString().Should().Be("skipped");
+        other.GetProperty("reason").GetString().Should().Be(none.GetProperty("reason").GetString(),
+            "a caller cannot tell a tenant of another account from a handle nobody has");
+        other.GetProperty("status").GetString().Should().Be(none.GetProperty("status").GetString());
+        body.GetProperty("totals").GetProperty("total").GetDecimal().Should().Be(10m);
+    }
+
+    [Fact]
+    public async Task A_run_whose_time_budget_is_gone_skips_the_tenants_it_did_not_reach()
+    {
+        var (_, _, a, b, c) = await ThreeTenantsAsync(("A", 10m));
+        var spec = new QueryDefinition { ContentType = "unused", Measures = [new QueryMeasure { Fn = "count", As = "n" }] };
+
+        var outcome = await new AccountAggregateRunner(_fixture.Services, TimeSpan.Zero).RunAsync(
+            spec, null, null, [new(a, null), new(b, null), new(c, null)], new ClaimsPrincipal(new ClaimsIdentity()), Ct);
+
+        outcome.Tenants.Should().HaveCount(3);
+        outcome.Tenants.Should().OnlyContain(t => t.Status == "skipped" && t.Reason == AccountAggregateRunner.OutOfTime);
+        outcome.Complete.Should().BeFalse();
+        outcome.Rows.Should().BeEmpty();
+        AccountAggregateRunner.TotalBudget.Should().Be(TimeSpan.FromSeconds(60));
+    }
+
+    // ---- who is let in, and what is said -----------------------------------------------------
+
+    [Fact]
+    public async Task A_request_signed_with_an_api_key_is_refused_even_when_its_owner_manages_the_account()
+    {
+        var (account, type, _, _, _) = await ThreeTenantsAsync(("A", 10m));
+        var role = new Role
+        {
+            Id = Guid.NewGuid(), Name = Unique("rd"), IsPlatform = true,
+            Permissions = [new ContentTypePermission { ContentTypeSlug = type, Read = new PermissionRule { Enabled = true } }],
+        };
+        var owner = Guid.NewGuid();
+        var secret = "bcms_" + Guid.NewGuid().ToString("N");
+        await StoreAsync(
+            role,
+            new User { Id = owner, Username = $"ak-{owner:N}"[..14], Email = $"ak-{owner:N}@example.com", RoleIds = [role.Id] },
+            new TenantAccountManager { Id = Guid.NewGuid(), AccountId = account.Id, UserId = owner },
+            new ApiKey
+            {
+                Id = Guid.NewGuid(), Name = "agg-key", KeyHash = ApiKeyService.Hash(secret), Prefix = secret[..12],
+                UserId = owner, TenantSlug = barakoCMS.Models.Tenant.DefaultSlug, Scopes = ["content:read"],
+            });
+
+        var res = await Bearer(secret).PostAsJsonAsync($"/api/accounts/{account.Slug}/aggregate",
+            new { contentType = type, measures = SumAndCount }, Ct);
+        var control = await RunAsync(await ReaderManagerAsync(account.Id, type), account.Slug,
+            new { contentType = type, measures = SumAndCount });
+
+        res.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        control.Status.Should().Be(HttpStatusCode.OK, "the owner's own session runs it");
+    }
+
+    [Fact]
+    public async Task A_tenants_unusable_time_zone_is_not_quoted_in_its_refusal()
+    {
+        var (account, type, a, b, _) = await ThreeTenantsAsync(("A", 10m));
+        await StoreInTenantAsync(a, new Content
+        {
+            Id = Guid.NewGuid(), ContentType = "site", Status = ContentStatus.Published,
+            Data = new Dictionary<string, object> { ["TimeZone"] = "Mars/Olympus" },
+        });
+        await StoreInTenantAsync(b, Order(type, "A", 5m));
+        var admin = await _fixture.CreateClientAsync("SuperAdmin");
+
+        var (status, body) = await RunAsync(admin, account.Slug, new
+        {
+            contentType = type, groupBy = new[] { new { field = "Date", bucket = "day" } }, measures = SumAndCount,
+        });
+
+        status.Should().Be(HttpStatusCode.OK, body.ToString());
+        var refused = Tenant(body.GetProperty("tenants").EnumerateArray().ToList(), a);
+        refused.GetProperty("status").GetString().Should().Be("refused");
+        refused.GetProperty("reason").GetString().Should().Be(AccountAggregateRunner.ZoneRefusal);
+        body.ToString().Should().NotContain("Mars");
+    }
+
+    [Fact]
+    public async Task Twenty_measures_with_averages_run_and_twenty_one_are_refused_up_front()
+    {
+        var (account, type, _, _, _) = await ThreeTenantsAsync(("A", 10m), ("A", 20m));
+        var admin = await _fixture.CreateClientAsync("SuperAdmin");
+        var counts = Enumerable.Range(0, 18).Select(i => (object)new { fn = "count", field = (string?)null, @as = $"n{i}" });
+        object[] twenty =
+        [
+            .. counts,
+            new { fn = "avg", field = "Total", @as = "avgTotal" },
+            new { fn = "avg", field = "Secret", @as = "avgSecret" },
+        ];
+
+        var ok = await RunAsync(admin, account.Slug, new { contentType = type, measures = twenty });
+        var tooMany = await RunAsync(admin, account.Slug, new
+        {
+            contentType = type, measures = twenty.Append(new { fn = "count", field = (string?)null, @as = "extra" }).ToArray(),
+        });
+
+        ok.Status.Should().Be(HttpStatusCode.OK, ok.Body.ToString());
+        ok.Body.GetProperty("totals").GetProperty("avgTotal").GetDecimal().Should().Be(15m,
+            "the two averages the run adds counts for do not use up the twenty");
+        tooMany.Status.Should().Be(HttpStatusCode.BadRequest);
+        tooMany.Body.ToString().Should().Contain("At most 20");
+    }
+
+    [Fact]
+    public async Task A_total_too_large_to_report_is_left_empty_named_in_notes_and_makes_the_run_incomplete()
+    {
+        var (account, type, a, b, _) = await ThreeTenantsAsync(("A", 70000000000000000000000000000m));
+        await SeedAsync(b, type, ("A", 70000000000000000000000000000m));
+        var admin = await _fixture.CreateClientAsync("SuperAdmin");
+
+        var (status, body) = await RunAsync(admin, account.Slug, new
+        {
+            contentType = type, measures = new object[] { new { fn = "sum", field = "Total", @as = "total" } },
+        });
+
+        status.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("totals").GetProperty("total").ValueKind.Should().Be(JsonValueKind.Null);
+        body.GetProperty("notes").EnumerateArray().Select(n => n.GetString()).Should().ContainSingle().Which.Should().Contain("'total'");
+        body.GetProperty("complete").GetBoolean().Should().BeFalse();
+        RowOf(body.GetProperty("rows").EnumerateArray().ToList(), a).GetProperty("total").GetDecimal()
+            .Should().Be(70000000000000000000000000000m, "each tenant's own figure is still reported");
+    }
+
+    // ---- the account's definition wins -------------------------------------------------------
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_tenants_own_copy_of_the_type_with_looser_sensitivity_loses_in_a_saved_aggregate(bool otherCase)
+    {
+        var (_, type, a, _, _) = await ThreeTenantsAsync(("A", 10m));
+        var spelled = otherCase ? type.ToUpperInvariant() : type;
+        var copy = OrderType(spelled);
+        copy.Fields.Single(f => f.Name == "Secret").Sensitivity = SensitivityLevel.Public;
+        await StoreInTenantAsync(a, copy);
+        var member = await TenantMemberAsync(a, type);
+
+        async Task<HttpResponseMessage> SaveAsync(string field) => await member.PostAsJsonAsync("/api/queries", new
+        {
+            name = "Totals", slug = "agg" + Guid.NewGuid().ToString("n")[..10], contentType = spelled,
+            filters = Array.Empty<object>(), fields = Array.Empty<string>(), limit = 100,
+            measures = new object[] { new { fn = "sum", field, @as = "figure" } },
+        }, Ct);
+
+        var control = await SaveAsync("Total");
+        var secret = await SaveAsync("Secret");
+
+        control.StatusCode.Should().Be(HttpStatusCode.OK, await control.Content.ReadAsStringAsync(Ct));
+        secret.StatusCode.Should().Be(HttpStatusCode.BadRequest,
+            "the account's Sensitive field stays withheld from a caller without view_sensitive, whatever the tenant's copy says");
+        (await secret.Content.ReadAsStringAsync(Ct)).Should().Contain("Secret");
+    }
+
+    [Fact]
+    public async Task Entries_written_under_another_spelling_of_the_types_name_are_counted()
+    {
+        var (account, type, a, _, _) = await ThreeTenantsAsync(("A", 10m));
+        await StoreInTenantAsync(a, Order(type.ToUpperInvariant(), "A", 5m));
+        var admin = await _fixture.CreateClientAsync("SuperAdmin");
+
+        var (status, body) = await RunAsync(admin, account.Slug, new { contentType = type.ToUpperInvariant(), measures = SumAndCount });
+
+        status.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("totals").GetProperty("total").GetDecimal().Should().Be(15m);
+        body.GetProperty("totals").GetProperty("orders").GetDecimal().Should().Be(2m);
+    }
+
+    // ---- the served schema ------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_served_request_schema_requires_the_type_and_the_measures_and_leaves_the_tenants_optional()
+    {
+        using var doc = await OpenApiTagTests.FetchDocumentAsync(_fixture);
+
+        var operation = OpenApiSchemaReader.Operation(doc, "/api/accounts/{slug}/aggregate", "post");
+        var request = OpenApiSchemaReader.RequestBody(doc, operation);
+
+        var required = request.TryGetProperty("required", out var list)
+            ? list.EnumerateArray().Select(r => r.GetString()).ToList()
+            : [];
+        required.Should().Contain(["contentType", "measures"]);
+        required.Should().NotContain("tenants", "naming tenants is optional");
+        OpenApiSchemaReader.Property(doc, request, "tenants").TryGetProperty("maxLength", out _).Should().BeFalse(
+            "the length of a handle is not a limit on the list");
     }
 
     // ---- with the database enforcing the tenant filter --------------------------------------
@@ -524,6 +765,7 @@ public class AccountAggregateTests
             new FieldDefinition { Name = "Customer", Type = "string" },
             new FieldDefinition { Name = "Total", Type = "decimal" },
             new FieldDefinition { Name = "Secret", Type = "decimal", Sensitivity = SensitivityLevel.Sensitive },
+            new FieldDefinition { Name = "Date", Type = "datetime" },
         ],
         CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
     };
@@ -636,6 +878,33 @@ public class AccountAggregateTests
                 userId: id.ToString(),
                 additionalClaims: new Dictionary<string, string> { ["tenant"] = slug, ["Username"] = username }));
         client.DefaultRequestHeaders.Add("X-Tenant", slug);
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
+        return client;
+    }
+
+    /// <summary>A member of one tenant who may manage queries and read the type there, with no view_sensitive.</summary>
+    private async Task<HttpClient> TenantMemberAsync(string tenant, string type)
+    {
+        var role = new Role
+        {
+            Id = Guid.NewGuid(), Name = Unique("tm"), TenantSlug = tenant, IsPlatform = false,
+            SystemCapabilities = [SystemCapabilities.ManageQueries],
+            Permissions = [new ContentTypePermission { ContentTypeSlug = type, Read = new PermissionRule { Enabled = true } }],
+        };
+        var id = Guid.NewGuid();
+        var username = Unique("u");
+        await StoreAsync(
+            role,
+            new User { Id = id, Username = username, Email = $"{Unique("m")}@example.com" },
+            new Membership { Id = Guid.NewGuid(), UserId = id, TenantSlug = tenant, Status = MembershipStatus.Active, RoleIds = [role.Id] });
+
+        var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            _fixture.CreateToken(
+                roles: ["Restricted"],
+                userId: id.ToString(),
+                additionalClaims: new Dictionary<string, string> { ["tenant"] = tenant, ["Username"] = username }));
+        client.DefaultRequestHeaders.Add("X-Tenant", tenant);
         client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
         return client;
     }

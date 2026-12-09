@@ -15,7 +15,9 @@ namespace barakoCMS.Features.Accounts.Aggregate;
 /// per tenant, in that tenant's own session, under what the caller may read in that tenant (see
 /// <see cref="AccountAggregateRunner"/>), and the answer carries the tenant on every row. A tenant
 /// that is not active, or where the caller reads nothing of the type, is listed with the reason and
-/// left out of the totals. An account with more than
+/// left out of the totals. A caller signed in with an API key is refused with 403 whoever owns the key: a
+/// key is limited to its own tenant, and this route reads others. A run has a total time budget of
+/// <see cref="AccountAggregateRunner.TotalBudget"/>, and a tenant not reached by then is skipped. An account with more than
 /// <see cref="AccountAggregateRunner.MaxTenants"/> tenants answers 400 until the request names the
 /// tenants to read, and a tenant returns at most <see cref="AccountAggregateRunner.MaxRowsPerTenant"/> rows.
 /// </remarks>
@@ -32,6 +34,12 @@ internal sealed class Endpoint(
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
+        if (User.HasClaim("auth_method", "apikey"))
+        {
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
         var account = await AccountOwnedTypes.ManagedAsync(
             HttpContext, session, req.Slug, () => Send.ForbiddenAsync(ct), () => Send.NotFoundAsync(ct), ct);
         if (account is null) return;
@@ -55,8 +63,9 @@ internal sealed class Endpoint(
         var outcome = await new AccountAggregateRunner(services).RunAsync(spec, req.From, req.To, targets, User, ct);
 
         // A spec the aggregate refuses for every tenant is a bad request, not a set of bad tenants.
-        var refusals = outcome.Tenants.Where(t => t.Status == "refused").Select(t => t.Reason).Distinct().ToList();
-        if (outcome.Tenants.Count > 0 && outcome.Tenants.All(t => t.Status == "refused") && refusals.Count == 1)
+        var ran = outcome.Tenants.Where(t => t.Status != "skipped").ToList();
+        var refusals = ran.Where(t => t.Status == "refused").Select(t => t.Reason).Distinct().ToList();
+        if (ran.Count > 0 && ran.All(t => t.Status == "refused") && refusals.Count == 1)
             ThrowError(refusals[0]!, 400);
 
         await Send.OkAsync(new Response
@@ -67,6 +76,7 @@ internal sealed class Endpoint(
             Totals = outcome.Totals,
             Rows = outcome.Rows,
             Tenants = outcome.Tenants,
+            Notes = outcome.Notes,
             MaxTenants = AccountAggregateRunner.MaxTenants,
             MaxRowsPerTenant = AccountAggregateRunner.MaxRowsPerTenant,
         }, ct);

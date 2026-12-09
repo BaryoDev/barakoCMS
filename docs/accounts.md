@@ -104,7 +104,9 @@ check) opens a query session per tenant id and never treats a tenant it cannot r
 `AccountContentTypes.ResolveAsync` and `ResolveManyAsync` (account first, then the tenant's own) are
 used by entry validation, create, update, the sensitivity service, the sensitive read audit on get,
 list and history, list search and field filters, rollback search text, the connector query runner (the type it
-reads and the type a followed reference points at), the aggregate query a saved query runs, and the diagnostics
+reads and the type a followed reference points at), the aggregate query a saved query runs (where the account's type wins over a tenant's own of the
+same name, whatever the case, and its rows are matched whatever case their writer spelled the type
+in), and the diagnostics
 redactor (which also names every account type's non-Public fields).
 
 Not yet covered, and still reading only the tenant's own types: entry files, status change, counts,
@@ -121,7 +123,8 @@ isolated from each other.
 
 Who may call it: a caller holding `manage_tenants`, or a manager of the account. A tenant admin who
 manages no account gets 403, and a manager of another account gets 404 for this one, as the
-account's content type routes do.
+account's content type routes do. A request signed with an API key gets 403 whoever owns the key,
+because a key is limited to its own tenant and this route reads the others.
 
 The body is the aggregate of a saved query (`POST /api/queries`) with the account's type named:
 
@@ -141,7 +144,7 @@ The body is the aggregate of a saved query (`POST /api/queries`) with the accoun
 }
 ```
 
-`contentType` and `measures` are required. `groupBy`, `filters`, `range`, `from` and `to` mean what
+`contentType` and `measures` are required (at most 20 measures). `groupBy`, `filters`, `range`, `from` and `to` mean what
 they mean for a saved query, and the type has to be one the account owns (404 otherwise, including
 a tenant's own type of that name). `tenants` is optional: the handles to read, which is how an
 account with more than 50 tenants is read in parts.
@@ -161,6 +164,7 @@ The answer:
   "tenants": [
     { "tenant": "north", "status": "ok", "reason": null, "groups": 1, "rowsOmitted": 0, "totals": { "revenue": 15, "bookings": 2 } }
   ],
+  "notes": [],
   "maxTenants": 50,
   "maxRowsPerTenant": 200
 }
@@ -173,12 +177,16 @@ The answer:
   weighted by the number of values behind each tenant's average.
 - Each entry of `tenants` says how that tenant went. `status` is `ok`, `skipped` (not read, with
   the reason: the tenant is suspended, archived or being erased, a handle that is not a tenant of
-  the account, or the caller holds no role in it that reads the type) or `refused` (the aggregate
-  refused the request for this tenant, for example a field the caller may not read there). A
-  tenant with no entries is `ok` with zeros. `complete` is false when any tenant is not `ok`, and
-  the totals leave that tenant out.
-- A request that every tenant refuses for the same reason (an unknown function, say) answers 400
-  with that reason.
+  the account (a tenant of another account and a handle nobody has give the same answer), the
+  caller holds no role in it that reads the type, or the run's time budget ran out before it was
+  reached) or `refused` (the aggregate refused the request for this tenant, for example a field
+  the caller may not read there). A tenant with no entries is `ok` with zeros. `complete` is false
+  when no tenant ran, when any tenant is not `ok`, or when `notes` is not empty (a total too large
+  to report is left empty and named there), and the totals leave a tenant that is not `ok` out.
+- A request that every tenant that ran refuses for the same reason (an unknown function, say)
+  answers 400 with that reason. A tenant skipped does not count either way.
+- A refusal that would quote a tenant's own site setting, such as an unusable time zone, is
+  replaced by a fixed sentence.
 
 ### What is read, and as whom
 
@@ -201,7 +209,10 @@ zone.
   its `totals` over all of them, reports the number it left out in `rowsOmitted` and the number it
   has in `groups`. The aggregate itself still refuses a tenant with more than 1000 groups, as it does
   for a saved query, and that tenant is `refused`.
-- Tenants are read one after another, each under the aggregate's own 30 second limit.
+- Tenants are read one after another, each under the aggregate's own 30 second limit, and one run
+  has 60 seconds in all (`AccountAggregateRunner.TotalBudget`). A tenant not reached when the time
+  is gone is `skipped`, which makes `complete` false, so a run over many slow tenants ends in about
+  a minute rather than the sum of their limits.
 
 ## Not in this slice
 
