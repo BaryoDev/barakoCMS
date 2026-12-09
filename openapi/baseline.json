@@ -10774,7 +10774,7 @@
             "type": "string"
           },
           "onFailure": {
-            "description": "Continue or Halt. Continue for an action saved without the setting, or with null.",
+            "description": "Continue or Halt. Continue for an action saved without the setting, or with null, and Halt for a Wait step saved so.",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BarakoCMSModelsWorkflowFailurePolicy"

@@ -1243,7 +1243,14 @@ public static class ServiceCollectionExtensions
             .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at")
             // Waking the runs parked on one entry reads by this key. migrations/6.0.0/workflow-run-parked-key-index.sql
             // creates the index in an existing database.
-            .Index(x => x.ParkedKey, idx => idx.Name = "mt_doc_workflow_runs_idx_parked_key")
+            // Partial: only the runs that are parked have a key, and a table of finished runs
+            // would otherwise carry an entry for each.
+            .Index(x => x.ParkedKey, idx =>
+            {
+                idx.Name = "mt_doc_workflow_runs_idx_parked_key";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'ParkedKey') is not null";
+            })
             .WithRunCountIndexes();
         options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
 

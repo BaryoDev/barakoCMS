@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
 
@@ -13,15 +14,20 @@ namespace barakoCMS.Features.Workflows;
 /// <c>WorkflowProjection</c> signals it from the <c>ContentTransitioned</c> event, with the event's
 /// time, so an event the daemon reads late does not resume a wait that began after it.
 /// </remarks>
-internal sealed class EntryStateWaitTrigger(IQuerySession session) : IWorkflowWaitTrigger
+internal sealed class EntryStateWaitTrigger(IQuerySession session, IPermissionResolver? permissions = null) : IWorkflowWaitTrigger
 {
     public const string KindName = "EntryState";
+
+    /// <summary>What a Target the step cannot wait on is told, for every reason.</summary>
+    internal const string NotAnEntry = "Target is not an entry this step can wait on.";
 
     public const string StateParameter = "State";
     public const string TargetParameter = "Target";
     public const string ContentTypeParameter = "ContentType";
 
     public string Kind => KindName;
+
+    public bool ChecksCurrentState => true;
 
     /// <summary>The key a wait on this entry is parked under, and a signal for it names.</summary>
     public static string KeyOf(Guid entryId) => entryId.ToString("N");
@@ -67,23 +73,41 @@ internal sealed class EntryStateWaitTrigger(IQuerySession session) : IWorkflowWa
 
         if (NamesAnotherEntry(raw))
         {
-            if (!Guid.TryParse(raw, out var id)) return WorkflowWaitTarget.Refused("Target is not an id.");
+            // One answer for every reason, so what a step says about a target tells its author nothing
+            // about an entry they cannot read: not that it exists, not its type, not its branch. The
+            // save needs the read right on ContentType (WorkflowSaveRights), and a run on a clock that
+            // acts as a person is held to that person's right here.
+            var refused = WorkflowWaitTarget.Refused(NotAnEntry);
+
+            if (!Guid.TryParse(raw, out var id)) return refused;
 
             target = await session.LoadAsync<barakoCMS.Models.Content>(id, ct);
-            if (target is null) return WorkflowWaitTarget.Refused("Target does not exist.");
+            if (target is null) return refused;
 
             var type = Get(parameters, ContentTypeParameter);
-            if (!string.Equals(target.ContentType, type?.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                return WorkflowWaitTarget.Refused($"Target is not a '{type}' entry.");
-            }
+            if (!string.Equals(target.ContentType, type?.Trim(), StringComparison.OrdinalIgnoreCase)) return refused;
 
             // Both null counts as the same branch, as the Transition step reads it.
-            if (target.BranchId != context.Content.BranchId) return WorkflowWaitTarget.Refused("Target belongs to another branch.");
+            if (target.BranchId != context.Content.BranchId) return refused;
+
+            if (context.RunAs is { } actor)
+            {
+                var user = await session.LoadAsync<User>(actor, ct);
+                if (user is null || permissions is null
+                    || !await permissions.CanPerformActionAsync(user, target.ContentType, "read", target, ct))
+                {
+                    return refused;
+                }
+            }
         }
         else if (context.Content is ErasedContent)
         {
             return WorkflowWaitTarget.Refused("The entry was erased, so there is nothing to wait on.");
+        }
+        else if (context.Content.Id == Guid.Empty)
+        {
+            // A run started by a clock has no entry. Parked on an all zero key it would wait for ever.
+            return WorkflowWaitTarget.Refused("This run has no entry, so Target has to name one.");
         }
 
         var lifecycle = (await session.Query<ContentTypeDefinition>().FirstNamedAsync(target.ContentType, ct))?.Lifecycle;

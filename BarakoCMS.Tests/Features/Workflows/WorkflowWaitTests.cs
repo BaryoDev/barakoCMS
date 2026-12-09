@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
@@ -117,15 +118,22 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
         WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
     }
 
+    /// <summary>
+    /// Queued from a stored workflow, so the policy is the one the definition gives a Wait that does not
+    /// set one: Halt, and the step after it does not run.
+    /// </summary>
     [Fact]
-    public async Task A_deadline_with_no_onTimeout_fails_the_step_with_the_timeout_as_the_reason()
+    public async Task A_deadline_with_no_onTimeout_fails_the_step_and_halts_the_run_by_default()
     {
         var (type, entry) = await StoreTicketAsync();
         WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            run = await SeedAsync(entry, type, StateWait("Approved"));
+            run = await QueueAsync(type, entry, StateWait("Approved"));
+            run.Actions[0].OnFailure.Should().Be(WorkflowFailurePolicy.Halt, "a Wait that does not say halts the run");
+            run.Actions[1].OnFailure.Should().Be(WorkflowFailurePolicy.Continue);
+
             await _harness.DrainAsync(run.Id);
             await ExpireAsync(run.Id);
             await _harness.DrainAsync(run.Id);
@@ -137,8 +145,84 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
         wait.Error.Should().Contain("timed out");
         wait.Retryable.Should().BeFalse("waiting again would time out the same way");
         wait.Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
-        done.Actions[1].Status.Should().Be(AttemptStatus.Skipped, "a failed step halts the steps after it, as any step does");
-        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(0);
+        done.Actions[1].Status.Should().Be(AttemptStatus.Skipped);
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(0, "wait for the approval, then send, must not send without it");
+    }
+
+    [Fact]
+    public async Task A_wait_set_to_continue_lets_the_next_step_run_after_a_timeout()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await QueueAsync(type, entry, StateWait("Approved"), WorkflowFailurePolicy.Continue);
+            run.Actions[0].OnFailure.Should().Be(WorkflowFailurePolicy.Continue);
+
+            await _harness.DrainAsync(run.Id);
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1, "the author said to carry on");
+    }
+
+    /// <summary>
+    /// A signal that never arrives (the projection logs and drops one it cannot deliver) does not turn a
+    /// met wait into a timeout: the deadline reads the entry first.
+    /// </summary>
+    [Fact]
+    public async Task A_deadline_finds_the_state_reached_when_no_signal_arrived()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(entry, type, StateWait("Approved"));
+            await _harness.DrainAsync(run.Id);
+
+            // Written straight to the document, so no ContentTransitioned event is raised and nothing signals.
+            await SetStateAsync(entry, "Approved");
+
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "ConditionMet");
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+    }
+
+    /// <summary>
+    /// For the entry state trigger a signal says look again. The state is read now, so a transition
+    /// time from a clock running behind the runner's does not drop it.
+    /// </summary>
+    [Fact]
+    public async Task A_signal_resumes_a_run_when_the_state_holds_whatever_its_timestamp_says()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(entry, type, StateWait("Approved"));
+            await _harness.DrainAsync(run.Id);
+            await SetStateAsync(entry, "Approved");
+
+            using var scope = fixture.Services.CreateScope();
+            woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
+                .SignalAsync(EntryStateWaitTrigger.KindName, entry.ToString("N"), "Approved", DateTimeOffset.UtcNow.AddHours(-2), Ct);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        woken.Should().Be(1);
+        (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Succeeded);
     }
 
     /// <summary>
@@ -164,9 +248,21 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
                 var waits = scope.ServiceProvider.GetRequiredService<WorkflowWaits>();
                 var runner = _harness.NewRunner();
 
-                await Task.WhenAll(
-                    Task.Run(() => waits.ResumeAsync(run.Id, WorkflowResume.ConditionMet, w => w.ResumedBy is null, Ct), Ct),
-                    Task.Run(() => runner.RunOnceAsync(Ct), Ct));
+                // Both start from one signal, so the two writes meet instead of one finishing first.
+                var start = new TaskCompletionSource();
+                var condition = Task.Run(async () =>
+                {
+                    await start.Task;
+                    return await waits.ResumeAsync(run.Id, WorkflowResume.ConditionMet, w => w.ResumedBy is null, Ct);
+                }, Ct);
+                var deadline = Task.Run(async () =>
+                {
+                    await start.Task;
+                    return await runner.RunOnceAsync(Ct);
+                }, Ct);
+
+                start.SetResult();
+                await Task.WhenAll(condition, deadline);
 
                 await _harness.DrainAsync(run.Id);
             }
@@ -198,9 +294,15 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
             var first = one.ServiceProvider.GetRequiredService<WorkflowWaits>();
             var second = two.ServiceProvider.GetRequiredService<WorkflowWaits>();
 
-            resumed = await Task.WhenAll(
-                Task.Run(() => first.ResumeAsync(run.Id, WorkflowResume.ConditionMet, w => w.ResumedBy is null, Ct), Ct),
-                Task.Run(() => second.ResumeAsync(run.Id, WorkflowResume.ConditionMet, w => w.ResumedBy is null, Ct), Ct));
+            var start = new TaskCompletionSource();
+            var both = new[] { first, second }.Select(waits => Task.Run(async () =>
+            {
+                await start.Task;
+                return await waits.ResumeAsync(run.Id, WorkflowResume.ConditionMet, w => w.ResumedBy is null, Ct);
+            }, Ct)).ToArray();
+
+            start.SetResult();
+            resumed = await Task.WhenAll(both);
 
             await _harness.DrainAsync(run.Id);
         });
@@ -229,8 +331,15 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
             await _harness.DrainAsync(run.Id);
             await ExpireAsync(run.Id);
 
-            var (a, b) = (_harness.NewRunner(), _harness.NewRunner());
-            await Task.WhenAll(Task.Run(() => a.RunOnceAsync(Ct), Ct), Task.Run(() => b.RunOnceAsync(Ct), Ct));
+            var start = new TaskCompletionSource();
+            var runners = new[] { _harness.NewRunner(), _harness.NewRunner() }.Select(each => Task.Run(async () =>
+            {
+                await start.Task;
+                return await each.RunOnceAsync(Ct);
+            }, Ct)).ToArray();
+
+            start.SetResult();
+            await Task.WhenAll(runners);
             await _harness.DrainAsync(run.Id);
         });
 
@@ -420,9 +529,13 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
     /// first park fits and the second is refused with the reason, as a failure that is not retried.
     /// </summary>
     [Fact]
-    public async Task The_most_waiting_runs_a_tenant_may_have_is_enforced_when_a_run_parks()
+    public async Task The_most_waiting_runs_a_tenant_may_have_is_counted_per_tenant_and_enforced_when_a_run_parks()
     {
         var (type, entry) = await StoreTicketAsync();
+        // Parked runs in another tenant are not this tenant's: counted across tenants they would fill the bound.
+        var elsewhere = $"cap-{Guid.NewGuid():N}"[..20];
+        for (var i = 0; i < 5; i++) await SeedParkedAsync(tenant: elsewhere);
+
         var already = await ParkedCountAsync();
         var runner = _harness.NewRunnerWith(new() { [WorkflowWaitLimits.MaxWaitingRunsKey] = (already + 1).ToString() });
         WorkflowRun first = null!, second = null!;
@@ -441,9 +554,10 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
         all.Count(r => r.Status == RunStatus.Parked).Should().Be(1, "one of the two fits under the bound");
 
         var refused = all.Single(r => r.Status != RunStatus.Parked).Actions[0];
-        refused.Status.Should().Be(AttemptStatus.Failed);
+        refused.Status.Should().Be(AttemptStatus.Pending, "a refused park is tried again after the usual backoff");
         refused.Error.Should().Contain("runs waiting");
-        refused.Retryable.Should().BeFalse();
+        refused.Attempts.Should().Be(1);
+        refused.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
         refused.Wait.Should().BeNull("a refused park stores no wait");
     }
 
@@ -466,7 +580,7 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
     [Fact]
     public async Task A_trigger_a_module_registered_parks_and_resumes_a_run()
     {
-        var gate = $"gate-{Guid.NewGuid():N}";
+        var gate = NewGate();
         var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
             new ModuleWorkflowWaitRegistry().For(services, new TestModule("Test")).Add<GateTrigger>("Test.Gate")));
         var services = host.Services;
@@ -517,7 +631,7 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
     [Fact]
     public async Task A_module_trigger_whose_gate_is_already_open_does_not_park()
     {
-        var gate = $"gate-{Guid.NewGuid():N}";
+        var gate = NewGate();
         GateTrigger.Open(gate);
         var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
             new ModuleWorkflowWaitRegistry().For(services, new TestModule("Test")).Add<GateTrigger>("Test.Gate")));
@@ -602,13 +716,321 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
         };
 
         run.Recompute();
-        run.Status.Should().Be(RunStatus.Pending, "an earlier step still has to run");
+        run.Status.Should().Be(RunStatus.Running, "an earlier step still has to run, and a step has already started, so the run is not Parked");
 
         run.Actions[0].Status = AttemptStatus.Succeeded;
         run.Actions[0].CompletedAt = DateTimeOffset.UtcNow;
         run.Recompute();
         run.Status.Should().Be(RunStatus.Parked);
         run.ParkedKey.Should().Be("k");
+    }
+
+    private static int _gates;
+
+    // Short and plain: a long hex name in a description is redacted as if it were a credential.
+    private static string NewGate() => $"gate-{Interlocked.Increment(ref _gates)}";
+
+    [Fact]
+    public async Task A_transition_in_one_tenant_does_not_wake_a_run_parked_in_another()
+    {
+        var key = Guid.NewGuid().ToString("N");
+        var other = $"iso-{Guid.NewGuid():N}"[..20];
+        WorkflowRun here = null!, there = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            here = await SeedParkedAsync(kind: "Iso.Kind", key: key);
+            there = await SeedParkedAsync(kind: "Iso.Kind", key: key, tenant: other);
+
+            using var scope = fixture.Services.CreateScope();
+            woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>().SignalAsync("Iso.Kind", key, null, null, Ct);
+        });
+
+        woken.Should().Be(1);
+        (await _harness.LoadRunAsync(here.Id)).Actions[0].Status.Should().Be(AttemptStatus.Pending);
+
+        await using var session = _harness.Store.QuerySession(other);
+        (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Status.Should().Be(AttemptStatus.Parked, "the same key in another tenant is another wait");
+    }
+
+    [Fact]
+    public async Task A_signal_reads_every_run_parked_on_the_key_not_only_the_first_pages()
+    {
+        var key = Guid.NewGuid().ToString("N");
+        var ids = new List<Guid>();
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                for (var i = 0; i < 620; i++)
+                {
+                    var run = NewParkedRun(kind: "Fan.Out", key: key);
+                    session.Store(run);
+                    ids.Add(run.Id);
+                }
+
+                await session.SaveChangesAsync(Ct);
+            }
+
+            try
+            {
+                using var scope = fixture.Services.CreateScope();
+                woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>().SignalAsync("Fan.Out", key, null, null, Ct);
+            }
+            finally
+            {
+                await using var cleanup = _harness.Store.LightweightSession();
+                foreach (var id in ids) cleanup.Delete<WorkflowRun>(id);
+                await cleanup.SaveChangesAsync(Ct);
+            }
+        });
+
+        woken.Should().Be(620, "no run is dropped by a cap on one signal");
+    }
+
+    [Fact]
+    public async Task A_workflow_switched_off_while_a_run_waits_cancels_it_at_the_deadline()
+    {
+        var workflowId = await _harness.StoreWorkflowAsync();
+        var admin = await _harness.AdminAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedParkedAsync(workflowId: workflowId);
+            (await admin.PutAsJsonAsync($"/api/workflows/{workflowId}/enabled", new { enabled = false }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Cancelled);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Cancelled);
+        done.ParkedKey.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Deleting_the_workflow_of_a_waiting_run_cancels_it()
+    {
+        var workflowId = await _harness.StoreWorkflowAsync();
+        var admin = await _harness.AdminAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedParkedAsync(workflowId: workflowId);
+            (await admin.DeleteAsync($"/api/workflows/{workflowId}", Ct)).IsSuccessStatusCode.Should().BeTrue();
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Cancelled);
+        done.ParkedKey.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_retry_endpoint_refuses_an_action_that_is_waiting()
+    {
+        var admin = await _harness.AdminAsync();
+        var run = await SeedParkedAsync();
+
+        var res = await admin.PostAsync($"/api/workflow-runs/{run.Id}/actions/0/retry", null, Ct);
+        var body = await res.Content.ReadAsStringAsync(Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
+        body.Should().Contain("waiting");
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+    }
+
+    [Fact]
+    public async Task The_run_read_gives_the_wait_and_never_its_key()
+    {
+        var admin = await _harness.AdminAsync();
+        var key = Guid.NewGuid().ToString("N");
+        var run = await SeedParkedAsync(key: key);
+
+        var res = await admin.GetAsync($"/api/workflow-runs/{run.Id}", Ct);
+        var body = await res.Content.ReadAsStringAsync(Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        body.Should().NotContain(key, "what a signal finds the wait by is not served");
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.GetProperty("status").GetString().Should().Be("Parked");
+        doc.RootElement.GetProperty("wait").GetProperty("deadline").GetDateTimeOffset().Should().BeAfter(DateTimeOffset.UtcNow);
+        doc.RootElement.GetProperty("actions")[0].GetProperty("wait").GetProperty("kind").GetString().Should().Be("EntryState");
+    }
+
+    [Fact]
+    public async Task A_wait_inside_a_branch_is_refused_at_save_at_any_depth()
+    {
+        string Branch(params object[] children) => JsonSerializer.Serialize(children);
+        var wait = new { Type = "Wait", Parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" } };
+
+        var then = WaitWorkflow(new() { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(wait) });
+        then.Actions[0].Type = "Conditional";
+        (await ErrorsAsync(then)).Should().Contain(e => e.Contains("ThenActions[0].type") && e.Contains("cannot be inside a branch"));
+
+        var otherwise = WaitWorkflow(new() { ["Condition"] = "{{status}} == Published", ["ElseActions"] = Branch(wait) });
+        otherwise.Actions[0].Type = "Conditional";
+        (await ErrorsAsync(otherwise)).Should().Contain(e => e.Contains("ElseActions[0].type"));
+
+        var onTimeout = StateWait("Approved");
+        onTimeout["OnTimeout"] = Branch(wait);
+        (await ErrorsAsync(WaitWorkflow(onTimeout))).Should().Contain(e => e.Contains("OnTimeout[0].type"));
+
+        var nested = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(wait) },
+        };
+        var deep = WaitWorkflow(new() { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(nested) });
+        deep.Actions[0].Type = "Conditional";
+        (await ErrorsAsync(deep)).Should().Contain(e => e.Contains("ThenActions[0].parameters.ThenActions[0].type"));
+    }
+
+    [Fact]
+    public async Task A_wait_on_an_entry_state_with_no_target_is_refused_in_a_workflow_that_only_a_clock_starts()
+    {
+        var clock = WaitWorkflow(StateWait("Approved"));
+        clock.TriggerEvent = WorkflowEvents.Schedule;
+        clock.Schedule = "0 9 * * *";
+
+        (await ErrorsAsync(clock)).Should().Contain(e => e.Contains("has no entry") && e.Contains("Target"));
+
+        clock.Actions[0].Parameters["Target"] = Guid.NewGuid().ToString();
+        clock.Actions[0].Parameters["ContentType"] = "ticket";
+        (await ErrorsAsync(clock)).Should().NotContain(e => e.Contains("has no entry"));
+    }
+
+    [Fact]
+    public async Task A_run_with_no_entry_refuses_a_wait_with_no_target()
+    {
+        using var scope = fixture.Services.CreateScope();
+        var trigger = ActivatorUtilities.CreateInstance<EntryStateWaitTrigger>(scope.ServiceProvider);
+
+        var target = await trigger.OpenAsync(Context(new() { ["State"] = "Approved" }, new Content { Id = Guid.Empty, ContentType = "ticket" }), Ct);
+
+        target.Problem.Should().Contain("no entry");
+    }
+
+    [Fact]
+    public async Task Every_reason_a_target_cannot_be_waited_on_gets_the_same_answer()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        using var scope = fixture.Services.CreateScope();
+        var trigger = ActivatorUtilities.CreateInstance<EntryStateWaitTrigger>(scope.ServiceProvider);
+        var subject = new Content { Id = Guid.NewGuid(), ContentType = type };
+
+        var missing = await trigger.OpenAsync(Context(new() { ["State"] = "Approved", ["Target"] = Guid.NewGuid().ToString(), ["ContentType"] = type }, subject), Ct);
+        var notAnId = await trigger.OpenAsync(Context(new() { ["State"] = "Approved", ["Target"] = "nope", ["ContentType"] = type }, subject), Ct);
+        var wrongType = await trigger.OpenAsync(Context(new() { ["State"] = "Approved", ["Target"] = entry.ToString(), ["ContentType"] = "something-else" }, subject), Ct);
+        var otherBranch = await trigger.OpenAsync(Context(new() { ["State"] = "Approved", ["Target"] = entry.ToString(), ["ContentType"] = type },
+            new Content { Id = Guid.NewGuid(), ContentType = type, BranchId = Guid.CreateVersion7() }), Ct);
+        var unreadable = await trigger.OpenAsync(Context(new() { ["State"] = "Approved", ["Target"] = entry.ToString(), ["ContentType"] = type }, subject, runAs: Guid.NewGuid()), Ct);
+        var readable = await trigger.OpenAsync(Context(new() { ["State"] = "Approved", ["Target"] = entry.ToString(), ["ContentType"] = type }, subject), Ct);
+
+        foreach (var refused in new[] { missing, notAnId, wrongType, otherBranch, unreadable })
+        {
+            refused.Problem.Should().Be(EntryStateWaitTrigger.NotAnEntry);
+        }
+
+        readable.Problem.Should().BeNull("the same step on an entry that is there, of that type, and readable can wait");
+    }
+
+    [Fact]
+    public void Saving_a_wait_on_another_entry_needs_the_read_right_on_its_type_and_on_the_subject_does_not()
+    {
+        var another = WaitWorkflow(StateWait("Approved"));
+        another.Actions[0].Parameters["Target"] = Guid.NewGuid().ToString();
+        another.Actions[0].Parameters["ContentType"] = "ticket";
+
+        WorkflowSaveRights.Needs(another).Should().ContainSingle(n => n.Type == "ticket" && n.Action == "read");
+        WorkflowSaveRights.Needs(WaitWorkflow(StateWait("Approved"))).Should().BeEmpty();
+    }
+
+    private static WorkflowContext Context(Dictionary<string, string> parameters, Content subject, Guid? runAs = null) => new()
+    {
+        Parameters = parameters,
+        Content = subject,
+        TriggerEvent = WorkflowEvents.Published,
+        RunAs = runAs,
+    };
+
+    private static WorkflowRun NewParkedRun(string kind = "EntryState", string? key = null, Guid? workflowId = null)
+    {
+        var run = new WorkflowRun
+        {
+            Id = Guid.NewGuid(),
+            WorkflowDefinitionId = workflowId ?? Guid.NewGuid(),
+            WorkflowName = "Parked",
+            ContentId = Guid.NewGuid(),
+            ContentType = "article",
+            TriggerEvent = WorkflowEvents.Published,
+            TriggeringEventSequence = 1,
+            Actions =
+            [
+                new WorkflowActionAttempt
+                {
+                    Ordinal = 0,
+                    ActionType = "Wait",
+                    IdempotencyKey = Guid.NewGuid().ToString("N"),
+                    Status = AttemptStatus.Parked,
+                    Attempts = 1,
+                    Wait = new WorkflowWait
+                    {
+                        Kind = kind,
+                        Key = key ?? Guid.NewGuid().ToString("N"),
+                        Description = "something to happen",
+                        Deadline = DateTimeOffset.UtcNow.AddHours(2),
+                        ParkedAt = DateTimeOffset.UtcNow,
+                    },
+                },
+            ],
+        };
+        run.Recompute();
+        return run;
+    }
+
+    private async Task<WorkflowRun> SeedParkedAsync(string kind = "EntryState", string? key = null, Guid? workflowId = null, string? tenant = null)
+    {
+        var run = NewParkedRun(kind, key, workflowId);
+        await using var session = tenant is null ? _harness.Store.LightweightSession() : _harness.Store.LightweightSession(tenant);
+        session.Store(run);
+        await session.SaveChangesAsync(Ct);
+        return run;
+    }
+
+    private async Task SetStateAsync(Guid entry, string state)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var content = (await session.LoadAsync<Content>(entry, Ct))!;
+        content.LifecycleState = state;
+        session.Store(content);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>Queues a run of a stored workflow of a Wait step and then the counting step, as an event does.</summary>
+    private async Task<WorkflowRun> QueueAsync(string type, Guid entry, Dictionary<string, string> wait, WorkflowFailurePolicy? onFailure = null)
+    {
+        var workflowId = await _harness.StoreWorkflowAsync(w =>
+        {
+            w.TriggerContentType = type;
+            w.Actions =
+            [
+                new WorkflowAction { Type = "Wait", Parameters = wait, OnFailure = onFailure },
+                new WorkflowAction { Type = WorkflowStopHarness.Counting },
+            ];
+        });
+
+        using var scope = fixture.Services.CreateScope();
+        var content = (await scope.ServiceProvider.GetRequiredService<IDocumentSession>().LoadAsync<Content>(entry, Ct))!;
+        await scope.ServiceProvider.GetRequiredService<IWorkflowRunQueue>()
+            .EnqueueAsync(content, WorkflowEvents.Published, Random.Shared.NextInt64(1, long.MaxValue), Ct);
+
+        return (await _harness.RunsOfAsync(workflowId)).Single();
     }
 
     // The drain of the harness stops once none of the test's runs is due.
@@ -652,6 +1074,7 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
     {
         var step = WorkflowStopHarness.Waiting("Wait", due: true);
         step.Parameters = wait;
+        step.Capture = ["result"];
 
         return await _harness.SeedRunAsync(
             Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r => r.ContentType = type);

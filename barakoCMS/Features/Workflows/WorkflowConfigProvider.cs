@@ -537,8 +537,8 @@ internal sealed class WorkflowConfigProvider(
                 && (r.Status == RunStatus.Pending || r.Status == RunStatus.Running || r.Status == RunStatus.Parked), ct);
         if (queued > 0)
         {
-            return $"workflow '{workflow.Name}' has {queued} runs queued, running or waiting. Switch it off and let them finish, "
-                   + "or delete it with DELETE /api/workflows/{id}, which cancels them.";
+            return $"workflow '{workflow.Name}' has {queued} runs queued, running or waiting. Switch it off and let them finish "
+                   + "(a waiting run ends when what it waits for happens, at its deadline, or when it is cancelled), or delete it with DELETE /api/workflows/{id}, which cancels them.";
         }
 
         session.Delete(workflow);

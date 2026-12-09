@@ -705,6 +705,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.ValidationRulesEndpointTests"] = "ValidationRulesEndpointTests.cs",
         ["BarakoCMS.Tests.ViewerTokenAuthoringRoutesTests"] = "ViewerTokenAuthoringRoutesTests.cs",
         ["BarakoCMS.Tests.WorkflowMetadataAuthTests"] = "WorkflowMetadataAuthTests.cs",
+        ["BarakoCMS.Tests.WorkflowRunParkedKeyIndexTests"] = "WorkflowRunParkedKeyIndexTests.cs",
         ["BarakoCMS.Tests.WorkflowRunRetentionTests"] = "WorkflowRunRetentionTests.cs",
         ["BarakoCMS.Tests.WorkflowRunUpdatedAtIndexMigrationTests"] = "WorkflowRunUpdatedAtIndexMigrationTests.cs",
         ["BarakoCMS.Tests.WorkflowRunWorkflowIndexMigrationTests"] = "WorkflowRunWorkflowIndexMigrationTests.cs",

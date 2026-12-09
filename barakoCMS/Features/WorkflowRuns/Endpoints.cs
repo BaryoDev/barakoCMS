@@ -839,6 +839,11 @@ internal sealed class RetryAttemptEndpoint(
         var skippedBehind = run.Actions.Count(a => a.Status == AttemptStatus.Skipped && a.HaltedBy == ordinal);
 
         attempt.Status = AttemptStatus.Pending;
+
+        // A retried Wait waits again, with a deadline from now: left as it was it would be called as
+        // resumed by a deadline that has already passed, and fail at once with the same reason.
+        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)) attempt.Wait = null;
+
         attempt.Retryable = null;
         attempt.NextAttemptAt = null;
         attempt.LeasedBy = null;

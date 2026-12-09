@@ -405,6 +405,14 @@ internal static class WorkflowSaveRights
             {
                 foreach (var need in UpdateNeeds(workflow, action, type)) yield return need;
             }
+            else if (string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)
+                && action.Parameters.GetValueOrDefault("Target") is { } target
+                && !string.IsNullOrWhiteSpace(target)
+                && !string.Equals(target.Trim(), "subject", StringComparison.OrdinalIgnoreCase))
+            {
+                // A Wait on another entry tells its author whether that entry reaches a state, and when.
+                yield return (type, "read", $"You cannot read '{type}' entries, so you cannot save a workflow that waits on one.");
+            }
             else if (string.Equals(action.Type, "Transition", StringComparison.OrdinalIgnoreCase))
             {
                 var name = action.Parameters.GetValueOrDefault("Transition")?.Trim() ?? "";

@@ -543,8 +543,12 @@ internal sealed class WorkflowRunner(
     internal const string PartitionsWithWorkSql =
         "select distinct tenant_id from public.mt_doc_workflow_runs where " + UnfinishedFilter;
 
-    // 0 Pending, 1 Running, 6 Parked. A parked run is unfinished work: its deadline makes it due.
-    internal const string UnfinishedFilter = "(data ->> 'Status')::integer in (0, 1, 6)";
+    // 0 Pending, 1 Running, 6 Parked. A parked run is work only once its deadline has passed
+    // (NextDueAt is the deadline), so a tenant whose runs are all waiting far ahead is not listed on
+    // every pass. A condition that resumes a run puts it back to Pending, which is listed.
+    internal const string UnfinishedFilter =
+        "((data ->> 'Status')::integer in (0, 1) "
+        + "or ((data ->> 'Status')::integer = 6 and (data ->> 'NextDueAt')::timestamptz <= now()))";
 
     /// <summary>Claims the next due attempt of one run, or cancels what a stopped run has left.</summary>
     /// <returns>Null when nothing was written, which leaves the slot for the next run.</returns>
@@ -853,11 +857,12 @@ internal sealed class WorkflowRunner(
 
     /// <summary>
     /// Refuses a park that would take the tenant past <see cref="WorkflowWaitLimits.MaxWaitingRunsKey"/>,
-    /// recording the step as failed for good with the reason in place of the wait.
+    /// recording the step as failed with the reason in place of the wait. The failure is retryable, so
+    /// the step is tried again with the usual backoff, when another run may have stopped waiting.
     /// </summary>
     /// <remarks>
-    /// Counted when the park is stored. Two nodes parking at once can each see one place left, so the
-    /// bound can be passed by the number of nodes, and no further.
+    /// Counted when the park is stored. Runs parking at the same moment can each see one place left,
+    /// so the bound can be passed by as many runs as the runners work on at once, and no further.
     /// </remarks>
     private async Task<Outcome> WithinWaitBoundAsync(IQuerySession session, Outcome outcome, CancellationToken ct)
     {
@@ -870,7 +875,7 @@ internal sealed class WorkflowRunner(
             ? outcome
             : new Outcome(AttemptStatus.Failed,
                 $"This tenant already has {limit} runs waiting, the most it may have, so this step did not wait.",
-                outcome.ElapsedMs, Retryable: false);
+                outcome.ElapsedMs, Retryable: true);
     }
 
     /// <summary>

@@ -181,7 +181,10 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             for (int i = 0; i < workflow.Actions.Count; i++)
             {
                 ValidateActionAt(workflow.Actions[i], i, result);
+                RefuseWaitChildren(workflow.Actions[i], $"actions[{i}]", result, 0);
             }
+
+            RefuseWaitWithoutEntry(workflow, result);
 
             AddWarnings(workflow, result);
         }
@@ -907,6 +910,91 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             catch (System.Text.Json.JsonException)
             {
                 // Not JSON, so there is no child to look at. The action refuses the branch when it runs.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Refuses a Wait inside a branch of a Conditional or the OnTimeout of a Wait, at any depth. A
+    /// branch runs inside one attempt and cannot park it, so the step would save and then fail when
+    /// the branch ran.
+    /// </summary>
+    private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result, int depth)
+    {
+        if (action?.Parameters is null || depth > MaxWarningDepth) return;
+        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) return;
+
+        foreach (var (name, json) in action.Parameters)
+        {
+            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+
+            try
+            {
+                using var branch = System.Text.Json.JsonDocument.Parse(json);
+                if (branch.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+
+                var child = 0;
+                foreach (var element in branch.RootElement.EnumerateArray())
+                {
+                    if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        var type = element.EnumerateObject()
+                            .FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
+                        var field = $"{fieldPrefix}.parameters.{name}[{child}]";
+
+                        if (type.ValueKind == System.Text.Json.JsonValueKind.String
+                            && string.Equals(type.GetString(), "Wait", StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Errors.Add(new ValidationError
+                            {
+                                Field = $"{field}.type",
+                                Message = "A Wait cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the Wait among the workflow's own actions"
+                            });
+                            result.IsValid = false;
+                        }
+                        else if (ChildActions($"[{element.GetRawText()}]") is [var nested])
+                        {
+                            RefuseWaitChildren(nested, field, result, depth + 1);
+                        }
+                    }
+
+                    child++;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not JSON: the branch is reported as unreadable elsewhere and never runs.
+            }
+        }
+    }
+
+    /// <summary>
+    /// A workflow started only by a clock has no entry. A Wait on EntryState with no Target would
+    /// park on nothing and wait to its deadline, so it is refused here. A workflow with another event
+    /// as well is left to the run, which refuses it for a run that has no entry.
+    /// </summary>
+    private static void RefuseWaitWithoutEntry(WorkflowDefinition workflow, WorkflowValidationResult result)
+    {
+        var events = WorkflowTriggers.Events(workflow);
+        if (events.Count == 0 || !events.All(e => string.Equals(e, WorkflowEvents.Schedule, StringComparison.Ordinal))) return;
+
+        for (var i = 0; i < workflow.Actions.Count; i++)
+        {
+            var action = workflow.Actions[i];
+            if (action?.Type != "Wait" || action.Parameters is null) continue;
+
+            var target = action.Parameters.GetValueOrDefault("Target");
+            var until = action.Parameters.GetValueOrDefault("Until")?.Trim();
+            if (until == EntryStateWaitTrigger.KindName
+                && (string.IsNullOrWhiteSpace(target) || string.Equals(target.Trim(), "subject", StringComparison.OrdinalIgnoreCase)))
+            {
+                result.Errors.Add(new ValidationError
+                {
+                    Field = $"actions[{i}].parameters.Target",
+                    Message = "A workflow on a schedule has no entry, so a Wait on EntryState has to name one in Target"
+                });
+                result.IsValid = false;
             }
         }
     }

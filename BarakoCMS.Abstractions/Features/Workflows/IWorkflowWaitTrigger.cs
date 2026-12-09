@@ -52,6 +52,20 @@ public interface IWorkflowWaitTrigger
     /// <param name="wait">The wait as it would be, or is, stored.</param>
     /// <param name="ct">Cancellation token.</param>
     Task<bool> IsMetAsync(Models.WorkflowWait wait, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>
+    /// True when <see cref="IsMetAsync"/> reads the truth as it is now, so a signal only has to say
+    /// "look again" and the answer settles it.
+    /// </summary>
+    /// <remarks>
+    /// A signal for such a trigger resumes the run when <see cref="IsMetAsync"/> says yes, whatever the
+    /// signal's value or time. That does not depend on a clock the signal and the runner share, and a
+    /// signal that is replayed or late is harmless. A trigger that leaves this false is trusted on the
+    /// signal's kind, key and value, and a signal older than the wait is ignored. The deadline asks
+    /// <see cref="IsMetAsync"/> too, whatever this says, so a signal that never arrived still ends a
+    /// wait that was met.
+    /// </remarks>
+    bool ChecksCurrentState => false;
 }
 
 /// <summary>What a trigger says a <c>Wait</c> step should watch.</summary>

@@ -46,6 +46,16 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
     public string Type => "Wait";
 
+    /// <summary>
+    /// What a run does after this step fails: what the definition says, and Halt for a Wait that does
+    /// not say, Continue for any other action. A step that timed out or could not wait has not got
+    /// what the steps after it were waiting for, so they do not run unless the author says so.
+    /// </summary>
+    internal static WorkflowFailurePolicy PolicyOf(WorkflowAction action) =>
+        action.OnFailure ?? (string.Equals(action.Type, "Wait", StringComparison.Ordinal)
+            ? WorkflowFailurePolicy.Halt
+            : WorkflowFailurePolicy.Continue);
+
     /// <inheritdoc />
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         Task.FromResult(WorkflowActionResult.PermanentFailure("A Wait step runs only as a step of a run."));
@@ -75,7 +85,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
         if (context.Resumed is { } why)
         {
-            return await FinishAsync(context, why, ct);
+            return await FinishAsync(context, trigger, why, ct);
         }
 
         var target = await trigger.OpenAsync(context, ct);
@@ -101,11 +111,19 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         return WorkflowActionResult.Park(wait);
     }
 
-    private async Task<WorkflowActionResult> FinishAsync(WorkflowContext context, WorkflowResume why, CancellationToken ct)
+    private async Task<WorkflowActionResult> FinishAsync(WorkflowContext context, IWorkflowWaitTrigger trigger, WorkflowResume why, CancellationToken ct)
     {
         if (why == WorkflowResume.ConditionMet)
         {
             return WorkflowActionResult.Success(Result(why));
+        }
+
+        // The deadline passed, but a signal can fail to arrive: the projection logs and drops one it
+        // could not deliver. So the truth is read before the timeout is taken, and a wait that was met
+        // is met, whatever woke the step.
+        if (context.Wait is { } stored && await trigger.IsMetAsync(stored, ct))
+        {
+            return WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "The wait ended at its deadline, and what it waited for had happened." };
         }
 
         var branch = context.Parameters.GetValueOrDefault(OnTimeoutParameter);

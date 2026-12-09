@@ -35,7 +35,7 @@ should not be settled by a default. Keeping is the direction a mistake can be re
 
 ## What is never removed
 
-A run that is `Pending` or `Running` is never removed, whatever its age. That is a rule rather than a
+A run that is `Pending`, `Running` or `Parked` (waiting on a `Wait` step) is never removed, whatever its age. That is a rule rather than a
 consequence of the windows: a run whose provider has been unreachable for a fortnight is still an
 email somebody is waiting for, and a window would otherwise delete the work rather than the record of
 it.
@@ -435,29 +435,31 @@ A `Wait` step parks the run until an entry reaches a lifecycle state, or until a
 | `Timeout` | Required. A whole number and `m`, `h` or `d`: `30m`, `48h`, `7d`. At least 1 minute and at most 30 days. A save naming more is refused with a 400, and so is one with no unit. |
 | `Until` | Required. The trigger. Core ships one, `EntryState`. `GET /api/workflows/actions` lists the step with these parameters. |
 | `State` | Required for `EntryState`. A state the entry's content type declares. |
-| `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. |
+| `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. Saving a workflow that names another entry needs the read right on that `ContentType`, and a run that acts as a person is held to that person's read right. A target that is missing, of another type, in another branch or unreadable gets one answer, so the step tells its author nothing about an entry they cannot read. A workflow started only by a schedule has no entry, so it has to name a `Target`, and a save without one is refused. |
 | `OnTimeout` | Optional. A list of child actions as a `Conditional` branch holds, run when the deadline passes first. Without it the step fails when the deadline passes. |
 
 What the step does:
 
 - If the entry is already in the state, the step succeeds at once and the run does not park.
 - Otherwise the attempt becomes `Parked` and the run `Parked`. A parked step holds no lease and no slot, and nothing after it is offered. It is stored with the run, so a restart loses nothing.
-- When the entry reaches the state, the step is called again and succeeds with the output `result` set to `ConditionMet`. The steps after it run as usual.
-- When the deadline passes first, the runner claims the step the way it claims any step. The `OnTimeout` steps run, and the step succeeds with `result` set to `TimedOut` if they all do. Without `OnTimeout` the step fails, for good, with a message that says it timed out, and its `onFailure` policy decides whether the steps after it run.
+- When the entry reaches the state, the step is called again and succeeds with the output `result` set to `ConditionMet`. The steps after it run as usual. Like any output, `result` is kept on the run, and readable as `{{actions.N.result}}`, only when the step lists it in `capture`.
+- When the deadline passes first, the runner claims the step the way it claims any step. The `OnTimeout` steps run, and the step succeeds with `result` set to `TimedOut` if they all do. Without `OnTimeout` the step fails, for good, with a message that says it timed out. Before it takes the timeout the step asks the trigger whether the wait was met after all, since a signal can fail to arrive, and if it was, it succeeds with `ConditionMet`.
+- A `Wait` step with no `onFailure` set halts the run when it fails: the steps after it do not run, because "wait for the approval, then send" must not send without it. Set `onFailure` to `Continue` on the step to let them run. The saved and served `onFailure` of such a step reads `Halt`.
+- Retrying a failed `Wait` (`POST /api/workflow-runs/{id}/actions/{ordinal}/retry`) makes it wait again, with a deadline from the retry.
 - The condition and the deadline can arrive together. Each is one write of the run, and a run is saved with its version, so one write lands and the other finds the step no longer parked. The step is resumed once.
 
-An entry is found as the transition happens. The projection that observes `ContentTransitioned` signals the runs waiting on that entry, by an indexed read on the entry's id, so an entry nothing waits on costs one query. A transition recorded before the wait began does not resume it, and the check made when the step first runs and again once the park is stored covers a transition that landed in between. A signal the projection could not deliver is logged and the wait still ends at its deadline.
+An entry is found as the transition happens. The projection that observes `ContentTransitioned` signals the runs waiting on that entry, by an indexed read on the entry's id (every run on the key is read, a page at a time, none is skipped), so an entry nothing waits on costs one query. For `EntryState` a signal only says look again: a run resumes when the entry is in the state now, which does not depend on the clocks of the node that wrote the transition and the node that parked the run, and a late or replayed signal does no harm. The check made when the step first runs and again once the park is stored covers a transition that landed in between. A signal the projection could not deliver is logged, and the wait ends at its deadline, where the step reads the entry again before it takes the timeout. A transition through the state and out again before anything reads it is not seen.
 
 Two bounds, both with a reason in the answer:
 
 | Bound | Where | What happens |
 | --- | --- | --- |
 | Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
-| Most waiting runs per tenant, `Workflows:MaxWaitingRuns`, default 1000 (1 to 100000) | When the step would park | The step fails for good with a message that says the tenant already has that many runs waiting. A tenant that parks at the same moment from two nodes can pass the bound by the number of nodes, and no further. |
+| Most waiting runs per tenant, `Workflows:MaxWaitingRuns`, default 1000 (1 to 100000) | When the step would park | The step fails with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff, since a place frees up when a run stops waiting. Once its tries are used the run halts, as above. Runs that park at the same moment can pass the bound by as many as the runners work on at once, and no further. |
 
 A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-runs/{id}` with the status `Parked`, and `status=Parked` filters to them. `statusCounts` has a `Parked` count. The run, and the action that is parked, carry `wait`: `kind`, a `description` of what it waits for, the `expect`ed value, the `deadline` and `parkedAt`, and once it ended `resumedBy` (`ConditionMet` or `TimedOut`) and `resumedAt`. The key a signal finds the wait by is not served. A parked run can be cancelled like any run. Deleting its workflow cancels it, and switching the workflow off cancels it when the runner next reaches it, which for a waiting run is its deadline. Its action cannot be retried while it waits.
 
-A `Wait` cannot be the undo of another step. A `Wait` inside a `Conditional` branch cannot park, since the branch runs inside one attempt: it fails the branch, and the failure shows at run time, not at save. Put the `Wait` at the top level of the workflow. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
+A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch runs inside one attempt and cannot park it. Both are refused at save. Put the `Wait` among the workflow's own steps. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
 
 ### Writing a trigger in a module
 
@@ -774,7 +776,7 @@ The same response also carries the tenant's last 24 hours, whatever the page or 
 | `summary` | One line saying the same. |
 | `workflows` | The rate and verdict per workflow that ran in the last 24 hours, by name, at most 100. |
 
-`outcome` is `ok` for Succeeded, `warn` for PartiallyFailed and `bad` for Failed. Pending, running and cancelled runs are listed with their own `status`, have a null `outcome`, and are left out of the rate. The verdict is `ok` at 90 percent and up, `warn` at 70 percent and up, otherwise `bad`. A tenant with no finished run in the last 24 hours is `ok`. The thresholds are `WorkflowHealthRules.OkAtOrAbovePercent` and `WarnAtOrAbovePercent`, and nothing else in the code states them. The reads group on the indexed `CreatedAt` and `Status`, so no run is loaded to count it.
+`outcome` is `ok` for Succeeded, `warn` for PartiallyFailed and `bad` for Failed. Pending, running, parked and cancelled runs are listed with their own `status`, have a null `outcome`, and are left out of the rate. The verdict is `ok` at 90 percent and up, `warn` at 70 percent and up, otherwise `bad`. A tenant with no finished run in the last 24 hours is `ok`. The thresholds are `WorkflowHealthRules.OkAtOrAbovePercent` and `WarnAtOrAbovePercent`, and nothing else in the code states them. The reads group on the indexed `CreatedAt` and `Status`, so no run is loaded to count it.
 
 `GET /api/workflow-runs` also takes `range` (`24h`, `7d` or `30d`), or `from` and `to`, and `series` (`hour` or `day`), the same as `GET /api/contents/counts`. `statusCounts` then counts the runs created in that window under the same `contentId` and `workflowId` filters, and the response adds `window`, `previousStatusCounts` (the window of the same length before it, for a delta) and, with `series`, `series`: one entry per bucket with `start`, `total` and `counts` by status. The runs listed are not narrowed by the window. A window is at most 90 days and a series at most 200 buckets, 400 past either. `from` and `to` are ISO 8601, read as UTC when they have no zone. With `changedSince` the window is ignored, not even checked, and no counts are returned, as before.
 

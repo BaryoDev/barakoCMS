@@ -1,7 +1,8 @@
--- Index workflow_runs on the key a parked run waits on.
+-- Index workflow_runs on the key a parked run waits on, for the runs that are parked.
 --
 -- A Wait step parks its run, and an entry changing state wakes the runs parked on that entry with one
--- read by the entry's key. With this index the read goes straight to them. Core declares it, and
+-- read by the entry's key. The index holds only the parked runs, so it stays small however many
+-- runs have finished, and the read goes straight to them. Core declares it, and
 -- Marten creates it only where the table does not yet exist: the app runs AutoCreate.CreateOnly,
 -- which adds a missing object and never alters one that is there. Without this file an upgraded
 -- database still answers, but every state change reads every run.
@@ -20,4 +21,5 @@
 -- barako:no-transaction
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS mt_doc_workflow_runs_idx_parked_key
-    ON public.mt_doc_workflow_runs USING btree ((data ->> 'ParkedKey'));
+    ON public.mt_doc_workflow_runs USING btree ((data ->> 'ParkedKey'), tenant_id)
+    WHERE (data ->> 'ParkedKey') IS NOT NULL;

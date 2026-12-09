@@ -28,26 +28,40 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
 {
     private const int Tries = 3;
 
+    /// <summary>The runs read for one signal in one query.</summary>
+    private const int PageSize = 500;
+
     public async Task<int> SignalAsync(string kind, string key, string? value, DateTimeOffset? occurredAt, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(key)) return 0;
 
-        List<Guid> ids;
+        var trigger = services.GetServices<IWorkflowWaitTrigger>()
+            .FirstOrDefault(t => string.Equals(t.Kind, kind, StringComparison.Ordinal));
+
+        // Every run parked on the key, a page at a time, before any is resumed so the pages do not
+        // shift under the read. None is dropped: a key with more waiting runs than a page is read to its end.
+        var ids = new List<Guid>();
         await using (var read = store.QuerySession(scope.TenantId))
         {
-            ids = [.. await read.Query<WorkflowRun>()
-                .Where(r => r.ParkedKey == key)
-                .OrderBy(r => r.CreatedAt)
-                .Take(WorkflowWaitLimits.MaxSignalFanOut)
-                .Select(r => r.Id)
-                .ToListAsync(ct)];
+            for (var page = 0; ; page++)
+            {
+                var batch = await read.Query<WorkflowRun>()
+                    .Where(r => r.ParkedKey == key)
+                    .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
+                    .Skip(page * PageSize).Take(PageSize)
+                    .Select(r => r.Id)
+                    .ToListAsync(ct);
+
+                ids.AddRange(batch);
+                if (batch.Count < PageSize) break;
+            }
         }
 
         var resumed = 0;
 
         foreach (var id in ids)
         {
-            if (await ResumeAsync(id, WorkflowResume.ConditionMet, wait => Accepts(wait, kind, key, value, occurredAt), ct))
+            if (await ResumeAsync(id, WorkflowResume.ConditionMet, wait => Matches(wait, kind, key), ct, (wait, token) => Accepts(trigger, wait, value, occurredAt, token)))
             {
                 resumed++;
             }
@@ -61,19 +75,30 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
         return resumed;
     }
 
-    private static bool Accepts(WorkflowWait wait, string kind, string key, string? value, DateTimeOffset? occurredAt) =>
+    private static bool Matches(WorkflowWait wait, string kind, string key) =>
         wait.ResumedBy is null
         && string.Equals(wait.Kind, kind, StringComparison.Ordinal)
-        && string.Equals(wait.Key, key, StringComparison.Ordinal)
-        && (wait.Expect is null || string.Equals(wait.Expect, value, StringComparison.OrdinalIgnoreCase))
-        && (occurredAt is not { } at || wait.ParkedAt is not { } parked || at >= parked);
+        && string.Equals(wait.Key, key, StringComparison.Ordinal);
+
+    /// <summary>
+    /// A trigger that reads the truth settles it: the run resumes when the condition holds now. Any
+    /// other is trusted on the value and the time of the signal.
+    /// </summary>
+    private static async Task<bool> Accepts(IWorkflowWaitTrigger? trigger, WorkflowWait wait, string? value, DateTimeOffset? occurredAt, CancellationToken ct)
+    {
+        if (trigger is { ChecksCurrentState: true }) return await trigger.IsMetAsync(wait, ct);
+
+        return (wait.Expect is null || string.Equals(wait.Expect, value, StringComparison.OrdinalIgnoreCase))
+            && (occurredAt is not { } at || wait.ParkedAt is not { } parked || at >= parked);
+    }
 
     /// <summary>
     /// Resumes the parked attempt of one run when <paramref name="accepts"/> says its wait is the one.
     /// </summary>
     /// <returns>True only for the call whose write landed.</returns>
     internal async Task<bool> ResumeAsync(
-        Guid runId, WorkflowResume why, Func<WorkflowWait, bool> accepts, CancellationToken ct)
+        Guid runId, WorkflowResume why, Func<WorkflowWait, bool> accepts, CancellationToken ct,
+        Func<WorkflowWait, CancellationToken, Task<bool>>? confirm = null)
     {
         for (var tries = 0; tries < Tries; tries++)
         {
@@ -83,6 +108,7 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
             var attempt = run?.Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked);
 
             if (run is null || attempt?.Wait is not { } wait || !accepts(wait)) return false;
+            if (confirm is not null && !await confirm(wait, ct)) return false;
             if (!run.Resume(attempt, why, DateTimeOffset.UtcNow)) return false;
 
             session.Update(run);
