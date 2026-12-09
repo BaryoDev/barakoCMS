@@ -1099,6 +1099,8 @@ public class PasskeyTests
         var person = await PersonAsync();
         using var key = await RegisterAsync(person);
         var id = (await InSessionAsync(s => s.Query<PasskeyCredential>().SingleAsync(c => c.UserId == person.UserId, Ct))).Id;
+        // The registration above leaves its spent challenge; the locked start must add none.
+        var challengesBefore = await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct));
         await InSessionAsync(async s =>
         {
             var user = await s.LoadAsync<User>(person.UserId, Ct);
@@ -1116,7 +1118,7 @@ public class PasskeyTests
         start.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await start.Content.ReadAsStringAsync(Ct)).Should().Contain("Account is locked");
         delete.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
+        (await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(challengesBefore);
         (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(1);
     }
 
