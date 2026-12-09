@@ -914,7 +914,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 foreach (var element in branch.RootElement.EnumerateArray())
                 {
                     if (element.ValueKind == System.Text.Json.JsonValueKind.Object
-                        && element.EnumerateObject().Any(p => string.Equals(p.Name, "onFailure", StringComparison.OrdinalIgnoreCase)))
+                        && element.EnumerateObject().Any(p => string.Equals(NameOf(p), "onFailure", StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Errors.Add(new ValidationError
                         {
@@ -965,11 +965,10 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                     if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
                     {
                         var type = element.EnumerateObject()
-                            .FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
+                            .FirstOrDefault(p => string.Equals(NameOf(p), "type", StringComparison.OrdinalIgnoreCase)).Value;
                         var field = $"{fieldPrefix}.parameters.{name}[{child}]";
 
-                        if (type.ValueKind == System.Text.Json.JsonValueKind.String
-                            && string.Equals(type.GetString(), "Wait", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(TextOf(type), "Wait", StringComparison.OrdinalIgnoreCase))
                         {
                             result.Errors.Add(new ValidationError
                             {
@@ -1098,8 +1097,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private void RefuseUnknownBranchChild(
         System.Text.Json.JsonElement element, string field, WorkflowValidationResult result, BranchTypeBudget budget)
     {
-        var typeValue = element.EnumerateObject().FirstOrDefault(p => p.NameEquals("Type")).Value;
-        var type = typeValue.ValueKind == System.Text.Json.JsonValueKind.String ? typeValue.GetString() : null;
+        var type = TextOf(element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Type").Value);
 
         if (string.IsNullOrWhiteSpace(type) || !_pluginRegistry.IsActionRegistered(type))
         {
@@ -1122,17 +1120,17 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
         if (!CarriesBranches(type)) return;
 
-        var parametersValue = element.EnumerateObject().FirstOrDefault(p => p.NameEquals("Parameters")).Value;
+        var parametersValue = element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Parameters").Value;
         if (parametersValue.ValueKind != System.Text.Json.JsonValueKind.Object) return;
 
         // Only the branches are read: any other parameter may hold text that cannot be read as a string.
         var nested = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in parametersValue.EnumerateObject())
         {
-            if (property.Value.ValueKind == System.Text.Json.JsonValueKind.String
-                && ConditionalBranches.Contains(property.Name, StringComparer.OrdinalIgnoreCase))
+            var key = NameOf(property);
+            if (key is not null && ConditionalBranches.Contains(key, StringComparer.OrdinalIgnoreCase) && TextOf(property.Value) is { } text)
             {
-                nested[property.Name] = property.Value.GetString() ?? string.Empty;
+                nested[key] = text;
             }
         }
 
@@ -1142,15 +1140,44 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// <summary>Whether a child action in a branch is a Request that names a <c>ResumeOn</c>, in any casing.</summary>
     private static bool ResumesOnCallback(System.Text.Json.JsonElement child)
     {
-        var json = System.Text.Json.JsonValueKind.Object;
-        var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
-        if (type.ValueKind != System.Text.Json.JsonValueKind.String
-            || !string.Equals(type.GetString(), "Request", StringComparison.OrdinalIgnoreCase)) return false;
+        var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(NameOf(p), "type", StringComparison.OrdinalIgnoreCase)).Value;
+        if (!string.Equals(TextOf(type), "Request", StringComparison.OrdinalIgnoreCase)) return false;
 
-        var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "parameters", StringComparison.OrdinalIgnoreCase)).Value;
-        return parameters.ValueKind == json
-            && parameters.EnumerateObject().Any(p => string.Equals(p.Name, "ResumeOn", StringComparison.OrdinalIgnoreCase)
-                && p.Value.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()));
+        var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(NameOf(p), "parameters", StringComparison.OrdinalIgnoreCase)).Value;
+        return parameters.ValueKind == System.Text.Json.JsonValueKind.Object
+            && parameters.EnumerateObject().Any(p => string.Equals(NameOf(p), "ResumeOn", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(TextOf(p.Value)));
+    }
+
+    /// <summary>
+    /// A property's name, or null when it holds half of a surrogate pair. Such text parses, and
+    /// reading it as a string throws.
+    /// </summary>
+    private static string? NameOf(System.Text.Json.JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A string value's text, or null when it is not a string or holds half of a surrogate pair.</summary>
+    private static string? TextOf(System.Text.Json.JsonElement value)
+    {
+        if (value.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

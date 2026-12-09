@@ -342,6 +342,66 @@ public class WorkflowSchemaValidatorTests
         Assert.Contains(deep.Errors, e => e.Field == "actions[0].parameters.ThenActions[0].parameters.ThenActions[0].type");
     }
 
+    // The branches below hold the JSON escape for half of a surrogate pair, not the character. It
+    // parses, and reading it as a string throws.
+
+    [Fact]
+    public void A_lone_surrogate_in_a_branch_childs_property_name_is_read_without_throwing()
+    {
+        var branch = """[{"Type":"Email","\ud83d":"x","onFailure":"Continue","Parameters":{"To":"a@b.c","Subject":"s","Body":"b"}}]""";
+        var step = new WorkflowAction { Type = "Conditional", Parameters = new() { ["ThenActions"] = branch } };
+
+        var result = ValidatedWithoutThrowing(step);
+
+        Assert.Contains(result.Errors, e => e.Field == "actions[0].parameters.ThenActions[0].onFailure");
+    }
+
+    [Fact]
+    public void A_lone_surrogate_in_a_branch_childs_type_is_refused_as_a_missing_type()
+    {
+        var step = new WorkflowAction { Type = "Conditional", Parameters = new() { ["ElseActions"] = """[{"Type":"\ud83d"}]""" } };
+
+        var result = ValidatedWithoutThrowing(step);
+
+        Assert.Contains(result.Errors, e => e.Field == "actions[0].parameters.ElseActions[0].type" && e.Message == "Action type is required");
+    }
+
+    [Theory]
+    [InlineData("""[{"Type":"Wait","\ud83d":"x","Parameters":{"Delay":"1h"}}]""", "A Wait cannot be inside a branch")]
+    [InlineData("""[{"Type":"Wait\ud83d","Parameters":{"Delay":"1h"}}]""", "Action type is required")]
+    public void A_lone_surrogate_in_a_Wait_inside_a_branch_is_read_without_throwing(string branch, string message)
+    {
+        var step = new WorkflowAction { Type = "Conditional", Parameters = new() { ["ThenActions"] = branch } };
+
+        var result = ValidatedWithoutThrowing(step);
+
+        Assert.Contains(result.Errors, e => e.Field == "actions[0].parameters.ThenActions[0].type" && e.Message.StartsWith(message));
+    }
+
+    [Fact]
+    public void A_lone_surrogate_in_a_Request_OnTimeout_childs_ResumeOn_is_read_without_throwing()
+    {
+        var branch = """[{"Type":"Request","Parameters":{"Url":"https://hooks.example.com/x","ResumeOn":"\ud83d"}}]""";
+        var step = new WorkflowAction
+        {
+            Type = "Request",
+            Parameters = new() { ["Url"] = "https://hooks.example.com/x", ["OnTimeout"] = branch },
+        };
+
+        ValidatedWithoutThrowing(step);
+    }
+
+    private WorkflowValidationResult ValidatedWithoutThrowing(WorkflowAction step)
+    {
+        WorkflowValidationResult? result = null;
+
+        var error = Record.Exception(() => result = _validator.Validate(WorkflowWith(step)));
+
+        Assert.Null(error);
+        Assert.NotNull(result);
+        return result;
+    }
+
     [Theory]
     [InlineData("not json")]
     [InlineData("{\"Type\":\"Bogus\"}")]
