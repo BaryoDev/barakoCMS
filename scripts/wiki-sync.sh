@@ -177,7 +177,7 @@ is_excluded() {
 TRACKED_LIST=$(git -C "$REPO_ROOT" -c core.quotepath=false ls-files -- ':(glob)docs/*.md' 2>/dev/null) \
   || die "$REPO_ROOT is not a git checkout, so the tracked docs cannot be listed"
 
-is_tracked() { printf '%s\n' "$TRACKED_LIST" | grep -qxF -- "docs/$1"; }
+is_tracked() { printf '%s\n' "$TRACKED_LIST" | grep -xF -- "docs/$1" >/dev/null; }
 
 PAGES=()
 SKIPPED=()

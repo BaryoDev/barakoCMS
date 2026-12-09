@@ -56,6 +56,7 @@ internal class UpdateFieldAction : IWorkflowAction
     private readonly IContentLifecycleRunner _lifecycle;
     private readonly ILogger<UpdateFieldAction> _logger;
     private readonly IFileStore? _files;
+    private readonly IServiceProvider? _services;
 
     /// <summary>
     /// Creates a new UpdateFieldAction.
@@ -65,8 +66,10 @@ internal class UpdateFieldAction : IWorkflowAction
         IContentWriter contentWriter,
         IContentLifecycleRunner lifecycle,
         ILogger<UpdateFieldAction> logger,
-        IFileStore? files = null)
+        IFileStore? files = null,
+        IServiceProvider? services = null)
     {
+        _services = services;
         _session = session;
         _contentWriter = contentWriter;
         _lifecycle = lifecycle;
@@ -80,6 +83,59 @@ internal class UpdateFieldAction : IWorkflowAction
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    /// <summary>
+    /// The refusal for a field that is a token, or a numbered field written with a different value,
+    /// or null. Both are permanent: the same field and value fail on every retry.
+    /// </summary>
+    private async Task<WorkflowActionResult?> TokenOrNumberRefusalAsync(
+        string field, Dictionary<string, object> data, barakoCMS.Models.Content targetContent, CancellationToken ct)
+    {
+        // Permanent: the field is a token on every retry. Checked whatever the value, a missing
+        // one included, since an entry with no stream is written below without the writer that
+        // would put the stored token back.
+        var tokenKey = field.StartsWith("data.", StringComparison.OrdinalIgnoreCase) ? field.Substring(5) : field;
+
+        barakoCMS.Models.FieldDefinition? token;
+        barakoCMS.Models.ContentTypeDefinition? definition;
+        try
+        {
+            definition = await barakoCMS.Infrastructure.Services.AccountContentTypes.ResolveAsync(_session, targetContent.ContentType, ct);
+            token = definition?.Fields.FirstOrDefault(
+                f => f is not null
+                     && string.Equals(f.Name, tokenKey, StringComparison.OrdinalIgnoreCase)
+                     && barakoCMS.Core.Validation.TokenFields.IsToken(f.Type));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load the content type for field {Field}", field);
+            return WorkflowActionResult.Failure($"Could not read the content type of content {targetContent.Id} ({ex.GetType().Name}).");
+        }
+
+        if (token is not null)
+        {
+            return WorkflowActionResult.PermanentFailure(
+                $"Field '{token.Name}' is a token, which the server generates, so a workflow cannot write it.");
+        }
+
+        // The entry's number is written once, on create, as update and rollback keep it.
+        // Permanent: the same value differs on every retry.
+        if (definition is not null
+            && barakoCMS.Infrastructure.Services.ContentValidatorService.KeepStoredNumber(
+                definition, data, targetContent, refuseDifferent: true) is { } numbered)
+        {
+            return WorkflowActionResult.PermanentFailure(numbered);
+        }
+
+        return null;
+    }
+
     /// <remarks>
     /// Every early exit below used to be a bare <c>return</c> inside a catch-and-log-everything
     /// try block, so a missing Field, a target that does not exist, or a write that genuinely
@@ -91,7 +147,7 @@ internal class UpdateFieldAction : IWorkflowAction
     /// with a thrown exception it does not catch here (see its own remarks on
     /// <see cref="WorkflowActionResult"/>: an action that throws is still recorded as a failure).
     /// </remarks>
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         var targetIdStr = parameters.GetValueOrDefault("TargetId");
         var field = parameters.GetValueOrDefault("Field");
@@ -158,6 +214,11 @@ internal class UpdateFieldAction : IWorkflowAction
 
         if (WrongTypeRefusal(parameters, targetContent) is { } wrongType) return wrongType;
 
+        // A run that acts as a user writes only what that user may write to this entry.
+        if (runAs is { } user
+            && await ScheduledRunIdentity.UpdateRefusalAsync(_services, _session, user, targetContent, field, value, ct) is { } denied)
+            return WorkflowActionResult.PermanentFailure(denied);
+
         if (idempotencyKey is not null && marker is not null && marker.Attempt == attemptNumber)
         {
             _logger.LogInformation(
@@ -193,7 +254,7 @@ internal class UpdateFieldAction : IWorkflowAction
         {
             if (Enum.TryParse<barakoCMS.Models.ContentStatus>(value, true, out var newStatus))
             {
-                events.Add(new barakoCMS.Events.ContentStatusChanged(targetContent.Id, newStatus, content.LastModifiedBy, DateTime.UtcNow));
+                events.Add(new barakoCMS.Events.ContentStatusChanged(targetContent.Id, newStatus, runAs ?? content.LastModifiedBy, DateTime.UtcNow));
             }
         }
         else
@@ -204,44 +265,7 @@ internal class UpdateFieldAction : IWorkflowAction
             dataChanged = true;
         }
 
-        if (dataChanged)
-        {
-            // Permanent: the field is a token on every retry. Checked whatever the value, a missing
-            // one included, since an entry with no stream is written below without the writer that
-            // would put the stored token back.
-            var tokenKey = field.StartsWith("data.", StringComparison.OrdinalIgnoreCase) ? field.Substring(5) : field;
-
-            barakoCMS.Models.FieldDefinition? token;
-            barakoCMS.Models.ContentTypeDefinition? definition;
-            try
-            {
-                definition = await barakoCMS.Infrastructure.Services.AccountContentTypes.ResolveAsync(_session, targetContent.ContentType, ct);
-                token = definition?.Fields.FirstOrDefault(
-                    f => f is not null
-                         && string.Equals(f.Name, tokenKey, StringComparison.OrdinalIgnoreCase)
-                         && barakoCMS.Core.Validation.TokenFields.IsToken(f.Type));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to load the content type for field {Field}", field);
-                return WorkflowActionResult.Failure($"Could not read the content type of content {targetContent.Id} ({ex.GetType().Name}).");
-            }
-
-            if (token is not null)
-            {
-                return WorkflowActionResult.PermanentFailure(
-                    $"Field '{token.Name}' is a token, which the server generates, so a workflow cannot write it.");
-            }
-
-            // The entry's number is written once, on create, as update and rollback keep it.
-            // Permanent: the same value differs on every retry.
-            if (definition is not null
-                && barakoCMS.Infrastructure.Services.ContentValidatorService.KeepStoredNumber(
-                    definition, data, targetContent, refuseDifferent: true) is { } numbered)
-            {
-                return WorkflowActionResult.PermanentFailure(numbered);
-            }
-        }
+        if (dataChanged && await TokenOrNumberRefusalAsync(field, data, targetContent, ct) is { } refused) return refused;
 
         if (dataChanged && value is not null)
         {
@@ -350,7 +374,7 @@ internal class UpdateFieldAction : IWorkflowAction
             // Data is replaced wholesale by Content.Apply(ContentUpdated, ...), so this carries
             // the field just set alongside everything already on the document.
             events.Insert(0, new barakoCMS.Events.ContentUpdated(
-                targetContent.Id, data, content.LastModifiedBy, targetContent.SearchText, DateTime.UtcNow));
+                targetContent.Id, data, runAs ?? content.LastModifiedBy, targetContent.SearchText, DateTime.UtcNow));
         }
 
         if (events.Count == 0)
@@ -369,7 +393,7 @@ internal class UpdateFieldAction : IWorkflowAction
             try
             {
                 refusals = await _lifecycle.RunBeforeSaveAsync(
-                    targetContent.ContentType, targetContent.Id, data, targetContent.Data, content.LastModifiedBy, ct);
+                    targetContent.ContentType, targetContent.Id, data, targetContent.Data, runAs ?? content.LastModifiedBy, ct);
             }
             catch (Exception ex)
             {

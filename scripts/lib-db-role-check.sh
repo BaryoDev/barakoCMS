@@ -136,7 +136,7 @@ assert_public_owned_by_app_role() {
 assert_extensions_and_no_extension_errors() {
   local names logs
   names="$(owner_sql "select extname from pg_extension;")" || fail "could not read pg_extension"
-  printf '%s\n' "$names" | grep -qx 'pg_stat_statements' || fail "pg_stat_statements is not installed"
+  printf '%s\n' "$names" | grep -x 'pg_stat_statements' >/dev/null || fail "pg_stat_statements is not installed"
   logs="$(mktemp)"
   dc logs --no-color "$CHECK_API" > "$logs" 2>&1 || true
   if grep -qE 'permission denied for database|permission denied to create extension|must be owner of extension' "$logs"; then
@@ -216,7 +216,7 @@ assert_hand_made_table_reaches_app_role() {
   refusal="$(printf '%s\n' "select 1;" | app_psql "$wrong" 2>&1 > /dev/null)" || rc=$?
   [ "$rc" -ne 0 ] || fail "the app role signed in over the network with a wrong password, so the check above proves nothing"
   # Only the expected refusal counts: a docker or network failure would also exit non-zero.
-  if printf '%s' "$refusal" | grep -q 'password authentication failed'; then
+  if printf '%s' "$refusal" | grep 'password authentication failed' >/dev/null; then
     printf 'a wrong password was refused with the expected authentication failure\n'
   else
     fail "the wrong password failed, but not with 'password authentication failed' (docker or network error?)"

@@ -126,7 +126,7 @@ echo '[{"id":"CVE-2099-0001","package":"libfake","reason":"no such day","expires
 bash "$gate" trivy "$d/img-high.json" "$d/allow-baddate.json" $today > /dev/null 2>&1;    check "expiry 2026-13-45"                  fail $?
 bash "$gate" trivy "$d/img-clean.json" "$d/allow-baddate2.json" $today > /dev/null 2>&1;  check "expiry 2026-02-30, nothing matches" fail $?
 err=$(bash "$gate" trivy "$d/img-clean.json" "$d/allow-baddate.json" $today 2>&1)
-printf '%s\n' "$err" | grep -q 'CVE-2099-0001 (libfake) has the impossible expiry date 2026-13-45'
+printf '%s\n' "$err" | grep 'CVE-2099-0001 (libfake) has the impossible expiry date 2026-13-45' >/dev/null
 check "impossible date names the entry" pass $?
 
 # A High with a fix whose id or package is empty, or holds a newline or tab, must fail the gate
@@ -274,18 +274,18 @@ printf 'services:\n  a:\n    image: nginx:1\n' > "$d/lc1/quickstart/docker-compo
 printf 'spec:\n  containers:\n    - image: busybox:1\n' > "$d/lc1/k8s/sub/job.yml"
 out=$(bash "$lst" "$d/lc1" 2>/dev/null); rc=$?
 eq "$rc" 0;                                                         check "defaults resolve, own images skipped" pass $?
-printf '%s\n' "$out" | grep -qx 'postgres:16';                      check "variable with a default is scanned"   pass $?
-printf '%s\n' "$out" | grep -qx 'redis@sha256:aaaa';                check "digest reference"                     pass $?
-printf '%s\n' "$out" | grep -qx 'caddy:2';                          check "docker-compose*.yaml is read"         pass $?
-printf '%s\n' "$out" | grep -qx 'busybox:1';                        check "k8s .yml in a subfolder is read"      pass $?
-! printf '%s\n' "$out" | grep -qi 'baryodev';                       check "own images are not listed"            pass $?
+printf '%s\n' "$out" | grep -x 'postgres:16' >/dev/null;                      check "variable with a default is scanned"   pass $?
+printf '%s\n' "$out" | grep -x 'redis@sha256:aaaa' >/dev/null;                check "digest reference"                     pass $?
+printf '%s\n' "$out" | grep -x 'caddy:2' >/dev/null;                          check "docker-compose*.yaml is read"         pass $?
+printf '%s\n' "$out" | grep -x 'busybox:1' >/dev/null;                        check "k8s .yml in a subfolder is read"      pass $?
+! printf '%s\n' "$out" | grep -i 'baryodev' >/dev/null;                       check "own images are not listed"            pass $?
 printf 'services:\n  a:\n    image: foo/bar:%s\n  b:\n    image: postgres:16\n' '${TAG}' > "$d/lc2/docker-compose.yml"
 err=$(bash "$lst" "$d/lc2" 2>&1 >/dev/null); rc=$?
 ! eq "$rc" 0;                                                       check "variable with no default fails"       pass $?
-printf '%s' "$err" | grep -q 'docker-compose.yml' && printf '%s' "$err" | grep -qF 'foo/bar:${TAG}'
+printf '%s' "$err" | grep 'docker-compose.yml' >/dev/null && printf '%s' "$err" | grep -F 'foo/bar:${TAG}' >/dev/null
 check "the error names the file and the image" pass $?
 out=$(bash "$lst" "$d/lc2" 2>/dev/null)
-printf '%s\n' "$out" | grep -qx 'postgres:16';                      check "the rest is still listed"             pass $?
+printf '%s\n' "$out" | grep -x 'postgres:16' >/dev/null;                      check "the rest is still listed"             pass $?
 bash "$lst" "$d/lc3" > /dev/null 2>&1;                               check "no files at all"                      fail $?
 bash "$lst" "$here/.." > /dev/null 2>&1;                             check "this repository's compose files"      pass $?
 
@@ -318,10 +318,10 @@ for want in "no-read-only: missing read_only" "no-cap-drop: missing cap_drop ALL
             "cap-add-sys-admin: undoes hardening with cap_add SYS_ADMIN" \
             "seccomp-unconfined: undoes hardening with security_opt" \
             "apparmor-unconfined: undoes hardening with security_opt" "docker-socket: mounts the Docker socket"; do
-  printf '%s' "$err" | grep -qF "bad.yml, service $want";           check "names the file, service and option: ${want%%:*}" pass $?
+  printf '%s' "$err" | grep -F "bad.yml, service $want" >/dev/null;           check "names the file, service and option: ${want%%:*}" pass $?
 done
-! printf '%s' "$err" | grep -q 'service one-shot-still-needs-read-only: missing a healthcheck'; check "the one-shot label exempts the healthcheck only" pass $?
-! printf '%s' "$err" | grep -qE 'service (with-tmpfs|plain|one-shot):'; check "good services are not reported" pass $?
+! printf '%s' "$err" | grep 'service one-shot-still-needs-read-only: missing a healthcheck' >/dev/null; check "the one-shot label exempts the healthcheck only" pass $?
+! printf '%s' "$err" | grep -E 'service (with-tmpfs|plain|one-shot):' >/dev/null; check "good services are not reported" pass $?
 # The operator's own env file: a limit at 0 or -1 removes the limit, and compose cannot refuse it.
 base_env="$d/ch-base.env"
 cp "$here/../.env.prod.example" "$base_env"

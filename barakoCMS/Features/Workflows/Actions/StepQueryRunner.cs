@@ -9,7 +9,8 @@ namespace barakoCMS.Features.Workflows.Actions;
 
 /// <summary>
 /// What a step that runs a saved query shares: finding the query in the run's own tenant, binding
-/// its parameters from the run, and running it as the user behind the event.
+/// its parameters from the run, and running it as the user behind the event, or as the user a run on
+/// a clock acts as.
 /// </summary>
 /// <remarks>
 /// One place for it, so the Query step and the ForEach step read the same way. Two copies would
@@ -47,9 +48,10 @@ internal sealed class StepQueryRunner(
             return new Ran(slug, definition, null, WorkflowActionResult.Failure($"Query '{slug}': {problem}"));
         }
 
-        var actor = variables is IWorkflowActor source
-            ? await source.ActorOfAsync(context.Content, context.TriggerEvent, context.EventSequence, ct)
-            : Guid.Empty;
+        var actor = context.RunAs
+            ?? (variables is IWorkflowActor source
+                ? await source.ActorOfAsync(context.Content, context.TriggerEvent, context.EventSequence, ct)
+                : Guid.Empty);
 
         QueryResult result;
         try

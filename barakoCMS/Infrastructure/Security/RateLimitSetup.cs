@@ -29,6 +29,7 @@ internal sealed record NamedRateLimit(string Name, RateLimitWindow Window, RateL
 
 /// <summary>The rate limits read from the <c>RateLimiting</c> section, validated.</summary>
 /// <param name="RendererKey">Null when no renderer key is configured, which means no renderer partition.</param>
+/// <param name="AuthRenderer">Null when the shared sign-in ceiling is off, which is the default.</param>
 /// <param name="Delivery">Null when not configured, which leaves public delivery on the global limit alone.</param>
 /// <param name="ApiKey">Null when not configured, which means an API key has no quota of its own.</param>
 internal sealed record RateLimitSettings(
@@ -45,14 +46,14 @@ internal sealed record RateLimitSettings(
     RateLimitWindow Lookup,
     RateLimitWindow LookupReference,
     RateLimitWindow Refresh,
-    RateLimitWindow AuthRenderer,
+    RateLimitWindow? AuthRenderer,
     RateLimitWindow RegistrationRenderer)
 {
     public override string ToString() =>
         $"RateLimitSettings {{ Global = {Global}, Auth = {Auth}, Batch = {Batch}, "
       + $"Registration = {Registration}, RendererKey = {(RendererKey is null ? "unset" : "set")}, Renderer = {Renderer}, SiteShare = {SiteShare}, "
       + $"Delivery = {Delivery?.ToString() ?? "unset"}, ApiKey = {ApiKey?.ToString() ?? "unset"}, Policies = [{string.Join(", ", Policies)}], "
-      + $"Lookup = {Lookup}, LookupReference = {LookupReference}, AuthRenderer = {AuthRenderer}, "
+      + $"Lookup = {Lookup}, LookupReference = {LookupReference}, AuthRenderer = {AuthRenderer?.ToString() ?? "off"}, "
       + $"RegistrationRenderer = {RegistrationRenderer} }}";
 }
 
@@ -76,11 +77,12 @@ internal sealed record RateLimitSettings(
 /// submission policy can count it per visitor behind a renderer, under <c>Registration:Renderer</c>.
 /// </para>
 /// <para>
-/// The auth policy is the exception, and it carries its own ceiling. A renderer signs viewers in from
-/// its own address, so counting by socket IP put every viewer of its sites in one bucket. A request with
-/// the renderer key and one valid <see cref="VisitorIpHeader"/> is counted per visitor instead, and all
-/// of those together are counted against <c>Auth:Renderer</c>, so a leaked key cannot spread guesses over
-/// invented addresses past that ceiling. Without the key, or without a valid visitor, it is the socket IP.
+/// The auth policy is the exception. A renderer signs viewers in from its own address, so counting by
+/// socket IP put every viewer of its sites in one bucket. A request with the renderer key and one valid
+/// <see cref="VisitorIpHeader"/> is counted per visitor instead, on that visitor's own bucket, as a
+/// direct sign-in is counted by its address. Without the key, or without a valid visitor, it is the
+/// socket IP. An operator who wants to bound a leaked key can set <c>Auth:Renderer</c>, a ceiling all
+/// of a renderer's visitors are counted against together. It is off until its <c>PermitLimit</c> is set.
 /// </para>
 /// <para>
 /// The site share policy is per tenant and per visitor. barakoPress redeems share links server side,
@@ -154,11 +156,12 @@ internal static class RateLimitSetup
     public static readonly RateLimitWindow DefaultAuth = new(5, 15 * 60, 0);
 
     /// <summary>
-    /// Every sign-in attempt a renderer makes for its visitors, together. The per-visitor bucket is
-    /// <c>Auth</c>; this one bounds what a holder of the renderer key can try across visitor addresses
-    /// it makes up.
+    /// The window of the opt-in sign-in ceiling, which counts every attempt a renderer makes for its
+    /// visitors together. The per-visitor bucket is <c>Auth</c>; the ceiling bounds what a holder of the
+    /// renderer key can try across visitor addresses it makes up. A <c>PermitLimit</c> of 0 is off.
     /// </summary>
-    public static readonly RateLimitWindow DefaultAuthRenderer = new(100, 15 * 60, 0);
+    public static readonly RateLimitWindow DefaultAuthRenderer = new(0, 15 * 60, 0);
+
     /// <summary>
     /// A refresh cannot be used to guess a password, and the console refreshes silently on every page
     /// load, so it is counted apart from login. A request with no refresh cookie is still counted.
@@ -170,7 +173,7 @@ internal static class RateLimitSetup
     /// <summary>
     /// The registrations a renderer may make for one tenant's visitors, together, when that tenant's
     /// submission policy counts per visitor. It bounds a holder of the renderer key over made-up
-    /// addresses, as <see cref="DefaultAuthRenderer"/> does for sign-in.
+    /// addresses, as the <c>Auth:Renderer</c> ceiling can for sign-in.
     /// </summary>
     public static readonly RateLimitWindow DefaultRegistrationRenderer = new(100, 60 * 60, 0);
     public static readonly RateLimitWindow DefaultRenderer = new(1000, 60, 10);
@@ -255,7 +258,7 @@ internal static class RateLimitSetup
             Window(section, "Lookup", DefaultLookup),
             Window(section, "LookupReference", DefaultLookupReference),
             Window(section, "Refresh", DefaultRefresh),
-            Window(section, "Auth:Renderer", DefaultAuthRenderer),
+            CeilingWindow(section, "Auth:Renderer", DefaultAuthRenderer),
             Window(section, "Registration:Renderer", DefaultRegistrationRenderer));
     }
 
@@ -349,9 +352,9 @@ internal static class RateLimitSetup
             return;
         }
 
-        // One limiter for the whole renderer, shared by every visitor bucket it counts. Only a host
-        // with a renderer key can send a request that reaches it.
-        RateLimiter ceiling = new FixedWindowRateLimiter(Options(settings.AuthRenderer));
+        // The optional ceiling is one limiter for the whole renderer, shared by every visitor bucket it
+        // counts. Only a host with a renderer key can send a request that reaches it.
+        RateLimiter? ceiling = settings.AuthRenderer is { } window ? new FixedWindowRateLimiter(Options(window)) : null;
         options.AddPolicy(AuthPolicy, context => AuthPartition(context, settings.Auth, rendererKeyHash, ceiling));
     }
 
@@ -558,20 +561,24 @@ internal static class RateLimitSetup
     }
 
     /// <summary>
-    /// Sign-in attempts by the visitor a renderer names, held under the renderer's own ceiling, and
-    /// by socket IP for everyone else.
+    /// Sign-in attempts by the visitor a renderer names, and by socket IP for everyone else. When the
+    /// operator set a renderer ceiling, a visitor's attempts are also counted against it.
     /// </summary>
     /// <remarks>
     /// The visitor is counted by its /64 when it is IPv6, as a socket address is, since one subscriber
     /// holds a whole /64. A visitor's own bucket is spent before the ceiling is, so one visitor's
-    /// retries never use up the ceiling for the rest.
+    /// retries never use up the ceiling for the rest. With no ceiling the visitor has its own bucket
+    /// and nothing else.
     /// </remarks>
     internal static RateLimitPartition<string> AuthPartition(
-        HttpContext context, RateLimitWindow window, byte[] rendererKeyHash, RateLimiter rendererCeiling)
+        HttpContext context, RateLimitWindow window, byte[] rendererKeyHash, RateLimiter? rendererCeiling)
     {
         if (TrustedVisitorIp(context, rendererKeyHash) is { } visitor)
         {
             var key = $"auth|visitor|{ClientKey(System.Net.IPAddress.Parse(visitor))}";
+            if (rendererCeiling is null)
+                return RateLimitPartition.GetFixedWindowLimiter(key, _ => Options(window));
+
             return RateLimitPartition.Get(key, _ => new UnderCeilingLimiter(
                 new FixedWindowRateLimiter(PartitionerReplenished(window)), rendererCeiling));
         }
@@ -719,14 +726,27 @@ internal static class RateLimitSetup
         QueueLimit = window.QueueLimit,
     };
 
-    private static RateLimitWindow Window(IConfigurationSection section, string name, RateLimitWindow defaults)
+    /// <summary>
+    /// A limit that is off until its <c>PermitLimit</c> is set above zero. Null when off. The window and
+    /// the queue are checked either way, so a typo there stops the host as it does for any other limit.
+    /// </summary>
+    private static RateLimitWindow? CeilingWindow(IConfigurationSection section, string name, RateLimitWindow defaults)
+    {
+        var limit = Window(section, name, defaults, zeroMeansOff: true);
+        return limit.PermitLimit == 0 ? null : limit;
+    }
+
+    private static RateLimitWindow Window(
+        IConfigurationSection section, string name, RateLimitWindow defaults, bool zeroMeansOff = false)
     {
         var limit = new RateLimitWindow(
             Integer(section, name, nameof(RateLimitWindow.PermitLimit), defaults.PermitLimit),
             Integer(section, name, nameof(RateLimitWindow.WindowSeconds), defaults.WindowSeconds),
             Integer(section, name, nameof(RateLimitWindow.QueueLimit), defaults.QueueLimit));
 
-        if (limit.PermitLimit <= 0)
+        if (zeroMeansOff && limit.PermitLimit < 0)
+            throw Invalid(name, nameof(RateLimitWindow.PermitLimit), limit.PermitLimit, "cannot be negative. Zero turns the limit off");
+        if (!zeroMeansOff && limit.PermitLimit <= 0)
             throw Invalid(name, nameof(RateLimitWindow.PermitLimit), limit.PermitLimit, "must be greater than zero. A limit cannot be turned off by setting it to zero");
         if (limit.WindowSeconds <= 0)
             throw Invalid(name, nameof(RateLimitWindow.WindowSeconds), limit.WindowSeconds, "must be greater than zero");

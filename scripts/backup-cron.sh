@@ -156,7 +156,7 @@ schema_ready=0
 while true; do
     if PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$POSTGRES_HOST" -U "$POSTGRES_USER" \
         -d "$POSTGRES_DB" -tAc "select to_regclass('public.mt_doc_users') is not null" 2>/dev/null \
-        | grep -q '^t$'; then
+        | grep '^t$' >/dev/null; then
         schema_ready=1
         break
     fi
