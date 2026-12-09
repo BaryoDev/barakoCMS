@@ -6,18 +6,41 @@ Every class that needs the shared IntegrationTestFixture carries [Collection("In
 container and host), and xUnit runs the collections side by side. A class in IntegrationSerial runs
 alone, after the parallel ones, because it touches state the whole process shares.
 
-    python3 scripts/assign-test-collections.py            # rewrite the attributes and the definitions
-    python3 scripts/assign-test-collections.py --check    # exit 1 when they are out of date
+    python3 scripts/assign-test-collections.py              # place new or invalid classes, rewrite the generated files
+    python3 scripts/assign-test-collections.py --check      # exit 1 when something needs that
+    python3 scripts/assign-test-collections.py --rebalance  # rebalance every class from the recorded durations
 
-scripts/test-collections.json lists what stays serial (one reason per file) and the files that must
-share a collection because they share a static. Everything else is placed longest first on the
-collection with the least recorded work (scripts/test-class-durations.json). A class with no
-recorded duration goes to the lightest collection. With one collection the serial list is not used
-and every class goes to Integration1, so one fixture serves the whole process. The collection count is 2, or
-BARAKO_TEST_COLLECTIONS / --collections N when this script runs; it is written into
-BarakoCMS.Tests/IntegrationCollections.cs, because xUnit reads collection names at compile time.
+Placement is stable. A class that already carries a valid collection attribute keeps it, so adding
+or removing one class moves no other class, and two branches that each add a class still agree on
+the merged tree. Only a class that needs a placement gets one: a class with no [Collection]
+attribute (a test class, one with a [Fact] or [Theory], whose constructor takes IntegrationTestFixture), an attribute naming a collection that
+does not exist for the current count, or a class that breaks a rule below. Each goes to the
+collection with the least recorded work at that moment (scripts/test-class-durations.json, a class
+with no recorded duration counts as 1 second).
 
-It is 2: two hosts, each on its own Postgres container, run in one test process. What they would
+scripts/test-collections.json lists what stays serial (one reason per file) and the groups of files
+that must share a collection because they share a static. The rules:
+
+  - a class in a serial file is in IntegrationSerial. A class whose file leaves the list is placed
+    on the lightest parallel collection. A class whose file joins it is moved to IntegrationSerial.
+  - a together group is in one collection. A split group moves together to the collection where
+    most of its members already are, or to the lightest of the tied ones.
+  - with one collection the serial list is not used and every class goes to Integration1, so one
+    fixture serves the whole process.
+
+--check passes when every integration class has a valid attribute, those rules hold, and
+BarakoCMS.Tests/IntegrationCollections.cs and IntegrationClassLists.cs are current. It does not
+compare the placement with what --rebalance would give, so the load drifts as classes are added and
+removed. Run --rebalance now and then (it is the full greedy placement: longest first, each on the
+collection with the least recorded work) and commit the result on its own.
+
+The collection count is 2, or BARAKO_TEST_COLLECTIONS / --collections N when this script runs; it is
+written into BarakoCMS.Tests/IntegrationCollections.cs, because xUnit reads collection names at
+compile time. Changing the count makes the attributes that name a collection that no longer exists
+invalid, so they are placed again; the classes already on a collection that still exists stay (use
+--rebalance to spread them over the new count).
+
+The default is 2: two hosts, each on its own Postgres container, run in one test process. What they would
 share is kept per host (test hosts keep off the static logger and the process environment, and a host's
 permission expiry and metrics registry live in its own service provider), and a class that reaches what is still
 process-wide (FastEndpoints' job queues and service resolver, advisory lease test hooks, metrics
@@ -35,6 +58,7 @@ import os
 import pathlib
 import re
 import sys
+from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTS = ROOT / "BarakoCMS.Tests"
@@ -46,9 +70,21 @@ SERIAL = "IntegrationSerial"
 DEFAULT_COLLECTIONS = 2
 UNKNOWN_WEIGHT = 1.0
 
-ATTRIBUTE = re.compile(r'\[Collection\("(?:Sequential|Integration\d+|IntegrationSerial)"\)\]')
+ATTRIBUTE = re.compile(r'\[Collection\("(Sequential|Integration\w*)"\)\]')
 CLASS = re.compile(r"\b(?:class|record)\s+(\w+)")
 NAMESPACE = re.compile(r"^\s*namespace\s+([\w.]+)", re.M)
+TYPE = re.compile(r"^[ \t]*(?:\w+[ \t]+)*?(?:class|record|interface|struct)[ \t]+\w+", re.M)
+TEST_METHOD = re.compile(r"\[(?:Fact|Theory)\b")
+FIXTURE_CTOR = re.compile(r"\b(\w+)\s*\(\s*IntegrationTestFixture\s+\w+")
+
+
+class Found(NamedTuple):
+    path: pathlib.Path
+    name: str
+    full: str
+    start: int
+    end: int  # equal to start for a class with no attribute yet: the attribute is inserted there
+    current: str | None  # the collection the attribute names, None when there is none
 
 
 def source_files():
@@ -59,22 +95,42 @@ def source_files():
         yield path
 
 
+def unattributed(text, attributed):
+    """(class name, offset of the line that declares it) for every test class that takes the fixture and has no attribute."""
+    found = []
+    for name in dict.fromkeys(FIXTURE_CTOR.findall(text)):
+        if name in attributed:
+            continue
+        declared = re.search(rf"^[ \t]*(?:\w+[ \t]+)*?class[ \t]+{re.escape(name)}\b", text, re.M)
+        if declared is None or re.search(r"\babstract\b", declared.group(0)):
+            continue
+        # A helper that takes the fixture is not a test class: it has no [Fact] or [Theory] before the next type.
+        rest = text[declared.end():]
+        following = TYPE.search(rest)
+        if not TEST_METHOD.search(rest[: following.start()] if following else rest):
+            continue
+        found.append((name, declared.start()))
+    return found
+
+
 def find_classes():
-    """(path, class name, fully qualified name, attribute start, attribute end) for every class carrying an integration collection."""
+    """Every class that carries an integration collection, and every test class that takes IntegrationTestFixture and carries none."""
     found = []
     for path in source_files():
         text = path.read_text(encoding="utf-8")
-        matches = list(ATTRIBUTE.finditer(text))
-        if not matches:
-            continue
         ns = NAMESPACE.search(text)
         namespace = ns.group(1) if ns else ""
-        for match in matches:
+        attributed = set()
+        for match in ATTRIBUTE.finditer(text):
             declared = CLASS.search(text, match.end())
             if declared is None:
                 sys.exit(f"{path}: no class follows the collection attribute at offset {match.start()}")
             name = declared.group(1)
-            found.append((path, name, f"{namespace}.{name}" if namespace else name, match.start(), match.end()))
+            attributed.add(name)
+            found.append(Found(path, name, f"{namespace}.{name}" if namespace else name,
+                               match.start(), match.end(), match.group(1)))
+        for name, offset in unattributed(text, attributed):
+            found.append(Found(path, name, f"{namespace}.{name}" if namespace else name, offset, offset, None))
     return found
 
 
@@ -90,9 +146,10 @@ def relative(path):
     return path.relative_to(TESTS).as_posix()
 
 
-def assign(classes, config, count):
+def prepare(classes, config, count):
+    """The recorded durations, and the units of work: a together group is one unit, any other class is its own."""
     durations = json.loads(DURATIONS.read_text(encoding="utf-8"))["classes"]
-    files = {relative(c[0]) for c in classes}
+    files = {relative(c.path) for c in classes}
 
     stale = [f for f in config["serial"] if f not in files]
     for group in config["together"]:
@@ -110,12 +167,63 @@ def assign(classes, config, count):
     # With one collection there is nothing to run apart from, and a serial collection would be a
     # second fixture alive in the same process, which is the problem one collection avoids.
     units = {}
-    for path, name, full, start, end in classes:
-        rel = relative(path)
+    for c in classes:
+        rel = relative(c.path)
         if rel in config["serial"] and count > 1:
             continue
-        key = ("group", in_group[rel]) if rel in in_group else ("class", full)
-        units.setdefault(key, []).append((path, start, full))
+        key = ("group", in_group[rel]) if rel in in_group else ("class", c.full)
+        units.setdefault(key, []).append((c.path, c.start, c.full))
+    return durations, in_group, units
+
+
+def assign(classes, config, count):
+    """Keep every valid attribute and place only the units that need it, each on the lightest collection."""
+    durations, in_group, units = prepare(classes, config, count)
+    parallel = [f"Integration{i + 1}" for i in range(count)]
+    current = {(c.path, c.start): c.current for c in classes}
+
+    def weight(members):
+        return sum(durations.get(m[2], UNKNOWN_WEIGHT) for m in members)
+
+    load = [0.0] * count
+    placed = {}
+    pending = []
+    for key, members in units.items():
+        held = {current[(m[0], m[1])] for m in members}
+        if len(held) == 1 and next(iter(held)) in parallel:
+            index = parallel.index(next(iter(held)))
+            placed[key] = index
+            load[index] += weight(members)
+        else:
+            pending.append((key, members))
+
+    def lightest(indexes):
+        return min(indexes, key=lambda i: (load[i], i))
+
+    def known(members):
+        return all(m[2] in durations for m in members)
+
+    for key, members in sorted(pending, key=lambda kv: (not known(kv[1]), -weight(kv[1]), str(kv[0]))):
+        held = [current[(m[0], m[1])] for m in members if current[(m[0], m[1])] in parallel]
+        votes = {i: held.count(parallel[i]) for i in range(count)}
+        most = max(votes.values())
+        index = lightest([i for i in range(count) if votes[i] == most])
+        load[index] += weight(members)
+        placed[key] = index
+
+    result = {}
+    for key, members in units.items():
+        for path, start, full in members:
+            result[(path, start)] = parallel[placed[key]]
+    if count > 1:
+        for c in classes:
+            if relative(c.path) in config["serial"]:
+                result[(c.path, c.start)] = SERIAL
+    return result, load
+
+
+def assign_rebalance(classes, config, count):
+    durations, in_group, units = prepare(classes, config, count)
 
     def weight(members):
         return sum(durations.get(m[2], UNKNOWN_WEIGHT) for m in members)
@@ -139,9 +247,9 @@ def assign(classes, config, count):
         for path, start, full in members:
             result[(path, start)] = f"Integration{placed[key] + 1}"
     if count > 1:
-        for path, name, full, start, end in classes:
-            if relative(path) in config["serial"]:
-                result[(path, start)] = SERIAL
+        for c in classes:
+            if relative(c.path) in config["serial"]:
+                result[(c.path, c.start)] = SERIAL
     return result, load
 
 
@@ -179,10 +287,10 @@ def class_lists(classes, config):
     """The generated source that names every integration class with its file, and the serial ones."""
     files = {}
     serial = set()
-    for path, name, full, start, end in classes:
-        files[full] = relative(path)
-        if relative(path) in config["serial"]:
-            serial.add(full)
+    for c in classes:
+        files[c.full] = relative(c.path)
+        if relative(c.path) in config["serial"]:
+            serial.add(c.full)
 
     def literal(value):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -215,7 +323,8 @@ def class_lists(classes, config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", action="store_true", help="exit 1 when the attributes are out of date")
+    parser.add_argument("--check", action="store_true", help="exit 1 when a class needs placing or a generated file is out of date")
+    parser.add_argument("--rebalance", action="store_true", help="place every class again, longest first on the lightest collection")
     parser.add_argument(
         "--collections", type=int,
         default=int(os.environ.get("BARAKO_TEST_COLLECTIONS", DEFAULT_COLLECTIONS)),
@@ -224,23 +333,32 @@ def main():
     args = parser.parse_args()
     if args.collections < 1:
         sys.exit("--collections must be at least 1")
+    if args.check and args.rebalance:
+        parser.error("--check does not take --rebalance: it passes for any placement that is valid")
 
     classes = find_classes()
-    result, load = assign(classes, load_config(), args.collections)
+    place = assign_rebalance if args.rebalance else assign
+    result, load = place(classes, load_config(), args.collections)
 
     changed = []
     by_path = {}
     for (path, start), collection in result.items():
         by_path.setdefault(path, []).append((start, collection))
 
+    spans = {(c.path, c.start): (c.end, c.current) for c in classes}
     for path, entries in by_path.items():
         original = path.read_text(encoding="utf-8")
         pieces, cursor = [], 0
         for start, collection in sorted(entries):
-            end = ATTRIBUTE.match(original, start).end()
+            end, current = spans[(path, start)]
             pieces.append(original[cursor:start])
-            pieces.append(f'[Collection("{collection}")]')
-            cursor = end
+            if current is None:
+                indent = re.match(r"[ \t]*", original[start:]).group(0)
+                pieces.append(f'{indent}[Collection("{collection}")]\n')
+                cursor = start
+            else:
+                pieces.append(f'[Collection("{collection}")]')
+                cursor = end
         pieces.append(original[cursor:])
         updated = "".join(pieces)
         if updated != original:
@@ -265,7 +383,7 @@ def main():
         print(f"{SERIAL}: {serial} classes")
 
     if args.check and changed:
-        print("Out of date, run python3 scripts/assign-test-collections.py:", file=sys.stderr)
+        print("Out of date, run python3 scripts/assign-test-collections.py (it keeps every valid attribute):", file=sys.stderr)
         for f in changed:
             print("  " + f, file=sys.stderr)
         return 1
