@@ -371,6 +371,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.WorkflowRuns.WorkflowRunActionLabelTests"] = "Features/WorkflowRuns/WorkflowRunActionLabelTests.cs",
         ["BarakoCMS.Tests.Features.WorkflowRuns.WorkflowRunContentTitleTests"] = "Features/WorkflowRuns/WorkflowRunContentTitleTests.cs",
         ["BarakoCMS.Tests.Features.WorkflowRuns.WorkflowRunStatusFilterTests"] = "Features/WorkflowRuns/WorkflowRunStatusFilterTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.AttendanceSweepTests"] = "Features/Workflows/AttendanceSweepTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.BuildHookActionTests"] = "Features/Workflows/BuildHookActionTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.BuildHookSweepIsolationTests"] = "Features/Workflows/BuildHookSweepIsolationTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.ConditionalBranchTests"] = "Features/Workflows/ConditionalBranchTests.cs",

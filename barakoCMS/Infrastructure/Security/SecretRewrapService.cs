@@ -1,3 +1,4 @@
+using barakoCMS.Features.Settings.Email;
 using barakoCMS.Infrastructure.Auth.Mfa;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -75,9 +76,9 @@ internal sealed class SecretRewrapService(
         if (RingOf(secrets) is not { } ring) return default;
 
         await store.Storage.Database.EnsureStorageExistsAsync(typeof(EmailSettings), ct);
-        await using var session = store.LightweightSession();
+        await using var reader = store.LightweightSession();
 
-        var rows = await session.Query<EmailSettings>()
+        var rows = await reader.Query<EmailSettings>()
             .Where(x => x.ProtectedApiKey != "")
             .ToListAsync(ct);
 
@@ -88,11 +89,17 @@ internal sealed class SecretRewrapService(
 
             var id = stored.Id;
             var old = stored.ProtectedApiKey;
+
+            // A save of the row loads the whole document and stores it back, so a patch landing between
+            // its read and its store is undone. The patch waits for the row's lock, and still matches
+            // only the ciphertext it re-wrapped, so a key saved in the meantime is left alone.
+            await using var session = store.LightweightSession();
+            await EmailSettingsLock.TakeAsync(session, id, ct);
             session.Patch<EmailSettings>(x => x.Id == id && x.ProtectedApiKey == old)
                 .Set(x => x.ProtectedApiKey, next);
+            await session.SaveChangesAsync(ct);
         }
 
-        await session.SaveChangesAsync(ct);
         return count;
     }
 

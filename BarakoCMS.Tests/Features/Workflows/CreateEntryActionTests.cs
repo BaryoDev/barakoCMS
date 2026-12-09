@@ -7,6 +7,7 @@ using Marten;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -17,12 +18,17 @@ public class CreateEntryActionTests
 
     private static Content Trigger() => new() { Id = Guid.NewGuid(), ContentType = "order" };
 
-    private static (CreateEntryAction Action, IContentCreator Creator, IDocumentSession Session) Build(IReadOnlyList<string> errors)
+    private static (CreateEntryAction Action, IContentCreator Creator, IDocumentSession Session) Build(IReadOnlyList<string> errors, Exception? stageThrows = null)
     {
         var creator = Substitute.For<IContentCreator>();
         creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(errors);
         creator.StageAsync(default!, default, default, default)
             .ReturnsForAnyArgs(_ => new Content { Id = Guid.NewGuid(), ContentType = "task" });
+        if (stageThrows is not null)
+        {
+            creator.StageAsync(default!, default, default, default).ThrowsAsyncForAnyArgs(stageThrows);
+        }
+
         var session = Substitute.For<IDocumentSession>();
         return (new CreateEntryAction(session, creator, NullLogger<CreateEntryAction>.Instance), creator, session);
     }
@@ -126,4 +132,121 @@ public class CreateEntryActionTests
             .Count(c => c.GetMethodInfo().Name == nameof(IContentCreator.StageAsync))
             .Should().Be(1);
     }
+
+    private static ContentUniquenessException Refused() => new("task", "OneTaskPerOrder", whenState: null);
+
+    private static Dictionary<string, string> Parameters(string? skipIfExists = null)
+    {
+        var parameters = new Dictionary<string, string> { ["ContentType"] = "task", ["Data.Title"] = "Review order 7" };
+        if (skipIfExists is not null) parameters[CreateEntryAction.SkipIfExistsParameter] = skipIfExists;
+        return parameters;
+    }
+
+    [Fact]
+    public async Task An_entry_a_uniqueness_rule_refuses_fails_the_step_for_good_with_the_rules_words()
+    {
+        var (action, _, session) = Build([], stageThrows: Refused());
+
+        var result = await action.RunAsync(Parameters(), Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse("the same values are refused the same way on a retry");
+        result.Error.Should().Contain("The task entry was refused")
+            .And.Contain("OneTaskPerOrder").And.Contain("'task'").And.Contain("another entry already holds this one");
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task SkipIfExists_counts_a_uniqueness_refusal_as_done_and_writes_nothing()
+    {
+        var (action, _, session) = Build([], stageThrows: Refused());
+
+        var result = await action.RunAsync(Parameters("true"), Trigger(), Ct);
+
+        result.Succeeded.Should().BeTrue(result.Error);
+        result.Outputs.Should().Contain("skipped", "true").And.NotContainKey("Id", "the refusal does not say which entry holds the values");
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task SkipIfExists_set_to_false_is_the_default()
+    {
+        var (action, _, _) = Build([], stageThrows: Refused());
+
+        var result = await action.RunAsync(Parameters("false"), Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SkipIfExists_does_not_swallow_another_refusal()
+    {
+        var (action, creator, session) = Build(["Title is required."], stageThrows: Refused());
+
+        var result = await action.RunAsync(Parameters("true"), Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse();
+        result.Error.Should().Contain("Title is required.");
+        await creator.DidNotReceiveWithAnyArgs().StageAsync(default!, default, default, default);
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    public static TheoryData<Exception> OtherStageFailures => new()
+    {
+        new InvalidOperationException("the type is busy"),
+        new ContentCreateRefusedException("That number does not fit the series."),
+    };
+
+    [Theory]
+    [MemberData(nameof(OtherStageFailures))]
+    public async Task SkipIfExists_does_not_turn_any_other_failure_of_the_write_into_a_skip(Exception failure)
+    {
+        // The checks pass and the write itself throws something that is not a uniqueness refusal.
+        var (action, _, session) = Build([], stageThrows: failure);
+
+        var act = async () => await action.RunAsync(Parameters("true"), Trigger(), Ct);
+
+        (await act.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task A_write_another_write_of_the_values_has_not_finished_is_still_thrown_so_the_step_is_retried()
+    {
+        var (action, _, _) = Build([], stageThrows: ContentUniquenessException.InProgress("task", "OneTaskPerOrder", null));
+
+        var act = async () => await action.RunAsync(Parameters("true"), Trigger(), Ct);
+
+        (await act.Should().ThrowAsync<ContentUniquenessException>()).Which.IsInProgress.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("1")]
+    public async Task SkipIfExists_that_is_not_true_or_false_fails_the_step_before_anything_is_checked(string value)
+    {
+        var (action, creator, _) = Build([]);
+
+        var result = await action.RunAsync(Parameters(value), Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse();
+        result.Error.Should().Contain("SkipIfExists must be true or false");
+        await creator.DidNotReceiveWithAnyArgs().CheckAsync(default!, default, default!, default, default);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("False", true)]
+    [InlineData("{{data.Skip}}", true)]
+    [InlineData(null, true)]
+    [InlineData("  {{data.Skip}} ", true)]
+    [InlineData("yes {{data.Skip}}", false)]
+    [InlineData("{{data.Skip}} yes", false)]
+    [InlineData("{{a}}{{b}}", false)]
+    [InlineData("yes", false)]
+    public void A_saved_SkipIfExists_is_true_false_or_a_placeholder(string? value, bool allowed) =>
+        CreateEntryAction.IsSkipIfExistsValue(value).Should().Be(allowed);
 }
