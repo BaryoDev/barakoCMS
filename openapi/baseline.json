@@ -6339,6 +6339,24 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesModulesListModuleScreenSeriesSummary": {
+        "additionalProperties": false,
+        "description": "One series a chart plots. Label and Unit are null when the console should use the field's label and show no unit.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesModulesListModuleScreenSummary": {
         "additionalProperties": false,
         "description": "One console screen a caller may see: its kind and the parameters the console renders it from.",
@@ -6349,6 +6367,11 @@
               "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenActionSummary"
             },
             "type": "array"
+          },
+          "chartType": {
+            "description": "ChartType of a chart, else null.",
+            "nullable": true,
+            "type": "string"
           },
           "contentType": {
             "description": "ContentType, or null.",
@@ -6376,12 +6399,31 @@
             "nullable": true,
             "type": "string"
           },
+          "series": {
+            "description": "The series of a chart, empty for any other kind.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSeriesSummary"
+            },
+            "type": "array"
+          },
           "slug": {
             "description": "Slug.",
             "type": "string"
           },
           "title": {
             "description": "Title, trimmed.",
+            "type": "string"
+          },
+          "totalsFields": {
+            "description": "The fields of a table the route returns a total for, empty for any other kind.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "xField": {
+            "description": "XField of a chart, else null.",
+            "nullable": true,
             "type": "string"
           }
         },

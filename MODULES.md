@@ -225,7 +225,7 @@ describe positions, styling or components. A need outside the set means the set 
 for every module, not free-form layout. A screen is `new ModuleScreen(kind, slug, title, capability)`
 plus init properties:
 
-- `Kind`: `list`, `form` or `detail` (`ModuleScreenKind`). Anything else drops the screen.
+- `Kind`: `list`, `form`, `detail`, `chart` or `table` (`ModuleScreenKind`). Anything else drops the screen.
 - `Slug`: lowercase letters, digits and hyphens, 1 to 40 characters, unique within the module.
 - `Title`: 1 to 60 characters after trimming, no control or format characters.
 - `Capability`: the capability a caller must hold to see the screen, lowercase letters, digits and
@@ -248,9 +248,41 @@ plus init properties:
   The global check grants the capability's Admin legacy roles too, as `PlatformScope.HoldsGloballyAsync` does
   for Feature Flags. A module whose routes name other legacy roles should check that its screens match.
 - `Order`: nav position, 0 or more, lower first. Ties keep declared order.
+- `ChartType`, `XField`, `Series`: the parameters of a `chart`. `TotalsFields`: the parameter of a
+  `table`. See below. A screen of another kind that sets one is dropped.
 
 What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
-least one field and either a `ContentType` to save to or at least one action.
+least one field and either a `ContentType` to save to or at least one action. A `chart` or a `table`
+needs a `Route`, see the next two paragraphs.
+
+**Chart and table: the route computes the aggregates.** The console never sums, groups or averages.
+Your route does that and returns the result, and the screen only says how to show it. There is no
+aggregate function in the descriptor, so there is nothing for the console to get wrong, and the
+numbers on screen are the numbers your route (and its permission check) produced.
+
+A `chart` reads a series from a `Route` (a GET under the prefix). The route returns an array of rows,
+one per point, each with the `XField` property and one property per series, named by the JSON the route
+sends. The parameters:
+
+- `ChartType`: `line`, `bar`, `pie` or `donut` (`ModuleScreenChartType`). Anything else drops the screen.
+  A pie or a donut takes one series, with `XField` as the label of each slice.
+- `XField`: the name of one of the screen's `Fields`. Any type.
+- `Series`: 1 to 8 of `ModuleScreenSeries(Field, Label, Unit)`. `Field` names one of the screen's fields,
+  and that field must have a numeric type (`int`, `decimal` or `money`, aliases included). `Label` and
+  `Unit` are optional, 1 to 60 characters after trimming (`Unit` is shown with the values, such as `PHP`).
+  A field appears in at most one series.
+
+A `table` reads rows and their totals from a `Route`. The route returns an object with the rows and a
+`totals` object keyed by field name, with a value for each field in `TotalsFields`:
+
+- `Fields`: the columns, in order, as for a list.
+- `TotalsFields`: the names of the columns that have a total, at least one, each a numeric field of the
+  screen. The route puts the total of each in `totals`, for example `{ "rows": [...], "totals": { "debit": 1200.50 } }`.
+
+Field names in `XField`, `Series` and `TotalsFields` match a field name exactly, case included. A chart
+or table with no `Route` (a `ContentType` source has no route to compute anything), a `Route` outside
+the prefix, an unknown `ChartType`, a missing or unknown `XField`, a series or totals field that is
+not one of the fields or not numeric, or a totals field named twice, is dropped with a warning.
 
 Override `ConsoleRoutePrefix` (for example `/api/reports`) to say where your own routes live. Every
 action `Path` and a screen `Route` must be at that prefix or under it. Core does not check that the
@@ -264,8 +296,9 @@ most 12 screens per module are kept. `GET /api/modules` lists `screens` for an e
 ones whose capability the caller holds, in the order you declared with `Order`, and `[]` for a module
 with none. The `order` in the answer is renumbered 0 to n-1 among the screens the caller sees, so a gap
 does not show that another screen exists. A field `Type` is returned in the field type registry's own
-spelling (`Integer` comes back as `int`). Adding the two members does
-not move `ModuleContract.Version`.
+spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xField`, `series` and
+`totalsFields` on every screen: null and empty lists for a kind that does not use them. Adding the
+members, the kinds and the chart and table parameters does not move `ModuleContract.Version`.
 
 ```csharp
 public string? ConsoleRoutePrefix => "/api/reports";
@@ -277,8 +310,26 @@ public IReadOnlyList<ModuleScreen> ConsoleScreens =>
         ContentType = "report",
         Fields = [new ModuleScreenField("title", "string"), new ModuleScreenField("amount", "money")],
     },
+    new ModuleScreen(ModuleScreenKind.Chart, "monthly", "Monthly amounts", "view_reports")
+    {
+        Route = "/api/reports/monthly",
+        ChartType = ModuleScreenChartType.Bar,
+        XField = "month",
+        Fields = [new ModuleScreenField("month", "string"), new ModuleScreenField("amount", "money")],
+        Series = [new ModuleScreenSeries("amount", "Amount", "PHP")],
+    },
+    new ModuleScreen(ModuleScreenKind.Table, "ledger", "Ledger", "view_reports")
+    {
+        Route = "/api/reports/ledger",
+        Fields = [new ModuleScreenField("account", "string"), new ModuleScreenField("debit", "money"), new ModuleScreenField("credit", "money")],
+        TotalsFields = ["debit", "credit"],
+    },
 ];
 ```
+
+The `monthly` route answers `[{ "month": "2026-11", "amount": 1200.5 }, ...]`. The `ledger` route answers
+`{ "rows": [{ "account": "Cash", "debit": 900, "credit": 0 }], "totals": { "debit": 900, "credit": 0 } }`,
+with the totals worked out in the route.
 
 `BarakoCMS.FeatureFlags` is the worked example: see `FeatureFlagScreens.cs`. It sets
 `ConsoleRoutePrefix` to `/api/feature-flags`, declares a `list` screen of flags (source route

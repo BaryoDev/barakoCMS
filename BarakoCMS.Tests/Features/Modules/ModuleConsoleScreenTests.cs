@@ -82,7 +82,7 @@ public class ModuleConsoleScreenTests
     [Fact]
     public void A_screen_with_an_unknown_kind_is_dropped_and_the_others_kept()
     {
-        var (screens, warnings) = Run(Good("a") with { Kind = "chart" }, Good("b"));
+        var (screens, warnings) = Run(Good("a") with { Kind = "gauge" }, Good("b"));
 
         screens.Should().ContainSingle().Which.Slug.Should().Be("b");
         warnings.Should().ContainSingle().Which.Should().Contain("Reports").And.Contain("'a'").And.Contain("kind");
