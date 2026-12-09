@@ -5,6 +5,7 @@ using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace barakoCMS.Features.Workflows;
@@ -124,13 +125,22 @@ internal static class ScheduledRunIdentity
     /// a Transition step is the step that does that and asks for the transition right.
     /// </remarks>
     public static async Task<string?> UpdateRefusalAsync(
-        PermissionResolver? rights, IQuerySession session, Guid userId, barakoCMS.Models.Content target, string field, CancellationToken ct)
+        IServiceProvider? services, IQuerySession session, Guid userId, barakoCMS.Models.Content target,
+        string field, string? value, CancellationToken ct)
     {
         const string who = "The user this workflow runs as";
         var user = await session.LoadAsync<User>(userId, ct);
-        if (rights is null || user is null) return $"{who} could not be checked, so the entry was not changed.";
+        var rights = services?.GetService<PermissionResolver>();
+        var branches = services?.GetService<IBranchScopeGuard>();
+        var sensitivity = services?.GetService<barakoCMS.Core.Interfaces.ISensitivityService>();
+        if (rights is null || branches is null || sensitivity is null || user is null)
+            return $"{who} could not be checked, so the entry was not changed.";
 
         var type = target.ContentType;
+        var caller = PrincipalOf(userId);
+        if (!await branches.MayAccessAsync(caller, target, ct))
+            return $"{who} can no longer reach this '{type}' entry, which is in a branch they do not hold, so it was not changed.";
+
         if (!await rights.CanPerformActionAsync(user, type, "update", target, ct))
             return $"{who} can no longer update this '{type}' entry, so it was not changed.";
 
@@ -143,9 +153,55 @@ internal static class ScheduledRunIdentity
         }
 
         var name = field.StartsWith("data.", StringComparison.OrdinalIgnoreCase) ? field[5..] : field;
-        return (await rights.FieldSetAsync(user, type, "update", target, ct)).Allows(name)
+        if (!(await rights.FieldSetAsync(user, type, "update", target, ct)).Allows(name))
+            return $"{who} may no longer write the field '{name}' of this '{type}' entry, so it was not changed.";
+
+        // The check a request to update the entry makes: a field the user may not see is put back to
+        // its stored value, and a field their rule does not let them set is refused. A value that did
+        // not come through is a field they may not write, so the step fails and does not pretend.
+        var incoming = new Dictionary<string, object>(target.Data, StringComparer.OrdinalIgnoreCase) { [name] = value! };
+        try
+        {
+            await sensitivity.ApplyWriteAsync(target, incoming, new DefaultHttpContext { User = caller }, ct);
+        }
+        catch (FieldWriteRefusedException)
+        {
+            return $"{who} may no longer write the field '{name}' of this '{type}' entry, so it was not changed.";
+        }
+
+        return incoming.TryGetValue(name, out var kept) && string.Equals(kept?.ToString(), value, StringComparison.Ordinal)
             ? null
-            : $"{who} may no longer write the field '{name}' of this '{type}' entry, so it was not changed.";
+            : $"{who} may not see the field '{name}' of this '{type}' entry, so it was not changed.";
+    }
+
+    /// <summary>
+    /// What a step that creates an entry as a user may set: the values it copies are put through the
+    /// check a request to create the entry makes. A value the user may not see is dropped from
+    /// <paramref name="data"/>, and one their create rule does not let them set refuses the step.
+    /// The keys the server adds itself are not asked of the user.
+    /// </summary>
+    public static async Task<string?> CreateRefusalAsync(
+        IServiceProvider? services, string type, Dictionary<string, object> data, ISet<string> serverKeys, Guid userId, CancellationToken ct)
+    {
+        const string who = "The user this workflow runs as";
+        if (services?.GetService<barakoCMS.Core.Interfaces.ISensitivityService>() is not { } sensitivity)
+            return $"{who} could not be checked, so no entry was made.";
+
+        var sent = data.Where(kv => !serverKeys.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            await sensitivity.ApplyWriteAsync(type, sent, existing: null, new DefaultHttpContext { User = PrincipalOf(userId) }, ct);
+        }
+        catch (FieldWriteRefusedException refused)
+        {
+            var fields = refused.Fields.Count > 0 ? string.Join(", ", refused.Fields.Select(f => $"'{f}'")) : "a field the type does not declare";
+            return $"{who} may not set {fields} on '{type}' entries, so no entry was made.";
+        }
+
+        foreach (var key in data.Keys.Where(k => !serverKeys.Contains(k) && !sent.ContainsKey(k)).ToList())
+            data.Remove(key);
+
+        return null;
     }
 
     private static string Refused(string reason) =>

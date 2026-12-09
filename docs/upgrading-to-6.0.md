@@ -294,7 +294,9 @@ the definition records that person, and from the next run it acts as them: a ste
 the run fails with the reason, if they no longer have the rights the steps need, are blocked or have
 left the tenant. Check who last saved each scheduled workflow (`lastSavedBy` on
 `GET /api/workflows`) before you rely on it. A workflow a person saved with a `ForEach` over data a
-visitor cannot read was refused before and now saves when that person may read it. See
+visitor cannot read was refused before and now saves when that person may read it. Switching a
+workflow that runs on a clock on is now judged like a save and answers 403 with the missing rights,
+including for a service principal key, since a key has no user to hold the step rights. See
 `docs/workflow-runs.md`.
 
 ## Exporting and importing content

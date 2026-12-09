@@ -1383,10 +1383,11 @@ What the run carries and judges, as built:
 
 - The children of a Conditional get the same context as a top-level step, so a Transition or a
   create in a branch acts and is refused as it would at the top.
-- An UpdateField asks, for each target entry, for the update right on that entry (rule conditions
-  included) and the field in the update field set. A write to Status is refused on a type with a
+- An UpdateField asks, for each target entry, for branch reach, the update right on that entry (rule
+  conditions included), the field in the update field set, and the field sensitivity check a request
+  to update the entry makes. A CreateTask step puts what it copies through the create check. A write to Status is refused on a type with a
   lifecycle, as a request to change status is, and a Transition step is the step that moves it.
-- A create judges field sensitivity and field sets as the user, through the user's stored roles.
+- A create (CreateContent, CreateEntry, CreateTask) judges field sensitivity and field sets as the user, through the user's stored roles.
 - A run staged by a `ForEach` carries the parent's user, so each staged run is judged against its
   own steps.
 - The membership rule is the token issuer's: Multi mode first (the default partition and an

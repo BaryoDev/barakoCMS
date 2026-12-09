@@ -38,7 +38,10 @@ public class ScheduledRunIdentityStepTests(IntegrationTestFixture factory)
         Parameters = parameters, Content = Subject, TriggerEvent = WorkflowEvents.Schedule, TenantId = "default", RunAs = runAs,
     };
 
-    private async Task<Guid> UserAsync(string type, params (string Rule, PermissionRule Value)[] rules)
+    private Task<Guid> UserAsync(string type, params (string Rule, PermissionRule Value)[] rules) =>
+        UserAsync(type, viewSensitive: true, rules);
+
+    private async Task<Guid> UserAsync(string type, bool viewSensitive, params (string Rule, PermissionRule Value)[] rules)
     {
         var permission = new ContentTypePermission { ContentTypeSlug = type };
         foreach (var (rule, value) in rules)
@@ -55,7 +58,7 @@ public class ScheduledRunIdentityStepTests(IntegrationTestFixture factory)
         var role = new Role
         {
             Id = Guid.NewGuid(), Name = "st" + Guid.NewGuid().ToString("n")[..10],
-            SystemCapabilities = [SystemCapabilities.ViewSensitive],
+            SystemCapabilities = viewSensitive ? [SystemCapabilities.ViewSensitive] : [],
             Permissions = [permission],
         };
         var user = new User { Id = Guid.NewGuid(), Username = role.Name, Email = role.Name + "@example.com", RoleIds = [role.Id] };
@@ -190,6 +193,85 @@ public class ScheduledRunIdentityStepTests(IntegrationTestFixture factory)
         result.Retryable.Should().BeFalse();
         result.Error.Should().Contain("changes status through a Transition");
         (await LoadAsync(entry)).Status.Should().Be(ContentStatus.Draft);
+    }
+
+    [Fact]
+    public async Task A_sensitive_field_is_refused_for_a_user_without_view_sensitive_and_written_for_one_with_it()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await EntryAsync(type);
+        var without = await UserAsync(type, viewSensitive: false, ("read", On()), ("update", On()));
+        var with = await UserAsync(type, viewSensitive: true, ("read", On()), ("update", On()));
+
+        var refused = await UpdateAsync(type, entry, "Secret", "changed", without);
+
+        refused.Succeeded.Should().BeFalse();
+        refused.Retryable.Should().BeFalse();
+        refused.Error.Should().Contain("may not see the field 'Secret'");
+        (await LoadAsync(entry)).Data.ContainsKey("Secret").Should().BeFalse();
+
+        var allowed = await UpdateAsync(type, entry, "Secret", "changed", with);
+
+        allowed.Succeeded.Should().BeTrue(allowed.Error);
+        (await LoadAsync(entry)).Data["Secret"]?.ToString().Should().Be("changed");
+    }
+
+    [Fact]
+    public async Task An_entry_in_a_branch_the_user_does_not_hold_is_refused_and_one_of_an_unscoped_type_is_not()
+    {
+        var scoped = await StoreTypeAsync(d => d.BranchScoped = true);
+        var open = await StoreTypeAsync();
+        var inBranch = await EntryAsync(scoped);
+        var elsewhere = await EntryAsync(open);
+        await using (var session = factory.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var stored = (await session.LoadAsync<Content>(inBranch, Ct))!;
+            stored.BranchId = Guid.NewGuid();
+            session.Store(stored);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var scopedUser = await UserAsync(scoped, ("read", On()), ("update", On()));
+        var openUser = await UserAsync(open, ("read", On()), ("update", On()));
+
+        var refused = await UpdateAsync(scoped, inBranch, "Title", "changed", scopedUser);
+        var allowed = await UpdateAsync(open, elsewhere, "Title", "changed", openUser);
+
+        refused.Succeeded.Should().BeFalse();
+        refused.Error.Should().Contain("can no longer reach this");
+        TitleOf(await LoadAsync(inBranch)).Should().Be("first");
+        allowed.Succeeded.Should().BeTrue(allowed.Error);
+    }
+
+    private async Task<WorkflowActionResult> TaskAsync(string type, Guid? runAs)
+    {
+        using var scope = factory.Services.CreateScope();
+        var action = ActivatorUtilities.CreateInstance<CreateTaskAction>(scope.ServiceProvider);
+        return await action.RunAsync(ContextOf(new() { ["ContentType"] = type, ["Title"] = "todo", ["Data.Notes"] = "set by the step" }, runAs), Ct);
+    }
+
+    [Fact]
+    public async Task A_create_task_step_writing_a_field_outside_the_users_create_set_is_refused_and_an_event_run_is_not()
+    {
+        var type = await StoreTypeAsync();
+        var narrow = await UserAsync(type, ("read", On()), ("create", On(null, "Title")));
+        var wide = await UserAsync(type, ("read", On()), ("create", On(null, "Title", "Notes")));
+
+        var refused = await TaskAsync(type, narrow);
+
+        refused.Succeeded.Should().BeFalse();
+        refused.Retryable.Should().BeFalse();
+        refused.Error.Should().Contain("may not set 'Notes'");
+        (await EntriesOfAsync(type)).Should().BeEmpty();
+
+        var asEvent = await TaskAsync(type, runAs: null);
+        var asWide = await TaskAsync(type, wide);
+
+        asEvent.Succeeded.Should().BeTrue(asEvent.Error);
+        asWide.Succeeded.Should().BeTrue(asWide.Error);
+        var made = await EntriesOfAsync(type);
+        made.Should().HaveCount(2);
+        made.Should().OnlyContain(e => e.Data["Notes"]!.ToString() == "set by the step");
     }
 
     private async Task<(string Type, Guid Weak, Guid Strong)> TicketAsync()

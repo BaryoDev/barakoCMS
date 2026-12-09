@@ -253,7 +253,12 @@ public class ScheduledRunIdentityTests(IntegrationTestFixture factory)
     [Fact]
     public async Task An_event_run_acts_as_it_did_before_whatever_a_definition_records()
     {
-        var flow = await FlowAsync(SensitivityLevel.Public);
+        var gone = Guid.NewGuid();
+        var flow = await FlowAsync(SensitivityLevel.Public, target: w =>
+        {
+            w.LastSavedBy = gone;
+            w.LastSavedInTenant = "default";
+        });
         var parentEntry = await flow.ParentEntryAsync();
 
         var run = await flow.RunParentAsync(parentEntry, flow.Step());
@@ -263,6 +268,25 @@ public class ScheduledRunIdentityTests(IntegrationTestFixture factory)
         var audit = await flow.Harness.AuditOfAsync("workflow.fan-out", flow.TargetId);
         audit.Should().NotBeEmpty();
         audit.Should().OnlyContain(a => a.ActorUserId == null);
+        (await flow.StagedAsync()).Should().NotBeEmpty().And.OnlyContain(r => r.RunAsUserId == null);
+    }
+
+    [Fact]
+    public async Task A_run_the_queue_makes_for_an_event_or_a_manual_start_never_copies_the_saver()
+    {
+        var definition = new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(), Name = WorkflowStopHarness.NewName("sri-event"), TriggerContentType = "page", TriggerEvent = WorkflowEvents.Created,
+            LastSavedBy = Guid.NewGuid(), LastSavedInTenant = "default",
+            Actions = [new WorkflowAction { Type = WorkflowStopHarness.Counting }],
+        };
+        using var scope = factory.Services.CreateScope();
+        var queue = scope.ServiceProvider.GetRequiredService<IWorkflowRunQueue>();
+
+        var run = queue.StageManual(definition, new Content { Id = Guid.NewGuid(), ContentType = "page" }, runId: null, startedBy: null);
+
+        run.RunAsUserId.Should().BeNull();
+        run.RunAsContentTypes.Should().BeNull();
     }
 
     [Fact]

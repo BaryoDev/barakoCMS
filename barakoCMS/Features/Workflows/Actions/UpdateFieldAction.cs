@@ -56,7 +56,7 @@ internal class UpdateFieldAction : IWorkflowAction
     private readonly IContentLifecycleRunner _lifecycle;
     private readonly ILogger<UpdateFieldAction> _logger;
     private readonly IFileStore? _files;
-    private readonly PermissionResolver? _rights;
+    private readonly IServiceProvider? _services;
 
     /// <summary>
     /// Creates a new UpdateFieldAction.
@@ -67,9 +67,9 @@ internal class UpdateFieldAction : IWorkflowAction
         IContentLifecycleRunner lifecycle,
         ILogger<UpdateFieldAction> logger,
         IFileStore? files = null,
-        PermissionResolver? rights = null)
+        IServiceProvider? services = null)
     {
-        _rights = rights;
+        _services = services;
         _session = session;
         _contentWriter = contentWriter;
         _lifecycle = lifecycle;
@@ -216,7 +216,7 @@ internal class UpdateFieldAction : IWorkflowAction
 
         // A run that acts as a user writes only what that user may write to this entry.
         if (runAs is { } user
-            && await ScheduledRunIdentity.UpdateRefusalAsync(_rights, _session, user, targetContent, field, ct) is { } denied)
+            && await ScheduledRunIdentity.UpdateRefusalAsync(_services, _session, user, targetContent, field, value, ct) is { } denied)
             return WorkflowActionResult.PermanentFailure(denied);
 
         if (idempotencyKey is not null && marker is not null && marker.Attempt == attemptNumber)

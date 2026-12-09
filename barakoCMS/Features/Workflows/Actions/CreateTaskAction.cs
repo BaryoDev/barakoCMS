@@ -22,13 +22,19 @@ internal class CreateTaskAction : IWorkflowAction
     private readonly ILogger<CreateTaskAction> _logger;
     private readonly IContentWriter _contentWriter;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _configuration;
+    private readonly IServiceProvider? _services;
+
+    /// <summary>The keys the action adds itself, which a user's create rule is not asked about.</summary>
+    private static readonly HashSet<string> ServerKeys = new(StringComparer.OrdinalIgnoreCase) { "SourceContentId", "SourceContentType" };
 
     /// <summary>
     /// Creates a new CreateTaskAction.
     /// </summary>
     public CreateTaskAction(IDocumentSession session, ILogger<CreateTaskAction> logger, IContentWriter contentWriter,
-        Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
+        Microsoft.Extensions.Configuration.IConfiguration? configuration = null,
+        IServiceProvider? services = null)
     {
+        _services = services;
         _configuration = configuration;
         _contentWriter = contentWriter;
         _session = session;
@@ -75,6 +81,12 @@ internal class CreateTaskAction : IWorkflowAction
         var refusal = ReadJsonFields(parameters, definition, copied, data);
         if (refusal is not null)
             return WorkflowActionResult.PermanentFailure(refusal);
+
+        // A run that acts as a user sets only what that user may set, as a request to create the entry
+        // asks. The two keys the action adds to say where the task came from are not the user's.
+        if (runAs is { } user
+            && await ScheduledRunIdentity.CreateRefusalAsync(_services, contentType, data, ServerKeys, user, ct) is { } denied)
+            return WorkflowActionResult.PermanentFailure(denied);
 
         var created = new barakoCMS.Events.ContentCreated(
             contentId,
