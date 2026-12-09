@@ -870,7 +870,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         call.Body.Should().Be(today, "the body is the one a webhook sent before a step could resume on a callback");
 
         (await DeliveryHeaderNamesAsync(run.Id)).Should().BeEquivalentTo(WebhookHeaderNames);
-        (await IdempotencyKeysAsync(run.Id)).Should().Equal($"{run.Id:N}-0", "the key is the runner's, as it always was");
+        (await IdempotencyKeysAsync(run.Id)).Should().Equal(new[] { $"{run.Id:N}-0" }, "the key is the runner's, as it always was");
     }
 
     [Fact]
