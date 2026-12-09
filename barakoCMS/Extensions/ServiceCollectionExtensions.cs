@@ -7,6 +7,7 @@ using Prometheus;
 using Marten.Events.Projections;
 using Marten.Events.Daemon;
 using Weasel.Core;
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Models;
 using barakoCMS.Modules;
@@ -64,12 +65,11 @@ public static class ServiceCollectionExtensions
 
         AddHstsAndCors(services, configuration);
         AddPermissionResolution(services);
-        
         AddSecurityServices(services);
-        
         AddCaches(services);
 
         AddMartenStore(services, configuration, modules);
+        TenantDocumentServices.Add(services, configuration);
 
         AddOutboundHttp(services, configuration);
 
@@ -105,6 +105,7 @@ public static class ServiceCollectionExtensions
         AddHealthChecksDashboard(configuration);
 
         LegacyEmailKeyCheck.WarnIfIgnored(services, configuration);
+        KubernetesModuleCheck.WarnIfMissing(services, configuration);
 
         return services;
     }
@@ -405,6 +406,7 @@ public static class ServiceCollectionExtensions
         // Discovery loaded the unmarked ones to look at them, so auto discovery would find them in
         // the AppDomain and map endpoints whose module registered none of its services.
         var skippedByDiscovery = unloadable.Select(u => u.Assembly).Concat(unmarked).ToHashSet();
+        TenantDocumentServices.AddSkipped(services, unloadable, unmarked);
 
         services.AddFastEndpoints(o =>
         {
@@ -932,6 +934,9 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped<IConditionEvaluator, ConditionEvaluator>();
         
+        // One set of expiry sources per host, beside the singleton cache they expire. Not static, or a
+        // second host in the process would expire this one's decisions.
+        services.AddSingleton<PermissionExpiry>();
         services.AddScoped<PermissionResolver>(); // Inner resolver
         services.AddScoped<IPermissionResolver, CachedPermissionResolver>(); // Cached decorator
     }
@@ -1588,7 +1593,7 @@ public static class ServiceCollectionExtensions
             // types it ships.
             foreach (var module in modules)
             {
-                module.ConfigureSchema(new ModuleSchema(options, module));
+                module.ConfigureSchema(new ModuleSchema(options, module, sp.GetRequiredService<TenantDocumentCatalog>()));
             }
 
             AddCounterTables(options);
@@ -1801,7 +1806,11 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<barakoCMS.Features.Public.Events.ContentChangeBus>());
         services.AddSingleton<barakoCMS.Infrastructure.Multitenancy.PrivateSiteCache>();
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddScoped<barakoCMS.Core.Interfaces.ISignedLinkService, barakoCMS.Infrastructure.Links.SignedLinkService>();
+        services.TryAddScoped<barakoCMS.Core.Interfaces.ISignedLinkService>(sp => new barakoCMS.Infrastructure.Links.SignedLinkService(
+            sp.GetRequiredService<IDocumentSession>(),
+            sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<barakoCMS.Infrastructure.Auth.JwtKeyFallback>() ?? barakoCMS.Infrastructure.Auth.JwtKeyFallback.None));
         services.AddSingleton<barakoCMS.Core.Interfaces.INumberAllocator, barakoCMS.Infrastructure.Numbering.GaplessNumberAllocator>();
         services.AddSingleton<barakoCMS.Infrastructure.Numbering.SequenceNumberAllocator>();
         services.AddSingleton<barakoCMS.Infrastructure.Numbering.HiLoNumberAllocator>();
@@ -1828,6 +1837,8 @@ public static class ServiceCollectionExtensions
         options.Schema.For<BlockSchema>().MultiTenanted();
         options.Schema.For<UserGroup>().MultiTenanted();
         options.Schema.For<WorkflowDefinition>().MultiTenanted();
+        // Stored by the workflow debugger with no registration, so it was in no list of the stored types.
+        options.Schema.For<WorkflowExecutionLog>().MultiTenanted();
     }
 
     private static void MapPendingCdnPurges(StoreOptions options) =>
@@ -1860,11 +1871,13 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<barakoCMS.Infrastructure.Security.SecretRewrapService>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.StoredValidationRulesNotice>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.StoredReferenceConditionsNotice>();
+        services.AddHostedService<barakoCMS.Infrastructure.Services.StoredKubernetesSettingNotice>();
         services.AddHostedService<barakoCMS.Features.Workflows.WorkflowExecutionLogRedactionService>();
         services.AddHostedService<barakoCMS.Features.WebhookDeliveries.WebhookDeliveryRetentionService>();
         services.AddHostedService<barakoCMS.Features.Workflows.Outbox.OutboxSender>();
         services.AddHostedService<barakoCMS.Infrastructure.Jobs.JobDeadLetterRetentionService>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.IdempotencyRetentionService>();
+        services.AddHostedService<barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService>();
     }
 
     private static void AddMfaAndDeviceTrust(IServiceCollection services)
@@ -1917,6 +1930,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.TransitionAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.RequestAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.QueryAction>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ForEachAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ConditionalAction>();
         services.AddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowActionRegistrations(services, sp));
 
@@ -1989,7 +2003,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Infrastructure.Services.ILifecycleScanner, barakoCMS.Infrastructure.Services.LifecycleModuleScanner>();
         services.AddScoped<barakoCMS.Infrastructure.Services.LifecycleEditChecks>();
         services.AddScoped<barakoCMS.Features.ContentType.Blueprints.BlueprintCatalog>();
-        services.AddSingleton<IKubernetesMonitorService, KubernetesMonitorService>();
         services.AddSingleton<IMetricsService, MetricsService>();
         // IBackupService and BackupService were removed in 4.0. Both were registered here and
         // called by nothing, repo-wide, so reading the codebase suggested the application backed

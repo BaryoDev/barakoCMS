@@ -1,6 +1,6 @@
 using FastEndpoints;
 using barakoCMS.Infrastructure.Auth;
-using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Retention;
 using Marten;
 using barakoCMS.Models;
 
@@ -22,6 +22,7 @@ internal class Endpoint(
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.GroupKey(req.Id), ct);
         var group = await session.LoadAsync<UserGroup>(req.Id, ct);
         if (group == null || group.DeletedAt is null)
         {
@@ -29,10 +30,8 @@ internal class Endpoint(
             return;
         }
 
-        session.Delete(group);
         Guid.TryParse(User.FindFirst("UserId")?.Value, out var actorId);
-        await AuditLog.RecordAsync(session, tenant.Slug, "usergroup.erased", actorId, User.FindFirst("Username")?.Value,
-            targetType: "UserGroup", targetId: group.Id.ToString(), metadata: new() { ["name"] = group.Name }, ct: ct);
+        await UserGroupErasure.QueueEraseAsync(session, tenant.Slug, group, actorId, User.FindFirst("Username")?.Value, reason: null, ct);
         await session.SaveChangesAsync(ct);
 
         await Send.OkAsync(new Response { Message = "User group erased" }, ct);

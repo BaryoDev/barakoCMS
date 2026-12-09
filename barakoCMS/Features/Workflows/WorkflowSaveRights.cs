@@ -27,15 +27,55 @@ internal static class WorkflowSaveRights
     private static readonly string[] Branches = ["ThenActions", "ElseActions"];
 
     /// <summary>The rights the user lacks, each said in a sentence. Empty when they hold them all.</summary>
+    /// <param name="whole">
+    /// Every workflow the tenant will hold once this is saved, for a ForEach whose target is saved
+    /// in the same configuration document. Null reads the stored ones.
+    /// </param>
     public static async Task<List<string>> MissingAsync(
         IDocumentSession session, IPermissionResolver permissions, IWorkflowPluginRegistry registry,
         ClaimsPrincipal principal, WorkflowDefinition workflow, CancellationToken ct,
-        barakoCMS.Core.Interfaces.ISensitivityService? sensitivity = null)
+        barakoCMS.Core.Interfaces.ISensitivityService? sensitivity = null,
+        IReadOnlyList<WorkflowDefinition>? whole = null)
+    {
+        var missing = await OwnMissingAsync(session, permissions, registry, principal, workflow, ct, sensitivity);
+
+        // A ForEach starts its target's steps as the system, with the saver's rights checked nowhere
+        // else, so the saver is held to what the target's own steps need, as if they had written it.
+        foreach (var name in ForEachTargets.TargetsOf(workflow))
+        {
+            List<WorkflowDefinition> found = whole is not null
+                ? [.. whole.Where(w => string.Equals(w.Name, name, StringComparison.Ordinal))]
+                : [.. await session.Query<WorkflowDefinition>().Where(w => w.Name == name).ToListAsync(ct)];
+            if (found.Count != 1 || string.Equals(found[0].Name, workflow.Name, StringComparison.Ordinal) || ForEachTargets.HasForEach(found[0]))
+            {
+                continue; // The save refuses these on its own.
+            }
+
+            var target = await OwnMissingAsync(session, permissions, registry, principal, found[0], ct, sensitivity);
+            missing.AddRange(target.Select(m => $"The workflow '{name}', which a ForEach step starts, needs more than you may do. {m}"));
+        }
+
+        return missing;
+    }
+
+    private static async Task<List<string>> OwnMissingAsync(
+        IDocumentSession session, IPermissionResolver permissions, IWorkflowPluginRegistry registry,
+        ClaimsPrincipal principal, WorkflowDefinition workflow, CancellationToken ct,
+        barakoCMS.Core.Interfaces.ISensitivityService? sensitivity)
     {
         var needs = Needs(workflow).ToList();
         var capabilities = CapabilityNeeds(registry, workflow).ToList();
+
+        // A ForEach step of a workflow on a clock reads as a visitor, below, not as the saver.
+        var clock = ForEachTargets.RunsOnClock(workflow);
         var queries = Flatten(workflow)
-            .Where(a => string.Equals(a.Type, "Query", StringComparison.Ordinal))
+            .Where(a => string.Equals(a.Type, "Query", StringComparison.Ordinal) || (!clock && ForEachTargets.IsForEach(a)))
+            .Select(a => a.Parameters.GetValueOrDefault("Query")?.Trim() ?? "")
+            .Where(slug => slug.Length > 0 && !slug.Contains("{{"))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var visitorQueries = !clock ? [] : Flatten(workflow)
+            .Where(ForEachTargets.IsForEach)
             .Select(a => a.Parameters.GetValueOrDefault("Query")?.Trim() ?? "")
             .Where(slug => slug.Length > 0 && !slug.Contains("{{"))
             .Distinct(StringComparer.Ordinal)
@@ -48,7 +88,7 @@ internal static class WorkflowSaveRights
             .ToList();
         var requests = RequestSlugs(workflow);
         var missing = new List<string>();
-        if (needs.Count == 0 && capabilities.Count == 0 && queries.Count == 0 && templates.Count == 0 && requests.Count == 0 && !HasTemplatedRequest(workflow))
+        if (needs.Count == 0 && capabilities.Count == 0 && queries.Count == 0 && visitorQueries.Count == 0 && templates.Count == 0 && requests.Count == 0 && !HasTemplatedRequest(workflow))
             return missing;
 
         User? user = null;
@@ -70,31 +110,73 @@ internal static class WorkflowSaveRights
                 missing.Add(label);
         }
 
-        // A Query step reads as the user behind the event, not as whoever saved it. This check holds
-        // only at save: it judges the saver, so an author cannot name a field they may not read. It
-        // does not bind later runs, which check again as the event's actor, and a query saved or
-        // changed after the workflow is checked only then.
-        if (queries.Count > 0)
-        {
-            var runner = new barakoCMS.Infrastructure.Connectors.QueryRunner(session, permissions, sensitivity);
-            foreach (var slug in queries)
-            {
-                var saved = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt == null, ct);
-                if (saved is null) continue;
-
-                string? refusal = user is null
-                    ? "Who is saving this could not be found."
-                    : await ((barakoCMS.Infrastructure.Connectors.IContextQueryRunner)runner).ValidateAsync(
-                        saved, new barakoCMS.Infrastructure.Connectors.QueryRunContext(null) { AsActor = true, Actor = user.Id }, ct);
-
-                if (refusal is not null)
-                    missing.Add($"You cannot read everything the saved query '{slug}' reads, so you cannot save a workflow that runs it. {refusal}");
-            }
-        }
+        missing.AddRange(await QueriesMissingAsync(session, permissions, sensitivity, user, queries, ct));
+        missing.AddRange(await VisitorQueriesMissingAsync(session, permissions, sensitivity, visitorQueries, ct));
 
         missing.AddRange(await TemplateDatasetsMissingAsync(session, permissions, sensitivity, user, templates, ct));
         missing.AddRange(await RequestGrantsMissingAsync(session, permissions, sensitivity, principal, user, workflow, requests, ct));
         missing.AddRange(await TemplatedRequestMissingAsync(session, permissions, sensitivity, principal, user, workflow, missing, ct));
+        return missing;
+    }
+
+    /// <summary>
+    /// A Query step reads as the user behind the event, not as whoever saved it. This check holds
+    /// only at save: it judges the saver, so an author cannot name a field they may not read. It
+    /// does not bind later runs, which check again as the event's actor, and a query saved or
+    /// changed after the workflow is checked only then.
+    /// </summary>
+    private static async Task<List<string>> QueriesMissingAsync(
+        IDocumentSession session, IPermissionResolver permissions, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity,
+        User? user, List<string> queries, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        if (queries.Count == 0) return missing;
+
+        var runner = new barakoCMS.Infrastructure.Connectors.QueryRunner(session, permissions, sensitivity);
+        foreach (var slug in queries)
+        {
+            var saved = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt == null, ct);
+            if (saved is null) continue;
+
+            string? refusal = user is null
+                ? "Who is saving this could not be found."
+                : await ((barakoCMS.Infrastructure.Connectors.IContextQueryRunner)runner).ValidateAsync(
+                    saved, new barakoCMS.Infrastructure.Connectors.QueryRunContext(null) { AsActor = true, Actor = user.Id }, ct);
+
+            if (refusal is not null)
+                missing.Add($"You cannot read everything the saved query '{slug}' reads, so you cannot save a workflow that runs it. {refusal}");
+        }
+
+        return missing;
+    }
+
+    /// <summary>
+    /// The entry of a run on a clock has no author, so its ForEach reads as nobody: a visitor, who
+    /// reads only what a type marks Public. Judged as that and not as the saver, or the saver's own
+    /// rights would let a query through that every run then refuses.
+    /// </summary>
+    private static async Task<List<string>> VisitorQueriesMissingAsync(
+        IDocumentSession session, IPermissionResolver permissions, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity,
+        List<string> queries, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        if (queries.Count == 0) return missing;
+
+        var visitor = new barakoCMS.Infrastructure.Connectors.QueryRunner(session, permissions, sensitivity);
+        foreach (var slug in queries)
+        {
+            var saved = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt == null, ct);
+            if (saved is null) continue;
+
+            var refusal = await ((barakoCMS.Infrastructure.Connectors.IContextQueryRunner)visitor).ValidateAsync(
+                saved, new barakoCMS.Infrastructure.Connectors.QueryRunContext(null) { AsActor = true, Actor = Guid.Empty }, ct);
+            if (refusal is not null)
+            {
+                missing.Add($"A workflow that runs on a clock reads as a visitor, because no user is behind it, and a visitor cannot read everything the saved query '{slug}' reads, "
+                            + $"so its ForEach step would fail on every run. {refusal}");
+            }
+        }
+
         return missing;
     }
 
@@ -121,6 +203,7 @@ internal static class WorkflowSaveRights
             .ToHashSet(StringComparer.Ordinal);
         if (granted.Count == 0) return [];
 
+        // Deleted requests are included, for the reason RequestGrantsMissingAsync gives.
         var slugs = (await session.Query<RequestDefinition>().ToListAsync(ct))
             .Where(r => granted.Contains(r.ConnectorSlug))
             .Select(r => r.Slug)
@@ -149,12 +232,15 @@ internal static class WorkflowSaveRights
         IDocumentSession session, IPermissionResolver permissions, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity,
         ClaimsPrincipal principal, User? user, WorkflowDefinition workflow, List<string> requests, CancellationToken ct)
     {
-        var missing = new List<string>();
+        var missing = await RequestWithoutMissingAsync(session, requests, ct);
         var types = workflow.TriggerContentTypes.Append(workflow.TriggerContentType)
             .Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         foreach (var slug in requests)
         {
+            // A deleted request is judged as a live one. A restore brings it back under the workflow
+            // this saves, so skipping it here would let a workflow through that sends granted fields
+            // its saver may not read once the request returns.
             var request = await session.Query<RequestDefinition>().FirstOrDefaultAsync(r => r.Slug == slug, ct);
             var connector = request is null
                 ? null
@@ -174,10 +260,38 @@ internal static class WorkflowSaveRights
                     var field = schema.Fields.First(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
                     if (sensitivity is null || !await sensitivity.MayReadFieldAsync(schema.Name, field, null, principal, ct))
                     {
-                        missing.Add($"You cannot read '{schema.Name}.{field.Name}', which the connector '{connector.Slug}' is granted and the request '{slug}' sends, so you cannot save a workflow that runs it.");
+                        missing.Add($"You cannot read '{schema.Name}.{field.Name}', which the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}' is granted and the {(request.DeletedAt is null ? "request" : "deleted request")} '{slug}' sends, so you cannot save a workflow that runs it.");
                     }
                 }
             }
+        }
+
+        return missing;
+    }
+
+    /// <summary>
+    /// A request whose templates hold <c>{{query.*}}</c> holes runs its query as nobody, which a query
+    /// with a without clause refuses, so the run would always fail. Refused here, whether or not the
+    /// connector has grants, with the reason the run gives.
+    /// </summary>
+    private static async Task<List<string>> RequestWithoutMissingAsync(
+        IDocumentSession session, List<string> requests, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        foreach (var slug in requests)
+        {
+            var request = await session.Query<RequestDefinition>().FirstOrDefaultAsync(r => r.Slug == slug, ct);
+            if (request is null || string.IsNullOrWhiteSpace(request.QuerySlug)) continue;
+
+            var templates = request.HeaderTemplates.Values.Append(request.PathTemplate).Append(request.BodyTemplate);
+            if (!templates.Any(t => t is not null && t.Contains("query.", StringComparison.OrdinalIgnoreCase))) continue;
+
+            var queryslug = request.QuerySlug.Trim();
+            var saved = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == queryslug && q.DeletedAt == null, ct);
+            if (saved?.Without is null) continue;
+
+            missing.Add($"The saved query '{queryslug}', which the request '{slug}' sends rows of, cannot run there, "
+                        + $"so you cannot save a workflow that runs it. {barakoCMS.Infrastructure.Connectors.QueryRunner.WithoutNeedsAReader}");
         }
 
         return missing;
@@ -220,8 +334,8 @@ internal static class WorkflowSaveRights
 
         if (refusal is not null)
         {
-            missing.Add($"You cannot read everything the saved query '{slug}' reads, which the request '{request.Slug}' sends "
-                        + $"through the connector '{connector.Slug}', so you cannot save a workflow that runs it. {refusal}");
+            missing.Add($"You cannot read everything the saved query '{slug}' reads, which the {(request.DeletedAt is null ? "request" : "deleted request")} '{request.Slug}' sends "
+                        + $"through the {(connector.DeletedAt is null ? "connector" : "deleted connector")} '{connector.Slug}', so you cannot save a workflow that runs it. {refusal}");
         }
 
         return missing;
@@ -265,7 +379,7 @@ internal static class WorkflowSaveRights
         }
     }
 
-    private static IEnumerable<(string Type, string Action, string Label)> Needs(WorkflowDefinition workflow)
+    internal static IEnumerable<(string Type, string Action, string Label)> Needs(WorkflowDefinition workflow)
     {
         foreach (var action in Flatten(workflow))
         {

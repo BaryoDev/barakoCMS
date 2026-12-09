@@ -41,6 +41,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ContractOnlyProbe", "tests-
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ContractOnlyUnmarkedProbe", "tests-fixtures\ContractOnlyUnmarkedProbe\ContractOnlyUnmarkedProbe.csproj", "{9B27F3A6-953C-4923-A0BC-F0402E1E1F07}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BarakoCMS.Kubernetes", "BarakoCMS.Kubernetes\BarakoCMS.Kubernetes.csproj", "{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -267,6 +269,18 @@ Global
 		{9B27F3A6-953C-4923-A0BC-F0402E1E1F07}.Release|x64.Build.0 = Release|Any CPU
 		{9B27F3A6-953C-4923-A0BC-F0402E1E1F07}.Release|x86.ActiveCfg = Release|Any CPU
 		{9B27F3A6-953C-4923-A0BC-F0402E1E1F07}.Release|x86.Build.0 = Release|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Debug|x64.Build.0 = Debug|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Debug|x86.Build.0 = Debug|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Release|x64.ActiveCfg = Release|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Release|x64.Build.0 = Release|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Release|x86.ActiveCfg = Release|Any CPU
+		{C1A31C06-9677-4F50-BA79-E3FF2F67C4FF}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A connector sends a Sensitive or Members field only when its own list names that field of that
 /// type, and every attempt checks the list as it stands then (#1423).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ConnectorFieldGrantTests(IntegrationTestFixture fixture)
 {
     private static string Body(string hole) => "{\"v\":\"" + hole + "\"}";

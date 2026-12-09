@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.Primitives;
 using barakoCMS.Models;
 
 namespace barakoCMS.Infrastructure.Services;
@@ -29,7 +27,8 @@ public class CachedPermissionResolver(
     PermissionResolver inner,
     IMemoryCache cache,
     ILogger<CachedPermissionResolver> logger,
-    barakoCMS.Infrastructure.Multitenancy.TenantContext tenant) : IPermissionResolver
+    barakoCMS.Infrastructure.Multitenancy.TenantContext tenant,
+    PermissionExpiry expiry) : IPermissionResolver
 {
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
     private const string CacheKeyPrefix = "perm:";
@@ -37,18 +36,6 @@ public class CachedPermissionResolver(
     // Well-known SuperAdmin role ID (matches DataSeeder.SuperAdminRoleId)
     private static readonly Guid SuperAdminRoleId = barakoCMS.Data.DataSeeder.SuperAdminRoleId;
 
-
-    /// <summary>
-    /// One cancellation source per user, plus one global, held outside the cache on purpose.
-    /// </summary>
-    /// <remarks>
-    /// Static because the decorator is resolved per scope while the cache it decorates is a
-    /// singleton. A per-instance dictionary would hand each request its own sources, so an
-    /// invalidation on one request would cancel tokens no cached entry had ever registered.
-    /// </remarks>
-    private static readonly ConcurrentDictionary<Guid, CancellationTokenSource> UserTokens = new();
-
-    private static CancellationTokenSource _globalToken = new();
 
     /// <summary>
     /// Forwarded, never cached.
@@ -77,13 +64,7 @@ public class CachedPermissionResolver(
     /// </summary>
     public void InvalidateUserPermissions(Guid userId)
     {
-        // Cancel first, then replace, so a decision cached between the two registers against the
-        // new source rather than one that has already fired and would never evict it.
-        if (UserTokens.TryRemove(userId, out var existing))
-        {
-            existing.Cancel();
-            existing.Dispose();
-        }
+        expiry.Expire(userId);
 
         logger.LogInformation("Invalidated permission cache for user {UserId}", userId);
     }
@@ -93,20 +74,7 @@ public class CachedPermissionResolver(
     /// </summary>
     public void InvalidateAllPermissions()
     {
-        var previous = Interlocked.Exchange(ref _globalToken, new CancellationTokenSource());
-        previous.Cancel();
-        previous.Dispose();
-
-        // Per-user sources too. A global invalidation means every decision, and an entry registered
-        // against both tokens is only evicted when one of them actually fires.
-        foreach (var userId in UserTokens.Keys)
-        {
-            if (UserTokens.TryRemove(userId, out var token))
-            {
-                token.Cancel();
-                token.Dispose();
-            }
-        }
+        expiry.ExpireAll();
 
         logger.LogInformation("Invalidated all permission caches");
     }
@@ -202,19 +170,14 @@ public class CachedPermissionResolver(
     }
 
     /// <summary>Expiry plus the user and global tokens, to be taken before the inner read.</summary>
-    private static MemoryCacheEntryOptions EntryOptions(Guid userId)
+    private MemoryCacheEntryOptions EntryOptions(Guid userId)
     {
         var options = new MemoryCacheEntryOptions
         {
             AbsoluteExpirationRelativeToNow = CacheDuration,
             Size = 1
         };
-        options.AddExpirationToken(new CancellationChangeToken(TokenFor(userId)));
-        options.AddExpirationToken(new CancellationChangeToken(Volatile.Read(ref _globalToken).Token));
+        expiry.Register(options, userId);
         return options;
     }
-
-    /// <summary>The user's current cancellation token, creating a source if there is not one.</summary>
-    private static CancellationToken TokenFor(Guid userId) =>
-        UserTokens.GetOrAdd(userId, _ => new CancellationTokenSource()).Token;
 }

@@ -1,10 +1,11 @@
+using BarakoCMS.Kubernetes;
 using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
-using barakoCMS.Infrastructure.Services;
 using k8s;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using KubeClient = k8s.Kubernetes;
 
-namespace BarakoCMS.Tests;
+namespace BarakoCMS.Tests.Features.Kubernetes;
 
 /// <summary>
 /// A transient failure at pod start must not disable Kubernetes monitoring for the process lifetime.
@@ -17,12 +18,10 @@ namespace BarakoCMS.Tests;
 /// The clock is injected so the backoff is asserted rather than slept through. The recovery test is
 /// paired with the one below it: a provider that simply retried on every call would pass "it can
 /// succeed later" and still hammer a dead API server, so the backoff has to be shown to hold.
-///
-/// See issue #264.
 /// </remarks>
 public class KubernetesClientProviderTests
 {
-    private static Kubernetes AnyClient() =>
+    private static KubeClient AnyClient() =>
         new(new KubernetesClientConfiguration { Host = "http://127.0.0.1:1" });
 
     private sealed class Clock
@@ -31,7 +30,7 @@ public class KubernetesClientProviderTests
         public Func<DateTimeOffset> Read => () => Now;
     }
 
-    private static KubernetesClientProvider Provider(Func<Kubernetes?> factory, Clock clock) =>
+    private static KubernetesClientProvider Provider(Func<KubeClient?> factory, Clock clock) =>
         new(factory, NullLogger.Instance, clock.Read);
 
     [Fact]

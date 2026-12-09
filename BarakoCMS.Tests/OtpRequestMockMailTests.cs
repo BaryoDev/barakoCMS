@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// POST /api/auth/otp/request refuses with 503 outside Development when only the mock email
 /// service is registered, because a 200 would promise a code that is never sent (#8241).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class OtpRequestMockMailTests
 {
     private static int _ip;

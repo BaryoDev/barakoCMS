@@ -388,7 +388,8 @@ default.
 
 ## Modules
 
-Every module ships in the `barako-cms` image and stays off or mocked until you configure it. To turn
+Every module except `BarakoCMS.Kubernetes` ships in the `barako-cms` image and stays off or mocked
+until you configure it. To turn
 one on, add its variables to the `app` service's `environment:` block.
 `quickstart/docker-compose.yml` lists all of them with a note on what each does.
 
@@ -558,8 +559,8 @@ container so the swap is one restart.
 ## Connection poolers and advisory locks
 
 Startup and the background sweeps take Postgres session advisory locks: one to apply the schema, one
-each for the scheduled-content sweep, the workflow run retention sweep and the webhook delivery
-retention sweep. A session lock lives on
+each for the scheduled-content sweep, the workflow run retention sweep, the webhook delivery
+retention sweep and the deleted object sweep (two, one for tenant documents and one for roles). A session lock lives on
 one server connection. Connect barakoCMS to Postgres directly or through a pooler in session mode.
 A pooler in transaction mode hands each statement to whichever server connection is free, so the
 lock can be taken on one and released on another, and a lock can be left held with no owner.
@@ -568,7 +569,7 @@ The schema lock does not wait forever. A host that cannot get it within five min
 error naming the lock key (`8242026003`) and the Postgres pid holding it. Set
 `Schema__ApplyLockTimeoutSeconds` to change the wait. The sweeps skip a tick when they cannot
 get their lock, and their writes check state again before they act, so a second instance taking over
-mid-sweep does not repeat a transition. Each sweep (scheduled content, workflow run retention, webhook delivery retention) also asks Postgres whether it still owns its
+mid-sweep does not repeat a transition. Each sweep (scheduled content, workflow run retention, webhook delivery retention, deleted objects) also asks Postgres whether it still owns its
 lock before every tenant, and stops if it does not.
 
 barakoCMS detects a transaction-mode pooler by running two statements on the lock connection and

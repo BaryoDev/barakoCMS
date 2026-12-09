@@ -46,6 +46,7 @@ Optional packages, each installable on its own:
 | `BarakoCMS.FeatureFlags` | Flags with targeting |
 | `BarakoCMS.Files` + `.S3` | Uploads stored in Postgres, or in S3-compatible storage with `.S3` |
 | `BarakoCMS.Import` | Bulk import |
+| `BarakoCMS.Kubernetes` | Cluster status at `GET /api/monitoring/k8s` |
 | `BarakoCMS.Pages` | Page tree, navigation and path resolution over a content type |
 | `BarakoCMS.Portability` | Content entries in config export and apply |
 

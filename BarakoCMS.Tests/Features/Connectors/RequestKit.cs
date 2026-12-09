@@ -53,6 +53,28 @@ internal static class RequestKit
         await session.SaveChangesAsync(Ct);
     }
 
+    /// <summary>Marks the connector deleted straight in the store, as a delete does.</summary>
+    public static async Task MarkDeletedAsync(IntegrationTestFixture fixture, Subject subject)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var connector = await session.Query<Connector>().FirstAsync(c => c.Slug == subject.ConnectorSlug, Ct);
+        connector.DeletedAt = DateTime.UtcNow;
+        session.Store(connector);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>Marks the request deleted straight in the store, as a delete does.</summary>
+    public static async Task MarkRequestDeletedAsync(IntegrationTestFixture fixture, RequestDefinition definition)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var stored = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == definition.Slug, Ct);
+        stored.DeletedAt = DateTime.UtcNow;
+        session.Store(stored);
+        await session.SaveChangesAsync(Ct);
+    }
+
     public static RequestDefinition Definition(Subject subject, string? body, string path = "/in") => new()
     {
         Id = Guid.NewGuid(),

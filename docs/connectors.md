@@ -8,8 +8,10 @@ credential is entered once and nothing that composes a request ever holds it.
 
 `GET /api/connectors` lists and `GET /api/connectors/{slug}` reads one, both behind
 `view_connectors`. `POST /api/connectors` creates, `PUT /api/connectors/{slug}` edits,
-`DELETE /api/connectors/{slug}` removes and `POST /api/connectors/{slug}/test` sends one probe to
-`probePath` with the credentials attached, all four behind `manage_connectors`. Admin and
+`DELETE /api/connectors/{slug}` deletes (see [Deleting a connector](#deleting-a-connector)) and
+`POST /api/connectors/{slug}/test` sends one probe to `probePath` with the credentials attached,
+all four behind `manage_connectors`, as are restore and erase. `GET /api/connectors?deleted=true`
+needs both capabilities. Admin and
 SuperAdmin hold both by default. Every write and every test is in the audit log, with the names of
 the secrets held and never a value.
 
@@ -99,7 +101,70 @@ The configuration export (`connectors` section) carries `inbound.scheme` and `in
 and `InboundSecret` by name only, the same as every other held secret. A document that puts a
 `secret` in `inbound`, or lists `InboundSecret` in `secrets` with no `inbound` section, is refused.
 
-Connectors are hard deletes (below), so a deleted connector and its `InboundSecret` are gone.
+A deleted connector keeps its `InboundSecret` with its other secrets until it is erased (see
+[Deleting a connector](#deleting-a-connector)).
+
+## Deleting a connector
+
+`DELETE /api/connectors/{slug}` marks the connector deleted and answers 204 as it always did. The
+connector and its encrypted secrets stay where they are through a restore window. Nothing reads or
+uses them while it is deleted:
+
+- It is gone from `GET /api/connectors` and `GET /api/connectors/{slug}`, and `PUT` and
+  `POST .../test` answer 404.
+- A request definition, a Request or Webhook workflow step, a collection sync and a saved request
+  that name it report the connector as missing. The sender also refuses a connector object marked
+  deleted. That check reads the object it is handed, so a send that already holds a connector
+  loaded before the delete completes, and the next one does not.
+- The configuration export and a plan or apply do not see it. A document that leaves a live
+  connector out deletes it the same way, and keeps its secrets. A document that names a deleted
+  connector's slug erases that connector and its secrets and creates a new one, and the plan says
+  so in a note.
+- The startup re-wrap of secrets under a new key still moves its secrets to the current key.
+  Re-encrypting is not using them, and it means a key retired while a connector is deleted does
+  not leave them unopenable after the restore.
+- A deleted connector's field grants do not count when a content type field is renamed or removed.
+  Restore checks the grant again, so one that names a missing or hidden field is refused there.
+
+The routes, all behind `manage_connectors`:
+
+- `GET /api/connectors?deleted=true` lists them, with `deletedAt`. It is a filter on the list, as
+  for saved queries, so a connector slugged `deleted` is still read by `GET /api/connectors/deleted`.
+  It is a list read, so it needs `view_connectors` and, for the deleted ones, `manage_connectors`
+  too. A caller with only `view_connectors` gets 403.
+- `POST /api/connectors/{slug}/restore` brings one back with the secrets it kept, as they were
+  when it was deleted. Its `allowedFields` are checked again as an update checks an added entry,
+  by the caller restoring it: a field they may not read answers 403, and one removed, renamed or
+  Hidden meanwhile answers 400, and the connector stays deleted. A secret rotated before the
+  delete comes back rotated, and one cleared before it stays cleared. Restore answers 404 for a live connector.
+- `DELETE /api/connectors/{slug}/erase` removes a deleted connector and its secrets for good. A
+  live connector cannot be erased in one call (404).
+
+A deleted connector still holds its slug. Creating a connector with that slug erases the deleted
+one and its secrets in the same save, as creating a role with a deleted role's name does, so a
+create after a delete answers as it always did and the new connector, which has a new id,
+inherits nothing. The erase is
+audited as `connector.erased` with the reason `slug reused`. A live slug is still a 409.
+
+Create, update, delete, restore, erase and a configuration apply of one slug take a lock on that
+tenant and slug and run one after another, so a `PUT` that arrives after a delete answers 404.
+A save that names `allowedFields` takes the field change lock of each type it names first, lowest
+name first, and the slug lock after, the order a configuration apply holds them in, so the two
+cannot wait on each other. A configuration apply takes every slug's lock before it reads any
+connector. One planned as an update that finds the connector deleted since answers with an error
+telling the caller to plan again, and does not erase it. A test that finds the connector erased
+while the probe was out answers 404 and records nothing.
+
+The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. A connector
+deleted longer than `Retention:DeletedObjectDays` (30 days by default) is erased by a timed sweep, with
+its secrets, under the slug's lock and with a `connector.erased` row whose reason is `retention window`
+and whose actor is `retention`. A connector restored first is live and is not touched. `0` or less
+turns the sweep off. See [configuration.md](configuration.md#deleted-objects). Erasing a tenant is not
+built yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
+
+**Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
+and sends through a deleted connector as if it were live. Erase what should stay gone before
+rolling back. No index is added, so there is no migration.
 
 ## Webhook action
 
@@ -267,7 +332,7 @@ Hidden is never sent through a grant.
   saved, so a later request edit or a later grant is the connector admin's call.
 - **Changing the type.** Removing or renaming a field, or deleting a content type, answers 409
   naming the connector while a grant names it (see [field-changes.md](field-changes.md)).
-- **Audit.** The connector's create, update and delete rows hold the old and new lists as field
+- **Audit.** The connector's create, update, delete, restore and erase rows hold the old and new lists as field
   names, never values. The actor is the user for the API, and `config:<file name>` for a file or
   seed apply.
 
@@ -392,7 +457,7 @@ from student where Number = @data.StudentNo select Email, BirthDate, Name limit 
 from invoiceLine where Invoice = @id order by createdAt select Product.Name, Qty, Price, Total limit 200
 ```
 
-- Clauses come in this order: `from`, `where` (joined with `and`, at most 10), `in <dateField>
+- Clauses come in this order: `from`, `where` (joined with `and`, at most 10), `without`, `in <dateField>
   <range>`, `group by`, `order by <field> [desc]`, `select`, `limit`. A range is `today`, `last7Days`,
   `last30Days`, `thisMonth`, `lastMonth`, `thisYear`, or `yyyy-MM-dd to yyyy-MM-dd`.
 - Operators are `=`, `!=`, `<`, `<=`, `>`, `>=` and `contains`. `contains` still matches the text
@@ -422,6 +487,56 @@ called `Status`, say), the type's field wins everywhere: in `select`, `order by`
 whether the query needs a value for the run. The system field of that name cannot be named then.
 `status` takes one status name (`Draft`, `Published`, `Archived` or `Scheduled`, any case). A list, a number or
 anything else is refused as not a status.
+
+## Entries nothing points at (`without`)
+
+A saved query can keep only the entries that no entry of another type points at, for example the
+teachers with no time entry on a day. It is one clause, `without`, and the database answers it in one
+statement (`NOT EXISTS`). Neither list is loaded.
+
+```
+from teacher without timeEntry.Teacher where Date = @data.Day select Name, Email limit 500
+```
+
+As JSON, next to the other parts of the query:
+
+```json
+{ "contentType": "teacher", "fields": ["Name"],
+  "without": { "contentType": "timeEntry", "field": "Teacher",
+               "filters": [{ "field": "Date", "op": "eq", "value": "2026-12-08" }] } }
+```
+
+- `without` names one other content type and the reference field on it that points at the queried
+  type. At most one `without` clause, and nothing else is joined: no fields of the other type come
+  back. `filters` on the other type are the same typed filters a query has (`eq`, `ne`, `lt`, `lte`,
+  `gt`, `gte`, `contains`, a parameter, and `id`, `status`, `createdAt`, `updatedAt` as in a step).
+  An entry of the other type that fails a filter does not count. In text, a `where` written after
+  `without` belongs to it, so the query's own `where` comes first.
+- Saving refuses, with a 400 that names what is wrong, an other type that does not exist or that the
+  saver may not read, a field that does not exist or that the saver may not read on every entry, a
+  field that is not a reference to the queried type, a filter on a field the saver may not read, and
+  read rules for the other type that depend on the entry (they cannot be checked in the database).
+  A reference field that holds a list works the same as one that holds one id.
+- Only the entries of the other type the reader may see are counted. Another tenant's entries, an
+  entry of a branch the reader does not hold, an entry whose sensitivity level the reader may not
+  see, and an entry the reader's read rules hide are treated as not there. So a row that comes back
+  tells the reader nothing about an entry they cannot read: a teacher whose only time entry is hidden
+  from the reader comes back as having none. Archived entries count like any status unless a filter
+  on `status` leaves them out, and an erased entry is gone.
+- The query runs as a user: the previewing user, or the user behind a workflow event. A run with no
+  reader at all, a request or a connector, refuses a query with `without`, and a Request step that
+  sends the rows of one is refused when the workflow is saved. A run by the system, such as a
+  scheduled step with no user behind it, reads as anonymous on both types: Public fields and
+  documents only, and the other type's Read rules are not applied, the same as the queried type is
+  read. An aggregate query cannot be saved with a `without`.
+- A reference is matched however it was stored: lower or upper case, with or without hyphens, or in
+  braces.
+- Times in a `createdAt` or `updatedAt` filter are UTC.
+- Cost: each page of a run scans the visible entries of the other type that pass its filters. On a
+  large type, filter it, for example with a date window.
+- Downgrading: a release before this one ignores `without` and returns every row, which answers the
+  opposite question. An older console that saves a query it loaded drops the clause the same way.
+  Remove or disable the saved queries that have a `without` before a downgrade.
 
 ## The Query workflow step
 
@@ -470,6 +585,54 @@ preview, and a request definition that names it reports the query as missing. It
 - Saving a query over a deleted slug replaces the deleted one, as a create after a delete always
   did.
 
-Restore and erase need the same capability as delete (`ManageQueries`). There is no automatic purge
-window yet; that waits for the retention primitive in #622. Roles and user groups behave the same
-way (docs/access-control.md). Connectors and request definitions are still hard deletes (#625).
+Restore and erase need the same capability as delete (`ManageQueries`). Saving, restoring and erasing
+one slug run one after another. A query deleted longer than `Retention:DeletedObjectDays` (30 days by
+default) is erased by the timed sweep, audited as `query.erased` with the reason `retention window`.
+Roles and user groups behave the same way (docs/access-control.md), and so do connectors (above) and
+request definitions (below).
+
+## Deleting a request definition
+
+`DELETE /api/requests/{slug}` marks the request deleted and answers 204 as it always did. It is
+kept, with its slug, through a restore window, and nothing runs it while it is deleted:
+
+- It is gone from `GET /api/requests` and `GET /api/requests/{slug}`, and the dry run answers 404.
+- A Request workflow step that names it fails with "No request definition with the slug ...", as
+  for a slug that never existed, and sends nothing. A collection sync that names it fails the same
+  way and fetches nothing, and saving a sync that names it is refused.
+- A workflow saved while the request is deleted is still checked as if the request were live: its
+  saver must be able to read each connector-granted field the request names, and the refusal says
+  "deleted request". A restore brings the request back under that workflow, so the check cannot wait
+  for it.
+- The configuration export and a plan or apply have no requests section, so there is nothing to
+  leave out of them.
+
+The routes, all behind `manage_requests`, the capability that deletes:
+
+- `GET /api/requests?deleted=true` lists them, with `deletedAt`. It is a filter on the list, as for
+  saved queries and connectors.
+- `POST /api/requests/{slug}/restore` brings one back. It checks again that the connector it names
+  exists and is live, and the rules a save applies to the stored values, as a save does. It answers
+  400 and leaves the request deleted when either fails, so a rule tightened while the request was
+  deleted is met at the restore. Restore answers 404 for a live request.
+- `DELETE /api/requests/{slug}/erase` removes a deleted request for good. A live request cannot be
+  erased in one call (404).
+
+A deleted request still holds its slug. Saving a request with that slug erases the deleted one in
+the same save, so a save after a delete answers as it always did and the new request has a new id.
+The erase is audited as `request.erased` with the reason `slug reused`.
+
+Save, delete, restore and erase of one slug take a lock on that tenant and slug and run one after
+another, so a save that arrives while a delete is committing reads the deleted request and creates
+a new one, and a restore never brings back what an erase just removed. A save and a restore also
+take the lock of the connector they name, after the request's own and before they read it, so a
+request cannot commit live naming a connector that was deleted at that moment.
+
+The audit log records `request.deleted`, `request.restored` and `request.erased`. A request deleted
+longer than `Retention:DeletedObjectDays` (30 days by default) is erased by the timed sweep under the
+slug's lock, audited as `request.erased` with the reason `retention window`. `0` or less turns the
+sweep off. See [configuration.md](configuration.md#deleted-objects).
+
+**Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
+and runs a deleted request as if it were live. Erase what should stay gone before rolling back. No
+index is added, so there is no migration.

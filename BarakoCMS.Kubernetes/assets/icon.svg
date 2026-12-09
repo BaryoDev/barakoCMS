@@ -1,0 +1,7 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BarakoCMS.Kubernetes">
+  <title>BarakoCMS.Kubernetes</title>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="#1565C0"/>
+  <circle cx="64" cy="64" r="27" fill="none" stroke="#FFFFFF" stroke-width="9"/>
+  <g stroke="#FFFFFF" stroke-width="8" stroke-linecap="round"><path d="M64 64 L64.0 24.0"/><path d="M64 64 L95.3 39.1"/><path d="M64 64 L103.0 72.9"/><path d="M64 64 L81.4 100.0"/><path d="M64 64 L46.6 100.0"/><path d="M64 64 L25.0 72.9"/><path d="M64 64 L32.7 39.1"/></g>
+  <circle cx="64" cy="64" r="11" fill="#FFC53D"/>
+</svg>

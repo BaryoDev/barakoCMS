@@ -2,6 +2,7 @@ using barakoCMS.Infrastructure;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Retention;
 using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
@@ -22,6 +23,9 @@ internal sealed class QueryResponse
     public QueryRange? Range { get; init; }
     public List<QueryGroup>? GroupBy { get; init; }
     public List<QueryMeasure>? Measures { get; init; }
+
+    /// <summary>Leaves out the entries an entry of another type points at, or null.</summary>
+    public QueryWithout? Without { get; init; }
 
     /// <summary>The query as text, in the one form a save of it reads back as the same query.</summary>
     public string Text { get; init; } = string.Empty;
@@ -51,6 +55,7 @@ internal sealed class QueryResponse
         Range = q.Range,
         GroupBy = q.GroupBy,
         Measures = q.Measures,
+        Without = q.Without,
         CreatedAt = q.CreatedAt,
         UpdatedAt = q.UpdatedAt,
     };
@@ -70,10 +75,13 @@ internal class SaveQueryRequest
     public List<QueryGroup>? GroupBy { get; set; }
     public List<QueryMeasure>? Measures { get; set; }
 
+    /// <summary>Leaves out the entries an entry of another type points at. A query that returns rows only.</summary>
+    public QueryWithout? Without { get; set; }
+
     /// <summary>
     /// The query written as text, for example <c>from student where Number = @data.StudentNo select Email limit 1</c>.
-    /// Given instead of the content type, filters, sort, fields, limit, range, groups and measures,
-    /// and never with them.
+    /// Given instead of the content type, filters, sort, fields, limit, range, groups, measures
+    /// and without, and never with them.
     /// </summary>
     public string? Text { get; set; }
 }
@@ -126,8 +134,8 @@ internal static class PreviewBody
 internal static class QueryForms
 {
     /// <summary>
-    /// Whether a query uses what only a step's run reads: a parameter, a system field or a followed
-    /// reference. Every other query is read exactly as it always was.
+    /// Whether a query uses what only a step's run reads: a parameter, a system field, a followed
+    /// reference or a without clause. Every other query is read exactly as it always was.
     /// </summary>
     /// <remarks>
     /// A name the type declares, in any case, is that field and not a system field: a type may have a
@@ -147,7 +155,10 @@ internal static class QueryForms
             && Array.IndexOf(barakoCMS.Infrastructure.Connectors.QueryText.SystemFields, name) >= 0
             && schema?.Fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) != true;
 
-        return (q.Filters ?? []).Any(f => f is not null && (f.Param is not null || System(f.Field)))
+        // A without clause reads the entries of another type as the reader, which only a run with a
+        // reader to check does.
+        return q.Without is not null
+            || (q.Filters ?? []).Any(f => f is not null && (f.Param is not null || System(f.Field)))
             || System(q.SortField)
             || (q.Fields ?? []).Any(f => f is not null && (f.Contains('.') || System(f)));
     }
@@ -255,6 +266,7 @@ internal sealed class SaveQueryEndpoint(
             if (req.Fields is { Count: > 0 }) return "An aggregate query returns figures, not fields. Remove fields.";
             if (!string.IsNullOrWhiteSpace(req.SortField)) return "An aggregate query is ordered by its groups. Remove the sort field.";
             if (req.Limit != QueryDefinition.DefaultLimit) return "An aggregate query is capped by its groups, not a limit. Remove the limit.";
+            if (req.Without is not null) return "A without clause applies to a query that returns rows. Remove it or the measures.";
             return null;
         }
 
@@ -269,6 +281,7 @@ internal sealed class SaveQueryEndpoint(
         if (req.Fields is not null && req.Fields.Any(f => string.IsNullOrWhiteSpace(f))) return "Every field needs a name.";
         if (req.Measures is not null && req.Measures.Any(m => m is null)) return "Every measure needs a function and a name.";
         if (req.GroupBy is not null && req.GroupBy.Any(g => g is null)) return "Every group needs a field.";
+        if (req.Without is { Filters: null } || req.Without?.Filters.Any(f => f is null) == true) return "The filters of a without clause must be a list of filters, empty if there are none.";
 
         return barakoCMS.Infrastructure.Connectors.QueryText.TermRefusal(req.Fields?.Count ?? 0, req.Filters.Count, req.Measures?.Count ?? 0);
     }
@@ -280,7 +293,7 @@ internal sealed class SaveQueryEndpoint(
 
         if (!string.IsNullOrWhiteSpace(req.ContentType) || req.Filters is { Count: > 0 } || req.Fields is { Count: > 0 }
             || !string.IsNullOrWhiteSpace(req.SortField) || req.Range is not null || req.GroupBy is { Count: > 0 }
-            || req.Measures is { Count: > 0 } || req.Limit != QueryDefinition.DefaultLimit || req.Descending)
+            || req.Measures is { Count: > 0 } || req.Without is not null || req.Limit != QueryDefinition.DefaultLimit || req.Descending)
         {
             return "Give the query as text or as its parts, not both. A limit and a descending order are written in the text.";
         }
@@ -297,6 +310,7 @@ internal sealed class SaveQueryEndpoint(
         req.Range = parsed.Range;
         req.GroupBy = parsed.GroupBy;
         req.Measures = parsed.Measures;
+        req.Without = parsed.Without;
         return null;
     }
 
@@ -321,6 +335,9 @@ internal sealed class SaveQueryEndpoint(
         var listRefusal = ListRefusal(req);
         if (listRefusal is not null) { ThrowError(listRefusal, 400); return; }
 
+        // Saving over a deleted slug clears its deleted mark, as a restore does, so it takes the lock
+        // the restore, the erase and the retention sweep take before they read.
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.QueryKey(session.TenantId, req.Slug), ct);
         var existing = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == req.Slug, ct);
         // A deleted query still holds the slug. Saving over it reuses the row, so creating after a
         // delete works as it always did, and the old definition is gone for good.
@@ -362,6 +379,7 @@ internal sealed class SaveQueryEndpoint(
         definition.Range = req.Range;
         definition.GroupBy = req.GroupBy;
         definition.Measures = req.Measures;
+        definition.Without = req.Without;
         definition.UpdatedAt = DateTime.UtcNow;
     }
 
@@ -386,18 +404,26 @@ internal sealed class SaveQueryEndpoint(
     private Task RecordAsync(QueryDefinition definition, bool created, CancellationToken ct)
     {
         var actorId = ActingCaller.IdOf(User);
+        var metadata = new Dictionary<string, object>
+        {
+            ["slug"] = definition.Slug,
+            ["contentType"] = definition.ContentType,
+            // What leaves, which is the part a review asks about.
+            ["fields"] = string.Join(", ", definition.Fields),
+            ["limit"] = definition.Limit,
+        };
+
+        // The other type a without clause looks at: names only, never a filter value.
+        if (definition.Without is { } without)
+        {
+            metadata["without"] = $"{without.ContentType}.{without.Field}";
+        }
+
         return AuditLog.RecordAsync(session, tenant.Slug,
             created ? "query.created" : "query.updated",
             actorId, User.FindFirst("Username")?.Value,
             targetType: nameof(QueryDefinition), targetId: definition.Id.ToString(),
-            metadata: new Dictionary<string, object>
-            {
-                ["slug"] = definition.Slug,
-                ["contentType"] = definition.ContentType,
-                // What leaves, which is the part a review asks about.
-                ["fields"] = string.Join(", ", definition.Fields),
-                ["limit"] = definition.Limit,
-            }, ct: ct);
+            metadata: metadata, ct: ct);
     }
 }
 
@@ -461,6 +487,7 @@ internal sealed class RestoreQueryEndpoint(
             return;
         }
 
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.QueryKey(session.TenantId, slug), ct);
         var found = await session.Query<QueryDefinition>()
             .FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt != null, ct);
         if (found is null)
@@ -507,6 +534,7 @@ internal sealed class EraseQueryEndpoint(
             return;
         }
 
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.QueryKey(session.TenantId, slug), ct);
         var found = await session.Query<QueryDefinition>()
             .FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt != null, ct);
         if (found is null)
@@ -515,13 +543,8 @@ internal sealed class EraseQueryEndpoint(
             return;
         }
 
-        session.Delete(found);
-
-        var actorId = ActingCaller.IdOf(User);
-        await AuditLog.RecordAsync(session, tenant.Slug, "query.erased", actorId,
-            User.FindFirst("Username")?.Value,
-            targetType: nameof(QueryDefinition), targetId: found.Id.ToString(),
-            metadata: new Dictionary<string, object> { ["slug"] = found.Slug }, ct: ct);
+        await QueryErasure.QueueEraseAsync(session, tenant.Slug, found, ActingCaller.IdOf(User),
+            User.FindFirst("Username")?.Value, reason: null, ct);
 
         await session.SaveChangesAsync(ct);
         await Send.NoContentAsync(ct);

@@ -29,7 +29,7 @@ public class ModuleSchemaOwnershipTests
     }
 
     private static ModuleSchema SchemaFor(IBarakoModule module) =>
-        new(new StoreOptions(), module);
+        new(new StoreOptions(), module, new barakoCMS.Features.Tenants.TenantDocuments.TenantDocumentCatalog());
 
     /// <summary>
     /// The modules this test project references, found rather than listed. A hardcoded list goes
@@ -129,6 +129,7 @@ public class ModuleSchemaOwnershipTests
             typeof(BarakoCMS.Files.FilesModule),
             typeof(BarakoCMS.Files.S3.S3FilesModule),
             typeof(BarakoCMS.Import.ImportModule),
+            typeof(BarakoCMS.Kubernetes.KubernetesModule),
             typeof(BarakoCMS.Pages.PagesModule),
             typeof(BarakoCMS.Portability.PortabilityModule),
             typeof(BarakoCMS.Testing.Fixture.FixtureModule),

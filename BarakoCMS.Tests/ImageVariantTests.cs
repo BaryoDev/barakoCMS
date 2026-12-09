@@ -1,18 +1,47 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using BarakoCMS.Files;
+using BarakoCMS.Files.Storage;
 using FluentAssertions;
 using Marten;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using SkiaSharp;
 using barakoCMS.Models;
 using Xunit;
 
 namespace BarakoCMS.Tests;
+
+/// <summary>
+/// A resolver that hands out one storage for every file, so the bytes it captures are the ones
+/// under test. The storage's provider name has to match the one the seeded file records.
+/// </summary>
+internal static class SingleStorageResolver
+{
+    public static FileStorageResolver For(IServiceProvider scoped, IFileStorage storage)
+    {
+        var environment = Substitute.For<IStorageEnvironment>();
+        environment.Keys.Returns([]);
+
+        return new FileStorageResolver(
+            storage,
+            new PostgresFileStorage(scoped.GetRequiredService<IDocumentSession>()),
+            [],
+            environment,
+            scoped.GetRequiredService<IQuerySession>(),
+            new MemoryCache(new MemoryCacheOptions()),
+            Substitute.For<ISecretProtector>(),
+            new TenantContext(),
+            NullLogger<FileStorageResolver>.Instance);
+    }
+}
 
 /// <summary>Counts resizes so a test can tell a cache hit from a second resize.</summary>
 internal sealed class CountingResizer : IImageResizer
@@ -121,13 +150,11 @@ public class ImageVariantTests
 
         using var scope = _factory.Services.CreateScope();
         // One storage for everything, so the bytes it captures are the ones under test.
-#pragma warning disable CS0618
         var variants = new ImageVariants(
             scope.ServiceProvider.GetRequiredService<IDocumentSession>(),
-            storage,
+            SingleStorageResolver.For(scope.ServiceProvider, storage),
             new SkiaImageResizer(new ConfigurationBuilder().Build(), NullLogger<SkiaImageResizer>.Instance),
             new ConfigurationBuilder().Build());
-#pragma warning restore CS0618
 
         var resolved = await variants.ResolveAsync(original, 320, TestContext.Current.CancellationToken);
 
@@ -196,13 +223,11 @@ public class ImageVariantTests
 
         using var scope = _factory.Services.CreateScope();
         // One storage for everything, so the bytes it captures are the ones under test.
-#pragma warning disable CS0618
         var variants = new ImageVariants(
             scope.ServiceProvider.GetRequiredService<IDocumentSession>(),
-            storage,
+            SingleStorageResolver.For(scope.ServiceProvider, storage),
             counter,
             new ConfigurationBuilder().Build());
-#pragma warning restore CS0618
 
         var mislabelled = await SeedDirectAsync(storage, isPublic: true, FileSamples.Noise(1200, 800, SKEncodedImageFormat.Jpeg));
         var served = await variants.ResolveAsync(mislabelled, 320, TestContext.Current.CancellationToken);

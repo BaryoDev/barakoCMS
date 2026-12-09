@@ -147,8 +147,13 @@ internal sealed class RoleConfigProvider(
             if (role is null)
             {
                 // Queued with the create below, so both commit in one save.
-                await RoleScope.ReleaseDeletedNameAsync(session, change.Key, tenant.Slug, tenant.Slug,
-                    actorId == Guid.Empty ? null : actorId, caller.Principal?.FindFirst("Username")?.Value ?? "system", ct);
+                if (!await RoleScope.ReleaseDeletedNameAsync(session, change.Key, tenant.Slug, tenant.Slug,
+                        actorId == Guid.Empty ? null : actorId, caller.Principal?.FindFirst("Username")?.Value ?? "system", ct))
+                {
+                    errors.Add($"'{change.Key}' was restored while the file was being applied, so the name is taken. Plan it again.");
+                    continue;
+                }
+
                 role = new Role { Id = Guid.NewGuid(), Name = change.Key, TenantSlug = tenant.Slug, CreatedAt = DateTime.UtcNow };
             }
 

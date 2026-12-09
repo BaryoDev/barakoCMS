@@ -20,7 +20,7 @@ public class RegexAnchorArchitectureTests
     [
         "barakoCMS", "BarakoCMS.Abstractions", "BarakoCMS.AI", "BarakoCMS.Diagnostics", "BarakoCMS.Email.Smtp",
         "BarakoCMS.ExternalAuth", "BarakoCMS.FeatureFlags", "BarakoCMS.Files", "BarakoCMS.Files.S3",
-        "BarakoCMS.Import", "BarakoCMS.Pages", "BarakoCMS.Portability",
+        "BarakoCMS.Import", "BarakoCMS.Kubernetes", "BarakoCMS.Pages", "BarakoCMS.Portability",
     ];
 
     private static IEnumerable<(string Owner, string Pattern)> Patterns()

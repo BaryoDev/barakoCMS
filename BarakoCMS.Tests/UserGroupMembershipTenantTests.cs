@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests;
 /// caller's tenant, and removing holds the same role limits as adding. Groups are tenant data, so
 /// each one is written to, and read back from, the tenant the request names.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class UserGroupMembershipTenantTests
 {
     private readonly IntegrationTestFixture _factory;

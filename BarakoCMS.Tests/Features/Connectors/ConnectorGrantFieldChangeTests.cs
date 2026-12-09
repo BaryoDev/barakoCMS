@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A field or a content type that a connector's grant names cannot be removed or renamed until the
 /// grant is taken off, and the refusal names the connector (#1423).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ConnectorGrantFieldChangeTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

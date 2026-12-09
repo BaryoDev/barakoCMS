@@ -69,5 +69,17 @@ expect "a module deleted but its obj folder left behind" raised
 rm -rf "$TMP/BarakoCMS.Bare"
 expect "a module with no version literal deleted" not
 
+# The one move per release rule: a core number already above its value at the latest release tag is
+# a move the coming release has made. Everything above ran with no tag, which is today's behaviour.
+git -C "$TMP" tag v1.0.0
+expect "a release tag at the base and nothing changed" not
+v=$(grep -oE 'public const int Version = [0-9]+' "$API" | grep -oE '[0-9]+$')
+sed -i -E "s/(public const int Version = )$v;/\1$((v + 1));/" "$API"
+git -C "$TMP" -c user.name=t -c user.email=t@t commit -qam "move Version for the coming release"
+expect "ApiContract.Version moved since the latest tag, no new move" raised
+git -C "$TMP" tag v2.0.0-beta.1
+expect "a prerelease tag does not hide the pending move" raised
+git -C "$TMP" tag v1.1.0
+expect "the move is released, so it no longer excuses" not
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

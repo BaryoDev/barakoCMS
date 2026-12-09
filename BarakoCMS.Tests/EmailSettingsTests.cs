@@ -24,14 +24,23 @@ namespace BarakoCMS.Tests;
 /// provider would pass just as well against a document holding the plaintext, which is the failure
 /// being ruled out.
 /// </remarks>
-[Collection("Integration1")]
-public class EmailSettingsTests
+[Collection("Integration2")]
+public class EmailSettingsTests : IAsyncLifetime
 {
     private const string Key = "re_a_key_nobody_should_ever_see_again";
 
     private readonly IntegrationTestFixture _factory;
 
     public EmailSettingsTests(IntegrationTestFixture factory) => _factory = factory;
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Takes the stored row out again. It is one document for the whole database, and what a test
+    /// leaves in it decides the sender of every later class's mail: a stored From address beats the
+    /// host's, so another class's host-sender tests read "invoices@example.com" from it.
+    /// </summary>
+    public async ValueTask DisposeAsync() => await ClearStoredAsync();
 
     [Fact]
     public async Task The_stored_key_is_encrypted_in_the_document()

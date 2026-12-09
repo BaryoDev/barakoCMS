@@ -373,7 +373,7 @@ internal sealed class CollectionSyncRunner(
                 : (null, Describe(feedResult), false);
         }
 
-        var definition = await session.Query<RequestDefinition>()
+        var definition = await session.Query<RequestDefinition>().Live()
             .FirstOrDefaultAsync(r => r.Slug == sync.RequestSlug, ct);
 
         if (definition is null)
@@ -381,7 +381,7 @@ internal sealed class CollectionSyncRunner(
             return (null, $"No request definition with the slug '{sync.RequestSlug}'.", false);
         }
 
-        var connector = await session.Query<Connector>()
+        var connector = await session.Query<Connector>().Live()
             .FirstOrDefaultAsync(c => c.Slug == definition.ConnectorSlug, ct);
 
         if (connector is null)

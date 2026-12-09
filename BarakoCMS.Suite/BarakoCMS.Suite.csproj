@@ -6,7 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
-  <!-- "Barako" — the full pour. The engine plus every module, registered and ready. -->
+  <!-- "Barako", the full pour. The engine plus every module except Kubernetes, registered and ready. -->
   <ItemGroup>
     <ProjectReference Include="..\BarakoCMS.Abstractions\BarakoCMS.Abstractions.csproj" />
     <ProjectReference Include="..\barakoCMS\barakoCMS.csproj" />

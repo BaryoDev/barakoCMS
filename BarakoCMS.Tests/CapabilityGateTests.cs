@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests;
 /// state an existing deployment upgrades from. So the back-compat theory here runs against a real
 /// pre-upgrade database rather than a contrived one.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CapabilityGateTests
 {
     private readonly IntegrationTestFixture _factory;
@@ -606,7 +606,8 @@ public class CapabilityGateTests
     private const string NotASlug = "NOT_A_SLUG";
 
     /// <summary>
-    /// The three monitoring routes are one capability, and it is read-only.
+    /// The monitoring routes are one capability, and it is read-only. The cluster route is the
+    /// Kubernetes module's and is held to it in <c>KubernetesStatusEndpointTests</c>.
     /// </summary>
     /// <remarks>
     /// They are not folded into <see cref="barakoCMS.Models.SystemCapabilities.ManageSettings"/>:
@@ -620,12 +621,10 @@ public class CapabilityGateTests
             "Dashboard Watcher", barakoCMS.Models.SystemCapabilities.ViewMonitoring);
 
         var health = await client.GetAsync("/api/monitoring/health", TestContext.Current.CancellationToken);
-        var k8s = await client.GetAsync("/api/monitoring/k8s", TestContext.Current.CancellationToken);
         var metrics = await client.GetAsync("/api/monitoring/metrics", TestContext.Current.CancellationToken);
         var settings = await client.GetAsync("/api/settings", TestContext.Current.CancellationToken);
 
         health.StatusCode.Should().Be(HttpStatusCode.OK);
-        k8s.StatusCode.Should().Be(HttpStatusCode.OK);
         metrics.StatusCode.Should().Be(HttpStatusCode.OK);
         settings.StatusCode.Should().Be(HttpStatusCode.Forbidden,
             "watching the dashboard is not reading or writing the settings");
@@ -705,8 +704,16 @@ public class CapabilityGateTests
         var dryRun = await client.SendAsync(
             Probe("POST", $"/api/requests/{NotASlug}/dry-run/{Guid.NewGuid()}"), TestContext.Current.CancellationToken);
         var connectors = await client.GetAsync("/api/connectors", TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/requests?deleted=true", TestContext.Current.CancellationToken);
+        var restore = await client.SendAsync(
+            Probe("POST", $"/api/requests/{NotASlug}/restore"), TestContext.Current.CancellationToken);
+        var erase = await client.SendAsync(
+            Probe("DELETE", $"/api/requests/{NotASlug}/erase"), TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK, "the capability that deletes a request also lists the deleted ones");
+        restore.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the gate is passed and the slug check is what refuses it");
+        erase.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         dryRun.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         connectors.StatusCode.Should().Be(HttpStatusCode.Forbidden,
             "composing a call is not reading the credentials it will be sent with");
@@ -739,8 +746,16 @@ public class CapabilityGateTests
             Probe("DELETE", $"/api/connectors/{NotASlug}"), TestContext.Current.CancellationToken);
         var probe = await client.SendAsync(
             Probe("POST", $"/api/connectors/{NotASlug}/test"), TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/connectors?deleted=true", TestContext.Current.CancellationToken);
+        var restore = await client.SendAsync(
+            Probe("POST", $"/api/connectors/{NotASlug}/restore"), TestContext.Current.CancellationToken);
+        var erase = await client.SendAsync(
+            Probe("DELETE", $"/api/connectors/{NotASlug}/erase"), TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
+        deleted.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the deleted list names the secrets a connector kept, so it needs the delete capability");
+        restore.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        erase.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         one.StatusCode.Should().Be(HttpStatusCode.BadRequest, "reading one connector is the same grant");
         create.StatusCode.Should().Be(HttpStatusCode.Forbidden, "writing a credential is manage_connectors");
         update.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -954,7 +969,6 @@ public class CapabilityGateTests
     private static readonly (string Verb, string Path, HttpStatusCode Expected)[] MigratedRoutes =
     [
         ("GET", "/api/monitoring/health", HttpStatusCode.OK),
-        ("GET", "/api/monitoring/k8s", HttpStatusCode.OK),
         ("GET", "/api/monitoring/metrics", HttpStatusCode.OK),
         ("GET", "/api/redirects", HttpStatusCode.OK),
         ("POST", "/api/redirects", HttpStatusCode.BadRequest),
@@ -972,6 +986,8 @@ public class CapabilityGateTests
         ("POST", "/api/requests", HttpStatusCode.BadRequest),
         ("GET", $"/api/requests/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/requests/{NotASlug}", HttpStatusCode.BadRequest),
+        ("POST", $"/api/requests/{NotASlug}/restore", HttpStatusCode.BadRequest),
+        ("DELETE", $"/api/requests/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("POST", $"/api/requests/{NotASlug}/dry-run/{NotAGuid}", HttpStatusCode.BadRequest),
         ("GET", "/api/connectors", HttpStatusCode.OK),
         ("POST", "/api/connectors", HttpStatusCode.BadRequest),
@@ -979,6 +995,8 @@ public class CapabilityGateTests
         ("PUT", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("POST", $"/api/connectors/{NotASlug}/test", HttpStatusCode.BadRequest),
+        ("POST", $"/api/connectors/{NotASlug}/restore", HttpStatusCode.BadRequest),
+        ("DELETE", $"/api/connectors/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows", HttpStatusCode.OK),
         ("POST", "/api/workflows", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows/actions", HttpStatusCode.OK),

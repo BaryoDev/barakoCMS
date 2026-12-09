@@ -20,6 +20,8 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     // job saved by any of them is blamed on the class using this fixture. See JobRunLedger.
     private readonly JobRunLedger _jobs = new(IntegrationClassLists.Files, IntegrationClassLists.Serial);
 
+    private const int MaxConnections = 500;
+
     private readonly PostgreSqlContainer _postgresContainer = new PostgreSqlBuilder()
         .WithImage("pgvector/pgvector:pg16")
         .WithDatabase("barako_test_db")
@@ -33,8 +35,10 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         // Each one runs the projection daemon and the workflow runner, polling on unpooled
         // connections, so peak connections grow with the number of live hosts. The Postgres default
         // of 100 ran out at 72 and 94 hosts on CI, failing whichever host was starting with 53300.
-        // 500 covers one collection's share of the ~112 hosts at 4 connections each.
-        .WithCommand("-c", "max_connections=500")
+        // 500 covers one collection's share of the ~112 hosts at 4 connections each. Each collection
+        // has a container of its own, so a second collection splits a container's hosts, it does not
+        // add to them. The peak is logged when the fixture is disposed.
+        .WithCommand("-c", $"max_connections={MaxConnections}")
         .Build();
 
     /// <summary>
@@ -48,9 +52,14 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
         Environment.SetEnvironmentVariable("JWT__Key", JwtKey);
         _fallbacks = FastEndpointsResolver.RegisterFallbacks(() => _startedHosts.Reverse());
+        _ownCluster = new(OwnClusterIdAsync);
     }
 
     private readonly IDisposable _fallbacks;
+
+    private ConnectionPeak? _connections;
+
+    private readonly Lazy<Task<string>> _ownCluster;
 
     /// <summary>
     /// Held while a host of any fixture starts. <c>AddBarakoCMS</c> reads the connection string from
@@ -337,6 +346,11 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         // source below: Program reads it before those sources are added.
         builder.UseSetting("Serilog:PreserveStaticLogger", "true");
 
+        // The database, as a host setting too. A command-line value outranks the process variables
+        // StartAgainstOwnDatabase sets, so a host reads its own fixture's container whatever another
+        // fixture does to the environment meanwhile.
+        builder.UseSetting("DATABASE_URL", ConnectionString);
+
         builder.ConfigureAppConfiguration((ctx, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -520,6 +534,20 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
             services.Remove(idempotencyRetention);
 
+            // The deleted object sweep, for the same reason: it erases what a test deleted on
+            // purpose and is waiting to restore or erase itself, and the tests that cover it run
+            // the sweep on a fixed clock.
+            var deletedObjectRetention = services.SingleOrDefault(d =>
+                d.ImplementationType == typeof(barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService));
+            if (deletedObjectRetention is null)
+            {
+                throw new InvalidOperationException(
+                    "DeletedObjectRetentionService is no longer registered the way this fixture expects, "
+                  + "so the deleted object sweep may still be running in tests.");
+            }
+
+            services.Remove(deletedObjectRetention);
+
             // The startup pass that redacts stored execution logs, for the same reason: it would
             // rewrite a log a test seeded unredacted on purpose, before the test gets to look at it.
             var logRedaction = services.SingleOrDefault(d =>
@@ -573,7 +601,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             }
 
             new BarakoCMS.Files.FilesModule().ConfigureServices(services, ctx.Configuration);
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Files.FilesModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.Files.FilesModule());
 
             // Files.S3 after Files, as a host registers it. Dormant with no bucket configured, so
             // every other test still stores in Postgres; it is here for the S3 provider a tenant can
@@ -584,7 +612,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             // AI module: register its schema/endpoints, but swap the Ollama client for a deterministic
             // fake so the search tests run without an embedding backend.
             new BarakoCMS.AI.AiModule().ConfigureServices(services, ctx.Configuration.GetSection("Modules:AI"));
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.AI.AiModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.AI.AiModule());
             services.RemoveAll<BarakoCMS.AI.IEmbeddingClient>();
             services.AddSingleton<BarakoCMS.AI.IEmbeddingClient, FakeEmbeddingClient>();
 
@@ -594,7 +622,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
             // Diagnostics: the test project references it, so FastEndpoints already discovers
             // /api/client-errors — register its schema too so those endpoints can actually run.
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Diagnostics.DiagnosticsModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.Diagnostics.DiagnosticsModule());
 
             // Pages: its hook guards the probe type configured above, and its three endpoints read
             // the same options. Registered with its own section, as the host scopes it.
@@ -616,17 +644,17 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             // FeatureFlags: /api/feature-flags is anonymous, so which keys it hands out is a test
             // this project has to be able to run.
             new BarakoCMS.FeatureFlags.FeatureFlagsModule().ConfigureServices(services, ctx.Configuration);
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.FeatureFlags.FeatureFlagsModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.FeatureFlags.FeatureFlagsModule());
 
             // ExternalAuth: the OAuth start/callback endpoints are anonymous, so what they refuse
             // is only checkable over real HTTP. ConfigureServices gives them IHttpClientFactory.
             new BarakoCMS.ExternalAuth.ExternalAuthModule().ConfigureServices(services, ctx.Configuration);
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.ExternalAuth.ExternalAuthModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.ExternalAuth.ExternalAuthModule());
 
             // Import: its analyze keeps the sheet in a document of the module's, so the schema is
             // registered here. Its services are not: the sweep of expired sheets is driven by the
             // tests that cover it, and a hosted one would delete a row a test just aged on purpose.
-            services.ConfigureMarten(opts => ConfigureVia(new BarakoCMS.Import.ImportModule(), opts));
+            ConfigureOnHost(services, new BarakoCMS.Import.ImportModule());
 
             // The throwing action WorkflowRunTests uses, registered on the shared fixture rather
             // than only on the host that test builds. The fixture's hosted runner polls the same
@@ -664,7 +692,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
             // Every host this fixture or a test derived from it starts, so teardown can stop each
             // one's projection coordinator before the host's own stop reaches it (#1063).
-            services.AddHostedService(sp => new StartedHostTracker(_startedHosts, sp));
+            services.AddHostedService(sp => new StartedHostTracker(_startedHosts, sp, RequireOwnDatabaseAsync));
             services.AddSingleton<barakoCMS.Core.Interfaces.IEmailService>(
                 sp => sp.GetRequiredService<RecordingEmailService>());
 
@@ -676,11 +704,15 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             // It skips the assemblies core's scan skips. LegacyModuleHostTests loads one that
             // cannot load into this process, and without the filter every later host fails here.
             // The unmarked probe is left out too: it is loaded by any test that runs discovery, and
-            // its endpoint needs a service no host here registers.
+            // its endpoint needs a service no host here registers. So is the Kubernetes module,
+            // for the same reason: this host does not register it, any test that touches the
+            // assembly loads it, and when it is loaded before this host starts the scan finds its
+            // endpoint, which asks for a monitor nobody added, and the host never starts.
             services.AddFastEndpoints(o =>
             {
                 o.Assemblies = ModuleEndpointAssemblies;
                 o.AssemblyFilter = a => a != typeof(ContractOnlyProbe.UnmarkedProbeModule).Assembly
+                    && a != typeof(BarakoCMS.Kubernetes.KubernetesModule).Assembly
                     && barakoCMS.Extensions.ServiceCollectionExtensions.LoadsOrIsSkipped(a);
             });
         });
@@ -732,9 +764,12 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
     public async ValueTask InitializeAsync()
     {
         await _postgresContainer.StartAsync();
-        // Explicitly set Env Vars to ensure they are available for Program.cs builder
-        Environment.SetEnvironmentVariable("DATABASE_URL", ConnectionString);
-        Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", ConnectionString);
+        _connections = ConnectionPeak.Start(ConnectionString);
+        // The database variables are not set here. Two fixtures initialise at the same time, and a write
+        // outside HostStart can land between another fixture's host taking the lock and reading them, so
+        // that host connects to this container: its seed and every user it stores go to the wrong
+        // database while its derived hosts use the right one. StartAgainstOwnDatabase sets them for
+        // each start, and ConfigureWebHost names the database as a host setting.
         Environment.SetEnvironmentVariable("SKIP_SEEDER", "true");
         // The Memory health check reads the private memory of the process, and a full run keeps
         // every host it built alive in this one process, which passes the default 4096 MB ceiling.
@@ -881,6 +916,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
 
         _fallbacks.Dispose();
         FastEndpointsResolver.RepairFromFallbacks();
+        await LogConnectionPeakAsync();
         try
         {
             await _postgresContainer.DisposeAsync();
@@ -904,6 +940,22 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
             throw new InvalidOperationException(
                 $"IntegrationTestFixture: {leftover} host(s) were still running after the fixture was disposed (#1171).");
         }
+    }
+
+    /// <summary>
+    /// One line per container: the most client connections it held, against its limit, so a run
+    /// shows how much room is left as hosts and collections are added. See <see cref="ConnectionPeak.Report"/>
+    /// for where the line goes.
+    /// </summary>
+    private async Task LogConnectionPeakAsync()
+    {
+        if (_connections is not { } sampler)
+        {
+            return;
+        }
+
+        await sampler.DisposeAsync();
+        sampler.Report(MaxConnections, _startedHosts.Count);
     }
 
     /// <summary>
@@ -1018,15 +1070,54 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         }
     }
 
+    /// <summary>
+    /// Fails the start of a host whose store points at another fixture's container. Without it the
+    /// host runs, its writes land somewhere the fixture never reads, and a hundred tests fail on
+    /// "Caller not found" and missing capabilities with nothing naming the cause.
+    /// </summary>
+    /// <remarks>
+    /// Compares the Postgres cluster's own identifier, read through the host's store and through this
+    /// fixture's connection string. Marten hands out connections that hold no host or port until they
+    /// are opened, and the string may be a URI or key-value form, so nothing is parsed here.
+    /// </remarks>
+    private async Task RequireOwnDatabaseAsync(IServiceProvider services, CancellationToken ct)
+    {
+        await using var connection = services.GetRequiredService<IDocumentStore>().Storage.Database.CreateConnection();
+        await connection.OpenAsync(ct);
+        var hosts = await ClusterIdAsync(connection, ct);
+        var own = await _ownCluster.Value;
+        if (hosts != own)
+        {
+            throw new InvalidOperationException(
+                $"IntegrationTestFixture: a host this fixture built connects to Postgres cluster {hosts}, "
+                + $"not to its own container's cluster {own}. Another fixture's host start or environment "
+                + "write reached it (see StartAgainstOwnDatabase).");
+        }
+    }
+
+    private async Task<string> OwnClusterIdAsync()
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        return await ClusterIdAsync(connection, CancellationToken.None);
+    }
+
+    private static async Task<string> ClusterIdAsync(Npgsql.NpgsqlConnection connection, CancellationToken ct)
+    {
+        await using var command = new Npgsql.NpgsqlCommand("select system_identifier::text from pg_control_system()", connection);
+        return (string)(await command.ExecuteScalarAsync(ct))!;
+    }
+
     /// <summary>Records the provider of a host once it has started, for teardown.</summary>
     private sealed class StartedHostTracker(
         System.Collections.Concurrent.ConcurrentQueue<IServiceProvider> started,
-        IServiceProvider services) : Microsoft.Extensions.Hosting.IHostedService
+        IServiceProvider services,
+        Func<IServiceProvider, CancellationToken, Task> verify) : Microsoft.Extensions.Hosting.IHostedService
     {
-        public Task StartAsync(CancellationToken cancellationToken)
+        public async Task StartAsync(CancellationToken cancellationToken)
         {
+            await verify(services, cancellationToken);
             started.Enqueue(services);
-            return Task.CompletedTask;
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

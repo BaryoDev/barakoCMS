@@ -337,19 +337,15 @@ public class SingletonContentTypeTests
     }
 
     /// <summary>
-    /// The two-argument ValidateAsync is obsolete and still has to be there, and still has to mean
-    /// create.
+    /// The two-argument ValidateAsync is gone, and a call that passes no entry still means create.
     /// </summary>
     /// <remarks>
-    /// BarakoCMS.Import 4.0.0 is on nuget.org and its IL names that member. A host that upgrades the
-    /// core package while keeping that module resolves it at runtime with nothing at compile time to
-    /// warn them, so dropping it is a MissingMethodException on POST /api/import/content. Called
-    /// through reflection rather than with a cast, because the compiler would happily bind a
-    /// two-argument call to the three-argument overload's default and this test would then prove
-    /// nothing about the member that ships.
+    /// The member is looked up through reflection to show the interface no longer declares it. The
+    /// call then goes through the three-argument overload, whose default is the only way left to
+    /// write a call without an entry.
     /// </remarks>
     [Fact]
-    public async Task The_obsolete_two_argument_validate_is_still_on_the_interface_and_still_caps()
+    public async Task The_two_argument_validate_is_gone_and_a_call_without_an_entry_still_caps()
     {
         var client = await AdminAsync();
         var type = await TypeAsync(client, singleton: true);
@@ -357,25 +353,18 @@ public class SingletonContentTypeTests
         (await CreateEntryAsync(client, type, "+63 2 8123 4567")).IsSuccessStatusCode
             .Should().BeTrue("the cap needs an entry to refuse the next one against");
 
-        var method = typeof(barakoCMS.Infrastructure.Services.IContentValidatorService).GetMethod(
-            "ValidateAsync", [typeof(string), typeof(Dictionary<string, object>)]);
-
-        method.Should().NotBeNull(
-            "BarakoCMS.Import 4.0.0 calls ValidateAsync(string, Dictionary<string, object>) and is "
-            + "already published, so the member cannot leave until a major that drops support for it");
-        method!.ReturnType.Should().Be(typeof(Task<(bool IsValid, List<string> Errors)>),
-            "a changed return type is the same binary break as a removed method");
+        typeof(barakoCMS.Infrastructure.Services.IContentValidatorService).GetMethod(
+            "ValidateAsync", [typeof(string), typeof(Dictionary<string, object>)])
+            .Should().BeNull("the overload without existing was removed in 6.0");
 
         using var scope = _fixture.Services.CreateScope();
         var validator = scope.ServiceProvider
             .GetRequiredService<barakoCMS.Infrastructure.Services.IContentValidatorService>();
 
-        var call = (Task<(bool IsValid, List<string> Errors)>)method.Invoke(
-            validator, [type, new Dictionary<string, object> { ["Phone"] = "+63 2 8999 0000" }])!;
+        var (isValid, errors) = await validator.ValidateAsync(
+            type, new Dictionary<string, object> { ["Phone"] = "+63 2 8999 0000" });
 
-        var (isValid, errors) = await call;
-
-        isValid.Should().BeFalse("the old overload always meant create, and a create is capped");
+        isValid.Should().BeFalse("no existing entry means create, and a create is capped");
         errors.Should().HaveCount(1);
         errors[0].Should().Contain("single entry");
     }

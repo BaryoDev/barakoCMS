@@ -1,4 +1,5 @@
-# "Barako" — the full-suite image: the barakoCMS engine with every module registered.
+# "Barako", the full-suite image: the barakoCMS engine with every module registered except
+# BarakoCMS.Kubernetes, which stays out so the image does not carry the cluster client.
 # Built and pushed as ghcr.io/baryodev/barako-cms (the default, caffeinated pour).
 # mcr.microsoft.com/dotnet/sdk:10.0
 FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build

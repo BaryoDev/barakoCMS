@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace BarakoCMS.Tests.Numbering;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class BranchCodesTests(IntegrationTestFixture fixture)
 {
     [Fact]

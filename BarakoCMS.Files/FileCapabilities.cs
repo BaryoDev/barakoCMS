@@ -47,9 +47,4 @@ public static class FileCapabilities
     /// of, so it is on the legacy list and deliberately not granted anything at seed.
     /// </remarks>
     internal static readonly CapabilityDefaults Defaults = CapabilityDefaults.For(All).GrantedTo(SystemRoles.Admin);
-
-    /// <summary>The role names the gates honour while <c>Auth:LegacyRoleFallback</c> is on.</summary>
-    [Obsolete("The gates take their legacy list from the module's own capability defaults, so nothing "
-            + "outside the module needs this. Removal planned for barakoCMS 6.0.")]
-    public static readonly string[] LegacyRoles = [.. Defaults.LegacyRoles];
 }

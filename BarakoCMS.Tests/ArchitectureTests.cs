@@ -251,6 +251,22 @@ public class ArchitectureTests
 
         projectReferences.Should().Equal(["BarakoCMS.Abstractions"],
             "a project reference the code does not use yet still puts the module in the core's closure");
+
+        // Cluster monitoring is the BarakoCMS.Kubernetes module, so the core image carries no client for it.
+        referenced.Should().NotContain("KubernetesClient",
+            "no core type may use the Kubernetes client, or the core image carries it again");
+
+        var packages = XDocument.Load(csproj)
+            .Descendants("PackageReference")
+            .Select(e => e.Attribute("Include")?.Value)
+            .ToArray();
+        packages.Should().NotBeEmpty("a scan that reads no package references proves nothing");
+        packages.Should().NotContain("KubernetesClient");
+
+        var lockFile = File.ReadAllText(Path.Combine(RepoPaths.Root, "barakoCMS", "packages.lock.json"));
+        lockFile.Should().Contain("\"Marten\"", "the lock file is the one that lists the core's packages");
+        lockFile.Should().NotContain("KubernetesClient",
+            "a package nothing references is still restored, and shipped, if the lock file carries it");
     }
 
     [Fact]

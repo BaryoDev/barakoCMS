@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests;
 /// old through its TimeIn: the clock a drain takes moves drain time only, never an entry's own
 /// created time.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class ReferenceSystemTests
 {
     private const string Blueprints = "/api/content-types/blueprints";

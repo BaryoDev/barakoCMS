@@ -340,7 +340,7 @@ internal class WebhookAction : IWorkflowAction
                 $"Webhook names connector '{slug}' and also a Url or Secret. Name the connector or the Url, not both."));
         }
 
-        var connector = await _session.Query<Connector>().FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var connector = await _session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == slug, ct);
         if (connector is null)
         {
             return (null, WorkflowActionResult.Failure($"Webhook names connector '{slug}', which does not exist."));

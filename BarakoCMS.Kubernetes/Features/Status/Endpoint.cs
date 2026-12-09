@@ -1,11 +1,12 @@
 using barakoCMS.Infrastructure.Auth;
-using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FastEndpoints;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
-namespace barakoCMS.Features.Monitoring.Kubernetes;
+namespace BarakoCMS.Kubernetes.Features.Status;
 
-internal class Endpoint(
+internal sealed class Endpoint(
     IKubernetesMonitorService service,
     ILogger<Endpoint> logger) : EndpointWithoutRequest<ClusterStatus>
 {

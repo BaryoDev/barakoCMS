@@ -7,9 +7,10 @@ start, then use the headings as a checklist.
 ## Which version you can upgrade from
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
-Four files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
-state table and an index on `createdAt` for rollup windows, which are core's, and the Import
-module's table of kept sheets. `db-migrate` applies them in the upgrade below. A host that does not
+Five files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
+state table, an index on `createdAt` for rollup windows and the workflow execution log table, which
+are core's, and the Import module's
+table of kept sheets. `db-migrate` applies them in the upgrade below. A host that does not
 run the Import module skips the last one. 5.10.0 ships no file, so a 5.10.0 database has the same
 schema as a 5.9.0 one. CI does not start from 5.10.0 or any other 5.x release. For any other 5.x
 release, run `FROM_VERSION=<yours> scripts/upgrade-check.sh --list` from a checkout of the 6.0
@@ -130,6 +131,30 @@ request was refused and names the receiver. Name a `TimestampHeader`, so the sen
 receiver that sets `AllowBodyOnlySignature` to `true` on the `InboundWebhookRequest` it builds, in
 code, which keeps the body-only check. There is no connector setting for it. Svix is unchanged.
 
+**Add `BarakoCMS.Kubernetes` if you read cluster status
+([#746](https://github.com/BaryoDev/barakoCMS/issues/746)).** `GET /api/monitoring/k8s` is not part
+of the core any more, so the core carries no Kubernetes client. The route, `KubernetesClientProvider`
+and the monitor moved to the new `BarakoCMS.Kubernetes` package, with the same capability
+(`view_monitoring`), the same response and an HTTP contract version of 1. This is a change to the
+admin API contract, which is 17 in 6.0 either way. Neither published image includes the module, so
+`barako-cms` and `barako-cms-decaf` both answer 404 for the route. If you read cluster status, run
+your own host with the package referenced, the way you add any module that is not in the image
+(section 9 of `docs/delivering-a-client-project.md`), and restart:
+
+```sh
+dotnet add package BarakoCMS.Kubernetes
+```
+
+If `BarakoCMS:Modules:Enabled` is set, add `Kubernetes` to it. The `Kubernetes__Enabled` switch is
+unchanged and still off by default. Without the module, a host that has `Kubernetes:Enabled` set to
+`true`, in configuration or as a setting saved through `POST /api/settings`, logs one warning at startup
+naming the package, and `POST /api/settings` refuses a
+`Kubernetes__` key with a message that names it. Saving `false`, or an empty value, is still
+accepted for a switch that was stored earlier, so it can be turned off. The monitor and the client
+provider log under `BarakoCMS.Kubernetes` now, so move any Serilog override you had for
+`barakoCMS.Infrastructure.Services`. barakoBrew already hides its Kubernetes panel
+on a 404 from the route, so the console needs no change.
+
 ## Limits and checks that start differently
 
 **Kestrel limits are tighter ([#1443](https://github.com/BaryoDev/barakoCMS/pull/1443)).** The
@@ -230,6 +255,20 @@ refuses an entry whose content type has no definition
 `TemplateScanException` for a template over the scan cap or when the scan times out. A module that
 calls them catches it.
 
+**Deleted roles, user groups, saved queries, connectors and request definitions are erased after 30 days
+([#625](https://github.com/BaryoDev/barakoCMS/issues/625)).** On 5.x a delete of these only marked the
+object, and nothing ever removed it. A timed sweep now erases each one that has been deleted longer
+than `Retention:DeletedObjectDays` (30 by default), with its secrets for a connector, and writes
+`<type>.erased` to the audit log with the reason `retention window`. On an upgraded site nothing is
+erased in the first 30 days: the first start with the sweep on stores the date in a system setting
+(`Retention:DeletedObjectsEnabledAt`), and an object goes only when the later of its delete date and
+that date is a full window old. The log at start says how many objects of each type are already past
+the window and when the first erase happens. To keep every deleted object until someone erases it,
+set `Retention__DeletedObjectDays=0` before you start. Turning it to `0` later removes the stored
+date, so turning it back on starts a full window again. To see what would go, list
+`GET /api/roles/deleted`, `GET /api/user-groups/deleted` and the `?deleted=true` lists for queries,
+connectors and requests, and restore what you want to keep.
+
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as
@@ -286,7 +325,7 @@ docker compose -f docker-compose.prod.yml run --rm --no-deps app db-assert
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-From 5.9.0 `--status` lists the four 6.0.0 files. `db-migrate` applies them, records them and
+From 5.9.0 `--status` lists the five 6.0.0 files. `db-migrate` applies them, records them and
 creates any table the 6.0 modules declare that is missing. The index file builds `CONCURRENTLY`,
 outside a transaction, and waits for every transaction older than itself, which with 5.9 stopped is
 none. A build that is interrupted leaves an invalid index and `db-migrate` exits 1;
@@ -311,15 +350,15 @@ the release the database is on:
 FROM_VERSION=5.8.0 scripts/upgrade-check.sh --list
 ```
 
-From 5.9.0 the list is the four 6.0.0 files and their rollback files, and so it is from 5.10.0.
+From 5.9.0 the list is the five 6.0.0 files and their rollback files, and so it is from 5.10.0.
 `--list` builds nothing and starts nothing.
 
 ## Going back to 5.9
 
-With 6.0 stopped, run the four 6.0.0 rollback files newest first, in the order `--list` prints
+With 6.0 stopped, run the five 6.0.0 rollback files newest first, in the order `--list` prints
 them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
-where the owner is `core` for the first three and `Import` for the Import module's file
-([migrations.md](migrations.md#rolling-back)). The two rollup files leave their tables in place,
+where the owner is `core` for the first four and `Import` for the Import module's file
+([migrations.md](migrations.md#rolling-back)). The two rollup files and the workflow log file leave their tables in place,
 since 5.9 never reads them, the index file drops the `createdAt` index, and the Import file drops
 the table of kept sheets and the files in it. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
@@ -471,8 +510,8 @@ still a test for `BarakoTestHost`.
 ### Events, content and workflows (#1384)
 
 Removed in the code now: the event constructors, the `Apply` overloads, the `IContentWriter`
-members, `IWorkflowAction.ExecuteAsync` and `IWorkflowEngine`. Not in the code yet: the
-`ValidateAsync` overload. It lands with the rest of #1384.
+members, `IWorkflowAction.ExecuteAsync`, `IWorkflowEngine` and the `ValidateAsync` overload without
+`existing`.
 
 A caller of a removed member fails to compile. A module compiled against 5.x that makes such a
 call throws `MissingMethodException` when the method that makes it first runs, before the first
@@ -518,16 +557,22 @@ load.
 - `IWorkflowEngine` (removed), with the internal `WorkflowEngine` behind it: register a trigger and
   fire it through `IWorkflowTriggers`. Nothing in the host called it. Stored workflows and runs are
   unchanged.
-- The `ValidateAsync` overload without `existing` on `IContentValidatorService`: pass `existing`.
+- The `ValidateAsync` overload without `existing` on `IContentValidatorService` (removed): pass
+  `existing`, the entry being changed, or null on a create. Source that wrote
+  `ValidateAsync(type, data)` still compiles, because the overload with `existing` defaults it to
+  null, and it still means create. Pass the entry on an update, or the singleton cap reads the
+  update as a second entry. The removed overload was a default method, so a class that implements the
+  interface does not need to change, unless it implemented the two argument overload explicitly.
   A compiled module that calls the two argument form, such as `BarakoCMS.Import` 4.0.0, gets a
-  `MissingMethodException`, which is why the contract version move above refuses it at load.
+  `MissingMethodException`, which is why the contract version move above refuses it at load. That version overrides the session form of `SeedAsync`, which the
+  host refuses by name.
 
 ### Tenant, roles, files and middleware (#1384)
 
 Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
-`DeliveryCache.PurgeTags`, the portability routes (#1501) and `Tenant.IsActive`. Not in the code
-yet: the other `Tenant` members, the `LegacyRoles` fields, the files changes and the `/api/schemas`
-alias. They land with the rest of #1384.
+`DeliveryCache.PurgeTags`, the portability routes (#1501), `Tenant.IsActive`, the `LegacyRoles`
+fields, `ImageSharpResizer` and the old `ImageVariants` constructor. Not in the code yet: the
+`/api/schemas` alias. It lands with the rest of #1384.
 
 - `Tenant.IsActive` (removed): read and set `Tenant.Status`. A tenant stored by 4.x has the flag and
   no `Status`. When such a document is loaded, a flag of false makes the tenant Suspended, so a
@@ -536,18 +581,24 @@ alias. They land with the rest of #1384.
   never applies the schema reads them correctly but does not rewrite them. The routes keep
   `isActive`.
 - `Tenant.LogoUrl`, `About`, `Location`, `LocationUrl`, `SocialHandle`, `Email`, `ContactUrl` and
-  `Branding` (not removed yet): they stay, because a tenant with no published site entry holds its
-  profile only on its own document, `GET /api/tenants/{handle}/public` still answers from there,
-  and `branding` is still in the tenant responses. Read the field of the same name on the tenant's
-  site entry. A stored tenant that carries them loads.
+  `Branding` (not removed, now planned for 7.0): they stay through 6.x, because a tenant with no
+  published site entry holds its profile only on its own document,
+  `GET /api/tenants/{handle}/public` still answers from there, and `branding` is still in the
+  tenant responses. They stay marked `[Obsolete]`, and the message names 7.0. Read the field of the
+  same name on the tenant's site entry. A migration that moves the values onto the site entry will
+  ship before they go. A stored tenant that carries them loads.
 - `SystemRoles.HRRoleId` and `DataSeeder.HRRoleId` (removed): the demo HR role and its id stay, and
   stored data is unchanged. Use `DemoHrRoleId` inside core, or the id
   `00000000-0000-0000-0000-000000000003` in a module.
-- `LegacyRoles` in `AiCapabilities`, `DiagnosticsCapabilities`, `FeatureFlagCapabilities`,
-  `FileCapabilities`, `ImportCapabilities` and `PortabilityCapabilities`: read the capability
-  defaults instead.
-- Files: `ImageSharpResizer` becomes `SkiaImageResizer`, and the `ImageVariants` constructor
-  without a `FileStorageResolver` is replaced by the one that takes it.
+- The static `LegacyRoles` field in `AiCapabilities`, `DiagnosticsCapabilities`,
+  `FeatureFlagCapabilities`, `FileCapabilities`, `ImportCapabilities` and `PortabilityCapabilities`
+  (removed): a caller outside the module that read it builds the list itself with
+  `SystemRoles.LegacyNames(SystemRoles.Admin)`, which gives `Admin` then `SuperAdmin`, the list
+  the field held. The module's own gates are unchanged, since they read the list from the
+  module's capability defaults.
+- Files: `ImageSharpResizer` (removed): use `SkiaImageResizer`, which it wrapped. The
+  `ImageVariants` constructor that took an `IFileStorage` (removed): pass a `FileStorageResolver`,
+  so a read follows the provider each file records.
 - Portability: `GET /api/portability/export` and `POST /api/portability/import`, with
   `PortabilityBundle` and `ImportRequest`, are removed, and `ContentRecord` and `ImportReport` are
   no longer public. Use

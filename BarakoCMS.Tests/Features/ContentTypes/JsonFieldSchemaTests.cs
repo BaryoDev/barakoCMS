@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// A <c>json</c> field may declare a JSON Schema its values have to match, and a write naming a
 /// field the type does not declare is refused (#924).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class JsonFieldSchemaTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;

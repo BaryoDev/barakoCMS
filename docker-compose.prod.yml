@@ -165,7 +165,7 @@ services:
 
   # 3. Backend API
   #
-  # The full suite: engine plus every module. For the lean core swap in
+  # The full suite: engine plus every module except BarakoCMS.Kubernetes. For the lean core swap in
   # ghcr.io/baryodev/barako-cms-decaf and add only the modules you want in your own host.
   #
   # BARAKO_TAG is required rather than defaulting to latest, because with a default the

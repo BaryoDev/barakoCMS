@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests;
 /// Issue #1254: adding the completion client changed nothing the modules listing says about the AI module.
 /// The API reports it as "AI" (AiModule.Name); the package is BarakoCMS.AI.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class AiModuleListingTests
 {
     private readonly IntegrationTestFixture _factory;

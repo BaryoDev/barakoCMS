@@ -85,7 +85,7 @@ What is planned is on the [milestones](https://github.com/BaryoDev/barakoCMS/mil
 
 ## Quick start
 
-The fastest path is the **[quickstart bundle](quickstart/)**, the full suite (core + every module)
+The fastest path is the **[quickstart bundle](quickstart/)**, the full suite (core + every module except Kubernetes)
 and PostgreSQL, from prebuilt images, driven by one documented `.env`. No build, no clone. For the
 API with the console in front of it, start from [barakoBrew](https://github.com/BaryoDev/barakoBrew)
 instead; it runs this same image.
@@ -101,8 +101,8 @@ docker compose up -d
 ```
 
 - **API** at <http://localhost:5005> (this machine only, set `API_BIND` to open it up), health at `/health`, Swagger at `/swagger` once `SWAGGER_ENABLED=true`
-- Every module ships in the image and stays off/mock until you add its keys, so you grow into
-  SMTP email, social sign-in, and the rest without touching the compose.
+- Every module except Kubernetes ships in the image and stays off/mock until you add its keys, so
+  you grow into SMTP email, social sign-in, and the rest without touching the compose.
 
 See **[quickstart/README.md](quickstart/README.md)** for every variable, enabling modules, and going
 behind a domain with TLS. To build from source instead, see the
@@ -134,6 +134,7 @@ project, through the same `IBarakoModule` contract you can implement yourself.
 | **FeatureFlags** | [`BarakoCMS.FeatureFlags`](https://www.nuget.org/packages/BarakoCMS.FeatureFlags) | Create, toggle, and target flags by tenant, user, or percentage: viewable/toggleable in the admin. |
 | **Portability** | [`BarakoCMS.Portability`](https://www.nuget.org/packages/BarakoCMS.Portability) | Adds content entries to config export, plan and apply, so content types and data move as one JSON document, for backup, migration, and seeding. |
 | **Diagnostics** | [`BarakoCMS.Diagnostics`](https://www.nuget.org/packages/BarakoCMS.Diagnostics) | Captures client-side (browser) errors and shows a deduped, resolvable **error log** in the admin. |
+| **Kubernetes** | [`BarakoCMS.Kubernetes`](https://www.nuget.org/packages/BarakoCMS.Kubernetes) | **Cluster status** for the monitoring surface: `GET /api/monitoring/k8s` reports nodes and deployments when the API runs in Kubernetes. In neither published image, so hosts that do not run in a cluster do not carry the client; reference the package from your own host. |
 | **Pages** | [`BarakoCMS.Pages`](https://www.nuget.org/packages/BarakoCMS.Pages) | A **page tree** over a content type: refuses parent loops, over-deep pages and reserved top-level slugs, and serves the nested menu, path resolution with breadcrumbs, and a drafts-included tree for the console. |
 | **AI** | [`BarakoCMS.AI`](https://www.nuget.org/packages/BarakoCMS.AI) | **Semantic search** over published content using a self-hosted embedding model ([Ollama](https://ollama.com) by default), with no third-party API key. Indexes only public fields; results are re-checked as published + public at query time. |
 
@@ -158,7 +159,7 @@ events, the module interfaces, and the workflow extension points, with no refere
 
 A module contributes DI services, its own Marten documents, FastEndpoints endpoints, and seed data,
 implementing only the hooks it needs. See each module's page in the [docs](https://barakocms.com/docs/).
-Want every module in one image? Use **`ghcr.io/baryodev/barako-cms`** (Barako, full suite); for the
+Want the modules in one image? Use **`ghcr.io/baryodev/barako-cms`** (Barako, full suite, without Kubernetes); for the
 lean core, **`ghcr.io/baryodev/barako-cms-decaf`** (Decaf) and add your own.
 
 ---
@@ -226,7 +227,7 @@ BarakoCMS is headless, so you build the frontend. These BaryoDev packages help:
               FeatureFlags                  Files <-- Files.S3        AI
               Portability                   Import                    Diagnostics
               Pages                         Email.Smtp
-              ExternalAuth
+              ExternalAuth                  Kubernetes
                     |                         |                         |
                     +-------------------------+-------------------------+
                                               v

@@ -94,7 +94,7 @@ services:
       org.barakocms.hardening.one-shot: "runs the app role script and exits, so it has nothing to check"
 
   app:
-    # Barako — the full suite (engine + all modules). For the lean core, swap in
+    # Barako, the full suite (engine + all modules except BarakoCMS.Kubernetes). For the lean core, swap in
     # ghcr.io/baryodev/barako-cms-decaf:latest and add only the modules you want in your own host.
     # Required rather than defaulting to latest, because with a default the next pull is an
     # unplanned major upgrade.

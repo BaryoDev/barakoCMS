@@ -9,7 +9,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class IdempotencyRetentionTests
 {
     private readonly IntegrationTestFixture _factory;

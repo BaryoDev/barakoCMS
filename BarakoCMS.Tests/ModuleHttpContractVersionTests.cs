@@ -88,6 +88,14 @@ public class ModuleHttpContractVersionTests
     }
 
     [Fact]
+    public void Kubernetes_states_a_version_for_the_one_route_it_serves()
+    {
+        IBarakoModule kubernetes = new BarakoCMS.Kubernetes.KubernetesModule();
+
+        kubernetes.HttpContractVersion.Should().Be(1);
+    }
+
+    [Fact]
     public void Files_and_AI_each_state_their_version()
     {
         IBarakoModule[] modules =

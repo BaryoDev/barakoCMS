@@ -162,7 +162,7 @@ public class OpenApiTagTests
         using var doc = await FetchDocumentAsync(_factory);
 
         Operations(doc).Where(o => o.Tags.Contains("Monitoring")).Should().NotBeEmpty(
-            "the three endpoints that call WithTags(\"Monitoring\") are the escape hatch and must still win");
+            "the endpoints that call WithTags(\"Monitoring\") are the escape hatch and must still win");
     }
 
     [Theory]

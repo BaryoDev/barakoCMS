@@ -266,7 +266,10 @@ when the served document is not byte for byte the baseline, because a release ma
 comparison. To accept a change, run `bash scripts/openapi-fetch.sh openapi/baseline.json` and commit the
 diff; a baseline edit that is itself breaking fails unless an HTTP contract number goes up in the
 same change (`ApiContract.Version`, `ApiContract.DeliveryVersion`, or a module's
-`HttpContractVersion`, read by `scripts/contract-versions.py`).
+`HttpContractVersion`, read by `scripts/contract-versions.py`), or unless `ApiContract.Version` or
+`ApiContract.DeliveryVersion` is already above its value at the latest release tag. A release
+moves a number once, so a later breaking edit in the same cycle rides on that move. The script
+prints which case applied.
 
 ## 7. Comments
 

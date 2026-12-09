@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests;
 /// happens after the lock was taken and before the first unit of work. Revert the
 /// <c>IsHeldAsync</c> check in the sweep under test to see its test go red.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class SweepLockLossTests
 {
     private const long IdempotencySweepKey = 8_242_026_612L;

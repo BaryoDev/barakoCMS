@@ -9,7 +9,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public sealed class CachedPermissionResolverContentDecisionTests : IDisposable
 {
     private readonly IntegrationTestFixture _fixture;
