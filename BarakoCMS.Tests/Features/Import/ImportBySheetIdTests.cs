@@ -810,7 +810,7 @@ public class ImportBySheetIdTests
         await using var check = store.QuerySession(third);
         var owner = await check.QueryAsync<string>(
             $"select tenant_id from {store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets where id = ?", Ct, fits!.Id);
-        owner.Should().Equal(third, "the setting was put back for the insert, or the policy would have refused the row");
+        owner.Should().Equal(new[] { third }, "the setting was put back for the insert, or the policy would have refused the row");
     }
 
     [Theory]
