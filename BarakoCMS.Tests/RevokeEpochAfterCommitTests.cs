@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests;
 /// <summary>
 /// Ending a user's sessions drops the cached epoch once the revoking write has committed.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RevokeEpochAfterCommitTests
 {
     private readonly IntegrationTestFixture _factory;
