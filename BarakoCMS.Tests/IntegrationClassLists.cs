@@ -115,6 +115,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Audit.MembershipGrantAuditTests"] = "Features/Audit/MembershipGrantAuditTests.cs",
         ["BarakoCMS.Tests.Features.Audit.RoleGrantAuditTests"] = "Features/Audit/RoleGrantAuditTests.cs",
         ["BarakoCMS.Tests.Features.Audit.SensitiveReadAuditTests"] = "Features/Audit/SensitiveReadAuditTests.cs",
+        ["BarakoCMS.Tests.Features.Auth.AdminPasskeyTests"] = "Features/Auth/AdminPasskeyTests.cs",
         ["BarakoCMS.Tests.Features.Auth.BlockUserTests"] = "Features/Auth/BlockUserTests.cs",
         ["BarakoCMS.Tests.Features.Auth.PasskeyTests"] = "Features/Auth/PasskeyTests.cs",
         ["BarakoCMS.Tests.Features.Auth.SessionRoutesTests"] = "Features/Auth/SessionRoutesTests.cs",

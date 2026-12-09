@@ -11,8 +11,18 @@ namespace barakoCMS.Infrastructure.Auth.Passkeys;
 /// </summary>
 internal static class PasskeyNotice
 {
-    public static async Task SendAsync(
-        IEmailService email, IConfiguration config, ILogger logger, User user, bool added, string passkeyName, CancellationToken ct)
+    public static Task SendAsync(
+        IEmailService email, IConfiguration config, ILogger logger, User user, bool added, string passkeyName, CancellationToken ct) =>
+        SendAsync(email, config, logger, user, added, passkeyName, byAdministrator: false, ct);
+
+    /// <summary>The notice for a passkey an administrator removed, so the owner is not left guessing who did it.</summary>
+    public static Task SendRemovedByAdministratorAsync(
+        IEmailService email, IConfiguration config, ILogger logger, User user, string passkeyName, CancellationToken ct) =>
+        SendAsync(email, config, logger, user, added: false, passkeyName, byAdministrator: true, ct);
+
+    private static async Task SendAsync(
+        IEmailService email, IConfiguration config, ILogger logger, User user, bool added, string passkeyName,
+        bool byAdministrator, CancellationToken ct)
     {
         try
         {
@@ -29,7 +39,8 @@ internal static class PasskeyNotice
                   "<p>Your other devices have been signed out.</p>" +
                   "<p><strong>If this wasn't you</strong>, someone else may have access to your account. " +
                   "Change your password immediately and contact an administrator.</p>"
-                : $"<p>The passkey named \"{name}\" was just removed from your {app} account.</p>" +
+                : $"<p>The passkey named \"{name}\" was just removed from your {app} account" +
+                  (byAdministrator ? " by an administrator.</p>" : ".</p>") +
                   "<p><strong>If this wasn't you</strong>, someone else may have access to your account. " +
                   "Change your password immediately and contact an administrator.</p>";
             var subject = added ? $"A passkey was added to your {appName} account" : $"A passkey was removed from your {appName} account";

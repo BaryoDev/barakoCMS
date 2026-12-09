@@ -78,6 +78,14 @@ devices were signed out, and when one is removed.
 in another tenant, answers 404. The credential id and the key are never returned. A proxy in front of the API
 must pass DELETE bodies through, since an account without MFA has no other way to send its password.
 
+A user who lost a device cannot remove its passkey, so an administrator does. `GET /api/users/{userId}/passkeys`
+lists the user's passkeys in every tenant (`id`, `name`, `tenant`, `createdAt`, `lastUsedAt`, `transports`),
+`DELETE /api/users/{userId}/passkeys/{passkeyId}` removes one and `DELETE /api/users/{userId}/passkeys` removes
+all, each delete with a `{ "reason": "..." }` body. The caller needs `manage_users` in a global role and meets
+the same limits as the MFA reset: not on yourself, and only a SuperAdmin acts on a user who holds a platform
+role. Each removal is audited as `auth.passkey.removed_by_admin` naming the administrator, and the owner is
+mailed. Sessions the passkey began are not ended. See `docs/access-control.md`.
+
 A user holds up to 20 passkeys per tenant, checked at start and again at finish. Registering and deleting are
 audited as `auth.passkey.registered` and `auth.passkey.deleted`. A credential id that another account already
 holds is refused with the same message as any other failed registration.
