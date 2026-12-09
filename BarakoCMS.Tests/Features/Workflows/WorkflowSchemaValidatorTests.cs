@@ -271,7 +271,7 @@ public class WorkflowSchemaValidatorTests
     [InlineData("Request", "OnTimeout")]
     public void An_unknown_action_type_in_a_branch_is_refused_with_its_path(string parent, string branch)
     {
-        var result = _validator.Validate(WorkflowWith(Step(parent, [Email(), Child("Bogus")], branch)));
+        var result = _validator.Validate(WorkflowWith(Step(parent, [EmailChild(), Child("Bogus")], branch)));
 
         Assert.False(result.IsValid);
         var error = Assert.Single(result.Errors, e => e.Field == $"actions[0].parameters.{branch}[1].type");
@@ -282,7 +282,7 @@ public class WorkflowSchemaValidatorTests
     public void An_unknown_action_type_two_levels_down_is_refused_with_its_path()
     {
         var inner = Step("Conditional", [Child("Bogus")], "ThenActions");
-        var middle = Step("Conditional", [Email(), ChildOf(inner)], "ElseActions");
+        var middle = Step("Conditional", [EmailChild(), ChildOf(inner)], "ElseActions");
 
         var result = _validator.Validate(WorkflowWith(Email(), middle));
 
@@ -303,14 +303,70 @@ public class WorkflowSchemaValidatorTests
     [Fact]
     public void A_workflow_with_known_types_in_nested_branches_is_still_valid()
     {
-        var inner = Step("Conditional", [Email()], "ThenActions");
-        var outer = Step("Conditional", [Email(), ChildOf(inner)], "ThenActions");
-        outer.Parameters["ElseActions"] = Branch(Email());
+        var inner = Step("Conditional", [EmailChild()], "ThenActions");
+        var outer = Step("Conditional", [EmailChild(), ChildOf(inner)], "ThenActions");
+        outer.Parameters["ElseActions"] = Branch(EmailChild());
 
         var result = _validator.Validate(WorkflowWith(outer));
 
         Assert.True(result.IsValid, string.Join("; ", result.Errors.Select(e => $"{e.Field}: {e.Message}")));
         Assert.Empty(result.Errors);
+    }
+
+    [Fact]
+    public void A_branch_child_whose_type_key_is_not_spelled_Type_is_refused_as_having_none()
+    {
+        var branch = """[{"type":"Email","Parameters":{"To":"a@b.c","Subject":"s","Body":"b"}}]""";
+        var step = new WorkflowAction { Type = "Conditional", Parameters = new() { ["ThenActions"] = branch } };
+
+        var result = _validator.Validate(WorkflowWith(step));
+
+        Assert.Contains(result.Errors, e => e.Field == "actions[0].parameters.ThenActions[0].type" && e.Message == "Action type is required");
+    }
+
+    [Fact]
+    public void A_branch_with_a_lone_surrogate_in_a_parameter_is_read_without_throwing()
+    {
+        var branch = """[{"Type":"Email","Parameters":{"To":"a@b.c","Subject":"s","Body":"\ud83d"}}]""";
+        var step = new WorkflowAction { Type = "Conditional", Parameters = new() { ["ThenActions"] = branch } };
+        var nested = new WorkflowAction
+        {
+            Type = "Conditional",
+            Parameters = new() { ["ThenActions"] = """[{"Type":"Conditional","Parameters":{"Note":"\ud83d","ThenActions":"[{\"Type\":\"Bogus\"}]"}}]""" },
+        };
+
+        var valid = Record.Exception(() => _validator.Validate(WorkflowWith(step)));
+        var deep = _validator.Validate(WorkflowWith(nested));
+
+        Assert.Null(valid);
+        Assert.Contains(deep.Errors, e => e.Field == "actions[0].parameters.ThenActions[0].parameters.ThenActions[0].type");
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"Type\":\"Bogus\"}")]
+    [InlineData("\"Bogus\"")]
+    [InlineData("[1,\"x\",null,[]]")]
+    public void A_branch_that_is_not_a_list_of_steps_does_not_throw(string branch)
+    {
+        var step = new WorkflowAction { Type = "Conditional", Parameters = new() { ["ThenActions"] = branch } };
+
+        var error = Record.Exception(() => _validator.Validate(WorkflowWith(step)));
+
+        Assert.Null(error);
+    }
+
+    [Fact]
+    public void Unknown_types_in_a_long_branch_are_listed_up_to_a_cap_and_the_rest_summarised()
+    {
+        var children = Enumerable.Range(0, 200).Select(_ => Child("Bogus")).ToArray();
+
+        var result = _validator.Validate(WorkflowWith(Step("Conditional", children, "ThenActions")));
+
+        var unknown = result.Errors.Where(e => e.Message.StartsWith("Unknown action type")).ToList();
+        Assert.Equal(WorkflowSchemaValidator.MaxBranchTypeErrors, unknown.Count);
+        var more = Assert.Single(result.Errors, e => e.Message.StartsWith("More than"));
+        Assert.Contains(WorkflowSchemaValidator.MaxBranchTypeErrors.ToString(), more.Message);
     }
 
     private static WorkflowDefinition WorkflowWith(params WorkflowAction[] actions) => new()
@@ -331,10 +387,10 @@ public class WorkflowSchemaValidatorTests
 
     private static object ChildOf(WorkflowAction action) => new { action.Type, action.Parameters };
 
+    private static object EmailChild() => ChildOf(Email());
+
     private static string Branch(params object[] children) =>
         System.Text.Json.JsonSerializer.Serialize(children);
-
-    private static string Branch(WorkflowAction email) => Branch(ChildOf(email));
 
     private static WorkflowAction Step(string type, object[] children, string branch) => new()
     {
