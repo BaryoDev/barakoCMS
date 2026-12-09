@@ -1,0 +1,1 @@
+- **`GET /api/schemas` is gone.** It was a deprecated alias of `GET /api/content-types` and now answers 404 like any unknown route. Call `GET /api/content-types`, which takes the same query and returns the same list under the same `manage_content_types` gate. An API key with `contenttype:read` reads it there.

@@ -478,7 +478,8 @@ gone with it. Declare the defaults once and grant from the seed context:
 + await CapabilityDefaults.For(ReadNotes).GrantedTo(SystemRoles.Admin).GrantAsync(context, ct);
 ```
 
-A role is found by its seeded id first, so a renamed role keeps its defaults.
+A role is found by its seeded id first, so a renamed role keeps its defaults. To test a seed's
+grants, see the note on `InMemoryModuleSeedContext` below.
 
 **`IContentLifecycleHook.OnBeforeSaveAsync` and `ContentLifecycleContext.Session`.** Removed.
 `BeforeSaveAsync(IContentHookContext, CancellationToken)` is the one hook member and has no default
@@ -533,8 +534,9 @@ errors.Should().ContainSingle();
 `LockAsync` records its key in `Locks` and does not wait, and `Store` and `LoadAsync` keep documents
 in memory. `InMemoryModuleSeedContext` is the same for `SeedAsync`: it keeps the content types, roles
 and content the seed adds, and answers false from `EnsureContentTypeAsync` and `EnsureRoleAsync`
-when the seed runs a second time, so idempotence is one assertion. Neither takes a database or a
-container. A write that has to be serialised against another one, or a seed that has to commit, is
+when the seed runs a second time, so idempotence is one assertion. `CapabilityDefaults.GrantAsync`
+needs the host's seed context and throws `NotSupportedException` on `InMemoryModuleSeedContext`, so
+test a seed's grants with `BarakoTestHost`. Neither takes a database or a container. A write that has to be serialised against another one, or a seed that has to commit, is
 still a test for `BarakoTestHost`.
 
 ### Events, content and workflows (#1384)
@@ -601,8 +603,7 @@ load.
 
 Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
 `DeliveryCache.PurgeTags`, the portability routes (#1501), `Tenant.IsActive`, the `LegacyRoles`
-fields, `ImageSharpResizer` and the old `ImageVariants` constructor. Not in the code yet: the
-`/api/schemas` alias. It lands with the rest of #1384.
+fields, `ImageSharpResizer` and the old `ImageVariants` constructor.
 
 - `Tenant.IsActive` (removed): read and set `Tenant.Status`. A tenant stored by 4.x has the flag and
   no `Status`. When such a document is loaded, a flag of false makes the tenant Suspended, so a
@@ -639,8 +640,8 @@ fields, `ImageSharpResizer` and the old `ImageVariants` constructor. Not in the 
   uses it.
 - `DeliveryCache.PurgeTags` (removed): remove the call. Purge on publish computes its tags with
   `DeliveryTagSet.ForCommitAsync`.
-- The `/api/schemas` alias of `GET /api/content-types` was deprecated until 6.0. Call
-  `/api/content-types`.
+- The `/api/schemas` alias of `GET /api/content-types` (removed): the alias is removed in 6.0 and
+  `GET /api/schemas` answers 404. Call `/api/content-types`.
 
 ### Constructors removed from core services
 

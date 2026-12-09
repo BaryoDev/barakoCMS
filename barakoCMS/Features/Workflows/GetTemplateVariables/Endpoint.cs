@@ -24,7 +24,7 @@ internal class Endpoint(ITemplateVariableExtractor extractor) : Endpoint<Request
         // Was AllowAnonymous "for testing". This reads a real stored document of the requested
         // content type to derive its data fields, so anonymously it disclosed both the field names
         // and, until the change in TemplateVariableExtractor, their stored values — bypassing both
-        // the role restriction on /api/schemas and field-level sensitivity entirely.
+        // the role restriction on /api/content-types and field-level sensitivity entirely.
         Definition.RequireCapability(SystemCapabilities.ManageWorkflows, "SuperAdmin", "Admin");
     }
 

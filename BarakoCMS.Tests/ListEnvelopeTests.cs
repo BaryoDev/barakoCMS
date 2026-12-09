@@ -35,7 +35,7 @@ public class ListEnvelopeTests
 
     public static TheoryData<string> CollectionEndpoints() =>
     [
-        "/api/schemas",
+        "/api/content-types",
         "/api/user-groups",
         "/api/tenants",
         "/api/api-keys",
@@ -84,7 +84,7 @@ public class ListEnvelopeTests
     {
         await AuthenticateAsync("SuperAdmin", "Admin");
 
-        var response = await _client.GetAsync("/api/schemas");
+        var response = await _client.GetAsync("/api/content-types");
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("pageSize").GetInt32()
@@ -105,8 +105,8 @@ public class ListEnvelopeTests
         await AuthenticateAsync("SuperAdmin", "Admin");
         await SeedContentTypesAsync(3);
 
-        var first = await ReadPageAsync("/api/schemas?page=1&pageSize=1");
-        var second = await ReadPageAsync("/api/schemas?page=2&pageSize=1");
+        var first = await ReadPageAsync("/api/content-types?page=1&pageSize=1");
+        var second = await ReadPageAsync("/api/content-types?page=2&pageSize=1");
 
         first.Items.Should().HaveCount(1);
         second.Items.Should().HaveCount(1);

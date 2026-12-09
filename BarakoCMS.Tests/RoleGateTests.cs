@@ -69,7 +69,6 @@ public class RoleGateTests
         new("GET", "/api/contents/{id}/runs", $"/api/contents/{NotAGuid}/runs"),
         new("POST", "/api/content-types", "/api/content-types"),
         new("GET", "/api/content-types", "/api/content-types"),
-        new("GET", "/api/schemas", "/api/schemas"),
         new("PUT", "/api/content-types/{name}/public-delivery", "/api/content-types/no-such-type/public-delivery"),
         new("PUT", "/api/content-types/{name}/fields/{field}/sensitivity", "/api/content-types/no-such-type/fields/no-such-field/sensitivity"),
         new("PUT", "/api/content-types/{name}/fields/{field}/options", "/api/content-types/no-such-type/fields/no-such-field/options"),
