@@ -147,7 +147,8 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
         await PostAsync(clerk, "/api/content-types", new
         {
             name = absence, displayName = "Absence",
-            fields = new[] { Field("Teacher", "reference", teacher), Field("Date", "date"), Field("Reason", "string") },
+            // A uniqueness rule does not accept a date field today, so the day is stored as text.
+            fields = new[] { Field("Teacher", "reference", teacher), Field("Date", "string"), Field("Reason", "string") },
             uniqueness = new[] { new UniquenessRule { Name = "OneAbsencePerTeacherPerDay", Fields = ["Teacher", "Date"] } },
         });
 
