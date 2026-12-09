@@ -128,11 +128,20 @@ internal partial class CreateEntryAction(
         }
         catch (barakoCMS.Core.Interfaces.ContentUniquenessException refused) when (!refused.IsInProgress)
         {
-            // The writer has already dropped what it staged. The same values are refused the same
-            // way on a retry, so this is not retried, and the text is the one the API answers 409 with.
+            // This action's session is not saved after a refusal, and the runner records the outcome
+            // in a session of its own, so nothing staged here is committed. The same values are
+            // refused the same way on a retry, so this is not retried, and the text is the one the
+            // API answers 409 with.
             return skipIfExists
                 ? WorkflowActionResult.Success(new Dictionary<string, string> { ["skipped"] = "true" })
                 : WorkflowActionResult.PermanentFailure($"The {request.ContentType} entry was refused: {refused.Message}");
+        }
+        catch (ContentCreateRefusedException refused)
+        {
+            // Numbering refuses a number that does not fit its series, one already issued, or a branch
+            // with no code. The same values are refused the same way on a retry, and SkipIfExists
+            // covers a uniqueness rule only, so this is never counted as done.
+            return WorkflowActionResult.PermanentFailure($"The {request.ContentType} entry was refused: {refused.Message}");
         }
 
         await session.SaveChangesAsync(ct);

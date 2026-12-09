@@ -411,6 +411,28 @@ internal class UpdateFieldAction : IWorkflowAction
             }
         }
 
+        if (await CommitAsync(targetContent, events, field, idempotencyKey, marker, attemptNumber, ct) is { } failed)
+        {
+            return failed;
+        }
+
+        _logger.LogInformation(
+            "Updated field {Field} on content {ContentId} to value {Value}",
+            field, targetContent.Id, value);
+
+        return WorkflowActionResult.Success();
+    }
+
+    /// <summary>
+    /// Writes the change and the apply marker in one save. Returns the failure, or null when the
+    /// change is committed. A uniqueness rule that refuses the value is permanent, since the same
+    /// value is refused the same way on a retry. Another write of the same values not yet finished is
+    /// not, so that one is retried like any other failure.
+    /// </summary>
+    private async Task<WorkflowActionResult?> CommitAsync(
+        barakoCMS.Models.Content targetContent, List<object> events, string field, string? idempotencyKey,
+        barakoCMS.Models.WorkflowFieldApplyMarker? marker, int attemptNumber, CancellationToken ct)
+    {
         try
         {
             if (idempotencyKey is not null)
@@ -452,6 +474,14 @@ internal class UpdateFieldAction : IWorkflowAction
             }
 
             await _session.SaveChangesAsync(ct);
+            return null;
+        }
+        catch (barakoCMS.Core.Interfaces.ContentUniquenessException refused) when (!refused.IsInProgress)
+        {
+            // The writer has already dropped what it staged, the marker included. The text names the
+            // rule and the type and nothing else, so it is safe to store and show on the run.
+            _logger.LogWarning("A uniqueness rule refused field {Field} on content {ContentId}", field, targetContent.Id);
+            return WorkflowActionResult.PermanentFailure($"The {targetContent.ContentType} entry was refused: {refused.Message}");
         }
         catch (Exception ex)
         {
@@ -460,12 +490,6 @@ internal class UpdateFieldAction : IWorkflowAction
             _logger.LogError(ex, "Failed to update field {Field} on content {ContentId}", field, targetContent.Id);
             return WorkflowActionResult.Failure($"Could not update field '{field}' on content {targetContent.Id} ({ex.GetType().Name}).");
         }
-
-        _logger.LogInformation(
-            "Updated field {Field} on content {ContentId} to value {Value}",
-            field, targetContent.Id, value);
-
-        return WorkflowActionResult.Success();
     }
 
     /// <summary>

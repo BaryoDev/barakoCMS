@@ -28,7 +28,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// again, so a rerun after the move committed but before the attempt was recorded changes nothing.
 /// A transition that ends where it starts is the one case this cannot tell, and it is always moved.
 /// A refusal by a rule, validation or a missing field is permanent. A conflict is retryable, since
-/// another writer may finish and leave the entry in the state the move starts from.
+/// another writer may finish and leave the entry in the state the move starts from. The one
+/// conflict that is not is a uniqueness rule another entry already holds the values of: that is
+/// permanent, and the run keeps the rule's words.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Moves an entry through a named lifecycle transition.",
@@ -111,6 +113,9 @@ internal sealed class TransitionAction(IDocumentSession session, IContentTransit
         {
             ContentTransitionOutcome.Transitioned => WorkflowActionResult.Success(
                 Outputs(target, result.FromState, result.ToState, skipped: false)),
+            // A conflict a retry cannot clear, a uniqueness rule another entry holds the values of,
+            // ends at once with the rule's words, which name the rule and the type and nothing else.
+            ContentTransitionOutcome.Conflict when result.Permanent => WorkflowActionResult.PermanentFailure(message),
             ContentTransitionOutcome.Conflict => WorkflowActionResult.Failure(message),
             _ => WorkflowActionResult.PermanentFailure(message),
         };
