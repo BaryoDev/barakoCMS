@@ -936,6 +936,23 @@ public class ExternalRoleMapTests
     }
 
     [Fact]
+    public async Task A_club_challenge_is_refused_on_the_default_tenant_and_completes_on_the_club_with_the_grant()
+    {
+        var (slug, teacher) = await TenantWithMapAsync();
+        var user = await PersonAsync();
+        var key = await EnrollMfaAsync(user);
+        var first = await SignInAsync(user, slug, Groups("staff"));
+
+        var elsewhere = await VerifyAsync(barakoCMS.Models.Tenant.DefaultSlug, first.MfaChallenge!, Code(key));
+        elsewhere.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await MembershipsAsync(user.Id, slug)).Should().BeEmpty("a refused token grants nothing");
+
+        var onTheClub = await VerifyAsync(slug, first.MfaChallenge!, Code(key));
+        onTheClub.StatusCode.Should().Be(HttpStatusCode.OK, await onTheClub.Content.ReadAsStringAsync(Ct));
+        (await MembershipsAsync(user.Id, slug)).Single().RoleIds.Should().Equal(teacher.Id);
+    }
+
+    [Fact]
     public async Task A_tampered_challenge_and_a_challenge_with_nothing_mapped_grant_nothing()
     {
         var (slug, _) = await TenantWithMapAsync();

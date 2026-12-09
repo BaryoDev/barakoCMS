@@ -39,7 +39,7 @@ public class DateWireFormatTests
     public async Task A_single_content_names_an_unambiguous_instant()
     {
         await AuthenticateAsync("SuperAdmin", "Admin");
-        var id = await CreateContentAsync();
+        var (id, _) = await CreateContentAsync();
 
         var response = await _client.GetAsync($"/api/contents/{id}");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -54,9 +54,9 @@ public class DateWireFormatTests
     public async Task A_listed_content_names_an_unambiguous_instant()
     {
         await AuthenticateAsync("SuperAdmin", "Admin");
-        await CreateContentAsync();
+        var (_, type) = await CreateContentAsync();
 
-        var response = await _client.GetAsync("/api/contents");
+        var response = await _client.GetAsync($"/api/contents?contentType={type}");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var createdAt = document.RootElement.GetProperty("items")[0].GetProperty("createdAt").GetString();
 
@@ -70,13 +70,13 @@ public class DateWireFormatTests
     public async Task The_same_timestamp_has_the_same_shape_in_both_representations()
     {
         await AuthenticateAsync("SuperAdmin", "Admin");
-        var id = await CreateContentAsync();
+        var (id, type) = await CreateContentAsync();
 
         var single = await _client.GetAsync($"/api/contents/{id}");
         using var one = JsonDocument.Parse(await single.Content.ReadAsStringAsync());
         var fromGet = one.RootElement.GetProperty("createdAt").GetString();
 
-        var listed = await _client.GetAsync("/api/contents");
+        var listed = await _client.GetAsync($"/api/contents?contentType={type}");
         using var many = JsonDocument.Parse(await listed.Content.ReadAsStringAsync());
         var fromList = many.RootElement.GetProperty("items")
             .EnumerateArray()
@@ -118,7 +118,7 @@ public class DateWireFormatTests
     public async Task A_content_version_reports_one_instant_and_reports_it_in_utc()
     {
         await AuthenticateAsync("SuperAdmin", "Admin");
-        var id = await CreateContentAsync();
+        var (id, _) = await CreateContentAsync();
 
         var response = await _client.GetAsync($"/api/contents/{id}/history");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -159,7 +159,7 @@ public class DateWireFormatTests
     public async Task No_endpoint_returns_a_timestamp_without_a_zone()
     {
         await AuthenticateAsync("SuperAdmin", "Admin");
-        var id = await CreateContentAsync();
+        var (id, _) = await CreateContentAsync();
 
         string[] paths =
         [
@@ -240,7 +240,9 @@ public class DateWireFormatTests
         return value.IndexOf('+', timePart) > 0 || value.IndexOf('-', timePart) > 0;
     }
 
-    private async Task<Guid> CreateContentAsync()
+    // Each call makes its own content type, so a list filtered by it holds only this entry whatever
+    // other classes in the same collection have written.
+    private async Task<(Guid Id, string Type)> CreateContentAsync()
     {
         var typeName = "date-wire-" + Guid.NewGuid().ToString("n")[..8];
         var type = await _client.PostAsJsonAsync("/api/content-types", new
@@ -262,7 +264,7 @@ public class DateWireFormatTests
             created.StatusCode, await created.Content.ReadAsStringAsync());
 
         using var document = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
-        return document.RootElement.GetProperty("id").GetGuid();
+        return (document.RootElement.GetProperty("id").GetGuid(), typeName);
     }
 
     private async Task AuthenticateAsync(params string[] roles)
