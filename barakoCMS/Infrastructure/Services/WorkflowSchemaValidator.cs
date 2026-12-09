@@ -1127,7 +1127,28 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             }
         }
 
+        ValidateActionParameters(action, fieldPrefix, result);
+    }
+
+    private void ValidateActionParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
         ValidateWebhookParameters(action, fieldPrefix, result);
+        ValidateCreateEntryParameters(action, fieldPrefix, result);
+    }
+
+    private static void ValidateCreateEntryParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (action.Type != "CreateEntry") return;
+
+        if (!CreateEntryAction.IsSkipIfExistsValue(action.Parameters.GetValueOrDefault(CreateEntryAction.SkipIfExistsParameter)))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.parameters.{CreateEntryAction.SkipIfExistsParameter}",
+                Message = $"{CreateEntryAction.SkipIfExistsParameter} must be true or false"
+            });
+            result.IsValid = false;
+        }
     }
 
     private void ValidateWebhookParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)

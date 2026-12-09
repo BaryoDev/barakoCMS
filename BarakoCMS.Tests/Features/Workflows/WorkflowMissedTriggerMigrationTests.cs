@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// The hand-applied workflow-missed-triggers migration has to build the table Marten builds, under
 /// the name the document is mapped to.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowMissedTriggerMigrationTests
 {
     private const string Table = "mt_doc_workflow_missed_triggers";
