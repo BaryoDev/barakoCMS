@@ -210,6 +210,7 @@ internal sealed class WorkflowMetrics
         AttemptStatus.Pending => "retried",
         AttemptStatus.Unknown => "unknown",
         AttemptStatus.Skipped => "skipped",
+        AttemptStatus.Parked => "parked",
         _ => Other,
     };
 

@@ -1,0 +1,67 @@
+namespace barakoCMS.Models;
+
+/// <summary>What a parked step waits for, and until when.</summary>
+/// <remarks>
+/// An action returns one with <see cref="barakoCMS.Features.Workflows.WorkflowActionResult.Park"/>,
+/// and the runner keeps it on the attempt. It is stored and served over the API, so nothing in it
+/// may be personal data or a credential.
+///
+/// A run can have one open wait at a time, since its steps run in order. The run is found again by
+/// <see cref="Kind"/> and <see cref="Key"/>, which is why a trigger puts the thing it watches in
+/// <see cref="Key"/>: an entry id, an order number, a ticket reference.
+/// </remarks>
+public sealed class WorkflowWait
+{
+    /// <summary>The most characters <see cref="Kind"/>, <see cref="Key"/> and <see cref="Expect"/> may hold each.</summary>
+    public const int MaxTextLength = 200;
+
+    /// <summary>The most characters <see cref="Description"/> may hold.</summary>
+    public const int MaxDescriptionLength = 300;
+
+    /// <summary>
+    /// Which trigger this wait belongs to, as <see cref="barakoCMS.Features.Workflows.IWorkflowWaitTrigger.Kind"/>
+    /// names it.
+    /// </summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>
+    /// What the trigger watches, as the text a signal names it by. A signal for the same kind and key
+    /// can resume the run. For the entry state trigger it is the entry's id.
+    /// </summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The value the signal has to carry, compared ignoring case, or null for any signal. For the
+    /// entry state trigger it is the state.
+    /// </summary>
+    public string? Expect { get; set; }
+
+    /// <summary>What the run waits for, in a sentence an operator reading the run can follow.</summary>
+    public string Description { get; set; } = string.Empty;
+
+    /// <summary>When the wait ends if nothing resumed the run first.</summary>
+    public DateTimeOffset Deadline { get; set; }
+
+    /// <summary>When the run was parked. Set by the runner.</summary>
+    public DateTimeOffset? ParkedAt { get; set; }
+
+    /// <summary>
+    /// What resumed the run. Null while the run is still waiting. Set by whichever of the two wins the
+    /// one claim, and never changed after.
+    /// </summary>
+    public WorkflowResume? ResumedBy { get; set; }
+
+    /// <summary>When the run was resumed. Null while it is waiting.</summary>
+    public DateTimeOffset? ResumedAt { get; set; }
+}
+
+/// <summary>Why a parked step was resumed.</summary>
+/// <remarks>Numbered explicitly. Marten stores an enum as its number, so a member goes on the end.</remarks>
+public enum WorkflowResume
+{
+    /// <summary>What the step waited for happened.</summary>
+    ConditionMet = 0,
+
+    /// <summary>The deadline passed first.</summary>
+    TimedOut = 1,
+}

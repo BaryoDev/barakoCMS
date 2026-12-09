@@ -9,7 +9,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class InvitableRoleRulesTests
 {
     private readonly IntegrationTestFixture _fixture;

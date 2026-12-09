@@ -311,6 +311,13 @@ different `X-Tenant`, the 404 for an unknown host when `Multitenancy:RefuseUnkno
 them. `RateLimiting:Registration:Renderer` is new and counts only for a tenant that counts per visitor
 behind a renderer.
 
+**A new workflow action has no `OnFailure` until it is saved ([#1203](https://github.com/BaryoDev/barakoCMS/issues/1203)).**
+`WorkflowAction.OnFailure` was `Continue` on a `WorkflowAction` a module built, and is null now. Saving
+the workflow writes the policy for the action's type: `Halt` for a `Wait` step, `Continue` for every
+other action. Code that compares it on an action it built and has not saved, such as
+`action.OnFailure == WorkflowFailurePolicy.Continue`, still compiles and now reads false. Read the policy
+after the save, or treat null as the default for the action's type. Stored workflows are unchanged.
+
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as

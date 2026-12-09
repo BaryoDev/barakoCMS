@@ -153,10 +153,12 @@ public class WorkflowAction
     /// An action stored before this existed has no such field and reads as
     /// <see cref="WorkflowFailurePolicy.Continue"/>, which is what every run did before it.
     ///
-    /// Nullable so a request that sends its optional fields as null is not refused. Null means
-    /// Continue, the same as leaving it out.
+    /// Nullable so a request that sends its optional fields as null is not refused. Null, or left
+    /// out, means Continue for every action but a <c>Wait</c> step, which means Halt: a step that
+    /// timed out or could not wait has not got what the steps after it were waiting for. Setting
+    /// it says what is meant, for a Wait too.
     /// </remarks>
-    public WorkflowFailurePolicy? OnFailure { get; set; } = WorkflowFailurePolicy.Continue;
+    public WorkflowFailurePolicy? OnFailure { get; set; }
 
     /// <summary>
     /// The outputs of this action that are kept on the run, by name. Nothing is kept when it is

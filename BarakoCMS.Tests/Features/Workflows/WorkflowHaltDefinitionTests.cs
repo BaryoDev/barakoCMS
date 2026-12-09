@@ -76,6 +76,35 @@ public class WorkflowHaltDefinitionTests
         stored.Actions.Select(a => a.OnFailure).Should().Equal(WorkflowFailurePolicy.Halt, WorkflowFailurePolicy.Continue);
     }
 
+    /// <summary>A Wait saved with no onFailure is stored, and served, as Halt. A Wait that says Continue keeps it.</summary>
+    [Fact]
+    public async Task A_wait_saved_without_a_policy_is_stored_as_halt()
+    {
+        var admin = await _harness.AdminAsync();
+        var res = await admin.PostAsJsonAsync("/api/workflows", new
+        {
+            name = WorkflowStopHarness.NewName("1203-halt"),
+            triggerContentType = WorkflowStopHarness.NewName("chain"),
+            triggerEvent = WorkflowEvents.Published,
+            actions = new object[]
+            {
+                new { type = "Wait", parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" } },
+                new { type = "Wait", parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" }, onFailure = "Continue" },
+                new { type = "Email", parameters = EmailParameters },
+            },
+        }, Ct);
+        var body = await res.Content.ReadAsStringAsync(Ct);
+        res.IsSuccessStatusCode.Should().BeTrue("got {0}: {1}", res.StatusCode, body);
+
+        using var doc = JsonDocument.Parse(body);
+        var id = doc.RootElement.GetProperty("id").GetGuid();
+        doc.RootElement.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("onFailure").GetString())
+            .Should().Equal("Halt", "Continue", "Continue");
+
+        var stored = await _harness.LoadWorkflowAsync(id);
+        stored!.Actions.Select(a => a.OnFailure).Should().Equal(WorkflowFailurePolicy.Halt, WorkflowFailurePolicy.Continue, WorkflowFailurePolicy.Continue);
+    }
+
     /// <summary>
     /// A number is read wherever a name is, so 7 arrives as a policy that names nothing.
     /// </summary>

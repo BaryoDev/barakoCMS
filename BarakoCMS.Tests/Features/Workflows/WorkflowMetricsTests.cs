@@ -68,8 +68,8 @@ public class WorkflowMetricsTests
     {
         var labels = Enum.GetValues<AttemptStatus>().Select(WorkflowMetrics.OutcomeLabel).Distinct().ToList();
 
-        labels.Should().HaveCount(6);
-        labels.Should().BeEquivalentTo(["succeeded", "failed", "retried", "unknown", "skipped", "other"]);
+        labels.Should().HaveCount(7);
+        labels.Should().BeEquivalentTo(["succeeded", "failed", "retried", "unknown", "skipped", "parked", "other"]);
     }
 
     [Fact]

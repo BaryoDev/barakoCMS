@@ -81,16 +81,31 @@ internal class ConditionalAction : IWorkflowAction
 
         var verdict = await EvaluateConditionAsync(condition, content, outputs, ct);
         var result = await RunSelectedAsync(
-            parameters, content, verdict.Result, verdict.Result ? thenActionsJson : elseActionsJson, parent, ct);
+            parameters, content, verdict.Result ? ThenBranch : ElseBranch, verdict.Result ? thenActionsJson : elseActionsJson, parent, ct);
 
         // The note says why a condition that could not be evaluated is false. It holds no value.
         return verdict.Note is null ? result : result with { Note = verdict.Note };
     }
 
+    /// <summary>A branch of child actions: what it is called in messages and which parameter holds it.</summary>
+    internal sealed record Branch(string Label, string Parameter);
+
+    internal static readonly Branch ThenBranch = new("then", "ThenActions");
+    internal static readonly Branch ElseBranch = new("else", "ElseActions");
+
+    /// <summary>The branch a Wait step takes when its deadline passes first.</summary>
+    internal static readonly Branch TimeoutBranch = new("timeout", "OnTimeout");
+
+    /// <summary>Runs one branch of children inline, as a Conditional does for the one it selected.</summary>
+    internal Task<WorkflowActionResult> RunBranchAsync(
+        Dictionary<string, string> parameters, barakoCMS.Models.Content content, Branch branch, string? actions,
+        WorkflowContext? parent, CancellationToken ct) =>
+        RunSelectedAsync(parameters, content, branch, actions, parent, ct);
+
     private async Task<WorkflowActionResult> RunSelectedAsync(
         Dictionary<string, string> parameters,
         barakoCMS.Models.Content content,
-        bool conditionResult,
+        Branch branch,
         string? actionsToExecute,
         WorkflowContext? parent,
         CancellationToken ct)
@@ -99,8 +114,8 @@ internal class ConditionalAction : IWorkflowAction
         if (string.IsNullOrEmpty(actionsToExecute))
         {
             _logger.LogInformation(
-                "Conditional evaluated to {Result} but no actions defined for that branch",
-                conditionResult);
+                "Conditional took the {Branch} branch but no actions are defined for it",
+                branch.Label);
             return WorkflowActionResult.Success();
         }
 
@@ -114,7 +129,7 @@ internal class ConditionalAction : IWorkflowAction
             // A malformed action list is a configuration problem, not a transient one: the JSON does
             // not become valid on the next attempt.
             return WorkflowActionResult.PermanentFailure(
-                $"The '{(conditionResult ? "Then" : "Else")}Actions' parameter is not valid JSON.");
+                $"The '{branch.Parameter}' parameter is not valid JSON.");
         }
 
         // Saving and reading skip a branch they cannot read the same way this does, so its
@@ -123,7 +138,7 @@ internal class ConditionalAction : IWorkflowAction
         if (!WebhookSigning.IsReadableBranch(actionsToExecute))
         {
             return WorkflowActionResult.PermanentFailure(
-                WebhookSigning.UnreadableBranchReason(conditionResult ? "ThenActions" : "ElseActions"));
+                WebhookSigning.UnreadableBranchReason(branch.Parameter));
         }
 
         if (actions == null || actions.Count == 0)
@@ -145,9 +160,9 @@ internal class ConditionalAction : IWorkflowAction
 
         _logger.LogInformation(
             "Conditional action executed {Branch} branch with {Count} actions, {Failed} failed",
-            conditionResult ? "then" : "else", actions.Count, tally.FailedTypes.Count);
+            branch.Label, actions.Count, tally.FailedTypes.Count);
 
-        return Summarise(tally, conditionResult ? "then" : "else", actions.Count);
+        return Summarise(tally, branch.Label, actions.Count);
     }
 
     /// <summary>What the children of one branch did so far.</summary>
