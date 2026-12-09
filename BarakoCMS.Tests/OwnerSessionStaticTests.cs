@@ -16,7 +16,7 @@ public sealed partial class OwnerSessionStaticTests
 
     /// <summary>The awk program that drops extension lines from a restore stream and leaves COPY data alone.</summary>
     private const string ExtensionFilter =
-        """c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } { print }""";
+        """c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } /^(CREATE SCHEMA|ALTER SCHEMA|COMMENT ON SCHEMA) extensions[ ;]/ { next } /^(GRANT|REVOKE) .* ON SCHEMA extensions[ ;]/ { next } { print }""";
 
     /// <summary>
     /// The migrations that run as a superuser or an owner. The list is closed: from 6.0 no new
@@ -67,6 +67,55 @@ public sealed partial class OwnerSessionStaticTests
         start.Should().BeGreaterThanOrEqualTo(0, "{0} has a section called \"{1}\"", file, heading);
         var end = text.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
         return end < 0 ? text[start..] : text[start..end];
+    }
+
+    [Fact]
+    public async Task The_filter_drops_the_extension_and_the_extensions_schema_lines_and_leaves_data_and_other_schemas_alone()
+    {
+        string[] input =
+        [
+            "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;",
+            "COMMENT ON EXTENSION vector IS 'vector data type';",
+            "CREATE SCHEMA extensions;",
+            "ALTER SCHEMA extensions OWNER TO postgres;",
+            "COMMENT ON SCHEMA extensions IS 'x';",
+            "GRANT USAGE ON SCHEMA extensions TO barako_app;",
+            "REVOKE ALL ON SCHEMA extensions FROM PUBLIC;",
+            "CREATE SCHEMA extensions_other;",
+            "GRANT USAGE ON SCHEMA public TO barako_app;",
+            "CREATE TABLE public.t (v extensions.vector);",
+            "COPY public.t (v) FROM stdin;",
+            "CREATE SCHEMA extensions;",
+            "\\.",
+            "SELECT 1;",
+        ];
+
+        var output = await RunAwkAsync(ExtensionFilter, string.Join('\n', input) + "\n");
+
+        output.Should().Equal(
+            "CREATE SCHEMA extensions_other;",
+            "GRANT USAGE ON SCHEMA public TO barako_app;",
+            "CREATE TABLE public.t (v extensions.vector);",
+            "COPY public.t (v) FROM stdin;",
+            "CREATE SCHEMA extensions;",
+            "\\.",
+            "SELECT 1;");
+    }
+
+    private static async Task<string[]> RunAwkAsync(string program, string input)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("awk")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+        };
+        start.ArgumentList.Add(program);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        await process.StandardInput.WriteAsync(input);
+        process.StandardInput.Close();
+        var text = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
     }
 
     [Fact]

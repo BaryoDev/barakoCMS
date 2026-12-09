@@ -43,8 +43,9 @@ APP_ROLE="barako_app"
 # Not the owner password, which db-app-role.sql refuses to share.
 APP_PASSWORD='restore-check-app-not-an-example'
 WORK="$(mktemp -d)"
-# Drops CREATE EXTENSION and COMMENT ON EXTENSION lines, and leaves COPY data blocks alone.
-EXT_FILTER='c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } { print }'
+# Drops CREATE EXTENSION and COMMENT ON EXTENSION lines, and what the dump says about schema
+# extensions (the owner job made it), and leaves COPY data blocks alone.
+EXT_FILTER='c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } /^(CREATE SCHEMA|ALTER SCHEMA|COMMENT ON SCHEMA) extensions[ ;]/ { next } /^(GRANT|REVOKE) .* ON SCHEMA extensions[ ;]/ { next } { print }'
 
 cleanup() {
     if [ -n "${HOST_PID:-}" ]; then kill "$HOST_PID" 2>/dev/null || true; wait "$HOST_PID" 2>/dev/null || true; fi

@@ -129,7 +129,7 @@ docker exec -i -e DB_APP_USER="$APP_ROLE" -e DB_APP_PASSWORD=offsite-check-app -
     psql -U postgres -d restored -X -v ON_ERROR_STOP=1 -q < scripts/db-app-role.sql >/dev/null \
     || fail "the owner job did not run on the restore target"
 docker exec "$BACKUP" sh -c "gunzip -c /tmp/offsite.sql.gz \
-    | awk 'c { print; if (\$0 == \"\\\\.\") c = 0; next } /^COPY .* FROM stdin;\$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } { print }' \
+    | awk 'c { print; if (\$0 == \"\\\\.\") c = 0; next } /^COPY .* FROM stdin;\$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } /^(CREATE SCHEMA|ALTER SCHEMA|COMMENT ON SCHEMA) extensions[ ;]/ { next } /^(GRANT|REVOKE) .* ON SCHEMA extensions[ ;]/ { next } { print }' \
     | PGOPTIONS='-c role=$APP_ROLE' PGPASSWORD=offsite-check psql -h $DB -U postgres -d restored -v ON_ERROR_STOP=1 -q" \
     >/dev/null || fail "the uploaded copy did not restore"
 owned=$(docker exec "$DB" psql -U postgres -d restored -tAc "select pg_get_userbyid(relowner) from pg_class where oid = 'public.mt_doc_users'::regclass")
