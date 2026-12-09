@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// (#897). Two tenants get different numbers of rows in each place, so a count that mixed them up, or
 /// read the wrong key, comes out wrong for at least one of them.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TenantDocumentWalkerTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _factory;

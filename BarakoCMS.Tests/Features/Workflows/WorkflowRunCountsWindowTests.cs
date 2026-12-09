@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// second workflow's runs inside the window so a count that ignored the workflow filter comes out
 /// larger. Only terminal statuses are seeded, so the hosted runner leaves them alone.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class WorkflowRunCountsWindowTests
 {
     private static readonly DateTime Base = DateTime.UtcNow.Date.AddDays(-5);

@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests;
 /// self-service route the key's own principal owns, one for a read route that is a POST only to carry
 /// a body. Core registers neither; the routes below exist only in the test host.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ReadOnlyKeySelfRouteTests
 {
     private const string SelfRoute = "/api/_test/ro-self";
