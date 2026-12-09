@@ -1098,6 +1098,11 @@ five tests. The tests need Docker. `--BarakoCMSVersion` and
 `--TestingVersion` pin the packages the module builds against; the defaults are the versions the
 template shipped beside.
 
+### Writing content from your own route
+
+A route that creates content as the caller calls `IContentCreator.CreateAuthorizedAsync(permissions, session, contentType, data, HttpContext, ct)`.
+It does what `POST /api/contents` does for one entry: loads the caller, asks whether their role may create the type, drops fields they may not write, validates, runs the type's hooks, and applies the caller's create rule to the entry as it will be stored, on the branch it is written to. It stages the entry and does not commit, so the route saves the session after a `Staged` result. The other results map to a status: `Unauthorized` 401, `Forbidden` 403, `RuleRefused` 422 (with the rule's message), `Invalid` 400 (with the errors). Calling `CheckAsync` and `StageAsync` yourself skips steps and is the way a route ends up around a type's permissions. The template's `POST /api/<name>/notes` is the example.
+
 ### Test it on a real host
 
 `BarakoCMS.Testing` holds `BarakoTestHost`: the real host pipeline over a PostgreSQL that
