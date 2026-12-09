@@ -761,11 +761,18 @@ public class ImportBackgroundTests
             await session.SaveChangesAsync(Ct);
         }
 
-        await using var claim = Store.LightweightSession(tenant);
-        await claim.BeginTransactionAsync(Ct);
+        // The way the import batch runs it: the session joins a transaction the runner owns and the
+        // runner commits it. A session's own SaveChangesAsync with nothing staged commits nothing.
+        await using var connection = Store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        var options = Marten.Services.SessionOptions.ForTransaction(transaction);
+        options.TenantId = tenant;
+        await using var claim = Store.LightweightSession(options);
         (await SheetKeeper.ClaimAsync(claim, held, Ct)).Should().BeFalse("the job's sheet is the job's to delete");
         (await SheetKeeper.ClaimAsync(claim, free, Ct)).Should().BeTrue();
         await claim.SaveChangesAsync(Ct);
+        await transaction.CommitAsync(Ct);
 
         (await StoredAsync(held, tenant)).Should().NotBeNull();
         (await StoredAsync(free, tenant)).Should().BeNull();
