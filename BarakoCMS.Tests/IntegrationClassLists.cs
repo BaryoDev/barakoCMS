@@ -100,6 +100,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.EventEnvelopeStampingTests"] = "EventEnvelopeStampingTests.cs",
         ["BarakoCMS.Tests.EventHeadersMigrationTests"] = "EventHeadersMigrationTests.cs",
         ["BarakoCMS.Tests.EventRegistrationTests"] = "EventRegistrationTests.cs",
+        ["BarakoCMS.Tests.Features.Accounts.AccountAggregateTests"] = "Features/Accounts/AccountAggregateTests.cs",
         ["BarakoCMS.Tests.Features.Accounts.AccountContentTypeTests"] = "Features/Accounts/AccountContentTypeTests.cs",
         ["BarakoCMS.Tests.Features.Accounts.AccountScopedTenantTests"] = "Features/Accounts/AccountScopedTenantTests.cs",
         ["BarakoCMS.Tests.Features.Activity.ActivityEventIndexTests"] = "Features/Activity/ActivityEventIndexTests.cs",
