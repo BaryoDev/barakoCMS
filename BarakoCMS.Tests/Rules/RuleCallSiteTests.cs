@@ -167,7 +167,7 @@ public class RuleCallSiteTests(IntegrationTestFixture host)
             before = (await scope.ServiceProvider.GetRequiredService<IQuerySession>().Events.FetchStreamAsync(id)).Count;
 
         (await MoveAsync(admin, id, "Issue")).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        await WorkflowProjectionProgress.WaitAsync(host.Services);
 
         (await LoadAsync(id)).LifecycleState.Should().Be("Draft");
         using var check = host.Services.CreateScope();
