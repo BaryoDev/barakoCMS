@@ -417,9 +417,9 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         await Send.OkAsync(TenantResponse.From(tenant, (await TenantDomainClaims.ForAsync(_session, [handle], ct))[handle], facts), ct);
     }
 
-    private static Tenant NewTenant(TenantWriteRequest req, string handle, IReadOnlyList<string> domains, Guid? accountId, Guid? id) => new()
+    private static Tenant NewTenant(TenantWriteRequest req, string handle, IReadOnlyList<string> domains, Guid? accountId, Guid? tombstoneId) => new()
     {
-        Id = id ?? Guid.NewGuid(),
+        Id = tombstoneId ?? Guid.NewGuid(),
         Slug = handle,
         Name = req.Name,
         Status = TenantWriteRequestValidator.Requested(req, TenantStatus.Active),
