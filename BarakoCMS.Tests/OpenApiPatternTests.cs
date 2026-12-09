@@ -9,7 +9,7 @@ namespace BarakoCMS.Tests;
 /// The served document's patterns are ECMA-262, so a regex that ends with <c>\z</c> in .NET is
 /// served ending with <c>$</c>, which means the same thing there.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class OpenApiPatternTests(IntegrationTestFixture factory)
 {
     private static IEnumerable<string> Patterns(JsonElement element)

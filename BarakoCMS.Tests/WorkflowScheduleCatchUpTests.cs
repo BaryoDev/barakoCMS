@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests;
 /// Catch-up policies, daylight saving and pausing for a workflow schedule. The clock is the
 /// <c>nowUtc</c> each sweep is handed.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowScheduleCatchUpTests
 {
     private readonly IntegrationTestFixture _fixture;
