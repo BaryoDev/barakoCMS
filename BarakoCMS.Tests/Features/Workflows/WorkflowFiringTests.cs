@@ -169,7 +169,9 @@ public class WorkflowFiringTests
 
         var otherId = await CreateContentAsync(other);
         (await ChangeStatusAsync(otherId, ContentStatus.Published)).EnsureSuccessStatusCode();
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        await WorkflowProjectionProgress.WaitAsync(_factory.Services);
+        (await WorkflowProjectionProgress.RunsForContentAsync(_factory.Services, otherId)).Should().Be(0,
+            "the workflow does not name this type, so the projection queued no run for it");
         (await WaitForProbesOrZeroAsync(probeType)).Should().Be(0, "the workflow does not name this type");
 
         var pageId = await CreateContentAsync(page);
@@ -307,9 +309,9 @@ public class WorkflowFiringTests
             $"the workflow never created {atLeast} '{probeContentType}' item(s). A workflow that "
           + "fires nothing satisfies every duplicate-suppression assertion in this class");
 
-        // The daemon could still be processing a second event, which is the bug under test, so give
-        // it room to produce the duplicate rather than racing it.
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        // The daemon could still be processing a second event, which is the bug under test, so wait
+        // for it to finish every event and for the runs it queued to finish.
+        await WorkflowProjectionProgress.WaitForProbeRunsAsync(_factory.Services, probeContentType);
 
         using var finalScope = _factory.Services.CreateScope();
         var finalSession = finalScope.ServiceProvider.GetRequiredService<IQuerySession>();

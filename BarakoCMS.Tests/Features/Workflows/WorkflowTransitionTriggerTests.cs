@@ -61,7 +61,9 @@ public class WorkflowTransitionTriggerTests
         await TransitionAsync(id, "Submit");
 
         (await EditAsync(id)).EnsureSuccessStatusCode();
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        await WorkflowProjectionProgress.WaitAsync(_factory.Services);
+        (await WorkflowProjectionProgress.RunsForContentAsync(_factory.Services, id)).Should().Be(0,
+            "an edit is not the approval, so the projection queued no run");
         (await CountAsync(probe)).Should().Be(0,
             "routing an approval on Updated is what sends the supplier the invoice on every edit");
 
@@ -84,7 +86,9 @@ public class WorkflowTransitionTriggerTests
         var id = await CreateContentAsync(type);
 
         (await TransitionAsync(id, "Submit")).EnsureSuccessStatusCode();
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        await WorkflowProjectionProgress.WaitAsync(_factory.Services);
+        (await WorkflowProjectionProgress.RunsForContentAsync(_factory.Services, id)).Should().Be(0,
+            "a transition is not an update, so the projection queued no run");
         (await CountAsync(probe)).Should().Be(0, "a transition changed no field, so nothing was updated");
 
         (await EditAsync(id)).EnsureSuccessStatusCode();
@@ -421,8 +425,8 @@ public class WorkflowTransitionTriggerTests
             if (await CountAsync(probeContentType) >= atLeast)
             {
                 // The daemon could still be producing a second one, which is the bug in the pair
-                // above, so give it room rather than racing it.
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                // above, so wait for it to finish every event and for the runs to finish.
+                await WorkflowProjectionProgress.WaitForProbeRunsAsync(_factory.Services, probeContentType);
                 return await CountAsync(probeContentType);
             }
 
