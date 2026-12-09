@@ -298,6 +298,14 @@ public partial class TenantSignInPolicyTests
         host.Gate.Trusted.Should().BeEmpty();
     }
 
+    /// <summary>The problem details body with only the per-request trace id taken out, so every other field is compared.</summary>
+    private static async Task<string> WithoutTraceIdAsync(HttpResponseMessage response)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!.AsObject();
+        node.Remove("traceId").Should().BeTrue("the body is problem details with a trace id");
+        return node.ToJsonString();
+    }
+
     [Fact]
     public async Task Every_refusal_on_a_password_only_tenant_answers_403_with_the_same_body()
     {
@@ -317,9 +325,10 @@ public partial class TenantSignInPolicyTests
         unknown.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         capped.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the cap answers as an unknown address does");
-        var expected = await unknown.Content.ReadAsStringAsync(Ct);
-        (await wrong.Content.ReadAsStringAsync(Ct)).Should().Be(expected);
-        (await capped.Content.ReadAsStringAsync(Ct)).Should().Be(expected);
+        var expected = await WithoutTraceIdAsync(unknown);
+        expected.Should().Contain("detail", "the refusal carries its message");
+        (await WithoutTraceIdAsync(wrong)).Should().Be(expected);
+        (await WithoutTraceIdAsync(capped)).Should().Be(expected);
     }
 
     [Fact]
