@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests.Features.Accounts;
 /// worked out by hand from the rows seeded here, and every tenant of another account holds rows
 /// that would change the answer if they leaked in.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class AccountAggregateTests
 {
     private readonly IntegrationTestFixture _fixture;

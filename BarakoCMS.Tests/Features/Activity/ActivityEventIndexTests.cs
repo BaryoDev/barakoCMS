@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests.Features.Activity;
 /// switched off for the session that explains, so a small table shows which index the planner would
 /// choose and not that a scan is cheap.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ActivityEventIndexTests
 {
     private const string IndexName = "mt_events_idx_tenant_timestamp";

@@ -31,7 +31,7 @@ namespace BarakoCMS.Tests;
 /// code. Where a route needs more set up than its writer is worth (collections push, config apply,
 /// erase, workflow actions) the test makes the same document write through a session and says so.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CdnPurgeOnCommitTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => CdnPurgeTestHost.Ct;

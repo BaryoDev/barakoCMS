@@ -43,8 +43,9 @@ APP_ROLE="barako_app"
 # Not the owner password, which db-app-role.sql refuses to share.
 APP_PASSWORD='restore-check-app-not-an-example'
 WORK="$(mktemp -d)"
-# Drops CREATE EXTENSION and COMMENT ON EXTENSION lines, and leaves COPY data blocks alone.
-EXT_FILTER='c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } { print }'
+# Drops CREATE EXTENSION and COMMENT ON EXTENSION lines, and what the dump says about schema
+# extensions (the owner job made it), and leaves COPY data blocks alone.
+EXT_FILTER='c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } /^(CREATE SCHEMA|ALTER SCHEMA|COMMENT ON SCHEMA) extensions[ ;]/ { next } /^(GRANT|REVOKE) .* ON SCHEMA extensions[ ;]/ { next } { print }'
 
 cleanup() {
     if [ -n "${HOST_PID:-}" ]; then kill "$HOST_PID" 2>/dev/null || true; wait "$HOST_PID" 2>/dev/null || true; fi
@@ -230,6 +231,12 @@ step "the owner job on the empty database"
 run_owner_job
 
 step "restoring the archive as the app role"
+# The owner job put vector in schema extensions. A dump that has it in public would restore a
+# column typed public.vector(n) into a database that has none.
+if docker exec "$PG" sh -c "gunzip -c '$ARCHIVE' | head -n 500" 2>/dev/null \
+    | grep -E '^CREATE EXTENSION (IF NOT EXISTS )?vector WITH SCHEMA public;' >/dev/null; then
+    echo "WARNING: the archive has vector in schema public, which the restore does not recreate." >&2
+fi
 # The archive is read in the container and filtered and loaded from here, the way the restore
 # block in docs/backup-and-restore.md does it. ON_ERROR_STOP stops at the first error, and the
 # output is read as well, so a message that is not an error still fails the run.

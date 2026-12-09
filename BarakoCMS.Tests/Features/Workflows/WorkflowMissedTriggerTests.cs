@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// the entry and nothing else, and storing one would let the host's own projection queue the run
 /// before the test did. WorkflowMissedTriggerReplayTests stores real events.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowMissedTriggerTests
 {
     private const long Sequence = 424242;

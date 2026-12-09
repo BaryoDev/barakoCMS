@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests;
 /// acts for, never writing the schema, and a create repeated under one <c>Idempotency-Key</c> making
 /// one entry.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ApiKeyAuthoringReadsTests
 {
     // The tree lists one configured type (Modules:Pages:ContentType in the fixture).

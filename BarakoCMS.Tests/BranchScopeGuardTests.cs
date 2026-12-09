@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests;
 /// the caller's branches with <c>FilterAsync</c> and <c>MatchesSql</c>. The callers here are
 /// authenticated by the real API key handler, as a module's endpoint would see them.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class BranchScopeGuardTests(SampleProbeHost host) : IClassFixture<SampleProbeHost>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests;
 /// Presenting a refresh token that was already used ends the whole session: the user's other
 /// refresh tokens and the access tokens issued before it.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RefreshReuseSessionTests(IntegrationTestFixture factory)
 {
     private static int _ipCounter;

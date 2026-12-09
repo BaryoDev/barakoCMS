@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests;
 /// barakoPress publishes, with the <c>x-</c> hints a renderer may add, and a block's reserved
 /// <c>dataSource</c> key.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class PagesBlockSchemaTests
 {
     private const string Route = "/api/pages/block-schema";

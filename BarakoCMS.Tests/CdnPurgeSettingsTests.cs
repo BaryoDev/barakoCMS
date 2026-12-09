@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests;
 /// A tenant admin can set the CDN purge provider and token for their own tenant, and the token is
 /// never handed back (#561).
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class CdnPurgeSettingsTests
 {
     private const string Token = "tok_PLACEHOLDER_tenant_token_nobody_should_read_back";

@@ -29,7 +29,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// is a Wait step and then a counting step, so "the run went on" and "it went on once" are both read
 /// off the counter.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class WorkflowWaitTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

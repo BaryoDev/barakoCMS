@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.ApiKeys;
 /// The key list says which keys a rotation linked and what kind each key is, so a console can tell
 /// an overlap from an ordinary expiry without guessing.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ApiKeyListFieldsTests
 {
     private readonly IntegrationTestFixture _fixture;

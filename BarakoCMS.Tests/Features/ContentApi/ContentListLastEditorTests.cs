@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// Each item of GET /api/contents names the last editor. The name is given only for a member of the
 /// caller's tenant or a service principal of it, and never to a caller on a read-only API key.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentListLastEditorTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

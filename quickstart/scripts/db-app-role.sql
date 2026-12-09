@@ -27,7 +27,10 @@
 --      the app password (only when PGPASSWORD is set and not empty), the role running this file, and any
 --      role that is a superuser or bypasses row level security. The owner never loses superuser through this file.
 --   2. Takes an advisory lock for the database, so two runs at once take turns.
---   3. Installs pg_stat_statements.
+--   3. Installs pg_stat_statements, and pgvector (vector) in schema extensions when the image has it.
+--      On an image without the pgvector files it prints a notice and goes on: vector search in the
+--      database is then unavailable, and nothing else changes. The schema is owned by the role
+--      running this file, and the app role gets USAGE on it and no CREATE.
 --   4. Creates the role with LOGIN and none of the powers, or re-asserts that on an existing role
 --      (including no expiry and no connection limit), and sets its password. The password is set on every run, so rotation is a rerun.
 --   5. Grants CONNECT and makes the role owner of schema public and of every table, view,
@@ -154,6 +157,52 @@ SELECT pg_advisory_xact_lock(hashtextextended('barakoCMS.db-app-role', 0));
 
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements SCHEMA public;
 
+-- pgvector ships in the pgvector/pgvector image only. A plain postgres image does not list it, and
+-- CREATE EXTENSION would fail the whole run, so check first and say what is missing.
+--
+-- It goes in schema extensions, owned by the role running this file and made here if missing, not in
+-- public: from the first run public belongs to the app role, and an install script run by this
+-- superuser must not resolve names in a schema the app role can write to. A vector that is already
+-- installed somewhere else, by hand, stays where it is. A schema called extensions that another role
+-- owns is not used.
+DO $vector$
+DECLARE
+    installed_in text;
+    schema_owner text;
+BEGIN
+    SELECT n.nspname INTO installed_in
+    FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'vector';
+
+    IF installed_in IS NOT NULL THEN
+        IF installed_in <> 'extensions' THEN
+            RAISE NOTICE 'db-app-role: the vector extension is already installed in schema %, so it stays there and is not moved.', installed_in;
+        ELSE
+            SELECT pg_get_userbyid(nspowner) INTO schema_owner FROM pg_namespace WHERE nspname = 'extensions';
+            IF schema_owner <> current_user THEN
+                RAISE NOTICE 'db-app-role: schema extensions is owned by %, not by the role running this file, so the app role is not granted use of it.', schema_owner;
+            END IF;
+        END IF;
+        RETURN;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN
+        RAISE NOTICE 'db-app-role: the vector extension is not available in this Postgres image, so vector search in the database is unavailable. Use the pgvector/pgvector:pg16 image to enable it.';
+        RETURN;
+    END IF;
+
+    SELECT pg_get_userbyid(nspowner) INTO schema_owner FROM pg_namespace WHERE nspname = 'extensions';
+    IF schema_owner IS NULL THEN
+        CREATE SCHEMA extensions AUTHORIZATION CURRENT_USER;
+    ELSIF schema_owner <> current_user THEN
+        RAISE NOTICE 'db-app-role: schema extensions is owned by %, not by the role running this file, so vector is not installed and vector search in the database is unavailable.', schema_owner;
+        RETURN;
+    END IF;
+
+    CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;
+END
+$vector$;
+
 SELECT format('CREATE ROLE %I', :'app_role')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_role') \gexec
 
@@ -164,6 +213,18 @@ ALTER ROLE :"app_role" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICAT
 ALTER ROLE :"app_role" WITH PASSWORD :'app_password';
 
 GRANT CONNECT ON DATABASE :"DBNAME" TO :"app_role";
+
+-- The app role can use what is in schema extensions and cannot add to it, and neither can PUBLIC. Only
+-- a schema this role owns is granted, so a foreign one called extensions is left alone.
+DO $usage$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'extensions' AND pg_get_userbyid(nspowner) = current_user) THEN
+        EXECUTE format('GRANT USAGE ON SCHEMA extensions TO %I', current_setting('barako.app_role'));
+        EXECUTE format('REVOKE CREATE ON SCHEMA extensions FROM %I', current_setting('barako.app_role'));
+        REVOKE CREATE ON SCHEMA extensions FROM PUBLIC;
+    END IF;
+END
+$usage$;
 
 ALTER SCHEMA public OWNER TO :"app_role";
 

@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// (Request, dry run, sync, query rows) and nothing else. The webhook, Publish and the outbox still
 /// send Public fields only, and Email and SMS still send what their template resolves to.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ConnectorEgressTableTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
