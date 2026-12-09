@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests;
 /// Revert to see the first two red: remove the <c>MissingSchemaObjects.CreateAndReportAsync</c> call in
 /// <c>MigrationCommand.ApplyAsync</c> and the new table is never created.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class MigrationMissingTablesTests
 {
     private readonly IntegrationTestFixture _factory;

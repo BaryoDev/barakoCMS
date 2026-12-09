@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// The files run against a copy of the table in a scratch schema, and the index Postgres reports for
 /// it, name and predicate included, is compared with the one it reports for the table Marten built.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowRunParkedKeyIndexTests
 {
     private const string Table = "mt_doc_workflow_runs";
