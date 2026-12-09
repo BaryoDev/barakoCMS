@@ -15,20 +15,31 @@ public class OtpService : IOtpService
     private readonly ILogger<OtpService> _logger;
 
     private readonly barakoCMS.Infrastructure.Auth.AuthMailQueue? _mail;
+    private readonly barakoCMS.Infrastructure.Multitenancy.TenantContext? _tenant;
 
     public OtpService(IDocumentSession session, IEmailService email, IConfiguration config, ILogger<OtpService> logger,
-        barakoCMS.Infrastructure.Auth.AuthMailQueue? mail = null)
+        barakoCMS.Infrastructure.Auth.AuthMailQueue? mail = null,
+        barakoCMS.Infrastructure.Multitenancy.TenantContext? tenant = null)
     {
         _mail = mail;
+        _tenant = tenant;
         _session = session;
         _email = email;
         _config = config;
         _logger = logger;
     }
 
-    public async Task<bool> SendCodeAsync(string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+    public Task<bool> SendCodeAsync(string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
+        SendAsync(email, device, OtpPurposes.SignIn, null, ct);
+
+    /// <summary>Sends the code that approves a new device after a correct password, bound to this tenant and this account.</summary>
+    public Task<bool> SendApprovalCodeAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
+        SendAsync(user.Email, device, OtpPurposes.DeviceApproval, user.Id, ct);
+
+    private async Task<bool> SendAsync(
+        string email, barakoCMS.Infrastructure.DeviceContext device, string purpose, Guid? userId, CancellationToken ct)
     {
-        var issued = await IssueAsync(email, device, ct);
+        var issued = await IssueAsync(email, device, purpose, userId, ct);
         if (issued is null)
         {
             return false;
@@ -60,7 +71,7 @@ public class OtpService : IOtpService
             return await SendCodeAsync(email, device, ct);
         }
 
-        var issued = await IssueAsync(email, device, ct);
+        var issued = await IssueAsync(email, device, OtpPurposes.SignIn, null, ct);
         if (issued is null)
         {
             return false;
@@ -71,7 +82,7 @@ public class OtpService : IOtpService
     }
 
     private async Task<(string To, string Subject, string Body)?> IssueAsync(
-        string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+        string email, barakoCMS.Infrastructure.DeviceContext device, string purpose, Guid? userId, CancellationToken ct)
     {
         email = (email ?? string.Empty).Trim().ToLowerInvariant();
 
@@ -87,6 +98,9 @@ public class OtpService : IOtpService
             Email = email,
             CodeHash = BCrypt.Net.BCrypt.HashPassword(code),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
+            Purpose = purpose,
+            TenantSlug = barakoCMS.Infrastructure.Auth.TenantSlugs.Normalise(_tenant?.Slug),
+            UserId = userId,
         });
         try
         {

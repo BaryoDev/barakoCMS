@@ -34,6 +34,14 @@ internal class OtpVerifyResponse
 /// POST /api/auth/otp/verify — exchange a valid email code for the same JWT + refresh token that
 /// password login issues. Single-use, expiry-checked, with a per-code attempt cap.
 /// </summary>
+/// <remarks>
+/// A code carries the purpose and tenant it was issued for. A sign-in code is spent only where the
+/// tenant allows <c>otp</c>. A device approval code is spent only where the tenant allows the
+/// password sign-in it completes, so a password-only tenant can approve a new device. Both are spent
+/// only in the tenant that issued them, and an approval code only by the account it was issued to.
+/// A tenant that refuses codes answers 403 to every request that is not spending such an approval
+/// code, and to every failed attempt at one, so the status does not say whether a code is pending.
+/// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal class VerifyEndpoint(
     IDocumentSession session,
@@ -66,7 +74,7 @@ internal class VerifyEndpoint(
         }
 
         await TrySaveAsync(ct);
-        ThrowError("Invalid or expired code.");
+        Fail("Invalid or expired code.");
     }
 
     /// <summary>
@@ -92,17 +100,51 @@ internal class VerifyEndpoint(
         }
     }
 
-    /// <summary>
-    /// Refuses a tenant that does not allow codes, here as well as at request: a code records no
-    /// tenant, so one requested under a tenant that allows codes could otherwise be spent on one
-    /// that does not.
-    /// </summary>
-    public override async Task OnBeforeHandleAsync(OtpVerifyRequest req, CancellationToken ct)
+    // Whether the tenant allows sign-in by code. When it does not, every failure answers 403
+    // with the refusal, whatever the cause.
+    private bool _otpAllowed = true;
+
+    private void Fail(string message)
     {
-        if (!await barakoCMS.Infrastructure.Auth.TenantSignIn.AllowsAsync(session, tenant.Slug, TenantSignInPolicy.Otp, ct))
+        if (!_otpAllowed)
         {
             ThrowError(barakoCMS.Infrastructure.Auth.TenantSignIn.RefusedMessage(TenantSignInPolicy.Otp), 403);
         }
+
+        ThrowError(message);
+    }
+
+    /// <summary>
+    /// The newest unspent code for the address, when it is unexpired and may be spent here: issued in
+    /// this tenant (a code stored without one was issued before tenants were recorded and goes
+    /// anywhere), for a purpose this tenant allows. A code that fails either is not touched, so a
+    /// request from the wrong tenant cannot use up its attempts.
+    /// </summary>
+    private async Task<OtpCode?> SpendableCodeAsync(string email, CancellationToken ct)
+    {
+        _otpAllowed = await barakoCMS.Infrastructure.Auth.TenantSignIn.AllowsAsync(session, tenant.Slug, TenantSignInPolicy.Otp, ct);
+
+        var otp = await LatestPendingCodeAsync(email, ct);
+        if (otp is null || otp.ExpiresAt < DateTime.UtcNow)
+        {
+            return null;
+        }
+
+        var sameTenant = otp.TenantSlug is null
+            || barakoCMS.Infrastructure.Auth.TenantSlugs.Normalise(otp.TenantSlug) == barakoCMS.Infrastructure.Auth.TenantSlugs.Normalise(tenant.Slug);
+        if (!sameTenant)
+        {
+            return null;
+        }
+
+        var allowed = otp.PurposeOrSignIn() switch
+        {
+            OtpPurposes.SignIn => _otpAllowed,
+            OtpPurposes.DeviceApproval => await barakoCMS.Infrastructure.Auth.TenantSignIn.AllowsAsync(
+                session, tenant.Slug, TenantSignInPolicy.Password, ct),
+            _ => false,
+        };
+        return allowed ? otp : null;
     }
 
     /// <summary>
@@ -144,24 +186,24 @@ internal class VerifyEndpoint(
         var email = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
         var code = (req.Code ?? string.Empty).Trim();
 
-        var otp = await LatestPendingCodeAsync(email, ct);
+        var otp = await SpendableCodeAsync(email, ct);
 
-        if (otp == null || otp.ExpiresAt < DateTime.UtcNow)
+        if (otp == null)
         {
             BCrypt.Net.BCrypt.Verify(code, DummyCodeHash);
-            ThrowError("Invalid or expired code.");
+            Fail("Invalid or expired code.");
             return;
         }
         if (otp.Attempts >= MaxAttempts)
         {
-            ThrowError("Too many attempts. Please request a new code.");
+            Fail("Too many attempts. Please request a new code.");
             return;
         }
 
         var reserved = await ReserveAttemptAsync(otp.Id, ct);
         if (reserved is null)
         {
-            ThrowError("Too many attempts. Please request a new code.");
+            Fail("Too many attempts. Please request a new code.");
             return;
         }
 
@@ -169,7 +211,7 @@ internal class VerifyEndpoint(
 
         if (!BCrypt.Net.BCrypt.Verify(code, otp.CodeHash))
         {
-            ThrowError("Invalid or expired code.");
+            Fail("Invalid or expired code.");
             return;
         }
 
@@ -186,6 +228,20 @@ internal class VerifyEndpoint(
             return;
         }
 
+        // An approval code was issued to one account, and stays that account's even if the address
+        // has since moved to another. It is spent either way.
+        if (otp.PurposeOrSignIn() == OtpPurposes.DeviceApproval && otp.UserId != user.Id)
+        {
+            await TrySaveAsync(ct);
+            Fail("Invalid or expired code.");
+            return;
+        }
+
+        await CompleteSignInAsync(user, ct);
+    }
+
+    private async Task CompleteSignInAsync(User user, CancellationToken ct)
+    {
         // Mailbox possession is only a first factor. If the account has MFA enrolled, a valid email code
         // must NOT mint tokens on its own — otherwise an inbox compromise defeats the second factor.
         // Return the same challenge the password path does; the client completes /api/auth/mfa/verify.

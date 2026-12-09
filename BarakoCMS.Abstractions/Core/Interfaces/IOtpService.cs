@@ -1,4 +1,5 @@
 using barakoCMS.Infrastructure;
+using barakoCMS.Models;
 
 namespace barakoCMS.Core.Interfaces;
 
@@ -29,4 +30,13 @@ public interface IOtpService
     /// </summary>
     Task<bool> QueueCodeAsync(string email, DeviceContext device, CancellationToken ct) =>
         SendCodeAsync(email, device, ct);
+
+    /// <summary>
+    /// The same as <see cref="SendCodeAsync"/>, for the code a password sign-in sends to approve a
+    /// new device. An implementation records that purpose, the tenant and <paramref name="user"/> on
+    /// the code, so it can be spent only to approve a device, in this tenant, by this account. The
+    /// default sends a plain code, for an implementation written before purposes existed.
+    /// </summary>
+    Task<bool> SendApprovalCodeAsync(User user, DeviceContext device, CancellationToken ct) =>
+        SendCodeAsync(user.Email, device, ct);
 }

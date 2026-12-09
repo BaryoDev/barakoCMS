@@ -44,3 +44,9 @@ A tenant's `signIn.methods` names the ways in it allows: `password`, `otp`, `soc
 plus any id a module announces. An empty list allows every built-in method. `magic-link` and `otp`
 are separate: a tenant that names `magic-link` and not `otp` gets links and no codes. A tenant that
 names `otp` and not `magic-link` keeps its links, and `magic-link` is listed for it.
+
+The code a password sign-in emails to approve a new device (when a device-trust module is
+installed) is not a method of its own, and a tenant that omits `otp` still accepts it at
+`POST /api/auth/otp/verify`. A code records its purpose, its tenant and, for an approval code, its
+account. A sign-in code is refused where `otp` is omitted, and a code issued in one tenant is
+refused in another. See `docs/multi-tenancy.md`, "How members sign in".
