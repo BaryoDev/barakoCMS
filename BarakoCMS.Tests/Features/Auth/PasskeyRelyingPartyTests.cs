@@ -25,11 +25,16 @@ public class PasskeyRelyingPartyTests
             Lines.Add(formatter(state, exception));
     }
 
+    /// <summary>A relying party from <paramref name="settings"/>. A later value for a key replaces an earlier one, so a case can override a default.</summary>
     private static (PasskeyRelyingParty Party, ListLogger Log) Party(params (string Key, string Value)[] settings)
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)).ToList())
-            .Build();
+        var values = new Dictionary<string, string?>();
+        foreach (var (key, value) in settings)
+        {
+            values[key] = value;
+        }
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var log = new ListLogger();
         return (new PasskeyRelyingParty(config, log), log);
     }
@@ -101,5 +106,61 @@ public class PasskeyRelyingPartyTests
         Party().Party.EnabledForDefaultTenant().Should().BeFalse();
         Party(("Passkeys:Enabled", "true")).Party.EnabledForDefaultTenant().Should().BeTrue();
         Party(("Passkeys:Enabled", "yes please")).Party.EnabledForDefaultTenant().Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_id_is_lower_cased()
+    {
+        var (party, _) = Party(("Passkeys:RpId", "Passkeys.Example.COM"), ("Passkeys:Origins:0", "https://Passkeys.Example.com"));
+
+        var settings = party.Settings();
+
+        settings.Should().NotBeNull();
+        settings!.RPID.Should().Be("passkeys.example.com");
+        settings.Origins.Should().Equal("https://passkeys.example.com");
+    }
+
+    [Fact]
+    public void An_internationalised_public_url_gives_the_punycode_id_and_origin()
+    {
+        var (party, _) = Party(("App:BaseUrl", "https://b\u00fccher.example/"));
+
+        var settings = party.Settings();
+
+        settings.Should().NotBeNull();
+        settings!.RPID.Should().Be("xn--bcher-kva.example");
+        settings.Origins.Should().Equal("https://xn--bcher-kva.example");
+    }
+
+    [Fact]
+    public void An_internationalised_id_and_origin_are_used_as_punycode()
+    {
+        var (party, _) = Party(("Passkeys:RpId", "B\u00fccher.example"), ("Passkeys:Origins:0", "https://console.b\u00fccher.example:8443"));
+
+        var settings = party.Settings();
+
+        settings.Should().NotBeNull();
+        settings!.RPID.Should().Be("xn--bcher-kva.example");
+        settings.Origins.Should().Equal("https://console.xn--bcher-kva.example:8443");
+    }
+
+    [Fact]
+    public void A_plain_http_public_url_on_a_real_host_turns_passkeys_off_and_says_why()
+    {
+        var (party, log) = Party(("App:BaseUrl", "http://cms.example.com"));
+
+        party.IsAvailable().Should().BeFalse();
+        party.Problems().Should().ContainSingle().Which.Should().Contain("App:BaseUrl").And.Contain("https");
+        log.Lines.Should().ContainSingle().Which.Should().Contain("App:BaseUrl");
+    }
+
+    [Fact]
+    public void A_plain_http_public_url_on_localhost_still_works()
+    {
+        var (party, log) = Party(("App:BaseUrl", "http://localhost:5000"));
+
+        party.Settings()!.Origins.Should().Equal("http://localhost:5000");
+        party.Problems().Should().BeEmpty();
+        log.Lines.Should().BeEmpty();
     }
 }

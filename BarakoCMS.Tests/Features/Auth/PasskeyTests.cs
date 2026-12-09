@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Auth.Mfa;
+using barakoCMS.Infrastructure.Auth.Passkeys;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -154,10 +155,22 @@ public class PasskeyTests
         return await client.SendAsync(request, Ct);
     }
 
-    private async Task<SoftwareAuthenticator> RegisterAsync(Person person, string name = "laptop", uint signCount = 0)
+    /// <summary>Removes a passkey with the proof an account with a password gives: the current password in the body.</summary>
+    private static async Task<HttpResponseMessage> DeletePasskeyAsync(HttpClient client, Guid id, string? password = Password)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/auth/passkeys/{id}");
+        if (password is not null)
+        {
+            request.Content = JsonContent.Create(new { currentPassword = password });
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
+    private async Task<SoftwareAuthenticator> RegisterAsync(Person person, string name = "laptop", uint signCount = 0, string? token = null)
     {
         var key = new SoftwareAuthenticator();
-        using var client = Client(person.Slug, await TokenAsync(person));
+        using var client = Client(person.Slug, token ?? await TokenAsync(person));
         var options = await OptionsOfAsync(await StartRegistrationAsync(client));
 
         var finish = await client.PostAsJsonAsync(FinishRegister, new { name, credential = key.Create(options, Origin, RpId, signCount) }, Ct);
@@ -588,9 +601,13 @@ public class PasskeyTests
     public async Task A_request_with_a_different_host_and_no_origins_set_is_refused()
     {
         // No App:BaseUrl and no Passkeys:Origins. The Host header is the caller's, so it is no origin.
-        using var host = HostWith(("Passkeys:Enabled", "true"), ("AllowedHosts", "*"));
+        // The tenant names passkey, so the tenant gate passes and the refusal is the relying party's. Without
+        // X-Tenant the host's leading label would name a tenant nobody registered, and the gate answers 403 first.
+        var person = await PersonAsync([TenantSignInPolicy.Password, TenantSignInPolicy.Passkey]);
+        using var host = HostWith(("AllowedHosts", "*"));
         using var client = host.CreateClient();
         client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, $"2001:db8:854:{Interlocked.Increment(ref _ip):x}::1");
+        client.DefaultRequestHeaders.Add("X-Tenant", person.Slug);
         client.DefaultRequestHeaders.Host = RpId;
 
         (await client.GetFromJsonAsync<JsonElement>("/api/auth/methods", Ct)).GetProperty("methods").EnumerateArray()
@@ -674,7 +691,7 @@ public class PasskeyTests
 
         using var otherClient = Client(other.Slug, await TokenAsync(other));
         var theirList = await BodyAsync(await otherClient.GetAsync("/api/auth/passkeys", Ct));
-        var theirDelete = await otherClient.DeleteAsync($"/api/auth/passkeys/{id}", Ct);
+        var theirDelete = await DeletePasskeyAsync(otherClient, id);
 
         theirList.GetProperty("items").GetArrayLength().Should().Be(0);
         theirList.GetProperty("totalItems").GetInt32().Should().Be(0);
@@ -683,7 +700,7 @@ public class PasskeyTests
 
         using var ownerClient = Client(owner.Slug, await TokenAsync(owner));
         (await BodyAsync(await ownerClient.GetAsync("/api/auth/passkeys", Ct))).GetProperty("items").GetArrayLength().Should().Be(1);
-        (await ownerClient.DeleteAsync($"/api/auth/passkeys/{id}", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await DeletePasskeyAsync(ownerClient, id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await BodyAsync(await ownerClient.GetAsync("/api/auth/passkeys", Ct))).GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
@@ -694,7 +711,7 @@ public class PasskeyTests
         using var key = await RegisterAsync(person);
         var id = (await InSessionAsync(s => s.Query<PasskeyCredential>().SingleAsync(c => c.UserId == person.UserId, Ct))).Id;
         using var client = Client(person.Slug, await TokenAsync(person));
-        (await client.DeleteAsync($"/api/auth/passkeys/{id}", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await DeletePasskeyAsync(client, id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         var response = await SignInAsync(person.Slug, key);
 
@@ -778,8 +795,7 @@ public class PasskeyTests
         proven.StatusCode.Should().Be(HttpStatusCode.OK, await proven.Content.ReadAsStringAsync(Ct));
     }
 
-    [Fact]
-    public async Task An_account_with_no_password_needs_a_sign_in_from_the_last_few_minutes()
+    private async Task<Person> PersonWithNoPasswordAsync()
     {
         var person = await PersonAsync();
         await InSessionAsync(async s =>
@@ -789,6 +805,36 @@ public class PasskeyTests
             s.Store(user);
             return true;
         });
+        return person;
+    }
+
+    /// <summary>Stores a refresh row for <paramref name="rawToken"/>. A null session id is a row from before sessions.</summary>
+    private Task SessionRowAsync(Person person, string rawToken, Guid? sessionId, DateTime? startedAt, string? method) =>
+        InSessionAsync(s =>
+        {
+            s.Store(new RefreshToken
+            {
+                Id = Guid.NewGuid(), TokenHash = RefreshToken.HashOf(rawToken), UserId = person.UserId,
+                ExpiresAt = DateTime.UtcNow.AddDays(1), SessionId = sessionId, SessionStartedAt = startedAt, SignInMethod = method,
+            });
+            return Task.FromResult(true);
+        });
+
+    /// <summary>The access token a refresh of a stored row hands out.</summary>
+    private async Task<string> RefreshedTokenAsync(Person person, Guid? sessionId, DateTime? startedAt, string? method)
+    {
+        var raw = Guid.NewGuid().ToString("N");
+        await SessionRowAsync(person, raw, sessionId, startedAt, method);
+        using var client = Client(person.Slug);
+        var refreshed = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = raw }, Ct);
+        refreshed.StatusCode.Should().Be(HttpStatusCode.OK, await refreshed.Content.ReadAsStringAsync(Ct));
+        return (await BodyAsync(refreshed)).GetProperty("token").GetString()!;
+    }
+
+    [Fact]
+    public async Task An_account_with_no_password_needs_a_sign_in_from_the_last_few_minutes()
+    {
+        var person = await PersonWithNoPasswordAsync();
         using var recent = Client(person.Slug, await TokenForSessionAsync(person, DateTime.UtcNow.AddMinutes(-1)));
         using var old = Client(person.Slug, await TokenForSessionAsync(person, DateTime.UtcNow.AddMinutes(-30)));
         using var noSession = Client(person.Slug, await TokenAsync(person));
@@ -807,17 +853,15 @@ public class PasskeyTests
             scope.ServiceProvider.GetRequiredService<IJwtMinter>(), scope.ServiceProvider.GetRequiredService<IConfiguration>(), userId).Token;
     }
 
-    private async Task<string> TokenForSessionAsync(Person person, DateTime startedAt)
+    private Task<string> TokenForSessionAsync(Person person, DateTime? startedAt, string? method = "code") =>
+        TokenForSessionAsync(person, Guid.NewGuid(), startedAt, method);
+
+    /// <summary>An access token for a session whose row records <paramref name="startedAt"/> and <paramref name="method"/>, either of which may be missing.</summary>
+    private async Task<string> TokenForSessionAsync(Person person, Guid sessionId, DateTime? startedAt, string? method = "code")
     {
+        await SessionRowAsync(person, Guid.NewGuid().ToString(), sessionId, startedAt, method);
         using var scope = Host().Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-        var sessionId = Guid.NewGuid();
-        session.Store(new RefreshToken
-        {
-            Id = Guid.NewGuid(), TokenHash = RefreshToken.HashOf(Guid.NewGuid().ToString()), UserId = person.UserId,
-            ExpiresAt = DateTime.UtcNow.AddDays(1), SessionId = sessionId, SessionStartedAt = startedAt,
-        });
-        await session.SaveChangesAsync(Ct);
         var user = await session.LoadAsync<User>(person.UserId, Ct);
         var issued = await scope.ServiceProvider.GetRequiredService<ITokenIssuer>()
             .IssueAccessTokenAsync(user!, person.Slug, SessionRevocation.With(null, sessionId), ct: Ct);
@@ -825,8 +869,10 @@ public class PasskeyTests
         return issued.Token;
     }
 
-    [Fact]
-    public async Task An_API_key_or_station_token_cannot_manage_passkeys()
+    [Theory]
+    [InlineData("apikey", "API keys are limited to the content API.")]
+    [InlineData("station", "Station keys cannot use this endpoint.")]
+    public async Task An_API_key_or_station_token_cannot_manage_passkeys(string authMethod, string refusal)
     {
         var person = await PersonAsync();
         string token;
@@ -834,13 +880,25 @@ public class PasskeyTests
         {
             var user = await scope.ServiceProvider.GetRequiredService<IDocumentSession>().LoadAsync<User>(person.UserId, Ct);
             token = (await scope.ServiceProvider.GetRequiredService<ITokenIssuer>()
-                .IssueAccessTokenAsync(user!, person.Slug, [new System.Security.Claims.Claim("auth_method", "apikey")], ct: Ct)).Token;
+                .IssueAccessTokenAsync(user!, person.Slug, [new System.Security.Claims.Claim("auth_method", authMethod)], ct: Ct)).Token;
         }
 
         using var client = Client(person.Slug, token);
 
-        (await StartRegistrationAsync(client)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await client.GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        // ApiKeyScopeProcessor (API keys outside the content API) and StationScopeProcessor (stations on a
+        // route that did not opt in) answer 403 before the endpoint runs. PasskeyCaller refuses both again
+        // as a second line, which no request reaches while those processors stand.
+        var start = await StartRegistrationAsync(client);
+        var list = await client.GetAsync("/api/auth/passkeys", Ct);
+        var delete = await DeletePasskeyAsync(client, Guid.NewGuid());
+
+        foreach (var response in new[] { start, list, delete })
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await response.Content.ReadAsStringAsync(Ct)).Should().Contain(refusal);
+        }
+
+        (await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
     }
 
     [Fact]
@@ -855,7 +913,7 @@ public class PasskeyTests
         mail.Messages.Should().ContainSingle(m => m.To == to && m.Subject.Contains("added"))
             .Which.Body.Should().Contain("work &lt;laptop&gt;", "the name is HTML encoded");
         using var client = Client(person.Slug, await TokenAsync(person));
-        (await client.DeleteAsync($"/api/auth/passkeys/{id}", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await DeletePasskeyAsync(client, id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         mail.Messages.Should().ContainSingle(m => m.To == to && m.Subject.Contains("removed"));
         var audit = await InSessionAsync(async s => await s.Query<AuditEvent>().Where(a => a.ActorUserId == person.UserId).ToListAsync(Ct));
@@ -1004,5 +1062,211 @@ public class PasskeyTests
         var audit = await InSessionAsync(async s => await s.Query<AuditEvent>()
             .Where(a => a.ActorUserId == person.UserId && a.Action == "auth.login.failed").ToListAsync(Ct));
         audit.Should().ContainSingle().Which.Metadata!["reason"].ToString().Should().Be("passkey_invalid");
+    }
+
+    // Proof: lockout, recorded session facts, sessions ended on add, and removal.
+
+    [Fact]
+    public async Task Five_wrong_passwords_lock_the_account_and_the_sixth_try_is_refused_even_with_the_right_password()
+    {
+        var person = await PersonAsync();
+        var token = await TokenAsync(person);
+
+        // A client of its own for each try, so the per-address auth limit is not what refuses them.
+        for (var i = 0; i < AccountLockout.MaxFailedAttempts; i++)
+        {
+            using var guess = Client(person.Slug, token);
+            var wrong = await StartRegistrationAsync(guess, password: $"guess {i}");
+            wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await wrong.Content.ReadAsStringAsync(Ct)).Should().Contain(PasskeyProof.PasswordMessage);
+        }
+
+        using var client = Client(person.Slug, token);
+        var right = await StartRegistrationAsync(client);
+
+        right.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await right.Content.ReadAsStringAsync(Ct)).Should().Contain("Account is locked");
+        (await InSessionAsync(s => s.LoadAsync<User>(person.UserId, Ct)))!.LockoutUntil.Should().BeAfter(DateTime.UtcNow);
+        (await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
+        var audit = await InSessionAsync(async s => await s.Query<AuditEvent>().Where(a => a.ActorUserId == person.UserId).ToListAsync(Ct));
+        audit.Select(a => a.Action).Should().Contain("auth.account.locked");
+        audit.Where(a => a.Action == "auth.passkey.registration_refused").Should().HaveCount(AccountLockout.MaxFailedAttempts + 1);
+    }
+
+    [Fact]
+    public async Task A_locked_account_cannot_register_or_remove_a_passkey()
+    {
+        var person = await PersonAsync();
+        using var key = await RegisterAsync(person);
+        var id = (await InSessionAsync(s => s.Query<PasskeyCredential>().SingleAsync(c => c.UserId == person.UserId, Ct))).Id;
+        await InSessionAsync(async s =>
+        {
+            var user = await s.LoadAsync<User>(person.UserId, Ct);
+            user!.LockoutUntil = DateTime.UtcNow.AddMinutes(10);
+            s.Store(user);
+            return true;
+        });
+        var token = await TokenAsync(person);
+        using var registering = Client(person.Slug, token);
+        using var removing = Client(person.Slug, token);
+
+        var start = await StartRegistrationAsync(registering);
+        var delete = await DeletePasskeyAsync(removing, id);
+
+        start.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await start.Content.ReadAsStringAsync(Ct)).Should().Contain("Account is locked");
+        delete.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
+        (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_session_with_no_recorded_sign_in_method_or_start_does_not_count_even_when_refreshed()
+    {
+        var person = await PersonWithNoPasswordAsync();
+        var recent = DateTime.UtcNow.AddMinutes(-1);
+
+        // The control: the same refresh of a session that recorded both counts.
+        using var recorded = Client(person.Slug, await RefreshedTokenAsync(person, Guid.NewGuid(), recent, "code"));
+        (await StartRegistrationAsync(recorded, password: null)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var tokens = new Dictionary<string, string>
+        {
+            ["no method"] = await TokenForSessionAsync(person, recent, method: null),
+            ["no start"] = await TokenForSessionAsync(person, startedAt: null),
+            ["no method, refreshed"] = await RefreshedTokenAsync(person, Guid.NewGuid(), recent, method: null),
+            ["no start, refreshed"] = await RefreshedTokenAsync(person, Guid.NewGuid(), startedAt: null, method: "code"),
+            ["from before sessions, refreshed"] = await RefreshedTokenAsync(person, sessionId: null, startedAt: null, method: null),
+        };
+
+        tokens.Should().HaveCount(5);
+        foreach (var (name, token) in tokens)
+        {
+            using var client = Client(person.Slug, token);
+            var response = await StartRegistrationAsync(client, password: null);
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, name);
+            (await response.Content.ReadAsStringAsync(Ct)).Should().Contain(PasskeyProof.RecentSignInMessage, name);
+        }
+    }
+
+    [Fact]
+    public async Task A_refresh_keeps_the_original_start_so_an_old_session_refreshed_now_does_not_count()
+    {
+        var person = await PersonWithNoPasswordAsync();
+        var sessionId = Guid.NewGuid();
+
+        using var client = Client(person.Slug, await RefreshedTokenAsync(person, sessionId, DateTime.UtcNow.AddMinutes(-30), "code"));
+        var response = await StartRegistrationAsync(client, password: null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var rows = await InSessionAsync(async s => await s.Query<RefreshToken>().Where(t => t.SessionId == sessionId).ToListAsync(Ct));
+        rows.Should().HaveCount(2, "the stored row and the one the refresh made");
+        rows.Should().OnlyContain(r => r.SessionStartedAt < DateTime.UtcNow.AddMinutes(-29));
+    }
+
+    [Fact]
+    public async Task Adding_a_passkey_ends_the_other_sessions_and_keeps_the_current_one()
+    {
+        var person = await PersonAsync();
+        var current = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var currentToken = await TokenForSessionAsync(person, current, DateTime.UtcNow.AddMinutes(-1), "password");
+        var otherToken = await TokenForSessionAsync(person, other, DateTime.UtcNow.AddMinutes(-1), "password");
+        using (var before = Client(person.Slug, otherToken))
+        {
+            (await before.GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the other session works until the add");
+        }
+
+        using var key = await RegisterAsync(person, token: currentToken);
+
+        var rows = await InSessionAsync(async s => await s.Query<RefreshToken>().Where(t => t.UserId == person.UserId).ToListAsync(Ct));
+        rows.Should().HaveCount(2);
+        rows.Single(r => r.SessionId == other).IsRevoked.Should().BeTrue();
+        rows.Single(r => r.SessionId == current).IsRevoked.Should().BeFalse();
+        using var otherClient = Client(person.Slug, otherToken);
+        using var currentClient = Client(person.Slug, currentToken);
+        (await otherClient.GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await currentClient.GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var mail = Host().Services.GetRequiredService<RecordingEmailService>();
+        mail.Messages.Should().ContainSingle(m => m.To == $"pk-{person.UserId:N}@example.com" && m.Subject.Contains("added"))
+            .Which.Body.Should().Contain("other devices have been signed out");
+    }
+
+    [Fact]
+    public async Task Removing_a_passkey_without_proof_is_refused_and_audited_and_with_proof_it_works_and_mails_the_owner()
+    {
+        var person = await PersonAsync();
+        using var key = await RegisterAsync(person);
+        var id = (await InSessionAsync(s => s.Query<PasskeyCredential>().SingleAsync(c => c.UserId == person.UserId, Ct))).Id;
+        var mail = Host().Services.GetRequiredService<RecordingEmailService>();
+        var to = $"pk-{person.UserId:N}@example.com";
+        var token = await TokenAsync(person);
+        using var client = Client(person.Slug, token);
+
+        var none = await DeletePasskeyAsync(client, id, password: null);
+        var wrong = await DeletePasskeyAsync(client, id, password: "not the password");
+
+        none.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(1);
+        mail.Messages.Should().NotContain(m => m.To == to && m.Subject.Contains("removed"));
+        var refused = await InSessionAsync(async s => await s.Query<AuditEvent>()
+            .Where(a => a.ActorUserId == person.UserId && a.Action == "auth.passkey.deletion_refused").ToListAsync(Ct));
+        refused.Should().HaveCount(2);
+
+        (await DeletePasskeyAsync(client, id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
+        mail.Messages.Should().ContainSingle(m => m.To == to && m.Subject.Contains("removed"));
+    }
+
+    [Fact]
+    public async Task Removing_passkeys_is_limited_by_the_auth_policy()
+    {
+        var person = await PersonAsync();
+        using var client = Client(person.Slug, await TokenAsync(person));
+
+        var codes = new List<HttpStatusCode>();
+        for (var i = 0; i < 6; i++)
+        {
+            codes.Add((await DeletePasskeyAsync(client, Guid.NewGuid())).StatusCode);
+        }
+
+        codes.Take(5).Should().OnlyContain(c => c == HttpStatusCode.NotFound);
+        codes[5].Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task TenantSignIn_answers_for_passkey_as_the_passkey_routes_do()
+    {
+        var named = await PersonAsync([TenantSignInPolicy.Password, TenantSignInPolicy.Passkey]);
+        var suspended = await PersonAsync([TenantSignInPolicy.Password, TenantSignInPolicy.Passkey]);
+        var empty = await PersonAsync([]);
+        await InSessionAsync(async s =>
+        {
+            var tenant = await s.Query<Tenant>().FirstAsync(t => t.Slug == suspended.Slug, Ct);
+            tenant.Status = TenantStatus.Suspended;
+            s.Store(tenant);
+            return true;
+        });
+
+        using (var scope = Host().Services.CreateScope())
+        {
+            var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+            (await TenantSignIn.AllowsAsync(query, named.Slug, TenantSignInPolicy.Passkey, Ct)).Should().BeTrue();
+            (await TenantSignIn.AllowsAsync(query, suspended.Slug, TenantSignInPolicy.Passkey, Ct)).Should().BeFalse("the tenant is not active");
+            (await TenantSignIn.AllowsAsync(query, empty.Slug, TenantSignInPolicy.Passkey, Ct)).Should().BeFalse("an empty list does not name it");
+            (await TenantSignIn.AllowsAsync(query, "nobody-registered-this", "Passkey", Ct)).Should().BeFalse();
+            (await TenantSignIn.AllowsAsync(query, Tenant.DefaultSlug, TenantSignInPolicy.Passkey, Ct)).Should().BeTrue("this host sets Passkeys:Enabled");
+            (await TenantSignIn.AllowsAsync(query, "nobody-registered-this", TenantSignInPolicy.Password, Ct)).Should().BeTrue("other methods answer as before");
+        }
+
+        using var off = HostWith(("App:BaseUrl", Origin));
+        using (var scope = off.Services.CreateScope())
+        {
+            var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+            (await TenantSignIn.AllowsAsync(query, Tenant.DefaultSlug, TenantSignInPolicy.Passkey, Ct)).Should().BeFalse("this host does not set Passkeys:Enabled");
+            (await TenantSignIn.AllowsAsync(query, named.Slug, TenantSignInPolicy.Passkey, Ct)).Should().BeTrue();
+        }
     }
 }
