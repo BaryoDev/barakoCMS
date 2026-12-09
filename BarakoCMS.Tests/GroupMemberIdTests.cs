@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests;
 /// Adding a user to a group names a user that exists in the caller's tenant, and removing a user from a
 /// group needs a live group.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class GroupMemberIdTests
 {
     private readonly IntegrationTestFixture _factory;

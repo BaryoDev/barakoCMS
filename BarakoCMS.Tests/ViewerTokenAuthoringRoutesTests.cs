@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// under a separate audience, so the bearer scheme must refuse it on every authoring route,
 /// whether it travels as a bearer token or in the viewer header.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ViewerTokenAuthoringRoutesTests
 {
     private const string TypeName = "viewer_authoring_probe";
