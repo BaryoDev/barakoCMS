@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -19,8 +20,8 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// A one-time code carries the purpose and the tenant it was issued for. A device approval code is
 /// spent at <c>/api/auth/otp/verify</c> on a tenant whose sign-in list omits <c>otp</c>, only for
 /// that purpose, only in the tenant that issued it and only by the account it was issued to.
-/// The class is partial so these tests share the helpers above without adding an integration class,
-/// which would move every later class to another collection.
+/// The class is partial so these tests share the helpers in the other part of the file set without
+/// adding an integration class, which would move every later class to another collection.
 /// </summary>
 public partial class TenantSignInPolicyTests
 {
@@ -87,7 +88,10 @@ public partial class TenantSignInPolicyTests
         return (tenant, await MemberAsync(role.Id, tenant));
     }
 
-    private async Task SeedCodeAsync(string email, string? purpose, string? tenant, Guid? userId, DateTime? expiresAt = null) =>
+    /// <summary>Stores a code the way the service would, returning the challenge an approval code carries.</summary>
+    private async Task<string> SeedCodeAsync(string email, string? purpose, string? tenant, Guid? userId, DateTime? expiresAt = null)
+    {
+        var challenge = purpose == OtpPurposes.DeviceApproval ? barakoCMS.Infrastructure.Auth.OtpChallenge.New() : default;
         await StoreAsync(new OtpCode
         {
             Email = email.ToLowerInvariant(),
@@ -96,9 +100,12 @@ public partial class TenantSignInPolicyTests
             Purpose = purpose,
             TenantSlug = tenant,
             UserId = userId,
+            ChallengeHash = challenge.Hash,
         });
+        return challenge.Challenge;
+    }
 
-    private async Task<string> MailedApprovalCodeAsync(ApprovalHost host, string tenant, User user)
+    private async Task<(string Code, string Challenge)> MailedApprovalCodeAsync(ApprovalHost host, string tenant, User user)
     {
         var login = await ApprovalClient(host, tenant).PostAsJsonAsync("/api/auth/login",
             new { username = user.Username, password = Password }, Ct);
@@ -106,11 +113,14 @@ public partial class TenantSignInPolicyTests
         var body = await login.Content.ReadFromJsonAsync<JsonElement>(Ct);
         body.GetProperty("requiresDeviceApproval").GetBoolean().Should().BeTrue("the device is unknown");
         host.Mail.Codes.Should().ContainKey(user.Email);
-        return host.Mail.Codes[user.Email];
+        var challenge = body.GetProperty("approvalChallenge").GetString();
+        challenge.Should().NotBeNullOrEmpty("the login answer hands the caller the challenge that goes with the code");
+        return (host.Mail.Codes[user.Email], challenge!);
     }
 
-    private static Task<HttpResponseMessage> VerifyCodeAsync(ApprovalHost host, string tenant, string email, string code) =>
-        ApprovalClient(host, tenant).PostAsJsonAsync("/api/auth/otp/verify", new { email, code }, Ct);
+    private static Task<HttpResponseMessage> VerifyCodeAsync(
+        ApprovalHost host, string tenant, string email, string code, string? approvalChallenge = null) =>
+        ApprovalClient(host, tenant).PostAsJsonAsync("/api/auth/otp/verify", new { email, code, approvalChallenge }, Ct);
 
     private async Task<OtpCode> LatestCodeAsync(string email)
     {
@@ -121,23 +131,57 @@ public partial class TenantSignInPolicyTests
         return codes.OrderByDescending(o => o.CreatedAt).First();
     }
 
+    private static async Task<JsonElement> BodyAsync(HttpResponseMessage response) =>
+        JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.Clone();
+
+    private async Task<TenantAndUser> OtpTenantMemberAsync()
+    {
+        var role = await RoleAsync();
+        var tenant = await TenantAsync(new TenantSignInPolicy());
+        return new TenantAndUser(tenant, await MemberAsync(role.Id, tenant));
+    }
+
+    private sealed record TenantAndUser(string Tenant, User User);
+
     [Fact]
-    public async Task A_password_only_tenant_mails_an_approval_code_and_accepts_it_and_trusts_the_device()
+    public async Task A_password_only_tenant_mails_an_approval_code_and_accepts_it_with_its_challenge_and_trusts_the_device()
     {
         var host = NewApprovalHost();
         var (tenant, user) = await PasswordOnlyMemberAsync();
 
-        var code = await MailedApprovalCodeAsync(host, tenant, user);
+        var (code, challenge) = await MailedApprovalCodeAsync(host, tenant, user);
 
         var stored = await LatestCodeAsync(user.Email);
         stored.Purpose.Should().Be(OtpPurposes.DeviceApproval);
         stored.TenantSlug.Should().Be(tenant);
         stored.UserId.Should().Be(user.Id);
+        stored.ChallengeHash.Should().NotBeNullOrEmpty().And.NotBe(challenge, "only a hash of the challenge is kept");
 
-        var verify = await VerifyCodeAsync(host, tenant, user.Email, code);
+        var verify = await VerifyCodeAsync(host, tenant, user.Email, code, challenge);
 
         verify.StatusCode.Should().Be(HttpStatusCode.OK, await verify.Content.ReadAsStringAsync(Ct));
         host.Gate.Trusted.Should().ContainKey(user.Id);
+    }
+
+    [Fact]
+    public async Task A_password_only_tenant_refuses_an_approval_code_without_its_challenge_and_counts_no_attempt()
+    {
+        var host = NewApprovalHost();
+        var (tenant, user) = await PasswordOnlyMemberAsync();
+        var (code, challenge) = await MailedApprovalCodeAsync(host, tenant, user);
+
+        var none = await VerifyCodeAsync(host, tenant, user.Email, code);
+        var wrong = await VerifyCodeAsync(host, tenant, user.Email, code, "not-the-challenge");
+
+        none.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        host.Gate.Trusted.Should().BeEmpty("the mailbox alone does not approve a device");
+        var stored = await LatestCodeAsync(user.Email);
+        stored.Attempts.Should().Be(0, "a caller without the challenge cannot use up the code's attempts");
+        stored.Consumed.Should().BeFalse();
+
+        var right = await VerifyCodeAsync(host, tenant, user.Email, code, challenge);
+        right.StatusCode.Should().Be(HttpStatusCode.OK, await right.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]
@@ -161,9 +205,9 @@ public partial class TenantSignInPolicyTests
         var a = await TenantAsync(new TenantSignInPolicy { Methods = [TenantSignInPolicy.Password] });
         var b = await TenantAsync(new TenantSignInPolicy { Methods = [TenantSignInPolicy.Password] });
         var user = await MemberAsync(role.Id, a, b);
-        var code = await MailedApprovalCodeAsync(host, a, user);
+        var (code, challenge) = await MailedApprovalCodeAsync(host, a, user);
 
-        var elsewhere = await VerifyCodeAsync(host, b, user.Email, code);
+        var elsewhere = await VerifyCodeAsync(host, b, user.Email, code, challenge);
         elsewhere.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         host.Gate.Trusted.Should().BeEmpty();
 
@@ -171,7 +215,7 @@ public partial class TenantSignInPolicyTests
         stored.Attempts.Should().Be(0, "a request from another tenant does not use up the code's attempts");
         stored.Consumed.Should().BeFalse();
 
-        var here = await VerifyCodeAsync(host, a, user.Email, code);
+        var here = await VerifyCodeAsync(host, a, user.Email, code, challenge);
         here.StatusCode.Should().Be(HttpStatusCode.OK, await here.Content.ReadAsStringAsync(Ct));
     }
 
@@ -198,9 +242,9 @@ public partial class TenantSignInPolicyTests
         var host = NewApprovalHost();
         var (tenant, issuedTo) = await PasswordOnlyMemberAsync();
         var other = await MemberAsync((await RoleAsync()).Id, tenant);
-        await SeedCodeAsync(other.Email, OtpPurposes.DeviceApproval, tenant, issuedTo.Id);
+        var challenge = await SeedCodeAsync(other.Email, OtpPurposes.DeviceApproval, tenant, issuedTo.Id);
 
-        var verify = await VerifyCodeAsync(host, tenant, other.Email, ApprovalCode);
+        var verify = await VerifyCodeAsync(host, tenant, other.Email, ApprovalCode, challenge);
 
         verify.StatusCode.Should().Be(HttpStatusCode.Forbidden, await verify.Content.ReadAsStringAsync(Ct));
         host.Gate.Trusted.Should().BeEmpty();
@@ -229,46 +273,54 @@ public partial class TenantSignInPolicyTests
     {
         var host = NewApprovalHost();
         var (tenant, user) = await PasswordOnlyMemberAsync();
-        var code = await MailedApprovalCodeAsync(host, tenant, user);
+        var (code, challenge) = await MailedApprovalCodeAsync(host, tenant, user);
 
         for (var i = 0; i < 5; i++)
         {
-            (await VerifyCodeAsync(host, tenant, user.Email, "000000")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await VerifyCodeAsync(host, tenant, user.Email, "000000", challenge)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         }
 
         (await LatestCodeAsync(user.Email)).Attempts.Should().BeGreaterThanOrEqualTo(5);
-        var capped = await VerifyCodeAsync(host, tenant, user.Email, code);
+        var capped = await VerifyCodeAsync(host, tenant, user.Email, code, challenge);
         capped.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the right code is refused once the attempts are spent");
         host.Gate.Trusted.Should().BeEmpty();
 
         var late = await MemberAsync((await RoleAsync()).Id, tenant);
-        await SeedCodeAsync(late.Email, OtpPurposes.DeviceApproval, tenant, late.Id, DateTime.UtcNow.AddMinutes(-1));
-        var expired = await VerifyCodeAsync(host, tenant, late.Email, ApprovalCode);
+        var lateChallenge = await SeedCodeAsync(late.Email, OtpPurposes.DeviceApproval, tenant, late.Id, DateTime.UtcNow.AddMinutes(-1));
+        var expired = await VerifyCodeAsync(host, tenant, late.Email, ApprovalCode, lateChallenge);
         expired.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         host.Gate.Trusted.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task A_wrong_approval_code_and_an_unknown_address_answer_the_same_on_a_password_only_tenant()
+    public async Task Every_refusal_on_a_password_only_tenant_answers_403_with_the_same_body()
     {
         var host = NewApprovalHost();
         var (tenant, user) = await PasswordOnlyMemberAsync();
-        await MailedApprovalCodeAsync(host, tenant, user);
+        var (_, challenge) = await MailedApprovalCodeAsync(host, tenant, user);
+        var unknownEmail = $"nobody{Guid.NewGuid():N}@example.com";
 
-        var wrong = await VerifyCodeAsync(host, tenant, user.Email, "000000");
-        var unknown = await VerifyCodeAsync(host, tenant, $"nobody{Guid.NewGuid():N}@example.com", "000000");
+        var unknown = await VerifyCodeAsync(host, tenant, unknownEmail, "000000", challenge);
+        var wrong = await VerifyCodeAsync(host, tenant, user.Email, "000000", challenge);
+        for (var i = 0; i < 5; i++)
+        {
+            await VerifyCodeAsync(host, tenant, user.Email, "000000", challenge);
+        }
+        var capped = await VerifyCodeAsync(host, tenant, user.Email, "000000", challenge);
 
-        wrong.StatusCode.Should().Be(unknown.StatusCode, "the status does not say whether an approval code is pending");
-        (await wrong.Content.ReadAsStringAsync(Ct)).Should().Be(await unknown.Content.ReadAsStringAsync(Ct));
+        unknown.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        capped.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the cap answers as an unknown address does");
+        var expected = await unknown.Content.ReadAsStringAsync(Ct);
+        (await wrong.Content.ReadAsStringAsync(Ct)).Should().Be(expected);
+        (await capped.Content.ReadAsStringAsync(Ct)).Should().Be(expected);
     }
 
     [Fact]
     public async Task A_sign_in_code_requested_by_email_records_its_purpose_and_tenant()
     {
         var host = NewApprovalHost();
-        var role = await RoleAsync();
-        var tenant = await TenantAsync(new TenantSignInPolicy());
-        var user = await MemberAsync(role.Id, tenant);
+        var (tenant, user) = await OtpTenantMemberAsync();
 
         var request = await ApprovalClient(host, tenant).PostAsJsonAsync("/api/auth/otp/request", new { email = user.Email }, Ct);
         request.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -276,5 +328,128 @@ public partial class TenantSignInPolicyTests
         var stored = await LatestCodeAsync(user.Email);
         stored.Purpose.Should().Be(OtpPurposes.SignIn);
         stored.TenantSlug.Should().Be(tenant);
+        stored.ChallengeHash.Should().BeNull("a sign-in code has no challenge");
+    }
+
+    [Fact]
+    public async Task A_sign_in_code_requested_in_another_tenant_leaves_a_pending_approval_code_spendable()
+    {
+        var host = NewApprovalHost();
+        var role = await RoleAsync();
+        var passwordOnly = await TenantAsync(new TenantSignInPolicy { Methods = [TenantSignInPolicy.Password] });
+        var codesAllowed = await TenantAsync(new TenantSignInPolicy());
+        var user = await MemberAsync(role.Id, passwordOnly, codesAllowed);
+        var (code, challenge) = await MailedApprovalCodeAsync(host, passwordOnly, user);
+
+        var request = await ApprovalClient(host, codesAllowed).PostAsJsonAsync("/api/auth/otp/request", new { email = user.Email }, Ct);
+        request.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var verify = await VerifyCodeAsync(host, passwordOnly, user.Email, code, challenge);
+        verify.StatusCode.Should().Be(HttpStatusCode.OK, await verify.Content.ReadAsStringAsync(Ct));
+        host.Gate.Trusted.Should().ContainKey(user.Id);
+    }
+
+    [Fact]
+    public async Task An_approval_code_is_spent_on_a_tenant_that_allows_codes_with_or_without_its_challenge_when_none_is_wrong()
+    {
+        var host = NewApprovalHost();
+        var (tenant, first) = await OtpTenantMemberAsync();
+        var second = await MemberAsync((await RoleAsync()).Id, tenant);
+        var (firstCode, _) = await MailedApprovalCodeAsync(host, tenant, first);
+        var (secondCode, secondChallenge) = await MailedApprovalCodeAsync(host, tenant, second);
+
+        var without = await VerifyCodeAsync(host, tenant, first.Email, firstCode);
+        without.StatusCode.Should().Be(HttpStatusCode.OK, "a client that does not send the challenge keeps working here");
+
+        var wrong = await VerifyCodeAsync(host, tenant, second.Email, secondCode, "not-the-challenge");
+        wrong.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a challenge that is sent has to match");
+        var right = await VerifyCodeAsync(host, tenant, second.Email, secondCode, secondChallenge);
+        right.StatusCode.Should().Be(HttpStatusCode.OK, await right.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_member_with_MFA_gets_the_challenge_and_no_device_is_trusted_before_the_second_factor()
+    {
+        var host = NewApprovalHost();
+        var (tenant, user) = await PasswordOnlyMemberAsync();
+        await StoreAsync(new MfaSecret { Id = user.Id, EncryptedSecret = "x", Enabled = true });
+        var challenge = await SeedCodeAsync(user.Email, OtpPurposes.DeviceApproval, tenant, user.Id);
+
+        var verify = await VerifyCodeAsync(host, tenant, user.Email, ApprovalCode, challenge);
+
+        verify.StatusCode.Should().Be(HttpStatusCode.OK, await verify.Content.ReadAsStringAsync(Ct));
+        var body = await BodyAsync(verify);
+        body.GetProperty("requiresMfa").GetBoolean().Should().BeTrue();
+        host.Gate.Trusted.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_non_member_with_a_valid_approval_code_is_refused_and_no_device_is_trusted()
+    {
+        var host = NewApprovalHost();
+        var (tenant, _) = await PasswordOnlyMemberAsync();
+        var outsider = await MemberAsync((await RoleAsync()).Id);
+        var challenge = await SeedCodeAsync(outsider.Email, OtpPurposes.DeviceApproval, tenant, outsider.Id);
+
+        var verify = await VerifyCodeAsync(host, tenant, outsider.Email, ApprovalCode, challenge);
+
+        verify.StatusCode.Should().Be(HttpStatusCode.Forbidden, await verify.Content.ReadAsStringAsync(Ct));
+        host.Gate.Trusted.Should().BeEmpty();
+        (await LatestCodeAsync(outsider.Email)).Consumed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_non_member_signing_in_with_the_right_password_is_mailed_no_approval_code()
+    {
+        var host = NewApprovalHost();
+        var (tenant, _) = await PasswordOnlyMemberAsync();
+        var outsider = await MemberAsync((await RoleAsync()).Id);
+
+        var login = await ApprovalClient(host, tenant).PostAsJsonAsync("/api/auth/login",
+            new { username = outsider.Username, password = Password }, Ct);
+
+        login.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        host.Mail.Codes.Should().NotContainKey(outsider.Email);
+    }
+
+    private async Task<TimeSpan> TimeVerifyAsync(ApprovalHost host, string tenant, string email, string? challenge)
+    {
+        var watch = Stopwatch.StartNew();
+        var response = await VerifyCodeAsync(host, tenant, email, "123456", challenge);
+        watch.Stop();
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden,
+            "a refusal that is not the tenant's own, such as a 429, is not the path being timed");
+        return watch.Elapsed;
+    }
+
+    private static TimeSpan Median(List<TimeSpan> times)
+    {
+        times.Should().NotBeEmpty();
+        return times.Order().ElementAt(times.Count / 2);
+    }
+
+    [Fact]
+    public async Task On_a_password_only_tenant_an_address_with_a_pending_approval_code_costs_about_what_an_unknown_one_does()
+    {
+        var host = NewApprovalHost();
+        var (tenant, _) = await PasswordOnlyMemberAsync();
+        await TimeVerifyAsync(host, tenant, $"nobody-{Guid.NewGuid():N}@example.com", null);
+
+        var misses = new List<TimeSpan>();
+        var checks = new List<TimeSpan>();
+        for (var i = 0; i < 5; i++)
+        {
+            misses.Add(await TimeVerifyAsync(host, tenant, $"nobody-{Guid.NewGuid():N}@example.com", null));
+            var email = $"pending-{Guid.NewGuid():N}@example.com";
+            var challenge = await SeedCodeAsync(email, OtpPurposes.DeviceApproval, tenant, Guid.NewGuid());
+            checks.Add(await TimeVerifyAsync(host, tenant, email, challenge));
+        }
+
+        misses.Should().HaveCount(5);
+        checks.Should().HaveCount(5);
+        // A real wrong-code check is a hash plus writes and a read, so a miss that runs the hash lands
+        // within a small factor of it, in both directions.
+        Median(misses).Should().BeGreaterThan(Median(checks) * 0.5, "a miss that skips the hash can be told apart from a real check");
+        Median(checks).Should().BeGreaterThan(Median(misses) * 0.5, "a real check is not the quick one");
     }
 }

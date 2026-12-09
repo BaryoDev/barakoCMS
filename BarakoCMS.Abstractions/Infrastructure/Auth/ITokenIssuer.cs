@@ -61,6 +61,15 @@ public interface ITokenIssuer
             ? TokenIssueResult.Denied("this issuer cannot cap a token's expiry")
             : issued;
     }
+
+    /// <summary>
+    /// Whether <see cref="IssueAccessTokenAsync(User, string, IEnumerable{Claim}?, CancellationToken)"/>
+    /// would grant a token for the tenant, asked before a step that must not happen for a user who
+    /// would be refused, such as trusting a device or mailing an approval code.
+    /// </summary>
+    /// <remarks>The default asks by minting a token and discarding it, so an issuer written before this existed stays correct.</remarks>
+    async Task<bool> MayHoldTokenAsync(User user, string tenantSlug, CancellationToken ct = default) =>
+        (await IssueAccessTokenAsync(user, tenantSlug, null, ct)).Allowed;
 }
 
 /// <summary>Outcome of a token request. Check <see cref="Allowed"/> before using <see cref="Token"/>.</summary>

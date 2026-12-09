@@ -41,6 +41,13 @@ public class OtpCode
     /// <summary>The account the code was issued to, when the issuer knew it. Null on older codes.</summary>
     public Guid? UserId { get; set; }
 
+    /// <summary>
+    /// SHA-256 of the random challenge returned beside an approval code, base64. Spending the code
+    /// where the tenant omits <c>otp</c> takes the challenge, so a mailbox alone is not enough.
+    /// Null on a sign-in code and on codes stored before challenges existed.
+    /// </summary>
+    public string? ChallengeHash { get; set; }
+
     /// <summary>The purpose, reading a code with none stored as a sign-in code, which is all such a code ever was.</summary>
     public string PurposeOrSignIn() => Purpose ?? OtpPurposes.SignIn;
 }

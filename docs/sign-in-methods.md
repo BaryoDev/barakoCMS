@@ -45,8 +45,22 @@ plus any id a module announces. An empty list allows every built-in method. `mag
 are separate: a tenant that names `magic-link` and not `otp` gets links and no codes. A tenant that
 names `otp` and not `magic-link` keeps its links, and `magic-link` is listed for it.
 
-The code a password sign-in emails to approve a new device (when a device-trust module is
-installed) is not a method of its own, and a tenant that omits `otp` still accepts it at
-`POST /api/auth/otp/verify`. A code records its purpose, its tenant and, for an approval code, its
-account. A sign-in code is refused where `otp` is omitted, and a code issued in one tenant is
-refused in another. See `docs/multi-tenancy.md`, "How members sign in".
+## Device approval
+
+With a device-trust module installed, a password sign-in from an unknown device answers 200 with
+`requiresDeviceApproval: true`, mails a code and returns an `approvalChallenge`. The client sends the
+code and that challenge to `POST /api/auth/otp/verify`:
+
+```json
+{ "email": "ada@example.com", "code": "123456", "approvalChallenge": "<value from the login answer>" }
+```
+
+The challenge is a random value the server keeps only as a hash. A tenant that omits `otp` spends
+the approval code only with it, so the mailbox alone cannot approve a device. A tenant that allows
+`otp` takes the code without it, and refuses a challenge that is sent and does not match.
+
+The approval code is not a method of its own, and a tenant that omits `otp` still accepts it. A code
+records its purpose, its tenant and, for an approval code, its account. A sign-in code is refused
+where `otp` is omitted, and a code issued in one tenant is refused in another. Where `otp` is
+omitted, every refusal at the verify route answers 403. See `docs/multi-tenancy.md`, "How members
+sign in".

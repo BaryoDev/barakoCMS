@@ -474,13 +474,20 @@ the strictest applies, and leaving them unset is what a tenant did before they e
   is installed. Where one is, a tenant that allows `password` and names methods without `otp`
   mails the code and accepts it there, so a new device can be approved.
   Every code is stored with its purpose (`sign-in` or `device-approval`) and the tenant it was
-  issued in, and an approval code also with the account it was issued to. A sign-in code is spent
-  only where the tenant allows `otp`. An approval code is spent only where the tenant allows
-  `password`, and only by that account. A code that is not for this tenant, purpose or account is
-  refused like a wrong code and does not use up an attempt, except one for another account, which
-  is spent. Where the tenant omits `otp`, every refusal at `POST /api/auth/otp/verify`
-  answers 403, a wrong approval code included, so the status does not say whether a code is
-  pending for an address. Attempt limits, expiry and rate limits are the same for both purposes.
+  issued in, and an approval code also with the account it was issued to and a hash of a
+  challenge. A sign-in code is spent only where the tenant allows `otp`. An approval code is spent
+  only where the tenant allows `password`, only by that account, and where the tenant omits `otp`
+  only with its challenge: the `approvalChallenge` that `POST /api/auth/login` returns with
+  `requiresDeviceApproval`, sent back as `approvalChallenge` to `POST /api/auth/otp/verify`. Where the
+  tenant allows `otp` the field is optional, and one that is sent has to match. A code that is not
+  for this tenant, purpose or challenge is refused like a wrong code and does not use up an
+  attempt, except one for another account, which is spent. A code is looked up by address,
+  tenant and purpose, and issuing one replaces only the unspent code of the same address, tenant
+  and purpose. Where the tenant omits `otp`, every refusal at `POST /api/auth/otp/verify`
+  answers 403, a wrong approval code and one past its attempts included, so the status does not
+  say whether a code is pending for an address. Login mails no approval code to an account the
+  tenant would refuse a token, and verify trusts no device for one. Attempt limits, expiry and
+  rate limits are the same for both purposes.
   A code stored before purposes were recorded has neither a purpose nor a tenant, and is read as
   a sign-in code that any tenant allowing `otp` accepts, as before.
   A module can add a method of its own by registering an `ISignInMethod`
