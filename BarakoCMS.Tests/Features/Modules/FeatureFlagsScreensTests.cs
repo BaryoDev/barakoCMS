@@ -53,15 +53,4 @@ public class FeatureFlagsScreensTests
         form.Actions.Should().ContainSingle().Which.Should().Match<ModuleScreenAction>(
             a => a.Method == "POST" && a.Path == "/api/feature-flags/admin");
     }
-
-    [Fact]
-    public void Every_field_is_a_property_of_the_flag_the_admin_routes_use()
-    {
-        var (entry, _) = Build();
-        var read = typeof(FlagDto).GetProperties().Select(p => p.Name).ToHashSet();
-        var written = typeof(UpsertFlagRequest).GetProperties().Select(p => p.Name).ToHashSet();
-
-        entry.Screens.Single(s => s.Slug == "flags").Fields.Select(f => f.Name).Should().OnlyContain(n => read.Contains(n));
-        entry.Screens.Single(s => s.Slug == "flag").Fields.Select(f => f.Name).Should().OnlyContain(n => written.Contains(n));
-    }
 }

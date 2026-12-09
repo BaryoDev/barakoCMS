@@ -233,7 +233,7 @@ plus init properties:
   modules. A screen is not access control: every route it names still checks its own permission.
 - `ContentType`: a content type the screen shows or saves to. `Route`: a GET path your module serves
   for the rows or the record. Set one as the source, not both.
-- `Fields`: up to 50 of `ModuleScreenField(Name, Type, Label)`. `Type` is a name from the content
+- `Fields`: up to 50 of `ModuleScreenField(Name, Type, Label)`. `Name` is the JSON property name a renderer reads from the route's JSON (camelCase by default, such as `rolloutPercent`), or the field name of the content type, not the C# property name. `Type` is a name from the content
   model's field type registry (`string`, `int`, `money`, `datetime` and so on). An unknown type drops
   the screen. Names are unique within the screen.
 - `Actions`: up to 10 of `ModuleScreenAction(Name, Label, Method, Path)`. `Method` is `POST`, `PUT`,
@@ -267,7 +267,7 @@ public IReadOnlyList<ModuleScreen> ConsoleScreens =>
     new ModuleScreen(ModuleScreenKind.List, "reports", "Reports", "view_reports")
     {
         ContentType = "report",
-        Fields = [new ModuleScreenField("Title", "string"), new ModuleScreenField("Amount", "money")],
+        Fields = [new ModuleScreenField("title", "string"), new ModuleScreenField("amount", "money")],
     },
 ];
 ```

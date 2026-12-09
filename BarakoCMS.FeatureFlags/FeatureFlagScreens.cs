@@ -6,7 +6,7 @@ namespace BarakoCMS.FeatureFlags;
 /// The console screens this module declares, the first-party use of <see cref="ModuleScreen"/>.
 /// Every route is one of this module's own admin endpoints, and every screen asks for the capability
 /// those endpoints require, so a screen shows for exactly the callers whose routes would answer.
-/// Field names are the properties of <see cref="FlagDto"/> and <see cref="UpsertFlagRequest"/>.
+/// Field names are the JSON property names the routes send and accept (camelCase, as the host's serializer writes <see cref="FlagDto"/> and reads <see cref="UpsertFlagRequest"/>), because a renderer reads them from the route's JSON.
 /// </summary>
 internal static class FeatureFlagScreens
 {
@@ -22,12 +22,12 @@ internal static class FeatureFlagScreens
             Order = 0,
             Fields =
             [
-                new ModuleScreenField("Key", "string"),
-                new ModuleScreenField("Description", "text"),
-                new ModuleScreenField("Enabled", "bool"),
-                new ModuleScreenField("RolloutPercent", "int", "Rollout percent"),
-                new ModuleScreenField("Visibility", "string"),
-                new ModuleScreenField("UpdatedAt", "datetime", "Updated"),
+                new ModuleScreenField("key", "string"),
+                new ModuleScreenField("description", "text"),
+                new ModuleScreenField("enabled", "bool"),
+                new ModuleScreenField("rolloutPercent", "int", "Rollout percent"),
+                new ModuleScreenField("visibility", "string"),
+                new ModuleScreenField("updatedAt", "datetime", "Updated"),
             ],
             Actions =
             [
@@ -40,13 +40,13 @@ internal static class FeatureFlagScreens
             Order = 1,
             Fields =
             [
-                new ModuleScreenField("Key", "string"),
-                new ModuleScreenField("Description", "text"),
-                new ModuleScreenField("Enabled", "bool"),
-                new ModuleScreenField("RolloutPercent", "int", "Rollout percent"),
-                new ModuleScreenField("TenantSlugs", "array", "Tenant slugs"),
-                new ModuleScreenField("UserEmails", "array", "User emails"),
-                new ModuleScreenField("Visibility", "string"),
+                new ModuleScreenField("key", "string"),
+                new ModuleScreenField("description", "text"),
+                new ModuleScreenField("enabled", "bool"),
+                new ModuleScreenField("rolloutPercent", "int", "Rollout percent"),
+                new ModuleScreenField("tenantSlugs", "array", "Tenant slugs"),
+                new ModuleScreenField("userEmails", "array", "User emails"),
+                new ModuleScreenField("visibility", "string"),
             ],
             Actions = [new ModuleScreenAction("save", "Save flag", "POST", Admin)],
         },

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Core.Validation;
 using barakoCMS.Modules;
@@ -401,6 +402,48 @@ public class ModulesEndpointTests
         {
             served.Should().Contain((method, path.ToLowerInvariant()), $"a screen names {method} {path}");
         }
+    }
+
+    /// <summary>
+    /// A renderer reads a field by name from the route's JSON, so the names must be the ones the
+    /// routes send and accept. A POST built from the form's field names has to come back with the
+    /// same values (a name the route did not know would be dropped, not refused), and every list
+    /// field has to be a property of a returned item.
+    /// </summary>
+    [Fact]
+    public async Task Feature_flags_screen_fields_are_the_json_names_the_routes_send_and_accept()
+    {
+        var (token, _) = await TestHelpers.CreateAdminUserAsync(_factory);
+        var client = HostWithFeatureFlags().CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var screens = new FeatureFlagsModule().ConsoleScreens;
+        var form = screens.Single(s => s.Kind == ModuleScreenKind.Form);
+        var list = screens.Single(s => s.Kind == ModuleScreenKind.List);
+        var key = $"screen-{Guid.NewGuid():N}"[..24];
+        var sample = new Dictionary<string, object>
+        {
+            ["key"] = key, ["description"] = "from a screen", ["enabled"] = true, ["rolloutPercent"] = 40,
+            ["tenantSlugs"] = new[] { "probe-tenant" }, ["userEmails"] = new[] { "probe@example.com" }, ["visibility"] = "Admin",
+        };
+        form.Fields.Select(f => f.Name).Should().BeEquivalentTo(sample.Keys);
+
+        var save = await client.PostAsJsonAsync(form.Actions.Single().Path, form.Fields.ToDictionary(f => f.Name, f => sample[f.Name]), TestContext.Current.CancellationToken);
+        save.EnsureSuccessStatusCode();
+        var saved = await save.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        foreach (var field in form.Fields)
+        {
+            saved.GetProperty(field.Name).GetRawText().Should().Be(
+                JsonSerializer.Serialize(sample[field.Name]), $"the save route accepted '{field.Name}'");
+        }
+
+        var rows = await client.GetFromJsonAsync<JsonElement>(list.Route!, TestContext.Current.CancellationToken);
+        var row = rows.EnumerateArray().Single(r => r.GetProperty("key").GetString() == key);
+        foreach (var field in list.Fields)
+        {
+            row.TryGetProperty(field.Name, out _).Should().BeTrue($"the list route sends '{field.Name}'");
+        }
+
+        (await client.DeleteAsync($"/api/feature-flags/admin/{key}", TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
     }
 
     private static async Task<IReadOnlyList<JsonElement>> ItemsAsync(HttpResponseMessage response)
