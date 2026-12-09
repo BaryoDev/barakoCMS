@@ -4,8 +4,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Content;
+using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Features.Tenants.SiteMode;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -609,6 +611,134 @@ public class TenantSettingsByHandleTests
 
         (await AuditCountAsync("settings.email.tenant.changed", b)).Should().Be(1);
         (await AuditCountAsync("settings.email.tenant.changed", a)).Should().Be(0);
+    }
+
+    // An erase of the tenant
+
+    private IDocumentStore Store => _fixture.Services.GetRequiredService<IDocumentStore>();
+
+    /// <summary>Changes the stored tenant row, as an erase that started or finished leaves it.</summary>
+    private async Task ChangeTenantAsync(string slug, Action<Tenant> change)
+    {
+        await using var session = Store.LightweightSession();
+        var tenant = await session.Query<Tenant>().SingleAsync(t => t.Slug == slug, Ct);
+        change(tenant);
+        session.Store(tenant);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private static void StartErase(Tenant tenant) =>
+        tenant.Erasure = new TenantErasure { StartedBy = Guid.NewGuid() };
+
+    private static void FinishErase(Tenant tenant)
+    {
+        tenant.Status = TenantStatus.Erased;
+        tenant.Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTime.UtcNow };
+    }
+
+    private async Task AssertSiteModeUntouchedAsync(string slug, Guid entry, long version)
+    {
+        (await StoredModeAsync(slug, entry)).Should().Be("Live");
+        (await StreamVersionAsync(slug, entry)).Should().Be(version, "nothing was appended to the entry");
+        (await AuditCountAsync("tenant.site_mode_changed", slug)).Should().Be(0);
+    }
+
+    private async Task AssertNoSenderWrittenAsync(string slug)
+    {
+        (await EmailRowAsync(slug)).Should().BeNull("the refused write stored no mail row");
+        (await AuditCountAsync("settings.email.tenant.changed", slug)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_mode_write_is_refused_with_409_while_the_tenants_erase_lock_is_held()
+    {
+        var (slug, entry) = await TenantWithSiteAsync("Live");
+        var version = await StreamVersionAsync(slug, entry);
+        var admin = await PlatformAdminAsync();
+
+        await using (var held = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(slug), Ct))
+        {
+            held.Should().NotBeNull();
+            var response = await PutModeAsync(admin, slug, "Private");
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("erase of this tenant is running");
+            await AssertSiteModeUntouchedAsync(slug, entry, version);
+        }
+
+        (await PutModeAsync(admin, slug, "Private")).StatusCode.Should().Be(HttpStatusCode.OK, "the lock is free once the erase is done");
+    }
+
+    [Fact]
+    public async Task A_mode_write_is_refused_with_409_for_a_tenant_whose_erase_has_started()
+    {
+        var (slug, entry) = await TenantWithSiteAsync("Live");
+        var version = await StreamVersionAsync(slug, entry);
+        await ChangeTenantAsync(slug, StartErase);
+
+        var response = await PutModeAsync(await PlatformAdminAsync(), slug, "Private");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("being erased");
+        await AssertSiteModeUntouchedAsync(slug, entry, version);
+    }
+
+    [Fact]
+    public async Task A_mode_write_for_an_erased_tenant_answers_404_and_writes_nothing()
+    {
+        var (slug, entry) = await TenantWithSiteAsync("Live");
+        var version = await StreamVersionAsync(slug, entry);
+        await ChangeTenantAsync(slug, FinishErase);
+
+        var response = await PutModeAsync(await PlatformAdminAsync(), slug, "Private");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await AssertSiteModeUntouchedAsync(slug, entry, version);
+    }
+
+    [Fact]
+    public async Task A_sender_write_is_refused_with_409_while_the_tenants_erase_lock_is_held()
+    {
+        var slug = await TenantProfileSeed.TenantAsync(_fixture, Ct);
+        var admin = await PlatformAdminAsync();
+
+        await using (var held = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(slug), Ct))
+        {
+            held.Should().NotBeNull();
+            var response = await admin.PutAsJsonAsync($"/api/tenants/{slug}/email", new { fromAddress = "hello@tenant.example" }, Ct);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("erase of this tenant is running");
+            await AssertNoSenderWrittenAsync(slug);
+        }
+
+        (await admin.PutAsJsonAsync($"/api/tenants/{slug}/email", new { fromAddress = "hello@tenant.example" }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK, "the lock is free once the erase is done");
+    }
+
+    [Fact]
+    public async Task A_sender_write_is_refused_with_409_for_a_tenant_whose_erase_has_started()
+    {
+        var slug = await TenantProfileSeed.TenantAsync(_fixture, Ct, StartErase);
+
+        var response = await (await PlatformAdminAsync())
+            .PutAsJsonAsync($"/api/tenants/{slug}/email", new { fromAddress = "hello@tenant.example" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("being erased");
+        await AssertNoSenderWrittenAsync(slug);
+    }
+
+    [Fact]
+    public async Task A_sender_write_for_an_erased_tenant_answers_404_and_writes_nothing()
+    {
+        var slug = await TenantProfileSeed.TenantAsync(_fixture, Ct, FinishErase);
+
+        var response = await (await PlatformAdminAsync())
+            .PutAsJsonAsync($"/api/tenants/{slug}/email", new { fromAddress = "hello@tenant.example" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await AssertNoSenderWrittenAsync(slug);
     }
 
     // Who may

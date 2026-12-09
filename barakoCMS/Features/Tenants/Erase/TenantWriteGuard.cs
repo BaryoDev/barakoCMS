@@ -1,0 +1,89 @@
+using barakoCMS.Infrastructure.Services;
+using barakoCMS.Models;
+using Marten;
+
+namespace barakoCMS.Features.Tenants.Erase;
+
+/// <summary>Why a write to a tenant was refused: 404 for a tenant that is gone or erased, 409 otherwise.</summary>
+/// <param name="Status">The status to answer with.</param>
+/// <param name="Message">What to tell the caller, or null for the 404, which has no body.</param>
+internal sealed record TenantWriteRefusal(int Status, string? Message);
+
+/// <summary>
+/// Held for as long as a route writes into a tenant, so the write and an erase of that tenant do not
+/// run together. The erase holds the same lock (<see cref="TenantEraser.LockKey"/>) while it walks
+/// the tenant's tables, so a write that landed after the erase passed a table would leave rows behind.
+/// </summary>
+/// <remarks>
+/// Take it after the caller's reach and the tenant are checked and before any read the write is made
+/// from, and dispose it when the write is done. Under the lock the tenant row is read again, because an
+/// erase may have started since the route found it: <see cref="Refusal"/> is 404 for an erased or
+/// vanished tenant and 409 for one whose erase has started and not finished, or while an erase runs.
+/// Behind a pooler the lock cannot be relied on, so the re-read is all there is, and an erase refuses
+/// there.
+/// </remarks>
+internal sealed class TenantWriteGuard : IAsyncDisposable
+{
+    private AdvisoryLease? _lease;
+
+    private TenantWriteGuard(AdvisoryLease? lease, TenantWriteRefusal? refusal)
+    {
+        _lease = lease;
+        Refusal = refusal;
+    }
+
+    /// <summary>The refusal, or null when the write may go ahead under this guard.</summary>
+    public TenantWriteRefusal? Refusal { get; }
+
+    /// <summary>Takes the erase lock of <paramref name="slug"/> and reads the tenant again under it.</summary>
+    public static async Task<TenantWriteGuard> TakeAsync(IDocumentStore store, string slug, CancellationToken ct)
+    {
+        var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
+        if (lease is null)
+        {
+            return new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."));
+        }
+
+        TenantWriteRefusal? refusal;
+        try
+        {
+            refusal = await CheckAsync(store, slug, ct);
+        }
+        catch
+        {
+            await lease.DisposeAsync();
+            throw;
+        }
+
+        if (refusal is not null)
+        {
+            await lease.DisposeAsync();
+            return new TenantWriteGuard(null, refusal);
+        }
+
+        return new TenantWriteGuard(lease, null);
+    }
+
+    private static async Task<TenantWriteRefusal?> CheckAsync(IDocumentStore store, string slug, CancellationToken ct)
+    {
+        await using var current = store.QuerySession();
+        var latest = await current.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == slug, ct);
+        if (latest is null || latest.Status == TenantStatus.Erased)
+        {
+            return new(404, null);
+        }
+
+        return latest.Erasure is not null
+            ? new(409, "This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.")
+            : null;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_lease is { } lease)
+        {
+            _lease = null;
+            await lease.DisposeAsync();
+        }
+    }
+}

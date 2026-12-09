@@ -1,3 +1,4 @@
+using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Features.Settings.TenantEmail;
 using barakoCMS.Infrastructure.Auth;
@@ -51,9 +52,10 @@ internal sealed class GetTenantEmailEndpoint(IQuerySession session)
 /// </summary>
 /// <remarks>
 /// The change is recorded in the named tenant's audit log, under the signed-in caller. The key is
-/// stored encrypted and never returned.
+/// stored encrypted and never returned. A tenant whose erase is running or has started and not
+/// finished answers 409 and nothing is written, and an erased tenant answers 404.
 /// </remarks>
-internal sealed class SetTenantEmailEndpoint(IDocumentSession session, ISecretProtector protector)
+internal sealed class SetTenantEmailEndpoint(IDocumentSession session, IDocumentStore store, ISecretProtector protector)
     : Endpoint<SetTenantEmailRequest, TenantEmailSettingsResponse>
 {
     public override void Configure()
@@ -76,6 +78,14 @@ internal sealed class SetTenantEmailEndpoint(IDocumentSession session, ISecretPr
         }
 
         if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
+
+        // An erase of the tenant holds this lock while it walks the tenant's tables, so the row is not written under it.
+        await using var guard = await TenantWriteGuard.TakeAsync(store, tenant.Slug, ct);
+        if (guard.Refusal is { } refused)
+        {
+            if (refused.Message is null) { await Send.NotFoundAsync(ct); return; }
+            ThrowError(refused.Message, refused.Status);
+        }
 
         await Send.OkAsync(
             await TenantEmailSettingsMap.WriteAsync(session, protector, tenant.Slug, req.ApiKey, req.FromAddress, User, ct), ct);

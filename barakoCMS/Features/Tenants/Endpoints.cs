@@ -451,14 +451,14 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         if (managed.Reach is not { } reach) { await Send.ForbiddenAsync(ct); return; }
         if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
 
-        // A save and an erase of one tenant do not run together: the erase holds this lock, and a save takes it for
-        // as long as it writes. Under it the row is read again, because an erase may have started since it was loaded.
-        // Behind a pooler the lock cannot be relied on, so the check below is all there is, and an erase refuses there.
-        await using var lease = await AdvisoryLease.AcquireAsync(_store, Erase.TenantEraser.LockKey(tenant.Slug), ct);
-        if (lease is null)
-            ThrowError("An erase of this tenant is running. Try again when it has finished.", 409);
-
-        if (!await CheckNotBeingErasedAsync(tenant.Slug, ct)) { await Send.NotFoundAsync(ct); return; }
+        // A save and an erase of one tenant do not run together: the guard holds the erase lock for as long as the
+        // save writes, and reads the tenant again under it, because an erase may have started since it was loaded.
+        await using var guard = await Erase.TenantWriteGuard.TakeAsync(_store, tenant.Slug, ct);
+        if (guard.Refusal is { } refused)
+        {
+            if (refused.Message is null) { await Send.NotFoundAsync(ct); return; }
+            ThrowError(refused.Message, refused.Status);
+        }
 
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
@@ -506,17 +506,6 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         _domains.Invalidate();
         var facts = await TenantListFacts.ForAsync(_session, TenantPartitions.Enforced(_configuration), [tenant.Slug], ct);
         await Send.OkAsync(TenantResponse.From(tenant, (await TenantDomainClaims.ForAsync(_session, [tenant.Slug], ct))[tenant.Slug], facts), ct);
-    }
-
-    /// <summary>Reads the tenant again, under the erase lock, and refuses a tenant that is being erased or was. False when it is gone.</summary>
-    private async Task<bool> CheckNotBeingErasedAsync(string slug, CancellationToken ct)
-    {
-        await using var current = _store.QuerySession();
-        var latest = await current.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == slug, ct);
-        if (latest is null || latest.Status == TenantStatus.Erased) return false;
-        if (latest.Erasure is not null)
-            ThrowError("This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.", 409);
-        return true;
     }
 
     /// <summary>The domains a write asks for, normalised, or null when it sends none. A bad one is a validation error.</summary>

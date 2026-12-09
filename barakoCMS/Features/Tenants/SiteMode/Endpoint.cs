@@ -1,6 +1,7 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Content;
 using barakoCMS.Features.Tenants.Email;
+using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -101,10 +102,16 @@ internal sealed class GetSiteModeEndpoint(IServiceProvider services, IQuerySessi
 /// read before the entry, so a racing writer is still refused, and <c>Content:Concurrency:Require</c>
 /// turns a missing header into 428. An event-sourced <c>site</c> type takes <c>version</c> instead.
 /// </para>
+/// <para>
+/// A tenant whose erase is running, or has started and not finished, answers 409 and nothing is
+/// written. An erased tenant answers 404. The erase lock is held from before the entry is loaded
+/// until the write is saved.
+/// </para>
 /// </remarks>
 internal sealed class SetSiteModeEndpoint(
     IServiceProvider services,
     IQuerySession registry,
+    IDocumentStore store,
     IConfiguration configuration,
     ILogger<SetSiteModeEndpoint> logger) : Endpoint<SetSiteModeRequest, SiteModeResponse>
 {
@@ -130,6 +137,15 @@ internal sealed class SetSiteModeEndpoint(
         if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
 
         if (ActingCaller.IdOf(User) is not { } actorId) { await Send.UnauthorizedAsync(ct); return; }
+
+        // An erase of the tenant holds this lock while it walks the tenant's tables, so the entry is not read or
+        // written under it. Taken before the entry is loaded, so the version the write is bound to is read under it.
+        await using var guard = await TenantWriteGuard.TakeAsync(store, tenant.Slug, ct);
+        if (guard.Refusal is { } refused)
+        {
+            if (refused.Message is null) { await Send.NotFoundAsync(ct); return; }
+            ThrowError(refused.Message, refused.Status);
+        }
 
         using var scope = services.CreateScopeForTenant(tenant.Slug);
         var provider = scope.ServiceProvider;

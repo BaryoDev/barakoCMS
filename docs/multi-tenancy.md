@@ -467,6 +467,11 @@ The default tenant has no registry row. `email` answers 400 for it with the poin
 `/api/settings/email`, as the route for the caller's own tenant does, and `site-mode` answers 400 with
 a pointer to its own site entry under `/api/contents`. A handle no tenant can have answers 400.
 
+Both `PUT` routes hold the tenant's erase lock for as long as they write, as `PUT /api/tenants/{handle}`
+does, so a write cannot land in a tenant after an erase has passed the table it writes. While an erase
+of the tenant runs, or when one has started and not finished, they answer 409 and write nothing. An
+erased tenant answers 404, as every route does.
+
 The mail row is one document per tenant and its write loads the row, changes it and stores it. Two
 callers writing the same tenant's row at the same moment are not held against each other: the last
 save wins, the same as `PUT /api/tenant-settings/email` on its own.
