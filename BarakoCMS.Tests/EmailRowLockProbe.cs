@@ -20,6 +20,7 @@ internal static class EmailRowLockProbe
         count.CommandText = """
             select count(*) from pg_locks
             where locktype = 'advisory' and objsubid = 1 and granted = false
+              and database = (select oid from pg_database where datname = current_database())
               and classid = ((hashtextextended(@name, 0) >> 32) & 4294967295)::oid
               and objid = (hashtextextended(@name, 0) & 4294967295)::oid
             """;

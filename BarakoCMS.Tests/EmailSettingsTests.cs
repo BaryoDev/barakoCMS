@@ -209,10 +209,12 @@ public class EmailSettingsTests : IAsyncLifetime
             store, EmailSettings.SingletonId, 2, Task.WhenAny(first, second), ct);
 
         queued.Should().BeTrue("both saves wait for the row while another save holds it");
+        // A session with nothing queued does not commit on SaveChanges, so the lock would stay held.
+        holder.QueueSqlCommand("select 1");
         await holder.SaveChangesAsync(ct);
 
-        (await first).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await second).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await first.WaitAsync(TimeSpan.FromSeconds(30), ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await second.WaitAsync(TimeSpan.FromSeconds(30), ct)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var scope = _factory.Services.CreateScope();
         var resolved = await scope.ServiceProvider.GetRequiredService<IEmailSettingsProvider>().GetAsync(ct);
