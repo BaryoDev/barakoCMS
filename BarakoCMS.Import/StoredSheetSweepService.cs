@@ -110,12 +110,7 @@ internal sealed class StoredSheetSweepService(
         var removed = 0;
         while (true)
         {
-            // Ids only: the bytes are what we are getting rid of, not what we want to read.
-            var expired = await session.Query<StoredSheet>()
-                .Where(s => s.ExpiresAt <= now)
-                .Select(s => new { s.Id, s.JobId })
-                .Take(BatchSize)
-                .ToListAsync(ct);
+            var expired = await ExpiredAsync(session, now, ct);
             if (expired.Count == 0)
                 break;
 
@@ -128,6 +123,26 @@ internal sealed class StoredSheetSweepService(
         }
 
         return removed + await RemoveFinishedJobsAsync(session, now.AddDays(-jobRetentionDays), ct);
+    }
+
+    /// <summary>
+    /// One batch of the tenant's expired sheets, with the job each holds. Ids only: the bytes are what
+    /// we are getting rid of, not what we want to read. The expiry is read from its column. A row whose
+    /// column is empty (a table altered where the migration could not fill it in, which happens under
+    /// database tenancy) is judged by the expiry in its document, so it is not kept for ever.
+    /// </summary>
+    private static async Task<List<(Guid Id, Guid? JobId)>> ExpiredAsync(
+        IDocumentSession session, DateTimeOffset now, CancellationToken ct)
+    {
+        var rows = await session.AdvancedSql.QueryAsync<string>(
+            $"select id::text || ',' || coalesce(data ->> 'JobId', '') from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets "
+          + "where tenant_id = ? and (expires_at <= ? or (expires_at is null and (data ->> 'ExpiresAt')::timestamptz <= ?)) "
+          + $"limit {BatchSize}",
+            ct, session.TenantId, now.ToUniversalTime(), now.ToUniversalTime());
+        return rows
+            .Select(row => row.Split(','))
+            .Select(parts => (Guid.Parse(parts[0]), parts[1].Length == 0 ? (Guid?)null : Guid.Parse(parts[1])))
+            .ToList();
     }
 
     /// <summary>

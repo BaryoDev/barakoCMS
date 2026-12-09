@@ -73,15 +73,15 @@ public static class ImportLimits
 
     /// <summary>
     /// How many unexpired analyzed sheets one tenant holds in all. Past it analyze previews and keeps
-    /// nothing. Default 100: ten users at their own limit. At the 10 MB upload size that is about 1 GB,
-    /// which <see cref="MaxStoredSheetBytesPerTenant"/> cuts to 200 MB first.
+    /// nothing. Default 100: ten users at their own limit. At the 10 MB upload size that is about 1 GiB,
+    /// which <see cref="MaxStoredSheetBytesPerTenant"/> cuts to 200 MiB first.
     /// </summary>
     public static int MaxStoredSheetsPerTenant(IConfiguration configuration) =>
         configuration.GetValue<int?>(MaxStoredSheetsPerTenantKey) is > 0 and var sheets ? sheets : DefaultMaxStoredSheetsPerTenant;
 
     /// <summary>
     /// How many bytes of unexpired analyzed sheets one tenant holds in all. A sheet that would take
-    /// the tenant past it is previewed and kept nowhere, as at the count limit. Default 200 MB.
+    /// the tenant past it is previewed and kept nowhere, as at the count limit. Default 200 MiB.
     /// </summary>
     public static long MaxStoredSheetBytesPerTenant(IConfiguration configuration) =>
         configuration.GetValue<long?>(MaxStoredSheetBytesPerTenantKey) is > 0 and var bytes
@@ -90,7 +90,7 @@ public static class ImportLimits
 
     /// <summary>
     /// How many bytes of unexpired analyzed sheets the whole deployment holds, every tenant counted.
-    /// Past it analyze previews and keeps nothing. Default 1 GB.
+    /// Past it analyze previews and keeps nothing. Default 1 GiB.
     /// </summary>
     public static long MaxStoredSheetBytes(IConfiguration configuration) =>
         configuration.GetValue<long?>(MaxStoredSheetBytesKey) is > 0 and var bytes

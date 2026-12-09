@@ -42,8 +42,9 @@ internal static class SheetKeeper
 
     /// <summary>
     /// Stores the sheet in <paramref name="tenantId"/> and commits, or returns null when it is not kept:
-    /// keeping it would pass a limit of the tenant or the deployment, or another keep held a lock for
-    /// longer than <see cref="SheetBudget.LockWait"/>. The limits are the tenant's
+    /// keeping it would pass a limit of the tenant or the deployment, a lock stayed busy for longer than
+    /// <see cref="SheetBudget.LockWait"/>, or, with the database enforcing the tenant filter, the tenant
+    /// has no registry entry. The limits are the tenant's
     /// <paramref name="maxPerTenant"/> unexpired sheets, <see cref="SheetBudget.PerTenantBytes"/> for
     /// the sheet's bytes added to what the tenant holds, and <see cref="SheetBudget.PerDeploymentBytes"/>
     /// for them added to what every tenant holds. Null evicts nothing, and analyze answers it with the
@@ -55,12 +56,21 @@ internal static class SheetKeeper
         int maxPerOwner, int maxPerTenant, SheetBudget budget, DateTimeOffset now, CancellationToken ct,
         ILogger? logger = null)
     {
-        // Read before a transaction or a lock is held: it opens a session of its own.
+        // Read before a transaction or a lock is held: it opens a session of its own. The default
+        // partition is in it, so it counts as registered.
         var others = TenantPartitions.Enforced(budget.Configuration)
-            ? await TenantPartitions.ListAsync(
-                store, budget.Configuration,
-                $"select distinct tenant_id from {store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets", ct)
+            ? await TenantPartitions.FromRegistryAsync(store, ct)
             : [];
+
+        // With the tenant filter enforced, the deployment sum reaches only registered tenants, so a
+        // sheet kept under a slug with no Tenant document would never be counted by anyone.
+        if (TenantPartitions.Enforced(budget.Configuration) && !others.Contains(tenantId))
+        {
+            logger?.LogInformation(
+                "The analyzed sheet was not kept: tenant {Tenant} has no registry entry, and with the database enforcing the tenant filter the deployment budget could not count its sheets, so the preview has no sheet id.",
+                tenantId);
+            return null;
+        }
 
         try
         {
@@ -70,7 +80,7 @@ internal static class SheetKeeper
         catch (Exception ex) when (IsLockTimeout(ex))
         {
             logger?.LogInformation(
-                "The analyzed sheet was not kept: another keep held the sheet budget lock for over {Seconds} seconds, so the preview has no sheet id.",
+                "The analyzed sheet was not kept: a lock was busy for over {Seconds} seconds, so the preview has no sheet id.",
                 budget.LockWait.TotalSeconds);
             return null;
         }
@@ -127,19 +137,32 @@ internal static class SheetKeeper
             ExpiresAt = now + Lifetime,
         };
 
-        // Ids only, so the bytes of the sheets being replaced are not read.
-        var evicted = await session.Query<StoredSheet>()
-            .Where(s => s.OwnerUserId == owner && s.JobId == null)
-            .OrderByDescending(s => s.CreatedAt)
-            .Select(s => s.Id)
-            .Skip(Math.Max(maxPerOwner - 1, 0))
-            .ToListAsync(ct);
-        foreach (var id in evicted)
+        foreach (var id in await EvictableAsync(session, owner, maxPerOwner, ct))
             session.Delete<StoredSheet>(id);
 
         session.Store(sheet);
         await session.SaveChangesAsync(ct);
         return sheet;
+    }
+
+    /// <summary>
+    /// Ids of the owner's oldest sheets beyond what the owner may keep, without a job, and only those
+    /// that can be locked at once: a sheet an inline import is claiming holds its row lock, and
+    /// waiting for it would hold the deployment lock for the whole of <c>lock_timeout</c>. A busy sheet
+    /// is skipped and stays, so the owner may hold one more than the limit until the next keep. Ids only,
+    /// so the bytes of the sheets being replaced are not read. The order and the filter are the ones of
+    /// the owner and creation index.
+    /// </summary>
+    private static async Task<List<Guid>> EvictableAsync(
+        IDocumentSession session, Guid owner, int maxPerOwner, CancellationToken ct)
+    {
+        var schema = session.DocumentStore.Options.DatabaseSchemaName;
+        var ids = await session.AdvancedSql.QueryAsync<string>(
+            $"select id::text from {schema}.mt_doc_import_stored_sheets "
+          + "where tenant_id = ? and CAST(data ->> 'OwnerUserId' as uuid) = ? and data ->> 'JobId' is null "
+          + $"order by {schema}.mt_immutable_timestamptz(data ->> 'CreatedAt') desc offset ? for update skip locked",
+            ct, session.TenantId, owner, (long)Math.Max(maxPerOwner - 1, 0));
+        return ids.Select(Guid.Parse).ToList();
     }
 
     internal const string DeploymentLockKey = "import-sheets:*deployment*";
@@ -168,7 +191,8 @@ internal static class SheetKeeper
     /// Bytes of unexpired sheets in <paramref name="tenantId"/>, or in every tenant when it is null,
     /// summed from the <c>size_bytes</c> column and filtered on <c>expires_at</c>. Neither reads the
     /// data column, which holds the file. The answer is one number: no row of any sheet comes back. A
-    /// sheet kept by a build from before the column has none and counts for nothing.
+    /// row with no <c>expires_at</c> (a table altered where the migration could not fill it in) is not
+    /// counted, and the sweep removes it once its document says it has expired.
     /// </summary>
     private static async Task<long> HeldBytesAsync(
         IDocumentSession session, string? tenantId, DateTimeOffset now, CancellationToken ct)
@@ -191,23 +215,50 @@ internal static class SheetKeeper
     /// the policy: the app role owns the tables and the policy is forced on the owner, so a definer
     /// function would be filtered too. So the sum stays on the connection that holds the lock, and
     /// the setting is changed for the transaction between tenants and put back for this one at the
-    /// end. It costs two statements a tenant, all on that connection, and a tenant that holds sheets
+    /// end. It costs two commands a tenant in one batch on that connection, and a tenant that holds sheets
     /// and has no registry entry is not reached, as for the sweep.
     /// </summary>
     private static async Task<long> HeldByOthersAsync(
         IDocumentSession session, string tenantId, IReadOnlyList<string> others, DateTimeOffset now, CancellationToken ct)
     {
+        // One batch, so the lock is held for one round trip and not for two a tenant. Npgsql runs a
+        // command on a connection inside that connection's open transaction, whether or not the
+        // command names it, and this connection is the one the session began its transaction on, so
+        // the batch is inside it and the transaction-local settings below end with it.
         // Marten sets app.tenant_id once, when it opens the connection, and does not set it again for
-        // each command, so a setting changed here holds until it is changed back or the transaction ends.
-        long total = 0;
-        foreach (var other in others.Where(o => o != tenantId))
+        // each command, so a setting changed here holds until it is changed back.
+        var schema = session.DocumentStore.Options.DatabaseSchemaName;
+        var remaining = others.Where(o => o != tenantId).ToList();
+        await using var batch = new Npgsql.NpgsqlBatch((Npgsql.NpgsqlConnection)session.Connection);
+        foreach (var other in remaining)
         {
-            await SetAsync(session, "app.tenant_id", other, ct);
-            total += await HeldBytesAsync(session, other, now, ct);
+            batch.BatchCommands.Add(Command("select set_config('app.tenant_id', @tenant, true)", ("tenant", other)));
+            batch.BatchCommands.Add(Command(
+                SumSql(schema, true, "@now", "@tenant"), ("tenant", other), ("now", now.ToUniversalTime())));
         }
 
-        await SetAsync(session, "app.tenant_id", tenantId, ct);
+        batch.BatchCommands.Add(Command("select set_config('app.tenant_id', @tenant, true)", ("tenant", tenantId)));
+
+        long total = 0;
+        await using var reader = await batch.ExecuteReaderAsync(ct);
+        foreach (var _ in remaining)
+        {
+            await reader.NextResultAsync(ct);
+            await reader.ReadAsync(ct);
+            total += reader.GetInt64(0);
+            await reader.NextResultAsync(ct);
+        }
+
         return total;
+    }
+
+    private static Npgsql.NpgsqlBatchCommand Command(string sql, params (string Name, object Value)[] parameters)
+    {
+        var command = new Npgsql.NpgsqlBatchCommand(sql);
+        foreach (var (name, value) in parameters)
+            command.Parameters.AddWithValue(name, value);
+
+        return command;
     }
 
     /// <summary>

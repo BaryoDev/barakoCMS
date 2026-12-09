@@ -22,8 +22,10 @@ public sealed class StoredSheet
 
     /// <summary>
     /// The length of <see cref="Content"/>, written when the sheet is kept and stored in a column of
-    /// its own, so the size budgets add up a number and never read the file. A sheet kept by a build
-    /// from before the field reads 0 and counts for nothing until it expires.
+    /// its own, so the size budgets add up a number and never read the file. The migration fills it
+    /// in for a sheet kept by a build from before the field. Where it could not (a database that
+    /// enforces tenancy shows the migration no rows), the row has no size and no expiry in its
+    /// columns, counts toward nothing, and is removed by the sweep once its document says it expired.
     /// </summary>
     public long SizeBytes { get; set; }
 

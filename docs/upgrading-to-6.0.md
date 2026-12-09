@@ -221,7 +221,7 @@ preview, so the import can name the file instead of receiving it again. Nothing 
 file changes. A host that does not want the file stored sets `Import:KeepSheets=false`, and analyze
 answers with no `sheetId`. The kept files are bounded by `Import:MaxStoredSheets` (10 per user and
 tenant) and `Import:MaxStoredSheetsPerTenant` (100), and by size: `Import:MaxStoredSheetBytesPerTenant`
-(200 MB) and `Import:MaxStoredSheetBytes` (1 GB across tenants). A sheet that would pass either is
+(200 MiB) and `Import:MaxStoredSheetBytes` (1 GiB across tenants). A sheet that would pass either is
 previewed with no `sheetId`. See
 [spreadsheet-import.md](spreadsheet-import.md#importing-by-id).
 

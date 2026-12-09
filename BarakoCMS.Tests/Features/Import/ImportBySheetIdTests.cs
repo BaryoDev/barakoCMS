@@ -813,6 +813,88 @@ public class ImportBySheetIdTests
         owner.Should().Equal(new[] { third }, "the setting was put back for the insert, or the policy would have refused the row");
     }
 
+    [Fact]
+    public async Task Evicting_the_owners_oldest_sheet_skips_one_that_is_locked_and_does_not_wait_for_it()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(long.MaxValue, long.MaxValue, Defaults) { LockWait = TimeSpan.FromSeconds(3) };
+        var oldest = (await SheetKeeper.KeepAsync(Store, tenant, owner, "old.csv", new byte[10], 1, 100, budget, now, Ct))!.Id;
+
+        // A sheet an inline import is claiming: its row is locked until that transaction ends.
+        await using var other = new NpgsqlConnection(_fixture.ConnectionString);
+        await other.OpenAsync(Ct);
+        await using var claiming = await other.BeginTransactionAsync(Ct);
+        await using (var lockRow = new NpgsqlCommand(
+            $"select 1 from {Store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets where tenant_id = @tenant and id = @id for update",
+            other, claiming))
+        {
+            lockRow.Parameters.AddWithValue("tenant", tenant);
+            lockRow.Parameters.AddWithValue("id", oldest);
+            await lockRow.ExecuteNonQueryAsync(Ct);
+        }
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var next = await SheetKeeper.KeepAsync(Store, tenant, owner, "new.csv", new byte[10], 1, 100, budget, now.AddMinutes(1), Ct);
+
+        next.Should().NotBeNull("the busy sheet is skipped and the keep goes on");
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "the eviction did not wait for the row lock");
+        (await StoredAsync(oldest, tenant)).Should().NotBeNull("a sheet that was locked is not evicted");
+        await claiming.RollbackAsync(Ct);
+    }
+
+    [Fact]
+    public async Task The_sweep_removes_a_sheet_whose_expiry_column_is_empty_once_its_document_says_it_expired()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var expired = await KeepDirectAsync(owner, new byte[5], "gone.csv", tenant, DateTimeOffset.UtcNow.AddHours(-1));
+        var live = await KeepDirectAsync(owner, new byte[5], "stays.csv", tenant, DateTimeOffset.UtcNow.AddHours(5));
+        await using (var session = Store.LightweightSession(tenant))
+        {
+            // A table altered where the migration could not fill the column in.
+            await session.QueryAsync<int>(
+                $"with cleared as (update {Store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets set expires_at = null "
+              + "where tenant_id = ? returning 1) select count(*)::int from cleared", Ct, tenant);
+        }
+
+        await using (var session = Store.LightweightSession(tenant))
+        {
+            (await StoredSweepAsync(session)).Should().Be(1);
+        }
+
+        (await StoredAsync(expired, tenant)).Should().BeNull("the document says it expired, whatever the column says");
+        (await StoredAsync(live, tenant)).Should().NotBeNull("its document says it has hours left");
+    }
+
+    private static Task<int> StoredSweepAsync(IDocumentSession session) =>
+        StoredSheetSweepService.SweepTenantAsync(session, DateTimeOffset.UtcNow, Ct);
+
+    [Fact]
+    public async Task A_tenant_with_no_registry_entry_keeps_nothing_when_the_database_enforces_the_tenant_filter()
+    {
+        var host = await EnforcedHostAsync(Ct);
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var budget = new SheetBudget(long.MaxValue, long.MaxValue, host.Services.GetRequiredService<IConfiguration>());
+        var unregistered = TestNames.Slug("nobody");
+        var log = new ListLogger();
+
+        var refused = await SheetKeeper.KeepAsync(
+            store, unregistered, Guid.NewGuid(), "rows.csv", new byte[10], 10, 100, budget, DateTimeOffset.UtcNow, Ct, log);
+        var registered = await SheetKeeper.KeepAsync(
+            store, await RegisterAsync(store), Guid.NewGuid(), "rows.csv", new byte[10], 10, 100, budget, DateTimeOffset.UtcNow, Ct, log);
+        var defaultTenant = await SheetKeeper.KeepAsync(
+            store, JasperFx.StorageConstants.DefaultTenantId, Guid.NewGuid(), "rows.csv", new byte[10], 10, 100, budget, DateTimeOffset.UtcNow, Ct, log);
+
+        refused.Should().BeNull("the deployment total could never count its sheets");
+        registered.Should().NotBeNull();
+        defaultTenant.Should().NotBeNull("the default partition counts as registered");
+        log.Entries.Should().ContainSingle().Which.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
+        await using var read = store.QuerySession(unregistered);
+        (await read.Query<StoredSheet>().CountAsync(Ct)).Should().Be(0);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -837,15 +919,35 @@ public class ImportBySheetIdTests
             await hold.ExecuteNonQueryAsync(Ct);
         }
 
+        // The holder lets go on its own after a bound, so a keep that waits without the timeout comes
+        // back as a failed assertion in seconds and not as a hung test.
+        using var release = new CancellationTokenSource();
+        var releaser = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), release.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Released by the test.
+            }
+
+            await held.CommitAsync(CancellationToken.None);
+        }, CancellationToken.None);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var refused = await SheetKeeper.KeepAsync(
             Store, tenant, owner, "rows.csv", new byte[10], 10, 100, budget, now, Ct, log);
 
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8), "the keep gave up at its own timeout and did not wait for the holder");
         refused.Should().BeNull();
         log.Entries.Should().ContainSingle().Which.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
         await using (var read = Store.QuerySession(tenant))
             (await read.Query<StoredSheet>().CountAsync(Ct)).Should().Be(0, "nothing was stored");
 
-        await held.CommitAsync(Ct);
+        release.Cancel();
+        await releaser;
         var kept = await SheetKeeper.KeepAsync(Store, tenant, owner, "rows.csv", new byte[10], 10, 100, budget, now, Ct, log);
         kept.Should().NotBeNull("it was the lock and nothing else that refused it");
     }

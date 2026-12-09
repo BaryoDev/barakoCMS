@@ -43,7 +43,7 @@ as they stood at analyze.
 | Where | The tenant it was analyzed in. |
 | How long | 24 hours from analyze. After that the id stops working at once, and the file is deleted by a sweep that runs every 15 minutes. |
 | How many | 10 kept files per user and tenant (`Import:MaxStoredSheets`), and 100 in all per tenant (`Import:MaxStoredSheetsPerTenant`). Analyzing an eleventh removes the user's oldest. A tenant at its 100 gets the preview and no `sheetId` until a file expires or is imported. |
-| How much | 200 MB of kept files per tenant (`Import:MaxStoredSheetBytesPerTenant`) and 1 GB across all tenants (`Import:MaxStoredSheetBytes`), counted by file size. A file that would take either past its budget gets the preview and no `sheetId`, the same as at the tenant count, and no kept file is removed to make room for it. Room comes back as files expire or are imported. A file a background job holds counts until the job ends. A keep that waits more than 5 seconds behind another one for the lock that keeps the budgets exact also gets the preview and no `sheetId`, and logs at Information. |
+| How much | 200 MiB of kept files per tenant (`Import:MaxStoredSheetBytesPerTenant`) and 1 GiB across all tenants (`Import:MaxStoredSheetBytes`), counted by the file's own bytes. The stored row is larger, because the file is held as base64 inside the document, so the table grows by about a third more than the budget. A file that would take either past its budget gets the preview and no `sheetId`, the same as at the tenant count, and no kept file is removed to make room for it. Room comes back as files expire or are imported. A file a background job holds counts until the job ends. A keep that waits more than 5 seconds behind another one for the lock that keeps the budgets exact also gets the preview and no `sheetId`, and logs at Information. With `Tenancy:DatabaseEnforcement` on, a tenant with no registry entry gets the preview and no `sheetId` as well, since the deployment total only reaches registered tenants. |
 | Off switch | `Import:KeepSheets=false` keeps nothing. Analyze answers as it did before the id existed, with no `sheetId`, and the import takes the file only. |
 | A failed keep | If the file cannot be stored, analyze still answers the preview, with no `sheetId`, and logs a warning. |
 | How big | A file over `Import:MaxUploadBytes` is previewed and gets no `sheetId`, since the import would refuse it. |
@@ -166,7 +166,7 @@ Analyze applies the column check and caps row addresses at Excel's own 1,048,576
 | Columns, and row index of any cell | 256 columns, `Import:MaxRecords` plus the header row and 100 rows | `Import:MaxColumns`, `Import:MaxRecords` | 400, before the sheet is read |
 | Run time | 120 seconds | `Import:MaxSeconds` | 408, rolled back |
 | Kept files | 10 per user and tenant, 100 per tenant | `Import:MaxStoredSheets`, `Import:MaxStoredSheetsPerTenant` | The user's oldest is removed, or at the tenant limit no id is given |
-| Kept bytes | 200 MB per tenant, 1 GB in all | `Import:MaxStoredSheetBytesPerTenant`, `Import:MaxStoredSheetBytes` | No id is given |
+| Kept bytes | 200 MiB per tenant, 1 GiB in all | `Import:MaxStoredSheetBytesPerTenant`, `Import:MaxStoredSheetBytes` | No id is given |
 
 ## Crash and repeat runs
 
