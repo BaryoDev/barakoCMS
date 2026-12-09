@@ -101,7 +101,18 @@ internal class CreateTaskAction : IWorkflowAction
             null,
             barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow);
 
-        var newContent = await _contentWriter.CreateAsync(created, ct);
+        barakoCMS.Models.Content newContent;
+        try
+        {
+            newContent = await _contentWriter.CreateAsync(created, ct);
+        }
+        catch (ContentUniquenessException refused) when (!refused.IsInProgress)
+        {
+            // Nothing was staged. The same values are refused the same way on a retry, and the text
+            // names the rule and the type and nothing else, so it is safe on the run.
+            return WorkflowActionResult.PermanentFailure($"The {contentType} entry was refused: {refused.Message}");
+        }
+
         await _session.SaveChangesAsync(ct);
 
         _logger.LogInformation(
