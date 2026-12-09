@@ -31,12 +31,12 @@ internal class Endpoint(
     public override async Task HandleAsync(CancellationToken ct)
     {
         var slug = TenantSlugs.Normalise(tenant.Slug);
-        if (!await TenantSignIn.AllowsAsync(session, slug, TenantSignInPolicy.Passkey, ct))
+        if (!await PasskeyPolicy.AllowsAsync(session, relyingParty, slug, ct))
         {
             ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.Passkey), 403);
         }
 
-        if (relyingParty.For(HttpContext.Request) is not { } fido2)
+        if (relyingParty.For() is not { } fido2)
         {
             ThrowError(PasskeyRefusals.NotConfigured, 503);
             return;

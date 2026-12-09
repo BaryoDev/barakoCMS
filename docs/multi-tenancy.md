@@ -564,7 +564,7 @@ the strictest applies, and leaving them unset is what a tenant did before they e
   (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both), `social`, `magic-link`
   (`POST /api/auth/magic-link/request` and both confirm routes, where the page answers 200 with a refusal line)
   and `passkey` (the four `/api/auth/passkeys/register/*` and `/api/auth/passkeys/sign-in/*` routes, see
-  `docs/passkeys.md`). Empty allows all five. A list that
+  `docs/passkeys.md`). Empty allows the first four and not `passkey`, which is allowed only where it is named. A list that
   names `otp` and not `magic-link` still allows links, so a list stored before the id existed keeps
   working. A method the tenant does not allow answers 403 before any account is read, and social
   sign-in is refused. The code a password

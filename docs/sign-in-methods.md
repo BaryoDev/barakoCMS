@@ -16,7 +16,7 @@ Social providers are still listed by `GET /api/auth/providers`.
 | `password` | The tenant's sign-in policy allows `password` (always, unless the tenant names methods and leaves it out). |
 | `email-code` | The tenant's policy allows `otp` and the registered email provider delivers (it is not the mock). SMTP needs no API key, so a key is not the test. |
 | `magic-link` | The tenant's policy allows `magic-link`, or names `otp` and leaves `magic-link` out (links were gated by `otp` before they had an id), and the registered email provider delivers. |
-| `passkey` | The tenant's policy allows `passkey` and the deployment can work out its passkey relying party (`App:BaseUrl`, or `Passkeys:RpId` and `Passkeys:Origins`). See `docs/passkeys.md`. |
+| `passkey` | The tenant's policy names `passkey` (an empty list does not include it) and the deployment can work out its passkey relying party (`App:BaseUrl`, or `Passkeys:RpId` and `Passkeys:Origins`). The default tenant has no policy to name it in, so it needs `Passkeys:Enabled`. See `docs/passkeys.md`. |
 | any other id | A module registered an `ISignInMethod` with that `Name`. |
 
 A module announces a method with `services.AddSingleton<ISignInMethod>(new MyMethod())`. The `Name`
@@ -42,11 +42,14 @@ way: a client that does not know it can ignore it, and a tenant's stored list ne
 ## Tenant policy
 
 A tenant's `signIn.methods` names the ways in it allows: `password`, `otp`, `social`, `magic-link`
-and `passkey`, plus any id a module announces. An empty list allows every built-in method. `magic-link` and `otp`
+and `passkey`, plus any id a module announces. An empty list allows every built-in method that existed before
+passkeys (`password`, `otp`, `social`, `magic-link`) and not `passkey`, so a tenant stored before passkeys existed
+gains no new way in when it upgrades. `magic-link` and `otp`
 are separate: a tenant that names `magic-link` and not `otp` gets links and no codes. A tenant that
 names `otp` and not `magic-link` keeps its links, and `magic-link` is listed for it. `passkey` is
-its own id with no other method behind it: a tenant that names `[social, passkey]` gets provider
-sign-in and passkeys, and one that names `[social]` is refused every passkey route with 403.
+its own id, off until named: a tenant that names `[social, passkey]` gets provider
+sign-in and passkeys, and one that names `[social]`, or names nothing, is refused every passkey route with 403.
+A passkey needs an active tenant.
 
 ## Device approval
 

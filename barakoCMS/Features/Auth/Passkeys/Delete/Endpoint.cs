@@ -19,7 +19,10 @@ internal class Request
 /// </summary>
 internal class Endpoint(
     IDocumentSession session,
-    TenantContext tenant) : Endpoint<Request>
+    TenantContext tenant,
+    IConfiguration config,
+    barakoCMS.Core.Interfaces.IEmailService email,
+    ILogger<Endpoint> logger) : Endpoint<Request>
 {
     public override void Configure()
     {
@@ -50,6 +53,7 @@ internal class Endpoint(
             ipAddress: barakoCMS.Infrastructure.DeviceContext.From(HttpContext).IpAddress, ct: ct);
         await session.SaveChangesAsync(ct);
 
+        await PasskeyNotice.SendAsync(email, config, logger, user, added: false, row.Name, ct);
         await Send.NoContentAsync(ct);
     }
 }

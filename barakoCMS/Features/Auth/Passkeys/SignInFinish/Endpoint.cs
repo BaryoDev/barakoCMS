@@ -39,7 +39,7 @@ internal class Endpoint(
 
     public override async Task OnBeforeHandleAsync(PasskeySignInFinishRequest req, CancellationToken ct)
     {
-        if (!await TenantSignIn.AllowsAsync(session, tenant.Slug, TenantSignInPolicy.Passkey, ct))
+        if (!await PasskeyPolicy.AllowsAsync(session, relyingParty, tenant.Slug, ct))
         {
             ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.Passkey), 403);
         }
@@ -48,7 +48,7 @@ internal class Endpoint(
     public override async Task HandleAsync(PasskeySignInFinishRequest req, CancellationToken ct)
     {
         var slug = TenantSlugs.Normalise(tenant.Slug);
-        if (relyingParty.For(HttpContext.Request) is not { } fido2)
+        if (relyingParty.For() is not { } fido2)
         {
             ThrowError(PasskeyRefusals.NotConfigured, 503);
             return;

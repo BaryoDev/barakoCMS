@@ -23,7 +23,10 @@ internal static class PasskeyCaller
     /// </summary>
     public static async Task<User?> LoadAsync(IQuerySession session, ClaimsPrincipal principal, string tenantSlug, CancellationToken ct)
     {
-        if (!Guid.TryParse(principal.FindFirst("UserId")?.Value, out var userId)
+        // An API key or a station acts for a machine. It has no password or second factor to prove
+        // and no person to tell, so it manages no passkeys.
+        if (principal.HasClaim("auth_method", "apikey") || principal.HasClaim("auth_method", "station")
+            || !Guid.TryParse(principal.FindFirst("UserId")?.Value, out var userId)
             || !string.Equals(TenantSlugs.Normalise(principal.FindFirst("tenant")?.Value), tenantSlug, StringComparison.Ordinal))
         {
             return null;

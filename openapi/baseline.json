@@ -2004,6 +2004,17 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "currentPassword": {
+            "description": "The account's password, for an account that has one and no MFA. An account with MFA sends a\nstep-up token in X-Step-Up instead, and one with neither must have signed in a few minutes ago.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartResponse": {
         "additionalProperties": false,
         "properties": {
@@ -17241,7 +17252,7 @@
     },
     "/api/auth/methods": {
       "get": {
-        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. passkey needs\na tenant that allows passkey and a relying party the deployment can work out (see\nPasskeyRelyingParty). Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
+        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. passkey is off\nuntil a tenant names it (an empty list does not include it, and the default tenant needs\nPasskeys:Enabled) and needs a relying party the deployment can work out (see\nPasskeyRelyingParty). Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
         "operationId": "barakoCMSFeaturesAuthMethodsEndpoint",
         "responses": {
           "200": {
@@ -17849,6 +17860,19 @@
     "/api/auth/passkeys/register/start": {
       "post": {
         "operationId": "barakoCMSFeaturesAuthPasskeysRegisterStartEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeyRegisterStartRequest",
+          "x-position": 1
+        },
         "responses": {
           "200": {
             "content": {
@@ -17872,7 +17896,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/auth/passkeys/register/start: begin registering a passkey for the signed-in user. Returns\nthe creation options and keeps their challenge for five minutes. Refused for a tenant that does not\nallow passkeys.",
+        "summary": "POST /api/auth/passkeys/register/start: begin registering a passkey for the signed-in user. Returns\nthe creation options and keeps their challenge for five minutes. Refused for a tenant that does not\nallow passkeys. The caller proves they are the owner first (see PasskeyProof): a step-up\ntoken for an account with MFA, else the current password, else a sign-in from the last few minutes.",
         "tags": [
           "Auth"
         ]

@@ -18,8 +18,9 @@ namespace barakoCMS.Features.Auth.Methods;
 /// <c>password</c> is listed unless the tenant's policy excludes it. <c>email-code</c> needs the
 /// tenant to allow <c>otp</c> and an email provider that delivers (not the mock). SMTP delivers with
 /// only a host, so an API key is not the test. <c>magic-link</c> needs the same kind of provider and
-/// a tenant that allows <c>magic-link</c>, which a list naming <c>otp</c> also does. <c>passkey</c> needs
-/// a tenant that allows <c>passkey</c> and a relying party the deployment can work out (see
+/// a tenant that allows <c>magic-link</c>, which a list naming <c>otp</c> also does. <c>passkey</c> is off
+/// until a tenant names it (an empty list does not include it, and the default tenant needs
+/// <c>Passkeys:Enabled</c>) and needs a relying party the deployment can work out (see
 /// <see cref="PasskeyRelyingParty"/>). Any other id
 /// comes from an <see cref="ISignInMethod"/> a module registers. <c>/api/auth/providers</c> still
 /// lists social providers.
@@ -50,7 +51,7 @@ internal class Endpoint(
             ? null
             : await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug, ct);
 
-        // The default tenant and a slug nobody registered allow every built-in method, as sign-in does.
+        // The default tenant and a slug nobody registered allow every built-in method but passkey, as sign-in does.
         var policy = row?.SignIn;
         var methods = new List<string>();
 
@@ -69,7 +70,7 @@ internal class Endpoint(
             methods.Add(MagicLinkId);
         }
 
-        if ((policy is null || policy.Allows(TenantSignInPolicy.Passkey)) && passkeys.IsAvailable(HttpContext.Request))
+        if (PasskeyPolicy.Allows(slug, row, passkeys) && passkeys.IsAvailable())
         {
             methods.Add(PasskeyId);
         }

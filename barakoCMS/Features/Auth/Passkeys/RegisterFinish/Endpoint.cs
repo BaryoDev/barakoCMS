@@ -18,6 +18,9 @@ namespace barakoCMS.Features.Auth.Passkeys.RegisterFinish;
 internal class Endpoint(
     IDocumentSession session,
     TenantContext tenant,
+    IConfiguration config,
+    barakoCMS.Core.Interfaces.IEmailService email,
+    ILogger<Endpoint> logger,
     PasskeyRelyingParty relyingParty) : Endpoint<PasskeyRegisterFinishRequest, PasskeyResponse>
 {
     public override void Configure()
@@ -30,12 +33,12 @@ internal class Endpoint(
     public override async Task HandleAsync(PasskeyRegisterFinishRequest req, CancellationToken ct)
     {
         var slug = TenantSlugs.Normalise(tenant.Slug);
-        if (!await TenantSignIn.AllowsAsync(session, slug, TenantSignInPolicy.Passkey, ct))
+        if (!await PasskeyPolicy.AllowsAsync(session, relyingParty, slug, ct))
         {
             ThrowError(TenantSignIn.RefusedMessage(TenantSignInPolicy.Passkey), 403);
         }
 
-        if (relyingParty.For(HttpContext.Request) is not { } fido2)
+        if (relyingParty.For() is not { } fido2)
         {
             ThrowError(PasskeyRefusals.NotConfigured, 503);
             return;
@@ -45,6 +48,14 @@ internal class Endpoint(
         if (user is null)
         {
             await Send.UnauthorizedAsync(ct);
+            return;
+        }
+
+        // The start call checked this too. Two starts can both pass it, so the finish checks again.
+        if (await session.Query<PasskeyCredential>().CountAsync(c => c.UserId == user.Id && c.TenantSlug == slug, ct)
+            >= RegisterStart.Endpoint.MaxPerUser)
+        {
+            ThrowError($"A user can hold {RegisterStart.Endpoint.MaxPerUser} passkeys. Delete one first.", 409);
             return;
         }
 
@@ -59,29 +70,55 @@ internal class Endpoint(
         }
 
         var registered = await VerifyAsync(fido2, response, challenge, ct);
-        if (registered is null)
+        if (registered is null || !PasskeyJson.UsesAllowedAlgorithm(registered.PublicKey))
         {
             ThrowError(PasskeyRefusals.Failed);
             return;
         }
 
-        var row = new PasskeyCredential
-        {
-            CredentialId = PasskeyJson.Encode(registered.Id),
-            PublicKey = PasskeyJson.Encode(registered.PublicKey),
-            SignCount = registered.SignCount,
-            UserId = user.Id,
-            TenantSlug = slug,
-            Name = req.Name.Trim(),
-            Transports = (response.Response.Transports ?? []).Select(t => t.ToString().ToLowerInvariant()).ToList(),
-        };
+        var row = NewRow(user, slug, req.Name, registered, response);
         session.Store(row);
         await AuditLog.RecordAsync(session, slug, "auth.passkey.registered", user.Id, user.Username,
             targetType: nameof(PasskeyCredential), targetId: row.Id.ToString(),
             ipAddress: barakoCMS.Infrastructure.DeviceContext.From(HttpContext).IpAddress, ct: ct);
-        await session.SaveChangesAsync(ct);
+        if (!await TrySaveAsync(ct))
+        {
+            ThrowError(PasskeyRefusals.Failed);
+            return;
+        }
 
+        await PasskeyNotice.SendAsync(email, config, logger, user, added: true, row.Name, ct);
         await Send.ResponseAsync(PasskeyViews.Of(row), 201, ct);
+    }
+
+    private static PasskeyCredential NewRow(
+        User user, string slug, string name, Fido2NetLib.Objects.RegisteredPublicKeyCredential registered,
+        AuthenticatorAttestationRawResponse response) => new()
+    {
+        CredentialId = PasskeyJson.Encode(registered.Id),
+        PublicKey = PasskeyJson.Encode(registered.PublicKey),
+        SignCount = registered.SignCount,
+        UserId = user.Id,
+        TenantSlug = slug,
+        Name = name.Trim(),
+        Transports = (response.Response.Transports ?? []).Select(t => t.ToString().ToLowerInvariant()).ToList(),
+    };
+
+    /// <summary>
+    /// Saves, and says false when another account registered the same credential id between the
+    /// library's check and this write. The unique index is what keeps the id unique.
+    /// </summary>
+    private async Task<bool> TrySaveAsync(CancellationToken ct)
+    {
+        try
+        {
+            await session.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (Exception ex) when (barakoCMS.Infrastructure.Filters.IdempotencyFilter.IsUniqueViolation(ex))
+        {
+            return false;
+        }
     }
 
     private async Task<Fido2NetLib.Objects.RegisteredPublicKeyCredential?> VerifyAsync(

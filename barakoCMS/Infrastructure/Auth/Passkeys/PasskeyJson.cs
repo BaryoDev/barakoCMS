@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Formats.Cbor;
 using System.Text.Json;
 
 namespace barakoCMS.Infrastructure.Auth.Passkeys;
@@ -41,6 +42,44 @@ internal static class PasskeyJson
     public static bool IsBadInput(Exception ex) =>
         ex is Fido2NetLib.Fido2VerificationException or System.Security.Cryptography.CryptographicException
             or FormatException or ArgumentException or JsonException or InvalidOperationException or KeyNotFoundException;
+
+    /// <summary>COSE algorithm ids this server asks for and accepts: ES256 and RS256.</summary>
+    public static readonly int[] AllowedAlgorithms = [-7, -257];
+
+    /// <summary>
+    /// Whether a stored COSE key uses an algorithm this server asked for. The browser is told to offer
+    /// these two only, and a response that carries another one is not accepted, so no request reaches
+    /// the library's other (less exercised) key types.
+    /// </summary>
+    public static bool UsesAllowedAlgorithm(byte[] coseKey)
+    {
+        try
+        {
+            var reader = new CborReader(coseKey, CborConformanceMode.Lax);
+            var entries = reader.ReadStartMap();
+            for (var i = 0; entries is null || i < entries; i++)
+            {
+                if (reader.PeekState() == CborReaderState.EndMap)
+                {
+                    break;
+                }
+
+                var key = reader.ReadInt32();
+                if (key == 3)
+                {
+                    return AllowedAlgorithms.Contains(reader.ReadInt32());
+                }
+
+                reader.SkipValue();
+            }
+        }
+        catch (Exception ex) when (ex is CborContentException or InvalidOperationException or OverflowException)
+        {
+            return false;
+        }
+
+        return false;
+    }
 
     public static string Encode(byte[] bytes) => Base64Url.EncodeToString(bytes);
 

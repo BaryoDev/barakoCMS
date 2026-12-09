@@ -29,7 +29,7 @@ internal class PasskeyRegisterFinishRequestValidator : FastEndpoints.Validator<P
     public PasskeyRegisterFinishRequestValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(MaxNameLength);
-        RuleFor(x => x.Name).Must(n => !n.Any(char.IsControl)).WithMessage("The name cannot hold control characters.");
+        RuleFor(x => x.Name).Must(n => n is null || !n.Any(char.IsControl)).WithMessage("The name cannot hold control characters.");
         RuleFor(x => x.Credential).Must(c => c.ValueKind == JsonValueKind.Object).WithMessage("credential is the object the browser returned.");
         RuleFor(x => x.Credential)
             .Must(c => c.ValueKind != JsonValueKind.Object || c.GetRawText().Length <= PasskeyJson.MaxCredentialChars)
