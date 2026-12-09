@@ -30,6 +30,7 @@ public sealed class FeatureFlagsModule : IBarakoModule
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<FeatureFlagService>();
+        services.AddScoped<ITenantEraseCleanup, FeatureFlagTenantEraseCleanup>();
     }
 
     public void ConfigureSchema(IModuleSchema schema)
@@ -39,7 +40,7 @@ public sealed class FeatureFlagsModule : IBarakoModule
             .DocumentAlias("feature_flags")
             .Index(x => x.Key, i => i.IsUnique = true);
 
-        schema.NotTenantOwned<FeatureFlag>("one definition for the whole deployment; its tenant list says who it applies to, not who owns it (an erased slug stays in that list)");
+        schema.NotTenantOwned<FeatureFlag>("one definition for the whole deployment; its tenant list says who it applies to, not who owns it (an erase takes the slug out of that list)");
     }
 
     /// <summary>

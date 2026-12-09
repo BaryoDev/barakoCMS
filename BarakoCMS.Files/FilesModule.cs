@@ -47,6 +47,7 @@ public sealed class FilesModule : IBarakoModule
         services.TryAddScoped<PostgresFileStorage>();
         services.TryAddSingleton<BarakoCMS.Files.Storage.IStorageEnvironment, BarakoCMS.Files.Storage.NoStorageEnvironment>();
         services.TryAddScoped<BarakoCMS.Files.Storage.FileStorageResolver>();
+        services.AddScoped<barakoCMS.Modules.ITenantEraseCleanup, StorageSettingsEraseCleanup>();
 
         // Replaces the core's default, which refuses. Added rather than TryAdded so it wins whether
         // the core registered its default before this module or after.

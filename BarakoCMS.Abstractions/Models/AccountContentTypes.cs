@@ -55,8 +55,8 @@ public static class AccountContentTypes
     public static async Task<List<string>> TenantIdsAsync(IQuerySession session, Guid accountId, CancellationToken ct = default)
     {
         var slugs = accountId == TenantAccount.DefaultId
-            ? await session.Query<Tenant>().Where(t => t.AccountId == null).Select(t => t.Slug).ToListAsync(ct)
-            : await session.Query<Tenant>().Where(t => t.AccountId == accountId).Select(t => t.Slug).ToListAsync(ct);
+            ? await session.Query<Tenant>().Where(t => t.AccountId == null && t.Status != TenantStatus.Erased).Select(t => t.Slug).ToListAsync(ct)
+            : await session.Query<Tenant>().Where(t => t.AccountId == accountId && t.Status != TenantStatus.Erased).Select(t => t.Slug).ToListAsync(ct);
 
         var ids = slugs.Select(s => s == Tenant.DefaultSlug ? JasperFx.StorageConstants.DefaultTenantId : s).ToList();
         if (accountId == TenantAccount.DefaultId && !ids.Contains(JasperFx.StorageConstants.DefaultTenantId))
