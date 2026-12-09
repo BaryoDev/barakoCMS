@@ -24,7 +24,7 @@ echo "== security smoke: $BASE =="
 # --- security headers on every response, including /health ------------------
 hdrs=$(curl -s -D - -o /dev/null "$BASE/health")
 for h in "x-content-type-options: nosniff" "x-frame-options: DENY" "content-security-policy" "referrer-policy"; do
-  if printf '%s' "$hdrs" | grep -iq "$h"; then note "OK   header present ($h)"; else note "FAIL header missing ($h)"; FAIL=1; fi
+  if printf '%s' "$hdrs" | grep -i "$h" >/dev/null; then note "OK   header present ($h)"; else note "FAIL header missing ($h)"; FAIL=1; fi
 done
 
 # --- Swagger / API explorer must be closed in Production --------------------

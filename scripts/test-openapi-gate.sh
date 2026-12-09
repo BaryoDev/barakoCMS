@@ -29,7 +29,7 @@ expect() {
         echo "  ok    $what (passed)"; pass=$((pass + 1)); return
     fi
     if [ "$want" = fail ] && [ "$status" -ne 0 ]; then
-        if [ -z "$needle" ] || printf '%s\n' "$out" | grep -qF -- "$needle"; then
+        if [ -z "$needle" ] || printf '%s\n' "$out" | grep -F -- "$needle" >/dev/null; then
             echo "  ok    $what (refused, naming $needle)"; pass=$((pass + 1)); return
         fi
         echo "  FAIL  $what: refused, but the output does not name $needle, so it is not refused for this reason"

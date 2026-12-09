@@ -35,7 +35,7 @@ licence_file_waits_for_release() {
     [ ! -f "$1/LICENSE" ] && grep -qE '<Version>4\.[0-9]+\.[0-9]+</Version>' "$1/$1.csproj"
 }
 
-head -1 LICENSE | grep -q '^Mozilla Public License Version 2.0' \
+head -1 LICENSE | grep '^Mozilla Public License Version 2.0' >/dev/null \
     || bad "the root LICENSE is not MPL-2.0, and it is the one that covers the engine"
 
 # Tracked projects only: a nested worktree or a scratch copy is not this checkout. The template's
@@ -60,7 +60,7 @@ for csproj in "${projects[@]}"; do
     checked=$((checked + 1))
     if engine "$name"; then
         [ "$licence" = "MPL-2.0" ] || bad "$name evaluates to '$licence', and as the engine it must be MPL-2.0"
-        [ ! -f "$dir/LICENSE" ] || head -1 "$dir/LICENSE" | grep -q '^Mozilla Public License' \
+        [ ! -f "$dir/LICENSE" ] || head -1 "$dir/LICENSE" | grep '^Mozilla Public License' >/dev/null \
             || bad "$dir/LICENSE is not MPL-2.0, and $name is the engine"
     else
         [ "$licence" = "MIT" ] || bad "$name evaluates to '$licence', and everything built on the engine is MIT"
@@ -68,7 +68,7 @@ for csproj in "${projects[@]}"; do
             echo "  note  $name: its LICENSE lands with the release that moves its version"
         elif [ ! -f "$dir/LICENSE" ]; then
             bad "$dir has no LICENSE; $name is MIT and its folder needs the MIT text"
-        elif ! head -1 "$dir/LICENSE" | grep -q '^MIT License'; then
+        elif ! head -1 "$dir/LICENSE" | grep '^MIT License' >/dev/null; then
             bad "$dir/LICENSE is not the MIT text, and $name is MIT"
         fi
     fi

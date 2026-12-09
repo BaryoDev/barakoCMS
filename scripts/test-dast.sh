@@ -28,9 +28,9 @@ run() { # runs the summary with the arguments; sets out, err, rc
   rm -f "$o" "$e"
 }
 expect_rc() { if [ "$rc" = "$2" ]; then ok "$1"; else bad "$1 (exit $rc, wanted $2)"; fi; }
-expect_has() { if printf '%s\n%s' "$out" "$err" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (missing '$2')"; fi; }
+expect_has() { if printf '%s\n%s' "$out" "$err" | grep -F -- "$2" >/dev/null; then ok "$1"; else bad "$1 (missing '$2')"; fi; }
 expect_lacks() { # description, string
-  if printf '%s\n%s' "$out" "$err" | grep -qF -- "$2"; then bad "$1 (printed '$2')"; else ok "$1"; fi
+  if printf '%s\n%s' "$out" "$err" | grep -F -- "$2" >/dev/null; then bad "$1 (printed '$2')"; else ok "$1"; fi
 }
 
 echo "== a High fails and prints counts only"
@@ -107,7 +107,7 @@ expect_has "empty alert list: prints zero counts" "empty-alerts.json: High 0, Me
 echo "== the shipped accepted file parses and has no entries"
 run "$D/medium-only.json" --accepted security/zap/accepted.tsv
 expect_rc "security/zap/accepted.tsv parses" 0
-if grep -vE '^[[:space:]]*(#|$)' security/zap/accepted.tsv | grep -q .; then
+if grep -vE '^[[:space:]]*(#|$)' security/zap/accepted.tsv | grep . >/dev/null; then
   bad "security/zap/accepted.tsv has entries"
 else
   ok "security/zap/accepted.tsv has no entries"
@@ -297,7 +297,7 @@ workflow_problems() {
   if ! grep -qE '^[[:space:]-]*uses:' "$f"; then echo "no action found, so the pin check proved nothing"; fi
   rm -rf "${tmpdir:?}"
   # The ZAP image by version and digest wherever the file names it.
-  if grep -E 'zaproxy/zaproxy' "$f" | grep -vqE 'zaproxy/zaproxy:[0-9][0-9.]*@sha256:[0-9a-f]{64}'; then
+  if grep -E 'zaproxy/zaproxy' "$f" | grep -vE 'zaproxy/zaproxy:[0-9][0-9.]*@sha256:[0-9a-f]{64}' >/dev/null; then
     echo "the ZAP image is not pinned by version and digest"
   fi
   return 0
@@ -308,7 +308,7 @@ problems=$(workflow_problems "$D/bad-workflow.yml")
 for want in "uses upload-artifact" "top level permissions are not only contents: read" \
   "a job sets its own permissions" "an action is not pinned by a full sha" \
   "the ZAP image is not pinned by version and digest"; do
-  if printf '%s\n' "$problems" | grep -qxF "$want"; then ok "bad workflow is caught: $want"; else bad "bad workflow not caught: $want"; fi
+  if printf '%s\n' "$problems" | grep -xF "$want" >/dev/null; then ok "bad workflow is caught: $want"; else bad "bad workflow not caught: $want"; fi
 done
 
 echo "== the scan script"
@@ -317,7 +317,7 @@ if grep -qE '(^|[[:space:]])set[[:space:]]+-[a-zA-Z]*x|xtrace|BASH_XTRACEFD|bash
 else
   ok "dast-scan.sh never enables xtrace"
 fi
-if grep -E 'zaproxy/zaproxy' scripts/dast-scan.sh | grep -vE '^[[:space:]]*#' | grep -vqE 'zaproxy/zaproxy:[0-9][0-9.]*@sha256:[0-9a-f]{64}'; then
+if grep -E 'zaproxy/zaproxy' scripts/dast-scan.sh | grep -vE '^[[:space:]]*#' | grep -vE 'zaproxy/zaproxy:[0-9][0-9.]*@sha256:[0-9a-f]{64}' >/dev/null; then
   bad "dast-scan.sh names the ZAP image without a digest"
 else
   ok "dast-scan.sh pins the ZAP image by version and digest"
@@ -332,7 +332,7 @@ if grep -q '::add-mask::' scripts/dast-scan.sh; then ok "dast-scan.sh masks secr
 # The decisions live in lib-dast.sh and the script has to call them, in an order that keeps the rules.
 for fn in dast_zap_finished dast_url_count dast_url_floor_ok dast_token_state dast_status_class \
   dast_choose_report_dir dast_delete_reports dast_smoke_failures; do
-  if grep -vE '^[[:space:]]*#' scripts/dast-scan.sh | grep -q "$fn"; then ok "dast-scan.sh calls $fn"; else bad "dast-scan.sh does not call $fn"; fi
+  if grep -vE '^[[:space:]]*#' scripts/dast-scan.sh | grep "$fn" >/dev/null; then ok "dast-scan.sh calls $fn"; else bad "dast-scan.sh does not call $fn"; fi
 done
 if grep -qE '^[[:space:]]*\. scripts/lib-dast\.sh' scripts/dast-scan.sh; then ok "dast-scan.sh sources lib-dast.sh"; else bad "dast-scan.sh does not source lib-dast.sh"; fi
 mask_line=$(grep -nE '^mask_all ' scripts/dast-scan.sh | head -n 1 | cut -d: -f1)

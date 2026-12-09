@@ -43,7 +43,7 @@ WATCHED=$(ruby -ryaml -e '
 
 FAIL=0
 for dir in $LOCKDIRS; do
-  if printf '%s\n' "$WATCHED" | grep -qx -- "$dir"; then
+  if printf '%s\n' "$WATCHED" | grep -x -- "$dir" >/dev/null; then
     echo "  OK   $dir is watched by an npm Dependabot entry"
   else
     echo "::error::$dir has a tracked package-lock.json and no npm entry in $CONFIG watches it."
