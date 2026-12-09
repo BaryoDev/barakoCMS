@@ -2,6 +2,7 @@ using System.Security.Claims;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Modules;
 using Marten;
+using Microsoft.Extensions.Logging;
 
 namespace BarakoCMS.Import;
 
@@ -40,33 +41,65 @@ internal static class SheetKeeper
     }
 
     /// <summary>
-    /// Stores the sheet in <paramref name="tenantId"/> and commits, or returns null when keeping it
-    /// would pass a limit of the tenant or the deployment: the tenant already holds
-    /// <paramref name="maxPerTenant"/> unexpired sheets, or the sheet's bytes added to what the tenant
-    /// holds pass <see cref="SheetBudget.PerTenantBytes"/>, or added to what every tenant holds pass
-    /// <see cref="SheetBudget.PerDeploymentBytes"/>. Null is a refusal that evicts nothing, and
-    /// analyze answers it with the preview and no sheet id. The owner keeps at most
-    /// <paramref name="maxPerOwner"/>: the oldest go first, so a loop of analyze calls cannot fill the
-    /// table with files nobody imports.
+    /// Stores the sheet in <paramref name="tenantId"/> and commits, or returns null when it is not kept:
+    /// keeping it would pass a limit of the tenant or the deployment, or another keep held a lock for
+    /// longer than <see cref="SheetBudget.LockWait"/>. The limits are the tenant's
+    /// <paramref name="maxPerTenant"/> unexpired sheets, <see cref="SheetBudget.PerTenantBytes"/> for
+    /// the sheet's bytes added to what the tenant holds, and <see cref="SheetBudget.PerDeploymentBytes"/>
+    /// for them added to what every tenant holds. Null evicts nothing, and analyze answers it with the
+    /// preview and no sheet id. The owner keeps at most <paramref name="maxPerOwner"/>: the oldest go
+    /// first, so a loop of analyze calls cannot fill the table with files nobody imports.
     /// </summary>
+    public static async Task<StoredSheet?> KeepAsync(
+        IDocumentStore store, string tenantId, Guid owner, string fileName, byte[] content,
+        int maxPerOwner, int maxPerTenant, SheetBudget budget, DateTimeOffset now, CancellationToken ct,
+        ILogger? logger = null)
+    {
+        // Read before a transaction or a lock is held: it opens a session of its own.
+        var others = TenantPartitions.Enforced(budget.Configuration)
+            ? await TenantPartitions.ListAsync(
+                store, budget.Configuration,
+                $"select distinct tenant_id from {store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets", ct)
+            : [];
+
+        try
+        {
+            return await KeepLockedAsync(
+                store, tenantId, owner, fileName, content, maxPerOwner, maxPerTenant, budget, others, now, ct);
+        }
+        catch (Exception ex) when (IsLockTimeout(ex))
+        {
+            logger?.LogInformation(
+                "The analyzed sheet was not kept: another keep held the sheet budget lock for over {Seconds} seconds, so the preview has no sheet id.",
+                budget.LockWait.TotalSeconds);
+            return null;
+        }
+    }
+
     /// <remarks>
     /// Counting and then inserting is a race between two analyzes, so the whole of it runs in one
     /// transaction holding transaction-scoped advisory locks. The tenant's lock covers its count and
     /// its bytes. The deployment's lock is taken after it, and only once the tenant's limits pass, so a
     /// tenant over its own limit never waits on the others. Every keep takes them in that order, so
-    /// two keeps cannot wait on each other. Both are released at the commit or the rollback, and are
-    /// held for a count, a sum and an insert, not for the parse. A session of its own, so a refusal
-    /// rolls back whatever was queued.
+    /// two keeps cannot wait on each other, and a wait ends at <c>lock_timeout</c> instead of
+    /// holding a connection for as long as the holder does. Both are released at the commit or the
+    /// rollback, and are held for a count, a sum and an insert, not for the parse. Nothing here opens
+    /// another session while a lock is held: the whole of it, the sums of the other tenants included,
+    /// runs on this session's connection. A session of its own, so a refusal rolls back whatever was
+    /// queued.
     ///
     /// Sheets a background job holds count toward every limit, since their bytes are still stored, and
     /// are never evicted: the eviction below skips them, and a budget refusal evicts nothing.
     /// </remarks>
-    public static async Task<StoredSheet?> KeepAsync(
+    private static async Task<StoredSheet?> KeepLockedAsync(
         IDocumentStore store, string tenantId, Guid owner, string fileName, byte[] content,
-        int maxPerOwner, int maxPerTenant, SheetBudget budget, DateTimeOffset now, CancellationToken ct)
+        int maxPerOwner, int maxPerTenant, SheetBudget budget, IReadOnlyList<string> others,
+        DateTimeOffset now, CancellationToken ct)
     {
         await using var session = store.LightweightSession(tenantId);
         await session.BeginTransactionAsync(ct);
+        await session.QueryAsync<string>(
+            "select set_config('lock_timeout', ?, true)", ct, ((long)budget.LockWait.TotalMilliseconds).ToString());
         await LockAsync(session, $"import-sheets:{tenantId}", ct);
 
         var size = content.LongLength;
@@ -78,7 +111,10 @@ internal static class SheetKeeper
             return null;
 
         await LockAsync(session, DeploymentLockKey, ct);
-        if (await DeploymentBytesAsync(store, session, tenantId, tenantBytes, budget, now, ct) + size > budget.PerDeploymentBytes)
+        var deploymentBytes = TenantPartitions.Enforced(budget.Configuration)
+            ? tenantBytes + await HeldByOthersAsync(session, tenantId, others, now, ct)
+            : await HeldBytesAsync(session, null, now, ct);
+        if (deploymentBytes + size > budget.PerDeploymentBytes)
             return null;
 
         var sheet = new StoredSheet
@@ -107,58 +143,75 @@ internal static class SheetKeeper
         return sheet;
     }
 
-    private const string DeploymentLockKey = "import-sheets:*deployment*";
+    internal const string DeploymentLockKey = "import-sheets:*deployment*";
 
     private static Task LockAsync(IDocumentSession session, string key, CancellationToken ct) =>
         session.QueryAsync<int>(
             "select count(*)::int from (select pg_advisory_xact_lock(hashtextextended(?, 0))) held", ct, key);
 
+    /// <summary>The wait for a lock ended at <c>lock_timeout</c> (lock_not_available).</summary>
+    private static bool IsLockTimeout(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.LockNotAvailable })
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
-    /// Bytes of unexpired sheets in <paramref name="tenantId"/>, from the size each sheet recorded
-    /// when it was kept. A sheet kept before that reads 0 and is measured by its stored content in the
-    /// same query, which is paid only for such rows and only until they expire, within 24 hours. The
-    /// answer is one number: no row of any sheet comes back.
+    /// Bytes of unexpired sheets in <paramref name="tenantId"/>, or in every tenant when it is null,
+    /// summed from the <c>size_bytes</c> column and filtered on <c>expires_at</c>. Neither reads the
+    /// data column, which holds the file. The answer is one number: no row of any sheet comes back. A
+    /// sheet kept by a build from before the column has none and counts for nothing.
     /// </summary>
     private static async Task<long> HeldBytesAsync(
         IDocumentSession session, string? tenantId, DateTimeOffset now, CancellationToken ct)
     {
-        var table = $"{session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets";
-        var sql = "select coalesce(sum(coalesce(nullif((data ->> 'SizeBytes')::bigint, 0), "
-                + "octet_length(decode(data ->> 'Content', 'base64')))), 0)::bigint "
-                + $"from {table} where (data ->> 'ExpiresAt')::timestamptz > ?"
-                + (tenantId is null ? string.Empty : " and tenant_id = ?");
+        var sql = SumSql(session.DocumentStore.Options.DatabaseSchemaName, tenantId is not null, "?", "?");
         var total = tenantId is null
             ? await session.QueryAsync<long>(sql, ct, now.ToUniversalTime())
             : await session.QueryAsync<long>(sql, ct, now.ToUniversalTime(), tenantId);
         return total.Single();
     }
 
+    private static string SumSql(string schema, bool forTenant, string nowParameter, string tenantParameter) =>
+        $"select coalesce(sum(size_bytes), 0)::bigint from {schema}.mt_doc_import_stored_sheets where expires_at > {nowParameter}"
+        + (forTenant ? $" and tenant_id = {tenantParameter}" : string.Empty);
+
     /// <summary>
-    /// Bytes of unexpired sheets in every tenant. Without database enforcement of the tenant filter it
-    /// is one sum over the table, not scoped to a tenant. With it, a session sees only its own
-    /// tenant's rows, so the sum is each registered tenant's own, read through a session of that
-    /// tenant, and the keeping tenant's number is the one already read under its lock, passed in. A
-    /// tenant that holds rows and has no registry entry is not reached there, as for the sweep.
+    /// Bytes of unexpired sheets in <paramref name="others"/>, each tenant's own, for a database that
+    /// enforces the tenant filter. There a session sees only the rows of the tenant it was opened for,
+    /// because the policy compares <c>tenant_id</c> with <c>app.tenant_id</c>. No other read is free of
+    /// the policy: the app role owns the tables and the policy is forced on the owner, so a definer
+    /// function would be filtered too. So the sum stays on the connection that holds the lock, and
+    /// the setting is changed for the transaction between tenants and put back for this one at the
+    /// end. It costs one statement a tenant, all on that connection, and a tenant that holds sheets
+    /// and has no registry entry is not reached, as for the sweep.
     /// </summary>
-    private static async Task<long> DeploymentBytesAsync(
-        IDocumentStore store, IDocumentSession session, string tenantId, long tenantBytes, SheetBudget budget,
-        DateTimeOffset now, CancellationToken ct)
+    private static async Task<long> HeldByOthersAsync(
+        IDocumentSession session, string tenantId, IReadOnlyList<string> others, DateTimeOffset now, CancellationToken ct)
     {
-        if (!TenantPartitions.Enforced(budget.Configuration))
-            return await HeldBytesAsync(session, null, now, ct);
-
-        var total = tenantBytes;
-        var table = $"{store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets";
-        foreach (var other in await TenantPartitions.ListAsync(
-            store, budget.Configuration, $"select distinct tenant_id from {table}", ct))
+        var connection = session.Connection;
+        var sql = "select set_config('app.tenant_id', @tenant, true); "
+                + SumSql(session.DocumentStore.Options.DatabaseSchemaName, true, "@now", "@tenant");
+        long total = 0;
+        foreach (var other in others.Where(o => o != tenantId))
         {
-            if (other == tenantId)
-                continue;
-
-            await using var read = store.LightweightSession(other);
-            total += await HeldBytesAsync(read, other, now, ct);
+            await using var command = new Npgsql.NpgsqlCommand(sql, connection);
+            command.Parameters.AddWithValue("tenant", other);
+            command.Parameters.AddWithValue("now", now.ToUniversalTime());
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            await reader.NextResultAsync(ct);
+            await reader.ReadAsync(ct);
+            total += reader.GetInt64(0);
         }
 
+        await using var restore = new Npgsql.NpgsqlCommand("select set_config('app.tenant_id', @tenant, true)", connection);
+        restore.Parameters.AddWithValue("tenant", tenantId);
+        await restore.ExecuteNonQueryAsync(ct);
         return total;
     }
 

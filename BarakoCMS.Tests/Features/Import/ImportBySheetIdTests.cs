@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
+using Npgsql;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Import;
@@ -692,21 +693,40 @@ public class ImportBySheetIdTests
     }
 
     [Fact]
-    public async Task A_sheet_kept_before_sizes_were_recorded_counts_by_its_stored_content()
+    public async Task A_kept_sheet_has_its_size_and_expiry_in_columns_the_budget_reads()
     {
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
+
+        var kept = await KeepWithAsync(tenant, owner, new byte[123], new SheetBudget(1000, 1000, Defaults), now);
+
+        await using var session = Store.QuerySession(tenant);
+        var rows = await session.QueryAsync<long>(
+            $"select size_bytes from {Store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets "
+          + "where tenant_id = ? and id = ? and expires_at is not null",
+            Ct, tenant, kept!.Id);
+        rows.Should().Equal(123L);
+    }
+
+    [Fact]
+    public async Task A_sheet_with_no_recorded_size_counts_for_nothing_until_it_expires()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
         var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
-        var old = await KeepDirectAsync(owner, new byte[100], "old.csv", tenant);
-        (await StoredAsync(old, tenant))!.SizeBytes.Should().Be(0, "a row from before the field has no size");
+        await using (var session = Store.LightweightSession(tenant))
+        {
+            session.Store(new StoredSheet
+            {
+                Id = Guid.NewGuid(), OwnerUserId = owner, FileName = "old.csv", Content = new byte[100],
+                CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+            });
+            await session.SaveChangesAsync(Ct);
+        }
 
-        var refused = await KeepWithAsync(tenant, owner, new byte[100], budget, now);
-        var fits = await KeepWithAsync(tenant, owner, new byte[40], budget, now);
-
-        refused.Should().BeNull("the old row holds 100 bytes, which it is measured by");
-        fits.Should().NotBeNull();
-        fits!.SizeBytes.Should().Be(40);
+        (await KeepWithAsync(tenant, owner, new byte[100], budget, DateTimeOffset.UtcNow)).Should().NotBeNull(
+            "a sheet kept before sizes were recorded has 0 in its column");
     }
 
     [Fact]
@@ -772,6 +792,57 @@ public class ImportBySheetIdTests
 
         kept.Should().NotBeNull();
         refused.Should().BeNull("each tenant is summed through a session of its own, so the first tenant's megabyte counts");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_keep_that_waits_too_long_for_a_lock_gives_up_with_no_sheet_and_logs_at_information(bool deploymentLock)
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(ImportLimits.DefaultMaxStoredSheetBytesPerTenant, ImportLimits.DefaultMaxStoredSheetBytes, Defaults)
+        {
+            LockWait = TimeSpan.FromMilliseconds(300),
+        };
+        var log = new ListLogger();
+
+        // Another transaction holds the lock the way a slow keep would.
+        await using var holder = new NpgsqlConnection(_fixture.ConnectionString);
+        await holder.OpenAsync(Ct);
+        await using var held = await holder.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended(@key, 0))", holder, held))
+        {
+            hold.Parameters.AddWithValue("key", deploymentLock ? SheetKeeper.DeploymentLockKey : $"import-sheets:{tenant}");
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+
+        var refused = await SheetKeeper.KeepAsync(
+            Store, tenant, owner, "rows.csv", new byte[10], 10, 100, budget, now, Ct, log);
+
+        refused.Should().BeNull();
+        log.Entries.Should().ContainSingle().Which.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
+        await using (var read = Store.QuerySession(tenant))
+            (await read.Query<StoredSheet>().CountAsync(Ct)).Should().Be(0, "nothing was stored");
+
+        await held.CommitAsync(Ct);
+        var kept = await SheetKeeper.KeepAsync(Store, tenant, owner, "rows.csv", new byte[10], 10, 100, budget, now, Ct, log);
+        kept.Should().NotBeNull("it was the lock and nothing else that refused it");
+    }
+
+    private sealed class ListLogger : Microsoft.Extensions.Logging.ILogger
+    {
+        public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
     }
 
     [Fact]
@@ -1084,6 +1155,7 @@ public class ImportBySheetIdTests
             OwnerUserId = owner,
             FileName = fileName,
             Content = content,
+            SizeBytes = content.Length,
             CreatedAt = DateTimeOffset.UtcNow,
             ExpiresAt = expiresAt ?? DateTimeOffset.UtcNow.AddHours(24),
         });
@@ -1109,8 +1181,8 @@ public class ImportBySheetIdTests
     {
         await using var session = Store.QuerySession();
         var total = await session.QueryAsync<long>(
-            "select coalesce(sum(coalesce(nullif((data ->> 'SizeBytes')::bigint, 0), octet_length(decode(data ->> 'Content', 'base64')))), 0)::bigint "
-          + $"from {Store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets where (data ->> 'ExpiresAt')::timestamptz > ?",
+            "select coalesce(sum(size_bytes), 0)::bigint "
+          + $"from {Store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets where expires_at > ?",
             Ct, now);
         return total.Single();
     }

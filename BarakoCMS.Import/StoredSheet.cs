@@ -21,15 +21,18 @@ public sealed class StoredSheet
     public byte[] Content { get; set; } = [];
 
     /// <summary>
-    /// The length of <see cref="Content"/>, written when the sheet is kept so the size budgets add up
-    /// a number and do not read the file. A sheet kept before this field existed reads 0, and the
-    /// budget measures its stored content instead until the sheet expires.
+    /// The length of <see cref="Content"/>, written when the sheet is kept and stored in a column of
+    /// its own, so the size budgets add up a number and never read the file. A sheet kept by a build
+    /// from before the field reads 0 and counts for nothing until it expires.
     /// </summary>
     public long SizeBytes { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 
-    /// <summary>From here the sheet answers as if it did not exist, whether or not the sweep has removed it yet.</summary>
+    /// <summary>
+    /// From here the sheet answers as if it did not exist, whether or not the sweep has removed it
+    /// yet. Also stored in a column of its own, so counting the live sheets does not read the files.
+    /// </summary>
     public DateTimeOffset ExpiresAt { get; set; }
 
     /// <summary>
