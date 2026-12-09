@@ -93,9 +93,9 @@ public static class AuthorizedContentCreate
         try
         {
             var result = await RunAsync(creator, permissions, session, contentType, data, httpContext, ct, status, sensitivity);
-            // All or nothing: any answer but Created leaves the request's session empty, so neither
-            // the idempotency finalizer nor a later save commits a refused create or what the route
-            // staged before the call.
+            // All or nothing: any answer but Created leaves the request's session empty, so a later
+            // save of that session commits neither a refused create nor what the route staged before
+            // the call.
             if (result.Status != AuthorizedCreateStatus.Created)
                 session.EjectAllPendingChanges();
             return result;
