@@ -146,9 +146,15 @@ public sealed class TenantDomainSource : ITenantDomainSource
             .Select(t => (t.Slug, t.Status, (IReadOnlyCollection<string>)Routed(t).ToList()))
             .ToList();
 
+        var submission = new Dictionary<string, TenantSubmissionPolicy>(StringComparer.Ordinal);
+        foreach (var t in tenants.Where(t => !string.IsNullOrWhiteSpace(t.Submission?.RateLimit)))
+        {
+            submission[t.Slug] = new TenantSubmissionPolicy { RateLimit = t.Submission.RateLimit!.Trim(), Partition = t.Submission.Partition };
+        }
+
         try
         {
-            return new TenantDomainMap(entries, slugs, paused);
+            return new TenantDomainMap(entries, slugs, paused) { Submission = submission };
         }
         catch (InvalidOperationException ex)
         {
@@ -157,7 +163,10 @@ public sealed class TenantDomainSource : ITenantDomainSource
             // map degrades to no domains and the conflict is logged loudly instead. The active
             // slugs are kept: in Multi an empty map would answer 404 for every tenant.
             logger.LogError(ex, "Tenant domains conflict; custom domain resolution is disabled until it is resolved");
-            return new TenantDomainMap([], slugs, paused.Select(p => (p.Slug, p.Status, (IReadOnlyCollection<string>)[])));
+            return new TenantDomainMap([], slugs, paused.Select(p => (p.Slug, p.Status, (IReadOnlyCollection<string>)[])))
+            {
+                Submission = submission,
+            };
         }
     }
 }

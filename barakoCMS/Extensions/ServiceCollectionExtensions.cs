@@ -2334,6 +2334,9 @@ public static class ServiceCollectionExtensions
 
         app.UseMiddleware<barakoCMS.Infrastructure.Security.RateLimitAfterAuthentication>();
 
+        // Registration is counted here, not in the limiter above, because the limit is the tenant's own.
+        app.UseMiddleware<barakoCMS.Infrastructure.Security.SubmissionRateLimit>();
+
         ModuleAppPipeline.Use(app, app.ApplicationServices.GetServices<IBarakoModule>());
 
         UseOutputCaching(app);

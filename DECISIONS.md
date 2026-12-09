@@ -1365,3 +1365,27 @@ key or one noisy viewer still spends everyone's budget). Trusting the renderer's
 the key with no visitor: it is counted by socket address as before, and no device is ever remembered,
 so each password sign-in on a deployment that enforces device approval asks for approval.
 
+
+## D40. Registration is counted by the tenant's own submission policy, after the tenant is known
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #925.
+
+A tenant can name a rate limit under `RateLimiting:Policies` and what it counts by (`Address` or
+`Tenant`) in its `submission` setting, saved with `PUT /api/tenants/{handle}`. Registration reads it
+instead of its fixed limit. The built-in limiter runs before the tenant is resolved and a route names
+its policy once, so the `registration` policy no longer counts there. `SubmissionRateLimit` counts it
+after resolution, against the tenant the account would join (the same `TenantContext` slug the sign-up
+policy is read for), using the policy held in the cached tenant map. With no policy the bucket, the
+key and the numbers are the ones registration had.
+
+Counting per visitor behind a renderer reuses the sign-in check (`TrustedVisitorIp`), and holds all of
+one tenant's visitors under `RateLimiting:Registration:Renderer` (100 in 3600 seconds). A tenant with
+no policy is not counted per visitor, so a leaked renderer key buys nothing there.
+
+**Rejected.** A bot check or a honeypot field (not in 6.0). Counting in the early limiter from the
+request's host or `X-Tenant` header (it names a tenant by a different rule than resolution does, and
+a caller could pick a laxer tenant's limit). A new table for the policy (it is two fields on the tenant
+document, so there is nothing to migrate). A public create route for content types (its own issue).
+
+**What would make it wrong.** A policy that has to differ per route of one tenant. It is one policy per
+tenant today, and Forms is its next reader.

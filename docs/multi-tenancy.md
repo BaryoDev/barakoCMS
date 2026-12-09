@@ -448,6 +448,40 @@ A registration that has to be verified records the tenant on the pending row, an
 reads the policy again: a tenant that stopped taking sign-ups in between spends the token and
 creates nothing.
 
+## How often people may sign up
+
+A tenant's `submission` policy sets the rate limit its registrations are held to, and what they are
+counted by. Set it whole with `PUT /api/tenants/{handle}` (the same route and capability as `signUp`),
+or when the tenant is created:
+
+```json
+{ "name": "Shop", "submission": { "rateLimit": "shop-signups", "partition": "Address" } }
+```
+
+- `rateLimit` is the name of a policy the operator defines under `RateLimiting:Policies` (see
+  `docs/configuration.md`). It has to match exactly, case included, and it has to count by `Ip`, since
+  a sign-up has no user or API key. A name that is not defined, or counts by user or API key, is a 400
+  and nothing is stored. Null or blank clears it. A save that leaves `submission` out leaves it as it is.
+- `partition` is `Address` (the default) or `Tenant`. `Address` counts each client address on its own.
+  Behind a renderer that sends the renderer key (`RateLimiting:Renderer:Key`) and one valid
+  `X-Barako-Visitor-IP`, it counts each visitor on its own, as sign-in does, and holds all of one
+  tenant's visitors under `RateLimiting:Registration:Renderer` (100 in 3600 seconds), so a leaked key
+  cannot spread registrations over made-up addresses. Without the key the header is ignored.
+  `Tenant` counts every registration to the tenant together, whoever sends it. It does nothing while
+  no `rateLimit` is named.
+
+With no `rateLimit`, registration is held to `RateLimiting:Registration` per client address, as it
+was before the policy existed. The default tenant has no tenant document, so it is always on that
+limit. The count is kept per tenant and policy name, so two tenants that name one policy do not share
+a bucket, and it is made once the request is resolved to its tenant: the tenant counted is the one the
+account would join, never one the caller only names elsewhere in the request. Only a tenant that is
+Active has a policy.
+
+If a policy named by a tenant is later removed from configuration, or changed to count by user or API
+key, registration for that tenant falls back to the `RateLimiting:Registration` limit and the host logs
+a warning once. It never answers an error for it. A change is recorded as `tenant.submission_changed`
+in the tenant's log.
+
 ## How members sign in
 
 A tenant's `signIn` rules, set whole with `PUT /api/tenants/{handle}`, are read when a token for
