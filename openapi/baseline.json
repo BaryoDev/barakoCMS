@@ -30262,7 +30262,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "DELETE /api/users/{userId}/passkeys: an administrator holding manage_users removes every passkey\nanother user holds, in every tenant, for someone who lost a device. A user with none still gets 200\nwith removed 0, so the call can be repeated. The checks are those of\nPOST /api/users/{userId}/mfa/reset. Each removal is audited naming the administrator and the\nowner is mailed for each.",
+        "summary": "DELETE /api/users/{userId}/passkeys: an administrator holding manage_users removes every passkey\nanother user holds, in every tenant, for someone who lost a device. A user with none still gets 200\nwith removed 0, so the call can be repeated. The checks are those of\nPOST /api/users/{userId}/mfa/reset. Each removal is audited naming the administrator and the\nowner is mailed once. It ends the user's sessions when it removes any.",
         "tags": [
           "Users"
         ]
@@ -30399,7 +30399,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "DELETE /api/users/{userId}/passkeys/{passkeyId}: an administrator holding manage_users removes one\nof another user's passkeys, in whichever tenant it was registered, for someone who lost a device.\nThe checks are those of POST /api/users/{userId}/mfa/reset. The removal is audited naming\nthe administrator and the owner is mailed. Your own passkeys are removed at /api/auth/passkeys/{id}.",
+        "summary": "DELETE /api/users/{userId}/passkeys/{passkeyId}: an administrator holding manage_users removes one\nof another user's passkeys, in whichever tenant it was registered, for someone who lost a device.\nIt ends the user's sessions, as the MFA reset does. The checks are those of\nPOST /api/users/{userId}/mfa/reset. The removal is audited naming the administrator and the\nowner is mailed. Your own passkeys are removed at /api/auth/passkeys/{id}.",
         "tags": [
           "Users"
         ]
