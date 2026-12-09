@@ -148,6 +148,18 @@ public class WorkflowRun
     /// </remarks>
     public string? ParkedKey { get; set; }
 
+    /// <summary>
+    /// The <see cref="WorkflowWait.Key"/> of the last callback wait of the run that a callback or the
+    /// deadline has ended, or null. It is how a repeat of a callback that already resumed the run is
+    /// found and answered. Recomputed with the attempts, and removed with the run.
+    /// </summary>
+    /// <remarks>
+    /// Indexed on its own, apart from <see cref="ParkedKey"/>: that index is meant for the runs that
+    /// are waiting now. The key is the hash of the address, never the address. A run with two callback
+    /// steps answers a repeat of the first one's address as unknown once the second has ended.
+    /// </remarks>
+    public string? UsedCallbackKey { get; set; }
+
     /// <summary>What <see cref="NextDueAt"/> holds for a run with an attempt that has no wait.</summary>
     /// <remarks>
     /// A fixed moment in the past, not the writing node's clock. The reader compares with its own
@@ -183,7 +195,8 @@ public class WorkflowRun
     public void Recompute()
     {
         NextDueAt = EarliestClaim();
-        ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key;
+        ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key ?? OpenCallbackKey();
+        UsedCallbackKey = UsedCallbackKeyOf();
 
         var undoing = Actions.Any(a => a.Compensation?.Status is CompensationStatus.Pending or CompensationStatus.Running);
         Compensation = CompensationStartedAt is null ? null
@@ -491,15 +504,42 @@ public class WorkflowRun
     /// <returns>True when this call resumed the attempt. False when it was not parked, or was resumed already.</returns>
     internal bool Resume(WorkflowActionAttempt attempt, WorkflowResume reason, DateTimeOffset now)
     {
-        if (attempt.Status != AttemptStatus.Parked || attempt.Wait is not { ResumedBy: null } wait) return false;
+        if (attempt.Wait is not { ResumedBy: null } wait || !CanBeResumed(attempt, wait)) return false;
 
         wait.ResumedBy = reason;
         wait.ResumedAt = now;
-        attempt.Status = AttemptStatus.Pending;
-        attempt.NextAttemptAt = null;
+
+        // A callback can arrive while the step that sent the request is still recording that it did.
+        // That attempt is still Running and stays so: the runner, finding the wait already resumed
+        // when it records the send, puts the attempt back to Pending instead of parking it.
+        if (attempt.Status == AttemptStatus.Parked)
+        {
+            attempt.Status = AttemptStatus.Pending;
+            attempt.NextAttemptAt = null;
+        }
+
         Recompute();
         return true;
     }
+
+    private static bool CanBeResumed(WorkflowActionAttempt attempt, WorkflowWait wait) =>
+        attempt.Status == AttemptStatus.Parked
+        || (attempt.Status == AttemptStatus.Running && wait.Kind == WorkflowWait.CallbackKind);
+
+    /// <summary>
+    /// The key of a callback wait that is open on an attempt that is still sending: the callback may come
+    /// before the send is recorded, and finds the run by this key. Null once a callback has ended it.
+    /// </summary>
+    private string? OpenCallbackKey() =>
+        Actions.Where(a => a.Status == AttemptStatus.Running)
+            .Select(a => a.Wait)
+            .FirstOrDefault(w => w is { Kind: WorkflowWait.CallbackKind, ResumedBy: null } && !string.IsNullOrEmpty(w.Key))?.Key;
+
+    /// <summary>The key of the last callback wait that has been ended, for the answer to a repeat.</summary>
+    private string? UsedCallbackKeyOf() =>
+        Actions.OrderByDescending(a => a.Ordinal)
+            .Select(a => a.Wait)
+            .FirstOrDefault(w => w is { Kind: WorkflowWait.CallbackKind, ResumedBy: not null } && !string.IsNullOrEmpty(w.Key))?.Key;
 
     /// <summary>The error on an attempt skipped because an earlier one set to halt failed.</summary>
     internal const string SkippedAfterHalt =

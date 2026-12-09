@@ -158,6 +158,40 @@ public class WorkflowRunParkedKeyIndexTests
         }
     }
 
+    [Fact]
+    public async Task The_used_callback_key_has_a_partial_index_the_migration_builds_and_the_rollback_drops()
+    {
+        const string used = "mt_doc_workflow_runs_idx_used_callback_key";
+        await EnsureTableAsync();
+        var scratch = NewScratchName();
+        var upSql = Scoped(await MigrationAsync("workflow-run-used-callback-key-index.sql"), scratch);
+        var downSql = Scoped(await MigrationAsync("rollback-workflow-run-used-callback-key-index.sql"), scratch);
+
+        await using var connection = await OpenAsync();
+        try
+        {
+            var live = await IndexesAsync(connection, "public", used);
+            live.Should().HaveCount(1, "core declares this index under this name");
+            live[0].Should().Contain("UsedCallbackKey").And.Contain("IS NOT NULL").And.Contain("tenant_id");
+
+            await PrepareAsync(connection, scratch);
+            await ExecuteAsync(connection, upSql);
+            await ExecuteAsync(connection, upSql);
+
+            var built = await IndexesAsync(connection, scratch, used);
+            built.Should().HaveCount(1);
+            built[0].Replace($"{scratch}.", "public.").Should().Be(live[0]);
+
+            await ExecuteAsync(connection, downSql);
+            await ExecuteAsync(connection, downSql);
+            (await IndexesAsync(connection, scratch, used)).Should().BeEmpty();
+        }
+        finally
+        {
+            await ExecuteAsync(connection, $"DROP SCHEMA IF EXISTS {scratch} CASCADE");
+        }
+    }
+
     private static async Task<System.Text.Json.JsonDocument> ReadAsync(NpgsqlConnection connection, string schema, string id)
     {
         await using var command = new NpgsqlCommand($"select data::text from {schema}.{Table} where id = '{id}'", connection);

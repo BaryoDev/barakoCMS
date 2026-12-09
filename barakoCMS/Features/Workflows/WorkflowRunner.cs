@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using JasperFx;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -928,7 +929,8 @@ internal sealed class WorkflowRunner(
     /// </remarks>
     private async Task<Outcome> WithinWaitBoundAsync(IQuerySession session, Outcome outcome, CancellationToken ct)
     {
-        if (outcome.Status != AttemptStatus.Parked) return outcome;
+        // A callback wait was counted before its request went out, which is when it could still be refused.
+        if (outcome.Status != AttemptStatus.Parked || outcome.Wait?.Kind == WorkflowWait.CallbackKind) return outcome;
 
         var limit = WorkflowWaitLimits.MaxWaitingRuns(config);
         var waiting = await session.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked, ct);
@@ -1323,7 +1325,10 @@ internal sealed class WorkflowRunner(
 
             Stamp(resolved, run, idempotencyKey, attemptsSoFar, undo ? attempt.Ordinal : null);
 
-            var result = await handler.RunAsync(ContextOf(run, attempt, undo, tenantId, resolved, content, outputs), ct);
+            var minted = await MintCallbackAsync(scope.ServiceProvider, run, attempt, undo, tenantId, resolved, ct);
+            if (minted is { Handoff: null }) return NotSent(timer, minted);
+
+            var result = await handler.RunAsync(ContextOf(run, attempt, undo, tenantId, resolved, content, outputs, minted?.Handoff), ct);
             timer.Stop();
 
             return OutcomeOf(result, undo, attempt, variables.Notes, staging, timer.ElapsedMilliseconds);
@@ -1338,6 +1343,27 @@ internal sealed class WorkflowRunner(
             timer.Stop();
             return Crashed(ex, actionType, run, timer.ElapsedMilliseconds);
         }
+    }
+
+    /// <summary>
+    /// For a Request step that waits for a callback and has not yet been called back, mints the address and
+    /// commits its hash before the request goes out. Null for every other step, and for the second half of
+    /// one that has been called back.
+    /// </summary>
+    private async Task<CallbackAttempts.Minted?> MintCallbackAsync(
+        IServiceProvider scope, WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId,
+        Dictionary<string, string> resolved, CancellationToken ct) =>
+        undo || !CallbackAttempts.WantsCallback(attempt.ActionType, resolved) || CallbackAttempts.IsResumed(attempt)
+            ? null
+            : await CallbackAttempts.MintAsync(
+                scope.GetRequiredService<IDocumentStore>(), config, tenantId, run.Id, attempt.Ordinal, _node, resolved, ct,
+                allowPlainHttp: scope.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.IsDevelopment() == true);
+
+    /// <summary>The failure of a step that refused to send, because its callback address could not be minted.</summary>
+    private static Outcome NotSent(Stopwatch timer, CallbackAttempts.Minted minted)
+    {
+        timer.Stop();
+        return new Outcome(AttemptStatus.Failed, minted.Refusal, timer.ElapsedMilliseconds, Retryable: minted.Retryable);
     }
 
     private static Outcome OutcomeOf(
@@ -1360,7 +1386,8 @@ internal sealed class WorkflowRunner(
 
     private static WorkflowContext ContextOf(
         WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId, Dictionary<string, string> resolved,
-        barakoCMS.Models.Content content, IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> outputs) => new()
+        barakoCMS.Models.Content content, IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> outputs,
+        CallbackHandoff? handoff = null) => new()
     {
         Parameters = resolved,
         Content = content,
@@ -1370,6 +1397,7 @@ internal sealed class WorkflowRunner(
         RunAs = run.RunAsUserId,
         Resumed = undo ? null : attempt.Wait?.ResumedBy,
         Wait = undo || attempt.Wait?.ResumedBy is null ? null : attempt.Wait,
+        Callback = handoff,
     };
 
     /// <summary>
@@ -1552,6 +1580,17 @@ internal sealed class WorkflowRunner(
             DurationMs = outcome.ElapsedMs,
         });
 
+        if (outcome.Status == AttemptStatus.Parked && CallbackAttempts.ResumedBeforeParking(attempt, outcome.Wait!))
+        {
+            // The callback came in while the request was still being recorded. The wait is over, so the
+            // step is called again for its second half and the run does not park.
+            attempt.Status = AttemptStatus.Pending;
+            attempt.Retryable = null;
+            attempt.NextAttemptAt = null;
+            attempt.CompletedAt = null;
+            return;
+        }
+
         if (outcome.Status == AttemptStatus.Parked)
         {
             // The wait began when the step started, so a signal that came in while the step was
@@ -1564,6 +1603,8 @@ internal sealed class WorkflowRunner(
             attempt.CompletedAt = null;
             return;
         }
+
+        CallbackAttempts.Settle(attempt, outcome.Status);
 
         if (outcome.Status == AttemptStatus.Failed
             && outcome.Retryable

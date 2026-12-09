@@ -279,6 +279,12 @@ cancels the runs that are waiting on a `Wait` step before it drops the index, be
 without the step does not know the `Parked` status and would leave them stuck. Read its header for
 what is lost, and apply it with the API stopped.
 
+`migrations/6.0.0/workflow-run-used-callback-key-index.sql` adds the index a repeat of a workflow
+callback is found by, and its rollback only drops it. A release without the callback step runs a
+`Request` step that names `ResumeOn` as a plain request, so take `ResumeOn` out of such workflows
+before the older build starts. The runs waiting on a callback are ended by the parked-key rollback
+above.
+
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
 run parked by a newer node is not resumed by it.

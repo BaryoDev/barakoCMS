@@ -426,6 +426,7 @@ public class PrivateSiteModeTests
         ("/ofrep/", true, "feature flag evaluation: flags, no content"),
         ("/api/feature-flags", false, "feature flag evaluation: flags, no content"),
         ("/api/client-errors", false, "a write of client error reports"),
+        ("/api/workflow-callbacks/", true, "an outside service resumes a waiting run with a one-time id; it reads no content and answers the same 404 for any id it does not hold"),
         ("/api/renderer/blocks/schema", false, "a write guarded by the renderer key"),
         ("/api/_test/", true, "test host only"),
         ("/api/probe/", true, "the suite's contract-only probe module (#972): answers pong, no content"),

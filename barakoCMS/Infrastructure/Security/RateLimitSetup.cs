@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
 namespace barakoCMS.Infrastructure.Security;
@@ -120,6 +121,11 @@ internal static class RateLimitSetup
 
     /// <summary>The by-host lookup. Not configurable, like <c>tls-ask</c>.</summary>
     public const string ByHostPolicy = "by-host";
+
+    /// <summary>
+    /// The anonymous callback route a Request step hands its work to. Not configurable, like <c>by-host</c>.
+    /// </summary>
+    public const string WorkflowCallbackPolicy = "workflow-callback";
     public const string LookupPolicy = "public-lookup";
 
     public const int MaxPolicyNameLength = 64;
@@ -148,6 +154,7 @@ internal static class RateLimitSetup
         [EmailPreviewPolicy] = null,
         [DomainVerifyPolicy] = null,
         [ByHostPolicy] = null,
+        [WorkflowCallbackPolicy] = null,
     };
 
     private static readonly RateLimitWindow OptInDefaults = new(0, 60, 0);
@@ -219,6 +226,17 @@ internal static class RateLimitSetup
     /// site it serves, counted by the visitor it names.
     /// </summary>
     public static readonly RateLimitWindow ByHost = new(60, 60, 0);
+
+    /// <summary>
+    /// Fixed: 120 a minute for each client address and bucket. There are <see cref="WorkflowCallbackBuckets"/>
+    /// tenant buckets plus one bucket for a value that is not shaped like a tenant, so 65 keys per address
+    /// in a multi-tenant deployment (one in a single-tenant one). A caller that varies the tenant segment
+    /// gets at most 65 times 120 a minute. The id in the address is 32 random
+    /// bytes, so this bounds load and wasted lookups, not guessing. An outside service reports each
+    /// finished piece of work with one post, and one that finishes more than this in a minute from one
+    /// address is told to slow down and retries.
+    /// </summary>
+    public static readonly RateLimitWindow WorkflowCallback = new(120, 60, 0);
 
     /// <summary>How many buckets the asked names are spread over, which bounds the limiter's partitions.</summary>
     public const int TlsAskBuckets = 4096;
@@ -309,6 +327,7 @@ internal static class RateLimitSetup
         options.AddPolicy(DomainVerifyPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter($"domain-verify|{ClientIp(context)}", _ => Options(DomainVerify)));
 
+        AddWorkflowCallbackPolicy(options);
         options.AddPolicy(TlsAskPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter(TlsAskPartitionKey(context), _ => Options(TlsAsk)));
 
@@ -588,6 +607,36 @@ internal static class RateLimitSetup
 
     private static RateLimitPartition<string> AuthIpPartition(HttpContext context, RateLimitWindow window) =>
         RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
+
+    private static void AddWorkflowCallbackPolicy(RateLimiterOptions options) =>
+        options.AddPolicy(WorkflowCallbackPolicy, context =>
+            RateLimitPartition.GetFixedWindowLimiter(WorkflowCallbackPartitionKey(context), _ => Options(WorkflowCallback)));
+
+    /// <summary>The number of buckets the tenants of the callback route are spread over.</summary>
+    internal const int WorkflowCallbackBuckets = 64;
+
+    /// <summary>
+    /// The bucket of a callback: the tenant it names, folded into a fixed number of buckets, and the caller.
+    /// </summary>
+    /// <remarks>
+    /// The route is anonymous and the tenant is whatever the caller wrote, so a key per slug would give a
+    /// caller as many limiters as it can invent slugs, and varying the slug would dodge the limit. A value
+    /// that is not shaped like a tenant goes to one bucket of its own, a single-tenant deployment has one
+    /// key, and a made-up slug lands in one of <see cref="WorkflowCallbackBuckets"/> buckets, so the
+    /// limiters one caller can make are bounded. The string hash is seeded per process, so which tenants
+    /// share a bucket cannot be worked out in advance.
+    /// </remarks>
+    internal static string WorkflowCallbackPartitionKey(HttpContext context)
+    {
+        var tenant = context.Request.RouteValues.TryGetValue("tenant", out var named) ? named?.ToString() : null;
+        var multi = context.RequestServices?.GetService<barakoCMS.Infrastructure.Multitenancy.TenancyOptions>()?.IsMulti == true;
+
+        var bucket = !multi ? "single"
+            : !barakoCMS.Features.Workflows.Callbacks.CallbackIds.LooksLikeTenant(tenant) ? "not-a-tenant"
+            : ((uint)tenant!.ToLowerInvariant().GetHashCode(StringComparison.Ordinal) % WorkflowCallbackBuckets).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return $"workflow-callback|{bucket}|{ClientIp(context)}";
+    }
 
     /// <summary>
     /// The bucket of the name a TLS ask is about, not of the caller: a flood of made-up names then

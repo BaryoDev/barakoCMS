@@ -9,6 +9,9 @@ namespace barakoCMS.Models;
 /// A run can have one open wait at a time, since its steps run in order. The run is found again by
 /// <see cref="Kind"/> and <see cref="Key"/>, which is why a trigger puts the thing it watches in
 /// <see cref="Key"/>: an entry id, an order number, a ticket reference.
+///
+/// A <see cref="CallbackKind"/> wait keeps the SHA-256 of its callback id in <see cref="Key"/>, and the
+/// id itself is never stored.
 /// </remarks>
 public sealed class WorkflowWait
 {
@@ -17,6 +20,12 @@ public sealed class WorkflowWait
 
     /// <summary>The most characters <see cref="Description"/> may hold.</summary>
     public const int MaxDescriptionLength = 300;
+
+    /// <summary>
+    /// The <see cref="Kind"/> of a wait for a callback: a Request step that handed its work to an outside
+    /// service and waits for that service to post back to the address minted for the send.
+    /// </summary>
+    public const string CallbackKind = "Callback";
 
     /// <summary>
     /// Which trigger this wait belongs to, as <see cref="barakoCMS.Features.Workflows.IWorkflowWaitTrigger.Kind"/>
@@ -53,6 +62,12 @@ public sealed class WorkflowWait
 
     /// <summary>When the run was resumed. Null while it is waiting.</summary>
     public DateTimeOffset? ResumedAt { get; set; }
+
+    /// <summary>
+    /// For a <see cref="CallbackKind"/> wait, the values read from the callback's body, by output name,
+    /// kept until the step records its outcome. Null for every other wait. Never served over the API.
+    /// </summary>
+    public Dictionary<string, string>? Received { get; set; }
 }
 
 /// <summary>Why a parked step was resumed.</summary>

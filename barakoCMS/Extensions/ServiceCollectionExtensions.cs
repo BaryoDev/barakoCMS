@@ -1308,6 +1308,15 @@ public static class ServiceCollectionExtensions
                 idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
                 idx.Predicate = "(data ->> 'ParkedKey') is not null";
             })
+            // A repeat of a callback that already resumed a run is found by this key.
+            // migrations/6.0.0/workflow-run-used-callback-key-index.sql creates the index in an existing
+            // database. Partial, so only the runs that had a callback step carry an entry.
+            .Index(x => x.UsedCallbackKey, idx =>
+            {
+                idx.Name = "mt_doc_workflow_runs_idx_used_callback_key";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'UsedCallbackKey') is not null";
+            })
             .WithRunCountIndexes();
         options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
     }
@@ -1997,6 +2006,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.WaitAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryStateWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.WorkflowWaits>();
+        services.AddScoped<barakoCMS.Features.Workflows.Callbacks.Receive.CallbackReceiver>();
         services.AddScoped<barakoCMS.Core.Interfaces.IWorkflowWaits>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowWaits>());
         services.AddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowActionRegistrations(services, sp));
 

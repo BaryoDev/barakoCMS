@@ -26,7 +26,7 @@ public class RequestResponseLoggingMiddleware(
 
             logger.Log(level, "HTTP {Method} {Path} responded {StatusCode} in {Elapsed:0.0000}ms",
                 LogSafe.Value(context.Request.Method),
-                LogSafe.Value(context.Request.Path),
+                LogSafe.Path(context.Request.Path.Value),
                 statusCode,
                 sw.Elapsed.TotalMilliseconds);
         }
@@ -36,7 +36,7 @@ public class RequestResponseLoggingMiddleware(
             metrics.TrackRequest(500, sw.Elapsed.TotalMilliseconds);
             logger.LogError(ex, "HTTP {Method} {Path} failed in {Elapsed:0.0000}ms",
                 LogSafe.Value(context.Request.Method),
-                LogSafe.Value(context.Request.Path),
+                LogSafe.Path(context.Request.Path.Value),
                 sw.Elapsed.TotalMilliseconds);
 
             throw; // Re-throw so upstream error handlers catch it

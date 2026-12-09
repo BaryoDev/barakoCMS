@@ -229,18 +229,28 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
     /// <summary>
     /// Resumes the parked attempt of one run when <paramref name="accepts"/> says its wait is the one.
     /// </summary>
+    /// <remarks>
+    /// A callback uses it too, through <c>Callbacks.CallbackReceiver</c>: its wait is an ordinary wait of
+    /// the attempt, found by its key, and the values read from the callback's body are put on it by
+    /// <paramref name="stamp"/> in the same write that ends the wait. A callback wait can be ended while
+    /// the attempt is still Running, when the callback arrives before the step has recorded its send.
+    /// </remarks>
+    /// <param name="stamp">Called on the wait of the attempt this call resumes, before it is saved.</param>
     /// <returns>True only for the call whose write landed.</returns>
-    internal async Task<bool> ResumeAsync(Guid runId, WorkflowResume why, Func<WorkflowWait, bool> accepts, CancellationToken ct)
+    internal async Task<bool> ResumeAsync(
+        Guid runId, WorkflowResume why, Func<WorkflowWait, bool> accepts, CancellationToken ct, Action<WorkflowWait>? stamp = null)
     {
         for (var tries = 0; tries < Tries; tries++)
         {
             await using var session = store.LightweightSession(scope.TenantId);
 
             var run = await session.LoadAsync<WorkflowRun>(runId, ct);
-            var attempt = run?.Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked);
+            var attempt = run?.Actions.FirstOrDefault(a => a.Wait is { } w && IsOpen(a, w) && accepts(w));
 
-            if (run is null || attempt?.Wait is not { } wait || !accepts(wait)) return false;
+            if (run is null || run.CancelledAt is not null || attempt?.Wait is not { } wait) return false;
             if (!run.Resume(attempt, why, DateTimeOffset.UtcNow)) return false;
+
+            stamp?.Invoke(wait);
 
             session.Update(run);
 
@@ -258,6 +268,10 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
 
         return false;
     }
+
+    private static bool IsOpen(WorkflowActionAttempt attempt, WorkflowWait wait) =>
+        attempt.Status == AttemptStatus.Parked
+        || (attempt.Status == AttemptStatus.Running && wait.Kind == WorkflowWait.CallbackKind);
 
     /// <summary>
     /// Asks the trigger whether the wait a run has just parked on is already met, and resumes the run

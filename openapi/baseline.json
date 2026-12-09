@@ -10916,6 +10916,15 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesWorkflowsCallbacksReceiveResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "received": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesWorkflowsCreateWorkflowRequest": {
         "additionalProperties": false,
         "description": "A workflow as a caller writes it, rather than as it is stored.",
@@ -30774,6 +30783,64 @@
         "summary": "The delivery log, newest first.",
         "tags": [
           "WebhookDeliveries"
+        ]
+      }
+    },
+    "/api/workflow-callbacks/{tenant}/{id}": {
+      "post": {
+        "description": "The one-time address of a Request step's send. The first valid post resumes the run and a repeat answers 200.",
+        "operationId": "barakoCMSFeaturesWorkflowsCallbacksReceiveEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsCallbacksReceiveResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "413": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "Resume a waiting workflow run from a callback.",
+        "tags": [
+          "Workflows"
         ]
       }
     },

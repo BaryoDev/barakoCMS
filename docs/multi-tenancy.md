@@ -272,7 +272,7 @@ failed request and not the 404.
 
 **These routes answer without a tenant**, and nothing else does. The list is in
 `Infrastructure/Multitenancy/TenantlessRoutes.cs`, so a new route is refused until it is added.
-Apart from `/api/auth/*`, each is allowed for `GET` and `HEAD` only:
+Apart from `/api/auth/*` and the workflow callback, each is allowed for `GET` and `HEAD` only:
 
 | Route | Why |
 | --- | --- |
@@ -282,10 +282,11 @@ Apart from `/api/auth/*`, each is allowed for `GET` and `HEAD` only:
 | `GET /api/tenants/by-host/{host}` | how a renderer learns the tenant |
 | `GET /api/tenants/{handle}/public` | how a sign-in page learns the tenant. It reads the registry on the `default` slug, then that tenant's published site entry |
 | `GET /api/tenants/tls-ask` | how a reverse proxy asks whether to get a certificate for a host |
+| `POST /api/workflow-callbacks/{tenant}/{id}` | an outside service answers a workflow step and names no tenant header. The tenant is the one in the address, found registered and active before a session is opened for it, and any other tenant's id answers the same 404 |
 | `/api/auth/*` | identity is stored once for the deployment, and a provider redirects a social sign-in to one fixed address |
 
 They run on the `default` slug whatever the request named, so a slug nobody registered never
-reaches a session or an audit row through them. The public profile route opens one more session,
+reaches a session or an audit row through them. The public profile route and the workflow callback open one more session,
 for the tenant the registry returned, and only after finding it registered and active. A CORS preflight (`OPTIONS` with `Origin` and
 `Access-Control-Request-Method`) is let through as well, since a browser sends it without
 `X-Tenant`; the CORS middleware answers it and no endpoint runs.

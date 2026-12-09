@@ -476,6 +476,66 @@ public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
 
 The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed. A trigger whose `ChecksCurrentState` is true is asked once per expected value for one signal, and the call resumes at most 50 runs and hands the rest to the runner as above, so it is safe to call from a projection. A trigger trusted on the value cannot be asked later, so the call resumes every run that matches, a page at a time, in the caller's time.
 
+## Hand off and resume
+
+A `Request` step can hand its work to another service and wait for the answer. The step sends its request, parks the run, and the run goes on when that service posts to a one-time address minted for that send. It is how a workflow starts a render, a review or a payment at a provider that answers later, without a step that polls.
+
+```json
+{ "Type": "Request", "Capture": ["receipt"], "Parameters": {
+    "Request": "start-render", "ResumeOn": "callback", "Timeout": "24h" } }
+```
+
+The request definition puts the address where the provider will read it, in the body or a header:
+
+```json
+{ "BodyTemplate": "{\"job\":\"{{Title}}\",\"notify\":\"{{callback.url}}\"}",
+  "Outputs": { "receipt": "$.receipt" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `ResumeOn` | `callback`. Without it the step is a plain `Request`, exactly as before. Any other value is refused at save. |
+| `Timeout` | Required with `ResumeOn`. A whole number and `m`, `h` or `d`, at least 1 minute and at most 30 days, as a `Wait` has. It is also when the address stops working. Refused at save without `ResumeOn`. |
+| `OnTimeout` | Optional. A list of child actions run when the deadline passes first, as a `Wait` has. Without it the step fails for good with the timeout as the reason. |
+
+`{{callback.url}}` is the whole address and `{{callback.id}}` is the id in it. They are filled in only in the body and in a header, never in the path, where a URL is logged, and only for a step with `ResumeOn`. The address is `POST {App:BaseUrl}/api/workflow-callbacks/{tenant}/{id}`, so the deployment needs `App:BaseUrl` set to its public `https` URL (`http` is accepted only in Development, since the id travels in clear text), and a step without it fails before it sends.
+
+What the step does:
+
+- Before it sends, the step mints the id (32 random bytes, 43 characters) and saves its SHA-256 and its deadline on the attempt. The id itself is never stored. A callback that arrives before the send has finished recording its answer finds the wait and is kept.
+- When the provider answers 2xx, the attempt becomes `Parked` and the run `Parked`, through the same park a `Wait` uses, holding no lease and surviving a restart. If the send fails, the wait is dropped, which voids the address, and the retry mints a new one.
+- The callback is the signal. It resumes the run with one write of the run, the same write the deadline claim and a `Wait`'s signal use, so a callback and the deadline racing, two callbacks at once, and two nodes resume the run once. The step then finishes without sending again and succeeds with the outputs read from the callback body. Retrying a step that is waiting is refused, as for a `Wait`.
+- A request with no `ResumeOn` and collection sync do not change.
+
+The route is anonymous. The id is the credential. It is checked like this:
+
+| What was posted | Answer |
+| --- | --- |
+| The first valid post | 200 `{"received":true}`. The run resumes. |
+| A repeat of it, while the run still holds the wait | 200, nothing changes. A sender retrying after a lost answer stops. |
+| An id that was never minted, belongs to another tenant, has expired, was voided by a retry, or belongs to a cancelled run. An id with a path separator, a non-base64 id and one over 43 characters too | 404, the same empty body for all of them. The id is hashed and the hash is looked up in the tenant's own partition whatever its shape, so the work done does not say which case it was. |
+| A body over 64 KB | 413. The run keeps waiting. |
+| A body that is not JSON, when the step reads outputs | 400. The run keeps waiting. |
+| An output that is missing, longer than 2000 characters, or holds the id, or a step that keeps more than 20 outputs | 422 naming the output. The run keeps waiting, and the service can post again. |
+| The run was being changed by something else and kept changing | 503 with `Retry-After`. Nothing changed. |
+
+Outputs are read from the JSON body by the paths the request definition declares, in the form a `Request` step's response outputs use, at most 20 outputs of 2000 characters each. They are readable by the next step as `{{actions.N.receipt}}` when the step lists them in `Capture`. Nothing else of the body is stored. The repeat-200 answer is found by the hash of the address, kept on the run (`UsedCallbackKey`, in its own index from `migrations/6.0.0/workflow-run-used-callback-key-index.sql`) and removed with the run, so only the latest used address of a run answers a repeat with 200. A workflow with two callback steps answers a repeat of the first step's address with 404 once the second step's callback has ended.
+
+The address is a secret and is redacted wherever the request leaves a copy. The application's own request log writes the path of a callback with the id as `{id}`. A reverse proxy's access log still holds the whole path, so treat that log like any other secret in a URL, or drop the query and path of this route from it. A log enricher also rewrites the `RequestPath` property ASP.NET Core attaches to every event logged during a request, and a `Path` property that holds a callback address, so the host's own lines (such as `Request starting`, which is logged only if an operator raises the `Microsoft` level from its default of `Warning` to `Information`) carry `{id}` too. The built-in console and file sinks write the message only, with no properties; a JSON or other structured sink an operator adds writes the rewritten values. The delivery row (`GET /api/connector-deliveries`), the execution log and the run view hold the hash or nothing, and the row's URL, headers and response body are scrubbed of the id even when the service echoes it back. The run view gives the wait's `kind`, `description` and `deadline`, never its key.
+
+`Request` has `onFailure` `Continue` by default, so a deadline with no `OnTimeout` lets the steps after it run. Set `onFailure` to `Halt` on the step to stop the run instead.
+
+Bounds:
+
+| Bound | Where | What happens |
+| --- | --- | --- |
+| Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
+| `Workflows:MaxWaitingRuns`, default 1000 per tenant, shared with `Wait` | Before the send | The step fails without sending, with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff. The bound is soft: the count and the save are not one atomic step, and a step that has sent but not yet parked is not counted, so runs that start at the same moment can pass it by as many as the runners work on at once. |
+| 120 callbacks a minute for each caller address and bucket (`workflow-callback`, fixed) | The route | 429. The tenant in the address falls into one of 64 buckets, and a value that is not shaped like a tenant into a 65th of its own (a single-tenant deployment has one key). A caller that varies the slug gets at most 65 times the limit, not an unbounded number. |
+| Body 64 KB, 20 outputs of 2000 characters | The route | As in the table above. |
+
+A `Request` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
+
 ## Watching the runner
 
 The queue and the runner publish to `/metrics`, the Prometheus endpoint, which needs
