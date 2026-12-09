@@ -85,7 +85,7 @@ fi
 # installs vector in schema extensions, so a dump that has it in public would restore a column typed
 # public.vector(n) into a database that has no public.vector.
 if [ "$AS_APP_ROLE" = 1 ] && gunzip -c "$BACKUP_FILE" 2>/dev/null | head -n 500 \
-    | grep -Eq '^CREATE EXTENSION (IF NOT EXISTS )?vector WITH SCHEMA public;'; then
+    | grep -E '^CREATE EXTENSION (IF NOT EXISTS )?vector WITH SCHEMA public;' >/dev/null; then
   echo "WARNING: this backup has the vector extension in schema public. The restore installs it in schema"
   echo "extensions, so a table with a vector column will fail to restore. Take the backup again after"
   echo "ALTER EXTENSION vector SET SCHEMA extensions; on the source. See docs/backup-and-restore.md."
