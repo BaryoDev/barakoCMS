@@ -1337,3 +1337,31 @@ wrong role. That is why handover tells the client which role reviews and which p
 
 **What would make it wrong.** A client who needs to review a model change with real visitors on the
 old model still running. That wants a second environment, and would be a new decision.
+
+## D39. Behind a renderer, sign-in is limited and device-checked per visitor
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #1542.
+
+A renderer such as barakoPress signs viewers in from its own address. Counted by socket address, all
+the viewers of its sites shared one sign-in bucket, and the device gate saw one device for all of
+them. A request that carries the renderer key (`RateLimiting:Renderer:Key`) and one valid
+`X-Barako-Visitor-IP` is now counted per visitor against `RateLimiting:Auth`, under a ceiling for the
+whole renderer (`RateLimiting:Auth:Renderer`, 100 in 900 seconds), and the device gate judges and
+records the visitor's address in place of the renderer's. With the key and no valid visitor, nothing
+is recorded and the device checked matches nothing stored. Without the key the request is direct.
+
+**Why a default changes.** Section 3 says a default keeps today's behaviour, and this one does not
+for a deployment that already sets the renderer key: its sign-in is counted per visitor, and its
+device checks use the visitor. Leaving it off until opted in would keep the shared bucket and the
+shared device for the deployments that have the problem, and the key is already the opt-in: it is set
+only where a renderer exists. A deployment with no key sees no change.
+
+**Rejected.** Counting the renderer's visitors by the socket address with a larger limit (a leaked
+key or one noisy viewer still spends everyone's budget). Trusting the renderer's address as a device
+(one visitor's sign-in would vouch for every visitor of that renderer). Reading `X-Forwarded-For`
+(a caller chooses it).
+
+**What would make it wrong.** A renderer that cannot name its visitor's address. Then every request is
+the key with no visitor: it is counted by socket address as before, and no device is ever remembered,
+so each password sign-in on a deployment that enforces device approval asks for approval.
+

@@ -32,6 +32,25 @@ public static class ImportLimits
 
     public const string KeepSheetsKey = "Import:KeepSheets";
 
+    public const string MaxSheetRowsKey = "Import:MaxSheetRows";
+
+    public const int DefaultMaxSheetRows = 50_000;
+
+    public const string InlineRowsKey = "Import:InlineRows";
+
+    public const int DefaultInlineRows = 500;
+
+    public const string MaxReportedErrorsKey = "Import:MaxReportedErrors";
+
+    public const int DefaultMaxReportedErrors = 500;
+
+    public const string JobRetentionDaysKey = "Import:JobRetentionDays";
+
+    public const int DefaultJobRetentionDays = 7;
+
+    /// <summary>Rows one background batch writes, each batch in a transaction of its own.</summary>
+    public const int BackgroundBatchRows = 200;
+
     /// <summary>Largest spreadsheet <c>POST /api/import/spreadsheet</c> reads. Default 10 MB.</summary>
     public static long MaxUploadBytes(IConfiguration configuration) =>
         configuration.GetValue<long?>(MaxUploadBytesKey) is > 0 and var bytes ? bytes : DefaultMaxUploadBytes;
@@ -57,6 +76,28 @@ public static class ImportLimits
     /// </summary>
     public static bool KeepSheets(IConfiguration configuration) =>
         configuration.GetValue<bool?>(KeepSheetsKey) ?? true;
+
+    /// <summary>
+    /// Most rows an analyzed sheet may use, the header included, and so the most a background import
+    /// may create. Analyze refuses a larger sheet. Default 50,000.
+    /// </summary>
+    public static int MaxSheetRows(IConfiguration configuration) =>
+        configuration.GetValue<int?>(MaxSheetRowsKey) is > 0 and var rows ? rows : DefaultMaxSheetRows;
+
+    /// <summary>
+    /// Data rows up to which an import by sheet id runs inside the request, as it always did. Past
+    /// it the import runs in the background. Default 500, the size of the analyze preview.
+    /// </summary>
+    public static int InlineRows(IConfiguration configuration) =>
+        configuration.GetValue<int?>(InlineRowsKey) is > 0 and var rows ? rows : DefaultInlineRows;
+
+    /// <summary>Rows with an error one job lists. The count of failed rows is never cut. Default 500.</summary>
+    public static int MaxReportedErrors(IConfiguration configuration) =>
+        configuration.GetValue<int?>(MaxReportedErrorsKey) is > 0 and var errors ? errors : DefaultMaxReportedErrors;
+
+    /// <summary>How long a finished job stays readable. Default 7 days.</summary>
+    public static int JobRetentionDays(IConfiguration configuration) =>
+        configuration.GetValue<int?>(JobRetentionDaysKey) is > 0 and var days ? days : DefaultJobRetentionDays;
 
     /// <summary>The configured limit, or the default when it is missing or not positive.</summary>
     public static int MaxRecords(IConfiguration configuration)

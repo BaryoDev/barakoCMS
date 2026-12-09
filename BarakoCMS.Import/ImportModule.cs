@@ -20,7 +20,7 @@ public sealed class ImportModule : IBarakoModule
 
     public string? PackageVersion => ModuleMetadata.VersionOf(GetType());
 
-    public int HttpContractVersion => 1;
+    public int HttpContractVersion => 2;
 
     public string? Category => ModuleCategory.Content;
 
@@ -35,10 +35,16 @@ public sealed class ImportModule : IBarakoModule
         services.AddHostedService<StoredSheetSweepService>();
 
     /// <summary>
-    /// The kept sheet, one per tenant row. A database that existed before this release needs
-    /// migrations/6.0.0/import-stored-sheets.sql, so db-assert passes before the deploy.
+    /// The kept sheet and the background import job, both per tenant. A database that existed before
+    /// this release needs migrations/6.0.0/import-stored-sheets.sql and import-jobs.sql, so db-assert
+    /// passes before the deploy.
     /// </summary>
-    public void ConfigureSchema(IModuleSchema schema) =>
+    public void ConfigureSchema(IModuleSchema schema)
+    {
+        schema.For<ImportJob>()
+            .DocumentAlias("import_jobs")
+            .MultiTenanted();
+
         schema.For<StoredSheet>()
             .DocumentAlias("import_stored_sheets")
             .MultiTenanted()
@@ -46,6 +52,7 @@ public sealed class ImportModule : IBarakoModule
             .Index(x => x.ExpiresAt, PerTenantIndex("mt_doc_import_stored_sheets_idx_expires_at_tenant"))
             // The owner's own sheets, newest first, which is what the per owner limit evicts from.
             .Index(x => new { x.OwnerUserId, x.CreatedAt }, PerTenantIndex("mt_doc_import_stored_sheets_idx_owner_created_at_tenant"));
+    }
 
     private static Action<Marten.Schema.ComputedIndex> PerTenantIndex(string name) => idx =>
     {

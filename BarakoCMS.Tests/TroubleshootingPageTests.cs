@@ -38,6 +38,7 @@ public sealed class TroubleshootingPageTests
         "JwtKeyGuard.cs",
         "KeyRing.cs",
         "RateLimitSetup.cs",
+        "RendererAwareDeviceGate.cs",
         "SecretFiles.cs",
     ];
 

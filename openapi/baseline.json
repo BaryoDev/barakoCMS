@@ -11265,6 +11265,80 @@
         },
         "type": "object"
       },
+      "BarakoCMSImportFeaturesImportJobStatusJobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "created": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "dataRows": {
+            "description": "Rows below the header that hold a value, which is what the job writes.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "The first refused rows, each with the zero-based sheet row analyze numbers and the reasons.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSImportFeaturesBulkCreateResponse_RowError"
+            },
+            "type": "array"
+          },
+          "errorsTruncated": {
+            "description": "True when more rows were refused than errors lists.",
+            "type": "boolean"
+          },
+          "failed": {
+            "description": "Every row refused so far. errors lists only the first ones.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "finishedAt": {
+            "description": "Null until the job has completed, failed or stopped.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "message": {
+            "description": "Why the job failed or stopped, or that a batch failed and it will try again. Null otherwise.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rowsDone": {
+            "description": "Rows read so far, written or refused. created plus failed.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "skippedBlankRows": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "Queued, Running, Completed, Failed or Stopped.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSImportFeaturesImportJobStatusRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSImportFeaturesImportSheetRequest": {
         "additionalProperties": false,
         "description": "Multipart form: the file in file, or the id of a kept one in sheetId, and these as form fields.",
@@ -11327,10 +11401,21 @@
             "format": "int32",
             "type": "integer"
           },
+          "jobId": {
+            "description": "Set when the import runs in the background, in an answer of 202. Nothing is written yet, so\ncreated and failed are 0. Read the job at StatusUrl.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
           "skippedBlankRows": {
             "description": "Rows below the header with every cell blank. Skipped, and counted here.",
             "format": "int32",
             "type": "integer"
+          },
+          "statusUrl": {
+            "description": "Where to read the job, GET /api/import/jobs/{id}. Set with JobId.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -22305,9 +22390,50 @@
         ]
       }
     },
+    "/api/import/jobs/{id}": {
+      "get": {
+        "description": "Only the user who started the job reads it, in the tenant it ran in. An id that is unknown, not a\nguid, another user's or another tenant's answers the same 404, so a caller cannot tell which of\nthem it holds. No permission on the content type is asked: a user who lost the right to create\nstill sees that the job stopped, and why.",
+        "operationId": "BarakoCMSImportFeaturesImportJobStatusEndpoint",
+        "parameters": [
+          {
+            "description": "The jobId that POST /api/import/spreadsheet answered with.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSImportFeaturesImportJobStatusJobResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/import/jobs/{id}: how far a background import got, and which rows it refused.",
+        "tags": [
+          "Import"
+        ]
+      }
+    },
     "/api/import/spreadsheet": {
       "post": {
-        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.",
+        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.\n            \nA kept sheet with more than InlineRowsKey data rows, and no dry run,\nis imported in the background instead: the request validates the mapping, hands the sheet to an\nImportJob and answers 202 with its id, and the job writes in batches. The same limits\napply, except that the row limit is MaxSheetRowsKey and not\nMaxRecordsKey. A background import is not all or nothing, since its\nbatches commit one by one: a refused row is reported on the job and the rest are written.",
         "operationId": "BarakoCMSImportFeaturesImportSheetEndpoint",
         "requestBody": {
           "content": {
@@ -22323,7 +22449,7 @@
           "x-position": 1
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -22331,7 +22457,7 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Accepted"
           },
           "401": {
             "description": "Unauthorized"
