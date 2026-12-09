@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests;
 /// Every test runs the sweep on a fixed clock, scoped to the tenants it made, so a pass cannot touch
 /// what another test owns. Every assertion about what is gone first asserts that it existed.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TimedPurgeSweepTests(IntegrationTestFixture fixture) : IAsyncLifetime
 {
     // Roles are swept over the whole deployment, so a role one test keeps would be erased, and
