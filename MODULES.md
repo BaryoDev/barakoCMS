@@ -1100,8 +1100,8 @@ template shipped beside.
 
 ### Writing content from your own route
 
-A route that creates content as the caller calls `IContentCreator.CreateAuthorizedAsync(permissions, session, contentType, data, HttpContext, ct)`.
-It does what `POST /api/contents` does for one entry: loads the caller, asks whether their role may create the type, drops fields they may not write, validates, runs the type's hooks, and applies the caller's create rule to the entry as it will be stored, on the branch it is written to. It stages the entry and does not commit, so the route saves the session after a `Staged` result. The other results map to a status: `Unauthorized` 401, `Forbidden` 403, `RuleRefused` 422 (with the rule's message), `Invalid` 400 (with the errors). Calling `CheckAsync` and `StageAsync` yourself skips steps and is the way a route ends up around a type's permissions. The template's `POST /api/<name>/notes` is the example.
+A route that creates content as the caller calls `IContentCreator.CreateAuthorizedAsync(permissions, contentType, data, HttpContext, ct)`.
+It does what `POST /api/contents` does for one entry: refuses undefined input, loads the caller, asks whether their role may create the type, drops fields they may not write, validates, runs the type's hooks, applies the caller's create rule to the entry as it will be stored (on the branch it is written to), checks line totals, and commits in the request's own session. The route does not save. Handle every `AuthorizedCreateStatus` and save nothing after any but `Created`: `Created` 200 with the id, `Unauthorized` 401, `Forbidden` 403 (no detail), `RuleRefused` 422 (with the rule's message), `Invalid` 400 (with the errors), `Conflict` 409 (a client-allocated number another request took first). A null or blank `contentType` throws. Calling `CheckAsync` and `StageAsync` yourself skips steps and is the way a route ends up around a type's permissions. The template's `POST /api/<name>/notes` is the example, and it answers 200 with the new id, as `POST /api/contents` does.
 
 ### Test it on a real host
 

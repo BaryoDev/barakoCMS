@@ -26,13 +26,22 @@ public partial class ModuleTemplateScreensTests
     [GeneratedRegex("""\b(Get|Post|Put|Patch|Delete)\("([^"]+)"\)""")]
     private static partial Regex RouteCall();
 
-    // What the template's endpoints declare in Configure(), as (METHOD, path).
-    private static List<(string Method, string Path)> TemplateRoutes() =>
+    [GeneratedRegex("""RequireCapability\(\s*ModuleNameCapabilities\.(\w+)""")]
+    private static partial Regex CapabilityCall();
+
+    // What the template's endpoints declare in Configure(): (METHOD, path, the capability they require).
+    private static List<(string Method, string Path, string? Capability)> TemplateRoutes() =>
         Directory.GetFiles(
                 Path.Combine(RepoPaths.Root, "BarakoCMS.Templates", "templates", "barakocms-module", "src", "MyBarakoModule", "Features"),
                 "Endpoint.cs", SearchOption.AllDirectories)
-            .SelectMany(f => RouteCall().Matches(File.ReadAllText(f)))
-            .Select(m => (m.Groups[1].Value.ToUpperInvariant(), m.Groups[2].Value))
+            .Select(File.ReadAllText)
+            .SelectMany(source =>
+            {
+                var constant = CapabilityCall().Match(source) is { Success: true } m
+                    ? (string?)typeof(ModuleNameCapabilities).GetField(m.Groups[1].Value)!.GetRawConstantValue()
+                    : null;
+                return RouteCall().Matches(source).Select(r => (r.Groups[1].Value.ToUpperInvariant(), r.Groups[2].Value, constant));
+            })
             .ToList();
 
     [Fact]
@@ -73,8 +82,8 @@ public partial class ModuleTemplateScreensTests
         var form = entry.Screens.Single(s => s.Kind == ModuleScreenKind.Form);
         var save = form.Actions.Should().ContainSingle().Subject;
 
-        routes.Should().Contain(("GET", list.Route!));
-        routes.Should().Contain((save.Method, save.Path));
+        routes.Should().Contain(r => r.Method == "GET" && r.Path == list.Route);
+        routes.Should().Contain(r => r.Method == save.Method && r.Path == save.Path);
     }
 
     [Fact]
@@ -86,5 +95,18 @@ public partial class ModuleTemplateScreensTests
             .Should().OnlyContain(n => char.IsLower(n[0]));
         entry.Screens.Single(s => s.Kind == ModuleScreenKind.List).Fields.Select(f => f.Name)
             .Should().Equal("title", "createdAt");
+    }
+
+    [Fact]
+    public void Each_screen_asks_for_the_capability_its_route_requires()
+    {
+        var (entry, _) = Build();
+        var routes = TemplateRoutes();
+        var list = entry.Screens.Single(s => s.Kind == ModuleScreenKind.List);
+        var form = entry.Screens.Single(s => s.Kind == ModuleScreenKind.Form);
+        var save = form.Actions.Single();
+
+        routes.Single(r => r.Method == "GET" && r.Path == list.Route).Capability.Should().Be(list.Capability);
+        routes.Single(r => r.Method == save.Method && r.Path == save.Path).Capability.Should().Be(form.Capability);
     }
 }
