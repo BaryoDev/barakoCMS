@@ -35,7 +35,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// both directions: zero for the erased one (its tombstone apart), and the same number as before for the
 /// other. The other tenant's handle opens with the erased one's, so a prefix match shows.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TenantEraseTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;

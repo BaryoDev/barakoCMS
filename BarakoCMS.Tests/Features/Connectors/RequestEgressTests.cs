@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// the refusal has to come before the sender or the fetcher is asked to do anything. The counting
 /// sender and fetcher are what prove nothing was sent.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RequestEgressTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

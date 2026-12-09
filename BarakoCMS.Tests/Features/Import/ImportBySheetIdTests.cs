@@ -25,7 +25,7 @@ namespace BarakoCMS.Tests.Features.Import;
 /// The kept sheet is the caller's data: an id answers only for the user who analyzed it, in the
 /// tenant it was analyzed in, before it expires. Anything else answers as an id that never existed.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ImportBySheetIdTests
 {
     private readonly IntegrationTestFixture _fixture;

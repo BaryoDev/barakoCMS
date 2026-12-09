@@ -25,7 +25,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// run <see cref="TenantStatusBackfill"/> except where they test it: what a tenant reads as must not
 /// depend on the start step having rewritten the row.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class LegacyTenantDocumentTests
 {
     private const string Logo = "https://club.example/logo.png";

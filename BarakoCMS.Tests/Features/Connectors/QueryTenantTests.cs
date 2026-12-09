@@ -10,7 +10,7 @@ using static BarakoCMS.Tests.Features.Connectors.QueryKit;
 namespace BarakoCMS.Tests.Features.Connectors;
 
 /// <summary>A run reads the tenant of the session it was given, and no other.</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class QueryTenantTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

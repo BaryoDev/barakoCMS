@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// <remarks>
 /// The file is run into a scratch schema, so the shared tables are not touched. Run twice, it changes nothing.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TenantSettingsMigrationTests
 {
     private const string Table = "mt_doc_tenant_settings";

@@ -28,7 +28,7 @@ public sealed class ProbeBlockDataSource : IBlockDataSource
 /// The block data source list (#1257): <c>GET /api/pages/data-sources</c>, and the rules the
 /// registry holds its sources to.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class PagesDataSourceTests
 {
     private const string Route = "/api/pages/data-sources";
