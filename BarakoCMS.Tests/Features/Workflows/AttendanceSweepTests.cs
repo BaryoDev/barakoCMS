@@ -144,6 +144,7 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
         var parents = await Harness.RunsOfAsync(w.Sweep);
         parents.Should().HaveCount(2, "each due time is one run of the sweep");
         var catchUp = parents.Single(r => r.ScheduledFor == Due.AddDays(1));
+        catchUp.Actions.Should().HaveCount(2);
         foreach (var step in catchUp.Actions)
         {
             step.Status.Should().Be(AttemptStatus.Succeeded, step.Error);

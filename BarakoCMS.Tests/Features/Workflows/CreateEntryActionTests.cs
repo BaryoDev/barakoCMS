@@ -193,6 +193,25 @@ public class CreateEntryActionTests
         await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
     }
 
+    public static TheoryData<Exception> OtherStageFailures => new()
+    {
+        new InvalidOperationException("the type is busy"),
+        new ContentCreateRefusedException("That number does not fit the series."),
+    };
+
+    [Theory]
+    [MemberData(nameof(OtherStageFailures))]
+    public async Task SkipIfExists_does_not_turn_any_other_failure_of_the_write_into_a_skip(Exception failure)
+    {
+        // The checks pass and the write itself throws something that is not a uniqueness refusal.
+        var (action, _, session) = Build([], stageThrows: failure);
+
+        var act = async () => await action.RunAsync(Parameters("true"), Trigger(), Ct);
+
+        (await act.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
     [Fact]
     public async Task A_write_another_write_of_the_values_has_not_finished_is_still_thrown_so_the_step_is_retried()
     {
@@ -223,6 +242,10 @@ public class CreateEntryActionTests
     [InlineData("False", true)]
     [InlineData("{{data.Skip}}", true)]
     [InlineData(null, true)]
+    [InlineData("  {{data.Skip}} ", true)]
+    [InlineData("yes {{data.Skip}}", false)]
+    [InlineData("{{data.Skip}} yes", false)]
+    [InlineData("{{a}}{{b}}", false)]
     [InlineData("yes", false)]
     public void A_saved_SkipIfExists_is_true_false_or_a_placeholder(string? value, bool allowed) =>
         CreateEntryAction.IsSkipIfExistsValue(value).Should().Be(allowed);

@@ -31,7 +31,7 @@ namespace barakoCMS.Features.Workflows.Actions;
     OptionalParameters = new[] { "Status", "Data.<field>", "SkipIfExists" },
     ExampleJson = @"{""Type"":""CreateEntry"",""Parameters"":{""ContentType"":""task"",""Status"":""Draft"",""Data.Title"":""Review {{data.Title}}""}}"
 )]
-internal class CreateEntryAction(
+internal partial class CreateEntryAction(
     IDocumentSession session,
     IContentCreator creator,
     ILogger<CreateEntryAction> logger) : IWorkflowAction
@@ -44,11 +44,14 @@ internal class CreateEntryAction(
     /// <summary>The parameter that counts an entry a uniqueness rule refuses as done.</summary>
     public const string SkipIfExistsParameter = "SkipIfExists";
 
-    /// <summary>Whether the text is one a <see cref="SkipIfExistsParameter"/> may hold, as saved: true, false, or a placeholder read at the run.</summary>
+    /// <summary>Whether the text is one a <see cref="SkipIfExistsParameter"/> may hold, as saved: blank, true, false (any case), or a value that is wholly one placeholder, read at the run.</summary>
     public static bool IsSkipIfExistsValue(string? text) =>
         string.IsNullOrWhiteSpace(text)
         || bool.TryParse(text.Trim(), out _)
-        || text.Contains("{{", StringComparison.Ordinal);
+        || WholePlaceholder().IsMatch(text.Trim());
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\{\{[^{}]+\}\}$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex WholePlaceholder();
 
     /// <inheritdoc />
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
