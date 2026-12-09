@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// the <c>migrations/5.7.2/workflow-run-*tenant-index.sql</c> files or not at all. The migration tests apply
 /// each file to a copy of the table in a scratch schema and compare each index with the one Marten created.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class WorkflowRunCountIndexTests
 {
     private const string Table = "mt_doc_workflow_runs";

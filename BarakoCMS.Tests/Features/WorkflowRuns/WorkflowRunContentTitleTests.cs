@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.WorkflowRuns;
 /// The title on a run is the title of its entry as the caller may read it, and nothing more: what
 /// hides or masks the entry hides the title.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class WorkflowRunContentTitleTests
 {
     private const string Secret = "Layoff plan for the third floor";
