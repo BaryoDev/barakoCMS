@@ -5,7 +5,7 @@
 #   scripts/smoke-test.sh https://dev-playground.baryo.dev/barakocms-api
 #
 # Tiers (each runs only if the previous can):
-#   1. always      — /health returns 200 (app up + DB reachable) and /api/content-types returns 401
+#   1. always      - /health returns 200 (app up + DB reachable) and /api/content-types returns 401
 #                    (API layer routing, and still refusing anonymous callers)
 #   2. SMOKE_USER/SMOKE_PASS set — login returns a token (auth works)
 #   3. SMOKE_WRITE=1 (+ creds)   — create a content type with an email field, post a valid
