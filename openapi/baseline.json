@@ -8925,6 +8925,14 @@
           },
           "status": {
             "$ref": "#/components/schemas/BarakoCMSModelsTenantStatus"
+          },
+          "submission": {
+            "description": "The rate limit anonymous submissions to the tenant are held to, and what it counts by.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsTenantSubmissionBody"
+              }
+            ]
           }
         },
         "type": "object"
@@ -8955,6 +8963,21 @@
             "minimum": 5.0,
             "nullable": true,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsTenantSubmissionBody": {
+        "additionalProperties": false,
+        "description": "A tenant's submission policy as the API reads and writes it. See TenantSubmissionPolicy.",
+        "properties": {
+          "partition": {
+            "$ref": "#/components/schemas/BarakoCMSModelsTenantSubmissionPartition"
+          },
+          "rateLimit": {
+            "description": "The name of a policy under RateLimiting:Policies, or null to keep the registration limit.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -9042,6 +9065,15 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BarakoCMSModelsTenantStatus"
+              }
+            ]
+          },
+          "submission": {
+            "description": "The tenant's submission policy, replaced whole. Null on an update leaves it as it is. Only a\ncaller who manages every account may change it (403 otherwise). Naming a rate limit that is not\ndefined, or does not count by IP, is a 400; a name the tenant already holds is not checked again.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsTenantSubmissionBody"
               }
             ]
           }
@@ -14541,6 +14573,18 @@
           "Active",
           "Suspended",
           "Archived"
+        ]
+      },
+      "BarakoCMSModelsTenantSubmissionPartition": {
+        "description": "What a tenant's named submission limit counts a submission against.",
+        "enum": [
+          "Address",
+          "Tenant"
+        ],
+        "type": "string",
+        "x-enumNames": [
+          "Address",
+          "Tenant"
         ]
       },
       "BarakoCMSModelsUniquenessRule": {
