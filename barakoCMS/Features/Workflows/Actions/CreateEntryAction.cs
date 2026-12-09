@@ -50,7 +50,7 @@ internal partial class CreateEntryAction(
         || bool.TryParse(text.Trim(), out _)
         || WholePlaceholder().IsMatch(text.Trim());
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^\{\{[^{}]+\}\}$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\{\{[^{}]+\}\}\z", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial System.Text.RegularExpressions.Regex WholePlaceholder();
 
     /// <inheritdoc />
