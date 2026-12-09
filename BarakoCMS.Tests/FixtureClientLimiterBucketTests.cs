@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests;
 /// request has no remote address, so every client that sent none shared the "unknown" bucket, and a
 /// class waited on, or was refused for, the traffic of the classes before it.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class FixtureClientLimiterBucketTests
 {
     private const string Password = "P@ssword123!Ab";
