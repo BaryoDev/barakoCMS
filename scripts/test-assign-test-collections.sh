@@ -225,6 +225,30 @@ grep -q 'InheritingTests' "$d/IntegrationClassLists.cs" && grep -q 'SplitTests' 
 run "$work/detect" --check >/dev/null; expect "--check passes after the run" $?
 [ "$(attrs "$work/detect" | grep -c 'BaseTests\|QuotedTests\|ClassFixture\|NoTestsHelper')" = 0 ]; expect "a second look still adds nothing to the classes left alone" $?
 
+# --- text that looks like a test class, and layouts that are not file-scoped
+fresh tricky
+d="$work/tricky/BarakoCMS.Tests"
+printf '%s\n' "$header" 'public class HelperFactory(IntegrationTestFixture factory)' '{' '    public object Make() => Build(1, CreateFactory());' '    private static object Build(int a, object b) => b;' '    private static object CreateFactory() => new object();' '}' > "$d/HelperFactory.cs"
+printf '%s\n' "$header" 'public class VerbatimTests' '{' '    public const string A = @"' 'public class FakeVerbatim(IntegrationTestFixture f) { [Fact] public void X() {} }' '";' '    public const string B = """' 'public class FakeRaw(IntegrationTestFixture f) { [Fact] public void X() {} }' '""";' '}' > "$d/VerbatimTests.cs"
+printf '%s\n' "$header" '/*' 'public class FakeBlockComment(IntegrationTestFixture f)' '{ [Fact] public void X() {} }' '*/' 'public class BlockCommentTests {}' > "$d/BlockCommentTests.cs"
+printf '%s\n' 'using Xunit;' '' 'namespace BarakoCMS.Tests;' '' '#if NEVER_DEFINED' 'public class ConditionalTests' '#else' 'public class ConditionalTests' '#endif' '{' '    public ConditionalTests(IntegrationTestFixture factory) {}' '' '#if NEVER_DEFINED' '    [Fact]' '#else' '    [Theory]' '#endif' '    public void Runs() {}' '}' > "$d/ConditionalTests.cs"
+printf '%s\n' "$header" '[Trait("brace", "{")]' 'public class BraceInAttributeTests(IntegrationTestFixture factory)' '{' '    [Fact(DisplayName = "}")]' '    public void Runs() {}' '}' > "$d/BraceInAttributeTests.cs"
+printf '%s\n' 'using Xunit;' '' 'namespace BarakoCMS.Tests' '{' '    public class BlockNamespaceTests' '    {' '        public BlockNamespaceTests(IntegrationTestFixture factory) {}' '' '        [Fact]' '        public void Runs() {}' '    }' '}' > "$d/BlockNamespaceTests.cs"
+printf '%s\n' "$header" '[Collection("Integration1")]' 'public class TwoInOneOne(IntegrationTestFixture factory)' '{' '    [Fact]' '    public void Runs() {}' '}' '' 'public class TwoInOneTwo(IntegrationTestFixture factory)' '{' '    [Fact]' '    public void Runs() {}' '}' '' 'public class TwoInOneThree(IntegrationTestFixture factory)' '{' '    [Fact]' '    public void Runs() {}' '}' > "$d/TwoInOne.cs"
+printf '%s\n' "$header" 'public class SkippableTests(IntegrationTestFixture factory)' '{' '    [SkippableFact]' '    public void Runs() {}' '}' > "$d/SkippableTests.cs"
+run "$work/tricky" >/dev/null; expect "the run finishes on that text" $?
+for c in HelperFactory VerbatimTests BlockCommentTests; do
+  [ "$(grep -c 'Collection(' "$d/$c.cs")" = 0 ]; expect "$c gets no attribute" $?
+done
+! grep -q 'HelperFactory\|FakeVerbatim\|FakeRaw\|FakeBlockComment' "$d/IntegrationClassLists.cs"; expect "none of them is in the class lists" $?
+[ "$(grep -c 'Collection("Integration[12]")' "$d/ConditionalTests.cs")" = 2 ]; expect "an #if and its #else each carry the attribute" $?
+for c in BraceInAttributeTests BlockNamespaceTests SkippableTests; do
+  [ "$(grep -c 'Collection("Integration[12]")' "$d/$c.cs")" = 1 ]; expect "$c gets one attribute" $?
+done
+[ "$(grep -c 'Collection("Integration[12]")' "$d/TwoInOne.cs")" = 3 ]; expect "three classes in one file each get their own attribute, the placed one keeps its" $?
+grep -q 'Collection("Integration1")' "$d/TwoInOne.cs" && grep -q 'BarakoCMS.Tests.TwoInOneThree' "$d/IntegrationClassLists.cs"; expect "all three are in the class lists" $?
+run "$work/tricky" --check >/dev/null; expect "--check passes after the run" $?
+
 # --- more merges
 fresh multi
 cat > "$work/multi/BarakoCMS.Tests/Multi.cs" <<'CS'

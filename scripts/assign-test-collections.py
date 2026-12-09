@@ -81,7 +81,8 @@ COLLECTION_ATTRIBUTE = re.compile(r'\bCollection(?:Attribute)?\s*\(')
 MANAGED_ATTRIBUTE = re.compile(r'\bCollection(?:Attribute)?\s*\(\s*"(Sequential|Integration\w*)"\s*\)')
 NAMESPACE = re.compile(r"^\s*namespace\s+([\w.]+)", re.M)
 DECLARATION = re.compile(r"\b(?:class|record\s+struct|record\s+class|record|struct)\s+(\w+)")
-TEST_ATTRIBUTE = re.compile(r"(?:\[|,)\s*(?:[\w.]+\.)?\w*(?:Fact|Theory)\w*\s*(?:\(|,|\])")
+TEST_ATTRIBUTE = re.compile(
+    r"(?:\[|,)\s*(?:[\w.]+\.)?(?:\w*Fact|\w*Theory)(?:Attribute)?(?=\s*(?:\(|,|\]))")
 NOT_NAMES = {"where", "in", "is", "as", "and", "or", "not", "when"}
 MODIFIERS = {"public", "internal", "private", "protected", "sealed", "abstract", "partial", "static",
              "file", "unsafe", "new", "readonly", "ref", "required"}
@@ -106,7 +107,7 @@ def source_files():
 
 
 def mask(text):
-    """The text with comments and string and character literals blanked out, same length, same lines."""
+    """The text with comments, string and character literals and preprocessor lines blanked out, same length, same lines."""
     out = list(text)
     i, n = 0, len(text)
 
@@ -155,7 +156,8 @@ def mask(text):
             i = j + 1
         else:
             i += 1
-    return "".join(out)
+    # A preprocessor line (#if, #else, #endif, #pragma) is not code either; both sides of an #if are read.
+    return re.sub(r"^[ \t]*#[^\n]*", lambda m: " " * len(m.group(0)), "".join(out), flags=re.M)
 
 
 def matching(masked, i, opening, closing, step=1):
@@ -233,11 +235,47 @@ class Declaration(NamedTuple):
     keyword_at: int
     nested: bool
     abstract: bool
+    partial: bool
     attributes: list  # (offset, text) of each attribute list on the declaration
     bases: list
     class_fixtures: list
     parameters: list  # the parameter lists of its constructors, primary one included
     tests: bool
+
+
+def opens_attribute_list(body, pos):
+    """True when the [ at pos starts an attribute list: it follows a member end, another list, or the type's {."""
+    before = body[:pos]
+    while True:
+        before = before.rstrip()
+        line = before.rsplit("\n", 1)[-1]
+        if line.lstrip().startswith("#"):
+            before = before[: len(before) - len(line)]
+            continue
+        return before == "" or before[-1] in ";{}])"
+
+
+def has_test_attribute(body):
+    """True when an attribute list in the body names Fact, Theory, or a name ending in either (SkippableFact)."""
+    for match in TEST_ATTRIBUTE.finditer(body):
+        opener = match.start()
+        if body[opener] == ",":
+            depth = 0
+            opener -= 1
+            while opener >= 0:
+                ch = body[opener]
+                if ch in ")]}":
+                    depth += 1
+                elif ch in "([{":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                opener -= 1
+            if opener < 0 or body[opener] != "[":
+                continue
+        if opens_attribute_list(body, opener):
+            return True
+    return False
 
 
 def declarations(path, text):
@@ -248,7 +286,7 @@ def declarations(path, text):
     for match in DECLARATION.finditer(masked):
         name = match.group(1)
         after = masked[match.end():]
-        if name in NOT_NAMES or not re.match(r"\s*(?:<[^{};()]*>)?\s*(?:\(|:|\{|where\b|;)", after):
+        if name in NOT_NAMES or not re.match(r"\s*(?:<[^{};()]*>)?\s*(?:\(|:|\{|where\b|;|(?:\w+\s+)*(?:class|record|struct)\s+\w+)", after):
             continue
         cursor = match.end()
         generic = re.match(r"\s*<[^{};()]*>", masked[cursor:])
@@ -287,8 +325,8 @@ def declarations(path, text):
                     parameters.append(body[ctor.end():close_at])
         line_start = text.rfind("\n", 0, insert_at) + 1
         found.append(Declaration(path, f"{namespace}.{name}" if namespace else name, name, line_start,
-                                 match.start(), False, "abstract" in modifiers, attributes, bases,
-                                 class_fixtures, parameters, bool(TEST_ATTRIBUTE.search(body))))
+                                 match.start(), False, "abstract" in modifiers, "partial" in modifiers, attributes,
+                                 bases, class_fixtures, parameters, has_test_attribute(body)))
         bodies.append((body_start, body_end))
     # A type declared inside another type's body is nested.
     return [d._replace(nested=any(a < d.keyword_at < b for a, b in bodies)) for d in found]
@@ -361,7 +399,11 @@ def find_classes():
         if not constructors or not any(has_tests(d, by_name) for d in group):
             continue
         chosen = sorted(constructors, key=lambda d: (str(d.path), d.insert_at))[0]
-        found.append(Found(chosen.path, chosen.name, full, chosen.insert_at, chosen.insert_at, None))
+        # One part of a partial class carries the attribute. Declarations that are not parts of a
+        # partial class are alternatives (an #if and its #else), and each needs the attribute.
+        targets = [chosen] if chosen.partial else [d for d in group if not d.partial]
+        for d in targets:
+            found.append(Found(d.path, d.name, full, d.insert_at, d.insert_at, None))
     return found
 
 
