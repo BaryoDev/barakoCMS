@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// The entries share one CreatedAt and are stored with random ids, so the order they went in is not
 /// the order of their ids. Eight entries make a chance match between the two orders negligible.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ListOrderTiebreakTests
 {
     private const int Count = 8;

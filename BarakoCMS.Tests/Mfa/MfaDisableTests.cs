@@ -12,7 +12,7 @@ using MfaModels = barakoCMS.Features.Auth.Mfa;
 
 namespace BarakoCMS.Tests.Mfa;
 
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class MfaDisableTests
 {
     private static int _ipCounter;
