@@ -20,7 +20,9 @@ namespace barakoCMS.Features.Tenants.Import;
 /// caller as its administrator, as <c>POST /api/tenants</c> does, and the bundle's configuration
 /// and entries are applied to it through the config engine as one transaction. The handle is claimed first
 /// as a Suspended tenant, which nothing serves, so two imports of one handle cannot both proceed. It
-/// becomes Active, with its administrator, only after the apply committed. A refused import returns
+/// becomes Active, with its administrator, only after the apply committed. The handle's erase lock is
+/// held from before the claim until then, so an erase of the handle is refused with 409 while the import runs, and an
+/// import of a handle whose erase holds the lock answers 409. A refused import returns
 /// the plan that explains it and no tenant, and leaves no tenant or membership.
 /// </para>
 /// <para>
@@ -32,11 +34,15 @@ namespace barakoCMS.Features.Tenants.Import;
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal sealed class Endpoint(
     IDocumentSession session,
+    IDocumentStore store,
     IServiceProvider services,
     IConfiguration configuration,
     ITenantDomainSource domains) : Endpoint<Request, Response>
 {
     internal const int NameMaxLength = 200;
+
+    /// <summary>Tests only: runs after the claim is stored and before the bundle is applied, with the handle.</summary>
+    internal static Func<string, CancellationToken, Task>? AfterClaim { get; set; }
 
     public override void Configure()
     {
@@ -55,6 +61,16 @@ internal sealed class Endpoint(
             return;
         }
 
+        // The erase lock of the handle is held from before the claim until the tenant is active or the
+        // claim is taken back, so an erase cannot start while the bundle is applied (it would leave the
+        // import's rows behind), and an import cannot start while an erase holds it.
+        await using var guard = await Erase.TenantWriteGuard.TakeForNewAsync(store, handle, ct);
+        if (guard.Refusal is not null)
+        {
+            ThrowError($"The tenant '{handle}' is being erased. Try again when the erase has finished.", 409);
+            return;
+        }
+
         var tenant = await ClaimAsync(handle, req, ct);
 
         // The claim holds the handle in a state nothing serves, so the unique index on the handle
@@ -66,6 +82,11 @@ internal sealed class Endpoint(
         int? refused;
         try
         {
+            if (AfterClaim is { } hook)
+            {
+                await hook(handle, ct);
+            }
+
             (result, refused) = await RunAsync(config, handle, ct);
             if (refused is null)
             {

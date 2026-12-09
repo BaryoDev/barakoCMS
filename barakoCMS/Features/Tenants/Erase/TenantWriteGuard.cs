@@ -64,6 +64,19 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
         return new TenantWriteGuard(lease, null);
     }
 
+    /// <summary>
+    /// Takes the erase lock of <paramref name="slug"/> for a handle that is being created, so the tenant row may
+    /// not exist yet and is not read. The caller checks the row itself (see the import route). A held lock is the
+    /// 409 refusal, as in <see cref="TakeAsync"/>.
+    /// </summary>
+    public static async Task<TenantWriteGuard> TakeForNewAsync(IDocumentStore store, string slug, CancellationToken ct)
+    {
+        var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
+        return lease is null
+            ? new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."))
+            : new TenantWriteGuard(lease, null);
+    }
+
     private static async Task<TenantWriteRefusal?> CheckAsync(IDocumentStore store, string slug, CancellationToken ct)
     {
         await using var current = store.QuerySession();
