@@ -289,7 +289,7 @@ with no renderer key sees none of this. See `docs/deploy-in-production.md`.
 
 **A workflow on a clock runs as the user who last saved it ([#835](https://github.com/BaryoDev/barakoCMS/issues/835)).**
 A workflow saved before 6.0 has no recorded saver, so its scheduled runs read as nobody, as before,
-and nothing about them changes. Once a person saves it again (a `PUT`, or a configuration apply),
+and nothing about them changes. Once a person saves it again (a `POST`, a `PUT`, a configuration apply, or switching it on),
 the definition records that person, and from the next run it acts as them: a step is refused, and
 the run fails with the reason, if they no longer have the rights the steps need, are blocked or have
 left the tenant. Check who last saved each scheduled workflow (`lastSavedBy` on

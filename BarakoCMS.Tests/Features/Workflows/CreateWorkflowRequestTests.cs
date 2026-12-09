@@ -45,9 +45,10 @@ public class CreateWorkflowRequestTests
     /// <summary>
     /// What the stored workflow has that no request may set. A date schedule is set by config apply,
     /// which checks it and stores the trigger event only it carries, and a create request would
-    /// store a schedule with an event the validator does not know.
+    /// store a schedule with an event the validator does not know. The last saver and the tenant it saved in
+    /// are recorded from the caller, so a request cannot name somebody else as the user a scheduled run acts as.
     /// </summary>
-    private static readonly string[] ServerOwned = ["Id", "ScheduleArmedAt", "OwnerModule", "DateSchedule"];
+    private static readonly string[] ServerOwned = ["Id", "ScheduleArmedAt", "OwnerModule", "DateSchedule", "LastSavedBy", "LastSavedInTenant"];
 
     private readonly IntegrationTestFixture _factory;
     private readonly WorkflowStopHarness _harness;
@@ -94,7 +95,7 @@ public class CreateWorkflowRequestTests
         var stored = PropertiesOf(typeof(WorkflowDefinition));
         var request = PropertiesOf(CreateRequest);
 
-        stored.Should().HaveCount(17);
+        stored.Should().HaveCount(19);
         stored.Keys.Should().BeEquivalentTo(Accepted.Concat(ServerOwned));
         request.Keys.Should().BeEquivalentTo(stored.Keys.Except(ServerOwned));
 

@@ -99,7 +99,7 @@ internal sealed class CreateContentAction(
         var code = branch is { } branchId ? await branchCodes.CodeOfAsync(branchId, ct) : null;
         using var _ = envelope.Use(branch, code);
 
-        var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, new DefaultHttpContext(), batch: null, ct);
+        var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, new DefaultHttpContext { User = ScheduledRunIdentity.PrincipalOf(runAs) }, batch: null, ct);
         if (errors.Count > 0)
             return WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
 

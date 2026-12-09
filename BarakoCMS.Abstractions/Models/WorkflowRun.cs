@@ -67,6 +67,14 @@ public class WorkflowRun
     /// </remarks>
     public Guid? RunAsUserId { get; set; }
 
+    /// <summary>
+    /// The content types the workflow fired on when the run was queued, for a run that acts as a user.
+    /// Null for every other run. The judge asked at each attempt reads these and not the stored
+    /// definition, so a workflow that triggers on several types is judged for all of them and an edit
+    /// made after queueing changes nothing.
+    /// </summary>
+    public List<string>? RunAsContentTypes { get; set; }
+
     /// <summary>What runs this run, copied from the workflow when it was queued. Null for the built-in runner.</summary>
     public string? Executor { get; set; }
 

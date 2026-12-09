@@ -188,7 +188,7 @@ internal sealed class ForEachAction(
             .Select(e => (Entry: e, RunId: RunIdFor(parent, target.Id, e.Id)))
             .ToList();
 
-        var staged = await queue.StageFanOutAsync(target, chosen, TriggerKeyFor(parent), ct);
+        var staged = await queue.StageFanOutAsync(target, chosen, TriggerKeyFor(parent), ct, context.RunAs);
         var skipped = ids.Length - chosen.Count;
 
         // One row for each time the step ran, counts only: an entry id is data the run record hides.

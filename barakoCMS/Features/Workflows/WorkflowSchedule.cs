@@ -245,6 +245,7 @@ internal static class WorkflowSchedule
         run.ScheduledFor = latest;
         run.ScheduledPreviousFor = previous;
         run.RunAsUserId = ScheduledRunIdentity.SaverFor(workflow, session);
+        if (run.RunAsUserId is not null) run.RunAsContentTypes = [.. WorkflowTriggers.ContentTypes(workflow)];
 
         session.Insert(new ScheduleClaim
         {

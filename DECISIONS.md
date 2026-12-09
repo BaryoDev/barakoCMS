@@ -1366,7 +1366,7 @@ the key with no visitor: it is counted by socket address as before, and no devic
 so each password sign-in on a deployment that enforces device approval asks for approval.
 
 
-## D40. A scheduled workflow runs as the user who last saved it, judged again at every run
+## D41. A scheduled workflow runs as the user who last saved it, judged again at every run
 
 **Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #835.
 
@@ -1378,6 +1378,27 @@ save uses (`WorkflowSaveRights`), through the permission resolver that has no ca
 gone, blocked, outside an active tenant, or lacks a right, the attempt fails permanently with the
 reason and nothing is written. Steps then read and write as the user. The save-time refusal of a
 clocked `ForEach` over data a visitor cannot read is lifted only when the saver may read it.
+
+What the run carries and judges, as built:
+
+- The children of a Conditional get the same context as a top-level step, so a Transition or a
+  create in a branch acts and is refused as it would at the top.
+- An UpdateField asks, for each target entry, for the update right on that entry (rule conditions
+  included) and the field in the update field set. A write to Status is refused on a type with a
+  lifecycle, as a request to change status is, and a Transition step is the step that moves it.
+- A create judges field sensitivity and field sets as the user, through the user's stored roles.
+- A run staged by a `ForEach` carries the parent's user, so each staged run is judged against its
+  own steps.
+- The membership rule is the token issuer's: Multi mode first (the default partition and an
+  unregistered slug are refused), then an active tenant and an active membership. It calls
+  `TenancyOptions.RefusesAsync` and does not share a helper with the issuer, which keeps the
+  issuer unchanged.
+- The run copies every content type the workflow fired on, and the judge reads those and not the
+  stored definition, so an edit after queueing changes nothing.
+- Switching a workflow on is a save by the one who switches it on: judged with the same rights check
+  (403 when missing) and recorded as the saver. Switching it off changes nothing.
+- A run failure says "The user this workflow runs as can no longer ...", not the save check's
+  second person text.
 
 **Why a default changes.** None does for an existing definition. A definition with no recorded saver,
 or recorded in another tenant than it sits in, keeps reading as nobody, and so does one saved by a

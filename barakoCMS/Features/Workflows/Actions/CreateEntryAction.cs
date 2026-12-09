@@ -74,8 +74,9 @@ internal class CreateEntryAction(
 
         // The workflow holds no user's rights: an empty principal, so field sensitivity drops what
         // an anonymous caller could not set. The events record Guid.Empty, as other system writes do,
-        // unless a run on the Schedule trigger acts as a user, whom they then name.
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) };
+        // unless a run on the Schedule trigger acts as a user: the events then name them and the
+        // sensitivity check reads that user's stored roles, so a field they may not write is refused.
+        var context = new DefaultHttpContext { User = ScheduledRunIdentity.PrincipalOf(runAs) };
 
         var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, context, batch: null, ct);
         if (errors.Count > 0)
