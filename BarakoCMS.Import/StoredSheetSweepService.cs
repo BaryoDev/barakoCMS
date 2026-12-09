@@ -130,21 +130,28 @@ internal sealed class StoredSheetSweepService(
         return removed + await RemoveFinishedJobsAsync(session, now.AddDays(-jobRetentionDays), ct);
     }
 
+    /// <summary>
+    /// Fails the jobs that held an expired sheet and have not finished. Each one is taken under the
+    /// lock the runner's batch holds, and read again under it, so a batch that commits first has
+    /// its cursor and counts kept and one that comes after finds the job final and writes nothing.
+    /// </summary>
     private static async Task FailUnfinishedAsync(
         IDocumentSession session, List<Guid> jobIds, DateTimeOffset now, CancellationToken ct)
     {
-        if (jobIds.Count == 0)
-            return;
-
-        foreach (var job in await session.LoadManyAsync<ImportJob>(ct, jobIds))
+        foreach (var id in jobIds)
         {
-            if (job.IsFinal())
+            await ImportRunner.LockAsync(session, id, ct);
+            if (await session.LoadAsync<ImportJob>(id, ct) is not { } job || job.IsFinal())
+            {
+                await session.SaveChangesAsync(ct);
                 continue;
+            }
 
             job.State = ImportJobState.Failed;
             job.Message = ExpiredMessage;
             job.FinishedAt = job.UpdatedAt = now;
             session.Store(job);
+            await session.SaveChangesAsync(ct);
         }
     }
 

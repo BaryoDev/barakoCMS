@@ -106,10 +106,19 @@ that the job stopped and why. A finished job stays readable for 7 days (`Import:
 ### Rights, resuming and the sheet
 
 - **Rights.** The start needs the create permission on the type, as the request does, and answers 403
-  without it. The job asks again before every batch, with the starter's rights as they are then: roles
-  and memberships are read again, and a blocked user fails the check. A starter who lost the right
-  stops the job (`Stopped`). Rows written by earlier batches stay, and no more are written. A removed
-  content type fails it.
+  without it. The job asks again before every batch, reading everything from the database: the
+  user, their roles and permission rules (not the cached answers a node holds for five minutes, so
+  a revoke made on another node counts at once), the tenant and the branch. It stops (`Stopped`)
+  when the starter is blocked or gone, no longer has create on the type, no longer holds the
+  branch the request named, had their sessions ended after the job began (a password change or
+  reset, an MFA change, a refresh token reuse), or when the tenant is no longer active. Rows
+  already written stay, and the status says which. A removed content type fails the job.
+- **Branch.** The branch the request named in `X-Branch-Id` is kept on the job, and every write of
+  the job runs for it, so a branch scoped type, numbering and rules that name the branch see what
+  the request would have shown them.
+- **Rows that throw.** A hook, rule or formula that throws on one row is reported as that row's
+  error, `This row could not be written (ExceptionType).`, with the type of the exception and none of its
+  text, and the rest of the batch is written. A database error is not isolated: it fails the batch.
 - **Resuming.** Each batch writes its rows and moves the job's cursor in one commit. A job that dies
   anywhere, a restart or a lost lease included, is queued again by the job queue and continues at the
   first row no committed batch covers. Every entry has an id derived from the job and its sheet row,
@@ -117,15 +126,22 @@ that the job stopped and why. A finished job stays readable for 7 days (`Import:
   `Jobs:LeaseSeconds` and then queues itself again, so a long import does not depend on one lease.
 - **Two nodes.** The request takes the sheet in the transaction that stores the job, so a second
   request on the same id answers 404. A batch takes a lock on the job and checks the cursor under it,
-  so two nodes running one job cannot write the same batch.
+  so two nodes running one job cannot write the same batch. The sweep takes the same lock before it
+  fails a job, so it cannot overwrite the cursor of a batch that is committing.
 - **The sheet.** It is deleted in the commit of the job's last batch, or when the job fails or stops.
   A job that never finishes, because the queue gave up on it or never ran it, loses its sheet at the
   sweep after 24 hours from analyze, and the sweep marks that job `Failed`. A sheet a job holds is
   not evicted by newer analyses. Rows already written are kept in every case.
 
-The queue retries a batch that fails (a database error, a timeout over `Import:MaxSeconds`) with its
-own backoff, `Jobs:MaxAttempts` times. After that the job stays `Running` with a message saying a
-batch failed, until the sweep fails it with its sheet. See [background-jobs.md](background-jobs.md).
+The queue retries a run that fails (a database error, a batch over `Import:MaxSeconds`) with its
+own backoff, `Jobs:MaxAttempts` times, and the job says so in `message` meanwhile. On the last
+attempt the job is finished as `Failed`, with a message that says the batch failed on each try, and
+its sheet is deleted. The sweep still fails a job whose runs never came back at all, such as one
+whose queue entry expired. See [background-jobs.md](background-jobs.md).
+
+The largest import the test suite runs is 1,200 rows. Nothing has measured a 50,000 row import, so
+`Import:MaxSheetRows` is a bound on what one sheet may ask of the database and not a throughput
+figure.
 
 ## Response
 

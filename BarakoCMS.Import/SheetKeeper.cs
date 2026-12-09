@@ -126,13 +126,14 @@ internal static class SheetKeeper
     /// Deletes the sheet in the session's own transaction and says whether this call deleted it. Run
     /// inside the import's batch, so the delete commits with the rows or rolls back with them. The
     /// delete takes the row lock: a second run naming the same id waits for the first to finish and
-    /// then finds nothing, so only one of two runs imports, and a run that fails leaves the file.
+    /// then finds nothing, so only one of two runs imports, and a run that fails leaves the file. A sheet
+    /// a background job holds is not taken: the job deletes it when it ends.
     /// </summary>
     public static async Task<bool> ClaimAsync(IDocumentSession session, Guid id, CancellationToken ct)
     {
         var table = $"{session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets";
         var deleted = await session.QueryAsync<int>(
-            $"with gone as (delete from {table} where tenant_id = ? and id = ? returning 1) select count(*)::int from gone",
+            $"with gone as (delete from {table} where tenant_id = ? and id = ? and data ->> 'JobId' is null returning 1) select count(*)::int from gone",
             ct, session.TenantId, id);
         return deleted.Count == 1 && deleted[0] == 1;
     }

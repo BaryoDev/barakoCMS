@@ -43,7 +43,8 @@ internal sealed class Endpoint(
     IPermissionResolver permissions,
     IContentBatchRunner runner,
     IConfiguration configuration,
-    TimeProvider clock) : Endpoint<Request, Response>
+    TimeProvider clock,
+    IEventEnvelopeContext envelope) : Endpoint<Request, Response>
 {
     public override void Configure()
     {
@@ -250,6 +251,7 @@ internal sealed class Endpoint(
             Id = Guid.NewGuid(), OwnerUserId = user.Id, ContentType = definition.Name, SheetId = kept.Id,
             HeaderRow = req.HeaderRow, Mapping = req.Mapping, Status = status, DataRows = data,
             SkippedBlankRows = blank, NextRow = req.HeaderRow + 1, CreatedAt = now, UpdatedAt = now,
+            BranchId = envelope.BranchId, BranchCode = envelope.BranchCode,
         };
 
         // A second request on the same id finds the sheet already taken, so one job reads it.

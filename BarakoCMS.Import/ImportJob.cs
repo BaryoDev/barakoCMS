@@ -49,7 +49,19 @@ public sealed class ImportJob
 
     public barakoCMS.Models.ContentStatus Status { get; set; } = barakoCMS.Models.ContentStatus.Published;
 
+    /// <summary>The branch the request was made for, as its <c>X-Branch-Id</c> header named it, or null. The job writes for it.</summary>
+    public Guid? BranchId { get; set; }
+
+    /// <summary>The code of <see cref="BranchId"/>, read at the start, for numbering and rules that name the branch.</summary>
+    public string? BranchCode { get; set; }
+
     public ImportJobState State { get; set; } = ImportJobState.Queued;
+
+    /// <summary>
+    /// Runs that failed one after another since a batch last committed. At the queue's attempt
+    /// limit the job fails, since the queue gives up on its run at the same count.
+    /// </summary>
+    public int FailedRuns { get; set; }
 
     /// <summary>Rows below the header that hold a value, counted when the job started.</summary>
     public int DataRows { get; set; }

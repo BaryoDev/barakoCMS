@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Jobs;
 using FastEndpoints;
 using Marten;
 using Microsoft.Extensions.Configuration;
@@ -36,21 +37,31 @@ internal sealed class ImportJobCommandHandler(
             if (more)
                 await ImportRunner.QueueAsync(store, command.TenantId, command.JobId, delay: null, ct);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            // The type only: the message of a database error can quote a row's values.
-            logger.LogError("Import job {JobId} failed in a batch and will be retried: {Error}", command.JobId, e.GetType().Name);
-            try
-            {
-                await ImportRunner.NoteRetryAsync(store, command.TenantId, command.JobId, ct);
-            }
-            catch (Exception noteError) when (noteError is not OperationCanceledException)
-            {
-                // The note is a courtesy. It must not hide the failure the queue retries on.
-                logger.LogWarning("Import job {JobId} could not record its retry note: {Error}", command.JobId, noteError.GetType().Name);
-            }
-
+            // The type only: the message of a database error can quote a row's values. A
+            // cancellation that is not the host's is the batch running past Import:MaxSeconds.
+            var timedOut = e is OperationCanceledException;
+            logger.LogError("Import job {JobId} failed in a batch ({Error}) and will be retried or given up", command.JobId, e.GetType().Name);
+            await NoteAsync(command, timedOut, ct);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Best effort: the note must not hide the failure the queue retries on, so one that cannot be
+    /// written is logged and the run's own exception goes on to the queue.
+    /// </summary>
+    private async Task NoteAsync(ImportJobCommand command, bool timedOut, CancellationToken ct)
+    {
+        try
+        {
+            await ImportRunner.NoteFailureAsync(
+                store, command.TenantId, command.JobId, timedOut, JobOptions.FromConfiguration(configuration).MaxAttempts, ct);
+        }
+        catch (Exception noteError) when (noteError is not OperationCanceledException)
+        {
+            logger.LogWarning("Import job {JobId} could not record its failure: {Error}", command.JobId, noteError.GetType().Name);
         }
     }
 }

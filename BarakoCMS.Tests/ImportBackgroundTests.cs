@@ -6,7 +6,11 @@ using BarakoCMS.Import;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Infrastructure.Services;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -284,16 +288,29 @@ public class ImportBackgroundTests
     }
 
     [Fact]
-    public async Task Two_runs_of_one_job_at_the_same_moment_write_each_row_once()
+    public async Task Two_runs_of_one_job_overlapping_in_a_batch_write_each_row_once()
     {
         var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
-        var job = await SeedJobAsync(owner, rows: 800);
+        var csv = new StringBuilder("Name,Text\ngate,body 0\n");
+        for (var i = 1; i < 800; i++)
+            csv.Append($"title {i},body {i}\n");
+        var job = await SeedJobAsync(owner, rows: 800, csv: csv.ToString());
+        var gate = FaultGate.Arm();
+        var host = FaultHost().Services;
 
-        await Task.WhenAll(RunAsync(job.Id), RunAsync(job.Id));
+        // Run A claims the job, then waits inside its first row, holding the job's lock with the
+        // cursor still at the start. Run B reads that same cursor and queues behind the lock. A is
+        // released once B has had a second to reach it, so B's batch is stale when it gets the lock.
+        var first = RunAsync(job.Id, host: host);
+        await gate.Inside.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var second = RunAsync(job.Id, host: host);
+        await Task.Delay(1_000, Ct);
+        gate.Release.SetResult();
+        await Task.WhenAll(first, second);
 
         var titles = await TitlesAsync(job.ContentType);
         titles.Should().HaveCount(800);
-        titles.Should().OnlyHaveUniqueItems();
+        titles.Should().OnlyHaveUniqueItems("a batch that lost the lock found the cursor moved and wrote nothing");
         var done = await LoadJobAsync(job.Id);
         done.State.Should().Be(ImportJobState.Completed);
         done.Created.Should().Be(800);
@@ -446,15 +463,325 @@ public class ImportBackgroundTests
         (await SheetKeeper.FindAsync(read, held.ToString(), owner, now, Ct)).Should().BeNull("a sheet with a job answers no other import");
     }
 
+    // ---- the branch, the cache and the sessions ---------------------------------------------
+
+    [Fact]
+    public async Task A_branch_scoped_type_over_the_inline_limit_is_written_for_the_branch_the_request_named()
+    {
+        var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.InlineRowsKey] = "2" });
+        var branch = Guid.NewGuid();
+        var user = await BranchUserAsync(branch);
+        var client = ClientFor(user, host: host);
+        client.DefaultRequestHeaders.Add("X-Branch-Id", branch.ToString());
+        var type = await ContentTypeAsync(branchScoped: true);
+        var sheetId = (await AnalyzeOkAsync(client, Csv(5))).GetProperty("sheetId").GetGuid();
+
+        var response = await ImportByIdAsync(client, type, sheetId.ToString());
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(Ct));
+        var jobId = (await JsonAsync(response)).GetProperty("jobId").GetGuid();
+        var done = await UntilFinishedAsync(client, jobId);
+        done.GetProperty("created").GetInt32().Should().Be(5, done.ToString());
+        done.GetProperty("failed").GetInt32().Should().Be(0, "a branch scoped type refuses a row written with no branch");
+        (await LoadJobAsync(jobId)).BranchId.Should().Be(branch, "the request's branch is kept on the job");
+        (await BranchesOfAsync(type)).Should().OnlyContain(b => b == branch).And.HaveCount(5);
+    }
+
+    [Fact]
+    public async Task A_starter_who_leaves_the_branch_midway_stops_the_job_and_the_rows_keep_the_branch()
+    {
+        var branch = Guid.NewGuid();
+        var owner = await BranchUserAsync(branch);
+        var job = await SeedJobAsync(owner, rows: 600, branch: branch);
+
+        await RunAsync(job.Id, after: async batches =>
+        {
+            if (batches != 1)
+            {
+                return;
+            }
+
+            await using var session = Store.LightweightSession();
+            var membership = await session.Query<Membership>().FirstAsync(m => m.UserId == owner, Ct);
+            membership.Profile = new Dictionary<string, string>();
+            session.Store(membership);
+            await session.SaveChangesAsync(Ct);
+        });
+
+        var stopped = await LoadJobAsync(job.Id);
+        stopped.State.Should().Be(ImportJobState.Stopped);
+        stopped.Message.Should().Contain("branch");
+        stopped.Created.Should().Be(ImportLimits.BackgroundBatchRows);
+        (await BranchesOfAsync(job.ContentType)).Should().OnlyContain(b => b == branch);
+    }
+
+    [Fact]
+    public async Task A_permission_rule_revoked_in_the_store_stops_the_job_though_the_cache_still_grants_it()
+    {
+        var roleId = Guid.NewGuid();
+        var owner = await UserAsync(roleId);
+        var job = await SeedJobAsync(owner, rows: 600);
+        await StoreRoleAsync(roleId, job.ContentType, createEnabled: true);
+
+        await RunAsync(job.Id, after: async batches =>
+        {
+            if (batches != 1)
+            {
+                return;
+            }
+
+            // The edit another node made: the role in the store, with this node's cache untouched.
+            (await CachedCanCreateAsync(owner, job.ContentType)).Should().BeTrue("this fills the cache");
+            await StoreRoleAsync(roleId, job.ContentType, createEnabled: false);
+            (await CachedCanCreateAsync(owner, job.ContentType)).Should().BeTrue("the cached answer is still the old one");
+        });
+
+        var stopped = await LoadJobAsync(job.Id);
+        stopped.State.Should().Be(ImportJobState.Stopped);
+        stopped.Message.Should().Contain("no longer has permission");
+        stopped.Created.Should().Be(ImportLimits.BackgroundBatchRows, "no batch after the revoke wrote anything");
+    }
+
+    [Fact]
+    public async Task A_starter_whose_sessions_were_ended_after_the_job_began_stops_it_and_an_older_end_does_not()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        await SetTokensValidFromAsync(owner, DateTime.UtcNow.AddHours(-1));
+        var before = await SeedJobAsync(owner, rows: 3);
+        var during = await SeedJobAsync(owner, rows: 600);
+
+        await RunAsync(before.Id);
+        await RunAsync(during.Id, after: async batches =>
+        {
+            if (batches == 1)
+            {
+                await SetTokensValidFromAsync(owner, DateTime.UtcNow.AddSeconds(1));
+            }
+        });
+
+        (await LoadJobAsync(before.Id)).State.Should().Be(ImportJobState.Completed, "the epoch is older than the job");
+        var stopped = await LoadJobAsync(during.Id);
+        stopped.State.Should().Be(ImportJobState.Stopped);
+        stopped.Message.Should().Contain("sessions");
+        stopped.Created.Should().Be(ImportLimits.BackgroundBatchRows);
+    }
+
+    [Fact]
+    public async Task A_tenant_that_is_switched_off_midway_stops_the_job()
+    {
+        var tenant = await TenantAsync();
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 600, tenant: tenant);
+
+        await RunAsync(job.Id, tenant: tenant, after: async batches =>
+        {
+            if (batches != 1)
+            {
+                return;
+            }
+
+            await using var session = Store.LightweightSession();
+            var row = await session.Query<Tenant>().FirstAsync(t => t.Slug == tenant, Ct);
+            row.Status = TenantStatus.Suspended;
+            session.Store(row);
+            await session.SaveChangesAsync(Ct);
+        });
+
+        var stopped = await LoadJobAsync(job.Id, tenant);
+        stopped.State.Should().Be(ImportJobState.Stopped);
+        stopped.Message.Should().Contain("not active");
+        stopped.Created.Should().Be(ImportLimits.BackgroundBatchRows);
+        (await StoredAsync(job.SheetId, tenant)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_big_import_in_a_named_tenant_is_run_by_the_worker_end_to_end()
+    {
+        var tenant = await TenantAsync();
+        var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.InlineRowsKey] = "2" });
+        var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: tenant, host: host);
+        var type = await ContentTypeAsync(tenant);
+        var sheetId = (await AnalyzeOkAsync(client, Csv(450))).GetProperty("sheetId").GetGuid();
+
+        var response = await ImportByIdAsync(client, type, sheetId.ToString());
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(Ct));
+        var done = await UntilFinishedAsync(client, (await JsonAsync(response)).GetProperty("jobId").GetGuid());
+        done.GetProperty("state").GetString().Should().Be("Completed", done.ToString());
+        done.GetProperty("created").GetInt32().Should().Be(450);
+        (await CountAsync(type, tenant)).Should().Be(450);
+        (await CountAsync(type)).Should().Be(0, "nothing went into the default tenant");
+        (await StoredAsync(sheetId, tenant)).Should().BeNull();
+    }
+
+    // ---- rows that throw, runs that fail ----------------------------------------------------
+
+    [Fact]
+    public async Task A_row_whose_hook_throws_is_reported_by_type_alone_and_the_rest_are_written()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 5, csv: "Name,Text\ntitle 1,a\nboom,b\ntitle 3,c\ntitle 4,d\ntitle 5,e\n");
+
+        await RunAsync(job.Id, host: FaultHost().Services);
+
+        var done = await LoadJobAsync(job.Id);
+        done.State.Should().Be(ImportJobState.Completed, "one row's exception does not fail the batch");
+        done.Created.Should().Be(4);
+        done.Failed.Should().Be(1);
+        done.Errors.Should().ContainSingle().Which.Row.Should().Be(2);
+        var messages = done.Errors[0].Messages;
+        messages.Should().Equal("This row could not be written (InvalidOperationException).");
+        string.Join(' ', messages).Should().NotContain("secret", "an exception's text can quote the row");
+        (await TitlesAsync(job.ContentType)).Should().HaveCount(4).And.NotContain("boom");
+    }
+
+    [Fact]
+    public async Task A_run_that_fails_is_noted_and_the_last_attempt_finishes_the_job_with_a_true_message()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 5);
+
+        (await ImportRunner.NoteFailureAsync(Store, DefaultTenant, job.Id, timedOut: false, maxAttempts: 3, Ct)).Should().BeFalse();
+        var first = await LoadJobAsync(job.Id);
+        first.Message.Should().Be(ImportRunner.RetryMessage);
+        first.FailedRuns.Should().Be(1);
+
+        (await ImportRunner.NoteFailureAsync(Store, DefaultTenant, job.Id, timedOut: true, maxAttempts: 3, Ct)).Should().BeFalse();
+        (await LoadJobAsync(job.Id)).Message.Should().Be(ImportRunner.TimeoutMessage);
+
+        (await ImportRunner.NoteFailureAsync(Store, DefaultTenant, job.Id, timedOut: false, maxAttempts: 3, Ct)).Should().BeTrue();
+        var failed = await LoadJobAsync(job.Id);
+        failed.State.Should().Be(ImportJobState.Failed);
+        failed.Message.Should().Contain("3 tries").And.NotContain("tried again");
+        failed.FinishedAt.Should().NotBeNull();
+        (await StoredAsync(job.SheetId)).Should().BeNull("a failed job takes its sheet with it");
+    }
+
+    [Fact]
+    public async Task The_handler_notes_each_failed_run_and_gives_the_job_up_when_the_attempts_run_out()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 5);
+        var config = new ConfigurationBuilder()
+            .AddConfiguration(_fixture.Services.GetRequiredService<IConfiguration>())
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jobs:MaxAttempts"] = "2" })
+            .Build();
+        var handler = new ImportJobCommandHandler(new BrokenScopes(), Store, config, NullLogger<ImportJobCommandHandler>.Instance);
+        var command = new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id };
+
+        var first = async () => await handler.ExecuteAsync(command, Ct);
+        await first.Should().ThrowAsync<InvalidOperationException>();
+        (await LoadJobAsync(job.Id)).Message.Should().Be(ImportRunner.RetryMessage);
+
+        await first.Should().ThrowAsync<InvalidOperationException>("the queue still gets the exception");
+        var failed = await LoadJobAsync(job.Id);
+        failed.State.Should().Be(ImportJobState.Failed);
+        failed.Message.Should().Contain("2 tries");
+        (await StoredAsync(job.SheetId)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_run_that_uses_up_its_slice_queues_the_job_again_and_the_worker_finishes_it()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var csv = new StringBuilder("Name,Text\n");
+        for (var i = 1; i <= 250; i++)
+            csv.Append($"slow {i},body {i}\n");
+        var job = await SeedJobAsync(owner, rows: 250, csv: csv.ToString());
+        var host = FaultHost().Services;
+        var config = new ConfigurationBuilder()
+            .AddConfiguration(host.GetRequiredService<IConfiguration>())
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jobs:LeaseSeconds"] = "1" })
+            .Build();
+        var handler = new ImportJobCommandHandler(
+            host.GetRequiredService<IServiceScopeFactory>(), Store, config, NullLogger<ImportJobCommandHandler>.Instance);
+
+        // 200 slow rows take longer than the one second slice, so the run ends after its first batch
+        // and has to queue the job again for the rest.
+        await handler.ExecuteAsync(new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, Ct);
+
+        var deadline = DateTime.UtcNow.AddMinutes(2);
+        ImportJob current;
+        do
+        {
+            await Task.Delay(250, Ct);
+            current = await LoadJobAsync(job.Id);
+        }
+        while (!current.IsFinal() && DateTime.UtcNow < deadline);
+
+        current.State.Should().Be(ImportJobState.Completed, "only the queued run can have written the last rows");
+        current.Created.Should().Be(250);
+        (await TitlesAsync(job.ContentType)).Should().HaveCount(250).And.OnlyHaveUniqueItems();
+    }
+
+    // ---- the sweep and the sheet's own claim ------------------------------------------------
+
+    [Fact]
+    public async Task The_sweep_waits_for_a_batch_that_holds_the_job_and_keeps_what_the_batch_wrote()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var tenant = await TenantAsync();
+        var job = await SeedJobAsync(await UserAsync(SystemRoles.SuperAdminRoleId), rows: 600, tenant: tenant, now: clock.GetUtcNow());
+        clock.Advance(SheetKeeper.Lifetime + TimeSpan.FromMinutes(1));
+
+        await using var batch = Store.LightweightSession(tenant);
+        await ImportRunner.LockAsync(batch, job.Id, Ct);
+        var sweep = SweepAsync(tenant, clock);
+        await Task.Delay(750, Ct);
+
+        sweep.IsCompleted.Should().BeFalse("the sweep takes the job's lock like a batch does");
+        var held = (await batch.LoadAsync<ImportJob>(job.Id, Ct))!;
+        held.NextRow = 401;
+        held.Created = 400;
+        held.State = ImportJobState.Running;
+        batch.Store(held);
+        await batch.SaveChangesAsync(Ct);
+        await sweep;
+
+        var failed = await LoadJobAsync(job.Id, tenant);
+        failed.State.Should().Be(ImportJobState.Failed);
+        failed.Message.Should().Be(StoredSheetSweepService.ExpiredMessage);
+        failed.NextRow.Should().Be(401, "the batch's cursor is not overwritten by a stale copy");
+        failed.Created.Should().Be(400);
+    }
+
+    [Fact]
+    public async Task Claiming_a_sheet_for_an_inline_import_never_deletes_one_a_job_holds()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 1, 100, now, Ct))!.Id;
+        var free = (await SheetKeeper.KeepAsync(Store, tenant, owner, "free.csv", [1], 1, 100, now, Ct))!.Id;
+        await using (var session = Store.LightweightSession(tenant))
+        {
+            var jobId = Guid.NewGuid();
+            session.Store(new ImportJob { Id = jobId, OwnerUserId = owner, SheetId = held });
+            (await SheetKeeper.AttachAsync(session, held, jobId, Ct)).Should().BeTrue();
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var claim = Store.LightweightSession(tenant);
+        await claim.BeginTransactionAsync(Ct);
+        (await SheetKeeper.ClaimAsync(claim, held, Ct)).Should().BeFalse("the job's sheet is the job's to delete");
+        (await SheetKeeper.ClaimAsync(claim, free, Ct)).Should().BeTrue();
+        await claim.SaveChangesAsync(Ct);
+
+        (await StoredAsync(held, tenant)).Should().NotBeNull();
+        (await StoredAsync(free, tenant)).Should().BeNull();
+    }
+
     // ---- helpers ----------------------------------------------------------------------------
 
     private Task<bool> RunAsync(
         Guid jobId, int? maxBatches = null, Func<int, Task>? after = null, IConfiguration? config = null,
-        string tenant = DefaultTenant) =>
-        ImportRunner.RunAsync(
-            _fixture.Services.GetRequiredService<IServiceScopeFactory>(), Store,
-            config ?? _fixture.Services.GetRequiredService<IConfiguration>(), tenant, jobId, maxBatches,
-            TimeSpan.FromMinutes(5), Ct, after);
+        string tenant = DefaultTenant, IServiceProvider? host = null)
+    {
+        var services = host ?? _fixture.Services;
+        return ImportRunner.RunAsync(
+            services.GetRequiredService<IServiceScopeFactory>(), Store, config ?? services.GetRequiredService<IConfiguration>(),
+            tenant, jobId, maxBatches, TimeSpan.FromMinutes(5), Ct, after);
+    }
 
     private async Task SweepAsync(string tenant, FakeTimeProvider clock)
     {
@@ -464,15 +791,16 @@ public class ImportBackgroundTests
 
     /// <summary>Puts a job and the sheet it holds straight in the tables, without queueing anything.</summary>
     private async Task<ImportJob> SeedJobAsync(
-        Guid owner, int rows, string? tenant = null, string? csv = null, string mapping = Mapping, DateTimeOffset? now = null)
+        Guid owner, int rows, string? tenant = null, string? csv = null, string mapping = Mapping, DateTimeOffset? now = null,
+        Guid? branch = null)
     {
         var at = now ?? DateTimeOffset.UtcNow;
-        var type = await ContentTypeAsync(tenant);
+        var type = await ContentTypeAsync(tenant, branchScoped: branch is not null);
         var job = new ImportJob
         {
             Id = Guid.NewGuid(), OwnerUserId = owner, ContentType = type, SheetId = Guid.NewGuid(), HeaderRow = 0,
             Mapping = mapping, Status = ContentStatus.Published, State = ImportJobState.Queued, DataRows = rows,
-            NextRow = 1, CreatedAt = at, UpdatedAt = at,
+            NextRow = 1, CreatedAt = at, UpdatedAt = at, BranchId = branch,
         };
         await using var session = tenant is null ? Store.LightweightSession() : Store.LightweightSession(tenant);
         session.Store(new StoredSheet
@@ -537,7 +865,7 @@ public class ImportBackgroundTests
         return slug;
     }
 
-    private async Task<string> ContentTypeAsync(string? tenant = null)
+    private async Task<string> ContentTypeAsync(string? tenant = null, bool branchScoped = false)
     {
         var name = $"bg{Guid.NewGuid():n}"[..12];
         await using var session = tenant is null ? Store.LightweightSession() : Store.LightweightSession(tenant);
@@ -546,6 +874,7 @@ public class ImportBackgroundTests
             Id = Guid.NewGuid(),
             Name = name,
             DisplayName = name,
+            BranchScoped = branchScoped,
             Fields =
             [
                 new FieldDefinition { Name = "Title", DisplayName = "Title", Type = "string", IsRequired = true },
@@ -631,9 +960,9 @@ public class ImportBackgroundTests
         }
     }
 
-    private async Task<int> CountAsync(string type)
+    private async Task<int> CountAsync(string type, string? tenant = null)
     {
-        await using var session = Store.QuerySession();
+        await using var session = tenant is null ? Store.QuerySession() : Store.QuerySession(tenant);
         return await session.Query<Content>().CountAsync(c => c.ContentType == type, Ct);
     }
 
@@ -667,5 +996,132 @@ public class ImportBackgroundTests
         });
         await session.SaveChangesAsync(Ct);
         return id;
+    }
+
+    // ---- fault host and branch helpers ------------------------------------------------------
+
+    private static readonly Lock HostGate = new();
+    private static WebApplicationFactory<Program>? _faultHost;
+
+    /// <summary>A host that also carries <see cref="FaultHook"/>, built once for the class.</summary>
+    private WebApplicationFactory<Program> FaultHost()
+    {
+        lock (HostGate)
+        {
+            return _faultHost ??= _fixture.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services => services.AddScoped<IContentLifecycleHook, FaultHook>()));
+        }
+    }
+
+    /// <summary>One synchronisation point for the hook: the first row titled "gate" announces itself and waits.</summary>
+    private sealed class FaultGate
+    {
+        private static FaultGate _current = new();
+        private int _entered;
+
+        public TaskCompletionSource Inside { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public static FaultGate Arm() => _current = new FaultGate();
+
+        public static async Task PassAsync(CancellationToken ct)
+        {
+            var gate = _current;
+            if (Interlocked.Exchange(ref gate._entered, 1) == 0)
+            {
+                gate.Inside.TrySetResult();
+                await gate.Release.Task.WaitAsync(TimeSpan.FromSeconds(60), ct);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Throws for a row titled "boom", takes a few milliseconds for rows titled "slow ...", and holds
+    /// the first row titled "gate" until the test lets it go. Every other row passes.
+    /// </summary>
+    private sealed class FaultHook : IContentLifecycleHook
+    {
+        public string ContentType => IContentLifecycleHook.AnyType;
+
+        public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
+        {
+            var title = context.Data.TryGetValue("Title", out var value) ? value?.ToString() ?? string.Empty : string.Empty;
+            if (title == "boom")
+            {
+                throw new InvalidOperationException("secret detail of the boom row");
+            }
+
+            if (title.StartsWith("slow", StringComparison.Ordinal))
+            {
+                await Task.Delay(8, ct);
+            }
+            else if (title == "gate")
+            {
+                await FaultGate.PassAsync(ct);
+            }
+
+            return [];
+        }
+    }
+
+    /// <summary>A scope factory that fails, standing in for a run that throws before any batch commits.</summary>
+    private sealed class BrokenScopes : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => throw new InvalidOperationException("the host is gone");
+    }
+
+    private async Task<Guid> BranchUserAsync(Guid branch)
+    {
+        var id = Guid.NewGuid();
+        await using var session = Store.LightweightSession();
+        session.Store(new User
+        {
+            Id = id, Username = $"bgb-{id:n}", Email = $"bgb-{id:n}@example.com", RoleIds = [SystemRoles.SuperAdminRoleId],
+        });
+        session.Store(new Membership
+        {
+            Id = Guid.NewGuid(), UserId = id, TenantSlug = Tenant.DefaultSlug, Status = MembershipStatus.Active,
+            RoleIds = [SystemRoles.SuperAdminRoleId],
+            Profile = new Dictionary<string, string> { ["branches"] = branch.ToString() },
+        });
+        await session.SaveChangesAsync(Ct);
+        return id;
+    }
+
+    private async Task<List<Guid?>> BranchesOfAsync(string type)
+    {
+        await using var session = Store.QuerySession();
+        var entries = await session.Query<Content>().Where(c => c.ContentType == type).ToListAsync(Ct);
+        return entries.Select(c => c.BranchId).ToList();
+    }
+
+    private async Task StoreRoleAsync(Guid roleId, string type, bool createEnabled)
+    {
+        await using var session = Store.LightweightSession();
+        session.Store(new Role
+        {
+            Id = roleId, Name = $"bg-editor-{roleId:n}",
+            Permissions = [new ContentTypePermission { ContentTypeSlug = type, Create = new PermissionRule { Enabled = createEnabled } }],
+        });
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>The answer the cached resolver of this host gives, which an edit in another process does not touch.</summary>
+    private async Task<bool> CachedCanCreateAsync(Guid userId, string type)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var user = (await scope.ServiceProvider.GetRequiredService<IQuerySession>().LoadAsync<User>(userId, Ct))!;
+        return await scope.ServiceProvider.GetRequiredService<IPermissionResolver>()
+            .CanPerformActionAsync(user, type, "create", null, Ct);
+    }
+
+    private async Task SetTokensValidFromAsync(Guid userId, DateTime at)
+    {
+        await using var session = Store.LightweightSession();
+        var user = (await session.LoadAsync<User>(userId, Ct))!;
+        user.TokensValidFrom = at;
+        session.Store(user);
+        await session.SaveChangesAsync(Ct);
     }
 }
