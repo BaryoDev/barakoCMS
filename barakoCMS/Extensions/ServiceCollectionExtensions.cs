@@ -1886,6 +1886,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<barakoCMS.Infrastructure.Security.IPublicBaseUrl, barakoCMS.Infrastructure.Security.CanonicalPublicBaseUrl>();
         // Device trust is opt-in: the default gate does nothing. The DeviceTrust module overrides it.
         services.TryAddScoped<barakoCMS.Core.Interfaces.IDeviceGate, barakoCMS.Core.Interfaces.NoopDeviceGate>();
+        // Modules have registered by now. A sign-in a renderer completes is judged as its visitor's device.
+        barakoCMS.Infrastructure.Security.RendererAwareDeviceGate.Add(services);
     }
 
     private static void AddTenancyAndConfiguration(IServiceCollection services, IConfiguration configuration)
