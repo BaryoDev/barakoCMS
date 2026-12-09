@@ -39,6 +39,8 @@ public class ImportBackgroundTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    private static readonly IConfiguration Defaults = new ConfigurationBuilder().Build();
+
     private IDocumentStore Store => _fixture.Services.GetRequiredService<IDocumentStore>();
 
     // ---- starting a job ---------------------------------------------------------------------
@@ -444,7 +446,7 @@ public class ImportBackgroundTests
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         var tenant = await TenantAsync();
-        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 1, 100, now, Ct))!.Id;
+        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 1, 100, SheetBudget.From(Defaults), now, Ct))!.Id;
         await using (var session = Store.LightweightSession(tenant))
         {
             var jobId = Guid.NewGuid();
@@ -453,8 +455,8 @@ public class ImportBackgroundTests
             await session.SaveChangesAsync(Ct);
         }
 
-        var second = (await SheetKeeper.KeepAsync(Store, tenant, owner, "b.csv", [1], 1, 100, now.AddMinutes(1), Ct))!.Id;
-        var third = (await SheetKeeper.KeepAsync(Store, tenant, owner, "c.csv", [1], 1, 100, now.AddMinutes(2), Ct))!.Id;
+        var second = (await SheetKeeper.KeepAsync(Store, tenant, owner, "b.csv", [1], 1, 100, SheetBudget.From(Defaults), now.AddMinutes(1), Ct))!.Id;
+        var third = (await SheetKeeper.KeepAsync(Store, tenant, owner, "c.csv", [1], 1, 100, SheetBudget.From(Defaults), now.AddMinutes(2), Ct))!.Id;
 
         (await StoredAsync(held, tenant)).Should().NotBeNull("the job still reads it, though it is the oldest");
         (await StoredAsync(second, tenant)).Should().BeNull("the oldest sheet nobody holds goes instead");
@@ -751,8 +753,8 @@ public class ImportBackgroundTests
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 5, 100, now, Ct))!.Id;
-        var free = (await SheetKeeper.KeepAsync(Store, tenant, owner, "free.csv", [1], 5, 100, now, Ct))!.Id;
+        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 5, 100, SheetBudget.From(Defaults), now, Ct))!.Id;
+        var free = (await SheetKeeper.KeepAsync(Store, tenant, owner, "free.csv", [1], 5, 100, SheetBudget.From(Defaults), now, Ct))!.Id;
         await using (var session = Store.LightweightSession(tenant))
         {
             var jobId = Guid.NewGuid();

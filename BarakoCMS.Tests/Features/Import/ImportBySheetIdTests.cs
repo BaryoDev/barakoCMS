@@ -32,6 +32,8 @@ public class ImportBySheetIdTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    private static readonly IConfiguration Defaults = new ConfigurationBuilder().Build();
+
     private IDocumentStore Store => _fixture.Services.GetRequiredService<IDocumentStore>();
 
     // ---- the id analyze returns -------------------------------------------------------------
@@ -567,6 +569,225 @@ public class ImportBySheetIdTests
         (await session.Query<StoredSheet>().CountAsync(Ct)).Should().Be(3, "counting and storing is one step under the tenant's lock");
     }
 
+    // ---- the byte budgets -------------------------------------------------------------------
+
+    [Fact]
+    public void The_byte_budgets_default_to_200_MB_and_1_GB_and_a_bad_value_fails_like_the_other_import_limits()
+    {
+        IConfiguration With(string key, string? value) => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [key] = value })
+            .Build();
+
+        ImportLimits.MaxStoredSheetBytesPerTenant(With(ImportLimits.MaxStoredSheetBytesPerTenantKey, null))
+            .Should().Be(200L * 1024 * 1024);
+        ImportLimits.MaxStoredSheetBytes(With(ImportLimits.MaxStoredSheetBytesKey, null)).Should().Be(1024L * 1024 * 1024);
+        foreach (var unset in new[] { "", "0", "-5" })
+        {
+            ImportLimits.MaxStoredSheetBytesPerTenant(With(ImportLimits.MaxStoredSheetBytesPerTenantKey, unset))
+                .Should().Be(ImportLimits.DefaultMaxStoredSheetBytesPerTenant, $"'{unset}' keeps the default");
+            ImportLimits.MaxStoredSheetBytes(With(ImportLimits.MaxStoredSheetBytesKey, unset))
+                .Should().Be(ImportLimits.DefaultMaxStoredSheetBytes, $"'{unset}' keeps the default");
+        }
+
+        ImportLimits.MaxStoredSheetBytesPerTenant(With(ImportLimits.MaxStoredSheetBytesPerTenantKey, "4096")).Should().Be(4096);
+        ImportLimits.MaxStoredSheetBytes(With(ImportLimits.MaxStoredSheetBytesKey, "8192")).Should().Be(8192);
+
+        // Malformed throws, as it does for Import:MaxUploadBytes and the count limits.
+        var expected = Record.Exception(() => ImportLimits.MaxUploadBytes(With(ImportLimits.MaxUploadBytesKey, "lots")));
+        expected.Should().NotBeNull();
+        Record.Exception(() => ImportLimits.MaxStoredSheetBytesPerTenant(With(ImportLimits.MaxStoredSheetBytesPerTenantKey, "lots")))
+            .Should().BeOfType(expected!.GetType());
+        Record.Exception(() => ImportLimits.MaxStoredSheetBytes(With(ImportLimits.MaxStoredSheetBytesKey, "lots")))
+            .Should().BeOfType(expected.GetType());
+    }
+
+    [Fact]
+    public async Task A_malformed_byte_budget_costs_the_id_and_not_the_preview_like_the_count_limits()
+    {
+        var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.MaxStoredSheetBytesKey] = "lots" });
+        var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), host: host);
+
+        var body = await AnalyzeOkAsync(client, Csv(2));
+
+        body.GetProperty("rowCount").GetInt32().Should().Be(3);
+        IsNullOrAbsent(body, "sheetId").Should().BeTrue("the setting could not be read, so nothing is kept");
+    }
+
+    [Fact]
+    public async Task A_kept_sheet_records_its_size_and_a_normal_analyze_still_keeps_it_with_the_default_budgets()
+    {
+        var tenant = await TenantAsync();
+        var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: tenant);
+        var csv = Csv(3);
+
+        var body = await AnalyzeOkAsync(client, csv);
+
+        var stored = await StoredAsync(body.GetProperty("sheetId").GetGuid(), tenant);
+        stored.Should().NotBeNull();
+        stored!.SizeBytes.Should().Be(Encoding.UTF8.GetByteCount(csv)).And.Be(stored.Content.Length);
+    }
+
+    [Fact]
+    public async Task A_tenant_past_its_byte_budget_gets_the_preview_with_no_id_loses_no_sheet_and_another_tenant_is_not_affected()
+    {
+        var size = Encoding.UTF8.GetByteCount(Csv(2));
+        var host = _fixture.WithSettings(new Dictionary<string, string?>
+        {
+            [ImportLimits.MaxStoredSheetBytesPerTenantKey] = (size * 2 + size / 2).ToString(),
+        });
+        var crowded = await TenantAsync();
+        var quiet = await TenantAsync();
+        var a = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: crowded, host: host);
+        var b = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: crowded, host: host);
+        var elsewhere = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: quiet, host: host);
+
+        var first = await AnalyzeOkAsync(a, Csv(2));
+        var second = await AnalyzeOkAsync(b, Csv(2));
+        var third = await AnalyzeOkAsync(a, Csv(2));
+        var other = await AnalyzeOkAsync(elsewhere, Csv(2));
+
+        first.GetProperty("sheetId").ValueKind.Should().Be(JsonValueKind.String);
+        second.GetProperty("sheetId").ValueKind.Should().Be(JsonValueKind.String);
+        third.GetProperty("rowCount").GetInt32().Should().Be(3, "the preview is still answered");
+        IsNullOrAbsent(third, "sheetId").Should().BeTrue("a third would take the tenant past its bytes");
+        other.GetProperty("sheetId").ValueKind.Should().Be(JsonValueKind.String, "the budget is per tenant");
+        (await StoredAsync(first.GetProperty("sheetId").GetGuid(), crowded)).Should().NotBeNull("a refusal evicts nothing");
+        (await StoredAsync(second.GetProperty("sheetId").GetGuid(), crowded)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Analyses_at_the_same_moment_cannot_take_a_tenant_past_its_byte_budget()
+    {
+        var size = Encoding.UTF8.GetByteCount(Csv(2));
+        var host = _fixture.WithSettings(new Dictionary<string, string?>
+        {
+            [ImportLimits.MaxStoredSheetBytesPerTenantKey] = (size * 3 + size / 2).ToString(),
+        });
+        var tenant = await TenantAsync();
+        var clients = new List<HttpClient>();
+        for (var i = 0; i < 4; i++)
+            clients.Add(ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), tenant: tenant, host: host));
+
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(i => AnalyzeOkAsync(clients[i % 4], Csv(2))));
+
+        await using var session = Store.QuerySession(tenant);
+        (await session.Query<StoredSheet>().CountAsync(Ct)).Should().Be(3, "the bytes are summed and the sheet stored under the tenant's lock");
+    }
+
+    [Fact]
+    public async Task A_sheet_that_expired_no_longer_counts_toward_the_budget()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
+
+        var first = await KeepWithAsync(tenant, owner, new byte[100], budget, now);
+        var crowded = await KeepWithAsync(tenant, owner, new byte[100], budget, now);
+        var later = await KeepWithAsync(tenant, owner, new byte[100], budget, now + SheetKeeper.Lifetime + TimeSpan.FromHours(1));
+
+        first.Should().NotBeNull();
+        crowded.Should().BeNull("100 and 100 pass 150");
+        later.Should().NotBeNull("the first expired, so only the new sheet is held");
+    }
+
+    [Fact]
+    public async Task A_sheet_kept_before_sizes_were_recorded_counts_by_its_stored_content()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
+        var old = await KeepDirectAsync(owner, new byte[100], "old.csv", tenant);
+        (await StoredAsync(old, tenant))!.SizeBytes.Should().Be(0, "a row from before the field has no size");
+
+        var refused = await KeepWithAsync(tenant, owner, new byte[100], budget, now);
+        var fits = await KeepWithAsync(tenant, owner, new byte[40], budget, now);
+
+        refused.Should().BeNull("the old row holds 100 bytes, which it is measured by");
+        fits.Should().NotBeNull();
+        fits!.SizeBytes.Should().Be(40);
+    }
+
+    [Fact]
+    public async Task A_sheet_a_job_holds_counts_toward_the_budget_and_is_never_evicted_to_make_room()
+    {
+        var tenant = await TenantAsync();
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
+        var held = (await KeepWithAsync(tenant, owner, new byte[100], budget, now))!.Id;
+        await using (var session = Store.LightweightSession(tenant))
+        {
+            var jobId = Guid.NewGuid();
+            session.Store(new ImportJob { Id = jobId, OwnerUserId = owner, SheetId = held });
+            (await SheetKeeper.AttachAsync(session, held, jobId, Ct)).Should().BeTrue();
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var refused = await KeepWithAsync(tenant, owner, new byte[100], budget, now.AddMinutes(1));
+
+        refused.Should().BeNull("the job's sheet still takes its bytes");
+        (await StoredAsync(held, tenant)).Should().NotBeNull("the budget refuses and does not evict");
+    }
+
+    [Fact]
+    public async Task The_deployment_budget_applies_across_tenants()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(
+            ImportLimits.DefaultMaxStoredSheetBytesPerTenant, await HeldEverywhereAsync(now) + 1_500_000, Defaults);
+        var first = await TenantAsync();
+        var second = await TenantAsync();
+
+        var kept = await KeepWithAsync(first, Guid.NewGuid(), new byte[1_000_000], budget, now);
+        var refused = await KeepWithAsync(second, Guid.NewGuid(), new byte[1_000_000], budget, now);
+        var small = await KeepWithAsync(second, Guid.NewGuid(), new byte[10], budget, now);
+
+        kept.Should().NotBeNull();
+        refused.Should().BeNull("the other tenant's megabyte counts, though this tenant holds nothing");
+        small.Should().NotBeNull("a sheet that fits is still kept, so the refusal was the budget and not the tenant");
+    }
+
+    [Fact]
+    public async Task The_deployment_budget_applies_across_tenants_when_the_database_enforces_the_tenant_filter()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var enforced = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [barakoCMS.Infrastructure.Multitenancy.DatabaseTenancy.EnabledKey] = "true" })
+            .Build();
+        long registered = 0;
+        foreach (var slug in await barakoCMS.Infrastructure.Multitenancy.TenantPartitions.FromRegistryAsync(Store, Ct))
+        {
+            await using var read = Store.QuerySession(slug);
+            registered += await read.Query<StoredSheet>().Where(s => s.ExpiresAt > now).SumAsync(s => s.SizeBytes, Ct);
+        }
+
+        var budget = new SheetBudget(ImportLimits.DefaultMaxStoredSheetBytesPerTenant, registered + 1_500_000, enforced);
+        var first = await TenantAsync();
+        var second = await TenantAsync();
+
+        var kept = await KeepWithAsync(first, Guid.NewGuid(), new byte[1_000_000], budget, now);
+        var refused = await KeepWithAsync(second, Guid.NewGuid(), new byte[1_000_000], budget, now);
+
+        kept.Should().NotBeNull();
+        refused.Should().BeNull("each tenant is summed through a session of its own, so the first tenant's megabyte counts");
+    }
+
+    [Fact]
+    public async Task Keeps_at_the_same_moment_in_different_tenants_cannot_take_the_deployment_past_its_budget()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var budget = new SheetBudget(
+            ImportLimits.DefaultMaxStoredSheetBytesPerTenant, await HeldEverywhereAsync(now) + 2_500_000, Defaults);
+        var tenants = new[] { await TenantAsync(), await TenantAsync(), await TenantAsync() };
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(i =>
+            KeepWithAsync(tenants[i % 3], Guid.NewGuid(), new byte[1_000_000], budget, now)));
+
+        results.Count(r => r is not null).Should().Be(2, "the sum and the insert are one step under the deployment's lock");
+    }
+
     [Fact]
     public async Task Analyses_at_the_same_moment_leave_a_user_with_no_more_than_their_limit()
     {
@@ -870,10 +1091,35 @@ public class ImportBySheetIdTests
         return id;
     }
 
+    private static Task<StoredSheet?> KeepWithAsync(
+        IDocumentStore store, string tenant, Guid owner, byte[] content, SheetBudget budget, DateTimeOffset now) =>
+        SheetKeeper.KeepAsync(
+            store, tenant, owner, "rows.csv", content, ImportLimits.DefaultMaxStoredSheets,
+            ImportLimits.DefaultMaxStoredSheetsPerTenant, budget, now, Ct);
+
+    private Task<StoredSheet?> KeepWithAsync(string tenant, Guid owner, byte[] content, SheetBudget budget, DateTimeOffset now) =>
+        KeepWithAsync(Store, tenant, owner, content, budget, now);
+
+    /// <summary>
+    /// What every tenant holds now, as the budget measures it. The deployment tests set their limit a
+    /// little above this, because other classes keep sheets in the same database while they run, and
+    /// what they keep is a few bytes against the megabytes the tests use.
+    /// </summary>
+    private async Task<long> HeldEverywhereAsync(DateTimeOffset now)
+    {
+        await using var session = Store.QuerySession();
+        var total = await session.QueryAsync<long>(
+            "select coalesce(sum(coalesce(nullif((data ->> 'SizeBytes')::bigint, 0), octet_length(decode(data ->> 'Content', 'base64')))), 0)::bigint "
+          + $"from {Store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets where (data ->> 'ExpiresAt')::timestamptz > ?",
+            Ct, now);
+        return total.Single();
+    }
+
     private async Task<Guid> KeepAtAsync(string? tenant, Guid owner, byte[] content, DateTimeOffset now)
     {
         return (await SheetKeeper.KeepAsync(
             Store, tenant ?? JasperFx.StorageConstants.DefaultTenantId, owner, "rows.csv", content,
-            ImportLimits.DefaultMaxStoredSheets, ImportLimits.DefaultMaxStoredSheetsPerTenant, now, Ct))!.Id;
+            ImportLimits.DefaultMaxStoredSheets, ImportLimits.DefaultMaxStoredSheetsPerTenant,
+            SheetBudget.From(Defaults), now, Ct))!.Id;
     }
 }

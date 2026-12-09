@@ -20,6 +20,13 @@ public sealed class StoredSheet
 
     public byte[] Content { get; set; } = [];
 
+    /// <summary>
+    /// The length of <see cref="Content"/>, written when the sheet is kept so the size budgets add up
+    /// a number and do not read the file. A sheet kept before this field existed reads 0, and the
+    /// budget measures its stored content instead until the sheet expires.
+    /// </summary>
+    public long SizeBytes { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>From here the sheet answers as if it did not exist, whether or not the sweep has removed it yet.</summary>

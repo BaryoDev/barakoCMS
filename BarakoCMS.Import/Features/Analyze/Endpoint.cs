@@ -146,7 +146,7 @@ public class Endpoint(
             return await SheetKeeper.KeepAsync(
                 Resolve<IDocumentStore>(), Resolve<IDocumentSession>().TenantId, owner, fileName, content,
                 ImportLimits.MaxStoredSheets(configuration), ImportLimits.MaxStoredSheetsPerTenant(configuration),
-                Resolve<TimeProvider>().GetUtcNow(), ct);
+                SheetBudget.From(configuration), Resolve<TimeProvider>().GetUtcNow(), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
