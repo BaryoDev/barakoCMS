@@ -1,6 +1,6 @@
 using FastEndpoints;
 using barakoCMS.Infrastructure.Auth;
-using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Retention;
 using Marten;
 using barakoCMS.Models;
 
@@ -22,6 +22,7 @@ internal class Endpoint(
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.RoleKey(req.Id), ct);
         var role = await session.LoadAsync<Role>(req.Id, ct);
 
         var platformCaller = await RoleScope.IsPlatformCallerAsync(HttpContext, ct);
@@ -40,11 +41,8 @@ internal class Endpoint(
             return;
         }
 
-        session.Delete(role);
         Guid.TryParse(User.FindFirst("UserId")?.Value, out var actorId);
-        await AuditLog.RecordAsync(session, tenant.Slug, "role.erased", actorId, User.FindFirst("Username")?.Value,
-            targetType: "Role", targetId: role.Id.ToString(),
-            metadata: RoleAudit.Describe(RoleAudit.Of(role)), ct: ct);
+        await RoleErasure.QueueEraseAsync(session, tenant.Slug, role, actorId, User.FindFirst("Username")?.Value, reason: null, ct);
         await session.SaveChangesAsync(ct);
 
         await Send.OkAsync(new Response { Message = "Role erased" }, ct);

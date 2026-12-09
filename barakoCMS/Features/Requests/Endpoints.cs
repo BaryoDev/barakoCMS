@@ -489,9 +489,7 @@ internal sealed class EraseRequestEndpoint(
             return;
         }
 
-        session.Delete(found);
-
-        await RequestErasure.RecordAsync(session, tenant.Slug, "request.erased", found, User, null, ct);
+        await RequestErasure.EraseAsync(session, tenant.Slug, found, User, reason: null, ct);
 
         await session.SaveChangesAsync(ct);
         await Send.NoContentAsync(ct);

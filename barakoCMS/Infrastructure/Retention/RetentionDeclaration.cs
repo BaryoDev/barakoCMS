@@ -11,6 +11,15 @@ internal abstract class RetentionDeclaration
     /// <summary>Names the declaration in logs.</summary>
     public abstract string Name { get; }
 
+    /// <summary>
+    /// Hands the declaration a way to ask whether the sweep still owns its advisory lock, so one that
+    /// works through many rows in a partition can stop partway instead of at the next partition.
+    /// Most declarations are one statement and ignore it.
+    /// </summary>
+    public virtual void BindLease(Func<CancellationToken, Task<bool>> isHeld)
+    {
+    }
+
     /// <summary>Whether the session's partition holds any row this declaration could ever remove.</summary>
     public abstract Task<bool> HasRowsAsync(IQuerySession session, CancellationToken ct);
 

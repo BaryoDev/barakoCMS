@@ -234,6 +234,30 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | `Webhooks:DeliveryLogRetentionDays` | `Webhooks__DeliveryLogRetentionDays` | 30 | Days. 0 or less keeps the log forever. | Blank or malformed throws on the request or job that reads it. |
 | `Webhooks:ResponseBodyRetentionHours` | `Webhooks__ResponseBodyRetentionHours` | 24 | Hours. 0 or less keeps the bodies forever. | Blank or malformed throws on the request or job that reads it. |
 
+### Deleted objects
+
+A deleted role, user group, saved query, connector or request definition is kept until someone erases
+it or this window passes. The sweep runs once an hour and erases each object through the same code its
+erase route runs, so a connector's secrets go with it and the audit row is `<type>.erased` with the
+reason `retention window`. It takes at most 500 objects of each type per tenant per pass, oldest first,
+and the rest wait for the next pass. It reads the window as days since the object was deleted. An
+object restored before the sweep reaches it is live and is not touched.
+
+| Key | Environment variable | Default | Allowed | Blank or malformed |
+|---|---|---|---|---|
+| `Retention:DeletedObjectDays` | `Retention__DeletedObjectDays` | 30 | Days. 0 or less turns the sweep off and keeps deleted objects until someone erases them. | Blank or malformed throws on the request or job that reads it. |
+
+Zero means off, not erase now, as it does for the other retention windows here: keeping is the mistake
+that can be recovered from. The largest window used is 36500 days.
+
+**On an upgrade nothing goes for a full window.** Deleted objects from before the upgrade have had no
+window, so the first start with the sweep on stores that date in the system setting
+`Retention:DeletedObjectsEnabledAt`, and an object is erased only when the later of its delete date and
+that date is a full window old. With the default, the first erase is 30 days after the first start,
+and the log at start counts the objects of each type already past the window. To keep every deleted
+object, set `Retention__DeletedObjectDays=0` before you start. Setting it to 0 removes the stored
+date, so turning the sweep back on starts a full window again, not from the old date.
+
 ### Delivery and caching
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |

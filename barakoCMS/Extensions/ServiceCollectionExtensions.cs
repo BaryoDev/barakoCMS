@@ -1877,6 +1877,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<barakoCMS.Features.Workflows.Outbox.OutboxSender>();
         services.AddHostedService<barakoCMS.Infrastructure.Jobs.JobDeadLetterRetentionService>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.IdempotencyRetentionService>();
+        services.AddHostedService<barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService>();
     }
 
     private static void AddMfaAndDeviceTrust(IServiceCollection services)
