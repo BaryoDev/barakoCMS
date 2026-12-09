@@ -45,6 +45,8 @@ Where the app answers and how it names itself.
 | `Tenancy:DeploymentHost` | `Tenancy__DeploymentHost` | the host in App:BaseUrl | A host name. | Unset or blank falls back to the host of App:BaseUrl. |
 | `Tenancy:DatabaseEnforcement` | `Tenancy__DatabaseEnforcement` | false | true or false. | Blank or malformed throws at start. When true, start is refused if the database role can bypass row level security. |
 | `Tenants:MaxImportEntries` | `Tenants__MaxImportEntries` | 5000 | Greater than 0. | Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
+| `Tenants:Erase:BatchSize` | `Tenants__Erase__BatchSize` | 500 | Greater than 0. | Rows an erase removes in one transaction. A value below 1 counts as 1. Malformed throws on the erase request. |
+| `Tenants:Erase:MaxRowsPerCall` | `Tenants__Erase__MaxRowsPerCall` | 50000 | Greater than 0. | Rows one erase call removes before it answers 202 with what is left. A value below 1 counts as 1. Malformed throws on the erase request. |
 | `Metrics:TenantLabel` | `Metrics__TenantLabel` | true | true or false. | Blank or malformed throws on the request or job that reads it. When false, metrics carry the label all instead of the tenant. |
 | `Multitenancy:RefuseUnknownHosts` | `Multitenancy__RefuseUnknownHosts` | false | true or false. | Blank or malformed throws at start. |
 | `Multitenancy:CacheDuration` | `Multitenancy__CacheDuration` | 00:05:00 | A time span, hh:mm:ss. | Blank or malformed throws at start. |

@@ -25,7 +25,7 @@ namespace BarakoCMS.Tests.Infrastructure;
 /// it afterwards. Nothing here sleeps: the one wait is a bounded poll of pg_locks for the queued
 /// write.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentTransitionLockTests(IntegrationTestFixture factory)
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);

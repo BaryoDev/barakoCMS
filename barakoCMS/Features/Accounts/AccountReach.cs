@@ -54,7 +54,8 @@ internal sealed class AccountReach
     /// <summary>The tenants this caller reaches, as a query that can be filtered and paged further.</summary>
     public IQueryable<Tenant> Tenants(IQuerySession session)
     {
-        var all = session.Query<Tenant>();
+        // An erased tenant leaves a tombstone, which is not a tenant any more, so no list or count shows it.
+        var all = session.Query<Tenant>().Where(t => t.Status != TenantStatus.Erased);
         if (IsGlobal)
             return all;
 

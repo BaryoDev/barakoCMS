@@ -108,6 +108,60 @@ public class TenantBundleTests
     }
 
     [Fact]
+    public async Task An_import_under_an_erased_handle_replaces_the_tombstone_and_brings_the_content()
+    {
+        var (slug, type, _) = await SeedAsync(["Kumquat one", "Kumquat two"]);
+        var platform = await PlatformAdminAsync();
+        using var bundle = JsonDocument.Parse(await BodyAsync(await platform.GetAsync($"/api/tenants/{slug}/export", Ct)));
+        var handle = NewHandle();
+        var tombstone = new Tenant
+        {
+            Id = Guid.NewGuid(), Slug = handle, Status = TenantStatus.Erased,
+            Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTime.UtcNow },
+        };
+        await StoreTenantAsync(tombstone);
+
+        var imported = await platform.PostAsJsonAsync("/api/tenants/import",
+            new { handle, name = "Back", bundle = bundle.RootElement.Clone() }, Ct);
+
+        imported.StatusCode.Should().Be(HttpStatusCode.OK, await BodyAsync(imported));
+        var stored = await TenantProfileSeed.StoredAsync(_fixture, handle, Ct);
+        stored.Id.Should().Be(tombstone.Id, "the tombstone's row is written over");
+        stored.Status.Should().Be(TenantStatus.Active);
+        stored.Erasure.Should().BeNull();
+        stored.Name.Should().Be("Back");
+        var admin = await TenantProfileSeed.AdminInAsync(_fixture, handle, Ct);
+        (await TitlesInAsync(admin, type)).Should().BeEquivalentTo("Kumquat one", "Kumquat two");
+    }
+
+    [Fact]
+    public async Task An_import_under_a_handle_whose_erase_is_still_under_way_answers_409_and_says_so()
+    {
+        var (slug, _, _) = await SeedAsync(["Existing"]);
+        var platform = await PlatformAdminAsync();
+        using var bundle = JsonDocument.Parse(await BodyAsync(await platform.GetAsync($"/api/tenants/{slug}/export", Ct)));
+        var handle = NewHandle();
+        await StoreTenantAsync(new Tenant
+        {
+            Id = Guid.NewGuid(), Slug = handle, Status = TenantStatus.Suspended,
+            Erasure = new TenantErasure { StartedBy = Guid.NewGuid() },
+        });
+
+        var imported = await platform.PostAsJsonAsync("/api/tenants/import", new { handle, bundle = bundle.RootElement.Clone() }, Ct);
+
+        imported.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await BodyAsync(imported)).Should().Contain("being erased");
+        (await TenantProfileSeed.StoredAsync(_fixture, handle, Ct)).Erasure.Should().NotBeNull();
+    }
+
+    private async Task StoreTenantAsync(Tenant tenant)
+    {
+        await using var session = _fixture.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        session.Store(tenant);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_tenant_larger_than_one_page_is_exported_whole_with_no_entry_repeated()
     {
         var titles = Enumerable.Range(0, TenantBundlePageSize + 50).Select(i => $"Entry {i:D4}").ToList();
