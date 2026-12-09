@@ -312,9 +312,9 @@ internal class Endpoint : Endpoint<Request, Response>
     {
         // No code is mailed to, and no device approved for, an account the tenant would refuse a
         // token. Answered as the issuer's own refusal below is.
-        if (!await _tokenIssuer.MayHoldTokenAsync(user, _tenant.Slug, ct))
+        if (await _tokenIssuer.TokenDenialAsync(user, _tenant.Slug, ct) is { } denial)
         {
-            await RefuseTenantAsync(user, device, "no token for this tenant", ct);
+            await RefuseTenantAsync(user, device, denial, ct);
             return;
         }
 

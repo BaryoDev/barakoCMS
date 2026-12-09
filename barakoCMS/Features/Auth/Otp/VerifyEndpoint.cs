@@ -49,8 +49,9 @@ internal class OtpVerifyResponse
 /// Where the tenant omits <c>otp</c>, an approval code is also spent only with the challenge the
 /// login answer returned, checked before an attempt is counted. A tenant that refuses codes answers
 /// 403 to every request that is not spending such an approval code, and to every failed attempt at
-/// one, so the status does not say whether a code is pending. A code is looked up by address, tenant
-/// and purpose, so a sign-in code requested elsewhere does not replace a pending approval code.
+/// one, so the status does not say whether a code is pending. A request that sends the challenge looks
+/// only at the approval code it matches, so a sign-in code requested for the same address, in this
+/// tenant or another, does not stand in its way.
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal class VerifyEndpoint(
@@ -127,7 +128,7 @@ internal class VerifyEndpoint(
     /// <summary>
     /// The newest unspent, unexpired code for the address that may be spent here: issued in this
     /// tenant (a code stored without one was issued before tenants were recorded and goes anywhere),
-    /// for a purpose this tenant allows, and for an approval code with the challenge it needs. A code
+    /// for a purpose this tenant allows, and, when a challenge is sent, an approval code that it matches. A code
     /// that fails any of these is not touched, so a request that cannot spend a code cannot use up
     /// its attempts. Both policy questions are asked whether or not a code exists, so an address with
     /// a pending code and one without cost the same queries.
@@ -153,20 +154,27 @@ internal class VerifyEndpoint(
             return false;
         }
 
-        return otp.PurposeOrSignIn() switch
+        var purpose = otp.PurposeOrSignIn();
+
+        // A challenge names an approval code and nothing else, so a sign-in code requested for the
+        // same address cannot take the place of the code the challenge belongs to, or have its
+        // attempts used by a request that is not for it.
+        if (!string.IsNullOrEmpty(challenge))
+        {
+            return purpose == OtpPurposes.DeviceApproval && passwordAllowed
+                && barakoCMS.Infrastructure.Auth.OtpChallenge.Matches(challenge, otp.ChallengeHash);
+        }
+
+        // With no challenge a code is spent only where the tenant allows codes, which is how both
+        // purposes have always been spent there. The newest code is the target, and one at its
+        // attempt cap stays the target instead of handing the caller an older code to guess at.
+        return purpose switch
         {
             OtpPurposes.SignIn => _otpAllowed,
-            OtpPurposes.DeviceApproval => passwordAllowed && ChallengeAccepted(otp, challenge),
+            OtpPurposes.DeviceApproval => passwordAllowed && _otpAllowed,
             _ => false,
         };
     }
-
-    // A challenge that is sent has to match. One that is not sent is enough only where the tenant
-    // allows codes, which is how an approval code has always been spent there.
-    private bool ChallengeAccepted(OtpCode otp, string? presented) =>
-        string.IsNullOrEmpty(presented)
-            ? _otpAllowed
-            : barakoCMS.Infrastructure.Auth.OtpChallenge.Matches(presented, otp.ChallengeHash);
 
     /// <summary>
     /// Counts a guess before it is checked. The increment is atomic in the database, so parallel
@@ -200,7 +208,7 @@ internal class VerifyEndpoint(
         var email = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
         var code = (req.Code ?? string.Empty).Trim();
 
-        var otp = await SpendableCodeAsync(email, req.ApprovalChallenge, ct);
+        var otp = await SpendableCodeAsync(email, req.ApprovalChallenge?.Trim(), ct);
 
         if (otp == null)
         {
@@ -256,7 +264,7 @@ internal class VerifyEndpoint(
     {
         // Before anything is trusted or challenged: an account the tenant would refuse a token has
         // its code spent and nothing else, so its device is never recorded as trusted.
-        if (!await tokenIssuer.MayHoldTokenAsync(user, tenant.Slug, ct))
+        if (await tokenIssuer.TokenDenialAsync(user, tenant.Slug, ct) is not null)
         {
             await TrySaveAsync(ct);
             Fail("Invalid or expired code.");

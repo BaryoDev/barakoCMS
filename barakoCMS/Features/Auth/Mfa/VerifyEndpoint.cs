@@ -91,6 +91,14 @@ internal class VerifyEndpoint(
 
         // Completing MFA proves possession of this device; trust it and bind the token to it, so
         // MFA-issued tokens carry the same device claim (did) as the password and OTP paths.
+        // A grant makes the user a member inside the sign-in transaction, so only a sign-in without
+        // one can be refused before the device is trusted.
+        if (challenge.Grant is null && await Resolve<ITokenIssuer>().TokenDenialAsync(user, tenant.Slug, ct) is not null)
+        {
+            ThrowError("Invalid code.");
+            return;
+        }
+
         var deviceClaims = await deviceGate.TrustOnOtpAsync(user, device, ct);
         var signedIn = await SignInAsync(user, challenge.Grant, deviceClaims, device, MethodWithMfa(challenge.FirstFactor), ct);
         if (signedIn is null)

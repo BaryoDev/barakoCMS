@@ -63,13 +63,20 @@ public interface ITokenIssuer
     }
 
     /// <summary>
-    /// Whether <see cref="IssueAccessTokenAsync(User, string, IEnumerable{Claim}?, CancellationToken)"/>
-    /// would grant a token for the tenant, asked before a step that must not happen for a user who
-    /// would be refused, such as trusting a device or mailing an approval code.
+    /// Why <see cref="IssueAccessTokenAsync(User, string, IEnumerable{Claim}?, CancellationToken)"/>
+    /// would refuse a token for the tenant, or null when it would grant one. Asked before a step
+    /// that must not happen for a user who would be refused, such as trusting a device or mailing an
+    /// approval code. Like <see cref="TokenIssueResult.DenialReason"/> it is for logs, not callers.
     /// </summary>
-    /// <remarks>The default asks by minting a token and discarding it, so an issuer written before this existed stays correct.</remarks>
-    async Task<bool> MayHoldTokenAsync(User user, string tenantSlug, CancellationToken ct = default) =>
-        (await IssueAccessTokenAsync(user, tenantSlug, null, ct)).Allowed;
+    /// <remarks>
+    /// The default issues a token and discards it, so an issuer that persists or audits on issue
+    /// should override it with a check that does neither.
+    /// </remarks>
+    async Task<string?> TokenDenialAsync(User user, string tenantSlug, CancellationToken ct = default)
+    {
+        var issued = await IssueAccessTokenAsync(user, tenantSlug, null, ct);
+        return issued.Allowed ? null : issued.DenialReason ?? "token refused";
+    }
 }
 
 /// <summary>Outcome of a token request. Check <see cref="Allowed"/> before using <see cref="Token"/>.</summary>

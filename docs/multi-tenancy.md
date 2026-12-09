@@ -481,12 +481,18 @@ the strictest applies, and leaving them unset is what a tenant did before they e
   `requiresDeviceApproval`, sent back as `approvalChallenge` to `POST /api/auth/otp/verify`. Where the
   tenant allows `otp` the field is optional, and one that is sent has to match. A code that is not
   for this tenant, purpose or challenge is refused like a wrong code and does not use up an
-  attempt, except one for another account, which is spent. A code is looked up by address,
-  tenant and purpose, and issuing one replaces only the unspent code of the same address, tenant
-  and purpose. Where the tenant omits `otp`, every refusal at `POST /api/auth/otp/verify`
-  answers 403, a wrong approval code and one past its attempts included, so the status does not
-  say whether a code is pending for an address. Login mails no approval code to an account the
-  tenant would refuse a token, and verify trusts no device for one. Attempt limits, expiry and
+  attempt, except one for another account, which is spent. Issuing a sign-in code replaces the
+  unspent sign-in codes for the address in every tenant. Issuing an approval code replaces the
+  unspent approval codes for the address in that tenant. A request that sends `approvalChallenge`
+  looks only at the approval code it matches, so a sign-in code requested for the same address
+  does not stand in its way. A request that sends none takes the newest code, and a code at its
+  attempt cap stays the target instead of handing the caller an older one. The challenge is trimmed
+  like `code`, and an empty one counts as none. Where the tenant omits `otp`, every refusal at
+  `POST /api/auth/otp/verify` answers 403, a wrong approval code and one past its attempts
+  included, so the status does not say whether a code is pending for an address. No route trusts a
+  device for an account the tenant would refuse a token: login mails no approval code to one, and
+  the code, sign-in link, MFA and social sign-in routes trust none. The exception is a role grant
+  from a provider that makes the account a member in the same step. Attempt limits, expiry and
   rate limits are the same for both purposes.
   A code stored before purposes were recorded has neither a purpose nor a tenant, and is read as
   a sign-in code that any tenant allowing `otp` accepts, as before.

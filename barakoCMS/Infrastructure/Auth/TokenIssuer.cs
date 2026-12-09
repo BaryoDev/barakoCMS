@@ -22,8 +22,8 @@ public sealed class TokenIssuer(
         CancellationToken ct = default) =>
         IssueAccessTokenAsync(user, tenantSlug, extraClaims, notAfter: null, ct);
 
-    public async Task<bool> MayHoldTokenAsync(User user, string tenantSlug, CancellationToken ct = default) =>
-        await DenialAsync(user, tenantSlug, ct) is null;
+    public Task<string?> TokenDenialAsync(User user, string tenantSlug, CancellationToken ct = default) =>
+        DenialAsync(user, tenantSlug, ct);
 
     /// <summary>The reason the user may not hold a token for the tenant, logged, or null when they may.</summary>
     private async Task<string?> DenialAsync(User user, string tenantSlug, CancellationToken ct)

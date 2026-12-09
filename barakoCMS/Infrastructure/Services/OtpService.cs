@@ -98,14 +98,16 @@ public class OtpService : IOtpService
         email = (email ?? string.Empty).Trim().ToLowerInvariant();
         var tenantSlug = barakoCMS.Infrastructure.Auth.TenantSlugs.Normalise(_tenant?.Slug);
 
-        // Invalidate the outstanding codes of the same purpose for this email in this tenant. A code
-        // stored before tenants were recorded counts as this tenant's. One for another tenant or
-        // another purpose stays, so asking for a sign-in code elsewhere does not kill a pending
-        // device approval.
+        // A new sign-in code replaces every unspent sign-in code for the address, in any tenant, as
+        // it always did, so a caller naming many tenants cannot pile up live codes. A new approval
+        // code replaces only the unspent approval codes for this address in this tenant. A sign-in
+        // code never replaces an approval code, since a person waiting on one holds a password the
+        // caller of the anonymous route does not.
         var existing = (await _session.Query<OtpCode>()
-                .Where(o => o.Email == email && !o.Consumed && (o.TenantSlug == tenantSlug || o.TenantSlug == null))
+                .Where(o => o.Email == email && !o.Consumed)
                 .ToListAsync(ct))
-            .Where(o => o.PurposeOrSignIn() == purpose);
+            .Where(o => o.PurposeOrSignIn() == purpose
+                && (purpose == OtpPurposes.SignIn || o.TenantSlug == tenantSlug || o.TenantSlug is null));
         foreach (var o in existing) { o.Consumed = true; _session.Update(o); }
 
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");

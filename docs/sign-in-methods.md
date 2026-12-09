@@ -57,7 +57,10 @@ code and that challenge to `POST /api/auth/otp/verify`:
 
 The challenge is a random value the server keeps only as a hash. A tenant that omits `otp` spends
 the approval code only with it, so the mailbox alone cannot approve a device. A tenant that allows
-`otp` takes the code without it, and refuses a challenge that is sent and does not match.
+`otp` takes the code without it, and refuses a challenge that is sent and does not match. The
+challenge is trimmed like the code, and an empty one counts as none. A request that sends it is
+checked against the approval code it belongs to only, so a sign-in code requested for the same
+address does not get in the way.
 
 The approval code is not a method of its own, and a tenant that omits `otp` still accepts it. A code
 records its purpose, its tenant and, for an approval code, its account. A sign-in code is refused
