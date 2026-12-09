@@ -172,7 +172,7 @@ public sealed class DbAppRoleScriptTests(DbAppRoleScriptTests.Postgres postgres)
     }
 
     [Fact]
-    public async Task The_job_creates_the_vector_extension_in_public_and_a_second_run_still_moves_nothing()
+    public async Task The_job_installs_vector_in_a_schema_the_app_role_cannot_write_to_and_a_second_run_moves_nothing()
     {
         var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
         (await ScalarAsync(database, VectorExtensionCheck.Sql)).Should().Be(false, "nothing made it before the job");
@@ -184,14 +184,47 @@ public sealed class DbAppRoleScriptTests(DbAppRoleScriptTests.Postgres postgres)
         (await ScalarAsync(database, VectorExtensionCheck.Sql)).Should().Be(true);
         (await ScalarAsync(database,
                 "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))
-            .Should().Be("public");
+            .Should().Be("extensions", "public belongs to the app role from the first run");
+        (await ScalarAsync(database, "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'extensions'"))
+            .Should().Be("postgres", "the app role must not own the schema the extension was installed from");
         (await ObjectsAsync(database)).Where(o => o.Extension).Should().Contain(o => o.Name == "vector")
-            .And.OnlyContain(o => o.Owner == "postgres", "an extension's objects stay with the extension");
+            .And.OnlyContain(o => o.Owner == "postgres");
+        (await ScalarAsync(database, "SELECT count(*) FROM pg_proc WHERE pronamespace = 'extensions'::regnamespace AND pg_get_userbyid(proowner) = @r",
+                ("r", role))).Should().Be(0L, "the ownership pass leaves the extension's objects alone");
+        (await ScalarAsync(database,
+                "SELECT has_schema_privilege(@r, 'extensions', 'USAGE')",
+                ("r", role))).Should().Be(true, "the role can use the type");
+        (await ScalarAsync(database, "SELECT has_schema_privilege(@r, 'extensions', 'CREATE')", ("r", role)))
+            .Should().Be(false, "and cannot add to the schema");
+        await using (var app = await OpenAsync(database, role, password))
+        {
+            (await ScalarAsync(app, "SELECT '[1,2,3]'::extensions.vector::text")).Should().Be("[1,2,3]");
+            var create = async () => await ExecuteAsync(app, "CREATE FUNCTION extensions.planted() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+            (await create.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("42501");
+        }
 
         var again = await RunScriptAsync(database, role, password);
 
         again.ExitCode.Should().Be(0, again.Stderr);
         again.Stdout.Should().Contain("0 objects changed owner");
+        (await ScalarAsync(database, "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'extensions'"))
+            .Should().Be("postgres");
+    }
+
+    [Fact]
+    public async Task A_vector_that_is_already_in_public_stays_there_with_a_notice()
+    {
+        var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
+        await ExecuteAdminAsync(database, "CREATE EXTENSION vector SCHEMA public");
+
+        var run = await RunScriptAsync(database, role, password);
+
+        run.ExitCode.Should().Be(0, run.Stderr);
+        run.Stderr.Should().Contain("already installed in schema public, so it stays there");
+        (await ScalarAsync(database,
+                "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))
+            .Should().Be("public");
+        (await ScalarAsync(database, "SELECT count(*) FROM pg_namespace WHERE nspname = 'extensions'")).Should().Be(0L);
     }
 
     /// <summary>
@@ -206,14 +239,13 @@ public sealed class DbAppRoleScriptTests(DbAppRoleScriptTests.Postgres postgres)
     {
         var text = File.ReadAllText(Path.Combine(RepositoryRoot(), path));
 
-        text.Should().Contain("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'");
-        var create = text.IndexOf("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;", StringComparison.Ordinal);
-        var check = text.IndexOf("pg_available_extensions", StringComparison.Ordinal);
-        var otherwise = text.IndexOf("ELSE", check, StringComparison.Ordinal);
+        var check = text.IndexOf("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'", StringComparison.Ordinal);
         var notice = text.IndexOf("RAISE NOTICE 'db-app-role: the vector extension is not available", StringComparison.Ordinal);
-        create.Should().BeGreaterThan(check, "the check comes first");
-        otherwise.Should().BeGreaterThan(create);
-        notice.Should().BeGreaterThan(otherwise, "the notice is the branch for a missing extension");
+        var create = text.IndexOf("CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;", StringComparison.Ordinal);
+        check.Should().BeGreaterThan(0);
+        notice.Should().BeGreaterThan(check, "a missing extension raises a notice and returns");
+        create.Should().BeGreaterThan(notice, "nothing is created before the check");
+        text.Should().NotContain("vector SCHEMA public", "public belongs to the app role");
         text.Should().Contain("pgvector/pgvector:pg16");
     }
 

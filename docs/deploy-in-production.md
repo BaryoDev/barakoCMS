@@ -550,13 +550,18 @@ The database service runs `pgvector/pgvector:pg16` in `docker-compose.yml`, `doc
 `docker-compose.hub.yml` and `k8s/03-postgres.yaml`. It is stock Postgres 16 with the pgvector
 extension available, which a later release uses to rank semantic search in the database.
 
-The `postgres-extensions` job runs `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public` as the
-owner, so the extension exists after the first start. On a plain `postgres` image the job prints a
-notice that vector search in the database is unavailable and completes. The AI module reads
-`pg_extension` once at start and logs which case it is: information when `vector` is there, a
-warning naming `pgvector/pgvector:pg16` when it is not. Search itself does not use the extension
-yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the dump and relies
-on this job to create `vector`, so run the job before the restore (`scripts/restore-db.sh` does).
+The `postgres-extensions` job installs `vector` as the owner, so the extension exists after the first
+start. It goes in schema `extensions`, which the job creates and owns, not in `public`: from the first
+run `public` belongs to the app role, and an install script run by the owner should not resolve names
+in a schema the app role can write to. The app role gets `USAGE` on `extensions` and no `CREATE`, and
+its `search_path` is unchanged, so the type is `extensions.vector`, which is how slice 2 of #621 refers
+to it. A `vector` someone already installed by hand, in `public` or anywhere else, stays where it is,
+and the job prints a notice saying so. A schema called `extensions` owned by another role is not used.
+On a plain `postgres` image the job prints a notice that vector search in the database is unavailable
+and completes. The AI module reads `pg_extension` once at start and logs which case it is: information
+when `vector` is there, a warning naming `pgvector/pgvector:pg16` when it is not. Search itself does not
+use the extension yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the
+dump and relies on this job to create `vector`, so run the job before the restore (`scripts/restore-db.sh` does).
 
 The data directory and the Postgres major version are the same, so an existing volume starts as
 before. The image is Debian based where the old one was Alpine, and the `postgres` user is uid 999
