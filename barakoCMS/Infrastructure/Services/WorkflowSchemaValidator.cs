@@ -181,7 +181,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             for (int i = 0; i < workflow.Actions.Count; i++)
             {
                 ValidateActionAt(workflow.Actions[i], i, result);
-                RefuseWaitChildren(workflow.Actions[i], $"actions[{i}]", result, 0);
+                RefuseWaitChildren(workflow.Actions[i], $"actions[{i}]", result);
             }
 
             RefuseWaitWithoutEntry(workflow, result);
@@ -919,9 +919,15 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// branch runs inside one attempt and cannot park it, so the step would save and then fail when
     /// the branch ran.
     /// </summary>
-    private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result, int depth)
+    /// <remarks>
+    /// Not cut at <see cref="MaxWarningDepth"/> as the warnings are, since a refusal that stops looking
+    /// lets the step through. The walk still ends: each branch is JSON text inside the JSON text of its
+    /// parent, so its quotes are escaped once more per level and the text at least doubles, and the
+    /// request size bounds the depth to a few dozen levels.
+    /// </remarks>
+    private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result)
     {
-        if (action?.Parameters is null || depth > MaxWarningDepth) return;
+        if (action?.Parameters is null) return;
         if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) return;
 
@@ -955,7 +961,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                         }
                         else if (ChildActions($"[{element.GetRawText()}]") is [var nested])
                         {
-                            RefuseWaitChildren(nested, field, result, depth + 1);
+                            RefuseWaitChildren(nested, field, result);
                         }
                     }
 
