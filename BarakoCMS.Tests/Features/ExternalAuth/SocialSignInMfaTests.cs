@@ -72,6 +72,27 @@ public class SocialSignInMfaTests
     }
 
     /// <summary>
+    /// The challenge names the tenant of the request the sign-in ran on, so it completes there with no
+    /// <c>X-Tenant</c> added and is refused on another.
+    /// </summary>
+    [Fact]
+    public async Task The_challenge_names_the_tenant_of_the_request_it_started_on()
+    {
+        var user = await CreateUserAsync(mfaEnrolled: true);
+
+        var tokens = await IssueAsync(user.Email);
+
+        using var scope = _fixture.Services.CreateScope();
+        var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken
+            .ValidatedChallenge(config, tokens.MfaChallenge!, barakoCMS.Models.Tenant.DefaultSlug)
+            .Should().NotBeNull();
+        barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken
+            .ValidatedChallenge(config, tokens.MfaChallenge!, "acme")
+            .Should().BeNull();
+    }
+
+    /// <summary>
     /// The positive control. Refusing every social sign-in would satisfy both tests above and would
     /// be a worse outcome than the bug.
     /// </summary>

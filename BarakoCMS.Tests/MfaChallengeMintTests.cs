@@ -57,14 +57,17 @@ public class MfaChallengeMintTests
     }
 
     [Fact]
-    public void Core_names_the_tenant_of_the_request_and_a_module_names_its_own()
+    public void Core_names_the_tenant_of_the_request_and_a_grant_keeps_its_own()
     {
         var own = Core("acme").CreateChallengeToken(Guid.NewGuid(), "password");
-        var named = Core("acme").CreateChallengeToken(Guid.NewGuid(), "social:google", "Globex");
+        var withGrant = Core("acme").CreateChallengeToken(Guid.NewGuid(), "social:google", "Globex", "google", [Guid.NewGuid()]);
 
-        MfaChallengeToken.ValidatedChallenge(Config, own, "ACME")!.TenantSlug.Should().Be("acme");
+        MfaChallengeToken.ValidatedChallenge(Config, own, " ACME ")!.TenantSlug.Should().Be("acme");
         MfaChallengeToken.ValidatedChallenge(Config, own, "globex").Should().BeNull("it names acme");
-        MfaChallengeToken.ValidatedChallenge(Config, named, " globex ").Should().NotBeNull("slugs are compared normalised");
+        var challenge = MfaChallengeToken.ValidatedChallenge(Config, withGrant, "acme");
+        challenge.Should().NotBeNull("the token names the request's tenant, not the grant's");
+        challenge!.Grant!.TenantSlug.Should().Be("Globex", "the grant keeps its own tenant");
+        MfaChallengeToken.ValidatedChallenge(Config, withGrant, "globex").Should().BeNull();
     }
 
     [Fact]

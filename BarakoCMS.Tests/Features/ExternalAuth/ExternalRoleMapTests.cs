@@ -115,6 +115,8 @@ public class ExternalRoleMapTests
         // The host's providers, since a rule for a provider that is not configured grants nothing.
         using var scope = (host ?? _host!).Services.CreateScope();
         var services = scope.ServiceProvider;
+        // The challenge names the tenant of the request the first factor happened on, and verify runs on the club.
+        services.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.TenantContext>().Slug = club;
         var session = services.GetRequiredService<IDocumentSession>();
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         context.Request.Headers["User-Agent"] = "role-map-tests";

@@ -47,6 +47,10 @@ public static class MfaChallengeToken
     /// As above, naming the first factor (<c>password</c>, <c>code</c>, <c>link</c> or
     /// <c>social:&lt;provider&gt;</c>) so the session that verify starts records how it began.
     /// </summary>
+    /// <remarks>
+    /// This overload and the shorter ones name no tenant, and verify refuses a token that names none. A token must
+    /// be minted with the tenant of the sign-in request, through the overload that takes it.
+    /// </remarks>
     public static (string Token, DateTime ExpiresAt) Create(
         IJwtMinter minter, IConfiguration config, Guid userId, PendingExternalGrant? grant, string? firstFactor) =>
         Create(minter, config, userId, grant, firstFactor, null);

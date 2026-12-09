@@ -27,8 +27,8 @@ public sealed class MfaService(
         var grant = grantTenantSlug is not null && grantRoleIds is { Count: > 0 }
             ? new PendingExternalGrant(grantTenantSlug, grantSource ?? string.Empty, grantRoleIds)
             : null;
-        // The tenant the sign-in began in: the one the module names for a grant, else the request's.
-        return MfaChallengeToken.Create(minter, config, userId, grant, firstFactor, grantTenantSlug ?? tenant.Slug).Token;
+        // The token names the tenant of the request the first factor happened on. A grant keeps its own tenant.
+        return MfaChallengeToken.Create(minter, config, userId, grant, firstFactor, tenant.Slug).Token;
     }
 
     public async Task<bool> IsEnabledAsync(Guid userId, CancellationToken ct)
