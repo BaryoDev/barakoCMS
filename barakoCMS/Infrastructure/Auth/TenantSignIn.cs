@@ -6,12 +6,19 @@ namespace barakoCMS.Infrastructure.Auth;
 /// <summary>Reads a tenant's allowed sign-in methods, for every path that starts a sign-in.</summary>
 /// <remarks>
 /// Public because the ExternalAuth module asks it, the same way it asks <see cref="SignUpPolicy"/>.
-/// The default tenant and a slug nobody registered allow every method.
+/// The default tenant and a slug nobody registered allow every built-in method but <c>passkey</c>.
 /// </remarks>
 public static class TenantSignIn
 {
+    /// <summary>
+    /// Whether <paramref name="method"/> may start a sign-in in the tenant. For <c>passkey</c> this is the
+    /// answer the passkey routes give: only an active tenant that names it, and the default tenant only
+    /// when the deployment sets <c>Passkeys:Enabled</c>.
+    /// </summary>
     public static Task<bool> AllowsAsync(IQuerySession session, string? tenantSlug, string method, CancellationToken ct) =>
-        AllowsWhereAsync(session, tenantSlug, policy => policy.Allows(method), ct);
+        string.Equals(method?.Trim(), TenantSignInPolicy.Passkey, StringComparison.OrdinalIgnoreCase)
+            ? Passkeys.PasskeyPolicy.AllowsAsync(session, tenantSlug, ct)
+            : AllowsWhereAsync(session, tenantSlug, policy => policy.Allows(method), ct);
 
     /// <summary>
     /// Whether an emailed sign-in link may be requested or spent in the tenant, by

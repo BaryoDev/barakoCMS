@@ -8,9 +8,10 @@ namespace barakoCMS.Infrastructure.Auth.Passkeys;
 /// </summary>
 /// <remarks>
 /// <c>Passkeys:RpId</c> and <c>Passkeys:Origins</c> set them. Left out, both come from
-/// <c>App:BaseUrl</c>: the origin is that URL's scheme, host and port, and the id is its host. The
-/// request's <c>Host</c> header is never used, because under the shipped <c>AllowedHosts</c> of
-/// <c>*</c> the caller chooses it. With no <c>App:BaseUrl</c> and no settings, or with a setting that is
+/// <c>App:BaseUrl</c>: the origin is that URL's scheme, host and port, and the id is its host. Hosts are
+/// used in their ASCII form, lower case, with an internationalised name as punycode, since that is how a
+/// browser reports them. The request's <c>Host</c> header is never used, because under the shipped
+/// <c>AllowedHosts</c> of <c>*</c> the caller chooses it. With no <c>App:BaseUrl</c> and no settings, or with a setting that is
 /// not a usable value, passkeys are unavailable: the routes answer 503 and the sign-in methods list
 /// leaves them out. A bad value is logged once with the name of the setting, and at start by
 /// <see cref="PasskeySettingsCheck"/>. A passkey is bound to the id, so changing it after people
@@ -52,6 +53,14 @@ internal sealed class PasskeyRelyingParty(IConfiguration config, ILogger<Passkey
 
     public bool IsAvailable() => For() is not null;
 
+    /// <summary>The id and origins this deployment uses, or null when passkeys are unavailable. Logs a problem as <see cref="For"/> does.</summary>
+    internal Fido2Configuration? Settings()
+    {
+        var settings = Resolve(out var problems);
+        Log(problems);
+        return settings;
+    }
+
     /// <summary>Whether the deployment turned passkeys on for the default tenant. Tenants turn them on by naming them.</summary>
     public bool EnabledForDefaultTenant() =>
         bool.TryParse(config[EnabledKey], out var enabled) && enabled;
@@ -71,14 +80,50 @@ internal sealed class PasskeyRelyingParty(IConfiguration config, ILogger<Passkey
         var rpId = config[RpIdKey]?.Trim();
         if (string.IsNullOrEmpty(rpId))
         {
-            rpId = baseUrl?.Host;
+            rpId = baseUrl?.IdnHost;
         }
-        else if (!IsHostName(rpId))
+        else if (AsciiHostName(rpId) is { } ascii)
+        {
+            rpId = ascii;
+        }
+        else
         {
             problems.Add($"{RpIdKey} is not a host name. Passkeys are off.");
             return null;
         }
 
+        if (Origins(baseUrl, problems) is not { } origins)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(rpId) || origins.Count == 0)
+        {
+            return null;
+        }
+
+        var outside = origins.FirstOrDefault(o => !IsUnder(new Uri(o).IdnHost, rpId));
+        if (outside is not null)
+        {
+            problems.Add($"{OriginsKey} has an origin whose host is not {RpIdKey} or a subdomain of it. Passkeys are off.");
+            return null;
+        }
+
+        return new Fido2Configuration
+        {
+            RPID = rpId,
+            RPName = config[RpNameKey] is { Length: > 0 } name ? name : config["Branding:AppName"] ?? "BarakoCMS",
+            Origins = origins.ToHashSet(StringComparer.Ordinal),
+            Timeout = TimeoutMs,
+        };
+    }
+
+    /// <summary>
+    /// The origins from <c>Passkeys:Origins</c>, else from <c>App:BaseUrl</c>, else empty. Null, with the
+    /// problem added, when an entry or the public URL is not an origin a browser runs passkeys on.
+    /// </summary>
+    private List<string>? Origins(Uri? baseUrl, List<string> problems)
+    {
         var origins = new List<string>();
         foreach (var child in config.GetSection(OriginsKey).GetChildren())
         {
@@ -99,28 +144,18 @@ internal sealed class PasskeyRelyingParty(IConfiguration config, ILogger<Passkey
 
         if (origins.Count == 0 && baseUrl is not null)
         {
-            origins.Add(OriginOf(baseUrl.GetLeftPart(UriPartial.Authority)) ?? string.Empty);
+            if (OriginOf(baseUrl.GetLeftPart(UriPartial.Authority)) is not { } origin)
+            {
+                problems.Add($"{barakoCMS.Infrastructure.Security.CanonicalHost.BaseUrlKey} is plain http on a host that is not localhost, "
+                    + $"and a browser runs passkeys only on https. Set an https {barakoCMS.Infrastructure.Security.CanonicalHost.BaseUrlKey} "
+                    + $"or {OriginsKey}. Passkeys are off.");
+                return null;
+            }
+
+            origins.Add(origin);
         }
 
-        if (string.IsNullOrEmpty(rpId) || origins.Count == 0 || origins.Any(string.IsNullOrEmpty))
-        {
-            return null;
-        }
-
-        var outside = origins.FirstOrDefault(o => !IsUnder(new Uri(o).Host, rpId));
-        if (outside is not null)
-        {
-            problems.Add($"{OriginsKey} has an origin whose host is not {RpIdKey} or a subdomain of it. Passkeys are off.");
-            return null;
-        }
-
-        return new Fido2Configuration
-        {
-            RPID = rpId,
-            RPName = config[RpNameKey] is { Length: > 0 } name ? name : config["Branding:AppName"] ?? "BarakoCMS",
-            Origins = origins.ToHashSet(StringComparer.Ordinal),
-            Timeout = TimeoutMs,
-        };
+        return origins;
     }
 
     /// <summary><c>App:BaseUrl</c> as a URI. A value that is not an absolute http or https URL is a problem, and counts as unset.</summary>
@@ -155,12 +190,41 @@ internal sealed class PasskeyRelyingParty(IConfiguration config, ILogger<Passkey
         }
 
         var secure = uri.Scheme == Uri.UriSchemeHttps;
-        var local = uri.Scheme == Uri.UriSchemeHttp && uri.Host is "localhost";
-        return secure || local ? uri.GetLeftPart(UriPartial.Authority) : null;
+        var local = uri.Scheme == Uri.UriSchemeHttp && uri.IdnHost is "localhost";
+        if (!secure && !local)
+        {
+            return null;
+        }
+
+        // The browser reports the origin with the host in its ASCII (punycode) form, lower case.
+        var host = uri.HostNameType == UriHostNameType.Dns ? uri.IdnHost : uri.Host;
+        var port = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
+        return $"{uri.Scheme}://{host}{port}";
     }
 
-    private static bool IsHostName(string value) =>
-        Uri.CheckHostName(value) == UriHostNameType.Dns && !value.Contains('/') && !value.Contains(':');
+    /// <summary>
+    /// The host name in the form a browser compares the id against: ASCII (punycode for an
+    /// internationalised name) and lower case. Null when the value is not a host name.
+    /// </summary>
+    internal static string? AsciiHostName(string value)
+    {
+        if (value.Contains('/') || value.Contains(':'))
+        {
+            return null;
+        }
+
+        string ascii;
+        try
+        {
+            ascii = new System.Globalization.IdnMapping().GetAscii(value).ToLowerInvariant();
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
+        return Uri.CheckHostName(ascii) == UriHostNameType.Dns ? ascii : null;
+    }
 
     private static bool IsUnder(string host, string rpId) =>
         string.Equals(host, rpId, StringComparison.OrdinalIgnoreCase)
@@ -188,11 +252,16 @@ internal sealed class PasskeyRelyingParty(IConfiguration config, ILogger<Passkey
     }
 }
 
-/// <summary>Logs, once at start, a passkey setting that makes passkeys unavailable. Never fatal, like <see cref="RefreshRetryWindowCheck"/>.</summary>
-internal sealed class PasskeySettingsCheck(PasskeyRelyingParty relyingParty, ILogger<PasskeySettingsCheck> logger) : IHostedService
+/// <summary>
+/// Logs, once at start, a passkey setting that makes passkeys unavailable. Never fatal, like <see cref="RefreshRetryWindowCheck"/>.
+/// Also binds the relying party to the host's document store for <see cref="PasskeyPolicy"/>.
+/// </summary>
+internal sealed class PasskeySettingsCheck(
+    PasskeyRelyingParty relyingParty, Marten.IDocumentStore store, ILogger<PasskeySettingsCheck> logger) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        PasskeyPolicy.Bind(store, relyingParty);
         foreach (var problem in relyingParty.Problems())
         {
             logger.LogWarning("{Problem}", problem);
