@@ -14,12 +14,18 @@ namespace barakoCMS.Modules;
 /// The capability a caller must hold to see the screen: lowercase letters, digits and underscores,
 /// starting with a letter, at most 60 characters. Required, so no screen is open to every caller
 /// who can list modules. A screen is not access control: every route it names still checks its own
-/// permission.
+/// permission. See <see cref="ModuleScreen.DeploymentWide"/> for a module whose routes ask for the
+/// capability through a global role only.
 /// </param>
 /// <remarks>
 /// Core checks these rules when it builds the module list. A screen that breaks one is dropped and
 /// a warning names the module, the slug and the reason. The module's other screens and cards still
 /// show. At most 12 screens per module are kept. See <see cref="IBarakoModule.ConsoleScreens"/>.
+///
+/// Every <c>{name}</c> placeholder in an action path must be the name of one of the screen's fields.
+/// The console fills it from the row's field of the same name, so the toggle action of a list of
+/// flags can name <c>/api/feature-flags/admin/{key}/toggle</c> when the list has a <c>key</c> field.
+/// A screen with a placeholder that names no field is dropped.
 ///
 /// Per kind, what must be present:
 /// <list type="bullet">
@@ -50,6 +56,18 @@ public sealed record ModuleScreen(string Kind, string Slug, string Title, string
 
     /// <summary>Where the screen sits in the console's navigation: lower first, 0 or more. Ties keep declared order.</summary>
     public int Order { get; init; }
+
+    /// <summary>
+    /// True when the module's routes for this screen accept the capability only if the caller holds
+    /// it through a global role, not through a membership in one tenant. Default false.
+    /// </summary>
+    /// <remarks>
+    /// A module that stores one table for the whole deployment (as Feature Flags does) refuses a
+    /// caller whose capability comes from a tenant membership, so a screen that showed for that caller
+    /// would lead to a 403. With this set, <c>GET /api/modules</c> lists the screen only to a caller
+    /// who holds <see cref="Capability"/> through a global role, the check those routes make.
+    /// </remarks>
+    public bool DeploymentWide { get; init; }
 }
 
 /// <summary>One field a screen shows or edits.</summary>
@@ -67,7 +85,9 @@ public sealed record ModuleScreenField(string Name, string Type, string? Label =
 /// <param name="Method"><c>POST</c>, <c>PUT</c>, <c>PATCH</c> or <c>DELETE</c>.</param>
 /// <param name="Path">
 /// A path under <see cref="IBarakoModule.ConsoleRoutePrefix"/>: <c>/api/</c> segments of letters,
-/// digits, hyphens and underscores, where a segment may also be a <c>{name}</c> placeholder. At most
+/// digits, hyphens and underscores, where a segment may also be a <c>{name}</c> placeholder. The
+/// console fills a placeholder from the row's field of the same name, so the name must be one of the
+/// screen's field names or the screen is dropped. At most
 /// 200 characters. No query, no <c>..</c>, no scheme, no host, and never under <c>/api/auth</c> (the auth route check ignores case).
 /// </param>
 public sealed record ModuleScreenAction(string Name, string Label, string Method, string Path);
