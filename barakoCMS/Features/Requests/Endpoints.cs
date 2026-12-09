@@ -497,6 +497,17 @@ internal sealed class EraseRequestEndpoint(
     }
 }
 
+internal sealed class DryRunRequestQuery
+{
+    /// <summary>
+    /// <c>callback</c> shows the request as a Request step with <c>ResumeOn</c> callback sends it: the
+    /// <c>{{callback.url}}</c> and <c>{{callback.id}}</c> holes are filled with stand-ins, and no address is
+    /// minted or stored. Left out, the holes are shown as written. Any other value is a 400.
+    /// </summary>
+    [QueryParam]
+    public string? ResumeOn { get; set; }
+}
+
 /// <summary>
 /// Composes everything and returns the exact call, without making it.
 /// </summary>
@@ -511,7 +522,7 @@ internal sealed class EraseRequestEndpoint(
 internal sealed class DryRunRequestEndpoint(
     IQuerySession session,
     IRequestComposer composer,
-    barakoCMS.Core.Interfaces.ISensitivityService sensitivity) : EndpointWithoutRequest<DryRunResponse>
+    barakoCMS.Core.Interfaces.ISensitivityService sensitivity) : Endpoint<DryRunRequestQuery, DryRunResponse>
 {
     public override void Configure()
     {
@@ -519,7 +530,7 @@ internal sealed class DryRunRequestEndpoint(
         Definition.RequireCapability(SystemCapabilities.ManageRequests, RequestRules.LegacyRoles);
     }
 
-    public override async Task HandleAsync(CancellationToken ct)
+    public override async Task HandleAsync(DryRunRequestQuery req, CancellationToken ct)
     {
         var slug = Route<string>("slug") ?? string.Empty;
 
@@ -535,7 +546,7 @@ internal sealed class DryRunRequestEndpoint(
             return;
         }
 
-        var standInCallback = AsksForCallbackStandIn();
+        var standInCallback = AsksForCallbackStandIn(req.ResumeOn);
 
         var definition = await session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
         if (definition is null)
@@ -584,9 +595,8 @@ internal sealed class DryRunRequestEndpoint(
     /// Whether the caller asked to see the request as a Request step with <c>ResumeOn=callback</c> sends it,
     /// from <c>?resumeOn=callback</c>. Any other value is a 400.
     /// </summary>
-    private bool AsksForCallbackStandIn()
+    private bool AsksForCallbackStandIn(string? resumeOn)
     {
-        var resumeOn = Query<string>(CallbackAttempts.ResumeOnParameter, isRequired: false);
         if (string.IsNullOrWhiteSpace(resumeOn))
         {
             return false;

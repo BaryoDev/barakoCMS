@@ -7708,6 +7708,10 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesRequestsDryRunRequestQuery": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSFeaturesRequestsDryRunResponse": {
         "additionalProperties": false,
         "description": "What would be sent, without sending it.",
@@ -26358,6 +26362,15 @@
             "name": "contentId",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "callback shows the request as a Request step with ResumeOn callback sends it: the\n{{callback.url}} and {{callback.id}} holes are filled with stand-ins, and no address is\nminted or stored. Left out, the holes are shown as written. Any other value is a 400.",
+            "in": "query",
+            "name": "resumeOn",
+            "schema": {
+              "nullable": true,
               "type": "string"
             }
           }
