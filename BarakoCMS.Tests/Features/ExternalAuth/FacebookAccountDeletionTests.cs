@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.ExternalAuth;
 /// in, the person chooses to keep or delete it, and an unanswered choice erases it when the window
 /// passes. Over real HTTP, with the sweep called directly.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class FacebookAccountDeletionTests
 {
     private const string BaseUrl = "https://cms.test.example";

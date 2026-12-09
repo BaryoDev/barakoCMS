@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// A test module seeds the type, through the host's own seed runner, so the record the route reads
 /// is the one a real seed writes.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class SetLifecycleFloorTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

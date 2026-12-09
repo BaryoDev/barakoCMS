@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests;
 /// The connection and header limits Kestrel starts with. Read from the options the test host
 /// resolves, so they prove what the host registered rather than what a helper would compute.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class KestrelLimitsTests
 {
     private readonly IntegrationTestFixture _factory;

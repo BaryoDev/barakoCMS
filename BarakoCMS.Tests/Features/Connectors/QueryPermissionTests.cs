@@ -8,7 +8,7 @@ using static BarakoCMS.Tests.Features.Connectors.QueryKit;
 namespace BarakoCMS.Tests.Features.Connectors;
 
 /// <summary>A run that reads as a user reads what that user may read, by the services every read uses.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryPermissionTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

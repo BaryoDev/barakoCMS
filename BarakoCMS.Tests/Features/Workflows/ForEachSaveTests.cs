@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// for an entry with no event of its own and have no ForEach itself, and the saver has to be allowed
 /// to run workflows and to read what the query reads.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ForEachSaveTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

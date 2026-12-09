@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests;
 /// The expiry sources used to be static, so a role change on one host evicted what every other host
 /// in the process had cached. Two hosts on the fixture's database stand in for two processes.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class HostOwnedPermissionExpiryTests(IntegrationTestFixture factory)
 {
     private const string Capability = "content.read";

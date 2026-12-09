@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests.Features.Auth;
 /// attestation and assertion bytes. The "auth" limit is 5 requests per 15 minutes per client address,
 /// so each group of calls takes an address of its own through <see cref="TestRemoteIpFilter"/>.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class PasskeyTests
 {
     private const string Origin = "https://passkeys.example.com";

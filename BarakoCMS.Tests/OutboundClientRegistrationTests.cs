@@ -9,7 +9,7 @@ namespace BarakoCMS.Tests;
 /// The registered ExternalApi client, resolved from the test host: the one client a tenant or an
 /// admin can aim. The source scans live in <see cref="OutboundClientRegistrationScanTests"/>.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class OutboundClientRegistrationTests
 {
     private readonly IntegrationTestFixture _factory;

@@ -9,7 +9,7 @@ namespace BarakoCMS.Tests.Features.ContentApi;
 /// <summary>
 /// A windowed count of a branch scoped type counts only the caller's branches, as the list does.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentCountsWindowBranchTests(SampleProbeHost host) : IClassFixture<SampleProbeHost>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

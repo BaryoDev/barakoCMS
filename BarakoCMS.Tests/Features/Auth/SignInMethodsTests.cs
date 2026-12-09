@@ -15,7 +15,7 @@ using Xunit;
 namespace BarakoCMS.Tests.Features.Auth;
 
 /// <summary>GET /api/auth/methods lists the ids of the ways in, and nothing else (#1253).</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SignInMethodsTests
 {
     private static int _ip;

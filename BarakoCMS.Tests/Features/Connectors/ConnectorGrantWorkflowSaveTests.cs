@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A Request step sends what its connector was granted as the system, so a workflow that runs one is
 /// saved only by someone who may read each granted field the request names (#1423).
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

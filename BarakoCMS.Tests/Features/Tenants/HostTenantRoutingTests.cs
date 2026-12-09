@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// A verified domain belongs to its tenant. A request on it cannot name another tenant with
 /// <c>X-Tenant</c>, so a token for A is no use on B's domain, with or without the header (#1280).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class HostTenantRoutingTests
 {
     private const string Password = "P@ssword123!";
