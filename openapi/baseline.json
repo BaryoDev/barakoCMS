@@ -17947,6 +17947,12 @@
               }
             },
             "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
           }
         },
         "summary": "POST /api/auth/mfa/passkey/finish: answer an MFA challenge with a passkey, and get what a correct code at\n/api/auth/mfa/verify gets. The challenge is spent by the first finish that names it, verified or not,\nand only the MFA challenge token it was started with finishes it. The passkey must be the pending user's own,\nin this tenant; its signature, origin, relying party id, user presence and verification must check out, and\nits counter must not go backwards. A failed assertion counts toward the account's lock as a wrong code does,\nand a locked account is refused before the challenge is spent. A passkey that signed in cannot also be the\nsecond factor.",
@@ -17991,6 +17997,12 @@
               }
             },
             "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
           }
         },
         "summary": "POST /api/auth/mfa/passkey/start: begin answering an MFA challenge with a passkey. The options list the\npending user's own passkeys in this tenant and nobody else's, and the challenge they carry is kept for\nfive minutes, tied to the MFA challenge token it was started with. Refused for a tenant that does not\nallow passkeys, for a user with no passkey here, for a locked account, and when the first factor was a\npasskey already.",
@@ -18436,7 +18448,7 @@
           "x-position": 1
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18444,7 +18456,7 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Created"
           },
           "400": {
             "content": {
@@ -18461,6 +18473,12 @@
           },
           "403": {
             "description": "Forbidden"
+          },
+          "409": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
           }
         },
         "security": [
@@ -18506,6 +18524,12 @@
           },
           "403": {
             "description": "Forbidden"
+          },
+          "409": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
           }
         },
         "security": [
@@ -18555,6 +18579,12 @@
               }
             },
             "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
           }
         },
         "summary": "POST /api/auth/passkeys/sign-in/finish: verify the assertion and issue the tokens the code and link\nroutes issue. The challenge is spent by the first finish that names it, verified or not. The\npasskey must belong to this tenant, its signature, origin, relying party id, user presence and\nuser verification must check out, and its counter must not go backwards.",
@@ -18576,6 +18606,12 @@
               }
             },
             "description": "Success"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
           }
         },
         "summary": "POST /api/auth/passkeys/sign-in/start: begin a passkey sign-in. Usernameless: it names no user and\nlists no credential, so the browser offers the passkeys it holds for this site and the finish call\nfinds the person from the one chosen. The same answer for everyone, so it says nothing about who\nhas a passkey. Refused for a tenant that does not allow passkeys.",
@@ -18625,6 +18661,9 @@
           },
           "403": {
             "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
           }
         },
         "security": [

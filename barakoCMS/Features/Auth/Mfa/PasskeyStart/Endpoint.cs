@@ -33,6 +33,10 @@ internal class Endpoint(
         Post("/api/auth/mfa/passkey/start");
         AllowAnonymous();
         Options(x => x.RequireRateLimiting(barakoCMS.Infrastructure.Security.RateLimitSetup.AuthPolicy));
+        Description(b => b
+            .Produces<MfaPasskeyStartResponse>(200)
+            .Produces(403)
+            .Produces(503));
     }
 
     public override async Task OnBeforeHandleAsync(MfaPasskeyStartRequest req, CancellationToken ct)

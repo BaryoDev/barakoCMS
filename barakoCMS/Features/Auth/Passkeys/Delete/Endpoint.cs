@@ -43,6 +43,11 @@ internal class Endpoint(
         Delete("/api/auth/passkeys/{id}");
         Claims("UserId");
         Options(x => x.RequireRateLimiting(barakoCMS.Infrastructure.Security.RateLimitSetup.AuthPolicy));
+        Description(b => b
+            .Produces(204)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404));
     }
 
     public override async Task HandleAsync(Request req, CancellationToken ct)

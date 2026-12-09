@@ -34,6 +34,12 @@ internal class Endpoint(
         Post("/api/auth/passkeys/register/start");
         Claims("UserId");
         Options(x => x.RequireRateLimiting(barakoCMS.Infrastructure.Security.RateLimitSetup.AuthPolicy));
+        Description(b => b
+            .Produces<PasskeyRegisterStartResponse>(200)
+            .Produces(401)
+            .Produces(403)
+            .Produces(409)
+            .Produces(503));
     }
 
     public override async Task HandleAsync(PasskeyRegisterStartRequest req, CancellationToken ct)

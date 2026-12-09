@@ -26,6 +26,10 @@ internal class Endpoint(
         Post("/api/auth/passkeys/sign-in/start");
         AllowAnonymous();
         Options(x => x.RequireRateLimiting(barakoCMS.Infrastructure.Security.RateLimitSetup.AuthPolicy));
+        Description(b => b
+            .Produces<PasskeySignInStartResponse>(200)
+            .Produces(403)
+            .Produces(503));
     }
 
     public override async Task HandleAsync(CancellationToken ct)
