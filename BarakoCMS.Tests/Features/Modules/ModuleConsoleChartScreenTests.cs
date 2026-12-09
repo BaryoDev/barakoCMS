@@ -173,6 +173,58 @@ public class ModuleConsoleChartScreenTests
         DroppedFor(Chart("bad") with { Route = "/api/reports/../sales" }, "the route");
     }
 
+    [Theory]
+    [InlineData("/api/reports/{id}/sales")]
+    [InlineData("/api/reports/{month}")]
+    public void A_chart_or_table_route_with_a_placeholder_is_dropped(string route)
+    {
+        DroppedFor(Chart("bad") with { Route = route }, "placeholder");
+        DroppedFor(Table("bad") with { Route = route }, "placeholder");
+    }
+
+    [Fact]
+    public void A_series_label_and_unit_of_sixty_characters_pass_and_sixty_one_drop_the_chart()
+    {
+        var sixty = new string('a', 60);
+        var (kept, warnings) = Run(Chart("ok") with { Series = [new ModuleScreenSeries("revenue", sixty, sixty)] });
+
+        warnings.Should().BeEmpty();
+        kept.Should().ContainSingle().Which.Series.Single().Label.Should().HaveLength(60);
+
+        DroppedFor(Chart("label") with { Series = [new ModuleScreenSeries("revenue", sixty + "a")] }, "label and unit");
+        DroppedFor(Chart("unit") with { Series = [new ModuleScreenSeries("revenue", null, sixty + "a")] }, "label and unit");
+    }
+
+    [Fact]
+    public void A_series_label_with_a_right_to_left_override_is_dropped()
+        => DroppedFor(Chart("bad") with { Series = [new ModuleScreenSeries("revenue", "abc\u202Edef")] }, "label and unit");
+
+    [Fact]
+    public void A_form_or_detail_carrying_chart_or_totals_parameters_is_dropped()
+    {
+        var form = new ModuleScreen(ModuleScreenKind.Form, "note", "Note", "view_reports")
+        {
+            ContentType = "report",
+            Fields = [new ModuleScreenField("amount", "money")],
+        };
+        var detail = new ModuleScreen(ModuleScreenKind.Detail, "one", "One", "view_reports")
+        {
+            Route = "/api/reports/one",
+            Fields = [new ModuleScreenField("amount", "money")],
+        };
+
+        var (kept, warnings) = Run(form, detail);
+        warnings.Should().BeEmpty();
+        kept.Should().HaveCount(2, "the same screens without the parameters are valid");
+
+        DroppedFor(form with { ChartType = "line" }, "takes no chart type");
+        DroppedFor(form with { XField = "amount" }, "takes no chart type");
+        DroppedFor(form with { Series = [new ModuleScreenSeries("amount")] }, "takes no chart type");
+        DroppedFor(form with { TotalsFields = ["amount"] }, "takes no totals fields");
+        DroppedFor(detail with { ChartType = "line" }, "takes no chart type");
+        DroppedFor(detail with { TotalsFields = ["amount"] }, "takes no totals fields");
+    }
+
     [Fact]
     public void A_chart_without_fields_is_dropped()
         => DroppedFor(Chart("bad") with { Fields = [] }, "at least one field");

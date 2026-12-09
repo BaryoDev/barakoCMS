@@ -279,6 +279,11 @@ A `table` reads rows and their totals from a `Route`. The route returns an objec
 - `TotalsFields`: the names of the columns that have a total, at least one, each a numeric field of the
   screen. The route puts the total of each in `totals`, for example `{ "rows": [...], "totals": { "debit": 1200.50 } }`.
 
+The `Route` of a chart or table is a fixed path: a `{name}` placeholder in it drops the screen, because
+the console has no row to fill it from. Screen titles, field labels, series labels and units are text,
+never markup, and a console must draw them as text. A console that meets a screen kind it does not
+know skips that screen.
+
 Field names in `XField`, `Series` and `TotalsFields` match a field name exactly, case included. A chart
 or table with no `Route` (a `ContentType` source has no route to compute anything), a `Route` outside
 the prefix, an unknown `ChartType`, a missing or unknown `XField`, a series or totals field that is

@@ -14,6 +14,11 @@ internal sealed partial class ModuleCatalogue
             return "a chart needs a route that returns the series";
         }
 
+        if (screen.Route.Contains('{'))
+        {
+            return "the route of a chart can not hold a {placeholder}: the console has no row to fill it from";
+        }
+
         if ((screen.Fields?.Count ?? 0) == 0)
         {
             return "a chart needs at least one field";
@@ -98,6 +103,11 @@ internal sealed partial class ModuleCatalogue
         if (screen.Route is null)
         {
             return "a table needs a route that returns the rows and their totals";
+        }
+
+        if (screen.Route.Contains('{'))
+        {
+            return "the route of a table can not hold a {placeholder}: the console has no row to fill it from";
         }
 
         var fields = screen.Fields ?? [];
