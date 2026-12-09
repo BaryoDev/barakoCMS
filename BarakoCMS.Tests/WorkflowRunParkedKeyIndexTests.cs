@@ -100,7 +100,8 @@ public class WorkflowRunParkedKeyIndexTests
     /// <summary>
     /// A release without the Wait step does not know the Parked status, so the rollback ends the runs
     /// that wait: the run, the waiting step and the steps behind it are Cancelled, with the reason on
-    /// the step. What already ran keeps its outcome, and a run that is not parked is left alone.
+    /// the step. A run that reads Running with a parked step behind a retried one is ended too, its running
+    /// step as Unknown. What already ran keeps its outcome, and a run with nothing parked is left alone.
     /// </summary>
     [Fact]
     public async Task The_rollback_cancels_the_waiting_runs_and_leaves_the_rest()
@@ -120,7 +121,13 @@ public class WorkflowRunParkedKeyIndexTests
                 + "jsonb_build_object('Ordinal', 0, 'Status', 2), "
                 + "jsonb_build_object('Ordinal', 1, 'Status', 7, 'Wait', jsonb_build_object('Key', 'k')), "
                 + "jsonb_build_object('Ordinal', 2, 'Status', 0))), 'a'), "
-                + "('00000000-0000-0000-0000-000000000002', jsonb_build_object('Status', 0, 'Actions', jsonb_build_array(jsonb_build_object('Ordinal', 0, 'Status', 0))), 'a')");
+                + "('00000000-0000-0000-0000-000000000002', jsonb_build_object('Status', 0, 'Actions', jsonb_build_array(jsonb_build_object('Ordinal', 0, 'Status', 0))), 'a'), "
+                // A run that reads Running because a step ahead of its parked one was retried.
+                + "('00000000-0000-0000-0000-000000000003', jsonb_build_object('Status', 1, 'ParkedKey', 'k', 'NextDueAt', '2026-12-30T00:00:00+00:00', "
+                + "'Actions', jsonb_build_array("
+                + "jsonb_build_object('Ordinal', 0, 'Status', 1, 'LeasedBy', 'node'), "
+                + "jsonb_build_object('Ordinal', 1, 'Status', 7, 'Wait', jsonb_build_object('Key', 'k')), "
+                + "jsonb_build_object('Ordinal', 2, 'Status', 0))), 'a')");
 
             await ExecuteAsync(connection, downSql);
             await ExecuteAsync(connection, downSql);
@@ -137,6 +144,13 @@ public class WorkflowRunParkedKeyIndexTests
 
             var untouched = await ReadAsync(connection, scratch, "00000000-0000-0000-0000-000000000002");
             untouched.RootElement.GetProperty("Status").GetInt32().Should().Be(0);
+
+            var behind = await ReadAsync(connection, scratch, "00000000-0000-0000-0000-000000000003");
+            behind.RootElement.GetProperty("Status").GetInt32().Should().Be(5, "a run with a parked step is ended whatever the run reads");
+            behind.RootElement.GetProperty("ParkedKey").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+            var steps = behind.RootElement.GetProperty("Actions").EnumerateArray().ToList();
+            steps.Select(a => a.GetProperty("Status").GetInt32()).Should().Equal(4, 6, 6);
+            steps[0].GetProperty("LeasedBy").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
         }
         finally
         {
