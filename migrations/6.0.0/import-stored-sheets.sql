@@ -18,13 +18,44 @@ CREATE TABLE IF NOT EXISTS public.mt_doc_import_stored_sheets (
     mt_last_modified    timestamp with time zone    NULL DEFAULT (transaction_timestamp()),
     mt_version          uuid                        NOT NULL DEFAULT (md5(random()::text || clock_timestamp()::text)::uuid),
     mt_dotnet_type      varchar                     NULL,
+    expires_at          timestamp with time zone    NULL,
+    size_bytes          bigint                      NULL,
     CONSTRAINT pkey_mt_doc_import_stored_sheets_tenant_id_id PRIMARY KEY (tenant_id, id)
 );
 
--- The sweep and a tenant's count read by ExpiresAt, and the per owner limit reads one owner's sheets
--- newest first. tenant_id comes last, as it does for the other per tenant indexes.
+-- expires_at and size_bytes are copies of the document's ExpiresAt and its file size, in columns of
+-- their own so a count of live sheets and the size budgets never read the data column, which holds
+-- the file. A table made by a build from before the columns gets them here, and the rows it holds are
+-- filled from their own data in this one run. On a database that enforces tenancy this update sees no
+-- tenant's rows, so a row kept by such a build is left with no copy and is removed by hand.
+ALTER TABLE public.mt_doc_import_stored_sheets ADD COLUMN IF NOT EXISTS expires_at timestamp with time zone NULL;
+ALTER TABLE public.mt_doc_import_stored_sheets ADD COLUMN IF NOT EXISTS size_bytes bigint NULL;
+
+UPDATE public.mt_doc_import_stored_sheets
+   SET expires_at = (data ->> 'ExpiresAt')::timestamptz,
+       size_bytes = octet_length(decode(data ->> 'Content', 'base64'))
+ WHERE expires_at IS NULL;
+
+-- The sweep and a tenant's count read by expires_at, and the per owner limit reads one owner's sheets
+-- newest first. tenant_id comes last, as it does for the other per tenant indexes. An earlier build
+-- indexed the expiry inside the data column under the same name, and that one is replaced.
+DO $drop$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public'
+          AND indexname = 'mt_doc_import_stored_sheets_idx_expires_at_tenant'
+          AND indexdef LIKE '%mt_immutable_timestamptz%') THEN
+        DROP INDEX public.mt_doc_import_stored_sheets_idx_expires_at_tenant;
+    END IF;
+END
+$drop$;
+
 CREATE INDEX IF NOT EXISTS mt_doc_import_stored_sheets_idx_expires_at_tenant
-    ON public.mt_doc_import_stored_sheets USING btree ((public.mt_immutable_timestamptz(data ->> 'ExpiresAt')), tenant_id);
+    ON public.mt_doc_import_stored_sheets USING btree (expires_at, tenant_id);
+
+CREATE INDEX IF NOT EXISTS mt_doc_import_stored_sheets_idx_size_bytes_tenant
+    ON public.mt_doc_import_stored_sheets USING btree (size_bytes, tenant_id);
 
 CREATE INDEX IF NOT EXISTS mt_doc_import_stored_sheets_idx_owner_created_at_tenant
     ON public.mt_doc_import_stored_sheets USING btree ((CAST(data ->> 'OwnerUserId' as uuid)), (public.mt_immutable_timestamptz(data ->> 'CreatedAt')), tenant_id);
