@@ -669,7 +669,7 @@ changes nothing until you set one. Each has `PermitLimit` (requests), `WindowSec
 | --- | --- | --- |
 | `RateLimiting:Global` | 100 in 60 seconds, queue 10 | every request, per client IP |
 | `RateLimiting:Auth` | 5 in 900 seconds, queue 0 | login, OTP and MFA, per client IP, or per visitor behind a renderer (see below) |
-| `RateLimiting:Auth:Renderer` | 200 in 900 seconds, queue 0 | the same sign-in routes, for every visitor of one renderer together. Counted only when the renderer key is set |
+| `RateLimiting:Auth:Renderer` | 100 in 900 seconds, queue 0 | the same sign-in routes, for every visitor of one renderer together. Counted only when the renderer key is set |
 | `RateLimiting:Refresh` | 60 in 900 seconds, queue 0 | token refresh, per client IP |
 | `RateLimiting:Batch` | 20 in 60 seconds, queue 0 | anonymous telemetry batches, per client IP |
 | `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP |
@@ -729,7 +729,7 @@ Sign in, OTP and MFA (the routes that use the `Auth` limit) follow the same rule
 a ceiling of their own. A request with the renderer key and a valid `X-Barako-Visitor-IP` is counted
 per visitor against `RateLimiting:Auth`, so one viewer's retries do not block sign in for the other
 viewers of a site. An IPv6 visitor is counted by its /64, as a socket address is. Every such attempt
-is also counted against `RateLimiting:Auth:Renderer` (200 in 900 seconds by default), shared by all
+is also counted against `RateLimiting:Auth:Renderer` (100 in 900 seconds by default), shared by all
 visitors of that renderer, so a holder of the key cannot try more than that over made-up addresses.
 A visitor's own bucket is spent first, so one visitor's refused retries do not use up the ceiling.
 Without the key, with no visitor header, or with one that is not a single IP literal, the request is

@@ -154,7 +154,7 @@ internal static class RateLimitSetup
     /// <c>Auth</c>; this one bounds what a holder of the renderer key can try across visitor addresses
     /// it makes up.
     /// </summary>
-    public static readonly RateLimitWindow DefaultAuthRenderer = new(200, 15 * 60, 0);
+    public static readonly RateLimitWindow DefaultAuthRenderer = new(100, 15 * 60, 0);
     /// <summary>
     /// A refresh cannot be used to guess a password, and the console refreshes silently on every page
     /// load, so it is counted apart from login. A request with no refresh cookie is still counted.
