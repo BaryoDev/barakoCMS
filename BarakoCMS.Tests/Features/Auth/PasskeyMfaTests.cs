@@ -2,10 +2,12 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Auth.Mfa;
+using barakoCMS.Infrastructure.Auth.Passkeys;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -13,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
 using OtpNet;
 using Xunit;
 
@@ -329,7 +332,7 @@ public class PasskeyMfaTests
         var person = await PersonAsync();
         var pending = await PasswordFirstAsync(person);
         var options = await OptionsAsync(person, pending.Token);
-        var id = Convert.ToHexStringLower(SHA256.HashData(SoftwareAuthenticator.Decode(options.GetProperty("challenge").GetString()!)));
+        var id = ChallengeId(options);
         await InSessionAsync(async (_, s) =>
         {
             var row = await s.LoadAsync<PasskeyChallenge>(id, Ct);
@@ -450,22 +453,25 @@ public class PasskeyMfaTests
         (await InSessionAsync(async (_, s) => await s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
     }
 
+    /// <summary>The MFA challenge token a passkey sign-in answers with, whose first factor is the passkey.</summary>
+    private async Task<string> PasskeyFirstAsync(Person person)
+    {
+        using var client = Client(person.Slug);
+        var options = (await (await client.PostAsync("/api/auth/passkeys/sign-in/start", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("options");
+        using var finishClient = Client(person.Slug);
+        var signIn = await finishClient.PostAsJsonAsync(
+            "/api/auth/passkeys/sign-in/finish", new { credential = person.Key.Get(options, Origin, RpId, signCount: 1) }, Ct);
+        var body = await signIn.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        body.GetProperty("requiresMfa").GetBoolean().Should().BeTrue();
+        body.GetProperty("mfaMethods").EnumerateArray().Select(m => m.GetString()).Should().Equal("totp");
+        return body.GetProperty("mfaChallengeToken").GetString()!;
+    }
+
     [Fact]
     public async Task A_passkey_that_signed_in_cannot_also_be_the_second_factor()
     {
         var person = await PersonAsync();
-        string token;
-        using (var client = Client(person.Slug))
-        {
-            var options = (await (await client.PostAsync("/api/auth/passkeys/sign-in/start", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("options");
-            using var finishClient = Client(person.Slug);
-            var signIn = await finishClient.PostAsJsonAsync(
-                "/api/auth/passkeys/sign-in/finish", new { credential = person.Key.Get(options, Origin, RpId, signCount: 1) }, Ct);
-            var body = await signIn.Content.ReadFromJsonAsync<JsonElement>(Ct);
-            body.GetProperty("requiresMfa").GetBoolean().Should().BeTrue();
-            body.GetProperty("mfaMethods").EnumerateArray().Select(m => m.GetString()).Should().Equal("totp");
-            token = body.GetProperty("mfaChallengeToken").GetString()!;
-        }
+        var token = await PasskeyFirstAsync(person);
 
         var start = await StartAsync(person, token);
 
@@ -474,4 +480,162 @@ public class PasskeyMfaTests
         var challenges = await InSessionAsync(async (_, s) => await s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId && c.Purpose == PasskeyChallenge.MfaPurpose, Ct));
         challenges.Should().Be(0);
     }
+
+    [Fact]
+    public async Task A_finish_refuses_a_passkey_first_token_even_with_a_live_challenge_bound_to_it()
+    {
+        var person = await PersonAsync();
+        var passkeyFirst = await PasskeyFirstAsync(person);
+        var normal = await PasswordFirstAsync(person);
+        var options = await OptionsAsync(person, normal.Token);
+        // The start route will not stage this, so the row is bound by hand.
+        await RebindAsync(options, passkeyFirst);
+
+        var response = await FinishAsync(person, passkeyFirst, person.Key.Get(options, Origin, RpId, signCount: 2));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var raw = await response.Content.ReadAsStringAsync(Ct);
+        raw.Should().Contain(MfaFactors.SamePasskeyMessage).And.NotContain("refreshToken");
+        (await InSessionAsync(async (_, s) => (await s.LoadAsync<PasskeyChallenge>(ChallengeId(options), Ct))!.Consumed)).Should().BeFalse();
+    }
+
+    private static string ChallengeId(JsonElement options) =>
+        Convert.ToHexStringLower(SHA256.HashData(SoftwareAuthenticator.Decode(options.GetProperty("challenge").GetString()!)));
+
+    /// <summary>Ties a staged passkey challenge to another MFA challenge token, as a start for that token would have.</summary>
+    private async Task RebindAsync(JsonElement options, string token) =>
+        await InSessionAsync(async (_, s) =>
+        {
+            var row = await s.LoadAsync<PasskeyChallenge>(ChallengeId(options), Ct);
+            row!.Binding = PasskeyChallenges.BindingFor(token);
+            s.Store(row);
+            return true;
+        });
+
+    /// <summary>A user in tenant A with a passkey there and another in tenant B, and TOTP enrolled.</summary>
+    private async Task<(Person InA, string SlugB, SoftwareAuthenticator KeyB)> TwoTenantsAsync()
+    {
+        var a = await SeedUserAsync(["password", "passkey"]);
+        var b = await SeedUserAsync(["password", "passkey"], a.UserId);
+        var keyA = await RegisterPasskeyAsync(a.UserId, a.Slug);
+        var keyB = await RegisterPasskeyAsync(a.UserId, b.Slug);
+        var secret = await EnrollTotpAsync(a.UserId);
+        return (new Person(a.UserId, a.Username, a.Slug, secret, keyA), b.Slug, keyB);
+    }
+
+    [Fact]
+    public async Task A_token_from_one_tenant_is_refused_at_another_on_all_three_routes_and_works_at_its_own()
+    {
+        var (person, slugB, _) = await TwoTenantsAsync();
+        var elsewhere = person with { Slug = slugB };
+        var pending = await PasswordFirstAsync(person);
+
+        using var verifyClient = Client(slugB);
+        var verify = await verifyClient.PostAsJsonAsync(
+            "/api/auth/mfa/verify",
+            new { challengeToken = pending.Token, code = new Totp(Base32Encoding.ToBytes(person.TotpSecret)).ComputeTotp() }, Ct);
+        var start = await StartAsync(elsewhere, pending.Token);
+        var finish = await FinishAsync(elsewhere, pending.Token, JsonSerializer.SerializeToElement(new { }));
+
+        foreach (var response in new[] { verify, start, finish })
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            var raw = await response.Content.ReadAsStringAsync(Ct);
+            raw.Should().Contain(MfaFactors.ExpiredMessage).And.NotContain("refreshToken");
+        }
+
+        (await AnswerAsync(person, pending.Token)).StatusCode.Should().Be(HttpStatusCode.OK, "the tenant it names still takes it");
+    }
+
+    [Fact]
+    public async Task A_credential_of_the_same_user_in_another_tenant_is_refused()
+    {
+        var (person, _, keyB) = await TwoTenantsAsync();
+        var pending = await PasswordFirstAsync(person);
+        var options = await OptionsAsync(person, pending.Token);
+        options.GetProperty("allowCredentials").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("id").GetString().Should().Be(SoftwareAuthenticator.Encode(person.Key.CredentialId));
+
+        var response = await FinishAsync(person, pending.Token, keyB.Get(options, Origin, RpId, signCount: 1));
+
+        await ShouldBeRefusedAsync(response);
+        (await UserAsync(person.UserId)).FailedLoginAttempts.Should().Be(1);
+    }
+
+    /// <summary>A token that was good for its five minutes and is not now, signed as the host signs them.</summary>
+    private string ExpiredToken(Person person)
+    {
+        var config = Host().Services.GetRequiredService<IConfiguration>();
+        var key = new SymmetricSecurityKey(JwtKeySource.Bytes(config["JWT:Key"]!));
+        var now = DateTime.UtcNow;
+        var token = new JwtSecurityToken(
+            config["JWT:Issuer"], config["JWT:Audience"] + ":mfa",
+            [
+                new Claim("purpose", "mfa"), new Claim("mfauid", person.UserId.ToString()),
+                new Claim("mfafactor", "password"), new Claim("mfatenant", person.Slug),
+            ],
+            notBefore: now.AddMinutes(-20), expires: now.AddMinutes(-10),
+            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    [Fact]
+    public async Task An_MFA_token_that_expired_between_start_and_finish_is_refused_at_finish()
+    {
+        var person = await PersonAsync();
+        var live = await PasswordFirstAsync(person);
+        var options = await OptionsAsync(person, live.Token);
+        // The start ran while the token was good: bind its challenge to the token as it was.
+        var expired = ExpiredToken(person);
+        await RebindAsync(options, expired);
+
+        var response = await FinishAsync(person, expired, person.Key.Get(options, Origin, RpId, signCount: 1));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain(MfaFactors.ExpiredMessage).And.NotContain("refreshToken");
+        (await InSessionAsync(async (_, s) => (await s.LoadAsync<PasskeyChallenge>(ChallengeId(options), Ct))!.Consumed)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_external_grant_on_the_MFA_token_is_spent_once()
+    {
+        var a = await SeedUserAsync(["password", "passkey"]);
+        var key = await RegisterPasskeyAsync(a.UserId, a.Slug);
+        var person = new Person(a.UserId, a.Username, a.Slug, await EnrollTotpAsync(a.UserId), key);
+        var granted = await InSessionAsync(async (_, s) =>
+        {
+            var role = new Role { Id = Guid.NewGuid(), Name = $"granted-{Guid.NewGuid():N}"[..16], TenantSlug = a.Slug };
+            s.Store(role);
+            return await Task.FromResult(role.Id);
+        });
+        var token = await InSessionAsync((sp, _) => Task.FromResult(
+            sp.GetRequiredService<IMfaService>().CreateChallengeToken(a.UserId, "social:github", a.Slug, "github", new List<Guid> { granted })));
+
+        (await AnswerAsync(person, token)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await RolesAsync(person)).Should().Contain(granted, "the first finish grants what the token carries");
+        await InSessionAsync(async (_, s) =>
+        {
+            var membership = await s.Query<Membership>().FirstAsync(m => m.UserId == person.UserId && m.TenantSlug == person.Slug, Ct);
+            membership.RoleIds = membership.RoleIds!.Where(r => r != granted).ToList();
+            s.Store(membership);
+            return true;
+        });
+
+        var again = await AnswerAsync(person, token, signCount: 2);
+        using var verifyClient = Client(person.Slug);
+        var byCode = await verifyClient.PostAsJsonAsync(
+            "/api/auth/mfa/verify",
+            new { challengeToken = token, code = new Totp(Base32Encoding.ToBytes(person.TotpSecret)).ComputeTotp() }, Ct);
+
+        again.StatusCode.Should().Be(HttpStatusCode.OK, await again.Content.ReadAsStringAsync(Ct));
+        byCode.StatusCode.Should().Be(HttpStatusCode.OK, await byCode.Content.ReadAsStringAsync(Ct));
+        (await RolesAsync(person)).Should().NotContain(granted, "the grant was spent, so a second answer with the same token grants nothing");
+        (await InSessionAsync(async (_, s) =>
+            await s.Query<RevokedToken>().CountAsync(r => r.UserId == person.UserId && r.Reason == "mfa_grant_spent", Ct))).Should().Be(1);
+    }
+
+    private Task<List<Guid>> RolesAsync(Person person) =>
+        InSessionAsync(async (_, s) =>
+            (await s.Query<Membership>().FirstAsync(m => m.UserId == person.UserId && m.TenantSlug == person.Slug, Ct)).RoleIds!.ToList());
 }

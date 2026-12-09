@@ -26,10 +26,11 @@ public class MfaChallengeMintTests
         })
         .Build();
 
-    private static IMfaService Core() =>
+    private static IMfaService Core(string requestTenant = "default") =>
         new MfaService(
             Substitute.For<IDocumentSession>(), Substitute.For<IMfaSecretProtector>(), Config,
-            new barakoCMS.Infrastructure.Auth.JwtMinter(Config, TimeProvider.System));
+            new barakoCMS.Infrastructure.Auth.JwtMinter(Config, TimeProvider.System),
+            new barakoCMS.Infrastructure.Multitenancy.TenantContext { Slug = requestTenant });
 
     /// <summary>An implementation compiled before the member existed: it declares none of it.</summary>
     private sealed class OlderImplementation : IMfaService
@@ -53,6 +54,26 @@ public class MfaChallengeMintTests
         challenge!.UserId.Should().Be(userId);
         challenge.FirstFactor.Should().Be("social:google");
         challenge.Grant.Should().BeNull("no roles were passed, so there is nothing to grant");
+    }
+
+    [Fact]
+    public void Core_names_the_tenant_of_the_request_and_a_module_names_its_own()
+    {
+        var own = Core("acme").CreateChallengeToken(Guid.NewGuid(), "password");
+        var named = Core("acme").CreateChallengeToken(Guid.NewGuid(), "social:google", "Globex");
+
+        MfaChallengeToken.ValidatedChallenge(Config, own, "ACME")!.TenantSlug.Should().Be("acme");
+        MfaChallengeToken.ValidatedChallenge(Config, own, "globex").Should().BeNull("it names acme");
+        MfaChallengeToken.ValidatedChallenge(Config, named, " globex ").Should().NotBeNull("slugs are compared normalised");
+    }
+
+    [Fact]
+    public void A_token_that_names_no_tenant_is_refused_at_every_tenant()
+    {
+        var (token, _) = MfaChallengeToken.Create(new barakoCMS.Infrastructure.Auth.JwtMinter(Config, TimeProvider.System), Config, Guid.NewGuid());
+
+        MfaChallengeToken.ValidatedChallenge(Config, token, "default").Should().BeNull();
+        MfaChallengeToken.ValidatedChallenge(Config, token).Should().NotBeNull("the user and factor still read back");
     }
 
     [Fact]
