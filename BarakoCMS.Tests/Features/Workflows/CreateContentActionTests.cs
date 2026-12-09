@@ -1,9 +1,13 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using static BarakoCMS.Tests.Rules.RuleKit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -220,6 +224,22 @@ public class CreateContentActionTests(IntegrationTestFixture fixture)
         using var scope = fixture.Services.CreateScope();
         (await scope.ServiceProvider.GetRequiredService<IDocumentSession>()
             .Query<Content>().CountAsync(c => c.ContentType == held.Type, Ct)).Should().Be(1, "the refused entry is not written");
+    }
+
+    [Fact]
+    public async Task A_write_another_write_of_the_values_has_not_finished_is_still_thrown_so_the_step_is_retried()
+    {
+        var creator = Substitute.For<IContentCreator>();
+        creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(Array.Empty<string>());
+        creator.StageAsync(default!, default, default, default).ThrowsAsyncForAnyArgs(
+            ContentUniquenessException.InProgress("ticket", UniquenessRefusalRun.Rule, whenState: null));
+        using var scope = fixture.Services.CreateScope();
+        var action = ActivatorUtilities.CreateInstance<CreateContentAction>(scope.ServiceProvider, creator);
+
+        var act = async () => await action.RunAsync(
+            new() { ["ContentType"] = "ticket", ["Data.Badge"] = "B-1" }, new Content { Id = Guid.NewGuid(), ContentType = "Order" }, Ct);
+
+        (await act.Should().ThrowAsync<ContentUniquenessException>()).Which.IsInProgress.Should().BeTrue();
     }
 
     [Fact]

@@ -138,8 +138,9 @@ internal sealed class CreateContentAction(
         }
         catch (barakoCMS.Core.Interfaces.ContentUniquenessException refused) when (!refused.IsInProgress)
         {
-            // The writer has already dropped what it staged. The text is the one the API answers 409
-            // with: it names the rule and the type, and not the entry that holds the values.
+            // This action's session is not saved after a refusal, and the runner records the outcome
+            // in a session of its own, so nothing staged here is committed. The text is the one the
+            // API answers 409 with: it names the rule and the type, and not the entry that holds the values.
             return (null, WorkflowActionResult.PermanentFailure($"The {request.ContentType} entry was refused: {refused.Message}"));
         }
     }
