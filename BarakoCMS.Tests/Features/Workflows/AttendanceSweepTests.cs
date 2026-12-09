@@ -95,7 +95,7 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task Running_the_same_due_time_again_changes_nothing()
+    public async Task A_due_time_that_was_already_claimed_starts_no_run_and_changes_nothing()
     {
         var w = await SetUpAsync();
         await SweepAsync(w);
@@ -112,6 +112,57 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
         second.TimeEntries.Should().BeEquivalentTo(first.TimeEntries);
         second.TimeEntries.Count(e => e.EndsWith(":" + MissingTimeOut, StringComparison.Ordinal)).Should().Be(1);
         second.Absences.Should().BeEquivalentTo(first.Absences);
+    }
+
+    /// <summary>
+    /// The sweep for the next due time reads the same day, so it runs again for entries the first sweep
+    /// already handled: the closing run finds teacher A's entry already moved and counts it done, and the
+    /// recording run is refused by the uniqueness rule. The refusal is thrown out of CreateEntry, which
+    /// does not catch it, so the runner records the exception type and keeps the attempt pending for a
+    /// retry that is refused the same way until the attempts run out.
+    /// </summary>
+    [Fact]
+    public async Task A_catch_up_sweep_for_the_next_due_time_moves_no_second_entry_and_records_no_second_absence()
+    {
+        var w = await SetUpAsync();
+        await SweepAsync(w, Due);
+        var firstRuns = (await SnapshotAsync(w)).Runs;
+        firstRuns.Should().HaveCount(3, "the sweep, one closing run and one recording run");
+
+        await SweepAsync(w, Due.AddDays(1));
+
+        var entries = await EntriesAsync(w.TimeEntry);
+        entries.Should().HaveCount(2);
+        entries.Where(e => e.LifecycleState == MissingTimeOut).Should().HaveCount(1, "teacher A's entry is not moved twice");
+        entries.Single(e => e.LifecycleState == MissingTimeOut).Id.Should().Be(w.EntryA);
+        entries.Single(e => e.Id == w.EntryB).LifecycleState.Should().Be("Complete");
+
+        var absences = await EntriesAsync(w.Absence);
+        absences.Should().HaveCount(1, "the uniqueness rule on Teacher and Date refuses a second absence for the day");
+        absences[0].Data["Teacher"]?.ToString().Should().Be(w.TeacherC.ToString());
+        absences[0].Data["Date"]?.ToString().Should().Be(Day);
+
+        var parents = await Harness.RunsOfAsync(w.Sweep);
+        parents.Should().HaveCount(2, "each due time is one run of the sweep");
+        var catchUp = parents.Single(r => r.ScheduledFor == Due.AddDays(1));
+        foreach (var step in catchUp.Actions)
+        {
+            step.Status.Should().Be(AttemptStatus.Succeeded, step.Error);
+            step.Outputs.Should().Contain("staged", "1", "a new sweep run has its own run ids").And.Contain("existing", "0");
+        }
+
+        var closing = (await Harness.RunsOfAsync(w.Close)).Where(r => !firstRuns.Contains(r.Id)).ToList();
+        closing.Should().HaveCount(1);
+        closing[0].ContentId.Should().Be(w.EntryA);
+        closing[0].Status.Should().Be(RunStatus.Succeeded, "the entry is already in the end state, which the Transition step counts as done");
+
+        var recording = (await Harness.RunsOfAsync(w.Record)).Where(r => !firstRuns.Contains(r.Id)).ToList();
+        recording.Should().HaveCount(1);
+        recording[0].ContentId.Should().Be(w.TeacherC);
+        var refused = recording[0].Actions.Should().ContainSingle().Subject;
+        refused.Status.Should().Be(AttemptStatus.Pending, "the uniqueness refusal is thrown, so it is recorded as a failure that waits for a retry");
+        refused.Attempts.Should().Be(1);
+        refused.Error.Should().Contain("ContentUniquenessException", "only the exception type reaches the run record");
     }
 
     // ---- the day -----------------------------------------------------------------------------
@@ -233,13 +284,13 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
 
     // ---- the sweep ---------------------------------------------------------------------------
 
-    /// <summary>Fires the clock at the due time, then runs the sweep and each run it staged.</summary>
-    private Task SweepAsync(Setup w) => Harness.WithHostedRunnerPausedAsync(async () =>
+    /// <summary>Fires the clock at the due time (the first one unless given), then runs the sweep and each run it staged.</summary>
+    private Task SweepAsync(Setup w, DateTime? due = null) => Harness.WithHostedRunnerPausedAsync(async () =>
     {
         await using (var session = Store.LightweightSession())
         {
             await WorkflowSchedule.FireDueAsync(
-                session, new WorkflowMetrics(Prometheus.Metrics.NewCustomRegistry()), Due.AddSeconds(30), null, Ct);
+                session, new WorkflowMetrics(Prometheus.Metrics.NewCustomRegistry()), (due ?? Due).AddSeconds(30), null, Ct);
         }
 
         await DrainAsync(w.Sweep);
