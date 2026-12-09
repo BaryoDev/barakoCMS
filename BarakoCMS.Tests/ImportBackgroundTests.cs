@@ -751,8 +751,8 @@ public class ImportBackgroundTests
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 1, 100, now, Ct))!.Id;
-        var free = (await SheetKeeper.KeepAsync(Store, tenant, owner, "free.csv", [1], 1, 100, now, Ct))!.Id;
+        var held = (await SheetKeeper.KeepAsync(Store, tenant, owner, "held.csv", [1], 5, 100, now, Ct))!.Id;
+        var free = (await SheetKeeper.KeepAsync(Store, tenant, owner, "free.csv", [1], 5, 100, now, Ct))!.Id;
         await using (var session = Store.LightweightSession(tenant))
         {
             var jobId = Guid.NewGuid();
