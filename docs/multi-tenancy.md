@@ -472,9 +472,11 @@ does, so a write cannot land in a tenant after an erase has passed the table it 
 of the tenant runs, or when one has started and not finished, they answer 409 and write nothing. An
 erased tenant answers 404, as every route does.
 
-The mail row is one document per tenant and its write loads the row, changes it and stores it. Two
-callers writing the same tenant's row at the same moment are not held against each other: the last
-save wins, the same as `PUT /api/tenant-settings/email` on its own.
+The mail row is one document per tenant and its write loads the row, changes it and stores it. Every
+write of the row, through either route or the host's `PUT /api/settings/email`, takes a lock on that
+row before it reads and holds it until it commits, so two saves of the same row run one after the
+other. A field one of them did not send is kept as the other left it, and both saves answer 200.
+The secret re-wrap at startup takes the same lock for each row it moves to the current key.
 
 ## Who may join a tenant
 
