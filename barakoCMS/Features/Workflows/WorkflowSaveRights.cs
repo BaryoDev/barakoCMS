@@ -66,8 +66,9 @@ internal static class WorkflowSaveRights
         var needs = Needs(workflow).ToList();
         var capabilities = CapabilityNeeds(registry, workflow).ToList();
 
-        // A ForEach step of a workflow on a clock reads as a visitor, below, not as the saver.
-        var clock = ForEachTargets.RunsOnClock(workflow);
+        // A ForEach step of a workflow on a clock reads as a visitor, below, when no person is behind
+        // the save: the run then has no identity. With a person it runs as them, so it is judged as them.
+        var clock = ForEachTargets.RunsOnClock(workflow) && ScheduledRunIdentity.PersonOf(principal) is null;
         var queries = Flatten(workflow)
             .Where(a => string.Equals(a.Type, "Query", StringComparison.Ordinal) || (!clock && ForEachTargets.IsForEach(a)))
             .Select(a => a.Parameters.GetValueOrDefault("Query")?.Trim() ?? "")
@@ -151,9 +152,11 @@ internal static class WorkflowSaveRights
     }
 
     /// <summary>
-    /// The entry of a run on a clock has no author, so its ForEach reads as nobody: a visitor, who
-    /// reads only what a type marks Public. Judged as that and not as the saver, or the saver's own
-    /// rights would let a query through that every run then refuses.
+    /// The entry of a run on a clock has no author, so when no person's save is behind it (a service
+    /// principal saved it, so no saver is recorded) its ForEach reads as nobody: a visitor, who reads
+    /// only what a type marks Public. Judged as that and not as the saver, or the saver's own rights
+    /// would let a query through that every run then refuses. When a person saves it, the run acts as
+    /// that person and the query is judged as them, in <see cref="QueriesMissingAsync"/>.
     /// </summary>
     private static async Task<List<string>> VisitorQueriesMissingAsync(
         IDocumentSession session, IPermissionResolver permissions, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity,

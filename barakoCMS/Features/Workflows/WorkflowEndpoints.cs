@@ -48,6 +48,7 @@ internal class CreateWorkflowEndpoint(
         WebhookSigning.ProtectSecrets(workflow, protector);
 
         workflow.Id = Guid.NewGuid();
+        ScheduledRunIdentity.Stamp(workflow, User, session);
 
         var response = barakoCMS.Features.Workflows.WorkflowResponse.Saved(workflow, validation.Warnings);
 
@@ -476,6 +477,7 @@ internal sealed class UpdateWorkflowEndpoint(
         }
 
         workflow.Id = stored.Id;
+        ScheduledRunIdentity.Stamp(workflow, User, session);
 
         var response = WorkflowResponse.Saved(workflow, validation.Warnings);
         await ArmScheduleAsync(workflow, stored, response, ct);

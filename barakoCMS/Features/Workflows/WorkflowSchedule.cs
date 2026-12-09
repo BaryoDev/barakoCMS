@@ -244,6 +244,7 @@ internal static class WorkflowSchedule
             WorkflowEvents.Schedule, eventSequence: 0);
         run.ScheduledFor = latest;
         run.ScheduledPreviousFor = previous;
+        run.RunAsUserId = ScheduledRunIdentity.SaverFor(workflow, session);
 
         session.Insert(new ScheduleClaim
         {

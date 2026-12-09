@@ -39,7 +39,14 @@ internal class CreateTaskAction : IWorkflowAction
     public string Type => "CreateTask";
 
     /// <inheritdoc />
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         var contentType = parameters.GetValueOrDefault("ContentType", "Task");
         var copied = parameters.Keys.Where(k => k.StartsWith("Data.")).Select(k => k.Substring(5)).ToList();
@@ -76,7 +83,7 @@ internal class CreateTaskAction : IWorkflowAction
             Enum.TryParse<barakoCMS.Models.ContentStatus>(status, out var parsedStatus)
                 ? parsedStatus
                 : barakoCMS.Models.ContentStatus.Draft,
-            content.LastModifiedBy,
+            runAs ?? content.LastModifiedBy,
             null,
             barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow);
 

@@ -80,6 +80,13 @@ internal class UpdateFieldAction : IWorkflowAction
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
     /// <remarks>
     /// Every early exit below used to be a bare <c>return</c> inside a catch-and-log-everything
     /// try block, so a missing Field, a target that does not exist, or a write that genuinely
@@ -91,7 +98,7 @@ internal class UpdateFieldAction : IWorkflowAction
     /// with a thrown exception it does not catch here (see its own remarks on
     /// <see cref="WorkflowActionResult"/>: an action that throws is still recorded as a failure).
     /// </remarks>
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         var targetIdStr = parameters.GetValueOrDefault("TargetId");
         var field = parameters.GetValueOrDefault("Field");
@@ -193,7 +200,7 @@ internal class UpdateFieldAction : IWorkflowAction
         {
             if (Enum.TryParse<barakoCMS.Models.ContentStatus>(value, true, out var newStatus))
             {
-                events.Add(new barakoCMS.Events.ContentStatusChanged(targetContent.Id, newStatus, content.LastModifiedBy, DateTime.UtcNow));
+                events.Add(new barakoCMS.Events.ContentStatusChanged(targetContent.Id, newStatus, runAs ?? content.LastModifiedBy, DateTime.UtcNow));
             }
         }
         else
@@ -350,7 +357,7 @@ internal class UpdateFieldAction : IWorkflowAction
             // Data is replaced wholesale by Content.Apply(ContentUpdated, ...), so this carries
             // the field just set alongside everything already on the document.
             events.Insert(0, new barakoCMS.Events.ContentUpdated(
-                targetContent.Id, data, content.LastModifiedBy, targetContent.SearchText, DateTime.UtcNow));
+                targetContent.Id, data, runAs ?? content.LastModifiedBy, targetContent.SearchText, DateTime.UtcNow));
         }
 
         if (events.Count == 0)
@@ -369,7 +376,7 @@ internal class UpdateFieldAction : IWorkflowAction
             try
             {
                 refusals = await _lifecycle.RunBeforeSaveAsync(
-                    targetContent.ContentType, targetContent.Id, data, targetContent.Data, content.LastModifiedBy, ct);
+                    targetContent.ContentType, targetContent.Id, data, targetContent.Data, runAs ?? content.LastModifiedBy, ct);
             }
             catch (Exception ex)
             {

@@ -665,6 +665,16 @@ Send an `Idempotency-Key` header to make a retry safe. The run id is derived fro
 
 The action is recorded in the audit log as `workflow.run.manual`, with the actor and the run id.
 
+### Who a scheduled run acts as
+
+A run on the Schedule trigger has no entry and so no author. It acts as the person who last saved the workflow, and asks again at every step whether that person may still do what the step does.
+
+- Every save by a person (`POST /api/workflows`, `PUT /api/workflows/{id}`, and a configuration apply that a person runs) records the saver on the definition: `lastSavedBy` (the user id) is served on the workflow's response, and the tenant it was saved in is kept with it. A request cannot set either. Switching the workflow on or off keeps the saver. A save by a service principal key, a definition from the host's configuration file, and a definition a module seeded record no saver. A definition saved before this release has none until a person saves it again.
+- When the clock queues a run, the run copies the saver's id (`runAsUserId` on the run). A step then reads and writes as that user: a `Query` or `ForEach` reads what the user may read, an `Email` reference or template dataset is read as the user, and the entries a step creates or updates, and the transitions it makes, are recorded as the user's. A transition made for the user is judged against what the user's role may move.
+- Before each step starts, the user is loaded again, with their membership and roles, from the database and not from the permission cache. The run fails, with the reason in the step's error and nothing written, when the user no longer exists, is blocked, belongs to a tenant that is not active or has no active membership in it (the default tenant needs none), or no longer holds what the steps need (the same rights a save asks: create, update and transition on each type the steps write, the capabilities they name, read of what a query or template reads). The failure is permanent: a retry a moment later asks the same user. The next scheduled run asks again, so giving the right back lets that run through.
+- A definition with no saver, or one whose recorded tenant is not the tenant it sits in, has no identity: its runs read as nobody, as they did before. The save-time refusal of a `ForEach` over data a visitor cannot read still applies to such a definition. For a definition a person saves, the check is whether that person may read the data.
+- The audit entry `workflow.fan-out` names the user in `actorUserId`. Runs started by an event, by hand, or by a `ForEach` step are not affected.
+
 ## Running a workflow for each entry a query finds
 
 A `ForEach` step takes a saved query and the name of another workflow, and stages one run of that workflow for each entry the query finds. The definitions stay flat: the parent has one step, the target is an ordinary workflow, and each entry's run is executed, retried and failed on its own.
@@ -674,7 +684,7 @@ A `ForEach` step takes a saved query and the name of another workflow, and stage
   "capture": ["matched", "staged", "existing", "skipped"] }
 ```
 
-- `Query` is a saved query's slug and `Workflow` is the target's name. Neither is filled in from entry data. The query is read as the user behind the event, as a Query step reads it, with the same checks on fields and entries. A parent on the Schedule trigger has no entry author, so its `ForEach` reads as a visitor, who sees only the fields a type marks Public. Saving judges it the same way, and refuses a query that reads anything else, naming the field.
+- `Query` is a saved query's slug and `Workflow` is the target's name. Neither is filled in from entry data. The query is read as the user behind the event, as a Query step reads it, with the same checks on fields and entries. A parent on the Schedule trigger has no entry author, so it reads as the user who last saved the workflow (see "Who a scheduled run acts as"). A definition with no recorded saver reads as a visitor, who sees only the fields a type marks Public. Saving judges it the same way, and refuses a query the saver may not read, naming the field.
 - `Cap` is the most runs the step stages. It defaults to 1000 and is at most 1000, the most rows a saved query returns. The saved query's own `limit` is not used.
 - Each run is started as `POST /api/workflows/{id}/run` starts one: trigger `Manual`, no event of its own, for one entry. The target's conditions are checked per entry, and an entry that fails them, or is gone, is skipped and counted. The runs are staged in the tenant of the parent run, and the query reads only that tenant.
 - A run's id is made from the parent run, the target workflow and the entry. A retry of the step, a takeover after its node stopped, or a run again by hand stages nothing for an entry that already has its run, and the output says how many it found. A second parent run is a second sweep and stages its own runs. Each staged run has the trigger key `fan-out:` plus the parent run's id without dashes, so the runs one step made can be found together. The repeat holds until retention removes the runs.

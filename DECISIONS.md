@@ -1365,3 +1365,33 @@ key or one noisy viewer still spends everyone's budget). Trusting the renderer's
 the key with no visitor: it is counted by socket address as before, and no device is ever remembered,
 so each password sign-in on a deployment that enforces device approval asks for approval.
 
+
+## D40. A scheduled workflow runs as the user who last saved it, judged again at every run
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #835.
+
+A run on a clock has no entry and no author, so it read as nobody: a visitor, who sees only Public
+fields. A definition now records its last saver (`LastSavedBy`, with the tenant it was saved in),
+the clock copies it onto the run (`RunAsUserId`), and before every attempt the run loads that user,
+their membership and their roles from the database and judges the run's steps with the same rules a
+save uses (`WorkflowSaveRights`), through the permission resolver that has no cache. If the user is
+gone, blocked, outside an active tenant, or lacks a right, the attempt fails permanently with the
+reason and nothing is written. Steps then read and write as the user. The save-time refusal of a
+clocked `ForEach` over data a visitor cannot read is lifted only when the saver may read it.
+
+**Why a default changes.** None does for an existing definition. A definition with no recorded saver,
+or recorded in another tenant than it sits in, keeps reading as nobody, and so does one saved by a
+service principal key, from the host's file or by a module, since those are not users and hold no
+membership. A definition gets an identity only when a person saves it, which is the change the owner
+asked for. The enable toggle keeps the saver, so switching a workflow on does not make the person
+who switched it the author of steps they did not write.
+
+**Rejected.** Running as a system identity with its own rights (a workflow would then do what no
+person approved). Caching the saver's rights for a run or between runs (a role removed a minute ago
+would still count). Taking the saver from the request (a caller could name someone else). Judging
+once, when the run is queued (a right lost between two steps would not stop the second).
+
+**What would make it wrong.** A team that saves every workflow through one shared account would find
+every scheduled run tied to that account's rights and fail together when it is removed. The run's
+error names the cause. A date-schedule run (a real entry, queued by the content sweep) is not part of
+this and keeps its entry's author.

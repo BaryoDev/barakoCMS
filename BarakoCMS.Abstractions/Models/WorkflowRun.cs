@@ -56,6 +56,17 @@ public class WorkflowRun
     /// </summary>
     public Guid? StartedBy { get; set; }
 
+    /// <summary>
+    /// The user a run on the Schedule trigger acts as: the workflow's last saver when the run was
+    /// queued. Null for every other run, and for a scheduled run of a definition with no saver.
+    /// </summary>
+    /// <remarks>
+    /// Copied with the actions, so a run is judged as the user who vouched for the steps it carries
+    /// even if the workflow is saved by somebody else before it runs. It names the user and carries
+    /// no rights: each attempt is judged against the rights the user holds then.
+    /// </remarks>
+    public Guid? RunAsUserId { get; set; }
+
     /// <summary>What runs this run, copied from the workflow when it was queued. Null for the built-in runner.</summary>
     public string? Executor { get; set; }
 

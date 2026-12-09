@@ -17,7 +17,7 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// <remarks>
 /// <c>{ "Type": "ForEach", "Parameters": { "Query": "open-time-entries", "Workflow": "close-time-entry", "Cap": "500" },
 /// "Capture": ["staged", "existing"] }</c>. The query is a saved one, read as the user behind the
-/// event exactly as a Query step reads it. The workflow is named by its name, in the run's tenant,
+/// event exactly as a Query step reads it, or as the user a run on a clock acts as. The workflow is named by its name, in the run's tenant,
 /// and is started for each entry as a manual start is: no event of its own, the same conditions.
 ///
 /// Safe to run again. Each staged run's id is made from this run, the target workflow and the entry,
@@ -36,7 +36,7 @@ namespace barakoCMS.Features.Workflows.Actions;
 ///
 /// The step holds the target's definition lock from before it reads the target until the runs are
 /// saved, as a delete or a manual start of that workflow does, and writes one audit row each time it
-/// runs.
+/// runs, naming the user a run on a clock acts as.
 ///
 /// The step's outputs are counts, never an entry id: how many matched, were staged, were already
 /// there, and were skipped because the entry was gone or did not meet the workflow's conditions.
@@ -192,7 +192,7 @@ internal sealed class ForEachAction(
         var skipped = ids.Length - chosen.Count;
 
         // One row for each time the step ran, counts only: an entry id is data the run record hides.
-        await AuditLog.RecordAsync(session, context.TenantId, "workflow.fan-out", actorUserId: null, actorUsername: null,
+        await AuditLog.RecordAsync(session, context.TenantId, "workflow.fan-out", actorUserId: context.RunAs, actorUsername: null,
             targetType: nameof(WorkflowDefinition), targetId: target.Id.ToString(),
             metadata: new Dictionary<string, object>
             {

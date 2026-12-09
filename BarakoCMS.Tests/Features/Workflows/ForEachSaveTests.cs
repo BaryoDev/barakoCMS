@@ -51,11 +51,16 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
         return [.. result.Errors.Select(e => $"{e.Field}: {e.Message}")];
     }
 
-    private async Task<List<string>> MissingAsync(Guid author, WorkflowDefinition workflow, string? capabilityOf = null, string? capability = null)
+    private async Task<List<string>> MissingAsync(
+        Guid author, WorkflowDefinition workflow, string? capabilityOf = null, string? capability = null, bool asServicePrincipal = false)
     {
         using var scope = factory.Services.CreateScope();
         var sp = scope.ServiceProvider;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test"));
+        var claims = new List<Claim> { new("UserId", author.ToString()) };
+
+        // A service principal key carries the principal's id as well, which is what tells it from a person.
+        if (asServicePrincipal) claims.Add(new Claim(barakoCMS.Infrastructure.Auth.ApiKeyAuthenticationHandler.PrincipalClaim, Guid.NewGuid().ToString()));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
         var registry = sp.GetRequiredService<IWorkflowPluginRegistry>();
 
         if (capabilityOf is not null)
@@ -273,12 +278,34 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
     }
 
     /// <summary>
-    /// A workflow on a clock has no user behind its entry, so its ForEach reads as nobody. The saver
-    /// may read a Sensitive field, and the same workflow on an event saves; on a clock it is refused,
-    /// naming the field.
+    /// A workflow on a clock runs as the person who saves it, so its ForEach is judged as that person:
+    /// a saver who may read a Sensitive field saves it, and one who may not is refused, naming the
+    /// field. Without a person behind the save (a service principal) the run has no identity and
+    /// reads as a visitor, which a Sensitive field refuses.
     /// </summary>
     [Fact]
-    public async Task A_workflow_on_a_clock_reads_its_query_as_a_visitor_and_is_refused_for_a_field_a_visitor_cannot_read()
+    public async Task A_workflow_on_a_clock_is_judged_as_the_saver_and_a_saver_without_the_right_is_refused()
+    {
+        var flow = new ForEachFlow(factory) { NameLevel = SensitivityLevel.Sensitive };
+        await flow.SeedStudentsAsync(null, flow.Student("One"));
+        await flow.SaveQueryAsync();
+        await flow.StoreTargetAsync();
+        var mayRead = await AuthorAsync(flow, readable: ["Name", "Fails"], mayRun: true, seesSensitive: true);
+        var mayNot = await AuthorAsync(flow, readable: ["Fails"], mayRun: true, seesSensitive: false);
+        var onClock = Parent(flow);
+        onClock.TriggerEvent = WorkflowEvents.Schedule;
+        onClock.TriggerEvents = [WorkflowEvents.Schedule];
+        onClock.Schedule = "0 0 * * *";
+
+        var allowed = await MissingAsync(mayRead, onClock);
+        var refused = await MissingAsync(mayNot, onClock);
+
+        allowed.Should().BeEmpty("the saver may read the field, and the run acts as the saver");
+        refused.Should().NotBeEmpty().And.Contain(m => m.Contains(flow.QuerySlug) && m.Contains("Name"));
+    }
+
+    [Fact]
+    public async Task A_workflow_on_a_clock_saved_with_no_person_behind_it_still_reads_as_a_visitor()
     {
         var flow = new ForEachFlow(factory) { NameLevel = SensitivityLevel.Sensitive };
         await flow.SeedStudentsAsync(null, flow.Student("One"));
@@ -290,10 +317,8 @@ public class ForEachSaveTests(IntegrationTestFixture factory)
         onClock.TriggerEvents = [WorkflowEvents.Schedule];
         onClock.Schedule = "0 0 * * *";
 
-        var onEvent = await MissingAsync(saver, Parent(flow));
-        var refused = await MissingAsync(saver, onClock);
+        var refused = await MissingAsync(saver, onClock, asServicePrincipal: true);
 
-        onEvent.Should().BeEmpty("the saver may read the field, and an event run reads as the person behind the event");
         refused.Should().ContainSingle().Which.Should().Contain("reads as a visitor").And.Contain(flow.QuerySlug).And.Contain("'Name'");
     }
 

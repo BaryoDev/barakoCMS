@@ -20,7 +20,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// values, and no user stands behind the run. Sensitivity is asked of a caller with no roles, so a
 /// field above Public is dropped rather than written, which keeps a workflow from filling a field
 /// no ordinary caller may see. The entry is created by the empty user id, as other writes with no
-/// user are.
+/// user are. A run on the Schedule trigger of a workflow with a recorded saver is the exception: the
+/// entry is created by that user, whom the runner judged against their rights as they are now, and
+/// sensitivity is still asked of a caller with no roles.
 ///
 /// Retry safe. The new entry's id comes from the attempt's <c>IdempotencyKey</c>, which is the same
 /// on every rerun of one attempt. The run's own attempt record is committed apart from this
@@ -43,7 +45,14 @@ internal sealed class CreateContentAction(
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         if (!parameters.TryGetValue("ContentType", out var type) || string.IsNullOrWhiteSpace(type))
             return WorkflowActionResult.PermanentFailure("ContentType is required.");
@@ -90,14 +99,14 @@ internal sealed class CreateContentAction(
         var code = branch is { } branchId ? await branchCodes.CodeOfAsync(branchId, ct) : null;
         using var _ = envelope.Use(branch, code);
 
-        var errors = await creator.CheckAsync(request, Guid.Empty, new DefaultHttpContext(), batch: null, ct);
+        var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, new DefaultHttpContext(), batch: null, ct);
         if (errors.Count > 0)
             return WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
 
         barakoCMS.Models.Content created;
         try
         {
-            created = await creator.StageAsync(request, Guid.Empty, batch: null, ct);
+            created = await creator.StageAsync(request, runAs ?? Guid.Empty, batch: null, ct);
         }
         catch (ContentCreateRefusedException refused)
         {

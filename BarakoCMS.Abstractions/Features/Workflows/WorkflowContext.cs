@@ -29,6 +29,16 @@ public sealed class WorkflowContext
     /// </summary>
     public long EventSequence { get; init; }
 
+    /// <summary>
+    /// The user a run on the Schedule trigger acts as, or null. An action that reads or writes for a
+    /// caller does it for this user when it is set, in place of the user behind the event.
+    /// </summary>
+    /// <remarks>
+    /// Set only for a run of a workflow with a recorded saver, after the runner has judged that user
+    /// against the rights they hold now. Null for a run an event or a person started.
+    /// </remarks>
+    public Guid? RunAs { get; init; }
+
     /// <summary>The tenant the run belongs to.</summary>
     public string TenantId { get; init; } = string.Empty;
 

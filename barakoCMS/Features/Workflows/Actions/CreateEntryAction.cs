@@ -32,7 +32,14 @@ internal class CreateEntryAction(
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         var contentType = parameters.GetValueOrDefault("ContentType");
         if (string.IsNullOrWhiteSpace(contentType))
@@ -66,17 +73,18 @@ internal class CreateEntryAction(
         var request = new ContentCreateRequest { Id = entryId, ContentType = contentType, Data = data, Status = status };
 
         // The workflow holds no user's rights: an empty principal, so field sensitivity drops what
-        // an anonymous caller could not set. The events record Guid.Empty, as other system writes do.
+        // an anonymous caller could not set. The events record Guid.Empty, as other system writes do,
+        // unless a run on the Schedule trigger acts as a user, whom they then name.
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) };
 
-        var errors = await creator.CheckAsync(request, Guid.Empty, context, batch: null, ct);
+        var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, context, batch: null, ct);
         if (errors.Count > 0)
         {
             return WorkflowActionResult.PermanentFailure(
                 $"The {contentType} entry was refused: {string.Join("; ", errors)}");
         }
 
-        var created = await creator.StageAsync(request, Guid.Empty, batch: null, ct);
+        var created = await creator.StageAsync(request, runAs ?? Guid.Empty, batch: null, ct);
         await session.SaveChangesAsync(ct);
 
         logger.LogInformation(

@@ -287,6 +287,16 @@ matches. A request with the key and no valid visitor records no device. When the
 refuses to start if an `IDeviceGate` registered after `AddBarakoCMS` replaces the wrapped one. A host
 with no renderer key sees none of this. See `docs/deploy-in-production.md`.
 
+**A workflow on a clock runs as the user who last saved it ([#835](https://github.com/BaryoDev/barakoCMS/issues/835)).**
+A workflow saved before 6.0 has no recorded saver, so its scheduled runs read as nobody, as before,
+and nothing about them changes. Once a person saves it again (a `PUT`, or a configuration apply),
+the definition records that person, and from the next run it acts as them: a step is refused, and
+the run fails with the reason, if they no longer have the rights the steps need, are blocked or have
+left the tenant. Check who last saved each scheduled workflow (`lastSavedBy` on
+`GET /api/workflows`) before you rely on it. A workflow a person saved with a `ForEach` over data a
+visitor cannot read was refused before and now saves when that person may read it. See
+`docs/workflow-runs.md`.
+
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as
