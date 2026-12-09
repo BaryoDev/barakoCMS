@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// The queries API takes a saved query as text, prints it back, and previews one that has
 /// parameters from the values the caller types.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryTextEndpointTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

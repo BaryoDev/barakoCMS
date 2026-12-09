@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// What a run keeps of a Query step: how many rows, and only the outputs the
 /// workflow captured. Nobody reading the run sees a value.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryRunRecordTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

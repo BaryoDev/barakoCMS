@@ -286,7 +286,7 @@ public partial class TenantSignInPolicyTests
         var set = await SetAsync(slug, new { methods = new[] { "fax" } });
 
         set.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await set.Content.ReadAsStringAsync(Ct)).Should().Contain("A sign-in method is one of: password, otp, social, magic-link");
+        (await set.Content.ReadAsStringAsync(Ct)).Should().Contain("A sign-in method is one of: password, otp, social, magic-link, passkey");
     }
 
     [Fact]

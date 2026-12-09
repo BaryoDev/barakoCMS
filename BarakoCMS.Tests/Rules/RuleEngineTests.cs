@@ -4,7 +4,7 @@ using static BarakoCMS.Tests.Rules.RuleKit;
 
 namespace BarakoCMS.Tests.Rules;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RuleEngineTests(IntegrationTestFixture host)
 {
     [Fact]

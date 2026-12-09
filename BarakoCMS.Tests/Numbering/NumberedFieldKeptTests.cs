@@ -11,7 +11,7 @@ using barakoCMS.Models;
 namespace BarakoCMS.Tests.Numbering;
 
 /// <summary>An entry keeps the number the server gave it, through an update and through a rollback.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class NumberedFieldKeptTests(IntegrationTestFixture factory)
 {
     private static readonly Lock HostGate = new();

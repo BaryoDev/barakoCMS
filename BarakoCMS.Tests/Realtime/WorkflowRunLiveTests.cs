@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Realtime;
 /// The workflow-runs hub topic (a notice per run written, read back through changedSince) and the
 /// weak ETag on the run list.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowRunLiveTests(SampleProbeHost host) : IClassFixture<SampleProbeHost>
 {
     private static readonly string[] ViewRuns = ["view_workflow_runs"];

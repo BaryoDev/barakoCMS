@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests;
 /// Two test hosts alive in one process publish to registries of their own, so traffic on one does
 /// not change what the other's /metrics shows.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TestHostMetricsIsolationTests
 {
     private readonly IntegrationTestFixture _factory;
