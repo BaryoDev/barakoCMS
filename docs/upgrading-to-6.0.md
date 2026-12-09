@@ -118,7 +118,7 @@ you run in `Webhooks__AllowedHosts__0`. A connector with `auth` set to `None` is
 or similar value that ends with a line feed is refused now, where it used to be accepted. A saved
 query or request definition with such a slug can no longer be opened by that slug: rename or
 remove it before upgrading. An entry whose slug or email field holds such a value keeps it on an
-edit that sends it back unchanged. The API contract moves from 16 to 18 (17 was not released on its own), ExternalAuth's from 1 to
+edit that sends it back unchanged. The API contract moves from 16 to 17, ExternalAuth's from 1 to
 2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 18 before or with 6.0.
 
 **Send a timestamp with a plain HMAC inbound webhook
@@ -135,7 +135,7 @@ code, which keeps the body-only check. There is no connector setting for it. Svi
 of the core any more, so the core carries no Kubernetes client. The route, `KubernetesClientProvider`
 and the monitor moved to the new `BarakoCMS.Kubernetes` package, with the same capability
 (`view_monitoring`), the same response and an HTTP contract version of 1. This is a change to the
-admin API contract, which is 18 in 6.0 either way. Neither published image includes the module, so
+admin API contract, which is 17 in 6.0 either way. Neither published image includes the module, so
 `barako-cms` and `barako-cms-decaf` both answer 404 for the route. If you read cluster status, run
 your own host with the package referenced, the way you add any module that is not in the image
 (section 9 of `docs/delivering-a-client-project.md`), and restart:
