@@ -130,7 +130,7 @@ migration_plan() {
             fi
         done
         for rollback in ${version_down[@]+"${version_down[@]}"}; do
-            printf '%s\n' ${matched[@]+"${matched[@]}"} | grep -qxF "$rollback" || down+=("$rollback")
+            printf '%s\n' ${matched[@]+"${matched[@]}"} | grep -xF "$rollback" >/dev/null || down+=("$rollback")
         done
     done
 

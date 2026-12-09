@@ -113,7 +113,7 @@ grep -v '^COMPOSE_PROJECT_NAME=' "$DIR/.env" > "$WORK/no-name.env"
 if no_name_out="$(cd "$DIR" && env -u COMPOSE_PROJECT_NAME docker compose --env-file "$WORK/no-name.env" -f docker-compose.prod.yml config 2>&1)"; then
   fail "compose resolved the bundle with no COMPOSE_PROJECT_NAME in .env, so a copied older .env would start on empty volumes"
 fi
-printf '%s\n' "$no_name_out" | grep -qF 'set COMPOSE_PROJECT_NAME in .env' \
+printf '%s\n' "$no_name_out" | grep -F 'set COMPOSE_PROJECT_NAME in .env' >/dev/null \
   || fail "compose refused the .env without COMPOSE_PROJECT_NAME but did not print the message: $no_name_out"
 echo "$no_name_out"
 
@@ -159,7 +159,7 @@ job_state="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$(dc ps 
 step "the backup job wrote an archive from the mounted script"
 ok=0
 for _ in $(seq 1 60); do
-  if dc logs --no-color db-backup 2>&1 | grep -q "Backup OK"; then ok=1; break; fi
+  if dc logs --no-color db-backup 2>&1 | grep "Backup OK" >/dev/null; then ok=1; break; fi
   sleep 3
 done
 [ "$ok" = 1 ] || fail "db-backup never logged a successful backup"

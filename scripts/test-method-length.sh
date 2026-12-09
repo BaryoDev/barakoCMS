@@ -49,7 +49,7 @@ expect() { # <description> <pass|fail> <dir> [text the output must contain]
     out=$(python3 "$CHECK" --root "$dir" --baseline "$dir/baseline.txt" 2>&1)
     status=$?
     if { [ "$want" = pass ] && [ "$status" -eq 0 ]; } || { [ "$want" = fail ] && [ "$status" -ne 0 ]; }; then
-        if [ -z "$needle" ] || printf '%s\n' "$out" | grep -qF -- "$needle"; then
+        if [ -z "$needle" ] || printf '%s\n' "$out" | grep -F -- "$needle" >/dev/null; then
             echo "  ok    $what ($want)"; pass=$((pass + 1)); return
         fi
         echo "  FAIL  $what: $want as expected, but the output does not say '$needle'"
@@ -88,7 +88,7 @@ expect "an object initializer inside a call is part of its method, not a method"
 # The output is captured first: the check exits 1 here, and under pipefail that would make a grep
 # that matched read as one that did not.
 out=$(python3 "$CHECK" --root "$TMP/a" --baseline "$TMP/a/baseline.txt" 2>&1)
-if printf '%s\n' "$out" | grep -q "Calls.Item"; then
+if printf '%s\n' "$out" | grep "Calls.Item" >/dev/null; then
     echo "  FAIL  the object initializer was measured as a method of its own"; fail=$((fail + 1))
 else
     echo "  ok    the object initializer is not measured as a method of its own"; pass=$((pass + 1))

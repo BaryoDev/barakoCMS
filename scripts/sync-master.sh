@@ -35,7 +35,7 @@ fi
 
 changed=$(git diff --name-only "$before" HEAD)
 
-if printf '%s\n' "$changed" | grep -Eq '(^|/)[^/]+\.csproj$|(^|/)Directory\.Packages\.props$'; then
+if printf '%s\n' "$changed" | grep -E '(^|/)[^/]+\.csproj$|(^|/)Directory\.Packages\.props$' >/dev/null; then
   echo "== csproj or Directory.Packages.props changed; regenerating lock files =="
   dotnet restore barakoCMS.sln --force-evaluate || fail "dotnet restore --force-evaluate failed"
   lock_files=$(git status --porcelain -- '**/packages.lock.json' | awk '{print $2}')

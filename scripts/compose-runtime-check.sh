@@ -94,7 +94,7 @@ check_app_role_runtime
 step "the backup writes an archive on a read-only root"
 ok=0
 for _ in $(seq 1 60); do
-  if dc logs --no-color db-backup 2>&1 | grep -q "Backup OK"; then ok=1; break; fi
+  if dc logs --no-color db-backup 2>&1 | grep "Backup OK" >/dev/null; then ok=1; break; fi
   sleep 3
 done
 [ "$ok" = 1 ] || fail "db-backup never logged a successful backup"
@@ -114,7 +114,7 @@ refused() { # name, expected phrase, env overrides...
   out=$($limit "${DC[@]}" run --rm --no-deps -T "$@" app 2>&1) || rc=$?
   [ "$rc" -ne 124 ] || fail "$name: the app was still running after 60 seconds, so the guard did not stop it"
   [ "$rc" -ne 0 ] || fail "$name: the app started with an example value"
-  printf '%s' "$out" | grep -qF "$phrase" || fail "$name: the error does not name the setting ($phrase)"
+  printf '%s' "$out" | grep -F "$phrase" >/dev/null || fail "$name: the error does not name the setting ($phrase)"
   step "$name refused with exit $rc"
 }
 

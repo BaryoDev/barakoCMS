@@ -713,7 +713,7 @@ upgrade_cases() {
 # The scripts name their own containers. One that is already there was not started by this test, so
 # the case is failed rather than run beside it.
 name_is_free() {
-    if docker ps -a --format '{{.Names}}' | grep -qx "$1"; then
+    if docker ps -a --format '{{.Names}}' | grep -x "$1" >/dev/null; then
         bad "a container named $1 exists and this test did not start it"
         return 1
     fi
