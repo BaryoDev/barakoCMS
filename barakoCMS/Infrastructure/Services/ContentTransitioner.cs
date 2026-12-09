@@ -398,7 +398,7 @@ internal sealed class ContentTransitioner(
             // The move would put this entry where a uniqueness rule of the type allows one entry
             // per value, and another entry holds this one's. The writer has ejected what was
             // staged. The message names the rule and the type, and neither the value nor the entry.
-            return ContentTransitionResult.Conflict(ex.Message);
+            return ContentTransitionResult.Conflict(ex.Message, permanent: !ex.IsInProgress);
         }
         catch (Exception ex) when (ConcurrencyConflict.Is(ex)
             || ex.GetType().Name.Contains("UnexpectedMaxEventId"))

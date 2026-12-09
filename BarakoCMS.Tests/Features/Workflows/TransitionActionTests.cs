@@ -92,6 +92,83 @@ public class TransitionActionTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_conflict_a_uniqueness_rule_makes_is_permanent_and_keeps_the_rules_words()
+    {
+        var (type, id) = await StoreTicketAsync();
+        var stub = new StubTransitioner(ContentTransitionResult.Conflict("The rule 'OneOpenPerBadge' on 'badge' allows one entry per value.", permanent: true));
+
+        using var scope = fixture.Services.CreateScope();
+        var action = new TransitionAction(scope.ServiceProvider.GetRequiredService<IDocumentSession>(), stub);
+        var result = await action.RunAsync(Parameters(id, type, "Call"), Subject(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse();
+        result.Error.Should().Be("The rule 'OneOpenPerBadge' on 'badge' allows one entry per value.");
+    }
+
+    [Fact]
+    public async Task A_move_into_a_state_where_another_entry_holds_the_value_fails_once_with_the_rules_words()
+    {
+        var type = "badge-" + Guid.NewGuid().ToString("n")[..10];
+        var harness = new WorkflowStopHarness(fixture);
+        Guid first;
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Store(new ContentTypeDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = type,
+                DisplayName = type,
+                Fields = [new FieldDefinition { Name = "Badge", DisplayName = "Badge", Type = "string" }],
+                Uniqueness = [new UniquenessRule { Name = "OneOpenEntryPerBadge", Fields = ["Badge"], WhenState = "Open" }],
+                Lifecycle = new LifecycleDefinition
+                {
+                    States = ["Open", "Closed"],
+                    InitialState = "Open",
+                    Transitions =
+                    [
+                        new StateTransition { Name = "ClockOut", From = "Open", To = "Closed" },
+                        new StateTransition { Name = "Reopen", From = "Closed", To = "Open" },
+                    ],
+                },
+            });
+            await session.SaveChangesAsync(Ct);
+
+            var creator = scope.ServiceProvider.GetRequiredService<IContentCreator>();
+            first = (await creator.StageAsync(
+                new ContentCreateRequest { ContentType = type, Data = new() { ["Badge"] = "B-1" } }, Guid.NewGuid(), batch: null, Ct)).Id;
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await RunAsync(Parameters(first, type, "ClockOut"), Subject())).Succeeded.Should().BeTrue();
+        using (var scope = fixture.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IContentCreator>().StageAsync(
+                new ContentCreateRequest { ContentType = type, Data = new() { ["Badge"] = "B-1" } }, Guid.NewGuid(), batch: null, Ct);
+            await scope.ServiceProvider.GetRequiredService<IDocumentSession>().SaveChangesAsync(Ct);
+        }
+
+        var workflowId = await harness.StoreWorkflowAsync();
+        var attempt = WorkflowStopHarness.Waiting("Transition", due: true);
+        attempt.Parameters = Parameters(first, type, "Reopen");
+        WorkflowRun run = null!;
+        await harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var seeded = await harness.SeedRunAsync(workflowId, await harness.StoreContentAsync(), [attempt]);
+            await RunnerDrain.DrainAsync(fixture.Services, Ct);
+            run = await harness.LoadRunAsync(seeded.Id);
+        });
+
+        var moved = run.Actions.Should().ContainSingle().Subject;
+        moved.Status.Should().Be(AttemptStatus.Failed, moved.Error);
+        moved.Attempts.Should().Be(1, "a uniqueness rule refuses the same move the same way, so the step is not retried");
+        moved.Retryable.Should().BeFalse();
+        moved.Error.Should().Contain("OneOpenEntryPerBadge").And.Contain("another entry already holds this one");
+        (await LoadAsync(first)).LifecycleState.Should().Be("Closed");
+    }
+
+    [Fact]
     public async Task A_target_of_another_type_is_refused_and_not_moved()
     {
         var (type, id) = await StoreTicketAsync();

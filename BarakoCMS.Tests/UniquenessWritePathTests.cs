@@ -282,10 +282,39 @@ public class UniquenessWritePathTests
         reopen.Outcome.Should().Be(ContentTransitionOutcome.Conflict, string.Join(" ", reopen.Errors));
         reopen.Errors.Should().HaveCount(1);
         reopen.Errors[0].Should().Contain(OpenRule);
+        reopen.Permanent.Should().BeTrue("another entry holds the value, which a retry does not change");
 
         using var check = _fixture.Services.CreateScope();
         var stored = await check.ServiceProvider.GetRequiredService<IQuerySession>().LoadAsync<Content>(monday, Ct);
         stored!.LifecycleState.Should().Be("Closed");
+    }
+
+    [Fact]
+    public async Task A_transition_whose_value_another_uncommitted_write_holds_is_a_conflict_that_may_be_retried()
+    {
+        var type = NewType();
+        Guid monday;
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Store(Badges(type, Clock()));
+            await session.SaveChangesAsync(Ct);
+
+            monday = (await scope.ServiceProvider.GetRequiredService<IContentWriter>().CreateAsync(Created(type, "B-3"), Ct)).Id;
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await MoveAsync(monday, "ClockOut")).Outcome.Should().Be(ContentTransitionOutcome.Transitioned);
+
+        // Another write of the value is staged and not committed, so it holds the lock and the move cannot see it.
+        using var holder = _fixture.Services.CreateScope();
+        await holder.ServiceProvider.GetRequiredService<IContentWriter>().CreateAsync(Created(type, "B-3"), Ct);
+
+        var reopen = await MoveAsync(monday, "Reopen");
+
+        reopen.Outcome.Should().Be(ContentTransitionOutcome.Conflict, string.Join(" ", reopen.Errors));
+        reopen.Errors[0].Should().Contain("Try again");
+        reopen.Permanent.Should().BeFalse("the other write may commit or fail, so the move may be sent again");
     }
 
     private async Task<ContentTransitionResult> MoveAsync(Guid id, string transition)

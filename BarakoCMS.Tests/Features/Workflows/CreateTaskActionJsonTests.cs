@@ -1,3 +1,4 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Events;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
@@ -7,6 +8,8 @@ using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -14,11 +17,44 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// <summary>
 /// <c>CreateTaskAction</c> with <c>Data.*</c> on a json field. Its parameters are text, so JSON text
 /// for a field that holds a list or an object is stored as that list or object, never as the text.
+/// A uniqueness rule that refuses the entry fails the action for good, with the rule's words.
 /// </summary>
 [Collection("Integration2")]
 public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task An_entry_a_uniqueness_rule_refuses_fails_the_step_once_and_the_run_keeps_the_rules_words()
+    {
+        var held = new UniquenessRefusalRun(fixture);
+        await held.StoreTypeAsync();
+        await held.StoreEntryAsync("B-1");
+
+        var attempt = await held.RunStepAsync(
+            "CreateTask", new() { ["ContentType"] = held.Type, ["Title"] = "Follow up", ["Data.Badge"] = "B-1" }, await held.StoreSubjectAsync());
+
+        held.ShouldBeRefusedOnce(attempt);
+        using var scope = fixture.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<IDocumentSession>()
+            .Query<Content>().CountAsync(c => c.ContentType == held.Type, Ct)).Should().Be(1, "the refused entry is not written");
+    }
+
+    [Fact]
+    public async Task A_write_another_write_of_the_values_has_not_finished_is_still_thrown_so_the_step_is_retried()
+    {
+        var writer = Substitute.For<IContentWriter>();
+        writer.CreateAsync(default!, default).ThrowsAsyncForAnyArgs(
+            ContentUniquenessException.InProgress("task", UniquenessRefusalRun.Rule, whenState: null));
+        var session = Substitute.For<IDocumentSession>();
+        var action = new CreateTaskAction(session, NullLogger<CreateTaskAction>.Instance, writer);
+
+        var act = async () => await action.RunAsync(
+            new() { ["ContentType"] = "task", ["Title"] = "Follow up" }, new Content { Id = Guid.NewGuid(), ContentType = "order" }, Ct);
+
+        (await act.Should().ThrowAsync<ContentUniquenessException>()).Which.IsInProgress.Should().BeTrue();
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
 
     [Theory]
     [InlineData("json", "[{\"Code\":\"PARA\",\"Quantity\":2}]", true)]

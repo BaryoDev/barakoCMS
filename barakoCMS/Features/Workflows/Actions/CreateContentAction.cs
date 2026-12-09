@@ -103,15 +103,9 @@ internal sealed class CreateContentAction(
         if (errors.Count > 0)
             return WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
 
-        barakoCMS.Models.Content created;
-        try
-        {
-            created = await creator.StageAsync(request, runAs ?? Guid.Empty, batch: null, ct);
-        }
-        catch (ContentCreateRefusedException refused)
-        {
-            return WorkflowActionResult.PermanentFailure(refused.Message);
-        }
+        var (created, refusedStage) = await StageAsync(request, runAs, ct);
+        if (refusedStage is not null)
+            return refusedStage;
 
         try
         {
@@ -123,7 +117,32 @@ internal sealed class CreateContentAction(
             return WorkflowActionResult.Failure("The entry was created by another run of this attempt.");
         }
 
-        return await DoneAsync(created, type, ct);
+        return await DoneAsync(created!, type, ct);
+    }
+
+    /// <summary>
+    /// Stages the entry. A refusal the same values meet on every retry is permanent and keeps the
+    /// words it was given: a number that does not fit, or a uniqueness rule another entry already
+    /// holds. Another write of the same values not yet finished is not, so it is thrown and retried.
+    /// </summary>
+    private async Task<(barakoCMS.Models.Content? Created, WorkflowActionResult? Refusal)> StageAsync(
+        ContentCreateRequest request, Guid? runAs, CancellationToken ct)
+    {
+        try
+        {
+            return (await creator.StageAsync(request, runAs ?? Guid.Empty, batch: null, ct), null);
+        }
+        catch (ContentCreateRefusedException refused)
+        {
+            return (null, WorkflowActionResult.PermanentFailure(refused.Message));
+        }
+        catch (barakoCMS.Core.Interfaces.ContentUniquenessException refused) when (!refused.IsInProgress)
+        {
+            // This action's session is not saved after a refusal, and the runner records the outcome
+            // in a session of its own, so nothing staged here is committed. The text is the one the
+            // API answers 409 with: it names the rule and the type, and not the entry that holds the values.
+            return (null, WorkflowActionResult.PermanentFailure($"The {request.ContentType} entry was refused: {refused.Message}"));
+        }
     }
 
     private static Guid ResolveId(Dictionary<string, string> parameters) =>
