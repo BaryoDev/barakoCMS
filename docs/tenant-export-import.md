@@ -184,7 +184,7 @@ The tombstone:
   that a later tenant of the same handle would inherit.
 - A tombstone is not a tenant any more, so it is left out of `GET /api/tenants` and every count over tenants, and `PUT /api/tenants/{handle}`, the domain verify route and the export answer 404 for it. `Erased` cannot be sent as a status. Only the erase route, `POST /api/tenants` (which replaces it) and the request refusal see it. A later
   `POST /api/tenants/{handle}/erase` on it sweeps again, with a new record and a new audit row.
-  `POST /api/tenants` with the handle replaces the tombstone with a new tenant.
+  `POST /api/tenants` and `POST /api/tenants/import` with the handle replace the tombstone with a new tenant (the row's id is kept, and a refused import puts the tombstone back). While an erase is still under way, both answer 409 and say so.
 - A seed file (`Seed:File`) leaves a tenant that is being erased or was erased alone, with a warning.
 
 What it leaves:

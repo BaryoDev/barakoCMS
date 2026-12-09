@@ -338,7 +338,12 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
     {
         var existing = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
         if (existing is not null && (existing.Status != TenantStatus.Erased || existing.Erasure?.CompletedAt is null))
-        { AddError(r => r.Handle, "A tenant with this handle already exists."); ThrowIfAnyErrors(); }
+        {
+            AddError(r => r.Handle, existing.Erasure is not null
+                ? "A tenant with this handle is being erased. Finish the erase with POST /api/tenants/{handle}/erase first."
+                : "A tenant with this handle already exists.");
+            ThrowIfAnyErrors();
+        }
         return existing;
     }
 
