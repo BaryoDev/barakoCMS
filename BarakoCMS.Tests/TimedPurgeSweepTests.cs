@@ -24,9 +24,24 @@ namespace BarakoCMS.Tests;
 /// what another test owns. Every assertion about what is gone first asserts that it existed.
 /// </remarks>
 [Collection("Integration1")]
-public class TimedPurgeSweepTests(IntegrationTestFixture fixture)
+public class TimedPurgeSweepTests(IntegrationTestFixture fixture) : IAsyncLifetime
 {
+    // Roles are swept over the whole deployment, so a role one test keeps would be erased, and
+    // counted, by a later test that sweeps at a later clock. Each test removes the roles it seeded.
+    private readonly List<Guid> _roles = [];
+
     private static readonly DateTimeOffset Now = new(2026, 9, 2, 12, 0, 0, TimeSpan.Zero);
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_roles.Count == 0) return;
+        var ids = _roles.ToArray();
+        await using var cleanup = Store.LightweightSession();
+        cleanup.DeleteWhere<Role>(r => ids.Contains(r.Id));
+        await cleanup.SaveChangesAsync(CancellationToken.None);
+    }
     private const int Window = 30;
     private const int Batch = 100;
 
@@ -109,6 +124,7 @@ public class TimedPurgeSweepTests(IntegrationTestFixture fixture)
         await using var session = Store.LightweightSession();
         session.Store(role);
         await session.SaveChangesAsync(Ct);
+        _roles.Add(role.Id);
         return role.Id;
     }
 
