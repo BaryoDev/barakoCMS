@@ -33,7 +33,7 @@ public class ContentValidatorService(
         // A field change rewrites entries in batches; a write between two would undo its work.
         if (await barakoCMS.Infrastructure.Jobs.FieldChanges.RunningAsync(session, contentType, CancellationToken.None) is { } change)
         {
-            errors.Add($"'{change.ContentType}' has a field change running ({change.Id}). Writes to it resume when the change completes.");
+            errors.Add(barakoCMS.Infrastructure.Jobs.FieldChanges.WritesWait(change));
             return (false, errors);
         }
 

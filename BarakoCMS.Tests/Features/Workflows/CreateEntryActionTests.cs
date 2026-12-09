@@ -239,7 +239,7 @@ public class CreateEntryActionTests
 
     public static TheoryData<Exception> OtherStageFailures => new()
     {
-        new InvalidOperationException("the type is busy"),
+        new InvalidOperationException("the write failed"),
     };
 
     [Theory]

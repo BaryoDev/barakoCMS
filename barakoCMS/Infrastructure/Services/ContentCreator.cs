@@ -203,16 +203,15 @@ public sealed class ContentCreator(
         if (await RuleRefusalAsync(request, userId, ct) is { } refused)
             return [batch?.Admit is { } gate && await gate(request, ct) is { } denied ? denied : refused];
 
-        bool isValid;
-        List<string> errors;
-        using (barakoCMS.Core.Validation.ReferenceFields.Expecting(batch?.Expected))
-        {
-            (isValid, errors) = schema is null
-                ? await validator.ValidateAsync(request.ContentType, request.Data, existing: null, caller: httpContext.User)
-                : await validator.ValidateFieldsAsync(schema, request.ContentType, request.Data, existing: null, caller: httpContext.User);
-        }
+        // Read once, under the type's shared lock, and used for the validator's branch and the flag alike.
+        var running = await barakoCMS.Infrastructure.Jobs.FieldChanges.RunningAsync(session, request.ContentType, ct);
+        var (isValid, errors) = await ValidateAsync(request, schema, httpContext, batch, running);
 
-        await NoteBusyAsync(request, schema is not null, isValid, errors, ct);
+        // With no schema the validator's place is taken by the refusal in ValidateAsync; with one it
+        // does not run that check, so it is added here, once the fields are known to be valid.
+        var busy = running is not null && (schema is null || isValid);
+        if (busy && schema is not null)
+            errors.Add(barakoCMS.Infrastructure.Jobs.FieldChanges.Busy(running!));
 
         if (await NeedsBranchAsync(schema, request.ContentType, ct))
             errors.Add("A branch is required.");
@@ -220,6 +219,9 @@ public sealed class ContentCreator(
         var slug = isValid && schema is not null && batch is not null
             ? await BatchClashesAsync(schema, request, batch, errors, ct)
             : null;
+
+        // Busy only when it is the one refusal: a second error, such as a missing branch, is the same on a retry.
+        request.Busy = busy && errors.Count == 1;
 
         if (errors.Count > 0)
             return errors;
@@ -241,23 +243,23 @@ public sealed class ContentCreator(
     }
 
     /// <summary>
-    /// Marks the request busy when a field change running on its type is what refuses it. The validator
-    /// refuses first, with its own message, when no schema was passed in; with one, it does not run
-    /// that check, so the refusal is added here.
+    /// The schema validation. While a field change runs on a type with no schema passed in, the
+    /// validator's own refusal comes first and nothing else is checked, so it is returned here from
+    /// the one read of the change.
     /// </summary>
-    /// <remarks>
-    /// The type's shared lock is held, and a change starts only under the exclusive one, so what the
-    /// validator saw is what this reads. A schema that failed validation is a real refusal, busy or not.
-    /// </remarks>
-    private async Task NoteBusyAsync(ContentCreateRequest request, bool hasSchema, bool isValid, List<string> errors, CancellationToken ct)
+    private async Task<(bool IsValid, List<string> Errors)> ValidateAsync(
+        ContentCreateRequest request, ContentTypeDefinition? schema, HttpContext httpContext, ContentCreateBatch? batch,
+        barakoCMS.Models.FieldChange? running)
     {
-        if (isValid != hasSchema
-            || await barakoCMS.Infrastructure.Jobs.FieldChanges.RunningAsync(session, request.ContentType, ct) is not { } running)
-            return;
+        if (schema is null && running is not null)
+            return (false, [barakoCMS.Infrastructure.Jobs.FieldChanges.WritesWait(running)]);
 
-        request.Busy = true;
-        if (hasSchema)
-            errors.Add(barakoCMS.Infrastructure.Jobs.FieldChanges.Busy(running));
+        using (barakoCMS.Core.Validation.ReferenceFields.Expecting(batch?.Expected))
+        {
+            return schema is null
+                ? await validator.ValidateAsync(request.ContentType, request.Data, existing: null, caller: httpContext.User)
+                : await validator.ValidateFieldsAsync(schema, request.ContentType, request.Data, existing: null, caller: httpContext.User);
+        }
     }
 
     /// <summary>
