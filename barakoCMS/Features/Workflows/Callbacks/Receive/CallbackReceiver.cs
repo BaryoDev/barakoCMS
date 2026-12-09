@@ -211,7 +211,8 @@ internal sealed class CallbackReceiver(
 
         return await waits.ResumeAsync(
             runId, WorkflowResume.ConditionMet,
-            w => w.Kind == WorkflowWait.CallbackKind && w.ResumedBy is null && w.Deadline > DateTimeOffset.UtcNow
+            // Single use is not asked of this predicate: WorkflowRun.Resume refuses a wait that has been resumed.
+            w => w.Kind == WorkflowWait.CallbackKind && w.Deadline > DateTimeOffset.UtcNow
                  && CallbackIds.SameHash(w.Key, hash),
             ct,
             w => w.Received = outputs);

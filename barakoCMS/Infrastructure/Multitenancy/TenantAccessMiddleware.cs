@@ -55,7 +55,7 @@ public class TenantAccessMiddleware(RequestDelegate next, ILogger<TenantAccessMi
             {
                 logger.LogWarning(
                     "Tenant access denied: token tenant '{TokenTenant}' is not a registered, active tenant and Tenancy:Mode is Multi, for {Method} {Path}.",
-                    LogSafe.Value(claimed), LogSafe.Value(context.Request.Method), LogSafe.Value(path.Value));
+                    LogSafe.Value(claimed), LogSafe.Value(context.Request.Method), LogSafe.Path(path.Value));
 
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 await context.Response.WriteAsync("This session is not valid for this tenant.");
@@ -71,7 +71,7 @@ public class TenantAccessMiddleware(RequestDelegate next, ILogger<TenantAccessMi
             {
                 logger.LogWarning(
                     "Tenant access denied: token tenant '{TokenTenant}' does not match resolved tenant '{ResolvedTenant}' for {Method} {Path}.",
-                    LogSafe.Value(tokenTenant), tenant.Slug, LogSafe.Value(context.Request.Method), LogSafe.Value(path.Value));
+                    LogSafe.Value(tokenTenant), tenant.Slug, LogSafe.Value(context.Request.Method), LogSafe.Path(path.Value));
 
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 await context.Response.WriteAsync("This session is not valid for this tenant.");

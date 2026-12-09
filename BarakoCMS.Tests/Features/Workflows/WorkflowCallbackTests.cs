@@ -18,6 +18,11 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using barakoCMS.Infrastructure.Auth;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
@@ -44,15 +49,17 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     private WebApplicationFactory<Program>? _host;
     private readonly CapturingMartenLogger _sql = new(keepRaw: false);
     private readonly ConflictListener _conflict = new();
-    private readonly LogSink _logs = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _logs = new();
 
     private WebApplicationFactory<Program> Host => _host ??= fixture.WithWebHostBuilder(b =>
     {
         b.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> { ["App:BaseUrl"] = PublicUrl }));
-        b.ConfigureLogging(logging => logging.AddProvider(_logs));
         b.ConfigureServices(services =>
         {
             services.AddHttpClient("ExternalApi").ConfigurePrimaryHttpMessageHandler(() => new OAuthProviderStub());
+            // Serilog owns logging in the host and reads sinks from the container, so a plain
+            // ILoggerProvider never sees a line.
+            services.AddSingleton<ILogEventSink>(new CapturingSink(_logs));
             services.ConfigureMarten(options =>
             {
                 options.Logger(_sql);
@@ -572,6 +579,34 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         minted.Retryable.Should().BeFalse("trying again would be refused the same");
     }
 
+    [Fact]
+    public async Task A_second_resume_of_a_callback_wait_the_step_still_holds_changes_nothing()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+        {
+            a.Status = AttemptStatus.Running;
+            a.LeasedBy = "some-node";
+            a.LeaseExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
+        });
+        var hash = CallbackIds.Hash(id);
+
+        async Task<bool> ResumeAsync(string value)
+        {
+            using var scope = fixture.Services.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<WorkflowWaits>().ResumeAsync(
+                run.Id, WorkflowResume.ConditionMet, w => w.Kind == WorkflowWait.CallbackKind && CallbackIds.SameHash(w.Key, hash), Ct,
+                w => w.Received = new() { ["plan"] = value });
+        }
+
+        (await ResumeAsync("first")).Should().BeTrue();
+        (await ResumeAsync("second")).Should().BeFalse("the step is still running and holds the wait, which has been ended once");
+
+        var wait = (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!;
+        wait.Received.Should().Contain("plan", "first");
+        wait.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+    }
+
     // ---- Save-time checks ---------------------------------------------------------------------------
 
     [Fact]
@@ -607,36 +642,90 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task The_onTimeout_branch_of_a_request_is_checked_like_a_waits()
+    public async Task The_onTimeout_branch_of_a_request_is_checked_exactly_like_a_waits()
     {
-        var bad = JsonSerializer.Serialize(new[] { new { Type = "NoSuchAction", Parameters = new Dictionary<string, string>() } });
+        static string Branch(params object[] children) => JsonSerializer.Serialize(children);
+        var wait = new { Type = "Wait", Parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" } };
+        var callback = new { Type = "Request", Parameters = new Dictionary<string, string> { ["Request"] = "x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" } };
+        var withPolicy = new { Type = "Email", OnFailure = "Halt", Parameters = new Dictionary<string, string> { ["To"] = "a@example.com", ["Subject"] = "s", ["Body"] = "b" } };
+        var nested = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(wait) },
+        };
+        var deep = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(nested) },
+        };
 
-        var errors = await ErrorsAsync(Workflow(Request(("ResumeOn", "callback"), ("Timeout", "2h"), ("OnTimeout", bad))));
+        foreach (var branch in new[] { Branch(wait), Branch(callback), Branch(withPolicy), Branch(nested), Branch(deep), Branch(nested, withPolicy) })
+        {
+            var onWait = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h", ["OnTimeout"] = branch };
+            var onRequest = new Dictionary<string, string> { ["Request"] = "any-request", ["ResumeOn"] = "callback", ["Timeout"] = "1h", ["OnTimeout"] = branch };
 
-        errors.Should().Contain(e => e.Contains("OnTimeout") || e.Contains("NoSuchAction"));
+            var forWait = (await ErrorsAsync(Workflow(new WorkflowAction { Type = "Wait", Parameters = onWait }))).Where(e => e.Contains("OnTimeout")).Order().ToList();
+            var forRequest = (await ErrorsAsync(Workflow(new WorkflowAction { Type = "Request", Parameters = onRequest }))).Where(e => e.Contains("OnTimeout")).Order().ToList();
+
+            forWait.Should().NotBeEmpty("each of these branches is refused under a Wait: {0}", branch);
+            forRequest.Should().Equal(forWait, "the same branch gets the same refusals under a Request that resumes on a callback: {0}", branch);
+        }
     }
 
     // ---- Logs, idempotency keys, rate limit, tenants, the lookup ------------------------------------
 
     [Fact]
-    public async Task The_id_is_in_no_log_line_whether_the_call_is_answered_200_404_or_413()
+    public async Task The_id_is_in_no_log_event_for_a_200_a_404_a_413_a_trailing_slash_an_upper_case_path_or_a_refused_bearer()
     {
         var (type, entry) = await StoreTicketAsync();
-        var (_, id) = await SeedParkedAsync(entry, type);
-        var (_, other) = await SeedParkedAsync(entry, type);
         var big = "{\"pad\":\"" + new string('x', 64 * 1024) + "\"}";
+        var ids = new List<string>();
 
-        (await PostAsync("default", other, big)).StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
-        (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await PostAsync("default", CallbackIds.NewId(), "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var unknown = CallbackIds.NewId();
-        (await PostAsync("default", unknown, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        var lines = _logs.Lines();
-        lines.Should().Contain(l => l.Contains("/api/workflow-callbacks/default/{id}"), "the request log names the route and not the id");
-        foreach (var secret in new[] { id, other, unknown })
+        async Task<string> NewIdAsync()
         {
-            lines.Should().NotContain(l => l.Contains(secret, StringComparison.Ordinal), "no log message or property holds an id");
+            var (_, id) = await SeedParkedAsync(entry, type);
+            ids.Add(id);
+            return id;
+        }
+
+        async Task<HttpStatusCode> PostToAsync(string path, string body, string? bearer = null)
+        {
+            using var client = Client();
+            if (bearer is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            using var res = await client.PostAsync(path, new StringContent(body, Encoding.UTF8, "application/json"), Ct);
+            return res.StatusCode;
+        }
+
+        (await PostToAsync($"{Route}/default/{await NewIdAsync()}", "{}")).Should().Be(HttpStatusCode.OK);
+
+        var unknown = CallbackIds.NewId();
+        ids.Add(unknown);
+        (await PostToAsync($"{Route}/default/{unknown}", "{}")).Should().Be(HttpStatusCode.NotFound);
+
+        (await PostToAsync($"{Route}/default/{await NewIdAsync()}", big)).Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        await PostToAsync($"{Route}/default/{await NewIdAsync()}/", "{}");
+        await PostToAsync($"/API/Workflow-Callbacks/default/{await NewIdAsync()}", "{}");
+
+        // A bearer minted for another tenant is refused by the tenant check, which logs a warning with the path.
+        var token = Host.Services.GetRequiredService<IJwtMinter>().Mint(
+            Host.Services.GetRequiredService<IConfiguration>()["JWT:Audience"],
+            DateTime.UtcNow.AddMinutes(5),
+            [
+                new Claim("UserId", Guid.NewGuid().ToString()),
+                new Claim("Username", "someone"),
+                new Claim("tenant", "another-tenant"),
+                new Claim(ClaimTypes.Role, "User"),
+            ]);
+        var refused = await PostToAsync($"{Route}/default/{await NewIdAsync()}", "{}", token);
+        refused.Should().NotBe(HttpStatusCode.OK);
+
+        var lines = _logs.ToList();
+        lines.Should().Contain(l => l.Contains("HTTP POST /api/workflow-callbacks/default/{id} responded 200"), "the request log names the route and not the id");
+        lines.Should().Contain(l => l.Contains("/api/workflow-callbacks/default/{id}") && l.Contains("404"));
+        lines.Should().Contain(l => l.Contains("/api/workflow-callbacks/default/{id}") && l.Contains("413"));
+        foreach (var id in ids)
+        {
+            lines.Should().NotContain(l => l.Contains(id, StringComparison.Ordinal), "no log message or property holds an id");
         }
     }
 
@@ -1103,37 +1192,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         }
     }
 
-    /// <summary>Every message and property of every log line the host writes, as text.</summary>
-    private sealed class LogSink : ILoggerProvider
+    /// <summary>Every message and property of every log event the host writes, as text.</summary>
+    private sealed class CapturingSink(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogEventSink
     {
-        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
-
-        public List<string> Lines() => [.. _lines];
-
-        public ILogger CreateLogger(string categoryName) => new Recorder(_lines);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class Recorder(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            {
-                var text = new StringBuilder(formatter(state, exception));
-                if (state is IEnumerable<KeyValuePair<string, object?>> properties)
-                {
-                    foreach (var (key, value) in properties) text.Append(' ').Append(key).Append('=').Append(value);
-                }
-
-                if (exception is not null) text.Append(' ').Append(exception);
-                lines.Enqueue(text.ToString());
-            }
-        }
+        public void Emit(LogEvent logEvent) =>
+            lines.Enqueue($"{logEvent.RenderMessage()} {string.Join(' ', logEvent.Properties.Select(p => $"{p.Key}={p.Value}"))} {logEvent.Exception}");
     }
 
     /// <summary>A body that reports no length, so the size has to be counted as it is read.</summary>

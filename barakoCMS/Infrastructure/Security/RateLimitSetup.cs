@@ -228,7 +228,9 @@ internal static class RateLimitSetup
     public static readonly RateLimitWindow ByHost = new(60, 60, 0);
 
     /// <summary>
-    /// Fixed, per tenant named in the address and client address. The id in the address is 32 random
+    /// Fixed: 120 a minute for each client address within each of <see cref="WorkflowCallbackBuckets"/> tenant
+    /// groups, since the tenant in the address is folded into a fixed number of buckets. A caller that
+    /// varies the tenant segment gets at most that many times 120. The id in the address is 32 random
     /// bytes, so this bounds load and wasted lookups, not guessing. An outside service reports each
     /// finished piece of work with one post, and one that finishes more than this in a minute from one
     /// address is told to slow down and retries.
