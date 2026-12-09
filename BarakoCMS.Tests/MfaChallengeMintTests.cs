@@ -64,10 +64,10 @@ public class MfaChallengeMintTests
 
         MfaChallengeToken.ValidatedChallenge(Config, own, " ACME ")!.TenantSlug.Should().Be("acme");
         MfaChallengeToken.ValidatedChallenge(Config, own, "globex").Should().BeNull("it names acme");
-        var challenge = MfaChallengeToken.ValidatedChallenge(Config, withGrant, "acme");
-        challenge.Should().NotBeNull("the token names the request's tenant, not the grant's");
-        challenge!.Grant!.TenantSlug.Should().Be("Globex", "the grant keeps its own tenant");
-        MfaChallengeToken.ValidatedChallenge(Config, withGrant, "globex").Should().BeNull();
+        var challenge = MfaChallengeToken.ValidatedChallenge(Config, withGrant, "globex");
+        challenge.Should().NotBeNull("with a grant the token names the tenant the grant lands in, compared normalised");
+        challenge!.Grant!.TenantSlug.Should().Be("Globex");
+        MfaChallengeToken.ValidatedChallenge(Config, withGrant, "acme").Should().BeNull("the request tenant is not the one it names");
     }
 
     [Fact]

@@ -72,11 +72,10 @@ public class SocialSignInMfaTests
     }
 
     /// <summary>
-    /// The challenge names the tenant of the request the sign-in ran on, so it completes there with no
-    /// <c>X-Tenant</c> added and is refused on another.
+    /// A sign-in into the default tenant names it in the challenge, which another tenant refuses.
     /// </summary>
     [Fact]
-    public async Task The_challenge_names_the_tenant_of_the_request_it_started_on()
+    public async Task The_challenge_names_the_tenant_the_sign_in_was_into()
     {
         var user = await CreateUserAsync(mfaEnrolled: true);
 

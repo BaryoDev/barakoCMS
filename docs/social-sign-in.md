@@ -69,7 +69,9 @@ Content-Type: application/json
 
 The answer is `200` with `{ "token", "refreshToken", "club" }`, or, when the account owes a second
 factor, `{ "requiresMfa": true, "mfaChallengeToken", "club" }`, which is finished at
-`POST /api/auth/mfa/verify` as before. Anything else is `400` with the same message, whatever the
+`POST /api/auth/mfa/verify` as before. The challenge token names the club it was started for, and MFA for a
+sign-in into a named club is completed on that club (its host or `X-Tenant`), which the role grant already
+needed; the answer's `club` field names it, and `/api/auth/mfa/verify` on another tenant answers `400`. Anything else is `400` with the same message, whatever the
 reason.
 
 A code:

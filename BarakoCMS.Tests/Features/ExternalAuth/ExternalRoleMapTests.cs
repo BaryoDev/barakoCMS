@@ -115,8 +115,6 @@ public class ExternalRoleMapTests
         // The host's providers, since a rule for a provider that is not configured grants nothing.
         using var scope = (host ?? _host!).Services.CreateScope();
         var services = scope.ServiceProvider;
-        // The challenge names the tenant of the request the first factor happened on, and verify runs on the club.
-        services.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.TenantContext>().Slug = club;
         var session = services.GetRequiredService<IDocumentSession>();
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         context.Request.Headers["User-Agent"] = "role-map-tests";
@@ -934,6 +932,23 @@ public class ExternalRoleMapTests
 
         var replay = await VerifyAsync(slug, first.MfaChallenge!, new OtpNet.Totp(key).ComputeTotp());
         replay.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the code was spent");
+        (await MembershipsAsync(user.Id, slug)).Single().RoleIds.Should().Equal(teacher.Id);
+    }
+
+    [Fact]
+    public async Task A_club_challenge_is_refused_on_the_default_tenant_and_completes_on_the_club_with_the_grant()
+    {
+        var (slug, teacher) = await TenantWithMapAsync();
+        var user = await PersonAsync();
+        var key = await EnrollMfaAsync(user);
+        var first = await SignInAsync(user, slug, Groups("staff"));
+
+        var elsewhere = await VerifyAsync(barakoCMS.Models.Tenant.DefaultSlug, first.MfaChallenge!, Code(key));
+        elsewhere.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await MembershipsAsync(user.Id, slug)).Should().BeEmpty("a refused token grants nothing");
+
+        var onTheClub = await VerifyAsync(slug, first.MfaChallenge!, Code(key));
+        onTheClub.StatusCode.Should().Be(HttpStatusCode.OK, await onTheClub.Content.ReadAsStringAsync(Ct));
         (await MembershipsAsync(user.Id, slug)).Single().RoleIds.Should().Equal(teacher.Id);
     }
 
