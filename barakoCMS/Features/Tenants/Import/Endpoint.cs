@@ -21,7 +21,7 @@ namespace barakoCMS.Features.Tenants.Import;
 /// and entries are applied to it through the config engine as one transaction. The handle is claimed first
 /// as a Suspended tenant, which nothing serves, so two imports of one handle cannot both proceed. It
 /// becomes Active, with its administrator, only after the apply committed. The handle's erase lock is
-/// held from before the claim until then, so an erase of the handle waits out the import (it answers 409), and an
+/// held from before the claim until then, so an erase of the handle is refused with 409 while the import runs, and an
 /// import of a handle whose erase holds the lock answers 409. A refused import returns
 /// the plan that explains it and no tenant, and leaves no tenant or membership.
 /// </para>
