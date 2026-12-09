@@ -462,7 +462,7 @@ public sealed class ContentWriter : IContentWriter
         if (!WritesForFieldChange
             && await barakoCMS.Infrastructure.Jobs.FieldChanges.RunningAsync(_session, contentType, cancellationToken) is { } running)
         {
-            throw new InvalidOperationException(barakoCMS.Infrastructure.Jobs.FieldChanges.Busy(running));
+            throw new ContentTypeBusyException(barakoCMS.Infrastructure.Jobs.FieldChanges.Busy(running));
         }
     }
 
