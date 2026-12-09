@@ -38,30 +38,37 @@ public sealed record AuthorizedCreateResult(AuthorizedCreateStatus Status, Conte
 /// The whole authorized create, for a module that writes content from its own route.
 /// </summary>
 /// <remarks>
-/// <c>POST /api/contents</c> does more than store an entry: it checks the input, asks whether the
-/// caller's role may create the type, drops fields the caller may not write, validates, runs the
-/// type's hooks, applies the type's create rules to the entry as it will be stored (on the branch it
-/// is written to), checks line totals, commits, and answers the right status for each refusal. A
-/// module that calls <see cref="IContentCreator"/> directly has to repeat every step, in this order,
-/// or its route becomes a way round the permissions an admin set on the type. This runs the sequence
-/// in one call so a module cannot skip a step, and so a change to the sequence reaches every module.
-/// It also commits, in the request's own session, so a collision on a client-allocated number is
-/// answered as <see cref="AuthorizedCreateStatus.Conflict"/> rather than escaping as a 500. A route
+/// <c>POST /api/contents</c> does more than store an entry: it checks the caller and the input, asks
+/// whether the caller's role may create the type, drops fields the caller may not write, validates,
+/// runs the type's hooks, applies the type's create rules to the entry as it will be stored (on the
+/// branch it is written to), checks line totals, commits, and answers the right status for each
+/// refusal. A module that calls <see cref="IContentCreator"/> directly has to repeat every step, in
+/// this order, or its route becomes a way round the permissions an admin set on the type. This runs
+/// the sequence in one call so a module cannot skip a step, and so a change to the sequence reaches
+/// every module.
+/// <para>
+/// It must be called inside a request, with the request's own creator. It commits the request's
+/// session, so a change the route staged in that session before the call is committed with the entry.
+/// A collision on a client-allocated number is answered as <see cref="AuthorizedCreateStatus.Conflict"/>
+/// rather than escaping as a 500, and a failed commit leaves nothing pending in the session. A route
 /// handles every status and must not save after anything but <see cref="AuthorizedCreateStatus.Created"/>.
+/// </para>
 /// </remarks>
 public static class AuthorizedContentCreate
 {
     /// <summary>
-    /// Checks the input, the caller's right to create the type, the schema, hooks and create rules,
-    /// then stores the entry and commits.
+    /// Checks the caller, the input, the caller's right to create the type, the schema, hooks and
+    /// create rules, then stores the entry and commits the request's session, with anything the
+    /// route staged in it before the call.
     /// </summary>
-    /// <param name="creator">The content create path.</param>
+    /// <param name="creator">The request's own content creator, as injected into the route. One from another scope throws <see cref="InvalidOperationException"/>.</param>
     /// <param name="permissions">The permission resolver.</param>
     /// <param name="contentType">The type to create. Null or blank throws <see cref="ArgumentException"/>.</param>
     /// <param name="data">The field values. Checking may drop fields from it and a hook may add to it.</param>
     /// <param name="httpContext">
     /// The request. Its user is the caller the entry is written for, and its <c>RequestServices</c>
-    /// holds the session the creator writes into, which is the one committed.
+    /// holds the session the creator writes into, which is the one committed. Null, or a context with
+    /// no <c>RequestServices</c>, throws <see cref="InvalidOperationException"/>.
     /// </param>
     /// <param name="ct">Cancellation.</param>
     /// <param name="status">The entry's starting status.</param>
@@ -80,21 +87,24 @@ public static class AuthorizedContentCreate
         ArgumentNullException.ThrowIfNull(permissions);
         ArgumentException.ThrowIfNullOrWhiteSpace(contentType);
         ArgumentNullException.ThrowIfNull(data);
-        ArgumentNullException.ThrowIfNull(httpContext);
+        var session = RequestSession(creator, httpContext);
 
-        // The creator is scoped to the request, so the session it stages into is the request's.
-        var session = httpContext.RequestServices.GetRequiredService<IDocumentSession>();
-
-        if (InputErrors(data, status, sensitivity) is { Count: > 0 } input)
-            return new AuthorizedCreateResult(AuthorizedCreateStatus.Invalid, null, input);
-
+        // The same order as POST /api/contents: no caller is 401 before the input is looked at, and
+        // bad input is 400 before the role is asked.
         var user = await ActingCaller.LoadAsync(session, httpContext.User, ct);
         if (user is null)
             return Refused(AuthorizedCreateStatus.Unauthorized);
 
+        if (InputErrors(data, status, sensitivity) is { Count: > 0 } input)
+            return new AuthorizedCreateResult(AuthorizedCreateStatus.Invalid, null, input);
+
         // Does the caller's role let them create this type at all?
         if (!await permissions.CanPerformActionAsync(user, contentType, "create", null, ct))
             return Refused(AuthorizedCreateStatus.Forbidden);
+
+        var totals = await TotalLinesAsync(session, contentType, ct);
+        if (totals is not null && await barakoCMS.Features.Content.Create.LineWriter.ParentErrorAsync(session, contentType, totals, ct) is { } parentError)
+            return Refused(AuthorizedCreateStatus.Invalid, parentError);
 
         var request = new ContentCreateRequest
         {
@@ -106,16 +116,31 @@ public static class AuthorizedContentCreate
             Permitted = (entry, token) => permissions.AllowsCreatedEntryAsync(user, entry, token),
         };
 
-        if (await RefusalAsync(creator, permissions, session, user, request, httpContext, ct) is { } refusal)
+        if (await RefusalAsync(creator, permissions, session, user, request, totals, httpContext, ct) is { } refusal)
             return refusal;
 
         return await StoreAsync(creator, session, request, user.Id, ct);
     }
 
+    /// <summary>
+    /// The request's session. The seam commits it, so the creator has to be the request's own: one
+    /// from another scope stages into a session nobody commits, and the seam would answer Created
+    /// with nothing stored.
+    /// </summary>
+    private static IDocumentSession RequestSession(IContentCreator creator, HttpContext? httpContext)
+    {
+        var services = httpContext?.RequestServices ?? throw new InvalidOperationException(
+            "CreateAuthorizedAsync runs inside a request: it needs the request's HttpContext and its RequestServices.");
+        if (!ReferenceEquals(creator, services.GetService<IContentCreator>()))
+            throw new InvalidOperationException(
+                "CreateAuthorizedAsync needs the request's own IContentCreator, as injected into the route. One from another scope writes into a session this call does not commit.");
+        return services.GetRequiredService<IDocumentSession>();
+    }
+
     /// <summary>The first refusal, in the order <c>POST /api/contents</c> gives them, or null when the entry may be stored.</summary>
     private static async Task<AuthorizedCreateResult?> RefusalAsync(
         IContentCreator creator, IPermissionResolver permissions, IDocumentSession session, User user,
-        ContentCreateRequest request, HttpContext httpContext, CancellationToken ct)
+        ContentCreateRequest request, LinesDefinition? totals, HttpContext httpContext, CancellationToken ct)
     {
         // Sensitivity, schema validation and the type's lifecycle hooks.
         IReadOnlyList<string> errors;
@@ -148,8 +173,8 @@ public static class AuthorizedContentCreate
 
         // A type that declares a total on its lines needs its header to add up with them, and an
         // entry written on its own has none.
-        if (await HeaderTotalErrorsAsync(session, request, ct) is { Count: > 0 } totals)
-            return new AuthorizedCreateResult(AuthorizedCreateStatus.Invalid, null, totals);
+        if (totals is not null && barakoCMS.Features.Content.LineTotals.Mismatches(totals, request.Data, []) is { Count: > 0 } mismatches)
+            return new AuthorizedCreateResult(AuthorizedCreateStatus.Invalid, null, mismatches);
 
         return null;
     }
@@ -167,18 +192,19 @@ public static class AuthorizedContentCreate
         return errors;
     }
 
-    private static async Task<List<string>> HeaderTotalErrorsAsync(IQuerySession session, ContentCreateRequest request, CancellationToken ct)
+    /// <summary>The type's lines when it declares a total on them, which POST /api/contents writes through its lines path; otherwise null.</summary>
+    private static async Task<LinesDefinition?> TotalLinesAsync(IQuerySession session, string contentType, CancellationToken ct)
     {
-        var name = barakoCMS.Core.ContentTypeName.Normalize(request.ContentType);
+        var name = barakoCMS.Core.ContentTypeName.Normalize(contentType);
         var definition = await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name.ToLower() == name, ct);
-        return definition?.Lines is { TotalField: not null } lines
-            ? barakoCMS.Features.Content.LineTotals.Mismatches(lines, request.Data, [])
-            : [];
+        return definition?.Lines is { TotalField: not null } lines ? lines : null;
     }
 
     private static async Task<AuthorizedCreateResult> StoreAsync(
         IContentCreator creator, IDocumentSession session, ContentCreateRequest request, Guid userId, CancellationToken ct)
     {
+        // Marten keeps a failed commit's work pending, so a later save by the route would retry the
+        // insert, its event and the number ledger row. Every failure drops them, as LineWriter does.
         try
         {
             var entry = await creator.StageAsync(request, userId, batch: null, ct);
@@ -187,12 +213,19 @@ public static class AuthorizedContentCreate
         }
         catch (ContentCreateRefusedException refused)
         {
+            session.EjectAllPendingChanges();
             return Refused(AuthorizedCreateStatus.Invalid, refused.Message);
         }
         catch (JasperFx.DocumentAlreadyExistsException e) when (e.DocType == typeof(ExternalNumberUse))
         {
             // Two creates took the same client number at once; the ledger let the first one have it.
+            session.EjectAllPendingChanges();
             return Refused(AuthorizedCreateStatus.Conflict, "That number is already issued.");
+        }
+        catch
+        {
+            session.EjectAllPendingChanges();
+            throw;
         }
     }
 

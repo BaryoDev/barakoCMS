@@ -49,10 +49,20 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
         }
     }
 
-    private async Task<string> StoreTypeAsync(
-        RuleDefinition? rule = null, LinesDefinition? lines = null, bool hiddenPin = false, bool titleRequired = true)
+    /// <summary>The request's services, with the spy standing in as the request's own creator.</summary>
+    private sealed class RequestScope(IServiceProvider inner, IContentCreator creator) : IServiceProvider
     {
-        var type = $"acc{Guid.NewGuid():N}"[..16];
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(IContentCreator) ? creator : inner.GetService(serviceType);
+    }
+
+    private static string NewTypeName() => $"acc{Guid.NewGuid():N}"[..16];
+
+    private async Task<string> StoreTypeAsync(
+        RuleDefinition? rule = null, LinesDefinition? lines = null, bool hiddenPin = false, bool titleRequired = true,
+        string? name = null, string? parentOf = null)
+    {
+        var type = name ?? NewTypeName();
         var fields = new List<FieldDefinition>
         {
             new() { Name = "Title", DisplayName = "Title", Type = "string", IsRequired = titleRequired },
@@ -61,6 +71,8 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
         };
         if (hiddenPin)
             fields.Add(new FieldDefinition { Name = "Pin", DisplayName = "Pin", Type = "string", Sensitivity = SensitivityLevel.Hidden });
+        if (parentOf is not null)
+            fields.Add(new FieldDefinition { Name = "Header", DisplayName = "Header", Type = "reference", ReferenceType = parentOf });
 
         using var scope = fixture.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
@@ -108,27 +120,45 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
     private async Task<(AuthorizedCreateResult Result, int Stored, SpyCreator Spy)> CreateAsync(
         Guid? userId, string type, Dictionary<string, object> data,
         Func<IContentCreator, IServiceProvider, SpyCreator>? spy = null,
-        ContentStatus status = ContentStatus.Draft, SensitivityLevel sensitivity = SensitivityLevel.Public)
+        ContentStatus status = ContentStatus.Draft, SensitivityLevel sensitivity = SensitivityLevel.Public,
+        Func<IDocumentSession, Task>? then = null)
     {
         using var scope = fixture.Services.CreateScope();
         var services = scope.ServiceProvider;
-        var http = new DefaultHttpContext
-        {
-            RequestServices = services,
-            User = new ClaimsPrincipal(new ClaimsIdentity(
-                userId is { } id ? [new Claim("UserId", id.ToString())] : [], "test")),
-        };
         var real = services.GetRequiredService<IContentCreator>();
         var creator = spy?.Invoke(real, services) ?? new SpyCreator(real) { Services = services };
+        var http = new DefaultHttpContext { RequestServices = new RequestScope(services, creator), User = Caller(userId) };
 
         // No save here: the seam commits, so what is stored is what the seam stored.
-        var result = await creator.CreateAuthorizedAsync(
-            services.GetRequiredService<IPermissionResolver>(), type, data, http, Ct, status, sensitivity);
+        AuthorizedCreateResult result;
+        try
+        {
+            result = await creator.CreateAuthorizedAsync(
+                services.GetRequiredService<IPermissionResolver>(), type, data, http, Ct, status, sensitivity);
+        }
+        finally
+        {
+            // What the route would do next with the request's session, whatever the seam answered.
+            if (then is not null)
+                await then(services.GetRequiredService<IDocumentSession>());
+        }
 
+        return (result, await StoredAsync(type), (SpyCreator)creator);
+    }
+
+    private static ClaimsPrincipal Caller(Guid? userId) => new(new ClaimsIdentity(
+        userId is { } id ? [new Claim("UserId", id.ToString())] : [], "test"));
+
+    private async Task<int> StoredAsync(string type)
+    {
         using var read = fixture.Services.CreateScope();
-        var stored = await read.ServiceProvider.GetRequiredService<IQuerySession>()
-            .Query<Content>().CountAsync(c => c.ContentType == type, Ct);
-        return (result, stored, (SpyCreator)creator);
+        return await read.ServiceProvider.GetRequiredService<IQuerySession>().Query<Content>().CountAsync(c => c.ContentType == type, Ct);
+    }
+
+    private static void NothingPending(IDocumentSession session)
+    {
+        session.PendingChanges.Operations().Should().BeEmpty();
+        session.PendingChanges.Streams().Should().BeEmpty();
     }
 
     [Fact]
@@ -137,11 +167,17 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
         var type = await StoreTypeAsync();
         var userId = await UserAsync(type, Anyone());
 
-        var (result, stored, _) = await CreateAsync(userId, type, new() { ["Title"] = "t" });
+        var pendingBefore = -1;
+        var (result, stored, _) = await CreateAsync(userId, type, new() { ["Title"] = "t" }, then: session =>
+        {
+            pendingBefore = session.PendingChanges.Operations().Count() + session.PendingChanges.Streams().Count();
+            return Task.CompletedTask;
+        });
 
         result.Status.Should().Be(AuthorizedCreateStatus.Created);
         result.Entry.Should().NotBeNull();
         stored.Should().Be(1, "the seam committed it");
+        pendingBefore.Should().Be(0, "the commit left nothing in the request's session for the route to save");
     }
 
     [Fact]
@@ -273,9 +309,10 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
     [Fact]
     public async Task A_header_whose_total_does_not_add_up_with_no_lines_is_Invalid_and_a_zero_total_is_stored()
     {
-        var lineType = await StoreTypeAsync();
-        var lines = new LinesDefinition { ContentType = lineType, ParentField = "Branch", TotalField = "Total", LineAmountField = "Total" };
-        var header = await StoreTypeAsync(lines: lines);
+        var header = NewTypeName();
+        var lineType = await StoreTypeAsync(parentOf: header);
+        var lines = new LinesDefinition { ContentType = lineType, ParentField = "Header", TotalField = "Total", LineAmountField = "Total" };
+        await StoreTypeAsync(lines: lines, name: header);
         var userId = await UserAsync(header, Anyone());
 
         var (wrong, storedWrong, _) = await CreateAsync(userId, header, new() { ["Title"] = "t", ["Total"] = 999 });
@@ -286,6 +323,37 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
         storedWrong.Should().Be(0);
         right.Status.Should().Be(AuthorizedCreateStatus.Created);
         storedRight.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_header_whose_line_type_does_not_point_back_at_it_is_Invalid_as_POST_api_contents_answers()
+    {
+        // The parent field is a plain string, which POST /api/contents refuses before writing anything.
+        var lineType = await StoreTypeAsync();
+        var lines = new LinesDefinition { ContentType = lineType, ParentField = "Branch", TotalField = "Total", LineAmountField = "Total" };
+        var header = await StoreTypeAsync(lines: lines);
+        var userId = await UserAsync(header, Anyone());
+
+        var (result, stored, spy) = await CreateAsync(userId, header, new() { ["Title"] = "t", ["Total"] = 0 });
+
+        result.Status.Should().Be(AuthorizedCreateStatus.Invalid);
+        result.Errors.Should().ContainSingle().Which.Should().Contain("no longer point at it");
+        stored.Should().Be(0);
+        spy.CheckCalls.Should().Be(0, "POST /api/contents answers this before the header is checked");
+    }
+
+    [Fact]
+    public async Task No_caller_is_Unauthorized_before_the_input_is_looked_at_and_bad_input_is_Invalid_before_the_role_is_asked()
+    {
+        var type = await StoreTypeAsync();
+        var roleless = await UserAsync(type, create: null);
+
+        var (anonymous, _, _) = await CreateAsync(userId: null, type, new());
+        var (noRole, _, _) = await CreateAsync(roleless, type, new());
+
+        anonymous.Status.Should().Be(AuthorizedCreateStatus.Unauthorized);
+        noRole.Status.Should().Be(AuthorizedCreateStatus.Invalid);
+        noRole.Errors.Should().Equal("Data is required");
     }
 
     [Fact]
@@ -352,10 +420,84 @@ public class AuthorizedContentCreateTests(IntegrationTestFixture fixture)
                     sp.GetRequiredService<IDocumentSession>().Insert(new ExternalNumberUse { Id = taken, Series = "s", Number = 1 });
                     return Task.CompletedTask;
                 },
+            },
+            then: async session =>
+            {
+                // A route that saves anyway must not retry the refused insert, its event or the ledger row.
+                NothingPending(session);
+                await session.SaveChangesAsync(Ct);
             });
 
         result.Status.Should().Be(AuthorizedCreateStatus.Conflict);
         result.Errors.Should().Equal("That number is already issued.");
         stored.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_duplicate_of_another_document_type_at_commit_is_not_a_Conflict_and_leaves_nothing_to_retry()
+    {
+        var type = await StoreTypeAsync();
+        var userId = await UserAsync(type, Anyone());
+        var taken = new Role { Id = Guid.NewGuid(), Name = $"Taken {Guid.NewGuid():N}" };
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Insert(taken);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        IDocumentSession? requestSession = null;
+        var act = () => CreateAsync(userId, type, new() { ["Title"] = "t" },
+            (real, services) => new SpyCreator(real)
+            {
+                Services = services,
+                AfterStage = sp =>
+                {
+                    sp.GetRequiredService<IDocumentSession>().Insert(new Role { Id = taken.Id, Name = $"Other {Guid.NewGuid():N}" });
+                    return Task.CompletedTask;
+                },
+            },
+            then: async session =>
+            {
+                requestSession = session;
+                NothingPending(session);
+                await session.SaveChangesAsync(Ct);
+            });
+
+        (await act.Should().ThrowAsync<JasperFx.DocumentAlreadyExistsException>()).Which.DocType.Should().Be(typeof(Role));
+        requestSession.Should().NotBeNull("the route's save ran after the failure");
+        (await StoredAsync(type)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_creator_from_another_scope_than_the_request_throws_and_stores_nothing()
+    {
+        var type = await StoreTypeAsync();
+        var userId = await UserAsync(type, Anyone());
+        using var request = fixture.Services.CreateScope();
+        using var other = fixture.Services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = request.ServiceProvider, User = Caller(userId) };
+
+        var act = () => other.ServiceProvider.GetRequiredService<IContentCreator>().CreateAuthorizedAsync(
+            request.ServiceProvider.GetRequiredService<IPermissionResolver>(), type, new() { ["Title"] = "t" }, http, Ct);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("request's own IContentCreator");
+        (await StoredAsync(type)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_call_outside_a_request_throws_with_a_message_that_says_so()
+    {
+        var type = await StoreTypeAsync();
+        using var scope = fixture.Services.CreateScope();
+        var creator = scope.ServiceProvider.GetRequiredService<IContentCreator>();
+        var permissions = scope.ServiceProvider.GetRequiredService<IPermissionResolver>();
+
+        var noContext = () => creator.CreateAuthorizedAsync(permissions, type, new() { ["Title"] = "t" }, null!, Ct);
+        var noServices = () => creator.CreateAuthorizedAsync(
+            permissions, type, new() { ["Title"] = "t" }, new DefaultHttpContext { User = Caller(Guid.NewGuid()) }, Ct);
+
+        (await noContext.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("inside a request");
+        (await noServices.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("inside a request");
     }
 }

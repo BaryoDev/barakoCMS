@@ -177,15 +177,9 @@ internal class Endpoint(
             return;
         }
 
-        var lineDefinition = await session.Query<ContentTypeDefinition>()
-            .FirstOrDefaultAsync(d => d.Name.ToLower() == barakoCMS.Core.ContentTypeName.Normalize(lineType.ContentType), ct);
-        var parent = lineDefinition?.Fields.FieldNamed(lineType.ParentField);
-        if (parent is null
-            || !string.Equals(parent.Type, "reference", StringComparison.OrdinalIgnoreCase)
-            || parent.Multiple
-            || !string.Equals(parent.ReferenceType, name, StringComparison.OrdinalIgnoreCase))
+        if (await LineWriter.ParentErrorAsync(session, req.ContentType, lineType, ct) is { } parentError)
         {
-            AddError($"The lines of '{req.ContentType}' no longer point at it: '{lineType.ContentType}' has no single reference field '{lineType.ParentField}' to it. Set the lines again.");
+            AddError(parentError);
             ThrowIfAnyErrors();
             return;
         }
