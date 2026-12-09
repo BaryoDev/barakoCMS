@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// Everything that finds holes in a template by reading it sees the expression, loop and dataset
 /// forms too, one case for each reader. A reader that cannot read a template in full fails closed.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TemplateReaderTests(IntegrationTestFixture fixture)
 {
     private static string OverCap => new string('a', TemplateHoles.MaxScanLength) + "{{= 1}}";

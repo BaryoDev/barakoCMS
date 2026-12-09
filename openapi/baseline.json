@@ -1005,6 +1005,171 @@
         ],
         "type": "object"
       },
+      "BarakoCMSFeaturesAccountsAggregateRequest": {
+        "additionalProperties": false,
+        "description": "The aggregate spec of a saved query (POST /api/queries), run over every tenant of an\naccount. Grouping, measures, filters and range mean what they mean there.",
+        "properties": {
+          "contentType": {
+            "description": "A content type the account owns.",
+            "maxLength": 128,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryFilter"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "from": {
+            "description": "First day of the range, yyyy-MM-dd, as for a saved query's run.",
+            "nullable": true,
+            "type": "string"
+          },
+          "groupBy": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryGroup"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryMeasure"
+            },
+            "nullable": false,
+            "type": "array"
+          },
+          "range": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryRange"
+              }
+            ]
+          },
+          "tenants": {
+            "description": "Handles of the tenants to read, when the account has more than\nMaxTenants. Omit it to read every tenant of the account.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "to": {
+            "description": "Last day of the range, yyyy-MM-dd.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentType",
+          "measures"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAccountsAggregateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "complete": {
+            "description": "True when at least one tenant ran and every tenant asked for did. False when a tenant is listed as skipped or refused, the totals leave it out, or Notes is not empty.",
+            "type": "boolean"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "maxRowsPerTenant": {
+            "description": "The most rows one tenant returns.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxTenants": {
+            "description": "The most tenants one run reads.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "notes": {
+            "description": "Anything else that makes the totals incomplete, such as a total too large to report.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "description": "One row per group and tenant, or one per tenant when the spec groups on nothing. The tenant is on every row.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateTenantRow"
+            },
+            "type": "array"
+          },
+          "tenants": {
+            "description": "One entry per tenant asked for, whether it ran or not.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateTenantResult"
+            },
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": {},
+            "description": "Every measure over the tenants that ran, ignoring the grouping.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAccountsAggregateTenantResult": {
+        "additionalProperties": false,
+        "description": "How one tenant went.",
+        "properties": {
+          "groups": {
+            "description": "How many groups the tenant has.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why the tenant was skipped or refused, or null when it ran.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rowsOmitted": {
+            "description": "Groups past the per-tenant row bound. They are in the tenant's totals and not in Rows.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "description": "ok, skipped (not read, see Reason) or refused (the aggregate refused the spec for this tenant).",
+            "type": "string"
+          },
+          "tenant": {
+            "description": "The tenant's handle.",
+            "type": "string"
+          },
+          "totals": {
+            "additionalProperties": {},
+            "description": "Every measure over the tenant's whole set, ignoring the grouping.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAccountsAggregateTenantRow": {
+        "additionalProperties": false,
+        "properties": {
+          "tenant": {
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {},
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesAccountsBrandingResponse": {
         "additionalProperties": false,
         "properties": {
@@ -15710,6 +15875,70 @@
           }
         ],
         "summary": "PUT /api/accounts/{slug}: change an account's name and console branding (platform manager only).",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/api/accounts/{slug}/aggregate": {
+      "post": {
+        "description": "For a platform manager (manage_tenants) or a manager of the account. Anyone else is\nrefused with 403, and an account the caller does not manage answers 404, as the account's\ncontent type routes do. The content type has to be one the account owns. The aggregate runs once\nper tenant, in that tenant's own session, under what the caller may read in that tenant (see\nAccountAggregateRunner), and the answer carries the tenant on every row. A tenant\nthat is not active, or where the caller reads nothing of the type, is listed with the reason and\nleft out of the totals. A caller signed in with an API key is refused with 403 whoever owns the key (the\nkey scope processor does it first, and the handler repeats it): a key is limited to its own tenant, and this route reads others. A run has a total time budget of\nTotalBudget, and a tenant not reached by then is skipped. An account with more than\nMaxTenants tenants answers 400 until the request names the\ntenants to read, and a tenant returns at most MaxRowsPerTenant rows.",
+        "operationId": "barakoCMSFeaturesAccountsAggregateEndpoint",
+        "parameters": [
+          {
+            "description": "The account, from the route.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/accounts/{slug}/aggregate: one aggregate over every tenant of an account that shares a content type.",
         "tags": [
           "Accounts"
         ]

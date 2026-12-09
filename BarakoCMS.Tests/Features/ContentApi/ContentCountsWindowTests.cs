@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests.Features.ContentApi;
 /// and several in the window, in statuses that differ, so a count that read the wrong window or the
 /// wrong column comes out different.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentCountsWindowTests
 {
     private const string Route = "/api/contents/counts";

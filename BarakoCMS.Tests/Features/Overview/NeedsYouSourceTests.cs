@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests.Features.Overview;
 /// <see cref="INeedsYouSource"/>: the same items the overview route returns, read with no request.
 /// Every test works in a tenant of its own.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class NeedsYouSourceTests
 {
     private const string Route = "/api/overview";

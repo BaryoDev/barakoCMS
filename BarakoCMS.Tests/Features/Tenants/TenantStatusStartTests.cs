@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// under test. In an integration collection and on the fixture's JWT key for the reason
 /// <see cref="EnabledModuleEndpointTests"/> gives.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public sealed class TenantStatusStartTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

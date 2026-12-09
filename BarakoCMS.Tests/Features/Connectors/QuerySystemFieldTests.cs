@@ -8,7 +8,7 @@ using static BarakoCMS.Tests.Features.Connectors.QueryKit;
 namespace BarakoCMS.Tests.Features.Connectors;
 
 /// <summary>id, status, createdAt and updatedAt can be selected, sorted on and filtered on in a step's run.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QuerySystemFieldTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

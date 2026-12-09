@@ -8,7 +8,7 @@ using Xunit;
 namespace BarakoCMS.Tests.Features.Overview;
 
 /// <summary><see cref="ICapabilityResolver"/>: capabilities with no request, by the gate's rules.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class CapabilityResolverTests
 {
     private readonly IntegrationTestFixture _fixture;

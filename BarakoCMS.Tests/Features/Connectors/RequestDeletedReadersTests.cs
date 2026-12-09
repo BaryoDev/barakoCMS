@@ -8,7 +8,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// Where a workflow step or a collection sync reaches a request definition, a deleted one is
 /// missing: nothing is composed for it and nothing is sent or fetched.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RequestDeletedReadersTests(IntegrationTestFixture fixture)
 {
     [Fact]

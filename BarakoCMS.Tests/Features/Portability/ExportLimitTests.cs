@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Portability;
 /// when it left some out.
 /// </summary>
 /// <remarks>A tenant per test, since the section exports every entry the tenant holds.</remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ExportLimitTests
 {
     private readonly ConfigCallers _callers;

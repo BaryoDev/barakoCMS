@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Auth;
 /// List and end signed-in sessions (#1365): the caller's own through /api/me/sessions, and a global
 /// SuperAdmin's for any user through /api/users/{id}/sessions.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class SessionRoutesTests
 {
     private const string Password = "P@ssword123!Ab";
