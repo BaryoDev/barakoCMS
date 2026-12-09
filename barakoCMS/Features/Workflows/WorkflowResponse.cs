@@ -118,7 +118,7 @@ internal sealed class WorkflowActionResponse
     /// <summary>A short name for the step, or null when it has none.</summary>
     public string? Label { get; init; }
 
-    /// <summary>Continue or Halt. Continue for an action saved without the setting, or with null.</summary>
+    /// <summary>Continue or Halt. Continue for an action saved without the setting, or with null, and Halt for a Wait step saved so.</summary>
     public WorkflowFailurePolicy OnFailure { get; init; }
 
     /// <summary>
@@ -144,7 +144,7 @@ internal sealed class WorkflowActionResponse
             Parameters = parameters,
             SecretSet = WebhookSigning.HasSecret(a.Parameters),
             Label = a.Label,
-            OnFailure = a.OnFailure ?? WorkflowFailurePolicy.Continue,
+            OnFailure = Actions.WaitAction.PolicyOf(a),
             UnreadableBranches = unreadableBranches,
             Capture = a.Capture ?? [],
             Compensate = a.Compensate is { } undo

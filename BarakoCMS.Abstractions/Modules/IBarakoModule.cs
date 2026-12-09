@@ -108,6 +108,30 @@ public interface IBarakoModule
     IReadOnlyList<ConsoleCard> ConsoleCards => [];
 
     /// <summary>
+    /// Console screens this module asks for, each one of a closed set of kinds. Optional.
+    /// </summary>
+    /// <remarks>
+    /// Core lists the screens in <c>GET /api/modules</c> for an enabled module, and only those whose
+    /// <see cref="ModuleScreen.Capability"/> the caller holds. A screen that breaks the rules on
+    /// <see cref="ModuleScreen"/> is dropped with a warning, and the module's other screens and
+    /// cards still show. The default declares nothing.
+    /// </remarks>
+    IReadOnlyList<ModuleScreen> ConsoleScreens => [];
+
+    /// <summary>
+    /// The path prefix this module's own routes live under, such as <c>/api/feature-flags</c>. Optional.
+    /// </summary>
+    /// <remarks>
+    /// A screen action or a screen <see cref="ModuleScreen.Route"/> must sit at or under it. Core does
+    /// not check that the prefix is yours, and does not list core's own routes to keep it away from
+    /// them: a module is installed code, the console calls the route with the caller's own token, and
+    /// the route's own permission check decides. Without a prefix a module's screens can name no
+    /// action and no route. <c>/api/</c> and one or more segments of letters, digits, hyphens and
+    /// underscores, never under <c>/api/auth</c> (the auth route check ignores case). The default is null.
+    /// </remarks>
+    string? ConsoleRoutePrefix => null;
+
+    /// <summary>
     /// Names of modules that must be configured before this one.
     /// </summary>
     /// <remarks>
@@ -223,6 +247,17 @@ public interface IBarakoModule
     /// or one already added stops the host with an error naming this module and the type.
     /// </remarks>
     void ConfigureWorkflowActions(IModuleWorkflowActions actions) { }
+
+    /// <summary>
+    /// Add the wait triggers this module provides for the <c>Wait</c> step. Optional. Each kind
+    /// starts with this module's <see cref="Name"/> and a dot, for example <c>Shop.OrderPaid</c>.
+    /// </summary>
+    /// <remarks>
+    /// Called once, when the host adds modules at startup. A kind outside the prefix, one core owns
+    /// or one already added stops the host with an error naming this module and the kind. The module
+    /// resumes the runs parked on it with <see cref="barakoCMS.Core.Interfaces.IWorkflowWaits"/>.
+    /// </remarks>
+    void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) { }
 
     /// <summary>
     /// Add middleware to the request pipeline, at the one position core gives modules.

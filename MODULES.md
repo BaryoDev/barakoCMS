@@ -219,6 +219,59 @@ public IReadOnlyList<ConsoleCard> ConsoleCards =>
     [new ConsoleCard("recent-reports", "Recent reports", "/api/reports/summary", "Refresh")];
 ```
 
+**Console screens.** A module can ask the console for screens of a closed set of kinds by overriding
+`ConsoleScreens` on `IBarakoModule`. A module picks a kind and fills in its parameters. It does not
+describe positions, styling or components. A need outside the set means the set gets one more kind,
+for every module, not free-form layout. A screen is `new ModuleScreen(kind, slug, title, capability)`
+plus init properties:
+
+- `Kind`: `list`, `form` or `detail` (`ModuleScreenKind`). Anything else drops the screen.
+- `Slug`: lowercase letters, digits and hyphens, 1 to 40 characters, unique within the module.
+- `Title`: 1 to 60 characters after trimming, no control or format characters.
+- `Capability`: the capability a caller must hold to see the screen, lowercase letters, digits and
+  underscores, at most 60 characters. Required, so no screen is open to every caller who can list
+  modules. A screen is not access control: every route it names still checks its own permission.
+- `ContentType`: a content type the screen shows or saves to. `Route`: a GET path your module serves
+  for the rows or the record. Set one as the source, not both.
+- `Fields`: up to 50 of `ModuleScreenField(Name, Type, Label)`. `Type` is a name from the content
+  model's field type registry (`string`, `int`, `money`, `datetime` and so on). An unknown type drops
+  the screen. Names are unique within the screen.
+- `Actions`: up to 10 of `ModuleScreenAction(Name, Label, Method, Path)`. `Method` is `POST`, `PUT`,
+  `PATCH` or `DELETE`. `Path` is `/api/` segments, where a segment may be a `{name}` placeholder, at
+  most 200 characters, never under `/api/auth` (the auth route check ignores case).
+- `Order`: nav position, 0 or more, lower first. Ties keep declared order.
+
+What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
+least one field and either a `ContentType` to save to or at least one action.
+
+Override `ConsoleRoutePrefix` (for example `/api/reports`) to say where your own routes live. Every
+action `Path` and a screen `Route` must be at that prefix or under it. Core does not check that the
+prefix is yours, and does not list core's own routes to keep it away from them: a module is installed
+code, the console calls the route with the caller's own token, and the route's own permission check
+decides. A module with no prefix can declare no action and no route.
+
+Core checks these rules when it builds the module list. A screen that breaks one is dropped and a
+warning names the module, the slug and the reason. The module's other screens and cards still show. At
+most 12 screens per module are kept. `GET /api/modules` lists `screens` for an enabled module, only the
+ones whose capability the caller holds, in the order you declared with `Order`, and `[]` for a module
+with none. The `order` in the answer is renumbered 0 to n-1 among the screens the caller sees, so a gap
+does not show that another screen exists. A field `Type` is returned in the field type registry's own
+spelling (`Integer` comes back as `int`). Adding the two members does
+not move `ModuleContract.Version`.
+
+```csharp
+public string? ConsoleRoutePrefix => "/api/reports";
+
+public IReadOnlyList<ModuleScreen> ConsoleScreens =>
+[
+    new ModuleScreen(ModuleScreenKind.List, "reports", "Reports", "view_reports")
+    {
+        ContentType = "report",
+        Fields = [new ModuleScreenField("Title", "string"), new ModuleScreenField("Amount", "money")],
+    },
+];
+```
+
 ### Schema preflight
 
 Production runs `AutoCreate.CreateOnly`, which creates a missing table with its indexes and never
@@ -569,7 +622,20 @@ public void ConfigureWorkflowActions(IModuleWorkflowActions actions)
 }
 ```
 
-The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`, `Wait`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+
+#### Workflow wait triggers
+
+A module adds what a `Wait` step can wait for, named under the module the same way:
+
+```csharp
+public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits)
+{
+    waits.Add<PaymentSettledTrigger>("Sample.PaymentSettled");
+}
+```
+
+The kind starts with the module's `Name` and a dot, and may not be `EntryState` (core's own) or one another module added; either stops the host at startup. The class implements `IWorkflowWaitTrigger`: `OpenAsync` says what to watch (a key, an optional value, and a description with no personal data, since it is served by the runs API), `Validate` may refuse parameters at save, and `IsMetAsync` says whether the wait is already met, which is asked before the run parks, after it is stored, and again when the deadline passes. Set `ChecksCurrentState` to true when `IsMetAsync` reads the truth as it is now, and a signal then only says "look again". The module wakes the runs with `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)`. A signal for a trigger that does not check the current state is ignored for a wait that began after `occurredAt`. A host older than this never calls `ConfigureWorkflowWaits`, and cannot run a `Wait` step. See `docs/workflow-runs.md`.
 
 #### Sensitive actions
 

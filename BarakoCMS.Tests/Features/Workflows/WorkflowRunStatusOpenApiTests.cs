@@ -16,10 +16,10 @@ namespace BarakoCMS.Tests.Features.Workflows;
 public class WorkflowRunStatusOpenApiTests
 {
     private static readonly string[] RunStatuses =
-        ["Pending", "Running", "Succeeded", "Failed", "PartiallyFailed", "Cancelled"];
+        ["Pending", "Running", "Succeeded", "Failed", "PartiallyFailed", "Cancelled", "Parked"];
 
     private static readonly string[] AttemptStatuses =
-        ["Pending", "Running", "Succeeded", "Failed", "Unknown", "Skipped", "Cancelled"];
+        ["Pending", "Running", "Succeeded", "Failed", "Unknown", "Skipped", "Cancelled", "Parked"];
 
     private readonly IntegrationTestFixture _factory;
 
@@ -34,7 +34,7 @@ public class WorkflowRunStatusOpenApiTests
 
         status.TryGetProperty("enum", out _).Should().BeTrue("a bare string tells a client nothing about the values: {0}", status.GetRawText());
         var values = OpenApiSchemaReader.EnumValues(status);
-        values.Should().HaveCount(6);
+        values.Should().HaveCount(7);
         values.Should().Equal(RunStatuses);
         values.Should().Equal(Enum.GetNames<RunStatus>());
     }
@@ -50,7 +50,7 @@ public class WorkflowRunStatusOpenApiTests
 
         status.TryGetProperty("enum", out _).Should().BeTrue("a bare string tells a client nothing about the values: {0}", status.GetRawText());
         var values = OpenApiSchemaReader.EnumValues(status);
-        values.Should().HaveCount(7);
+        values.Should().HaveCount(8);
         values.Should().Equal(AttemptStatuses);
         values.Should().Equal(Enum.GetNames<AttemptStatus>());
     }
@@ -74,7 +74,7 @@ public class WorkflowRunStatusOpenApiTests
 
         status.TryGetProperty("enum", out _).Should().BeTrue("a bare string tells a client nothing about the values: {0}", status.GetRawText());
         var values = OpenApiSchemaReader.EnumValues(status);
-        values.Should().HaveCount(6);
+        values.Should().HaveCount(7);
         values.Should().Equal(RunStatuses);
     }
 
@@ -93,7 +93,7 @@ public class WorkflowRunStatusOpenApiTests
 
         status.TryGetProperty("enum", out _).Should().BeTrue("a bare string tells a client nothing about the values: {0}", status.GetRawText());
         var values = OpenApiSchemaReader.EnumValues(status);
-        values.Should().HaveCount(6);
+        values.Should().HaveCount(7);
         values.Should().Equal(RunStatuses);
     }
 

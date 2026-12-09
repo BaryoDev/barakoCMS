@@ -371,7 +371,7 @@ public class OverviewTests
 
         var failed = Count(await ReadAsync(client, "?range=7d"), "failedRuns");
 
-        failed.GetProperty("current").GetInt32().Should().Be(2, "Failed and PartiallyFailed, not the other four");
+        failed.GetProperty("current").GetInt32().Should().Be(2, "Failed and PartiallyFailed, not the other five");
         failed.GetProperty("prior").GetInt32().Should().Be(2);
     }
 

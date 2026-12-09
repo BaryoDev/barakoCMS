@@ -274,6 +274,15 @@ A row left behind says the file is applied, so the next upgrade would skip it an
 the start would then report the missing object. The ledger table itself can stay: an older
 release does not declare it and ignores it.
 
+A rollback is not always only a drop. `migrations/6.0.0/rollback-workflow-run-parked-key-index.sql`
+cancels the runs that are waiting on a `Wait` step before it drops the index, because a release
+without the step does not know the `Parked` status and would leave them stuck. Read its header for
+what is lost, and apply it with the API stopped.
+
+Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
+step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
+run parked by a newer node is not resumed by it.
+
 ## Applying a file by hand
 
 The files stay readable under `migrations/<version>/`, each with the `psql` command in its header.

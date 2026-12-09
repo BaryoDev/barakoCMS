@@ -327,18 +327,22 @@ internal static class WebhookSigning
         protector is not IKeyRingProtector keyed || keyed.Ring.IsCurrent(value);
 
     private const string ConditionalType = "Conditional";
+    private const string WaitType = "Wait";
     private const string ChildTypeProperty = "Type";
     private const string ChildParametersProperty = "Parameters";
     private const string ChildSecretSetProperty = "SecretSet";
     private const string ChildUnreadableBranchesProperty = "UnreadableBranches";
-    private static readonly string[] BranchParameters = ["ThenActions", "ElseActions"];
+    private static readonly string[] BranchParameters = ["ThenActions", "ElseActions", "OnTimeout"];
 
     // A branch is a JSON string inside a JSON document, never HTML, so the relaxed encoder keeps
     // what was typed readable instead of turning every non-ASCII character into an escape.
     private static readonly JsonSerializerOptions BranchJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    // Whether the action carries branches of child actions: a Conditional in ThenActions and
+    // ElseActions, a Wait in OnTimeout. Named for the first, which came first.
     private static bool IsConditional(string? type) =>
-        string.Equals(type, ConditionalType, StringComparison.OrdinalIgnoreCase);
+        string.Equals(type, ConditionalType, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(type, WaitType, StringComparison.OrdinalIgnoreCase);
 
     // Any casing, the way ActionParameters.IsResolvedByTheAction matches them, although the action
     // runs only the two exact names.

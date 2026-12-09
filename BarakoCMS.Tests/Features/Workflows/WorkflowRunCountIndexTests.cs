@@ -266,6 +266,7 @@ public class WorkflowRunCountIndexTests
         ["Failed"] = failed,
         ["PartiallyFailed"] = 0,
         ["Cancelled"] = 0,
+        ["Parked"] = 0,
     };
 
     private async Task FinishAsync(Guid runId, AttemptStatus status)

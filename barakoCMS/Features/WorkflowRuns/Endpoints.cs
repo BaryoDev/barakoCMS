@@ -76,6 +76,12 @@ internal sealed class RunResponse
     [NJsonSchema.Annotations.JsonSchemaType(typeof(RunCompensation), IsNullable = true)]
     public string? Compensation { get; init; }
 
+    /// <summary>
+    /// What a parked run waits for and until when. Null for a run that is not parked. The wait of an
+    /// action that was resumed is on the action.
+    /// </summary>
+    public WaitResponse? Wait { get; init; }
+
     /// <summary>The run with its entry's title as the caller may read it.</summary>
     public static async Task<RunResponse> FromWithTitleAsync(
         WorkflowRun r, IQuerySession session, HttpContext http, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct)
@@ -106,6 +112,7 @@ internal sealed class RunResponse
         Actions = r.Actions.OrderBy(a => a.Ordinal).Select(AttemptResponse.From).ToList(),
         AbandonedAt = r.AbandonedAt,
         Compensation = r.Compensation?.ToString(),
+        Wait = r.Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait is { } open ? WaitResponse.From(open) : null,
     };
 
     // Stored as UTC. Marten can read it back unspecified, which is pinned to UTC; a local value is converted.
@@ -178,6 +185,11 @@ internal sealed class AttemptResponse
     /// </summary>
     public CompensationResponse? Compensation { get; init; }
 
+    /// <summary>
+    /// What the action waits for, or waited for, once it has parked. Null for an action that never did.
+    /// </summary>
+    public WaitResponse? Wait { get; init; }
+
     /// <summary>A ForEach step's outputs without the two that count what its query read.</summary>
     private static Dictionary<string, string>? WithoutReadCounts(string? actionType, Dictionary<string, string>? outputs) =>
         outputs is null || !string.Equals(actionType, "ForEach", StringComparison.Ordinal)
@@ -207,6 +219,47 @@ internal sealed class AttemptResponse
         // two are held back the same way, and the counts of runs it staged are served.
         Outputs = a.ActionType == "Query" ? null : WithoutReadCounts(a.ActionType, a.Outputs),
         Compensation = a.Compensation is { } undo ? CompensationResponse.From(undo, a.Compensate?.Type) : null,
+        Wait = a.Wait is { } wait ? WaitResponse.From(wait) : null,
+    };
+}
+
+/// <summary>
+/// What a step waits for. The key a signal finds it by is not served: it can be an entry id or another
+/// module's reference, and the description says what the wait is for.
+/// </summary>
+internal sealed class WaitResponse
+{
+    /// <summary>The wait trigger, such as <c>EntryState</c>.</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>What the step waits for, in a sentence.</summary>
+    public string Description { get; init; } = string.Empty;
+
+    /// <summary>The value it waits to see, such as the state, or null for any.</summary>
+    public string? Expect { get; init; }
+
+    /// <summary>When the wait ends if nothing resumed the run first.</summary>
+    public DateTimeOffset Deadline { get; init; }
+
+    /// <summary>When the run was parked.</summary>
+    public DateTimeOffset? ParkedAt { get; init; }
+
+    /// <summary>The name of a <see cref="WorkflowResume"/>: what ended the wait. Null while it is open.</summary>
+    [NJsonSchema.Annotations.JsonSchemaType(typeof(WorkflowResume), IsNullable = true)]
+    public string? ResumedBy { get; init; }
+
+    /// <summary>When the wait ended. Null while it is open.</summary>
+    public DateTimeOffset? ResumedAt { get; init; }
+
+    public static WaitResponse From(WorkflowWait w) => new()
+    {
+        Kind = w.Kind,
+        Description = w.Description,
+        Expect = w.Expect,
+        Deadline = w.Deadline,
+        ParkedAt = w.ParkedAt,
+        ResumedBy = w.ResumedBy?.ToString(),
+        ResumedAt = w.ResumedAt,
     };
 }
 
@@ -785,11 +838,7 @@ internal sealed class RetryAttemptEndpoint(
         // its failure skipped, and the audit entry says how many more this retry set going.
         var skippedBehind = run.Actions.Count(a => a.Status == AttemptStatus.Skipped && a.HaltedBy == ordinal);
 
-        attempt.Status = AttemptStatus.Pending;
-        attempt.Retryable = null;
-        attempt.NextAttemptAt = null;
-        attempt.LeasedBy = null;
-        attempt.LeaseExpiresAt = null;
+        ResetAttempt(attempt);
         // The count is not reset. A retried action that keeps failing should still stop, and an
         // operator who wants more than the cap allows is asking for a different decision from the
         // one this button makes.
@@ -835,6 +884,20 @@ internal sealed class RetryAttemptEndpoint(
         await Send.ResponseAsync(await RunResponse.FromWithTitleAsync(run, session, HttpContext, User, ct), cancellation: ct);
     }
 
+    private static void ResetAttempt(WorkflowActionAttempt attempt)
+    {
+        attempt.Status = AttemptStatus.Pending;
+
+        // A retried Wait waits again, with a deadline from now: left as it was it would be called as
+        // resumed by a deadline that has already passed, and fail at once with the same reason.
+        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)) attempt.Wait = null;
+
+        attempt.Retryable = null;
+        attempt.NextAttemptAt = null;
+        attempt.LeasedBy = null;
+        attempt.LeaseExpiresAt = null;
+    }
+
     /// <summary>Why this attempt of the run cannot be retried as it stands, or null when it can.</summary>
     /// <remarks>
     /// A cancelled run is refused as a whole, not only its cancelled actions. The runner starts
@@ -845,6 +908,8 @@ internal sealed class RetryAttemptEndpoint(
     private static string? Refusal(WorkflowRun run, WorkflowActionAttempt attempt) =>
         run.CancelledAt is not null ? "That run was cancelled, and a cancelled run is not started again."
         : attempt.Status == AttemptStatus.Succeeded ? "That action already succeeded. Retrying it would send it a second time."
+        : attempt.Status == AttemptStatus.Parked
+            ? "That action is waiting. It resumes when what it waits for happens or its deadline passes. Cancel the run to end the wait."
         : run.CompensationStartedAt is not null ? "That run is being rolled back, or was, so its actions are not run again."
         : attempt.Status == AttemptStatus.Running && attempt.LeaseExpiresAt > DateTimeOffset.UtcNow
             ? "That action is running now. Wait for it to finish or for its lease to expire."
@@ -895,7 +960,7 @@ internal sealed class CancelRunEndpoint(
             return;
         }
 
-        if (run.Status is not (RunStatus.Pending or RunStatus.Running))
+        if (run.Status is not (RunStatus.Pending or RunStatus.Running or RunStatus.Parked))
         {
             ThrowError("That run has already finished, so there is nothing left to cancel.", 409);
             return;

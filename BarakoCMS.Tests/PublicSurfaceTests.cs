@@ -34,6 +34,10 @@ public class PublicSurfaceTests
         "barakoCMS.Features.Workflows.IWorkflowAction",
         "barakoCMS.Features.Workflows.WorkflowActionResult",
         "barakoCMS.Features.Workflows.WorkflowContext",
+        // A module registers a wait trigger the way it registers an action, and the trigger hands the
+        // runner a WorkflowWaitTarget saying what to wait for.
+        "barakoCMS.Features.Workflows.IWorkflowWaitTrigger",
+        "barakoCMS.Features.Workflows.WorkflowWaitTarget",
     ];
 
     // Without this the two fields can silently become one assembly again, and every assertion below
@@ -411,6 +415,83 @@ public class PublicSurfaceTests
         foreign.Should().BeEmpty(
             "a seam that names a framework's type makes that framework part of what a module compiles "
           + "against, which is what the seams exist to prevent");
+    }
+
+    // Console screens (#635). A module declares them through two default members of IBarakoModule, so
+    // a module built before they existed still compiles, and the descriptor is package surface from
+    // the release that ships it. Records of strings, numbers and lists, so no framework type is named.
+    private static readonly Type[] ScreenSeam =
+    [
+        typeof(barakoCMS.Modules.ModuleScreen),
+        typeof(barakoCMS.Modules.ModuleScreenField),
+        typeof(barakoCMS.Modules.ModuleScreenAction),
+        typeof(barakoCMS.Modules.ModuleScreenKind),
+    ];
+
+    [Fact]
+    public void The_screen_seam_is_four_public_types_of_the_contract_assembly()
+    {
+        foreach (var type in ScreenSeam)
+        {
+            type.Assembly.Should().BeSameAs(Contract, $"{type.Name} is what a module compiles against");
+            type.IsPublic.Should().BeTrue($"{type.Name} is package surface");
+            type.Namespace.Should().Be("barakoCMS.Modules");
+        }
+
+        var screens = Contract.GetExportedTypes()
+            .Where(t => t.Namespace == "barakoCMS.Modules" && t.Name.StartsWith("ModuleScreen", StringComparison.Ordinal))
+            .Select(t => t.FullName!)
+            .ToArray();
+
+        screens.Should().BeEquivalentTo(ScreenSeam.Select(t => t.FullName!).ToArray(),
+            "a fifth screen type is a widening of the contract, to be added here on purpose");
+    }
+
+    [Fact]
+    public void The_screen_descriptor_keeps_the_parameters_and_kinds_a_module_writes_against()
+    {
+        Shape(typeof(barakoCMS.Modules.ModuleScreen)).Should().Contain(
+        [
+            "ModuleScreen..ctor(String Kind, String Slug, String Title, String Capability)",
+            "ModuleScreen.String Kind { get; init; }",
+            "ModuleScreen.String Slug { get; init; }",
+            "ModuleScreen.String Title { get; init; }",
+            "ModuleScreen.String Capability { get; init; }",
+            "ModuleScreen.String ContentType { get; init; }",
+            "ModuleScreen.String Route { get; init; }",
+            "ModuleScreen.IReadOnlyList<ModuleScreenField> Fields { get; init; }",
+            "ModuleScreen.IReadOnlyList<ModuleScreenAction> Actions { get; init; }",
+            "ModuleScreen.Int32 Order { get; init; }",
+        ]);
+        Shape(typeof(barakoCMS.Modules.ModuleScreenField)).Should().Contain(
+            "ModuleScreenField..ctor(String Name, String Type, String Label)");
+        Shape(typeof(barakoCMS.Modules.ModuleScreenAction)).Should().Contain(
+            "ModuleScreenAction..ctor(String Name, String Label, String Method, String Path)");
+        barakoCMS.Modules.ModuleScreenKind.All.Should().Equal("list", "form", "detail");
+    }
+
+    [Fact]
+    public void The_screen_members_of_IBarakoModule_have_default_implementations()
+    {
+        foreach (var name in new[] { "ConsoleScreens", "ConsoleRoutePrefix" })
+        {
+            var getter = typeof(barakoCMS.Modules.IBarakoModule).GetProperty(name)?.GetMethod;
+
+            getter.Should().NotBeNull($"{name} is a member of the module contract");
+            getter!.IsAbstract.Should().BeFalse($"{name} has a default, so a module built before it still compiles");
+        }
+    }
+
+    [Fact]
+    public void The_screen_seam_names_only_contract_and_base_library_types()
+    {
+        var named = ScreenSeam.SelectMany(Named).Distinct().ToArray();
+
+        named.Should().Contain(typeof(string), "the scan reached the parameters");
+        named.Should().Contain(typeof(IReadOnlyList<barakoCMS.Modules.ModuleScreenField>), "and the lists");
+        named.Where(t => t.Assembly != Contract && t.Assembly != typeof(object).Assembly)
+            .Select(t => t.FullName)
+            .Should().BeEmpty("a descriptor that names a framework type makes that framework part of what a module compiles against");
     }
 
     // The config provider seam (#921). A module implements IConfigProvider to put its documents in a
