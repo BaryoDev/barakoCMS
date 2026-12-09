@@ -33,6 +33,8 @@ public class ModulesEndpointTests
     private const string Zulu = "Zulu Probe Module";
     private const string Alpha = "Alpha Probe Module";
     private const string Mike = "Mike Probe Module";
+    private const string ViewScreens = "view_probe_screens";
+    private const string ManageScreens = "manage_probe_screens";
 
     // One derived host for the whole class. Each WithWebHostBuilder call builds another server
     // against the shared database, and this needs exactly one.
@@ -58,10 +60,32 @@ public class ModulesEndpointTests
                             Description = "A probe",
                             Glyph = "flag",
                             Cards = [new ConsoleCard("recent", "Recent reports", "/api/reports/summary", "Refresh"), new ConsoleCard("plain", "Plain", "/api/reports/plain")],
+                            Screens =
+                            [
+                                new ModuleScreen(ModuleScreenKind.List, "reports", "Reports", ViewScreens)
+                                {
+                                    ContentType = "probe-report",
+                                    Fields = [new ModuleScreenField("Title", "string", "Report title"), new ModuleScreenField("Amount", "money")],
+                                    Order = 2,
+                                },
+                                new ModuleScreen(ModuleScreenKind.Detail, "audit", "Audit", ManageScreens)
+                                {
+                                    ContentType = "probe-report",
+                                    Fields = [new ModuleScreenField("Title", "string")],
+                                    Order = 1,
+                                },
+                                new ModuleScreen(ModuleScreenKind.Form, "settle", "Settle", ManageScreens)
+                                {
+                                    Fields = [new ModuleScreenField("Note", "text")],
+                                    Actions = [new ModuleScreenAction("settle", "Settle now", "POST", "/api/zulu/settle/{id}")],
+                                    Order = 5,
+                                },
+                            ],
                         },
                         new ModuleCatalogueEntry(Mike, 0, Enabled: false)
                         {
                             Cards = [new ConsoleCard("hidden", "Hidden", "/api/mike/summary")],
+                            Screens = [new ModuleScreen(ModuleScreenKind.List, "hidden", "Hidden", ViewScreens) { ContentType = "probe-report", Fields = [new ModuleScreenField("Title", "string")] }],
                         },
                         new ModuleCatalogueEntry(Alpha, 0, Enabled: true),
                     ]));
@@ -160,7 +184,7 @@ public class ModulesEndpointTests
         {
             item.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
                 ["name", "contractVersion", "enabled", "schemaState", "schemaChanges",
-                    "packageId", "packageVersion", "category", "description", "glyph", "cards"]);
+                    "packageId", "packageVersion", "category", "description", "glyph", "cards", "screens"]);
         }
     }
 
@@ -186,6 +210,88 @@ public class ModulesEndpointTests
             .GetProperty("cards").GetArrayLength().Should().Be(0, "a module that is not enabled lists no cards");
         items.Single(i => i.GetProperty("name").GetString() == Alpha)
             .GetProperty("cards").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_screen_gated_by_a_capability_the_caller_lacks_is_absent_and_present_for_a_caller_who_holds_it()
+    {
+        var viewer = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewScreens);
+        var manager = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewScreens, ManageScreens);
+
+        var viewerBody = await (await viewer.GetAsync("/api/modules", TestContext.Current.CancellationToken)).Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var viewerScreens = ScreensOf(await ItemsAsync(await viewer.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
+        var managerScreens = ScreensOf(await ItemsAsync(await manager.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
+
+        viewerScreens.Select(s => s.GetProperty("slug").GetString()).Should().Equal(["reports"], "the viewer lacks the capability the audit and settle screens name");
+        managerScreens.Select(s => s.GetProperty("slug").GetString()).Should().Equal(["audit", "reports", "settle"], "sorted by the declared order");
+
+        // Nothing in the answer says a hidden screen exists: not its slug, not the capability it names.
+        viewerBody.Should().NotContain(ManageScreens).And.NotContain("\"audit\"").And.NotContain("\"settle\"");
+        viewerScreens.Concat(managerScreens).Select(s => s.EnumerateObject().Select(p => p.Name))
+            .Should().OnlyContain(names => !names.Contains("capability"));
+    }
+
+    [Fact]
+    public async Task The_order_is_renumbered_among_the_screens_the_caller_sees_so_a_gap_shows_nothing()
+    {
+        var viewer = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewScreens);
+        var admin = await AdminClientFor(HostWithModules());
+
+        var viewerScreens = ScreensOf(await ItemsAsync(await viewer.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
+        var adminScreens = ScreensOf(await ItemsAsync(await admin.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
+
+        viewerScreens.Should().ContainSingle();
+        viewerScreens[0].GetProperty("order").GetInt32().Should().Be(0, "it was declared 2, and the screens before it are not the viewer's to know about");
+        adminScreens.Select(s => s.GetProperty("order").GetInt32()).Should().Equal(0, 1, 2);
+    }
+
+    [Fact]
+    public async Task A_caller_who_can_list_modules_but_holds_no_screen_capability_gets_an_empty_screens_list()
+    {
+        var client = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules);
+
+        var items = await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+
+        items.Should().HaveCount(3);
+        items.Should().OnlyContain(i => i.GetProperty("screens").GetArrayLength() == 0);
+    }
+
+    [Fact]
+    public async Task It_reports_the_parameters_of_each_screen_the_caller_may_see()
+    {
+        var client = await AdminClientFor(HostWithModules());
+
+        var items = await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+
+        var screens = ScreensOf(items, Zulu).Where(s => s.GetProperty("slug").GetString() != "audit").ToArray();
+        screens.Should().HaveCount(2);
+        screens[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order"]);
+        screens[0].GetProperty("kind").GetString().Should().Be("list");
+        screens[0].GetProperty("contentType").GetString().Should().Be("probe-report");
+        screens[0].GetProperty("route").ValueKind.Should().Be(JsonValueKind.Null);
+        var fields = screens[0].GetProperty("fields").EnumerateArray().ToArray();
+        fields.Should().HaveCount(2);
+        fields[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "type", "label"]);
+        fields[0].GetProperty("label").GetString().Should().Be("Report title");
+        fields[1].GetProperty("label").ValueKind.Should().Be(JsonValueKind.Null);
+        var action = screens[1].GetProperty("actions").EnumerateArray().Single();
+        action.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "label", "method", "path"]);
+        action.GetProperty("method").GetString().Should().Be("POST");
+        action.GetProperty("path").GetString().Should().Be("/api/zulu/settle/{id}");
+    }
+
+    [Fact]
+    public async Task A_module_without_screens_answers_an_empty_list_and_a_disabled_module_returns_none()
+    {
+        var client = await AdminClientFor(HostWithModules());
+
+        var items = await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+
+        items.Single(i => i.GetProperty("name").GetString() == Alpha)
+            .GetProperty("screens").ValueKind.Should().Be(JsonValueKind.Array);
+        ScreensOf(items, Alpha).Should().BeEmpty();
+        ScreensOf(items, Mike).Should().BeEmpty("a module that is not enabled lists no screens, even to a caller holding the capability");
     }
 
     /// <summary>
@@ -238,6 +344,34 @@ public class ModulesEndpointTests
         return document.RootElement.GetProperty("items").EnumerateArray()
             .Select(item => item.Clone())
             .ToArray();
+    }
+
+    private static IReadOnlyList<JsonElement> ScreensOf(IReadOnlyList<JsonElement> items, string module)
+        => items.Single(i => i.GetProperty("name").GetString() == module).GetProperty("screens").EnumerateArray().ToArray();
+
+    /// <summary>A caller whose only role carries exactly these capabilities, and no role name the gate honours.</summary>
+    private async Task<HttpClient> ClientWithCapabilitiesAsync(WebApplicationFactory<Program> host, params string[] capabilities)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+
+        var roleName = $"Modules Probe {Guid.NewGuid():N}";
+        var role = new barakoCMS.Models.Role { Id = Guid.NewGuid(), Name = roleName, SystemCapabilities = [.. capabilities] };
+        var userId = Guid.NewGuid();
+        session.Store(role);
+        session.Store(new barakoCMS.Models.User
+        {
+            Id = userId,
+            Username = $"modules-{userId:n}",
+            Email = $"modules-{userId:n}@example.com",
+            RoleIds = [role.Id],
+        });
+        await session.SaveChangesAsync();
+
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", _factory.CreateToken(roles: [roleName], userId: userId.ToString()));
+        return client;
     }
 
     private Task<HttpClient> AdminClientFor(WebApplicationFactory<Program> host)

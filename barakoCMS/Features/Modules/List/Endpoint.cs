@@ -1,3 +1,4 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using barakoCMS.Modules;
@@ -23,7 +24,8 @@ namespace barakoCMS.Features.Modules.List;
 /// </remarks>
 internal sealed class Endpoint(
     ModuleCatalogue catalogue,
-    ModuleSchemaReport schema) : Endpoint<ListModulesRequest, PaginatedResponse<ModuleSummary>>
+    ModuleSchemaReport schema,
+    ICallerCapabilities capabilities) : Endpoint<ListModulesRequest, PaginatedResponse<ModuleSummary>>
 {
     public override void Configure()
     {
@@ -35,8 +37,14 @@ internal sealed class Endpoint(
     {
         // Ordered by name so two calls, and two deployments of the same set, agree. Registration
         // order is meaningful to the host (it decides who configures first) and meaningless here.
-        IReadOnlyList<ModuleSummary> modules = catalogue.Entries
-            .Select(Summarise)
+        var held = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var summaries = new List<ModuleSummary>();
+        foreach (var entry in catalogue.Entries)
+        {
+            summaries.Add(Summarise(entry, await VisibleScreensAsync(entry, held, ct)));
+        }
+
+        IReadOnlyList<ModuleSummary> modules = summaries
             .OrderBy(m => m.Name, StringComparer.Ordinal)
             .ToArray();
 
@@ -47,7 +55,7 @@ internal sealed class Endpoint(
     /// Unknown, not ready, whenever the preflight has nothing on the module: the check was switched
     /// off, or the module is not enabled and so registered no schema for it to look at.
     /// </summary>
-    private ModuleSummary Summarise(ModuleCatalogueEntry entry)
+    private ModuleSummary Summarise(ModuleCatalogueEntry entry, IReadOnlyList<ModuleScreenSummary> screens)
     {
         var finding = entry.Enabled ? schema.For(entry.Name) : null;
         return new ModuleSummary(
@@ -61,6 +69,39 @@ internal sealed class Endpoint(
             entry.Category,
             entry.Description,
             entry.Glyph,
-            entry.Enabled ? entry.Cards.Select(c => new ModuleCardSummary(c.Id, c.Title, c.Route, c.RefreshLabel)).ToArray() : []);
+            entry.Enabled ? entry.Cards.Select(c => new ModuleCardSummary(c.Id, c.Title, c.Route, c.RefreshLabel)).ToArray() : [],
+            screens);
+    }
+
+    /// <summary>
+    /// The screens of an enabled module whose capability the caller holds. The answer for a name is
+    /// asked once per request, since several modules may name the same capability. Sorted by the
+    /// declared order, then renumbered 0 to n-1 among what the caller sees, so a gap in the numbers
+    /// does not show that a screen was left out.
+    /// </summary>
+    private async Task<IReadOnlyList<ModuleScreenSummary>> VisibleScreensAsync(
+        ModuleCatalogueEntry entry, Dictionary<string, bool> held, CancellationToken ct)
+    {
+        var visible = new List<ModuleScreenSummary>();
+        if (!entry.Enabled)
+        {
+            return visible;
+        }
+
+        foreach (var screen in entry.Screens.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s))
+        {
+            if (!held.TryGetValue(screen.Capability, out var allowed))
+            {
+                allowed = await capabilities.HoldsAsync(User, screen.Capability, ct);
+                held[screen.Capability] = allowed;
+            }
+
+            if (allowed)
+            {
+                visible.Add(ModuleScreenSummary.From(screen, visible.Count));
+            }
+        }
+
+        return visible;
     }
 }

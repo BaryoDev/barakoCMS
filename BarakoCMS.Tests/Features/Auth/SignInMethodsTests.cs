@@ -192,6 +192,7 @@ public class SignInMethodsTests
     [InlineData("password")]
     [InlineData("email-code")]
     [InlineData("magic-link")]
+    [InlineData("passkey")]
     public async Task A_module_cannot_announce_a_built_in_id(string id)
     {
         using var host = HostWith(id);

@@ -248,7 +248,8 @@ public static class ServiceCollectionExtensions
 
         // Every module seen and whether it runs, for GET /api/modules. The IBarakoModule singletons
         // below hold only the ones that run, so "off" and "not installed" would otherwise look alike.
-        services.AddSingleton(ModuleCatalogue.Of(seen, enabled, message => Log.Warning("{Message}", message)));
+        services.AddSingleton(ModuleCatalogue.Of(
+            seen, enabled, message => Log.Warning("{Message}", message), barakoCMS.Core.Validation.FieldTypeRegistry.CanonicalName));
 
         // Filled by the schema preflight at boot; empty until then, which the endpoint reports as
         // unknown rather than guessing.
@@ -953,6 +954,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<barakoCMS.Infrastructure.Auth.AuthMailQueue>();
         services.AddHostedService(sp => sp.GetRequiredService<barakoCMS.Infrastructure.Auth.AuthMailQueue>());
         services.AddSingleton<barakoCMS.Infrastructure.Auth.AccountLockout>();
+        services.AddSingleton<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyRelyingParty>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyProof>();
+        services.AddHostedService<barakoCMS.Infrastructure.Auth.Passkeys.PasskeySettingsCheck>();
         services.AddHostedService<barakoCMS.Infrastructure.Auth.RefreshRetryWindowCheck>();
         services.AddScoped<ITokenRevocationService, TokenRevocationService>();
         services.AddScoped<ISessionEpochService, SessionEpochService>();
@@ -1434,6 +1438,25 @@ public static class ServiceCollectionExtensions
             });
     }
 
+    private static void MapPasskeys(StoreOptions options)
+    {
+        options.Schema.For<PasskeyChallenge>()
+            .SingleTenanted() // looked up by the hash of the challenge; the tenant it started in is kept as data
+            .DocumentAlias("passkey_challenges")
+            // Same reason MagicLinkToken has it. Two finishes naming one challenge must not both run.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.ExpiresAt);
+
+        options.Schema.For<PasskeyCredential>()
+            .SingleTenanted() // sign-in finds the credential by its id before the user is known
+            .DocumentAlias("passkey_credentials")
+            // Two sign-ins that move the signature counter must not overwrite each other.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.CredentialId, idx => idx.IsUnique = true)
+            .Index(x => x.UserId)
+            .Index(x => x.TenantSlug);
+    }
+
     private static void MapAccounts(StoreOptions options)
     {
         options.Schema.For<Models.TenantAccount>()
@@ -1462,6 +1485,7 @@ public static class ServiceCollectionExtensions
     private static void MapApiKeysAndAccounts(StoreOptions options)
     {
         MapAccounts(options);
+        MapPasskeys(options);
         MapApiKeyDocument(options);
         // A machine identity that API keys can act as. migrations/5.5.0/906-service-principals.sql
         // adds the table to an existing database.

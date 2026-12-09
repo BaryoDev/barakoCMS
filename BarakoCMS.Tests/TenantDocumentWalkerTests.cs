@@ -54,6 +54,8 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
             session.DeleteWhere<Station>(x => x.TenantSlug == slug);
             session.DeleteWhere<TenantDomain>(x => x.TenantSlug == slug);
             session.DeleteWhere<MagicLinkToken>(x => x.TenantSlug == slug);
+            session.DeleteWhere<PasskeyCredential>(x => x.TenantSlug == slug);
+            session.DeleteWhere<PasskeyChallenge>(x => x.TenantSlug == slug);
             session.DeleteWhere<PendingRegistration>(x => x.TenantSlug == slug);
             session.DeleteWhere<EmailSettings>(x => x.TenantSlug == slug);
             session.DeleteWhere<CdnPurgeSettings>(x => x.TenantSlug == slug);
@@ -110,7 +112,7 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         int content = 0, int redirects = 0, int roles = 0, int keys = 0, int audits = 0, int memberships = 0,
         int roleMaps = 0, int providerSettings = 0, int idempotency = 0, int clientErrors = 0, int settings = 0,
         int events = 0, int counters = 0, int tenantRows = 0, int principals = 0, int stations = 0, int domains = 0,
-        int magicLinks = 0, int pending = 0, int mail = 0, int cdn = 0, int deadLetters = 0) => new()
+        int magicLinks = 0, int pending = 0, int mail = 0, int cdn = 0, int deadLetters = 0, int passkeys = 0, int passkeyChallenges = 0) => new()
     {
         [Name<Content>()] = content,
         [Name<UrlRedirect>()] = redirects,
@@ -130,6 +132,8 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         [Name<Station>()] = stations,
         [Name<TenantDomain>()] = domains,
         [Name<MagicLinkToken>()] = magicLinks,
+        [Name<PasskeyCredential>()] = passkeys,
+        [Name<PasskeyChallenge>()] = passkeyChallenges,
         [Name<PendingRegistration>()] = pending,
         [Name<EmailSettings>()] = mail,
         [Name<CdnPurgeSettings>()] = cdn,
@@ -239,6 +243,22 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
             shared.Store(new MagicLinkToken { Email = $"{i}@walker.test", TenantSlug = slug, TokenHash = $"{slug}-{i}-{Guid.NewGuid():N}", ExpiresAt = expires });
         }
 
+        for (var i = 0; i < Of<PasskeyCredential>(rows); i++)
+        {
+            shared.Store(new PasskeyCredential
+            {
+                CredentialId = $"{slug}-{i}-{Guid.NewGuid():N}", PublicKey = "k", UserId = Guid.NewGuid(), TenantSlug = slug, Name = "walker",
+            });
+        }
+
+        for (var i = 0; i < Of<PasskeyChallenge>(rows); i++)
+        {
+            shared.Store(new PasskeyChallenge
+            {
+                Id = $"{slug}-{i}-{Guid.NewGuid():N}", Purpose = PasskeyChallenge.SignInPurpose, TenantSlug = slug, OptionsJson = "{}", ExpiresAt = expires,
+            });
+        }
+
         for (var i = 0; i < Of<PendingRegistration>(rows); i++)
         {
             shared.Store(new PendingRegistration
@@ -321,10 +341,10 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
 
         var a = Plan(content: 3, redirects: 2, roles: 2, keys: 2, audits: 3, memberships: 1, roleMaps: 1, idempotency: 2,
             clientErrors: 1, settings: 1, events: 2, counters: 2, tenantRows: 1, principals: 2, stations: 1, domains: 2,
-            magicLinks: 1, pending: 2, mail: 1, cdn: 1, deadLetters: 2);
+            magicLinks: 1, pending: 2, mail: 1, cdn: 1, deadLetters: 2, passkeys: 2, passkeyChallenges: 1);
         var b = Plan(content: 1, redirects: 1, roles: 1, keys: 1, audits: 2, memberships: 2, providerSettings: 1, idempotency: 1,
             clientErrors: 2, events: 1, counters: 1, tenantRows: 1, principals: 1, stations: 2, domains: 1, magicLinks: 2,
-            pending: 1, cdn: 1, deadLetters: 1);
+            pending: 1, cdn: 1, deadLetters: 1, passkeys: 1, passkeyChallenges: 2);
         await SeedAsync(store, slugs.A, a, ct);
         await SeedAsync(store, slugs.B, b, ct);
 
@@ -347,7 +367,7 @@ public class TenantDocumentWalkerTests : IAsyncLifetime
         var slugs = Tenants.New();
         var busy = Plan(content: 2, redirects: 1, roles: 1, keys: 1, audits: 1, memberships: 1, roleMaps: 1, providerSettings: 1,
             idempotency: 1, clientErrors: 1, settings: 1, events: 1, counters: 1, tenantRows: 1, principals: 1, stations: 1,
-            domains: 1, magicLinks: 1, pending: 1, mail: 1, cdn: 1, deadLetters: 1);
+            domains: 1, magicLinks: 1, pending: 1, mail: 1, cdn: 1, deadLetters: 1, passkeys: 1, passkeyChallenges: 1);
         await SeedAsync(store, slugs.A, busy, ct);
         await SeedAsync(store, slugs.B, busy, ct);
 

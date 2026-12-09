@@ -2107,6 +2107,155 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesAuthPasskeysDeleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "currentPassword": {
+            "description": "The account's password, in a JSON body, for an account that has one and no MFA. The same proof\nas adding a passkey: an account with MFA sends a step-up token in X-Step-Up instead, and\none with neither must have signed in a few minutes ago.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysListRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsPaginatedRequest"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object"
+          }
+        ]
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyRegisterFinishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "description": "What navigator.credentials.create returned, as its toJSON() gives it."
+          },
+          "name": {
+            "description": "The name the user gives the passkey, up to 64 characters.",
+            "maxLength": 64,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "currentPassword": {
+            "description": "The account's password, for an account that has one and no MFA. An account with MFA sends a\nstep-up token in X-Step-Up instead, and one with neither must have signed in a few minutes ago.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "description": "When the challenge stops being accepted.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "description": "The WebAuthn creation options, to pass to navigator.credentials.create as publicKey."
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "description": "What navigator.credentials.get returned, as its toJSON() gives it."
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiry": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mfaChallengeToken": {
+            "nullable": true,
+            "type": "string"
+          },
+          "mfaEnrollmentRequired": {
+            "description": "True when the tenant requires MFA and this account has not enrolled. The token is limited to enrolment.",
+            "type": "boolean"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "refreshTokenExpiry": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requiresMfa": {
+            "description": "True when the passkey was good but the account has MFA enabled: no tokens are issued and the\nclient finishes at /api/auth/mfa/verify with MfaChallengeToken.",
+            "type": "boolean"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysSignInStartPasskeySignInStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "description": "When the challenge stops being accepted.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "description": "The WebAuthn request options, to pass to navigator.credentials.get as publicKey."
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesAuthRefreshRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6154,6 +6303,90 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesModulesListModuleScreenActionSummary": {
+        "additionalProperties": false,
+        "description": "One call a screen offers: a method and a path under the module's own route prefix.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenFieldSummary": {
+        "additionalProperties": false,
+        "description": "One field on a screen. Label is null when the console should use the name.",
+        "properties": {
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenSummary": {
+        "additionalProperties": false,
+        "description": "One console screen a caller may see: its kind and the parameters the console renders it from.",
+        "properties": {
+          "actions": {
+            "description": "The calls a person can make from the screen.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenActionSummary"
+            },
+            "type": "array"
+          },
+          "contentType": {
+            "description": "ContentType, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields, by field type registry name.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenFieldSummary"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "Kind.",
+            "type": "string"
+          },
+          "order": {
+            "description": "The position among the screens this caller sees, 0 to n-1 in array order. Not the declared\nOrder, so a gap does not show a hidden screen.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "route": {
+            "description": "Route, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "slug": {
+            "description": "Slug.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title, trimmed.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesModulesListModuleSummary": {
         "additionalProperties": false,
         "description": "What core will say about a module: the name it registered under, the module contract version it\ndeclared, whether the enabled list let it run, and what the schema preflight found for it.\nNothing else is safe to publish here, because everything else a module knows is about the\ndeployment rather than about the module.",
@@ -6213,6 +6446,13 @@
           "schemaState": {
             "description": "One of ModuleSchemaState: ready when the preflight found\nnothing the store would refuse, needs-migration when the module wanted a change to an\nexisting object, unknown when the preflight did not run for it (switched off, or the\nmodule is not enabled).",
             "type": "string"
+          },
+          "screens": {
+            "description": "The console screens the module declared and core accepted, and only those whose capability the\ncaller holds, ordered by their declared position. Empty when the module is not enabled or declares none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSummary"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -13485,6 +13725,48 @@
         },
         "type": "object"
       },
+      "BarakoCMSModelsPaginatedResponseOfPasskeyResponse": {
+        "additionalProperties": false,
+        "description": "Generic paginated response with metadata.",
+        "properties": {
+          "hasNextPage": {
+            "description": "Whether there is a next page",
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "description": "Whether there is a previous page",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Items for the current page",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyResponse"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Current page number (1-indexed)",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "Number of items per page",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total number of items across all pages",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalPages": {
+            "description": "Total number of pages",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSModelsPaginatedResponseOfPresetResponse": {
         "additionalProperties": false,
         "description": "Generic paginated response with metadata.",
@@ -17297,7 +17579,7 @@
     },
     "/api/auth/methods": {
       "get": {
-        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
+        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. passkey is off\nuntil a tenant names it (an empty list does not include it, and the default tenant needs\nPasskeys:Enabled) and needs a relying party the deployment can work out (see\nPasskeyRelyingParty). Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
         "operationId": "barakoCMSFeaturesAuthMethodsEndpoint",
         "responses": {
           "200": {
@@ -17782,6 +18064,285 @@
           }
         },
         "summary": "POST /api/auth/otp/verify \u2014 exchange a valid email code for the same JWT + refresh token that\npassword login issues. Single-use, expiry-checked, with a per-code attempt cap.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys": {
+      "get": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysListEndpoint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfPasskeyResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/auth/passkeys: the signed-in user's own passkeys in this tenant, newest first.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/register/finish": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysRegisterFinishEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyRegisterFinishRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeyRegisterFinishRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/auth/passkeys/register/finish: verify what the authenticator made and store the passkey.\nThe challenge from the start call is spent by the first finish that names it, verified or not, and\nonly for the user and tenant it was started for. A stored passkey ends the user's other sessions, as\nturning on MFA does, and keeps the one the request came from.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/register/start": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysRegisterStartEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeyRegisterStartRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/auth/passkeys/register/start: begin registering a passkey for the signed-in user. Returns\nthe creation options and keeps their challenge for five minutes. Refused for a tenant that does not\nallow passkeys. The caller proves they are the owner first (see PasskeyProof): a step-up\ntoken for an account with MFA, else the current password, else a sign-in from the last few minutes.\nA locked account is refused, and a wrong password counts toward the lock.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/sign-in/finish": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysSignInFinishEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeySignInFinishRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "POST /api/auth/passkeys/sign-in/finish: verify the assertion and issue the tokens the code and link\nroutes issue. The challenge is spent by the first finish that names it, verified or not. The\npasskey must belong to this tenant, its signature, origin, relying party id, user presence and\nuser verification must check out, and its counter must not go backwards.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/sign-in/start": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysSignInStartEndpoint",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysSignInStartPasskeySignInStartResponse"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "POST /api/auth/passkeys/sign-in/start: begin a passkey sign-in. Usernameless: it names no user and\nlists no credential, so the browser offers the passkeys it holds for this site and the finish call\nfinds the person from the one chosen. The same answer for everyone, so it says nothing about who\nhas a passkey. Refused for a tenant that does not allow passkeys.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/{id}": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysDeleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "*/*": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysDeleteRequest"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysDeleteRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/auth/passkeys/{id}: remove one of the signed-in user's own passkeys. The caller proves\nthey are the owner first, as when adding one (see PasskeyProof), so a stolen access\ntoken cannot take the owner's passkeys away. Another user's passkey, and one in another tenant,\nanswers 404 like one that does not exist.",
         "tags": [
           "Auth"
         ]

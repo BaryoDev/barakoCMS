@@ -58,13 +58,15 @@ internal sealed class AccountLockout(IDocumentStore store, LockoutNoticeSender n
     }
 
     /// <summary>
-    /// Counts a wrong second-factor code: bumps the counter, locks the account at the threshold, and
-    /// writes the audit records. <paramref name="factor"/> names the flow in the lock record.
+    /// Counts a wrong second-factor code, or a wrong password given as proof by a signed-in caller:
+    /// bumps the counter, locks the account at the threshold, and writes the audit records.
+    /// <paramref name="factor"/> names the flow in the lock record, and <paramref name="reason"/>, when
+    /// set, goes in the failure record.
     /// </summary>
     /// <returns>The failure count after this attempt.</returns>
     public async Task<int> RecordWrongCodeAsync(
         IDocumentSession session, IQuerySession query, string tenantSlug, User user,
-        string factor, string failedAction, string? ipAddress, CancellationToken ct)
+        string factor, string failedAction, string? ipAddress, CancellationToken ct, string? reason = null)
     {
         session.Patch<User>(user.Id).Increment(x => x.FailedLoginAttempts);
         await session.SaveChangesAsync(ct);
@@ -75,8 +77,14 @@ internal sealed class AccountLockout(IDocumentStore store, LockoutNoticeSender n
             await AuditLog.RecordAsync(session, tenantSlug, "auth.account.locked", user.Id, user.Username,
                 metadata: new() { ["attempts"] = attempts, ["factor"] = factor }, ipAddress: ipAddress, ct: ct);
         }
+        var metadata = new Dictionary<string, object> { ["attempts"] = attempts };
+        if (reason is not null)
+        {
+            metadata["reason"] = reason;
+        }
+
         await AuditLog.RecordAsync(session, tenantSlug, failedAction, user.Id, user.Username,
-            metadata: new() { ["attempts"] = attempts }, ipAddress: ipAddress, ct: ct);
+            metadata: metadata, ipAddress: ipAddress, ct: ct);
         await session.SaveChangesAsync(ct);
         return attempts;
     }

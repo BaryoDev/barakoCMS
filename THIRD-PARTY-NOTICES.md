@@ -36,6 +36,13 @@ bundles code under several more licences, including Apache-2.0, the IJG licence,
 Their notices travel with the binary: the suite image ships them under `/app/licenses`, and the
 NuGet package ships them as `THIRD-PARTY-NOTICES.txt`.
 
+## Fido2 and libsodium
+
+The core verifies passkeys with [Fido2](https://github.com/passwordless-lib/fido2-net-lib) (MIT). It
+brings `NSec.Cryptography` (MIT), which calls the native libsodium library (ISC) that the `libsodium`
+package ships for Windows, macOS and Linux on x64 and arm64, glibc and musl. Nothing has to be
+installed on the host.
+
 ## barakoCMS itself
 
 The core (`barakoCMS/`, `BarakoCMS.Abstractions/`) is MPL-2.0 and every other package is MIT, as the
