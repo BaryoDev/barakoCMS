@@ -294,6 +294,8 @@ internal sealed class TenantEraser(
             run.Warnings.Add("The CDN purge for this tenant could not be sent, so its cached copies stay until they expire.");
         }
 
+        // The deletes that follow are commits too, and a tenant with purging on answers each with a pending purge row.
+        await sender.SwitchOffAsync(run.Slug, ct);
         erasing.CdnPurgedAt = DateTime.UtcNow;
         await run.SaveAsync(ct);
     }

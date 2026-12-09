@@ -127,6 +127,22 @@ internal sealed class CdnPurgeSender(
         return (await CallAsync(purger, [DeliveryCache.TenantTag(tenant)], options, ct)).Result;
     }
 
+    /// <summary>
+    /// Turns purging off for a tenant that is being erased, once its whole-tenant purge went out. The erase's own
+    /// deletes are commits the listener would otherwise answer with a pending purge row, written after the
+    /// pending rows were drained, so the erase would never count the tenant at zero.
+    /// </summary>
+    internal async Task SwitchOffAsync(string tenant, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        if (await session.LoadAsync<CdnPurgeSettings>(CdnPurgeSettings.IdForTenant(tenant), ct) is { Enabled: true } row)
+        {
+            row.Enabled = false;
+            session.Store(row);
+            await session.SaveChangesAsync(ct);
+        }
+    }
+
     /// <summary>Sends one tenant's due rows as one flush. A test drives it without the timer.</summary>
     public async Task<int> SweepTenantAsync(string tenantId, DateTimeOffset now, CancellationToken ct)
     {

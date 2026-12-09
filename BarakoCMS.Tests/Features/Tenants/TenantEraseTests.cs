@@ -402,8 +402,10 @@ public class TenantEraseTests : IAsyncLifetime
         var admin = await _fixture.CreateClientAsync("Admin");
         (await PostEraseAsync(admin, slug, slug)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "Admin does not hold manage_tenants");
 
-        // SuperAdmin only through a membership in the tenant, which the gate accepts and the platform check does not.
-        var member = await MemberOnlySuperAdminAsync(slug);
+        // SuperAdmin only through a membership, which the gate accepts and the platform check does not. The caller is
+        // signed in to a tenant that is Active, so the paused-tenant check does not answer first and only the handler can refuse.
+        var home = await SeedAsync(0, TenantStatus.Active);
+        var member = await MemberOnlySuperAdminAsync(home);
         var refused = await PostEraseAsync(member, slug, slug);
         refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain(PlatformScope.DeploymentWideMessage);

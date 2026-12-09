@@ -166,7 +166,7 @@ How it runs:
   that finds its rows gone and writes nothing.
 - Before its settings go, the CDN is asked once to purge everything of the tenant (the tenant tag, one
   call). If the provider refuses or cannot be reached, the erase goes on and `warnings` says so: the
-  tenant's cached copies then stay on the CDN until they expire. A tenant with no purge setup sends nothing.
+  tenant's cached copies then stay on the CDN until they expire. A tenant with no purge setup sends nothing. Purging is then switched off for the tenant, because the erase's own deletes would otherwise each queue a pending purge row.
 - The last commit writes the tombstone and one `tenant.erased` audit row together. It is in the
   platform's audit (the default tenant's), not the erased tenant's, with the handle as its target and
   rows removed per table in `metadata.counts`, under an id made from the handle and the start time, so a
