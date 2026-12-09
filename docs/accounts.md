@@ -51,6 +51,7 @@ the account does not see the type, and an entry it writes under that name is not
 | `POST /api/accounts/{slug}/content-types` | the same: `name`, `displayName`, `description`, `fields` |
 | `POST /api/accounts/{slug}/content-types/{name}/fields` | the same, with the body of `POST /api/content-types/{name}/fields` |
 | `DELETE /api/accounts/{slug}/content-types/{name}` | the same, refused while an entry of the type exists in the account's tenants |
+| `POST /api/accounts/{slug}/aggregate` | the same: one aggregate over every tenant of the account, see [below](#aggregates-across-the-tenants-of-an-account) |
 
 A tenant admin cannot change or delete the type: the account routes answer 403 to anyone who does
 not manage the account, and `POST /api/content-types/{name}/fields` answers 403 for a name the
@@ -103,13 +104,104 @@ check) opens a query session per tenant id and never treats a tenant it cannot r
 `AccountContentTypes.ResolveAsync` and `ResolveManyAsync` (account first, then the tenant's own) are
 used by entry validation, create, update, the sensitivity service, the sensitive read audit on get,
 list and history, list search and field filters, rollback search text, the connector query runner (the type it
-reads and the type a followed reference points at), and the diagnostics
+reads and the type a followed reference points at), the aggregate query a saved query runs, and the diagnostics
 redactor (which also names every account type's non-Public fields).
 
 Not yet covered, and still reading only the tenant's own types: entry files, status change, counts,
 get by slug, token search, collection export and push, the data seeder, public delivery, the
 sitemap, and the import's own per-record check (it reports an entry of an account type as having no
 type, though the write itself validates against the account's).
+
+## Aggregates across the tenants of an account
+
+`POST /api/accounts/{slug}/aggregate` answers counts, sums, averages, minimums and maximums over a
+content type the account owns, across all of the account's tenants, with the figures of each tenant
+beside the total. It is for the chain or the agency that needs one number over tenants that stay
+isolated from each other.
+
+Who may call it: a caller holding `manage_tenants`, or a manager of the account. A tenant admin who
+manages no account gets 403, and a manager of another account gets 404 for this one, as the
+account's content type routes do.
+
+The body is the aggregate of a saved query (`POST /api/queries`) with the account's type named:
+
+```json
+{
+  "contentType": "booking",
+  "groupBy": [{ "field": "Channel" }],
+  "measures": [
+    { "fn": "sum", "field": "Revenue", "as": "revenue" },
+    { "fn": "count", "as": "bookings" }
+  ],
+  "filters": [{ "field": "Status", "op": "eq", "value": "confirmed" }],
+  "range": { "field": "StayDate", "relative": "thisMonth" },
+  "from": "2026-12-01",
+  "to": "2026-12-31",
+  "tenants": ["north", "south"]
+}
+```
+
+`contentType` and `measures` are required. `groupBy`, `filters`, `range`, `from` and `to` mean what
+they mean for a saved query, and the type has to be one the account owns (404 otherwise, including
+a tenant's own type of that name). `tenants` is optional: the handles to read, which is how an
+account with more than 50 tenants is read in parts.
+
+The answer:
+
+```json
+{
+  "account": "chain",
+  "contentType": "booking",
+  "complete": true,
+  "totals": { "revenue": 41, "bookings": 6 },
+  "rows": [
+    { "tenant": "north", "values": { "Channel": "web", "revenue": 15, "bookings": 2 } },
+    { "tenant": "south", "values": { "Channel": "web", "revenue": 20, "bookings": 1 } }
+  ],
+  "tenants": [
+    { "tenant": "north", "status": "ok", "reason": null, "groups": 1, "rowsOmitted": 0, "totals": { "revenue": 15, "bookings": 2 } }
+  ],
+  "maxTenants": 50,
+  "maxRowsPerTenant": 200
+}
+```
+
+- `rows` has one row per tenant and group (one per tenant when nothing is grouped), and the tenant
+  is on every row. A tenant's rows are never merged with another's, so a caller adds a group across
+  tenants itself if it wants one.
+- `totals` adds the tenants that ran: sums and counts add, `min` and `max` compare, and an `avg` is
+  weighted by the number of values behind each tenant's average.
+- Each entry of `tenants` says how that tenant went. `status` is `ok`, `skipped` (not read, with
+  the reason: the tenant is suspended, archived or being erased, a handle that is not a tenant of
+  the account, or the caller holds no role in it that reads the type) or `refused` (the aggregate
+  refused the request for this tenant, for example a field the caller may not read there). A
+  tenant with no entries is `ok` with zeros. `complete` is false when any tenant is not `ok`, and
+  the totals leave that tenant out.
+- A request that every tenant refuses for the same reason (an unknown function, say) answers 400
+  with that reason.
+
+### What is read, and as whom
+
+A type the account owns exists in every tenant of the account, so no tenant lacks it: one with no
+entries contributes zeros. Each tenant is read by the same code a saved aggregate runs, in a scope
+bound to that tenant, on a query session opened for it. With `Tenancy:DatabaseEnforcement` on, the
+database narrows each read to that tenant's rows. The caller is judged in each tenant by the roles
+they hold there (a platform role, or a membership), so a field they may not read, a row their Read
+rules hide and a Sensitive or Hidden entry they may not see are left out of that tenant's figures,
+and the same caller can read a field in one tenant and be refused it in another. Being a manager of
+the account opens the route and nothing else: a manager who holds no role that reads the type in a
+tenant gets that tenant listed as skipped. Date buckets and ranges use each tenant's own site time
+zone.
+
+### Bounds
+
+- At most 50 tenants (`maxTenants`) are read in one run. An account with more answers 400 and asks
+  for `tenants`, naming at most 50 handles, rather than return totals over some of them.
+- At most 200 rows (`maxRowsPerTenant`) come back for one tenant. A tenant with more groups keeps
+  its `totals` over all of them, reports the number it left out in `rowsOmitted` and the number it
+  has in `groups`. The aggregate itself still refuses a tenant with more than 1000 groups, as it does
+  for a saved query, and that tenant is `refused`.
+- Tenants are read one after another, each under the aggregate's own 30 second limit.
 
 ## Not in this slice
 

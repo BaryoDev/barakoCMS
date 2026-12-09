@@ -336,6 +336,28 @@ public class AccountAggregateTests
         body.GetProperty("maxRowsPerTenant").GetInt32().Should().Be(AccountAggregateRunner.MaxRowsPerTenant);
     }
 
+    [Fact]
+    public async Task A_tenants_own_saved_aggregate_reads_the_accounts_type_in_that_tenant_only()
+    {
+        var (_, type, a, b, _) = await ThreeTenantsAsync(("A", 10m), ("B", 5m));
+        await SeedAsync(b, type, ("A", 500m));
+        var member = await TenantSuperAdminAsync(a);
+        var slug = "agg" + Guid.NewGuid().ToString("n")[..10];
+
+        var saved = await member.PostAsJsonAsync("/api/queries", new
+        {
+            name = "Totals", slug, contentType = type, filters = Array.Empty<object>(), fields = Array.Empty<string>(),
+            limit = 100, measures = SumAndCount,
+        }, Ct);
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Ct));
+        var run = await member.PostAsJsonAsync($"/api/queries/{slug}/run", new { }, Ct);
+
+        run.StatusCode.Should().Be(HttpStatusCode.OK, await run.Content.ReadAsStringAsync(Ct));
+        var totals = (await run.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("totals");
+        totals.GetProperty("total").GetDecimal().Should().Be(15m, "tenant a's rows only, where b's 500 would make 515");
+        totals.GetProperty("orders").GetDecimal().Should().Be(2m);
+    }
+
     // ---- with the database enforcing the tenant filter --------------------------------------
 
     private static readonly SemaphoreSlim EnforcedGate = new(1, 1);
@@ -587,6 +609,30 @@ public class AccountAggregateTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             _fixture.CreateToken(
                 roles: ["Admin"],
+                userId: id.ToString(),
+                additionalClaims: new Dictionary<string, string> { ["tenant"] = slug, ["Username"] = username }));
+        client.DefaultRequestHeaders.Add("X-Tenant", slug);
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
+        return client;
+    }
+
+    /// <summary>A user who holds SuperAdmin in one tenant through a membership.</summary>
+    private async Task<HttpClient> TenantSuperAdminAsync(string slug)
+    {
+        var id = Guid.NewGuid();
+        var username = Unique("u");
+        await StoreAsync(
+            new User { Id = id, Username = username, Email = $"{Unique("m")}@example.com", RoleIds = [SystemRoles.SuperAdminRoleId] },
+            new Membership
+            {
+                Id = Guid.NewGuid(), UserId = id, TenantSlug = slug,
+                Status = MembershipStatus.Active, RoleIds = [SystemRoles.SuperAdminRoleId],
+            });
+
+        var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            _fixture.CreateToken(
+                roles: ["SuperAdmin"],
                 userId: id.ToString(),
                 additionalClaims: new Dictionary<string, string> { ["tenant"] = slug, ["Username"] = username }));
         client.DefaultRequestHeaders.Add("X-Tenant", slug);
