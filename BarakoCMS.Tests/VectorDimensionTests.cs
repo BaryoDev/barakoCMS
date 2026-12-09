@@ -36,7 +36,7 @@ public class VectorDimensionUnitTests
     }
 }
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SemanticSearchDimensionTests(IntegrationTestFixture factory)
 {
     [Fact]

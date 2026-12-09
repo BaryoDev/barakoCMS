@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// for a field that holds a list or an object is stored as that list or object, never as the text.
 /// A uniqueness rule that refuses the entry fails the action for good, with the rule's words.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CreateTaskActionJsonTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

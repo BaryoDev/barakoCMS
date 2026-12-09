@@ -9,7 +9,7 @@ namespace BarakoCMS.Tests.Features.Config;
 /// A role stored with two rules that name one content type (two spellings of it) does not stop the
 /// config engine from planning or applying the permission rules.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class PermissionRuleDuplicateSlugTests
 {
     private readonly ConfigCallers _callers;

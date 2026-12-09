@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// The actions are run directly with a context that carries the user, as the runner does after its
 /// own check of the user's rights. What is asked here is each step's own answer for each entry.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ScheduledRunIdentityStepTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

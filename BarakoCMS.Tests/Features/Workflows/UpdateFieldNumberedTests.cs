@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// <c>UpdateFieldAction</c> on a type whose entries are numbered by the server. Setting a different
 /// number fails without retry, as an update with one is refused. Setting another field keeps the number.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class UpdateFieldNumberedTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// CreateContent faces the type's rules, numbers the entry, and creates it once however often an
 /// attempt runs.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CreateContentActionTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

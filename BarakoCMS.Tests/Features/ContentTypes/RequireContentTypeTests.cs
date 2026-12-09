@@ -27,7 +27,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// the lines write call. The CreateTask workflow action writes without the creator, so it has its own
 /// test. An update of an entry already stored under an undefined type is not changed.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RequireContentTypeTests(IntegrationTestFixture host)
 {
     private static readonly Lock HostGate = new();

@@ -29,7 +29,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// test holds the type's shared lock from a move in flight and waits on pg_locks for the edit to
 /// queue behind it, so nothing here sleeps.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class SetLifecycleTests(IntegrationTestFixture factory)
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);

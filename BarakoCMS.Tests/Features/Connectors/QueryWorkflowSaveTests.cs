@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A workflow with a Query step is saved only by someone who may read everything the saved query
 /// reads, since the step's values go on into messages the author did not have to be allowed to see.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryWorkflowSaveTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

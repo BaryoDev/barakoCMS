@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// Whether a run is refused is decided from the schema and the reader's rights alone, so it cannot
 /// depend on which rows match. An entry the reader may not see at all is left out before the limit.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class QueryFilterOracleTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
