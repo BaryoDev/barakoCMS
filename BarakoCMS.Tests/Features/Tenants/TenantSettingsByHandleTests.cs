@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// Every read and write names the tenant of the route, so a write for one tenant leaves another's
 /// entry, stream and mail row as they were.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TenantSettingsByHandleTests
 {
     private const string TenantKey = "re_other_tenant_key_nobody_should_read_back";

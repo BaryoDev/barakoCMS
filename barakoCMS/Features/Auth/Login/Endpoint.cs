@@ -63,7 +63,7 @@ internal class Endpoint : Endpoint<Request, Response>
     {
         Post("/api/auth/login");
         AllowAnonymous();
-        Options(x => x.RequireRateLimiting("auth")); // 5 attempts per 15 minutes
+        Options(x => x.RequireRateLimiting("auth")); // RateLimiting:Auth, per client IP or per renderer visitor
     }
 
     // Dummy password hash for timing attack prevention. Made at the current work factor, so the miss
@@ -262,30 +262,7 @@ internal class Endpoint : Endpoint<Request, Response>
         var gate = await _deviceGate.EvaluatePasswordAsync(user, device, ct);
         if (gate.Decision == barakoCMS.Core.Interfaces.DeviceDecision.ApprovalRequired)
         {
-            var sent = await SendApprovalCodeAsync(user.Email, device, ct);
-            if (!sent)
-            {
-                // Safe to say so here: the password was already correct, so there is nothing left
-                // to enumerate. Telling this caller to check their email would leave them waiting
-                // for a message that was never sent, on the one path where that reads as being
-                // locked out of their own instance.
-                _logger.LogError("Could not send the device approval code to {Username}", user.Username);
-                await Send.ResponseAsync(new Response
-                {
-                    RequiresDeviceApproval = true,
-                    Message = "This device needs approval, but the code could not be emailed. Contact your administrator.",
-                    Email = user.Email,
-                }, 503);
-                return;
-            }
-
-            _logger.LogInformation("Password login from an unapproved device for {Username}; sent approval OTP", user.Username);
-            await Send.ResponseAsync(new Response
-            {
-                RequiresDeviceApproval = true,
-                Message = "This device isn't approved yet. Enter the code we emailed to approve it.",
-                Email = user.Email,
-            });
+            await RequestDeviceApprovalAsync(user, device, ct);
             return;
         }
 
@@ -296,15 +273,7 @@ internal class Endpoint : Endpoint<Request, Response>
             user, _tenant.Slug, barakoCMS.Infrastructure.Auth.SessionRevocation.With(gate.Claims, sessionId), ct);
         if (!issued.Allowed)
         {
-            // Same message as bad credentials on purpose: telling an attacker "right password,
-            // wrong tenant" confirms both the account and the tenant's existence.
-            _logger.LogWarning(
-                "Login refused for {Username}: not permitted on tenant {Tenant} ({Reason})",
-                user.Username, _tenant.Slug, issued.DenialReason);
-            await AuditLog.RecordAsync(_documentSession, _tenant.Slug, "auth.login.failed", user.Id, user.Username,
-                metadata: new() { ["reason"] = "tenant_denied", ["denialReason"] = issued.DenialReason ?? "" }, ipAddress: device.IpAddress, ct: ct);
-            await _documentSession.SaveChangesAsync(ct);
-            ThrowError("Invalid credentials", 401);
+            await RefuseTenantAsync(user, device, issued.DenialReason, ct);
             return;
         }
 
@@ -339,10 +308,61 @@ internal class Endpoint : Endpoint<Request, Response>
         });
     }
 
+    private async Task RequestDeviceApprovalAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+    {
+        // No code is mailed to, and no device approved for, an account the tenant would refuse a
+        // token. Answered as the issuer's own refusal below is.
+        if (await _tokenIssuer.TokenDenialAsync(user, _tenant.Slug, ct) is { } denial)
+        {
+            await RefuseTenantAsync(user, device, denial, ct);
+            return;
+        }
+
+        var sent = await SendApprovalCodeAsync(user, device, ct);
+        if (sent is null)
+        {
+            // Safe to say so here: the password was already correct, so there is nothing left
+            // to enumerate. Telling this caller to check their email would leave them waiting
+            // for a message that was never sent, on the one path where that reads as being
+            // locked out of their own instance.
+            _logger.LogError("Could not send the device approval code to {Username}", user.Username);
+            await Send.ResponseAsync(new Response
+            {
+                RequiresDeviceApproval = true,
+                Message = "This device needs approval, but the code could not be emailed. Contact your administrator.",
+                Email = user.Email,
+            }, 503);
+            return;
+        }
+
+        _logger.LogInformation("Password login from an unapproved device for {Username}; sent approval OTP", user.Username);
+        await Send.ResponseAsync(new Response
+        {
+            RequiresDeviceApproval = true,
+            Message = "This device isn't approved yet. Enter the code we emailed to approve it.",
+            Email = user.Email,
+            ApprovalChallenge = sent.Challenge,
+        });
+    }
+
     // Outside Development, a mock-only email service would report success and send nothing, so it
     // counts as not sent and the caller answers 503.
-    private async Task<bool> SendApprovalCodeAsync(string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
-        !barakoCMS.Features.Settings.Email.EmailProvider.CannotSendCodes(
+    private async Task<barakoCMS.Core.Interfaces.ApprovalCodeSent?> SendApprovalCodeAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
+        barakoCMS.Features.Settings.Email.EmailProvider.CannotSendCodes(
             Resolve<barakoCMS.Core.Interfaces.IEmailService>(), Resolve<IHostEnvironment>())
-        && await _otp.SendCodeAsync(email, device, ct);
+            ? null
+            : await _otp.SendApprovalCodeAsync(user, device, ct);
+
+    // Same message as bad credentials on purpose: telling an attacker "right password,
+    // wrong tenant" confirms both the account and the tenant's existence.
+    private async Task RefuseTenantAsync(User user, barakoCMS.Infrastructure.DeviceContext device, string? reason, CancellationToken ct)
+    {
+        _logger.LogWarning(
+            "Login refused for {Username}: not permitted on tenant {Tenant} ({Reason})",
+            user.Username, _tenant.Slug, reason);
+        await AuditLog.RecordAsync(_documentSession, _tenant.Slug, "auth.login.failed", user.Id, user.Username,
+            metadata: new() { ["reason"] = "tenant_denied", ["denialReason"] = reason ?? "" }, ipAddress: device.IpAddress, ct: ct);
+        await _documentSession.SaveChangesAsync(ct);
+        ThrowError("Invalid credentials", 401);
+    }
 }

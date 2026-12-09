@@ -1,4 +1,5 @@
 using barakoCMS.Infrastructure;
+using barakoCMS.Models;
 
 namespace barakoCMS.Core.Interfaces;
 
@@ -29,4 +30,19 @@ public interface IOtpService
     /// </summary>
     Task<bool> QueueCodeAsync(string email, DeviceContext device, CancellationToken ct) =>
         SendCodeAsync(email, device, ct);
+
+    /// <summary>
+    /// The same as <see cref="SendCodeAsync"/>, for the code a password sign-in sends to approve a
+    /// new device. An implementation records that purpose, the tenant and <paramref name="user"/> on
+    /// the code, so it can be spent only to approve a device, in this tenant, by this account. It also
+    /// returns a random challenge, keeping only its hash, which the login answer hands to the client
+    /// that supplied the password. The default sends a plain code with no challenge, for an
+    /// implementation written before purposes existed.
+    /// </summary>
+    /// <returns>Null when the code was not sent, as <see cref="SendCodeAsync"/> returns false.</returns>
+    async Task<ApprovalCodeSent?> SendApprovalCodeAsync(User user, DeviceContext device, CancellationToken ct) =>
+        await SendCodeAsync(user.Email, device, ct) ? new ApprovalCodeSent(null) : null;
 }
+
+/// <summary>An approval code that was sent, and the challenge only the caller that asked for it holds.</summary>
+public sealed record ApprovalCodeSent(string? Challenge);

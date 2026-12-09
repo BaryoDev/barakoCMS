@@ -46,4 +46,13 @@ internal sealed class Response
 
     /// <summary>Each error's <c>row</c> is the zero-based sheet row, the same numbering analyze returns.</summary>
     public List<BulkCreate.Response.RowError> Errors { get; set; } = new();
+
+    /// <summary>
+    /// Set when the import runs in the background, in an answer of 202. Nothing is written yet, so
+    /// <c>created</c> and <c>failed</c> are 0. Read the job at <see cref="StatusUrl"/>.
+    /// </summary>
+    public Guid? JobId { get; set; }
+
+    /// <summary>Where to read the job, <c>GET /api/import/jobs/{id}</c>. Set with <see cref="JobId"/>.</summary>
+    public string? StatusUrl { get; set; }
 }

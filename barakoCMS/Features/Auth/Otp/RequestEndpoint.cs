@@ -38,7 +38,7 @@ internal class RequestEndpoint(
     {
         Post("/api/auth/otp/request");
         AllowAnonymous();
-        Options(x => x.RequireRateLimiting("auth")); // 5 per 15 minutes per IP
+        Options(x => x.RequireRateLimiting("auth")); // RateLimiting:Auth, per client IP or per renderer visitor
     }
 
     public override async Task HandleAsync(OtpRequest req, CancellationToken ct)

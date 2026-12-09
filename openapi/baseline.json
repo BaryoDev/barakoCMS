@@ -1639,6 +1639,11 @@
       "BarakoCMSFeaturesAuthLoginResponse": {
         "additionalProperties": false,
         "properties": {
+          "approvalChallenge": {
+            "description": "On device approval, a random value that goes with the emailed code. Send it back as\napprovalChallenge to /api/auth/otp/verify. A tenant that does not allow sign-in codes\nspends the approval code only with it, so the mailbox alone is not enough. Returned only\nafter the correct password was supplied, and never stored: the server keeps its hash.",
+            "nullable": true,
+            "type": "string"
+          },
           "email": {
             "description": "On device approval, the account's email \u2014 where the OTP was sent \u2014 so the client can complete\n/api/auth/otp/verify. Only returned after the correct password was supplied.",
             "nullable": true,
@@ -1895,6 +1900,11 @@
       "BarakoCMSFeaturesAuthOtpOtpVerifyRequest": {
         "additionalProperties": false,
         "properties": {
+          "approvalChallenge": {
+            "description": "The approvalChallenge the password sign-in returned with a device approval code. A\ntenant that does not allow sign-in codes spends an approval code only with it. Optional on a\ntenant that does, where a challenge that is sent must still match.",
+            "nullable": true,
+            "type": "string"
+          },
           "code": {
             "type": "string"
           },
@@ -8109,7 +8119,7 @@
       },
       "BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse": {
         "additionalProperties": false,
-        "description": "A tenant's mail override. There is no field that could hold the API key.",
+        "description": "The caller's own tenant's mail override. There is no field that could hold the API key.",
         "properties": {
           "apiKeySet": {
             "type": "boolean"
@@ -8555,28 +8565,67 @@
         },
         "type": "object"
       },
-      "BarakoCMSFeaturesTenantsEmailSetTenantEmailRequest": {
+      "BarakoCMSFeaturesTenantsEraseRequest": {
         "additionalProperties": false,
         "properties": {
-          "apiKey": {
-            "description": "Null leaves the stored key alone; empty clears it, so the host default applies again.",
-            "maxLength": 2048,
-            "minLength": 0,
-            "nullable": true,
-            "type": "string"
-          },
-          "fromAddress": {
-            "description": "Null leaves it alone; empty clears it, so the host default applies again.",
-            "maxLength": 320,
-            "minLength": 0,
-            "nullable": true,
+          "confirm": {
+            "description": "The handle again, typed by the caller, so a wrong route is not enough to erase a tenant.",
             "type": "string"
           }
         },
         "type": "object"
       },
-      "BarakoCMSFeaturesTenantsEmailTenantEmailHandleRequest": {
+      "BarakoCMSFeaturesTenantsEraseResponse": {
         "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "description": "True when every row is gone and only the tenant's tombstone is left. False means call again.",
+            "type": "boolean"
+          },
+          "deleted": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Rows removed so far, across every call, by table. Counts only.",
+            "type": "object"
+          },
+          "failedFiles": {
+            "description": "Ids of files whose bytes could not be removed. Their records stay and the next call tries them again.",
+            "items": {
+              "format": "guid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "peopleKept": {
+            "description": "People whose only membership was this tenant. The erase leaves their user row (email, password hash)\nwhere it is, so this is how many people it did not remove. Null before they were counted.",
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "On an incomplete call, the tables that still hold rows or were not reached.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What did not stop the erase and an operator should know, such as a CDN purge that failed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "BarakoCMSFeaturesTenantsExportRequest": {
@@ -8800,55 +8849,6 @@
           },
           "status": {
             "$ref": "#/components/schemas/BarakoCMSModelsMembershipStatus"
-          }
-        },
-        "type": "object"
-      },
-      "BarakoCMSFeaturesTenantsSiteModeSetSiteModeRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "mode": {
-            "description": "Live, Holding or Private.",
-            "type": "string"
-          },
-          "version": {
-            "description": "The event-sourced entry's stream version, as PUT /api/contents/{id} takes it. Zero\nsends none. A document type is guarded by the If-Match header instead.",
-            "format": "int64",
-            "minimum": 0.0,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "BarakoCMSFeaturesTenantsSiteModeSiteModeHandleRequest": {
-        "additionalProperties": false,
-        "type": "object"
-      },
-      "BarakoCMSFeaturesTenantsSiteModeSiteModeResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "entryId": {
-            "description": "The site entry the mode is read from and written to, or null when the tenant has no published one.",
-            "format": "guid",
-            "nullable": true,
-            "type": "string"
-          },
-          "mode": {
-            "description": "The Mode the tenant's site entry stores, or null when it has none or the tenant has no\npublished site entry. With several published entries, the Private one if any, else the oldest.",
-            "nullable": true,
-            "type": "string"
-          },
-          "multiplePublished": {
-            "description": "True when the tenant has more than one published site entry. Delivery reads Private from any\nof them, so no one entry's mode is the tenant's, and a write is refused with 409 until one is left.",
-            "type": "boolean"
-          },
-          "tenant": {
-            "type": "string"
-          },
-          "version": {
-            "description": "The entry's event stream version, to echo back in version on an event-sourced type. Zero when there is none.",
-            "format": "int64",
-            "type": "integer"
           }
         },
         "type": "object"
@@ -11275,6 +11275,80 @@
         },
         "type": "object"
       },
+      "BarakoCMSImportFeaturesImportJobStatusJobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "created": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "dataRows": {
+            "description": "Rows below the header that hold a value, which is what the job writes.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "The first refused rows, each with the zero-based sheet row analyze numbers and the reasons.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSImportFeaturesBulkCreateResponse_RowError"
+            },
+            "type": "array"
+          },
+          "errorsTruncated": {
+            "description": "True when more rows were refused than errors lists.",
+            "type": "boolean"
+          },
+          "failed": {
+            "description": "Every row refused so far. errors lists only the first ones.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "finishedAt": {
+            "description": "Null until the job has completed, failed or stopped.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "message": {
+            "description": "Why the job failed or stopped, or that a batch failed and it will try again. Null otherwise.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rowsDone": {
+            "description": "Rows read so far, written or refused. created plus failed.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "skippedBlankRows": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "Queued, Running, Completed, Failed or Stopped.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSImportFeaturesImportJobStatusRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSImportFeaturesImportSheetRequest": {
         "additionalProperties": false,
         "description": "Multipart form: the file in file, or the id of a kept one in sheetId, and these as form fields.",
@@ -11337,10 +11411,21 @@
             "format": "int32",
             "type": "integer"
           },
+          "jobId": {
+            "description": "Set when the import runs in the background, in an answer of 202. Nothing is written yet, so\ncreated and failed are 0. Read the job at StatusUrl.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
           "skippedBlankRows": {
             "description": "Rows below the header with every cell blank. Skipped, and counted here.",
             "format": "int32",
             "type": "integer"
+          },
+          "statusUrl": {
+            "description": "Where to read the job, GET /api/import/jobs/{id}. Set with JobId.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -14522,13 +14607,15 @@
         "enum": [
           "Active",
           "Suspended",
-          "Archived"
+          "Archived",
+          "Erased"
         ],
         "type": "string",
         "x-enumNames": [
           "Active",
           "Suspended",
-          "Archived"
+          "Archived",
+          "Erased"
         ]
       },
       "BarakoCMSModelsUniquenessRule": {
@@ -17315,6 +17402,7 @@
     },
     "/api/auth/otp/verify": {
       "post": {
+        "description": "A code carries the purpose and tenant it was issued for. A sign-in code is spent only where the\ntenant allows otp. A device approval code is spent only where the tenant allows the\npassword sign-in it completes, so a password-only tenant can approve a new device. Both are spent\nonly in the tenant that issued them, and an approval code only by the account it was issued to.\nWhere the tenant omits otp, an approval code is also spent only with the challenge the\nlogin answer returned, checked before an attempt is counted. A tenant that refuses codes answers\n403 to every request that is not spending such an approval code, and to every failed attempt at\none, so the status does not say whether a code is pending. A request that sends the challenge looks\nonly at the approval code it matches, so a sign-in code requested for the same address, in this\ntenant or another, does not stand in its way.",
         "operationId": "barakoCMSFeaturesAuthOtpVerifyEndpoint",
         "requestBody": {
           "content": {
@@ -22313,9 +22401,50 @@
         ]
       }
     },
+    "/api/import/jobs/{id}": {
+      "get": {
+        "description": "Only the user who started the job reads it, in the tenant it ran in. An id that is unknown, not a\nguid, another user's or another tenant's answers the same 404, so a caller cannot tell which of\nthem it holds. No permission on the content type is asked: a user who lost the right to create\nstill sees that the job stopped, and why.",
+        "operationId": "BarakoCMSImportFeaturesImportJobStatusEndpoint",
+        "parameters": [
+          {
+            "description": "The jobId that POST /api/import/spreadsheet answered with.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSImportFeaturesImportJobStatusJobResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/import/jobs/{id}: how far a background import got, and which rows it refused.",
+        "tags": [
+          "Import"
+        ]
+      }
+    },
     "/api/import/spreadsheet": {
       "post": {
-        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.",
+        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.\n            \nA kept sheet with more than InlineRowsKey data rows, and no dry run,\nis imported in the background instead: the request validates the mapping, hands the sheet to an\nImportJob and answers 202 with its id, and the job writes in batches. The same limits\napply, except that the row limit is MaxSheetRowsKey and not\nMaxRecordsKey. A background import is not all or nothing, since its\nbatches commit one by one: a refused row is reported on the job and the rest are written.",
         "operationId": "BarakoCMSImportFeaturesImportSheetEndpoint",
         "requestBody": {
           "content": {
@@ -22331,7 +22460,7 @@
           "x-position": 1
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -22339,7 +22468,7 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Accepted"
           },
           "401": {
             "description": "Unauthorized"
@@ -27487,62 +27616,13 @@
         ]
       }
     },
-    "/api/tenants/{handle}/email": {
-      "get": {
-        "description": "The API key is never returned, only whether one is set. The default tenant has no override and\nanswers 400 with where its settings live. A tenant that does not exist, or one of an account\nthe caller does not manage, answers 404.",
-        "operationId": "barakoCMSFeaturesTenantsEmailGetTenantEmailEndpoint",
+    "/api/tenants/{handle}/erase": {
+      "post": {
+        "description": "The tenant has to be switched off first (Suspended or Archived), and the body repeats its handle in\nconfirm. The default tenant is refused. Nothing is removed while the list of where a tenant's\ndata lives names a table it cannot speak for (an undeclared document, a module switched off or a\nlibrary skipped, a store that is not counted and not handled): the answer is 409 and names each one.\nIt removes rows in batches, under a lock for the tenant, and stops after\nTenants:Erase:MaxRowsPerCall rows with 202 and the tables left. Calling again carries on from\nwhat is left, and so does a call after a crash. The tenant's own row is the one row kept: it becomes a\ntombstone (status Erased, the slug and the counts), so the slug stays refused. The platform's audit gets a\ntenant.erased row that holds counts per table and no entry data. People whose only membership was the\ntenant keep their user row, and the response counts them in peopleKept.",
+        "operationId": "barakoCMSFeaturesTenantsEraseEndpoint",
         "parameters": [
           {
-            "description": "The handle of the tenant whose mail override is read.",
-            "in": "path",
-            "name": "handle",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "summary": "GET /api/tenants/{handle}/email: a named tenant's mail override, as GET /api/tenant-settings/email\nanswers for the caller's own tenant (platform admin, or a manager of the tenant's account).",
-        "tags": [
-          "Tenants"
-        ]
-      },
-      "put": {
-        "description": "The change is recorded in the named tenant's audit log, under the signed-in caller. The key is\nstored encrypted and never returned.",
-        "operationId": "barakoCMSFeaturesTenantsEmailSetTenantEmailEndpoint",
-        "parameters": [
-          {
-            "description": "The handle of the tenant whose mail override is written.",
+            "description": "The handle of the tenant to erase.",
             "in": "path",
             "name": "handle",
             "required": true,
@@ -27555,13 +27635,13 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEmailSetTenantEmailRequest"
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEraseRequest"
               }
             }
           },
           "description": "",
           "required": true,
-          "x-name": "SetTenantEmailRequest",
+          "x-name": "Request",
           "x-position": 1
         },
         "responses": {
@@ -27569,7 +27649,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse"
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEraseResponse"
                 }
               }
             },
@@ -27587,6 +27667,9 @@
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
           }
         },
         "security": [
@@ -27594,7 +27677,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "PUT /api/tenants/{handle}/email: sets a named tenant's mail override, with the body and rules of\nPUT /api/tenant-settings/email (platform admin, or a manager of the tenant's account).",
+        "summary": "POST /api/tenants/{handle}/erase: removes a tenant and every row that carries its id or slug\n(platform admin).",
         "tags": [
           "Tenants"
         ]
@@ -27674,119 +27757,6 @@
           }
         },
         "summary": "GET /api/tenants/{handle}/public: anonymous public profile for a tenant's landing page.",
-        "tags": [
-          "Tenants"
-        ]
-      }
-    },
-    "/api/tenants/{handle}/site-mode": {
-      "get": {
-        "description": "The caller's own session is for one tenant, and the API refuses a request whose tenant differs\nfrom the token's. A platform admin who manages other tenants reads them here by handle instead:\nthe entry is read in a session opened for the named tenant, so no other tenant's entry can be\nreturned. A tenant with no published site entry answers 200 with a null mode and no entry. A\ntenant with more than one answers the Private one if any, else the oldest, with\nmultiplePublished true and no ETag, since a write is refused until one is left.\nThe read runs under the route's policy alone: it makes no per-type read check on the entry, so a\ncaller who passes the policy is shown the stored mode whatever the site type's read rules say.",
-        "operationId": "barakoCMSFeaturesTenantsSiteModeGetSiteModeEndpoint",
-        "parameters": [
-          {
-            "description": "The handle of the tenant whose site mode is read.",
-            "in": "path",
-            "name": "handle",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSiteModeResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "summary": "GET /api/tenants/{handle}/site-mode: the site mode a named tenant stores, and the ETag to send\nback as If-Match when setting it (platform admin, or a manager of the tenant's account).",
-        "tags": [
-          "Tenants"
-        ]
-      },
-      "put": {
-        "description": "The entry is read and written in a session opened for the named tenant, and the rest of its data\nis stored as it was. What runs, in order: the write rule for fields the caller may not see or set\n(ApplyWriteAsync, and a 403 if it would leave a different mode than the one asked for),\nthe tenant's own site type save rules (422 on a refusal), the schema validation of the\nentry (400), and the type's before-save hooks and line totals (400). So a tenant that declared\nmore required fields, another set of options, a rule or a hook holds the write to them.\nWhat does not run is the per-role Update permission on the entry: the caller is a platform admin\nor an account manager and holds no role in the tenant, so the route's policy is what authorises\nthe write in its place.\nA tenant with more than one published site entry answers 409, because delivery reads Private from\nany of them and so no single entry's mode is the tenant's. A mode the entry already stores answers\n200 with the current ETag and appends nothing, so no version, webhook or audit entry moves.\nThe precondition is the entry's ETag, as on the content write: send the one GET returned\nas If-Match, and a stale one answers 412. With none sent the write is bound to the version\nread before the entry, so a racing writer is still refused, and Content:Concurrency:Require\nturns a missing header into 428. An event-sourced site type takes version instead.",
-        "operationId": "barakoCMSFeaturesTenantsSiteModeSetSiteModeEndpoint",
-        "parameters": [
-          {
-            "description": "The handle of the tenant whose site mode is set.",
-            "in": "path",
-            "name": "handle",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSetSiteModeRequest"
-              }
-            }
-          },
-          "description": "",
-          "required": true,
-          "x-name": "SetSiteModeRequest",
-          "x-position": 1
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSiteModeResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "summary": "PUT /api/tenants/{handle}/site-mode: sets the Mode of a named tenant's site entry to\nLive, Holding or Private (platform admin, or a manager of the tenant's\naccount), as a write of that entry through the checks the site settings config write makes.",
         "tags": [
           "Tenants"
         ]

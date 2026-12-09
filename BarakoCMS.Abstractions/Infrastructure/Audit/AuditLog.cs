@@ -18,8 +18,16 @@ namespace barakoCMS.Infrastructure.Audit;
 /// </summary>
 public static class AuditLog
 {
-    public static async Task RecordAsync(
+    /// <summary>
+    /// Records an entry once under an id the caller chose, for a writer that may run twice for one event.
+    /// The log is append-only: when an entry with the id exists nothing is written and the answer is
+    /// false, so a second writer never replaces the first entry or breaks the chain. The entry is
+    /// inserted, not stored, so two writers that race fail on the key and not by overwriting.
+    /// </summary>
+    /// <returns>True when the entry was staged, false when one with the id was there already.</returns>
+    public static async Task<bool> RecordOnceAsync(
         IDocumentSession session,
+        Guid id,
         string tenantSlug,
         string action,
         Guid? actorUserId,
@@ -29,6 +37,42 @@ public static class AuditLog
         Dictionary<string, object>? metadata = null,
         string? ipAddress = null,
         CancellationToken ct = default)
+    {
+        if (await session.LoadAsync<AuditEvent>(id, ct) is not null
+            || session.PendingChanges.AllChangedFor<AuditEvent>().Any(e => e.Id == id))
+        {
+            return false;
+        }
+
+        await RecordCoreAsync(session, id, tenantSlug, action, actorUserId, actorUsername, targetType, targetId, metadata, ipAddress, ct);
+        return true;
+    }
+
+    public static Task RecordAsync(
+        IDocumentSession session,
+        string tenantSlug,
+        string action,
+        Guid? actorUserId,
+        string? actorUsername,
+        string? targetType = null,
+        string? targetId = null,
+        Dictionary<string, object>? metadata = null,
+        string? ipAddress = null,
+        CancellationToken ct = default) =>
+        RecordCoreAsync(session, null, tenantSlug, action, actorUserId, actorUsername, targetType, targetId, metadata, ipAddress, ct);
+
+    private static async Task RecordCoreAsync(
+        IDocumentSession session,
+        Guid? id,
+        string tenantSlug,
+        string action,
+        Guid? actorUserId,
+        string? actorUsername,
+        string? targetType,
+        string? targetId,
+        Dictionary<string, object>? metadata,
+        string? ipAddress,
+        CancellationToken ct)
     {
         // An entry this session stored and has not saved yet is the newest, and a query cannot see
         // it. Chaining off the stored one instead would give two entries of one save the same parent.
@@ -46,8 +90,9 @@ public static class AuditLog
         var createdAt = new DateTime(now.Ticks - now.Ticks % 10, now.Kind);
         var hash = AuditChain.ComputeHash(prevHash, tenantSlug, action, actorUserId, targetType, targetId, createdAt);
 
-        session.Store(new AuditEvent
+        var entry = new AuditEvent
         {
+            Id = id ?? Guid.NewGuid(),
             TenantSlug = tenantSlug,
             Action = action,
             ActorUserId = actorUserId,
@@ -59,6 +104,16 @@ public static class AuditLog
             CreatedAt = createdAt,
             PrevHash = prevHash,
             Hash = hash,
-        });
+        };
+
+        // A caller's own id is inserted, so a second writer fails on the key and cannot overwrite the entry.
+        if (id is null)
+        {
+            session.Store(entry);
+        }
+        else
+        {
+            session.Insert(entry);
+        }
     }
 }

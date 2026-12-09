@@ -45,6 +45,8 @@ Where the app answers and how it names itself.
 | `Tenancy:DeploymentHost` | `Tenancy__DeploymentHost` | the host in App:BaseUrl | A host name. | Unset or blank falls back to the host of App:BaseUrl. |
 | `Tenancy:DatabaseEnforcement` | `Tenancy__DatabaseEnforcement` | false | true or false. | Blank or malformed throws at start. When true, start is refused if the database role can bypass row level security. |
 | `Tenants:MaxImportEntries` | `Tenants__MaxImportEntries` | 5000 | Greater than 0. | Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
+| `Tenants:Erase:BatchSize` | `Tenants__Erase__BatchSize` | 500 | Greater than 0. | Rows an erase removes in one transaction. A value below 1 counts as 1. Malformed throws on the erase request. |
+| `Tenants:Erase:MaxRowsPerCall` | `Tenants__Erase__MaxRowsPerCall` | 50000 | Greater than 0. | Rows one erase call removes before it answers 202 with what is left. A value below 1 counts as 1. Malformed throws on the erase request. |
 | `Metrics:TenantLabel` | `Metrics__TenantLabel` | true | true or false. | Blank or malformed throws on the request or job that reads it. When false, metrics carry the label all instead of the tenant. |
 | `Multitenancy:RefuseUnknownHosts` | `Multitenancy__RefuseUnknownHosts` | false | true or false. | Blank or malformed throws at start. |
 | `Multitenancy:CacheDuration` | `Multitenancy__CacheDuration` | 00:05:00 | A time span, hh:mm:ss. | Blank or malformed throws at start. |
@@ -90,6 +92,9 @@ Every window below has a safe default, and a value of 0 or less is refused at st
 | `RateLimiting:Auth:PermitLimit` | `RateLimiting__Auth__PermitLimit` | 5 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Auth:WindowSeconds` | `RateLimiting__Auth__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Auth:QueueLimit` | `RateLimiting__Auth__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:PermitLimit` | `RateLimiting__Auth__Renderer__PermitLimit` | 100 | Greater than 0. | Sign-in attempts a renderer holding the renderer key may make for all its visitors together. Always validated, and counted only when `RateLimiting:Renderer:Key` is set. Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:WindowSeconds` | `RateLimiting__Auth__Renderer__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:QueueLimit` | `RateLimiting__Auth__Renderer__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
 | `RateLimiting:Refresh:PermitLimit` | `RateLimiting__Refresh__PermitLimit` | 60 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Refresh:WindowSeconds` | `RateLimiting__Refresh__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Refresh:QueueLimit` | `RateLimiting__Refresh__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
@@ -454,6 +459,10 @@ Limits for spreadsheet and CSV import. These keys sit at the root. Every limit h
 | `Import:KeepSheets` | `Import__KeepSheets` | true | true or false. | False keeps no analyzed sheet, and analyze answers with no `sheetId`. Blank keeps true. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheets` | `Import__MaxStoredSheets` | 10 | Greater than 0. | Analyzed sheets one user keeps in one tenant; the oldest go first. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheetsPerTenant` | `Import__MaxStoredSheetsPerTenant` | 100 | Greater than 0. | Unexpired analyzed sheets one tenant holds; past it analyze keeps nothing. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
+| `Import:MaxSheetRows` | `Import__MaxSheetRows` | 50000 | Greater than 0. | Most rows an analyzed sheet may use, the header included, and so the most a background import creates. Analyze answers 400 above it. Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
+| `Import:InlineRows` | `Import__InlineRows` | 500 | Greater than 0. | Data rows up to which an import by sheet id runs inside the request. Above it, and above `Import:MaxRecords` when that is lower, it runs in the background. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
+| `Import:MaxReportedErrors` | `Import__MaxReportedErrors` | 500 | Greater than 0. | Refused rows one background import lists on its status. The count of failed rows is never cut. Blank or 0 or less keeps the default. Malformed throws on the job that reads it. |
+| `Import:JobRetentionDays` | `Import__JobRetentionDays` | 7 | Greater than 0. | How long a finished background import stays readable. Blank or 0 or less keeps the default. Malformed throws on the sweep that reads it. |
 
 ## Module: Kubernetes
 

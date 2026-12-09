@@ -31,8 +31,12 @@ internal static class SpreadsheetGuard
     /// <summary>Blank rows tolerated past the row limit, so a trailing formatted range does not refuse a sheet.</summary>
     public const int RowMargin = 100;
 
-    /// <summary>The message to refuse with, or null when the file is fine or is not a workbook.</summary>
-    public static string? Check(Stream seekable, int maxColumns, long maxRowIndex)
+    /// <summary>
+    /// The message to refuse with, or null when the file is fine or is not a workbook.
+    /// <paramref name="rowSetting"/> is the setting a refusal names for raising the row limit.
+    /// </summary>
+    public static string? Check(
+        Stream seekable, int maxColumns, long maxRowIndex, string rowSetting = ImportLimits.MaxRecordsKey)
     {
         var start = seekable.Position;
 
@@ -58,7 +62,7 @@ internal static class SpreadsheetGuard
                         continue;
 
                     using var stream = entry.Open();
-                    if (CheckSheet(stream, maxColumns, maxRowIndex) is { } refusal)
+                    if (CheckSheet(stream, maxColumns, maxRowIndex, rowSetting) is { } refusal)
                         return refusal;
                 }
 
@@ -75,7 +79,7 @@ internal static class SpreadsheetGuard
         }
     }
 
-    private static string? CheckSheet(Stream xml, int maxColumns, long maxRowIndex)
+    private static string? CheckSheet(Stream xml, int maxColumns, long maxRowIndex, string rowSetting)
     {
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
         using var reader = XmlReader.Create(xml, settings);
@@ -112,7 +116,7 @@ internal static class SpreadsheetGuard
                 continue;
 
             if (row > maxRowIndex)
-                return RowRefusal(row, maxRowIndex);
+                return RowRefusal(row, maxRowIndex, rowSetting);
             highestRow = Math.Max(highestRow, row);
 
             // The parser pads every row to the widest column in the sheet, so the cost is the rectangle.
@@ -127,9 +131,9 @@ internal static class SpreadsheetGuard
     private static string Unreadable(string address) =>
         $"The sheet holds an address this instance cannot read: {address[..Math.Min(address.Length, 20)]}. Nothing was read.";
 
-    private static string RowRefusal(long row, long maxRowIndex) =>
+    private static string RowRefusal(long row, long maxRowIndex, string rowSetting) =>
         $"A cell sits in row {row}, past the {maxRowIndex} rows this instance will read. Nothing was read. "
-      + $"Trim the sheet, or raise {ImportLimits.MaxRecordsKey}.";
+      + $"Trim the sheet, or raise {rowSetting}.";
 
     /// <summary>One-based column and row of an A1 style address. Letters beyond eight count as far past any limit.</summary>
     private static (long Column, long Row)? ReadAddress(string address)

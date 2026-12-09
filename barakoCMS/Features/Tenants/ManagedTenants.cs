@@ -31,6 +31,8 @@ internal static class ManagedTenants
 
         var slug = handle?.ToLowerInvariant();
         var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == slug, ct);
-        return new ManagedTenant(reach, tenant is not null && reach.Covers(tenant) ? tenant : null);
+        // An erased tenant keeps only a tombstone row, and every route answers it as a tenant that does not exist.
+        var found = tenant is not null && tenant.Status != TenantStatus.Erased && reach.Covers(tenant) ? tenant : null;
+        return new ManagedTenant(reach, found);
     }
 }

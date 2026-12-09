@@ -109,7 +109,8 @@ public class ImportBySheetIdTests
     public async Task Import_by_id_creates_the_same_rows_as_import_by_file_for_the_same_sheet()
     {
         var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId));
-        var csv = Csv(1_200);
+        // Under the inline row limit, so the id import answers in the request as the file one does.
+        var csv = Csv(400);
         var byFile = await ContentTypeAsync();
         var byId = await ContentTypeAsync();
 
@@ -121,13 +122,13 @@ public class ImportBySheetIdTests
 
         viaId.StatusCode.Should().Be(HttpStatusCode.OK, await viaId.Content.ReadAsStringAsync(Ct));
         var body = await JsonAsync(viaId);
-        body.GetProperty("created").GetInt32().Should().Be(1_200);
-        body.GetProperty("dataRows").GetInt32().Should().Be(1_200);
+        body.GetProperty("created").GetInt32().Should().Be(400);
+        body.GetProperty("dataRows").GetInt32().Should().Be(400);
         body.GetProperty("failed").GetInt32().Should().Be(0);
 
         var fromFile = await TitlesAsync(byFile);
         var fromId = await TitlesAsync(byId);
-        fromId.Should().HaveCount(1_200);
+        fromId.Should().HaveCount(400);
         fromId.Should().BeEquivalentTo(fromFile);
     }
 
@@ -280,17 +281,39 @@ public class ImportBySheetIdTests
     [Fact]
     public async Task A_kept_sheet_is_held_to_the_row_limit_when_it_is_imported()
     {
+        // Kept under the default limits, imported after an operator lowered them. Past the inline
+        // limit the sheet is the background import's, and its limit is Import:MaxSheetRows.
+        var host = _fixture.WithSettings(new Dictionary<string, string?>
+        {
+            [ImportLimits.InlineRowsKey] = "2",
+            [ImportLimits.MaxSheetRowsKey] = "3",
+        });
+        var user = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var type = await ContentTypeAsync();
+        var id = (await AnalyzeOkAsync(ClientFor(user), Csv(6))).GetProperty("sheetId").GetGuid();
+
+        var response = await ImportByIdAsync(ClientFor(user, host: host), type, id.ToString());
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain(ImportLimits.MaxSheetRowsKey);
+        (await CountAsync(type)).Should().Be(0);
+        (await StoredAsync(id)).Should().NotBeNull("a refusal before the write leaves the file for the next try");
+    }
+
+    [Fact]
+    public async Task A_kept_sheet_within_the_inline_limit_is_held_to_the_record_limit_when_it_is_imported()
+    {
         var host = _fixture.WithSettings(new Dictionary<string, string?> { [ImportLimits.MaxRecordsKey] = "3" });
         var client = ClientFor(await UserAsync(SystemRoles.SuperAdminRoleId), host: host);
         var type = await ContentTypeAsync();
         var id = (await AnalyzeOkAsync(client, Csv(6))).GetProperty("sheetId").GetGuid();
 
-        var response = await ImportByIdAsync(client, type, id.ToString());
+        var response = await ImportByIdAsync(client, type, id.ToString(), dryRun: true);
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a dry run is never a background import, so the record limit holds");
         (await response.Content.ReadAsStringAsync(Ct)).Should().Contain(ImportLimits.MaxRecordsKey);
         (await CountAsync(type)).Should().Be(0);
-        (await StoredAsync(id)).Should().NotBeNull("a refusal before the write leaves the file for the next try");
+        (await StoredAsync(id)).Should().NotBeNull();
     }
 
     [Fact]
