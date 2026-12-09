@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// A cluster monitoring switch saved through the settings API on a host that does not load the
 /// module. The startup warning reads configuration only, so this is the notice that covers the row.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class StoredKubernetesSettingNoticeTests
 {
     private const string Key = "Kubernetes__Enabled";

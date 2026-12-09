@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// Each file is run against a copy of the table in a scratch schema, and the index Postgres reports
 /// for it, name included, is compared with the one it reports for the table Marten built.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class LookupIndexTests
 {
     private const string ContentsTable = "mt_doc_contents";

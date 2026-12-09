@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// <c>IFileStore.EraseAllAsync</c>, which a tenant erase uses to remove a tenant's files: the
 /// bytes go before the record that names them, so a failed delete leaves the record for the next call.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class FileStoreEraseTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
