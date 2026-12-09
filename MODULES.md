@@ -1094,7 +1094,7 @@ scoped) and `POST /api/notes/notes`, each gated on a capability; a `list` screen
 screen over them (see Console screens above), with `ConsoleRoutePrefix` set to `/api/notes`; a
 README in the structure below; an icon placeholder; a `Directory.Build.props` carrying the
 packaging metadata and the `barakocms-module` tag; and a test project on `BarakoCMS.Testing` with
-four tests. The tests need Docker. `--BarakoCMSVersion` and
+five tests. The tests need Docker. `--BarakoCMSVersion` and
 `--TestingVersion` pin the packages the module builds against; the defaults are the versions the
 template shipped beside.
 

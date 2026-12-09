@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using barakoCMS.Models;
 using BarakoCMS.Testing;
 using Xunit;
 
@@ -87,5 +88,28 @@ public class ModuleNameModuleTests : IClassFixture<ModuleNameHost>
         var row = rows.GetProperty("items").EnumerateArray().Single(n => n.GetProperty("title").GetString() == "from a screen");
         foreach (var field in list.GetProperty("fields").EnumerateArray())
             Assert.True(row.TryGetProperty(field.GetProperty("name").GetString()!, out _));
+    }
+
+    [Fact]
+    public async Task A_caller_with_the_capability_but_no_right_to_create_the_type_is_refused()
+    {
+        // The capability opens the route. Whether this caller may create a note is still the type's
+        // own permission, which only Admin was given, so the route cannot be a way round it.
+        await using (var session = _host.OpenSession())
+        {
+            session.Store(new Role
+            {
+                Id = Guid.NewGuid(),
+                Name = "NoteWriter",
+                SystemCapabilities = [ModuleNameCapabilities.WriteNotes],
+            });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+        var writer = await _host.CreateClientAsync("NoteWriter", TestContext.Current.CancellationToken);
+
+        var response = await writer.PostAsJsonAsync(
+            "/api/modulename/notes", new { title = "not allowed" }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 }

@@ -35,7 +35,7 @@ Acme.Notes/
     README.md                    the package page
     assets/icon.png              a placeholder to replace
   tests/Acme.Notes.Tests/
-    NotesModuleTests.cs          four tests on BarakoCMS.Testing, over a real PostgreSQL
+    NotesModuleTests.cs          five tests on BarakoCMS.Testing, over a real PostgreSQL
 ```
 
 Options:
