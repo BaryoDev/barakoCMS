@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// Run in a scratch schema standing in for public, the way GaplessNumberingMigrationTests does. The
 /// table the host created in public is the expectation.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ImportJobMigrationTests
 {
     private const string Table = "mt_doc_import_jobs";

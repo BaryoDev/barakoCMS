@@ -740,6 +740,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.Features.Site.PrivateSiteModeTests",
         "BarakoCMS.Tests.Features.Tenants.TlsAskTests",
         "BarakoCMS.Tests.HostOwnedTokenTests",
+        "BarakoCMS.Tests.ImportBackgroundTests",
         "BarakoCMS.Tests.Infrastructure.JobWorkerSchemaOrderTests",
         "BarakoCMS.Tests.Jobs.JobQueueHygieneTests",
         "BarakoCMS.Tests.Jobs.JobRetryJitterTests",

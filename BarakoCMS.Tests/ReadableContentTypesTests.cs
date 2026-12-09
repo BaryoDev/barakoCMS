@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests;
 /// tenant is shared by the whole collection. The two literal names the key scope test needs
 /// (<c>erase</c> and <c>share-links</c>) are stored once, by the one test that uses them.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ReadableContentTypesTests
 {
     private const string ListRoute = "/api/contents/types";

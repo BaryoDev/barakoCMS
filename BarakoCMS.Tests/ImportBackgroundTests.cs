@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests;
 /// about resuming, the lock and the starter's rights call the runner directly and queue nothing, so
 /// no worker runs beside them.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class ImportBackgroundTests
 {
     private const string DefaultTenant = "*DEFAULT*";
