@@ -1,8 +1,10 @@
 using barakoCMS.Models;
 using barakoCMS.Modules;
+using Marten;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace BarakoCMS.AI;
@@ -92,8 +94,17 @@ public sealed class AiModule : IBarakoModule
     /// turning that off, which is the point of issue #443, would take the module away from every
     /// Admin. Additive and idempotent, and it skips a role the host never seeded.
     /// </remarks>
-    public Task SeedAsync(IModuleSeedContext context, CancellationToken ct) =>
-        AiCapabilities.Defaults.GrantAsync(context, ct);
+    public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
+    {
+        await AiCapabilities.Defaults.GrantAsync(context, ct);
+
+        var logger = context.Services.GetService<ILogger<AiModule>>();
+        var session = context.Services.GetService<IQuerySession>();
+        if (logger is not null && session is not null)
+        {
+            await VectorExtensionCheck.RunAsync(session, logger, ct);
+        }
+    }
 }
 
 /// <summary>

@@ -480,9 +480,9 @@ off by default, and without it the policies do not exist. A superuser is never b
 [Tenancy at the database](tenancy-at-the-database.md).
 
 Before the API starts, the `postgres-extensions` job runs `scripts/db-app-role.sql` as the owner. It
-creates the app role or updates it, sets its password, installs `pg_stat_statements` and gives the
-role ownership of the tables. The API waits for the job to finish, and does not start if the job
-fails: `docker compose logs postgres-extensions` says why. The quickstart does the same with
+creates the app role or updates it, sets its password, installs `pg_stat_statements` and `vector`
+(see [Postgres image](#postgres-image)) and gives the role ownership of the tables. The API waits
+for the job to finish, and does not start if the job fails: `docker compose logs postgres-extensions` says why. The quickstart does the same with
 `quickstart/scripts/db-app-role.sql`, and so does `docker-compose.hub.yml`. `docker-compose.yml` is
 for development and stays on the owner role with no job.
 
@@ -548,8 +548,15 @@ the extensions in the empty database first, the restore stream drops the `CREATE
 
 The database service runs `pgvector/pgvector:pg16` in `docker-compose.yml`, `docker-compose.prod.yml`,
 `docker-compose.hub.yml` and `k8s/03-postgres.yaml`. It is stock Postgres 16 with the pgvector
-extension available, which a later release uses to rank semantic search in the database. Nothing
-creates the extension yet, so the swap changes no behaviour.
+extension available, which a later release uses to rank semantic search in the database.
+
+The `postgres-extensions` job runs `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public` as the
+owner, so the extension exists after the first start. On a plain `postgres` image the job prints a
+notice that vector search in the database is unavailable and completes. The AI module reads
+`pg_extension` once at start and logs which case it is: information when `vector` is there, a
+warning naming `pgvector/pgvector:pg16` when it is not. Search itself does not use the extension
+yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the dump and relies
+on this job to create `vector`, so run the job before the restore (`scripts/restore-db.sh` does).
 
 The data directory and the Postgres major version are the same, so an existing volume starts as
 before. The image is Debian based where the old one was Alpine, and the `postgres` user is uid 999

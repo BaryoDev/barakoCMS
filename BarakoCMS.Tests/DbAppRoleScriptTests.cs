@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using BarakoCMS.AI;
 using DotNet.Testcontainers.Containers;
 using FluentAssertions;
 using Npgsql;
@@ -168,6 +169,52 @@ public sealed class DbAppRoleScriptTests(DbAppRoleScriptTests.Postgres postgres)
         (await old.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("28P01");
         await using var app = await OpenAsync(database, role, second);
         (await ScalarAsync(app, "SELECT 1")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task The_job_creates_the_vector_extension_in_public_and_a_second_run_still_moves_nothing()
+    {
+        var (database, role, password) = (await NewDatabaseAsync(Objects, withExtension: true), NewRole(), NewPassword());
+        (await ScalarAsync(database, VectorExtensionCheck.Sql)).Should().Be(false, "nothing made it before the job");
+
+        var run = await RunScriptAsync(database, role, password);
+
+        run.ExitCode.Should().Be(0, run.Stderr);
+        run.Stderr.Should().NotContain("vector search in the database is unavailable");
+        (await ScalarAsync(database, VectorExtensionCheck.Sql)).Should().Be(true);
+        (await ScalarAsync(database,
+                "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))
+            .Should().Be("public");
+        (await ObjectsAsync(database)).Where(o => o.Extension).Should().Contain(o => o.Name == "vector")
+            .And.OnlyContain(o => o.Owner == "postgres", "an extension's objects stay with the extension");
+
+        var again = await RunScriptAsync(database, role, password);
+
+        again.ExitCode.Should().Be(0, again.Stderr);
+        again.Stdout.Should().Contain("0 objects changed owner");
+    }
+
+    /// <summary>
+    /// The fixture's image is pgvector, so a Postgres without the extension files cannot be started here.
+    /// The absent branch is held to the script's text: the check reads <c>pg_available_extensions</c>
+    /// before it creates anything, and says so with a notice rather than failing.
+    /// </summary>
+    [Theory]
+    [InlineData("scripts/db-app-role.sql")]
+    [InlineData("quickstart/scripts/db-app-role.sql")]
+    public void The_script_creates_vector_only_when_the_image_has_it_and_otherwise_raises_a_notice(string path)
+    {
+        var text = File.ReadAllText(Path.Combine(RepositoryRoot(), path));
+
+        text.Should().Contain("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'");
+        var create = text.IndexOf("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;", StringComparison.Ordinal);
+        var check = text.IndexOf("pg_available_extensions", StringComparison.Ordinal);
+        var otherwise = text.IndexOf("ELSE", check, StringComparison.Ordinal);
+        var notice = text.IndexOf("RAISE NOTICE 'db-app-role: the vector extension is not available", StringComparison.Ordinal);
+        create.Should().BeGreaterThan(check, "the check comes first");
+        otherwise.Should().BeGreaterThan(create);
+        notice.Should().BeGreaterThan(otherwise, "the notice is the branch for a missing extension");
+        text.Should().Contain("pgvector/pgvector:pg16");
     }
 
     [Fact]

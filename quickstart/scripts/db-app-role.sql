@@ -27,7 +27,9 @@
 --      the app password (only when PGPASSWORD is set and not empty), the role running this file, and any
 --      role that is a superuser or bypasses row level security. The owner never loses superuser through this file.
 --   2. Takes an advisory lock for the database, so two runs at once take turns.
---   3. Installs pg_stat_statements.
+--   3. Installs pg_stat_statements, and pgvector (vector) when the image has it. On an image without
+--      the pgvector files it prints a notice and goes on: vector search in the database is then
+--      unavailable, and nothing else changes.
 --   4. Creates the role with LOGIN and none of the powers, or re-asserts that on an existing role
 --      (including no expiry and no connection limit), and sets its password. The password is set on every run, so rotation is a rerun.
 --   5. Grants CONNECT and makes the role owner of schema public and of every table, view,
@@ -153,6 +155,18 @@ $guard$;
 SELECT pg_advisory_xact_lock(hashtextextended('barakoCMS.db-app-role', 0));
 
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements SCHEMA public;
+
+-- pgvector ships in the pgvector/pgvector image only. A plain postgres image does not list it, and
+-- CREATE EXTENSION would fail the whole run, so check first and say what is missing.
+DO $vector$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN
+        CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+    ELSE
+        RAISE NOTICE 'db-app-role: the vector extension is not available in this Postgres image, so vector search in the database is unavailable. Use the pgvector/pgvector:pg16 image to enable it.';
+    END IF;
+END
+$vector$;
 
 SELECT format('CREATE ROLE %I', :'app_role')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_role') \gexec
