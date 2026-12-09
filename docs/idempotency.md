@@ -92,7 +92,8 @@ replayed. Those secrets are kept only as hashes everywhere else, and a stored co
 second one. The routes are:
 
 - `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/otp/verify`,
-  `POST /api/auth/mfa/verify` and `POST /api/me/switch` (access and refresh tokens)
+  `POST /api/auth/mfa/verify`, `POST /api/auth/mfa/passkey/finish` and `POST /api/me/switch` (access and
+  refresh tokens)
 - `POST /api/auth/mfa/setup` (the TOTP secret) and `POST /api/auth/mfa/enable` (recovery codes)
 - `POST /api/api-keys` (the raw key)
 - `POST /api/preview` (a preview token)

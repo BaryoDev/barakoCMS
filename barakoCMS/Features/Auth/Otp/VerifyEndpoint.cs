@@ -35,6 +35,13 @@ internal class OtpVerifyResponse
     /// </summary>
     public bool RequiresMfa { get; set; }
     public string? MfaChallengeToken { get; set; }
+
+    /// <summary>
+    /// The second factors that can answer <see cref="MfaChallengeToken"/>: <c>totp</c> (a code from the authenticator
+    /// app, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one
+    /// here, <c>passkey</c> (at /api/auth/mfa/passkey/start and /finish). Set with <see cref="RequiresMfa"/>.
+    /// </summary>
+    public string[]? MfaMethods { get; set; }
 }
 
 /// <summary>
@@ -61,6 +68,7 @@ internal class VerifyEndpoint(
     barakoCMS.Infrastructure.Multitenancy.TenantContext tenant,
     barakoCMS.Infrastructure.Auth.ITokenIssuer tokenIssuer,
     barakoCMS.Infrastructure.Auth.Mfa.IMfaService mfa,
+    barakoCMS.Infrastructure.Auth.Mfa.MfaFactors factors,
     barakoCMS.Infrastructure.Auth.IJwtMinter minter) : Endpoint<OtpVerifyRequest, OtpVerifyResponse>
 {
     private const int MaxAttempts = 5;
@@ -279,8 +287,13 @@ internal class VerifyEndpoint(
             // Refuse on a lost race instead of issuing the challenge: the code was consumed by
             // the request that won, and one code must not yield two challenges.
             if (!await TrySaveAsync(ct)) { Fail("Invalid or expired code."); return; }
-            var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(minter, config, user.Id, null, "code");
-            await Send.ResponseAsync(new OtpVerifyResponse { RequiresMfa = true, MfaChallengeToken = challenge });
+            var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(minter, config, user.Id, null, "code", tenant.Slug);
+            await Send.ResponseAsync(new OtpVerifyResponse
+            {
+                RequiresMfa = true,
+                MfaChallengeToken = challenge,
+                MfaMethods = await factors.OfferedAsync(user.Id, "code", ct),
+            });
             return;
         }
 

@@ -232,6 +232,14 @@ public class JwtMinterGoldenTests(IntegrationTestFixture factory)
     }
 
     [Fact]
+    public void The_MFA_challenge_token_names_its_tenant_after_the_first_factor()
+    {
+        var (token, _) = MfaChallengeToken.Create(NewRecorder(), Config, Guid.Parse(FixedUser), null, "password", "Acme");
+
+        AssertSiteClaims(token, ("purpose", J("mfa")), ("mfauid", J(FixedUser)), ("mfafactor", J("password")), ("mfatenant", J("acme")));
+    }
+
+    [Fact]
     public void The_MFA_challenge_token_carries_an_external_grant_after_the_first_factor()
     {
         var grant = new PendingExternalGrant("acme", "oidc|golden", [Guid.NewGuid()]);

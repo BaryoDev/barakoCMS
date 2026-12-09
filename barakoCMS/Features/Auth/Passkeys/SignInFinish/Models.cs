@@ -26,6 +26,12 @@ internal class PasskeySignInFinishResponse
     /// </summary>
     public bool RequiresMfa { get; set; }
     public string? MfaChallengeToken { get; set; }
+
+    /// <summary>
+    /// The second factors that can answer <see cref="MfaChallengeToken"/>. Always <c>totp</c> alone here: the passkey
+    /// that just signed in cannot be the second factor too. Set with <see cref="RequiresMfa"/>.
+    /// </summary>
+    public string[]? MfaMethods { get; set; }
 }
 
 internal class PasskeySignInFinishRequestValidator : FastEndpoints.Validator<PasskeySignInFinishRequest>

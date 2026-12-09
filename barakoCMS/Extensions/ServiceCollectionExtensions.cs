@@ -974,6 +974,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<barakoCMS.Infrastructure.Auth.AccountLockout>();
         services.AddSingleton<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyRelyingParty>();
         services.AddScoped<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyProof>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Mfa.MfaSignIn>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Mfa.MfaFactors>();
         services.AddHostedService<barakoCMS.Infrastructure.Auth.Passkeys.PasskeySettingsCheck>();
         services.AddHostedService<barakoCMS.Infrastructure.Auth.RefreshRetryWindowCheck>();
         services.AddScoped<ITokenRevocationService, TokenRevocationService>();
