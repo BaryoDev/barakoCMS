@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using barakoCMS.Infrastructure.Attributes;
+using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
@@ -30,11 +31,17 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// harder to recover from than one that did not start: the operator raises the cap or narrows the
 /// query and runs the step again, and every entry then goes through one definition of the set. The
 /// saved query's own limit is not used. The step asks for one row more than its cap to learn whether
-/// there are more, and the cap is at most the 1000 rows a query can return, so at that cap a result
-/// that fills the 1000 is refused as possibly cut.
+/// there are more. A query returns at most 1000 rows, and this step may read 1001 for that one
+/// row, so a cap of 1000 stages up to 1000 entries and refuses 1001.
 ///
-/// The attempt records counts, never an entry id: how many matched, were staged, were already
+/// The step holds the target's definition lock from before it reads the target until the runs are
+/// saved, as a delete or a manual start of that workflow does, and writes one audit row each time it
+/// runs.
+///
+/// The step's outputs are counts, never an entry id: how many matched, were staged, were already
 /// there, and were skipped because the entry was gone or did not meet the workflow's conditions.
+/// The run record hides matched and skipped, which say how many entries the query's reader could
+/// see, and shows the other two.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Stage one run of another workflow for each entry a saved query finds",
@@ -52,7 +59,7 @@ internal sealed class ForEachAction(
     IWorkflowRunQueue queue,
     ILogger<ForEachAction> logger) : IWorkflowAction
 {
-    private readonly StepQueryRunner _reads = new(session, runner, variables, logger);
+    private readonly StepQueryRunner _reads = new(session, runner, variables, logger, ForEachTargets.Type);
 
     public string Type => ForEachTargets.Type;
 
@@ -64,6 +71,10 @@ internal sealed class ForEachAction(
 
     public async Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
     {
+        // Runs staged by this step are the target's own runs, which the engine never undoes, so
+        // there is nothing for an undo to do and it must not stage them a second time.
+        if (context.Undoing) return WorkflowActionResult.Success();
+
         var (cap, capProblem) = ForEachTargets.ReadCap(context.Parameters.GetValueOrDefault(ForEachTargets.CapParameter));
         if (capProblem is not null) return WorkflowActionResult.PermanentFailure(capProblem);
 
@@ -79,12 +90,20 @@ internal sealed class ForEachAction(
             return WorkflowActionResult.PermanentFailure("The runs were not staged, because this step was not given the tenant of its run.");
         }
 
+        // Held until the runs are saved. A delete of the target takes the same lock before it looks
+        // for queued runs, so it either finishes first and the target is not found below, or waits
+        // and then cancels the runs this step staged. Without it the runs could be saved a moment
+        // after the delete committed, for a workflow that is gone.
+        var targetId = await TargetIdAsync(context, ct);
+        if (targetId is { } id) await WorkflowDefinitionLock.TakeAsync(session, id, ct);
+
         var (target, targetFailure) = await TargetAsync(context, parentWorkflow, ct);
         if (targetFailure is not null) return targetFailure;
 
-        // One row past the cap, so a query with more than the cap is seen to have more.
-        var probe = Math.Min(cap + 1, QueryDefinition.MaxLimit);
-        var ran = await _reads.RunAsync(context, shape: d => WithLimit(d, probe), ct);
+        // One row past the cap, so a query with more than the cap is seen to have more. The run
+        // may ask for that row even at the most a query returns.
+        var probe = cap + 1;
+        var ran = await _reads.RunAsync(context, shape: d => WithLimit(d, probe), ct, rowCeiling: probe);
         if (ran.Failure is not null) return ran.Failure;
 
         var (slug, definition, result) = (ran.Slug!, ran.Definition!, ran.Result!);
@@ -94,12 +113,22 @@ internal sealed class ForEachAction(
                 $"The workflow '{target!.Name}' does not run on entries of type '{definition.ContentType}', which the query '{slug}' finds.");
         }
 
-        if (result.Count >= probe)
+        if (result.Count > cap)
         {
-            return WorkflowActionResult.PermanentFailure(OverCap(slug, cap, result.Count));
+            return WorkflowActionResult.PermanentFailure(OverCap(slug, cap));
         }
 
-        return await StageAsync(slug, target!, result, parent, ct);
+        return await StageAsync(context, slug, target!, result, parent, ct);
+    }
+
+    /// <summary>The id of the workflow the step names, when exactly one has that name, so its lock can be taken before it is read.</summary>
+    private async Task<Guid?> TargetIdAsync(WorkflowContext context, CancellationToken ct)
+    {
+        var name = context.Parameters.GetValueOrDefault(ForEachTargets.WorkflowParameter)?.Trim();
+        if (string.IsNullOrEmpty(name)) return null;
+
+        var ids = await session.Query<WorkflowDefinition>().Where(w => w.Name == name).Select(w => w.Id).ToListAsync(ct);
+        return ids.Count == 1 ? ids[0] : null;
     }
 
     private async Task<(WorkflowDefinition? Target, WorkflowActionResult? Failure)> TargetAsync(
@@ -138,7 +167,7 @@ internal sealed class ForEachAction(
     }
 
     private async Task<WorkflowActionResult> StageAsync(
-        string slug, WorkflowDefinition target, QueryResult result, Guid parent, CancellationToken ct)
+        WorkflowContext context, string slug, WorkflowDefinition target, QueryResult result, Guid parent, CancellationToken ct)
     {
         var ids = result.Ids.Distinct().ToArray();
         var entries = ids.Length == 0 ? [] : await session.LoadManyAsync<barakoCMS.Models.Content>(ids, ct);
@@ -154,6 +183,20 @@ internal sealed class ForEachAction(
         var staged = await queue.StageFanOutAsync(target, chosen, TriggerKeyFor(parent), ct);
         var skipped = ids.Length - chosen.Count;
 
+        // One row for each time the step ran, counts only: an entry id is data the run record hides.
+        await AuditLog.RecordAsync(session, context.TenantId, "workflow.fan-out", actorUserId: null, actorUsername: null,
+            targetType: nameof(WorkflowDefinition), targetId: target.Id.ToString(),
+            metadata: new Dictionary<string, object>
+            {
+                ["workflow"] = target.Name,
+                ["parentRun"] = parent.ToString(),
+                ["matched"] = ids.Length,
+                ["staged"] = staged.Staged,
+                ["existing"] = staged.AlreadyThere,
+                ["skipped"] = skipped,
+            }, ct: ct);
+        await session.SaveChangesAsync(ct);
+
         logger.LogInformation(
             "ForEach step '{Slug}' staged {Staged} runs of workflow {WorkflowId}, found {Existing} already staged and skipped {Skipped}",
             slug, staged.Staged, target.Id, staged.AlreadyThere, skipped);
@@ -168,8 +211,9 @@ internal sealed class ForEachAction(
 
         return WorkflowActionResult.Success(outputs) with
         {
-            Note = $"Query '{slug}' matched {ids.Length} {(ids.Length == 1 ? "entry" : "entries")}: "
-                 + $"{staged.Staged} staged, {staged.AlreadyThere} already staged, {skipped} skipped, for the workflow '{target.Name}'.",
+            // No count of what the query found or skipped: the run record is read by people who may
+            // not read those entries, and the run record shows this text.
+            Note = $"{staged.Staged} staged and {staged.AlreadyThere} already staged, for the workflow '{target.Name}'.",
         };
     }
 
@@ -180,10 +224,9 @@ internal sealed class ForEachAction(
     /// <summary>The key each staged run carries, so the runs one parent made can be found together.</summary>
     internal static string TriggerKeyFor(Guid parentRun) => $"fan-out:{parentRun:N}";
 
-    private static string OverCap(string slug, int cap, int count) =>
-        count > cap
-            ? $"Query '{slug}' matched more than the cap of {cap} entries, so no run was staged. Raise Cap (at most {ForEachTargets.MaxCap}) or narrow the query, then run this step again."
-            : $"Query '{slug}' returned {count} entries, the most a query returns, so there may be more than the cap of {cap} and no run was staged. Narrow the query, then run this step again.";
+    private static string OverCap(string slug, int cap) =>
+        $"Query '{slug}' matched more than the cap of {cap} entries, so no run was staged. "
+        + $"Raise Cap (at most {ForEachTargets.MaxCap}) for the next run, or narrow the query and retry this step. A retry keeps the Cap this run was given.";
 
     private static QueryDefinition WithLimit(QueryDefinition saved, int limit)
     {

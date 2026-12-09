@@ -32,9 +32,17 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
 
     public Guid TargetId { get; private set; }
 
+    /// <summary>How the student type marks its Name field. A parent that reads as a visitor sees Public fields only.</summary>
+    public SensitivityLevel NameLevel { get; init; } = SensitivityLevel.Public;
+
+    /// <summary>The tenant the query, the target, the parent and its run are stored in. Null is the default tenant.</summary>
+    public string? Tenant { get; init; }
+
+    private IDocumentSession Open() => Tenant is null ? Store.LightweightSession() : Store.LightweightSession(Tenant);
+
     /// <summary>The student type, with the entries, in a tenant (the default one when none is named).</summary>
     public Task SeedStudentsAsync(string? tenant, params Content[] students) =>
-        SeedAsync(Store, tenant, Type(Students, Field("Name"), Field("Fails")), students, Ct);
+        SeedAsync(Store, tenant, Type(Students, Field("Name", level: NameLevel), Field("Fails")), students, Ct);
 
     public Content Student(string name, int fails = 0) =>
         Entry(Students, new() { ["Name"] = name, ["Fails"] = fails.ToString() });
@@ -47,7 +55,7 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
         };
         shape?.Invoke(definition);
 
-        await using var session = Store.LightweightSession();
+        await using var session = Open();
 
         // A second save under the same slug replaces the first: the slug is unique.
         var existing = await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == QuerySlug, Ct);
@@ -60,20 +68,26 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
     /// <summary>The workflow each entry is run through: it starts for a student, and its one step fails as many times as the entry says.</summary>
     public async Task StoreTargetAsync(Action<WorkflowDefinition>? shape = null)
     {
-        TargetId = await Harness.StoreWorkflowAsync(w =>
+        var workflow = new WorkflowDefinition
         {
-            w.Name = TargetName;
-            w.TriggerContentType = Students;
-            w.TriggerContentTypes = [Students];
-            w.TriggerEvent = WorkflowEvents.Updated;
-            w.TriggerEvents = [WorkflowEvents.Updated];
-            w.Actions = [new WorkflowAction
+            Id = Guid.NewGuid(),
+            Name = TargetName,
+            TriggerContentType = Students,
+            TriggerContentTypes = [Students],
+            TriggerEvent = WorkflowEvents.Updated,
+            TriggerEvents = [WorkflowEvents.Updated],
+            Actions = [new WorkflowAction
             {
                 Type = AttemptHistoryRunnerAction.ActionType,
                 Parameters = new() { ["FailTimes"] = "{{data.Fails}}" },
-            }];
-            shape?.Invoke(w);
-        });
+            }],
+        };
+        shape?.Invoke(workflow);
+
+        await using var session = Open();
+        session.Store(workflow);
+        await session.SaveChangesAsync(Ct);
+        TargetId = workflow.Id;
     }
 
     /// <summary>A user who reads the students, and an entry they made: the entry the parent run is for.</summary>
@@ -82,8 +96,21 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
         var actor = await QueryKit.ActorAsync(Store, Ct, (Students, null));
         var parent = Entry("fe-parent", new() { ["Name"] = "parent" }, createdBy: actor);
 
-        await using var session = Store.LightweightSession();
+        await using var session = Open();
         session.Store(parent);
+
+        if (Tenant is not null)
+        {
+            // The actor and their role are the account's. Their membership is what makes them a
+            // member of this tenant, as a person who works in it is.
+            await using var global = Store.QuerySession();
+            var user = await global.LoadAsync<User>(actor, Ct);
+            session.Store(new Membership
+            {
+                Id = Guid.NewGuid(), UserId = actor, TenantSlug = Tenant, Status = MembershipStatus.Active, RoleIds = [.. user!.RoleIds],
+            });
+        }
+
         await session.SaveChangesAsync(Ct);
         return parent.Id;
     }
@@ -111,7 +138,7 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
 
     private async Task<WorkflowRun> RunParentAsync(Guid parentEntry, WorkflowActionAttempt[] attempts, bool drainStaged)
     {
-        var parentWorkflow = await Harness.StoreWorkflowAsync();
+        var parentWorkflow = await StoreParentWorkflowAsync();
         WorkflowRun run = null!;
 
         await Harness.WithHostedRunnerPausedAsync(async () =>
@@ -120,17 +147,65 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
             {
                 r.TriggerEvent = WorkflowEvents.Created;
                 r.TriggeringEventSequence = 0;
-            });
-            await Harness.DrainAsync();
-            run = await Harness.LoadRunAsync(seeded.Id);
+            }, tenant: Tenant);
+            await DrainAsync(seeded.Id);
+            run = await LoadRunAsync(seeded.Id);
 
             if (drainStaged)
             {
-                await Harness.DrainAsync([.. (await StagedAsync()).Select(r => r.Id)]);
+                await DrainAsync([.. (await StagedAsync()).Select(r => r.Id)]);
             }
         });
 
         return run;
+    }
+
+    private async Task<Guid> StoreParentWorkflowAsync()
+    {
+        if (Tenant is null) return await Harness.StoreWorkflowAsync();
+
+        var parent = new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(), Name = WorkflowStopHarness.NewName("fe-parent"), TriggerContentType = Students,
+            TriggerContentTypes = [Students], TriggerEvent = WorkflowEvents.Published, TriggerEvents = [WorkflowEvents.Published],
+            Actions = [new WorkflowAction { Type = WorkflowStopHarness.Counting }],
+        };
+        await using var session = Open();
+        session.Store(parent);
+        await session.SaveChangesAsync(Ct);
+        return parent.Id;
+    }
+
+    /// <summary>
+    /// Drains the runs. A run in a named tenant is not one the harness can see, so the runner is
+    /// offered work until none of the named runs is waiting, or nothing is due.
+    /// </summary>
+    private async Task DrainAsync(params Guid[] runIds)
+    {
+        if (Tenant is null)
+        {
+            await Harness.DrainAsync(runIds);
+            return;
+        }
+
+        var runner = Harness.NewRunner();
+        for (var pass = 0; pass < 500 && await runner.RunOnceAsync(Ct); pass++)
+        {
+            await using var session = Store.QuerySession(Tenant);
+            if (!await session.Query<WorkflowRun>().Where(r => r.Id.IsOneOf(runIds)
+                    && (r.Status == RunStatus.Pending || r.Status == RunStatus.Running)).AnyAsync(Ct))
+            {
+                return;
+            }
+        }
+    }
+
+    public async Task<WorkflowRun> LoadRunAsync(Guid id)
+    {
+        await using var session = Tenant is null ? Store.QuerySession() : Store.QuerySession(Tenant);
+        var run = await session.LoadAsync<WorkflowRun>(id, Ct);
+        run.Should().NotBeNull();
+        return run!;
     }
 
     /// <summary>Sets a finished step back to pending, as a retry of it or a takeover after its node stopped would, and runs it again.</summary>
@@ -138,7 +213,7 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
     {
         await Harness.WithHostedRunnerPausedAsync(async () =>
         {
-            await using (var session = Store.LightweightSession())
+            await using (var session = Open())
             {
                 var read = await session.LoadAsync<WorkflowRun>(parent.Id, Ct);
                 var step = read!.Actions[0];
@@ -151,14 +226,23 @@ internal sealed class ForEachFlow(IntegrationTestFixture factory)
                 await session.SaveChangesAsync(Ct);
             }
 
-            await Harness.DrainAsync(parent.Id);
+            await DrainAsync(parent.Id);
         });
 
-        return await Harness.LoadRunAsync(parent.Id);
+        return await LoadRunAsync(parent.Id);
     }
 
+    /// <summary>The runs of the target in the default tenant, whatever tenant the flow works in.</summary>
+    public async Task<List<WorkflowRun>> StagedInDefaultTenantAsync()
+    {
+        await using var session = Store.QuerySession();
+        return [.. await session.Query<WorkflowRun>().Where(r => r.WorkflowDefinitionId == TargetId).ToListAsync(Ct)];
+    }
+
+    /// <summary>The runs of the target, in the given tenant or else the flow's own.</summary>
     public async Task<List<WorkflowRun>> StagedAsync(string? tenant = null)
     {
+        tenant ??= Tenant;
         await using var session = tenant is null ? Store.QuerySession() : Store.QuerySession(tenant);
         var staged = await session.Query<WorkflowRun>().Where(r => r.WorkflowDefinitionId == TargetId).ToListAsync(Ct);
         return [.. staged];

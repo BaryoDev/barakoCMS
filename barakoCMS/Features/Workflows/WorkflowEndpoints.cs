@@ -290,6 +290,25 @@ internal sealed class DeleteWorkflowEndpoint(
         Definition.RequireCapability(SystemCapabilities.ManageWorkflows, "SuperAdmin", "Admin");
     }
 
+    /// <summary>
+    /// Whether the delete is refused with a 409: the workflow is a module's, or a ForEach step names
+    /// it. That step stages runs of it by name and id, so a delete would leave it failing on every
+    /// run. The refusal names the workflows that start this one.
+    /// </summary>
+    private async Task<bool> RefusedAsync(WorkflowDefinition workflow, CancellationToken ct)
+    {
+        if (workflow.OwnerModule is { } owner)
+        {
+            ThrowError(WorkflowOwnership.Refusal(owner, "deleted"), 409);
+            return true;
+        }
+
+        if (await ForEachTargets.ParentsOfAsync(session, workflow.Name, workflow.Id, ct) is not { Count: > 0 } parents) return false;
+
+        ThrowError(ForEachTargets.StartedByRefusal(workflow.Name, parents, "deleted"), 409);
+        return true;
+    }
+
     public override async Task HandleAsync(DeleteWorkflowRequest req, CancellationToken ct)
     {
         // Before anything is read. A retry of one of this workflow's runs takes the same lock, so it
@@ -304,11 +323,7 @@ internal sealed class DeleteWorkflowEndpoint(
             return;
         }
 
-        if (workflow.OwnerModule is { } owner)
-        {
-            ThrowError(WorkflowOwnership.Refusal(owner, "deleted"), 409);
-            return;
-        }
+        if (await RefusedAsync(workflow, ct)) return;
 
         var workflowId = workflow.Id;
 
@@ -430,6 +445,10 @@ internal sealed class UpdateWorkflowEndpoint(
 
         var workflow = req.ToDefinition();
 
+        // Before the checks of the new definition: a ForEach step names its target by name, so a
+        // rename leaves it failing on every run, whatever else the request holds.
+        if (!string.Equals(workflow.Name, stored.Name, StringComparison.Ordinal) && await RefuseRenameAsync(stored, ct)) return;
+
         var (validation, errors, status) = await WorkflowSave.CheckAsync(
             session, validator, permissions, registry, User, workflow, ct, sensitivity);
         if (errors is not null)
@@ -438,6 +457,8 @@ internal sealed class UpdateWorkflowEndpoint(
             await Send.ErrorsAsync(status, ct);
             return;
         }
+
+        if (await RefuseAsTargetAsync(workflow, stored, ct)) return;
 
         WorkflowSave.Normalise(workflow, validation);
         var (kept, refusal) = StoredValuesToKeep(workflow, stored);
@@ -467,6 +488,31 @@ internal sealed class UpdateWorkflowEndpoint(
         if (!await SaveUnlessDeletedAsync(ct)) return;
 
         await Send.ResponseAsync(response, cancellation: ct);
+    }
+
+    private async Task<bool> RefuseRenameAsync(WorkflowDefinition stored, CancellationToken ct)
+    {
+        if (await ForEachTargets.ParentsOfAsync(session, stored.Name, stored.Id, ct) is not { Count: > 0 } parents) return false;
+
+        ThrowError(ForEachTargets.StartedByRefusal(stored.Name, parents, "renamed"), 409);
+        return true;
+    }
+
+    /// <summary>
+    /// A workflow that other workflows start has to stay one they can start. The validator asks this
+    /// only of a workflow with a ForEach of its own.
+    /// </summary>
+    private async Task<bool> RefuseAsTargetAsync(WorkflowDefinition workflow, WorkflowDefinition stored, CancellationToken ct)
+    {
+        if (ForEachTargets.HasForEach(workflow)) return false;
+
+        workflow.Id = stored.Id;
+        var asTarget = await ForEachTargets.AsTargetAsync(session, workflow, null, ct);
+        if (asTarget.Count == 0) return false;
+
+        foreach (var (field, message) in asTarget) AddError($"{field}: {message}");
+        await Send.ErrorsAsync(cancellation: ct);
+        return true;
     }
 
     private async Task<bool> SaveUnlessDeletedAsync(CancellationToken ct)

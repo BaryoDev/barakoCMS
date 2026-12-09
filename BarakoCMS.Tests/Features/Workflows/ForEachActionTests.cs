@@ -1,9 +1,16 @@
+using System.Text.Json;
 using BarakoCMS.Tests.Features.Connectors;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
+using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
@@ -40,7 +47,8 @@ public class ForEachActionTests(IntegrationTestFixture factory)
         staged.Select(r => r.ContentId).Should().BeEquivalentTo(students.Select(s => s.Id));
         staged.Should().OnlyContain(r => r.TriggerEvent == WorkflowEvents.Manual && r.ContentType == flow.Students && r.WorkflowName == flow.TargetName);
         run.Actions[0].Outputs.Should().Contain("matched", "3").And.Contain("staged", "3").And.Contain("existing", "0").And.Contain("skipped", "0");
-        run.Actions[0].Error.Should().Contain("3 staged").And.NotContain(students[0].Id.ToString());
+        run.Actions[0].Error.Should().Contain("3 staged").And.NotContain(students[0].Id.ToString())
+            .And.NotContain("matched", "the note is served with the run, and the matched count is not");
     }
 
     [Fact]
@@ -90,7 +98,8 @@ public class ForEachActionTests(IntegrationTestFixture factory)
 
         run.Actions[0].Status.Should().Be(AttemptStatus.Failed);
         run.Actions[0].Attempts.Should().Be(1, "a cap is not met by trying again");
-        run.Actions[0].Error.Should().Contain("more than the cap of 2").And.Contain("no run was staged");
+        run.Actions[0].Error.Should().Contain("more than the cap of 2").And.Contain("no run was staged")
+            .And.Contain("Raise Cap").And.Contain("for the next run").And.Contain("narrow the query and retry this step");
         (await flow.StagedAsync()).Should().BeEmpty();
     }
 
@@ -172,6 +181,11 @@ public class ForEachActionTests(IntegrationTestFixture factory)
         }
     }
 
+    /// <summary>
+    /// What this shows is the query's reads: another tenant's students are not found by a query run in
+    /// this one. It does not reach the step's own tenant check, which only a session of another
+    /// tenant than the run's would: see <see cref="A_session_of_another_tenant_than_the_runs_stages_nothing"/>.
+    /// </summary>
     [Fact]
     public async Task Another_tenants_entries_are_never_staged()
     {
@@ -261,6 +275,226 @@ public class ForEachActionTests(IntegrationTestFixture factory)
 
         run.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, run.Actions[0].Error);
         run.Actions[0].Outputs.Should().Contain("matched", "0").And.Contain("staged", "0");
+    }
+
+    [Fact]
+    public async Task A_cap_of_1000_stages_a_thousand_entries()
+    {
+        var (flow, parent, _) = await SeededAsync(1000);
+
+        var run = await flow.RunParentAsync(parent, flow.Step(cap: "1000"));
+
+        run.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, run.Actions[0].Error);
+        run.Actions[0].Outputs.Should().Contain("matched", "1000").And.Contain("staged", "1000");
+        (await flow.StagedAsync()).Should().HaveCount(1000);
+    }
+
+    [Fact]
+    public async Task A_cap_of_1000_refuses_a_thousand_and_one_and_stages_nothing()
+    {
+        var (flow, parent, _) = await SeededAsync(1001);
+
+        var run = await flow.RunParentAsync(parent, flow.Step(cap: "1000"));
+
+        run.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        run.Actions[0].Error.Should().Contain("more than the cap of 1000");
+        (await flow.StagedAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_target_that_does_not_run_on_the_type_the_query_finds_fails_the_step_at_run_time()
+    {
+        var flow = new ForEachFlow(factory);
+        await flow.SeedStudentsAsync(null, flow.Student("One"));
+        await flow.SaveQueryAsync();
+        await flow.StoreTargetAsync(w =>
+        {
+            w.TriggerContentType = "some-other-type";
+            w.TriggerContentTypes = ["some-other-type"];
+        });
+
+        var run = await flow.RunParentAsync(await flow.ParentEntryAsync(), flow.Step());
+
+        run.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        run.Actions[0].Error.Should().Contain("does not run on entries of type");
+        (await flow.StagedAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_run_in_a_named_tenant_stages_its_runs_in_that_tenant_and_nowhere_else()
+    {
+        var tenant = QueryKit.Tenant();
+        var flow = new ForEachFlow(factory) { Tenant = tenant };
+        var students = new[] { flow.Student("One"), flow.Student("Two") };
+        await flow.SeedStudentsAsync(tenant, students);
+        await flow.SaveQueryAsync();
+        await flow.StoreTargetAsync();
+
+        var run = await flow.RunParentAsync(await flow.ParentEntryAsync(), flow.Step());
+
+        run.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, run.Actions[0].Error);
+        run.Actions[0].Outputs.Should().Contain("staged", "2");
+        (await flow.StagedAsync()).Select(r => r.ContentId).Should().BeEquivalentTo(students.Select(s => s.Id));
+        (await flow.StagedInDefaultTenantAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_session_of_another_tenant_than_the_runs_stages_nothing()
+    {
+        var (flow, parent, _) = await SeededAsync(2);
+        using var scope = factory.Services.CreateScope();
+        var (action, context) = await DirectAsync(scope, flow, parent, tenantId: "not-the-sessions-tenant");
+
+        var result = await action.RunAsync(context, Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain("not given the tenant of its run");
+        (await flow.StagedAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_entry_gone_since_the_query_ran_is_skipped_and_counted()
+    {
+        var (flow, parent, students) = await SeededAsync(2);
+        using var scope = factory.Services.CreateScope();
+        var gone = Guid.NewGuid();
+        var (action, context) = await DirectAsync(scope, flow, parent, rows: new FixedRows([students[0].Id, gone, students[1].Id]));
+
+        var result = await action.RunAsync(context, Ct);
+
+        result.Succeeded.Should().BeTrue(result.Error);
+        result.Outputs.Should().Contain("matched", "3").And.Contain("staged", "2").And.Contain("skipped", "1");
+        (await flow.StagedAsync()).Select(r => r.ContentId).Should().BeEquivalentTo(students.Select(s => s.Id));
+    }
+
+    [Fact]
+    public async Task An_undo_of_the_step_stages_nothing()
+    {
+        var (flow, parent, _) = await SeededAsync(2);
+        using var scope = factory.Services.CreateScope();
+        var (action, context) = await DirectAsync(scope, flow, parent, undoing: true);
+
+        var result = await action.RunAsync(context, Ct);
+
+        result.Succeeded.Should().BeTrue(result.Error);
+        (await flow.StagedAsync()).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A delete of the target holds the workflow's definition lock until it commits. The step takes
+    /// the same lock before it reads the target, so it waits, then finds the workflow gone and stages
+    /// nothing. Without the lock it reads the target a moment before the delete commits and saves its
+    /// runs after it.
+    /// </summary>
+    /// <remarks>
+    /// The delete is this test's own session, holding the lock with the workflow deleted and not yet
+    /// saved. The test waits for the step to appear as a waiter on that lock in pg_locks, then lets
+    /// the delete commit.
+    /// </remarks>
+    [Fact]
+    public async Task A_delete_holding_the_targets_lock_makes_the_step_find_no_target_and_stage_nothing()
+    {
+        var (flow, parent, _) = await SeededAsync(2);
+        using var scope = factory.Services.CreateScope();
+        var (action, context) = await DirectAsync(scope, flow, parent);
+
+        Task<WorkflowActionResult> step;
+        await using (var deleting = flow.Store.LightweightSession())
+        {
+            await WorkflowDefinitionLock.TakeAsync(deleting, flow.TargetId, Ct);
+            deleting.Delete<WorkflowDefinition>(flow.TargetId);
+
+            step = Task.Run(() => action.RunAsync(context, Ct), Ct);
+
+            (await WaitsOnTheLockAsync(WorkflowDefinitionLock.Key(deleting.TenantId, flow.TargetId))).Should().BeTrue(
+                "the step has to be queued behind the delete on the target's lock, or the race the test sets up never formed");
+            step.IsCompleted.Should().BeFalse();
+
+            await deleting.SaveChangesAsync(Ct);
+        }
+
+        var result = await step;
+
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain("No workflow named");
+        (await flow.StagedAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Each_time_the_step_runs_it_writes_one_audit_row_with_counts_and_no_entry_id()
+    {
+        var (flow, parent, students) = await SeededAsync(3);
+
+        var first = await flow.RunParentAsync(parent, flow.Step());
+        var afterFirst = await flow.Harness.AuditOfAsync("workflow.fan-out", flow.TargetId);
+        await flow.RunStepAgainAsync(first);
+        var afterSecond = await flow.Harness.AuditOfAsync("workflow.fan-out", flow.TargetId);
+
+        afterFirst.Should().ContainSingle();
+        afterSecond.Should().HaveCount(2, "a repeat of the step is a run of the step, and says what it found");
+        var row = JsonSerializer.Serialize(afterFirst[0].Metadata);
+        row.Should().Contain(flow.TargetName).And.Contain(first.Id.ToString()).And.Contain("\"staged\":3").And.Contain("\"existing\":0");
+        foreach (var student in students) row.Should().NotContain(student.Id.ToString());
+        afterFirst[0].TargetType.Should().Be(nameof(WorkflowDefinition));
+    }
+
+    private async Task<(ForEachAction Action, WorkflowContext Context)> DirectAsync(
+        IServiceScope scope, ForEachFlow flow, Guid parentEntry, string? tenantId = null, IContextQueryRunner? rows = null, bool undoing = false)
+    {
+        var sp = scope.ServiceProvider;
+        var session = sp.GetRequiredService<IDocumentSession>();
+        var parent = (await session.LoadAsync<Content>(parentEntry, Ct))!;
+
+        var action = new ForEachAction(
+            session, rows ?? sp.GetRequiredService<IContextQueryRunner>(), sp.GetRequiredService<ITemplateVariableExtractor>(),
+            sp.GetRequiredService<IWorkflowRunQueue>(), sp.GetRequiredService<ILogger<ForEachAction>>());
+        var context = new WorkflowContext
+        {
+            Parameters = new()
+            {
+                ["Query"] = flow.QuerySlug, ["Workflow"] = flow.TargetName,
+                ["RunId"] = Guid.NewGuid().ToString(), ["WorkflowId"] = Guid.NewGuid().ToString(),
+            },
+            Content = parent,
+            TriggerEvent = WorkflowEvents.Created,
+            EventSequence = 0,
+            TenantId = tenantId ?? TenantScopes.SlugFor(session.TenantId),
+            Undoing = undoing,
+        };
+        return (action, context);
+    }
+
+    /// <summary>Whether some session waits on the advisory lock with this key, within ten seconds.</summary>
+    private async Task<bool> WaitsOnTheLockAsync(string key)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var connection = new NpgsqlConnection(factory.ConnectionString);
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(
+                """
+                select count(*) from pg_locks
+                where locktype = 'advisory' and not granted
+                  and ((classid::bigint << 32) | objid::bigint) = hashtextextended(@key, 0)
+                """, connection);
+            command.Parameters.AddWithValue("key", key);
+            if ((long)(await command.ExecuteScalarAsync(Ct))! > 0) return true;
+
+            await Task.Delay(25, Ct);
+        }
+
+        return false;
+    }
+
+    /// <summary>A query runner that finds the ids it was given, whatever the query says.</summary>
+    private sealed class FixedRows(IReadOnlyList<Guid> ids) : IContextQueryRunner
+    {
+        public Task<QueryResult> RunAsync(QueryDefinition definition, QueryRunContext context, CancellationToken ct) =>
+            Task.FromResult(new QueryResult([.. ids.Select(_ => new Dictionary<string, object>())], null) { Ids = ids });
+
+        public Task<string?> ValidateAsync(QueryDefinition definition, QueryRunContext context, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
     }
 
     private static async Task<(string Name, Guid Id)> SecondTargetAsync(ForEachFlow flow, Action<WorkflowDefinition> shape)

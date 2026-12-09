@@ -33,12 +33,16 @@ internal static class ForEachTargets
 
     /// <summary>
     /// The most a cap can be: the most rows a saved query returns. The step reads one row more than
-    /// its cap to learn whether there are more, and a query cannot return that row at this cap, so
-    /// a result that fills it is treated as possibly cut and refused.
+    /// its cap to learn whether there are more, through the run's own row ceiling, so a cap of 1000
+    /// is a real 1000 and a query with 1001 rows is refused.
     /// </summary>
     public const int MaxCap = QueryDefinition.MaxLimit;
 
     public static bool IsForEach(WorkflowAction action) => string.Equals(action.Type, Type, StringComparison.Ordinal);
+
+    /// <summary>Whether the workflow runs on a cron schedule, which starts it with no user behind its entry.</summary>
+    public static bool RunsOnClock(WorkflowDefinition workflow) =>
+        WorkflowTriggers.Events(workflow).Contains(WorkflowEvents.Schedule, StringComparer.Ordinal);
 
     /// <summary>The cap a step names, or why it is not one. A missing or blank cap is the default.</summary>
     public static (int Cap, string? Problem) ReadCap(string? text)
@@ -58,7 +62,7 @@ internal static class ForEachTargets
             return $"The workflow '{target.Name}' has a ForEach step. A workflow a ForEach starts cannot have one, so definitions stay flat.";
         }
 
-        if (WorkflowTriggers.Events(target).Contains(WorkflowEvents.Schedule, StringComparer.Ordinal))
+        if (RunsOnClock(target))
         {
             return $"The workflow '{target.Name}' runs on a clock and has no entry, so it cannot be started for an entry.";
         }
@@ -77,11 +81,17 @@ internal static class ForEachTargets
     /// What is wrong with the ForEach steps of a workflow that is being saved, each with the field it
     /// is about. Empty when it has none or all are sound.
     /// </summary>
+    /// <param name="whole">
+    /// Every workflow the tenant will hold once this is saved, when the caller knows it: a
+    /// configuration document names its targets and parents together, and the stored workflows say
+    /// nothing about the ones the document is adding. Null reads the stored ones.
+    /// </param>
     public static async Task<List<(string Field, string Message)>> RefusalsAsync(
-        IQuerySession session, WorkflowDefinition workflow, CancellationToken ct)
+        IQuerySession session, WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct)
     {
         var found = new List<(string Field, string Message)>();
         var actions = workflow.Actions ?? [];
+        List<WorkflowDefinition>? all = null;
 
         for (var i = 0; i < actions.Count; i++)
         {
@@ -93,19 +103,38 @@ internal static class ForEachTargets
                 found.Add(($"actions[{i}]", "A ForEach step stages runs when its own run reaches it, so it is a step of the workflow and not part of a Conditional or a compensation."));
             }
 
-            if (IsForEach(action)) found.AddRange(await StepRefusalsAsync(session, workflow, action, $"actions[{i}]", ct));
+            if (!IsForEach(action)) continue;
+
+            all ??= await AllAsync(session, whole, ct);
+            found.AddRange(await StepRefusalsAsync(session, workflow, all, action, $"actions[{i}]", ct));
         }
 
-        if (Everything(workflow).Any(IsForEach))
+        if (HasForEach(workflow))
         {
-            found.AddRange(await TargetedByRefusalsAsync(session, workflow, ct));
+            found.AddRange(await AsTargetAsync(session, workflow, whole, ct));
         }
 
         return found;
     }
 
+    /// <summary>Whether the workflow has a ForEach step anywhere, a Conditional's branch and a compensation included.</summary>
+    public static bool HasForEach(WorkflowDefinition workflow) => Everything(workflow).Any(IsForEach);
+
+    /// <summary>Every workflow the tenant holds or will hold: the caller's whole set, or the stored ones.</summary>
+    private static async Task<List<WorkflowDefinition>> AllAsync(
+        IQuerySession session, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct) =>
+        whole is not null ? [.. whole] : [.. await session.Query<WorkflowDefinition>().ToListAsync(ct)];
+
+    /// <summary>The name a ForEach step starts, or empty when it names none or names one by template.</summary>
+    private static string TargetName(WorkflowAction action)
+    {
+        var name = action.Parameters?.GetValueOrDefault(WorkflowParameter)?.Trim() ?? "";
+        return name.Contains("{{", StringComparison.Ordinal) ? "" : name;
+    }
+
     private static async Task<List<(string Field, string Message)>> StepRefusalsAsync(
-        IQuerySession session, WorkflowDefinition workflow, WorkflowAction action, string field, CancellationToken ct)
+        IQuerySession session, WorkflowDefinition workflow, List<WorkflowDefinition> all,
+        WorkflowAction action, string field, CancellationToken ct)
     {
         var found = new List<(string Field, string Message)>();
         var parameters = action.Parameters ?? [];
@@ -130,7 +159,7 @@ internal static class ForEachTargets
             found.Add(($"{field}.parameters.{QueryParameter}", "The query is a saved query name: lowercase letters, digits and hyphens."));
         }
 
-        var targets = (await session.Query<WorkflowDefinition>().Where(w => w.Name == name).ToListAsync(ct)).ToList();
+        var targets = all.Where(w => string.Equals(w.Name, name, StringComparison.Ordinal)).ToList();
         if (targets.Count == 0)
         {
             found.Add(($"{field}.parameters.{WorkflowParameter}", $"No workflow named '{name}' exists in this tenant."));
@@ -156,17 +185,60 @@ internal static class ForEachTargets
             return found;
         }
 
-        // Left to the run when the query is not saved yet, as a Query step leaves it. When it is,
-        // its type has to be one the target starts for, or no run could be staged.
-        if (slug.Length > 0 && Slugs.IsValid(slug)
-            && await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt == null, ct) is { } saved
-            && !StartsFor(target, saved.ContentType))
+        if (LoopProblem(workflow, target) is { } loop)
         {
-            found.Add(($"{field}.parameters.{WorkflowParameter}",
-                $"The workflow '{name}' does not run on entries of type '{saved.ContentType}', which the query '{slug}' finds."));
+            found.Add(($"{field}.parameters.{WorkflowParameter}", loop));
+            return found;
+        }
+
+        if (await QueryTypeProblemAsync(session, target, slug, ct) is { } mismatch)
+        {
+            found.Add(($"{field}.parameters.{WorkflowParameter}", mismatch));
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Left to the run when the query is not saved yet, as a Query step leaves it. When it is, its
+    /// type has to be one the target starts for, or no run could be staged.
+    /// </summary>
+    private static async Task<string?> QueryTypeProblemAsync(
+        IQuerySession session, WorkflowDefinition target, string slug, CancellationToken ct) =>
+        slug.Length > 0 && Slugs.IsValid(slug)
+            && await session.Query<QueryDefinition>().FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt == null, ct) is { } saved
+            && !StartsFor(target, saved.ContentType)
+            ? $"The workflow '{target.Name}' does not run on entries of type '{saved.ContentType}', which the query '{slug}' finds."
+            : null;
+
+    /// <summary>
+    /// Why a workflow that fires on a created or updated entry cannot start a target that writes
+    /// entries of that type, or null. Nothing in the engine stops a workflow's own write from firing
+    /// the workflows that listen for it, so a ForEach that starts runs which write what the parent
+    /// fires on would start the next fan-out from each run, with nothing to stop it.
+    /// </summary>
+    internal static string? LoopProblem(WorkflowDefinition parent, WorkflowDefinition target)
+    {
+        var fires = WorkflowTriggers.Events(parent)
+            .Where(e => string.Equals(e, WorkflowEvents.Created, StringComparison.Ordinal) || string.Equals(e, WorkflowEvents.Updated, StringComparison.Ordinal))
+            .ToList();
+        if (fires.Count == 0) return null;
+
+        var parentTypes = WorkflowTriggers.ContentTypes(parent);
+        var written = WorkflowSaveRights.Needs(target).Select(n => n.Type?.Trim() ?? "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var shared = written.FirstOrDefault(t => t.Length > 0 && !t.Contains("{{", StringComparison.Ordinal)
+            && parentTypes.Any(p => barakoCMS.Core.ContentTypeName.Same(p, t)));
+        if (shared is not null)
+        {
+            return $"The workflow '{parent.Name}' fires on {string.Join(" or ", fires)} of '{shared}' entries, and the workflow '{target.Name}' that its ForEach step starts writes '{shared}' entries, "
+                   + "so a run could start the next one. Start a workflow that does not write the type this one fires on.";
+        }
+
+        return written.Any(t => t.Length == 0 || t.Contains("{{", StringComparison.Ordinal))
+            ? $"The workflow '{parent.Name}' fires on {string.Join(" or ", fires)} of its entries, and the workflow '{target.Name}' that its ForEach step starts writes entries of a type it does not name, "
+              + "so it could write the type this one fires on and each run could start the next. Name the type the workflow writes."
+            : null;
     }
 
     /// <summary>
@@ -190,25 +262,60 @@ internal static class ForEachTargets
         WorkflowTriggers.ContentTypes(workflow).Any(t => barakoCMS.Core.ContentTypeName.Same(t, contentType));
 
     /// <summary>
-    /// A workflow that is being saved with a ForEach of its own cannot also be the target of one, or
-    /// the definitions would no longer be flat. The step that targets it would fail at its first run;
-    /// saying so here is cheaper.
+    /// A workflow that other workflows start with a ForEach has to stay one they can start: no
+    /// ForEach of its own (definitions stay flat), no clock, nothing that reads the event that
+    /// fires it, and no write to the type a parent fires on. The step that targets it would fail at
+    /// its first run, or loop; saying so when this is saved is cheaper.
     /// </summary>
-    private static async Task<List<(string Field, string Message)>> TargetedByRefusalsAsync(
-        IQuerySession session, WorkflowDefinition workflow, CancellationToken ct)
+    internal static async Task<List<(string Field, string Message)>> AsTargetAsync(
+        IQuerySession session, WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct)
     {
         var found = new List<(string Field, string Message)>();
-        foreach (var other in await session.Query<WorkflowDefinition>().ToListAsync(ct))
+        foreach (var other in await AllAsync(session, whole, ct))
         {
-            if (other.Id == workflow.Id || string.Equals(other.Name, workflow.Name, StringComparison.Ordinal)) continue;
+            if ((workflow.Id != Guid.Empty && other.Id == workflow.Id) || string.Equals(other.Name, workflow.Name, StringComparison.Ordinal)) continue;
 
-            if ((other.Actions ?? []).Any(a => a is not null && IsForEach(a)
-                    && string.Equals(a.Parameters?.GetValueOrDefault(WorkflowParameter)?.Trim(), workflow.Name, StringComparison.Ordinal)))
+            if (!(other.Actions ?? []).Any(a => a is not null && IsForEach(a)
+                    && string.Equals(TargetName(a), workflow.Name, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            if (HasForEach(workflow))
             {
                 found.Add(("actions", $"The workflow '{other.Name}' has a ForEach step that starts this workflow, and a workflow a ForEach starts cannot have one."));
+            }
+            else if (TargetProblem(workflow) is { } problem)
+            {
+                found.Add(("actions", $"The workflow '{other.Name}' has a ForEach step that starts this workflow. {problem}"));
+            }
+            else if (LoopProblem(other, workflow) is { } loop)
+            {
+                found.Add(("actions", loop));
             }
         }
 
         return found;
     }
+
+    /// <summary>
+    /// The workflows with a ForEach step that starts the one named, for a delete or a rename to
+    /// refuse. Read from the stored definitions.
+    /// </summary>
+    internal static async Task<List<string>> ParentsOfAsync(
+        IQuerySession session, string name, Guid except, CancellationToken ct) =>
+        [.. (await session.Query<WorkflowDefinition>().ToListAsync(ct))
+            .Where(w => w.Id != except
+                && (w.Actions ?? []).Any(a => a is not null && IsForEach(a) && string.Equals(TargetName(a), name, StringComparison.Ordinal)))
+            .Select(w => w.Name)
+            .Order(StringComparer.Ordinal)];
+
+    /// <summary>The sentence that refuses a delete or a rename of a workflow some ForEach starts, naming the parents.</summary>
+    internal static string StartedByRefusal(string name, IReadOnlyList<string> parents, string verb) =>
+        $"The workflow '{name}' cannot be {verb}: a ForEach step of {string.Join(", ", parents.Select(p => $"'{p}'"))} starts it. "
+        + "Change that step first.";
+
+    /// <summary>The names of the workflows this one starts with a ForEach, each once.</summary>
+    internal static List<string> TargetsOf(WorkflowDefinition workflow) =>
+        [.. (workflow.Actions ?? []).Where(a => a is not null && IsForEach(a)).Select(TargetName).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal)];
 }

@@ -320,8 +320,10 @@ internal sealed class WorkflowRunQueue(
         var wanted = entries.DistinctBy(e => e.RunId).ToList();
         if (wanted.Count == 0) return default;
 
-        // Looked up first so a repeat of a step that already staged everything inserts nothing and
-        // throws nothing. The insert below still absorbs a run that appears after this read.
+        // An optimisation, not what makes a repeat safe: a repeat of a step that already staged
+        // everything would reach the same counts through the insert below, after a failed save and
+        // one insert at a time. Looked up first, it inserts nothing. The insert below still absorbs a
+        // run that appears after this read, and is what the counts rest on.
         var ids = wanted.Select(e => e.RunId).ToArray();
         var there = (await session.Query<WorkflowRun>().Where(r => r.Id.IsOneOf(ids)).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
 

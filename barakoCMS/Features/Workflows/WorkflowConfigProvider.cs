@@ -91,6 +91,12 @@ internal sealed class WorkflowConfigProvider(
         var stored = (await session.Query<WorkflowDefinition>().ToListAsync(ct)).GroupBy(w => w.Name, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
 
+        // What the tenant would hold after the apply: the document's workflows, which a ForEach may
+        // start from the same document, and the module-owned ones it leaves alone. The stored ones
+        // alone would refuse a parent and its target sent together, as the target is not stored yet.
+        var whole = DocumentWorkflows(desired);
+        whole.AddRange(stored.Where(entry => !desired.ContainsKey(entry.Key)).SelectMany(entry => entry.Value).Where(w => w.OwnerModule is not null));
+
         foreach (var (name, document) in desired.OrderBy(d => d.Key, StringComparer.Ordinal))
         {
             stored.TryGetValue(name, out var held);
@@ -100,7 +106,7 @@ internal sealed class WorkflowConfigProvider(
                 continue;
             }
 
-            if (await ResolveAsync(name, document, errors, ct) is not { } workflow)
+            if (await ResolveAsync(name, document, errors, whole, ct) is not { } workflow)
             {
                 continue;
             }
@@ -109,7 +115,7 @@ internal sealed class WorkflowConfigProvider(
             // workflow creates and moves. The host's own file (no caller) is the operator's to trust.
             if (caller.Principal is { } who)
             {
-                var missing = await WorkflowSaveRights.MissingAsync(session, permissions, registry, who, workflow, ct, sensitivity);
+                var missing = await WorkflowSaveRights.MissingAsync(session, permissions, registry, who, workflow, ct, sensitivity, whole);
                 if (missing.Count > 0)
                 {
                     errors.AddRange(missing.Select(m => $"'{name}': {m}"));
@@ -147,7 +153,15 @@ internal sealed class WorkflowConfigProvider(
         var errors = new List<string>();
         var actor = caller.Principal ?? new ClaimsPrincipal();
 
-        foreach (var change in plan.Changes)
+        // The workflows after this apply, so a ForEach finds a target that is stored in this same
+        // apply, and not yet visible to a query. Targets are written before the workflows that start
+        // them, and deletes last.
+        var changed = plan.Changes.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        var whole = DocumentWorkflows(plan.Changes.Where(c => c.Desired is not null).ToDictionary(c => c.Key, c => c.Desired!.Value, StringComparer.Ordinal));
+        whole.AddRange((await session.Query<WorkflowDefinition>().ToListAsync(ct)).Where(w => !changed.Contains(w.Name)));
+        var parents = whole.Where(ForEachTargets.HasForEach).Select(w => w.Name).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var change in plan.Changes.OrderBy(c => c.Desired is null ? 2 : parents.Contains(c.Key) ? 1 : 0))
         {
             var current = await session.Query<WorkflowDefinition>().FirstOrDefaultAsync(w => w.Name == change.Key, ct);
 
@@ -161,7 +175,7 @@ internal sealed class WorkflowConfigProvider(
                 continue;
             }
 
-            if (await ResolveAsync(change.Key, document, errors, ct) is not { } workflow)
+            if (await ResolveAsync(change.Key, document, errors, whole, ct) is not { } workflow)
             {
                 continue;
             }
@@ -229,29 +243,15 @@ internal sealed class WorkflowConfigProvider(
     }
 
     /// <summary>The document as the definition it would store, checked the way the create endpoint checks one.</summary>
-    private async Task<WorkflowDefinition?> ResolveAsync(string name, JsonElement document, List<string> errors, CancellationToken ct)
+    private async Task<WorkflowDefinition?> ResolveAsync(
+        string name, JsonElement document, List<string> errors, IReadOnlyList<WorkflowDefinition> whole, CancellationToken ct)
     {
         if (ConfigJson.Read<WorkflowConfig>(name, document, errors) is not { } config)
         {
             return null;
         }
 
-        var workflow = new WorkflowDefinition
-        {
-            Name = name,
-            TriggerContentTypes = config.TriggerContentTypes ?? [],
-            TriggerEvents = config.TriggerEvents ?? [],
-            Conditions = config.Conditions ?? [],
-            Actions = (config.Actions ?? []).Where(a => a is not null).ToList(),
-            Enabled = config.Enabled,
-            DateSchedule = config.DateSchedule is { } schedule ? Copy(schedule) : null,
-            NotifyRoleOnFailure = string.IsNullOrWhiteSpace(config.NotifyRoleOnFailure) ? null : config.NotifyRoleOnFailure,
-        };
-        CopyCronSchedule(config, workflow);
-        foreach (var action in workflow.Actions)
-        {
-            action.Parameters ??= [];
-        }
+        var workflow = Build(name, config);
 
         if (workflow.Actions.Any(a => WebhookSigning.HasCredential(a.Type, a.Parameters)))
         {
@@ -273,11 +273,23 @@ internal sealed class WorkflowConfigProvider(
         }
 
         WorkflowTriggers.Normalise(workflow);
-        var validation = await validator.ValidateAsync(workflow, ct);
+        var validation = await validator.ValidateAsync(workflow, whole, ct);
         if (!validation.IsValid)
         {
             errors.AddRange(validation.Errors.Select(e => $"'{name}': {e.Field}: {e.Message}"));
             return null;
+        }
+
+        // A workflow that a ForEach in the document starts has to stay one it can start. The
+        // validator asks this only of a workflow that has a ForEach itself.
+        if (!ForEachTargets.HasForEach(workflow))
+        {
+            var asTarget = await ForEachTargets.AsTargetAsync(session, workflow, whole, ct);
+            if (asTarget.Count > 0)
+            {
+                errors.AddRange(asTarget.Select(e => $"'{name}': {e.Field}: {e.Message}"));
+                return null;
+            }
         }
 
         if (workflow.DateSchedule is not null)
@@ -297,6 +309,59 @@ internal sealed class WorkflowConfigProvider(
         workflow.TriggerEvent = string.Empty;
         WorkflowTriggers.Normalise(workflow);
         return workflow;
+    }
+
+    /// <summary>The document's workflow as the definition it describes, before anything is checked.</summary>
+    private static WorkflowDefinition Build(string name, WorkflowConfig config)
+    {
+        var workflow = new WorkflowDefinition
+        {
+            Name = name,
+            TriggerContentTypes = config.TriggerContentTypes ?? [],
+            TriggerEvents = config.TriggerEvents ?? [],
+            Conditions = config.Conditions ?? [],
+            Actions = (config.Actions ?? []).Where(a => a is not null).ToList(),
+            Enabled = config.Enabled,
+            DateSchedule = config.DateSchedule is { } schedule ? Copy(schedule) : null,
+            NotifyRoleOnFailure = string.IsNullOrWhiteSpace(config.NotifyRoleOnFailure) ? null : config.NotifyRoleOnFailure,
+        };
+        CopyCronSchedule(config, workflow);
+        foreach (var action in workflow.Actions)
+        {
+            action.Parameters ??= [];
+        }
+
+        return workflow;
+    }
+
+    /// <summary>
+    /// The workflows a document carries, as they would be stored, for the checks of one workflow that
+    /// need to see the others. Not validated: each is checked on its own, and one that cannot be
+    /// read is left out here and refused there.
+    /// </summary>
+    private static List<WorkflowDefinition> DocumentWorkflows(IReadOnlyDictionary<string, JsonElement> documents)
+    {
+        var found = new List<WorkflowDefinition>();
+        foreach (var (name, document) in documents.OrderBy(d => d.Key, StringComparer.Ordinal))
+        {
+            if (ConfigJson.Read<WorkflowConfig>(name, document, []) is not { } config) continue;
+
+            var workflow = Build(name, config);
+            if (workflow.DateSchedule is { } due)
+            {
+                workflow.TriggerContentTypes = [due.ContentType];
+                workflow.TriggerEvents = [WorkflowEvents.Created];
+                workflow = Scheduled(name, workflow);
+            }
+            else
+            {
+                WorkflowTriggers.Normalise(workflow);
+            }
+
+            found.Add(workflow);
+        }
+
+        return found;
     }
 
     /// <summary>

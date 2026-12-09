@@ -19,7 +19,8 @@ internal sealed class StepQueryRunner(
     IQuerySession session,
     IContextQueryRunner runner,
     ITemplateVariableExtractor variables,
-    ILogger logger)
+    ILogger logger,
+    string step = "Query")
 {
     /// <summary>The slug parameter both steps use.</summary>
     public const string SlugParameter = "Query";
@@ -30,9 +31,11 @@ internal sealed class StepQueryRunner(
     /// <summary>
     /// Runs the step's saved query. <paramref name="shape"/> changes the definition after it is
     /// loaded and before it is bound, for a step that needs a different limit than the one saved.
+    /// <paramref name="rowCeiling"/> lets that limit go past the most a query returns, by the one row
+    /// a step reads to learn whether its result is cut.
     /// </summary>
     public async Task<Ran> RunAsync(
-        WorkflowContext context, Func<QueryDefinition, QueryDefinition>? shape, CancellationToken ct)
+        WorkflowContext context, Func<QueryDefinition, QueryDefinition>? shape, CancellationToken ct, int? rowCeiling = null)
     {
         var (loaded, slug, refused) = await LoadAsync(context, ct);
         if (refused is not null) return new Ran(slug, null, null, refused);
@@ -52,12 +55,12 @@ internal sealed class StepQueryRunner(
         try
         {
             result = await runner.RunAsync(
-                definition, new QueryRunContext(values) { AsActor = true, Actor = actor }, ct);
+                definition, new QueryRunContext(values) { AsActor = true, Actor = actor, RowCeiling = rowCeiling }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The type only. The text of an exception can carry the values the query was given.
-            logger.LogWarning("Query step '{Slug}' failed with {Error}", slug, ex.GetType().Name);
+            logger.LogWarning("{Step} step '{Slug}' failed with {Error}", step, slug, ex.GetType().Name);
             return new Ran(slug, definition, null, WorkflowActionResult.Failure($"Query '{slug}' could not be run: {ex.GetType().Name}."));
         }
 
