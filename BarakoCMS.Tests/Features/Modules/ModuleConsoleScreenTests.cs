@@ -23,7 +23,7 @@ public class ModuleConsoleScreenTests
     private const string Prefix = "/api/reports";
 
     private static ModuleCatalogueEntry Build(ScreenModule module, List<string> warnings, bool enabled = true)
-        => ModuleCatalogue.Of([module], enabled ? [module] : [], warnings.Add, FieldTypeRegistry.IsKnownType).Entries.Single();
+        => ModuleCatalogue.Of([module], enabled ? [module] : [], warnings.Add, FieldTypeRegistry.CanonicalName).Entries.Single();
 
     private static (IReadOnlyList<ModuleScreen> Screens, List<string> Warnings) Run(params ModuleScreen[] screens)
     {
@@ -335,6 +335,111 @@ public class ModuleConsoleScreenTests
 
         warnings.Should().ContainSingle();
         warnings[0].Any(char.IsControl).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("/api/Auth/login")]
+    [InlineData("/api/AUTH")]
+    [InlineData("/API/auth/login")]
+    public void An_action_path_under_auth_in_any_case_drops_the_screen_even_under_a_matching_prefix(string path)
+    {
+        var warnings = new List<string>();
+        var module = new ScreenModule(path, [], WithAction("POST", path), Good("plain"));
+
+        var entry = Build(module, warnings);
+
+        entry.Screens.Should().ContainSingle().Which.Slug.Should().Be("plain");
+        warnings.Should().Contain(w => w.Contains("'settle'"));
+    }
+
+    [Fact]
+    public void A_route_prefix_under_api_auth_in_mixed_case_is_ignored()
+    {
+        var warnings = new List<string>();
+        var module = new ScreenModule("/api/Auth/x", [], WithAction("POST", "/api/Auth/x/login"), Good("plain"));
+
+        var entry = Build(module, warnings);
+
+        entry.Screens.Should().ContainSingle().Which.Slug.Should().Be("plain");
+        warnings.Should().Contain(w => w.Contains("route prefix ignored"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/")]
+    [InlineData("/api")]
+    public void A_route_prefix_that_is_not_a_path_under_api_is_ignored_and_screens_naming_routes_drop(string prefix)
+    {
+        var warnings = new List<string>();
+        var module = new ScreenModule(prefix, [], WithAction("POST", "/api/reports/settle"), Good("plain"));
+
+        var entry = Build(module, warnings);
+
+        entry.Screens.Should().ContainSingle().Which.Slug.Should().Be("plain");
+        warnings.Should().Contain(w => w.Contains("route prefix ignored"));
+        warnings.Should().Contain(w => w.Contains("'settle'"));
+    }
+
+    [Fact]
+    public void A_field_type_is_returned_in_the_registry_spelling()
+    {
+        var screen = Good() with
+        {
+            Fields = [new ModuleScreenField("Qty", "Integer"), new ModuleScreenField("Name", "STRING"), new ModuleScreenField("On", "boolean")],
+        };
+
+        var (screens, warnings) = Run(screen);
+
+        warnings.Should().BeEmpty();
+        screens.Should().ContainSingle().Which.Fields.Select(f => f.Type).Should().Equal("int", "string", "bool");
+    }
+
+    [Fact]
+    public void Fifty_fields_are_kept_and_fifty_one_drop_the_screen()
+    {
+        ModuleScreenField[] Fields(int n) => Enumerable.Range(0, n).Select(i => new ModuleScreenField($"F{i}", "string")).ToArray();
+
+        Run(Good() with { Fields = Fields(50) }).Screens.Should().ContainSingle();
+        var (screens, warnings) = Run(Good() with { Fields = Fields(51) });
+
+        screens.Should().BeEmpty();
+        warnings.Should().ContainSingle().Which.Should().Contain("at most 50 fields");
+    }
+
+    [Fact]
+    public void Ten_actions_are_kept_and_eleven_drop_the_screen()
+    {
+        ModuleScreen WithActions(int n) => new(ModuleScreenKind.Form, "settle", "Settle", "view_reports")
+        {
+            Fields = [new ModuleScreenField("Note", "text")],
+            Actions = Enumerable.Range(0, n).Select(i => new ModuleScreenAction($"a{i}", "Go", "POST", $"/api/reports/a{i}")).ToArray(),
+        };
+
+        Run(WithActions(10)).Screens.Should().ContainSingle();
+        var (screens, warnings) = Run(WithActions(11));
+
+        screens.Should().BeEmpty();
+        warnings.Should().ContainSingle().Which.Should().Contain("at most 10 actions");
+    }
+
+    [Fact]
+    public void Twelve_screens_are_kept_and_the_thirteenth_is_dropped_with_a_warning()
+    {
+        var (screens, warnings) = Run(Enumerable.Range(1, 13).Select(i => Good($"s{i}")).ToArray());
+
+        screens.Select(s => s.Slug).Should().Equal(Enumerable.Range(1, 12).Select(i => $"s{i}"));
+        warnings.Should().ContainSingle().Which.Should().Contain("'s13'").And.Contain("at most 12 screens");
+    }
+
+    [Fact]
+    public void The_length_bounds_on_slug_title_and_capability_are_inclusive()
+    {
+        Run(Good(new string('a', 40))).Screens.Should().ContainSingle();
+        Run(Good(new string('a', 41))).Screens.Should().BeEmpty();
+        Run(Good() with { Title = new string('t', 60) }).Screens.Should().ContainSingle();
+        Run(Good() with { Title = new string('t', 61) }).Screens.Should().BeEmpty();
+        Run(Good(capability: new string('c', 60))).Screens.Should().ContainSingle();
+        Run(Good(capability: new string('c', 61))).Screens.Should().BeEmpty();
     }
 
     private sealed class ThrowingModule : IBarakoModule

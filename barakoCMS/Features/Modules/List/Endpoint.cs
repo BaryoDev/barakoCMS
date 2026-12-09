@@ -75,7 +75,9 @@ internal sealed class Endpoint(
 
     /// <summary>
     /// The screens of an enabled module whose capability the caller holds. The answer for a name is
-    /// asked once per request, since several modules may name the same capability.
+    /// asked once per request, since several modules may name the same capability. Sorted by the
+    /// declared order, then renumbered 0 to n-1 among what the caller sees, so a gap in the numbers
+    /// does not show that a screen was left out.
     /// </summary>
     private async Task<IReadOnlyList<ModuleScreenSummary>> VisibleScreensAsync(
         ModuleCatalogueEntry entry, Dictionary<string, bool> held, CancellationToken ct)
@@ -86,7 +88,7 @@ internal sealed class Endpoint(
             return visible;
         }
 
-        foreach (var screen in entry.Screens)
+        foreach (var screen in entry.Screens.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s))
         {
             if (!held.TryGetValue(screen.Capability, out var allowed))
             {
@@ -96,7 +98,7 @@ internal sealed class Endpoint(
 
             if (allowed)
             {
-                visible.Add(ModuleScreenSummary.From(screen));
+                visible.Add(ModuleScreenSummary.From(screen, visible.Count));
             }
         }
 

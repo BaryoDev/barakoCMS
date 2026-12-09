@@ -6218,7 +6218,7 @@
             "type": "string"
           },
           "order": {
-            "description": "Order.",
+            "description": "The position among the screens this caller sees, 0 to n-1 in array order. Not the declared\nOrder, so a gap does not show a hidden screen.",
             "format": "int32",
             "type": "integer"
           },
@@ -6299,7 +6299,7 @@
             "type": "string"
           },
           "screens": {
-            "description": "The console screens the module declared and core accepted, and only those whose capability the\ncaller holds, ordered by position. Empty when the module is not enabled or declares none.",
+            "description": "The console screens the module declared and core accepted, and only those whose capability the\ncaller holds, ordered by their declared position. Empty when the module is not enabled or declares none.",
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSummary"
             },

@@ -303,6 +303,15 @@ public class ModuleConsoleCardTests
         Run(Card(route: "/api/authors/top")).Cards.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("/api/Auth/methods")]
+    [InlineData("/api/AUTH")]
+    [InlineData("/api/aUtH/login")]
+    public void A_route_under_api_auth_in_any_case_is_dropped(string route)
+    {
+        Run(Card(route: route)).Cards.Should().BeEmpty();
+    }
+
     [Fact]
     public void A_title_padded_with_spaces_is_kept_trimmed_at_sixty_characters()
     {

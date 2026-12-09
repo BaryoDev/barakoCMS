@@ -171,6 +171,13 @@ public static class FieldTypeRegistry
         !string.IsNullOrWhiteSpace(type) && Lookup.ContainsKey(type);
 
     /// <summary>
+    /// The canonical spelling of a known field type, with an alias or a different case resolved
+    /// (<c>Integer</c> gives <c>int</c>), or null when the type is not known.
+    /// </summary>
+    internal static string? CanonicalName(string? type) =>
+        IsKnownType(type) ? Lookup[type!].Name : null;
+
+    /// <summary>
     /// Does <paramref name="value"/> conform to <paramref name="type"/>? Returns
     /// false for an unknown type. Null handling (required vs optional) is the
     /// caller's concern — this only judges a present value.

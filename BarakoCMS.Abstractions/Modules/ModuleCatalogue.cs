@@ -46,7 +46,8 @@ internal sealed partial class ModuleCatalogue
     [GeneratedRegex(@"\A/api/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\z", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex CardRoutePattern();
 
-    [GeneratedRegex(@"\A/api/auth(/|\z)", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    // Routing ignores case, so the auth route check does too.
+    [GeneratedRegex(@"\A/api/auth(/|\z)", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex AuthRoutePattern();
 
     private static bool IsUnsafeChar(char c) => char.IsControl(c)
@@ -56,7 +57,7 @@ internal sealed partial class ModuleCatalogue
         IEnumerable<IBarakoModule> seen,
         IEnumerable<IBarakoModule> enabled,
         Action<string>? warn = null,
-        Func<string, bool>? isFieldType = null)
+        Func<string, string?>? canonicalFieldType = null)
     {
         var running = new HashSet<IBarakoModule>(enabled, ReferenceEqualityComparer.Instance);
         CheckSectionNames(running);
@@ -72,7 +73,7 @@ internal sealed partial class ModuleCatalogue
                 Description = m.Description,
                 Glyph = m.Glyph,
                 Cards = running.Contains(m) ? ValidateCards(m, warn) : [],
-                Screens = running.Contains(m) ? ValidateScreens(m, warn, isFieldType) : [],
+                Screens = running.Contains(m) ? ValidateScreens(m, warn, canonicalFieldType) : [],
             })
             .ToArray());
     }

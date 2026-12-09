@@ -68,7 +68,7 @@ public sealed record ModuleScreenField(string Name, string Type, string? Label =
 /// <param name="Path">
 /// A path under <see cref="IBarakoModule.ConsoleRoutePrefix"/>: <c>/api/</c> segments of letters,
 /// digits, hyphens and underscores, where a segment may also be a <c>{name}</c> placeholder. At most
-/// 200 characters. No query, no <c>..</c>, no scheme, no host, and never under <c>/api/auth</c>.
+/// 200 characters. No query, no <c>..</c>, no scheme, no host, and never under <c>/api/auth</c> (the auth route check ignores case).
 /// </param>
 public sealed record ModuleScreenAction(string Name, string Label, string Method, string Path);
 

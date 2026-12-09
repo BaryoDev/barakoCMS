@@ -238,20 +238,25 @@ plus init properties:
   the screen. Names are unique within the screen.
 - `Actions`: up to 10 of `ModuleScreenAction(Name, Label, Method, Path)`. `Method` is `POST`, `PUT`,
   `PATCH` or `DELETE`. `Path` is `/api/` segments, where a segment may be a `{name}` placeholder, at
-  most 200 characters, never under `/api/auth`.
+  most 200 characters, never under `/api/auth` (the auth route check ignores case).
 - `Order`: nav position, 0 or more, lower first. Ties keep declared order.
 
 What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
 least one field and either a `ContentType` to save to or at least one action.
 
 Override `ConsoleRoutePrefix` (for example `/api/reports`) to say where your own routes live. Every
-action `Path` and a screen `Route` must be at that prefix or under it, so a screen can only point the
-console at your module's own endpoints. A module with no prefix can declare no action and no route.
+action `Path` and a screen `Route` must be at that prefix or under it. Core does not check that the
+prefix is yours, and does not list core's own routes to keep it away from them: a module is installed
+code, the console calls the route with the caller's own token, and the route's own permission check
+decides. A module with no prefix can declare no action and no route.
 
 Core checks these rules when it builds the module list. A screen that breaks one is dropped and a
 warning names the module, the slug and the reason. The module's other screens and cards still show. At
 most 12 screens per module are kept. `GET /api/modules` lists `screens` for an enabled module, only the
-ones whose capability the caller holds, and `[]` for a module with none. Adding the two members does
+ones whose capability the caller holds, in the order you declared with `Order`, and `[]` for a module
+with none. The `order` in the answer is renumbered 0 to n-1 among the screens the caller sees, so a gap
+does not show that another screen exists. A field `Type` is returned in the field type registry's own
+spelling (`Integer` comes back as `int`). Adding the two members does
 not move `ModuleContract.Version`.
 
 ```csharp

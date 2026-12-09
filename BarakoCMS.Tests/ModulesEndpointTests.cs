@@ -66,13 +66,19 @@ public class ModulesEndpointTests
                                 {
                                     ContentType = "probe-report",
                                     Fields = [new ModuleScreenField("Title", "string", "Report title"), new ModuleScreenField("Amount", "money")],
+                                    Order = 2,
+                                },
+                                new ModuleScreen(ModuleScreenKind.Detail, "audit", "Audit", ManageScreens)
+                                {
+                                    ContentType = "probe-report",
+                                    Fields = [new ModuleScreenField("Title", "string")],
                                     Order = 1,
                                 },
                                 new ModuleScreen(ModuleScreenKind.Form, "settle", "Settle", ManageScreens)
                                 {
                                     Fields = [new ModuleScreenField("Note", "text")],
                                     Actions = [new ModuleScreenAction("settle", "Settle now", "POST", "/api/zulu/settle/{id}")],
-                                    Order = 2,
+                                    Order = 5,
                                 },
                             ],
                         },
@@ -212,11 +218,31 @@ public class ModulesEndpointTests
         var viewer = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewScreens);
         var manager = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewScreens, ManageScreens);
 
+        var viewerBody = await (await viewer.GetAsync("/api/modules", TestContext.Current.CancellationToken)).Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         var viewerScreens = ScreensOf(await ItemsAsync(await viewer.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
         var managerScreens = ScreensOf(await ItemsAsync(await manager.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
 
-        viewerScreens.Select(s => s.GetProperty("slug").GetString()).Should().Equal(["reports"], "the viewer lacks the capability the settle screen names");
-        managerScreens.Select(s => s.GetProperty("slug").GetString()).Should().Equal(["reports", "settle"]);
+        viewerScreens.Select(s => s.GetProperty("slug").GetString()).Should().Equal(["reports"], "the viewer lacks the capability the audit and settle screens name");
+        managerScreens.Select(s => s.GetProperty("slug").GetString()).Should().Equal(["audit", "reports", "settle"], "sorted by the declared order");
+
+        // Nothing in the answer says a hidden screen exists: not its slug, not the capability it names.
+        viewerBody.Should().NotContain(ManageScreens).And.NotContain("\"audit\"").And.NotContain("\"settle\"");
+        viewerScreens.Concat(managerScreens).Select(s => s.EnumerateObject().Select(p => p.Name))
+            .Should().OnlyContain(names => !names.Contains("capability"));
+    }
+
+    [Fact]
+    public async Task The_order_is_renumbered_among_the_screens_the_caller_sees_so_a_gap_shows_nothing()
+    {
+        var viewer = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules, ViewScreens);
+        var admin = await AdminClientFor(HostWithModules());
+
+        var viewerScreens = ScreensOf(await ItemsAsync(await viewer.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
+        var adminScreens = ScreensOf(await ItemsAsync(await admin.GetAsync("/api/modules", TestContext.Current.CancellationToken)), Zulu);
+
+        viewerScreens.Should().ContainSingle();
+        viewerScreens[0].GetProperty("order").GetInt32().Should().Be(0, "it was declared 2, and the screens before it are not the viewer's to know about");
+        adminScreens.Select(s => s.GetProperty("order").GetInt32()).Should().Equal(0, 1, 2);
     }
 
     [Fact]
@@ -237,7 +263,7 @@ public class ModulesEndpointTests
 
         var items = await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken));
 
-        var screens = ScreensOf(items, Zulu);
+        var screens = ScreensOf(items, Zulu).Where(s => s.GetProperty("slug").GetString() != "audit").ToArray();
         screens.Should().HaveCount(2);
         screens[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
             ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order"]);

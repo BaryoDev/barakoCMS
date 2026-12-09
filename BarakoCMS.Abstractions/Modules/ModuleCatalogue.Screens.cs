@@ -27,10 +27,12 @@ internal sealed partial class ModuleCatalogue
     /// <summary>
     /// The screens that pass the rules on <see cref="ModuleScreen"/>, ordered by position and then by
     /// declaration. A broken screen is dropped and reported by module name and slug, with control
-    /// characters removed and the text cut, since the module wrote it.
+    /// characters removed and the text cut, since the module wrote it. A field type is kept in the
+    /// canonical spelling <paramref name="canonicalFieldType"/> gives, so an alias or a different case
+    /// reaches the console as the registry writes it.
     /// </summary>
     private static IReadOnlyList<ModuleScreen> ValidateScreens(
-        IBarakoModule module, Action<string>? warn, Func<string, bool>? isFieldType)
+        IBarakoModule module, Action<string>? warn, Func<string, string?>? canonicalFieldType)
     {
         var name = Clean(module.Name, 80);
         var kept = new List<ModuleScreen>();
@@ -51,7 +53,7 @@ internal sealed partial class ModuleCatalogue
                     continue;
                 }
 
-                var problem = Problem(screen, slugs, prefix, isFieldType)
+                var problem = Problem(screen, slugs, prefix, canonicalFieldType)
                     ?? (kept.Count >= MaxScreensPerModule ? $"a module keeps at most {MaxScreensPerModule} screens" : null);
                 if (problem is not null)
                 {
@@ -60,7 +62,7 @@ internal sealed partial class ModuleCatalogue
                 }
 
                 slugs.Add(screen.Slug);
-                kept.Add(Trimmed(screen));
+                kept.Add(Trimmed(screen, canonicalFieldType));
             }
         }
         catch (Exception ex)
@@ -72,10 +74,12 @@ internal sealed partial class ModuleCatalogue
         return kept.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
     }
 
-    private static ModuleScreen Trimmed(ModuleScreen screen) => screen with
+    private static ModuleScreen Trimmed(ModuleScreen screen, Func<string, string?>? canonicalFieldType) => screen with
     {
         Title = screen.Title.Trim(),
-        Fields = (screen.Fields ?? []).Select(f => f with { Label = f.Label?.Trim() }).ToArray(),
+        Fields = (screen.Fields ?? [])
+            .Select(f => f with { Type = canonicalFieldType?.Invoke(f.Type) ?? f.Type, Label = f.Label?.Trim() })
+            .ToArray(),
         Actions = (screen.Actions ?? []).Select(a => a with { Label = a.Label.Trim() }).ToArray(),
     };
 
@@ -96,11 +100,11 @@ internal sealed partial class ModuleCatalogue
     }
 
     private static string? Problem(
-        ModuleScreen screen, HashSet<string> slugs, string? prefix, Func<string, bool>? isFieldType)
+        ModuleScreen screen, HashSet<string> slugs, string? prefix, Func<string, string?>? canonicalFieldType)
     {
         return IdentityProblem(screen, slugs)
             ?? SourceProblem(screen, prefix)
-            ?? FieldsProblem(screen.Fields ?? [], isFieldType)
+            ?? FieldsProblem(screen.Fields ?? [], canonicalFieldType)
             ?? ActionsProblem(screen.Actions ?? [], prefix)
             ?? KindProblem(screen);
     }
@@ -155,7 +159,7 @@ internal sealed partial class ModuleCatalogue
         return null;
     }
 
-    private static string? FieldsProblem(IReadOnlyList<ModuleScreenField> fields, Func<string, bool>? isFieldType)
+    private static string? FieldsProblem(IReadOnlyList<ModuleScreenField> fields, Func<string, string?>? canonicalFieldType)
     {
         if (fields.Count > MaxScreenFields)
         {
@@ -175,7 +179,7 @@ internal sealed partial class ModuleCatalogue
                 return $"the field '{Clean(field.Name, 60)}' appears twice";
             }
 
-            if (string.IsNullOrEmpty(field.Type) || (isFieldType is not null && !isFieldType(field.Type)))
+            if (string.IsNullOrEmpty(field.Type) || (canonicalFieldType is not null && canonicalFieldType(field.Type) is null))
             {
                 return $"the field '{field.Name}' has an unknown field type '{Clean(field.Type, 40)}'";
             }

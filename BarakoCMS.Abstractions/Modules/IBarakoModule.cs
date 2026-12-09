@@ -122,10 +122,12 @@ public interface IBarakoModule
     /// The path prefix this module's own routes live under, such as <c>/api/feature-flags</c>. Optional.
     /// </summary>
     /// <remarks>
-    /// A screen action or a screen <see cref="ModuleScreen.Route"/> must sit at or under it, so a
-    /// screen can only point the console at this module's own endpoints. Without a prefix a module's
-    /// screens can name no action and no route. <c>/api/</c> and one or more segments of letters,
-    /// digits, hyphens and underscores, never under <c>/api/auth</c>. The default is null.
+    /// A screen action or a screen <see cref="ModuleScreen.Route"/> must sit at or under it. Core does
+    /// not check that the prefix is yours, and does not list core's own routes to keep it away from
+    /// them: a module is installed code, the console calls the route with the caller's own token, and
+    /// the route's own permission check decides. Without a prefix a module's screens can name no
+    /// action and no route. <c>/api/</c> and one or more segments of letters, digits, hyphens and
+    /// underscores, never under <c>/api/auth</c> (the auth route check ignores case). The default is null.
     /// </remarks>
     string? ConsoleRoutePrefix => null;
 

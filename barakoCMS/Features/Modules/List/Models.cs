@@ -49,7 +49,7 @@ internal sealed class ListModulesRequest : ListRequest;
 /// </param>
 /// <param name="Screens">
 /// The console screens the module declared and core accepted, and only those whose capability the
-/// caller holds, ordered by position. Empty when the module is not enabled or declares none.
+/// caller holds, ordered by their declared position. Empty when the module is not enabled or declares none.
 /// </param>
 internal sealed record ModuleSummary(
     string Name,
@@ -85,7 +85,10 @@ internal sealed record ModuleCardSummary(string Id, string Title, string Route, 
 /// <param name="Route"><see cref="barakoCMS.Modules.ModuleScreen.Route"/>, or null.</param>
 /// <param name="Fields">The fields, by field type registry name.</param>
 /// <param name="Actions">The calls a person can make from the screen.</param>
-/// <param name="Order"><see cref="barakoCMS.Modules.ModuleScreen.Order"/>.</param>
+/// <param name="Order">
+/// The position among the screens this caller sees, 0 to n-1 in array order. Not the declared
+/// <see cref="barakoCMS.Modules.ModuleScreen.Order"/>, so a gap does not show a hidden screen.
+/// </param>
 internal sealed record ModuleScreenSummary(
     string Kind,
     string Slug,
@@ -96,7 +99,7 @@ internal sealed record ModuleScreenSummary(
     IReadOnlyList<ModuleScreenActionSummary> Actions,
     int Order)
 {
-    public static ModuleScreenSummary From(barakoCMS.Modules.ModuleScreen screen) => new(
+    public static ModuleScreenSummary From(barakoCMS.Modules.ModuleScreen screen, int position) => new(
         screen.Kind,
         screen.Slug,
         screen.Title,
@@ -104,7 +107,7 @@ internal sealed record ModuleScreenSummary(
         screen.Route,
         screen.Fields.Select(f => new ModuleScreenFieldSummary(f.Name, f.Type, f.Label)).ToArray(),
         screen.Actions.Select(a => new ModuleScreenActionSummary(a.Name, a.Label, a.Method, a.Path)).ToArray(),
-        screen.Order);
+        position);
 }
 
 /// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
