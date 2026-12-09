@@ -40,6 +40,14 @@ internal class Response
     public string? Email { get; set; }
 
     /// <summary>
+    /// On device approval, a random value that goes with the emailed code. Send it back as
+    /// <c>approvalChallenge</c> to /api/auth/otp/verify. A tenant that does not allow sign-in codes
+    /// spends the approval code only with it, so the mailbox alone is not enough. Returned only
+    /// after the correct password was supplied, and never stored: the server keeps its hash.
+    /// </summary>
+    public string? ApprovalChallenge { get; set; }
+
+    /// <summary>
     /// True when the password was correct but the account has MFA enabled: no tokens are issued. The
     /// client collects a TOTP/recovery code and calls /api/auth/mfa/verify with <see cref="MfaChallengeToken"/>.
     /// </summary>

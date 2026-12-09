@@ -104,7 +104,7 @@ internal static class CoreTenantDocuments
         catalog.NotTenantOwned<User>(Core, "one row per person across every tenant; a tenant's hold on a person is its Membership row");
         catalog.NotTenantOwned<RefreshToken>(Core, "a sign-in session of a user, not of a tenant");
         catalog.NotTenantOwned<RevokedToken>(Core, "a revoked token id, which is revoked everywhere");
-        catalog.NotTenantOwned<OtpCode>(Core, "a code sent to an email address, before any tenant is chosen");
+        catalog.NotTenantOwned<OtpCode>(Core, "a code sent to an email address, kept for ten minutes. It names the tenant it was issued in, only to refuse it elsewhere, and expires on its own");
         catalog.NotTenantOwned<MfaSecret>(Core, "a second factor belongs to the person, like the user row");
         catalog.NotTenantOwned<SystemSetting>(Core, "a deployment setting, one set for the whole host");
         catalog.NotTenantOwned<InboundWebhookEvent>(Core, "a webhook carries no tenant, the receiver stores it before it knows whose it is");
