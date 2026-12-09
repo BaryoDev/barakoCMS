@@ -68,7 +68,7 @@ internal class Endpoint(
         var user = await session.LoadAsync<User>(credential.UserId, ct);
         var device = DeviceContext.From(HttpContext);
 
-        var result = await VerifyAsync(fido2, assertion, challenge, credential, ct);
+        var result = await PasskeyAssertion.VerifyAsync(fido2, assertion, challenge.OptionsJson, credential, requireUserHandle: true, ct);
         if (result is null || user is null)
         {
             await RefuseAsync(user, "passkey_invalid", device, ct);
@@ -77,7 +77,7 @@ internal class Endpoint(
 
         // The signature is good, so the counter is the authenticator's. A counter that did not move
         // forward means the credential was copied, and the copy is refused.
-        if (CounterDidNotAdvance(credential.SignCount, result.SignCount))
+        if (PasskeyAssertion.CounterDidNotAdvance(credential.SignCount, result.SignCount))
         {
             await RefuseAsync(user, "sign_count_regressed", device, ct);
             return;
@@ -98,9 +98,6 @@ internal class Endpoint(
         await CompleteAsync(user, slug, device, ct);
     }
 
-    private static bool CounterDidNotAdvance(long stored, uint reported) =>
-        (stored > 0 || reported > 0) && reported <= stored;
-
     private async Task<PasskeyCredential?> FindAsync(AuthenticatorAssertionRawResponse assertion, string slug, CancellationToken ct)
     {
         var id = assertion.RawId is { Length: > 0 } ? PasskeyJson.Encode(assertion.RawId) : null;
@@ -111,40 +108,6 @@ internal class Endpoint(
 
         var credential = await session.Query<PasskeyCredential>().FirstOrDefaultAsync(c => c.CredentialId == id, ct);
         return credential is not null && string.Equals(credential.TenantSlug, slug, StringComparison.Ordinal) ? credential : null;
-    }
-
-    /// <summary>The library's checks of the assertion. The counter is read from the result and judged by the caller.</summary>
-    private async Task<Fido2NetLib.Objects.VerifyAssertionResult?> VerifyAsync(
-        IFido2 fido2, AuthenticatorAssertionRawResponse assertion, PasskeyChallenge challenge,
-        PasskeyCredential credential, CancellationToken ct)
-    {
-        var key = PasskeyJson.Decode(credential.PublicKey);
-        var handle = PasskeyJson.UserHandle(credential.UserId);
-
-        // The start call names nobody, so the authenticator has to say whose passkey this is.
-        if (key is null || assertion.Response?.UserHandle is not { Length: > 0 } presented || !presented.AsSpan().SequenceEqual(handle))
-        {
-            return null;
-        }
-
-        try
-        {
-            return await fido2.MakeAssertionAsync(new MakeAssertionParams
-            {
-                AssertionResponse = assertion,
-                OriginalOptions = AssertionOptions.FromJson(challenge.OptionsJson),
-                StoredPublicKey = key,
-                // The counter rule is applied by the caller, so a regression is audited as one.
-                StoredSignatureCounter = 0,
-                IsUserHandleOwnerOfCredentialIdCallback = (args, _) => Task.FromResult(
-                    args.UserHandle.AsSpan().SequenceEqual(handle)
-                    && PasskeyJson.Encode(args.CredentialId) == credential.CredentialId),
-            }, ct);
-        }
-        catch (Exception ex) when (PasskeyJson.IsBadInput(ex))
-        {
-            return null;
-        }
     }
 
     /// <summary>One answer for every refusal. A passkey that matched a user is audited.</summary>
@@ -176,7 +139,7 @@ internal class Endpoint(
             await AuditLog.RecordAsync(session, slug, "auth.mfa.challenge", user.Id, user.Username, ipAddress: device.IpAddress, ct: ct);
             if (!await TrySaveAsync(ct)) { ThrowError(PasskeyRefusals.Failed); return; }
             var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, TenantSignInPolicy.Passkey);
-            await Send.ResponseAsync(new PasskeySignInFinishResponse { RequiresMfa = true, MfaChallengeToken = challenge });
+            await Send.ResponseAsync(new PasskeySignInFinishResponse { RequiresMfa = true, MfaChallengeToken = challenge, MfaMethods = [MfaFactors.Totp] });
             return;
         }
 

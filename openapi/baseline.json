@@ -1832,6 +1832,14 @@
             "description": "The account holds a role that requires MFA and has not set it up. The token works only for\n/api/auth/mfa/setup, /enable, /status, refresh and logout until it does.",
             "type": "boolean"
           },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken: totp (a code from the authenticator\napp, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one\nhere, passkey (at /api/auth/mfa/passkey/start and /finish). Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
           "refreshToken": {
             "type": "string"
           },
@@ -1876,6 +1884,14 @@
           "mfaChallengeToken": {
             "nullable": true,
             "type": "string"
+          },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken: totp (a code from the authenticator\napp, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one\nhere, passkey (at /api/auth/mfa/passkey/start and /finish). Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "refreshToken": {
             "type": "string"
@@ -1961,6 +1977,55 @@
         "properties": {
           "message": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthMfaPasskeyFinishMfaPasskeyFinishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "challengeToken": {
+            "description": "The same challenge token the start call was given. A passkey started for another pending sign-in does not finish this one.",
+            "maxLength": 8192,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          },
+          "credential": {
+            "description": "What navigator.credentials.get returned, as its toJSON() gives it."
+          }
+        },
+        "required": [
+          "challengeToken"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "challengeToken": {
+            "description": "The challenge token the first factor returned with requiresMfa.",
+            "maxLength": 8192,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "challengeToken"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "description": "When the challenge stops being accepted.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "description": "The WebAuthn request options, to pass to navigator.credentials.get as publicKey. They list the user's own passkeys only."
           }
         },
         "type": "object"
@@ -2089,6 +2154,14 @@
           "mfaChallengeToken": {
             "nullable": true,
             "type": "string"
+          },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken: totp (a code from the authenticator\napp, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one\nhere, passkey (at /api/auth/mfa/passkey/start and /finish). Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "refreshToken": {
             "type": "string"
@@ -2224,6 +2297,14 @@
           "mfaEnrollmentRequired": {
             "description": "True when the tenant requires MFA and this account has not enrolled. The token is limited to enrolment.",
             "type": "boolean"
+          },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken. Always totp alone here: the passkey\nthat just signed in cannot be the second factor too. Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "refreshToken": {
             "type": "string"
@@ -17618,6 +17699,94 @@
         ]
       }
     },
+    "/api/auth/mfa/passkey/finish": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthMfaPasskeyFinishEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaPasskeyFinishMfaPasskeyFinishRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "MfaPasskeyFinishRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaVerifyResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "POST /api/auth/mfa/passkey/finish: answer an MFA challenge with a passkey, and get what a correct code at\n/api/auth/mfa/verify gets. The challenge is spent by the first finish that names it, verified or not,\nand only the MFA challenge token it was started with finishes it. The passkey must be the pending user's own,\nin this tenant; its signature, origin, relying party id, user presence and verification must check out, and\nits counter must not go backwards. A failed assertion counts toward the account's lock as a wrong code does,\nand a locked account is refused before the challenge is spent. A passkey that signed in cannot also be the\nsecond factor.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/mfa/passkey/start": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthMfaPasskeyStartEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "MfaPasskeyStartRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "POST /api/auth/mfa/passkey/start: begin answering an MFA challenge with a passkey. The options list the\npending user's own passkeys in this tenant and nobody else's, and the challenge they carry is kept for\nfive minutes, tied to the MFA challenge token it was started with. Refused for a tenant that does not\nallow passkeys, for a user with no passkey here, for a locked account, and when the first factor was a\npasskey already.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/auth/mfa/setup": {
       "post": {
         "operationId": "barakoCMSFeaturesAuthMfaSetupEndpoint",
@@ -17775,7 +17944,7 @@
             "description": "Bad Request"
           }
         },
-        "summary": "POST /api/auth/mfa/verify \u2014 complete a two-step login. Takes the challenge token issued by\n/api/auth/login (RequiresMfa) plus a TOTP or recovery code, and on success returns the same JWT +\nrefresh token password login issues. Wrong codes count toward the same lockout as password failures,\nso the 6-digit space can't be brute-forced.",
+        "summary": "POST /api/auth/mfa/verify \u2014 complete a two-step login. Takes the challenge token issued by\n/api/auth/login (RequiresMfa) plus a TOTP or recovery code, and on success returns the same JWT +\nrefresh token password login issues. Wrong codes count toward the same lockout as password failures,\nso the 6-digit space can't be brute-forced. A passkey answers the same challenge at\n/api/auth/mfa/passkey/start and /finish.",
         "tags": [
           "Auth"
         ]

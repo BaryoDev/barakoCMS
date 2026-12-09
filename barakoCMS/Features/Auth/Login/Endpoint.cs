@@ -37,6 +37,7 @@ internal class Endpoint : Endpoint<Request, Response>
         barakoCMS.Infrastructure.Multitenancy.TenantContext tenant,
         barakoCMS.Infrastructure.Auth.ITokenIssuer tokenIssuer,
         barakoCMS.Infrastructure.Auth.Mfa.IMfaService mfa,
+        barakoCMS.Infrastructure.Auth.Mfa.MfaFactors factors,
         barakoCMS.Infrastructure.Auth.AccountLockout lockout,
         barakoCMS.Infrastructure.Auth.IJwtMinter minter)
     {
@@ -53,7 +54,10 @@ internal class Endpoint : Endpoint<Request, Response>
         _tenant = tenant;
         _tokenIssuer = tokenIssuer;
         _mfa = mfa;
+        _factors = factors;
     }
+
+    private readonly barakoCMS.Infrastructure.Auth.Mfa.MfaFactors _factors;
 
     private readonly barakoCMS.Infrastructure.Auth.Mfa.IMfaService _mfa;
 
@@ -96,6 +100,22 @@ internal class Endpoint : Endpoint<Request, Response>
     /// A failure is logged and the sign-in goes on. The password was correct, and the next sign-in tries
     /// again. The extra hash is paid once per account after the factor rises, not on every sign-in.
     /// </remarks>
+    private async Task ChallengeAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+    {
+        var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(_minter, _config, user.Id, null, "password");
+        await AuditLog.RecordAsync(_documentSession, _tenant.Slug, "auth.mfa.challenge", user.Id, user.Username,
+            ipAddress: device.IpAddress, ct: ct);
+        await _documentSession.SaveChangesAsync(ct);
+        _logger.LogInformation("Password OK for {Username}; MFA required", user.Username);
+        await Send.ResponseAsync(new Response
+        {
+            RequiresMfa = true,
+            MfaChallengeToken = challenge,
+            MfaMethods = await _factors.OfferedAsync(user.Id, "password", ct),
+            Message = "Enter the code from your authenticator app.",
+        });
+    }
+
     private async Task UpgradePasswordHashAsync(User user, string password, CancellationToken ct)
     {
         try
@@ -243,17 +263,7 @@ internal class Endpoint : Endpoint<Request, Response>
         // /api/auth/mfa/verify. This takes precedence over device approval — MFA is the stronger factor.
         if (await _mfa.IsEnabledAsync(user.Id, ct))
         {
-            var (challenge, _) = barakoCMS.Infrastructure.Auth.Mfa.MfaChallengeToken.Create(_minter, _config, user.Id, null, "password");
-            await AuditLog.RecordAsync(_documentSession, _tenant.Slug, "auth.mfa.challenge", user.Id, user.Username,
-                ipAddress: device.IpAddress, ct: ct);
-            await _documentSession.SaveChangesAsync(ct);
-            _logger.LogInformation("Password OK for {Username}; MFA required", user.Username);
-            await Send.ResponseAsync(new Response
-            {
-                RequiresMfa = true,
-                MfaChallengeToken = challenge,
-                Message = "Enter the code from your authenticator app.",
-            });
+            await ChallengeAsync(user, device, ct);
             return;
         }
 

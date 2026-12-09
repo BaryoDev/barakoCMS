@@ -22,6 +22,7 @@ internal class Endpoint(
     TenantContext tenant,
     ITokenIssuer tokenIssuer,
     IMfaService mfa,
+    MfaFactors factors,
     IJwtMinter minter) : Endpoint<MagicLinkConfirmRequest, MagicLinkConfirmResponse>
 {
     private const string Refused = "Invalid or expired link.";
@@ -67,7 +68,12 @@ internal class Endpoint(
         {
             if (!await TrySaveAsync(ct)) { ThrowError(Refused); return; }
             var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, "link");
-            await Send.ResponseAsync(new MagicLinkConfirmResponse { RequiresMfa = true, MfaChallengeToken = challenge });
+            await Send.ResponseAsync(new MagicLinkConfirmResponse
+            {
+                RequiresMfa = true,
+                MfaChallengeToken = challenge,
+                MfaMethods = await factors.OfferedAsync(user.Id, "link", ct),
+            });
             return;
         }
 
