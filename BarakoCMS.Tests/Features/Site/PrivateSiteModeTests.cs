@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Site;
 /// whole site or a signed-in viewer who may read the <c>site</c> type, and other tenants are
 /// unaffected.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class PrivateSiteModeTests
 {
     private readonly IntegrationTestFixture _fixture;
@@ -152,6 +152,27 @@ public class PrivateSiteModeTests
         await StoreSiteAsync(otherTenant, "Private");
         (await AnonymousIn(otherTenant, siteKey).GetAsync(path, Ct)).StatusCode
             .Should().Be(HttpStatusCode.NotFound, "a link opens its own tenant and no other");
+    }
+
+    [Fact]
+    public async Task A_signed_link_to_the_whole_site_is_served_and_a_signed_entry_link_and_a_revoked_one_are_not()
+    {
+        var (tenant, type) = await PrivateTenantWithEntryAsync();
+        var entryId = await _host.EntryAsync(tenant, type, "other", ContentStatus.Published);
+        var admin = await _host.SuperAdminInAsync(tenant);
+        var siteKey = (await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Whole site")).GetProperty("key").GetString()!;
+        var entryKey = (await ShareLinkTestHost.CreateEntryLinkAsync(admin, entryId, new { label = "One entry" })).GetProperty("key").GetString()!;
+        var revoked = await ShareLinkTestHost.CreateSiteLinkAsync(admin, "Gone");
+        (await admin.DeleteAsync($"/api/site/share-links/{revoked.GetProperty("id").GetGuid()}", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var path = $"/api/public/{type}/hello";
+
+        siteKey.Should().Contain("~");
+        var served = await AnonymousIn(tenant, siteKey).GetAsync(path, Ct);
+        served.StatusCode.Should().Be(HttpStatusCode.OK, await served.Content.ReadAsStringAsync(Ct));
+        foreach (var key in new[] { entryKey, revoked.GetProperty("key").GetString()! })
+        {
+            (await AnonymousIn(tenant, key).GetAsync(path, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, key);
+        }
     }
 
     [Fact]

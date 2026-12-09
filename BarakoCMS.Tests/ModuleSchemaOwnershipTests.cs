@@ -29,7 +29,7 @@ public class ModuleSchemaOwnershipTests
     }
 
     private static ModuleSchema SchemaFor(IBarakoModule module) =>
-        new(new StoreOptions(), module);
+        new(new StoreOptions(), module, new barakoCMS.Features.Tenants.TenantDocuments.TenantDocumentCatalog());
 
     /// <summary>
     /// The modules this test project references, found rather than listed. A hardcoded list goes

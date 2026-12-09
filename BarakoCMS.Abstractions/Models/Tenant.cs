@@ -21,39 +21,39 @@ public class Tenant
 
     public string Name { get; set; } = string.Empty;
 
-    [Obsolete("Moved to the Logo field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the Logo field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? LogoUrl { get; set; }
 
-    [Obsolete("Moved to the About field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the About field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? About { get; set; }
 
     /// <summary>Human-readable location label, e.g. a city.</summary>
-    [Obsolete("Moved to the Location field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the Location field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? Location { get; set; }
 
     /// <summary>
     /// Optional absolute URL that opens the location in a maps app. Validated as http or https on
     /// write by releases before 4.6.0, which is the only time it was written.
     /// </summary>
-    [Obsolete("Moved to the LocationUrl field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the LocationUrl field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? LocationUrl { get; set; }
 
     /// <summary>A social handle, e.g. "@acmeclub".</summary>
-    [Obsolete("Moved to the SocialHandle field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the SocialHandle field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? SocialHandle { get; set; }
 
-    [Obsolete("Moved to the Email field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the Email field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? Email { get; set; }
 
     /// <summary>
     /// Absolute contact URL. Validated as http or https on write by releases before 4.6.0, which is
     /// the only time it was written.
     /// </summary>
-    [Obsolete("Moved to the ContactUrl field of the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("Moved to the ContactUrl field of the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public string? ContactUrl { get; set; }
 
     /// <summary>Freeform branding (theme color, etc.) resolved by the host/UI.</summary>
-    [Obsolete("A site's colours and theme belong in the tenant's site entry. Removal planned for barakoCMS 6.0.")]
+    [Obsolete("A site's colours and theme belong in the tenant's site entry. Removal planned for barakoCMS 7.0.")]
     public Dictionary<string, string> Branding { get; set; } = new();
 
     /// <summary>

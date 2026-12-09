@@ -145,4 +145,57 @@ public class SecretRewrapTests
             await session.SaveChangesAsync(ct);
         }
     }
+
+    [Fact]
+    public async Task The_pass_moves_the_secret_of_a_deleted_connector_to_the_current_key_and_a_restore_opens_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var ringA = Ring(("a", KeyA));
+        var ringAB = Ring(("a", KeyA), ("b", KeyB));
+        var gone = new Connector
+        {
+            Id = Guid.NewGuid(), Slug = "rewrap-gone-" + Guid.NewGuid().ToString("n")[..8], Name = "Gone",
+            BaseUrl = "https://example.com", DeletedAt = DateTime.UtcNow,
+        };
+        var secret = new ConnectorSecret
+        {
+            Id = Guid.NewGuid(), ConnectorId = gone.Id, Key = "Token", ProtectedValue = new ConnectorSecretProtector(ringA).Protect("tok_gone"),
+        };
+
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(gone);
+            session.Store(secret);
+            await session.SaveChangesAsync(ct);
+        }
+
+        try
+        {
+            await Pass(ringAB).RewrapAllAsync(ct);
+
+            await using (var restore = store.LightweightSession())
+            {
+                var connector = await restore.LoadAsync<Connector>(gone.Id, ct);
+                connector!.DeletedAt = null;
+                restore.Store(connector);
+                await restore.SaveChangesAsync(ct);
+            }
+
+            await using var check = store.QuerySession();
+            (await check.Query<Connector>().Where(c => c.Id == gone.Id && c.DeletedAt == null).AnyAsync(ct))
+                .Should().BeTrue("the connector is live again");
+            var kept = await check.LoadAsync<ConnectorSecret>(secret.Id, ct);
+            kept!.ProtectedValue.Should().StartWith("enc:v1:b:", "the pass moved it while the connector was deleted");
+            new ConnectorSecretProtector(Ring(("b", KeyB))).Unprotect(kept.ProtectedValue).Should().Be("tok_gone",
+                "a key retired while the connector was deleted no longer leaves the secret unopenable");
+        }
+        finally
+        {
+            await using var session = store.LightweightSession();
+            session.Delete(secret);
+            session.Delete(gone);
+            await session.SaveChangesAsync(ct);
+        }
+    }
 }

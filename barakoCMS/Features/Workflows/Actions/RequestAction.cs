@@ -120,7 +120,7 @@ internal sealed class RequestAction(
     private async Task<(RequestDefinition? Definition, Connector? Connector, string? Problem)> LoadAsync(
         string slug, CancellationToken ct)
     {
-        var definition = await session.Query<RequestDefinition>()
+        var definition = await session.Query<RequestDefinition>().Live()
             .FirstOrDefaultAsync(r => r.Slug == slug, ct);
 
         if (definition is null)
@@ -128,7 +128,7 @@ internal sealed class RequestAction(
             return (null, null, $"No request definition with the slug '{slug}'.");
         }
 
-        var connector = await session.Query<Connector>()
+        var connector = await session.Query<Connector>().Live()
             .FirstOrDefaultAsync(c => c.Slug == definition.ConnectorSlug, ct);
 
         if (connector is null)

@@ -944,8 +944,14 @@ public class ApiKeyIntegrationTests
         var keyId = await KeyIdOfAsync(await StoreKeyAsync(userId, new[] { "content:read" }));
         var before = await KeyCountAsync();
 
-        barakoCMS.Features.ApiKeys.RotateApiKeyEndpoint.AfterLoadForTests = async (_, _) =>
+        barakoCMS.Features.ApiKeys.RotateApiKeyEndpoint.AfterLoadForTests = async (rotating, _) =>
         {
+            // The hook is process-wide, so a rotation another class runs on another host reaches it too.
+            if (rotating.Id != keyId)
+            {
+                return;
+            }
+
             var revoke = await _client.SendAsync(WithKey(HttpMethod.Delete, $"/api/api-keys/{keyId}", jwt));
             revoke.StatusCode.Should().Be(HttpStatusCode.NoContent);
         };

@@ -495,7 +495,7 @@ public class NamedRateLimitPolicyTests
 }
 
 /// <summary>The full host puts the delivery policy on the delivery routes.</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class DeliveryRateLimitWiringTests
 {
     private readonly IntegrationTestFixture _fixture;

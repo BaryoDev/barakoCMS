@@ -492,6 +492,27 @@ Events are partitioned per tenant. Mark a projected document `MultiTenanted()` s
 
 A host older than 4.9 throws `NotSupportedException` from both methods.
 
+#### Documents that are not stored per tenant
+
+A document the module maps with `SingleTenanted()` sits in one table for every tenant, so the host
+cannot tell whose rows it holds. Say which, in `ConfigureSchema`, so a tenant's data can be counted
+and later exported or erased as one unit:
+
+```csharp
+schema.For<Ticket>().SingleTenanted();
+schema.TenantKeyed<Ticket>(slug => x => x.TenantSlug == slug);   // its rows carry the tenant
+schema.NotTenantOwned<Badge>("one row per person, across tenants");
+```
+
+`TenantKeyed` takes the filter that selects one tenant's rows, from the slug. A document keyed by
+the slug itself uses `slug => x => x.Id == slug`. A document stored per tenant needs nothing. A
+single tenanted document with neither call is reported by the host's tests, and by the inventory
+that erase will read. Both methods take only the module's own types, and name no Marten type. A host
+older than this release throws `NotSupportedException`.
+
+`NotTenantOwned` is about the table. A row kept per person can still hold personal data of members who
+belonged only to a tenant that is erased, and the tenant's count does not include it.
+
 #### Realtime topics
 
 A module names the groups of its own events a client may follow, and the capability needed to read each:
@@ -540,7 +561,7 @@ public void ConfigureWorkflowActions(IModuleWorkflowActions actions)
 }
 ```
 
-The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
 
 #### Sensitive actions
 
@@ -640,7 +661,9 @@ once your seed returns.
   the next start. For a role your own module seeds, pass `new SeededRole(id, name)`. A gate that
   still honours role names under `Auth:LegacyRoleFallback` takes them from the same declaration:
   `Definition.RequireCapability(ReadNotes, Defaults.LegacyRoles)`. `ModuleCapabilities.GrantAsync`,
-  which took role names and a session, is removed in 6.0.
+  which took role names and a session, is removed in 6.0, and so is the static `LegacyRoles` field
+  the first-party capability classes carried. Build the list with
+  `SystemRoles.LegacyNames(SystemRoles.Admin)`.
 - **A content type you seed needs rights declared too.** Seeding a type gives no role any right on
   it, and only SuperAdmin passes a content check without a rule. Override `ContentPermissions`
   (a default member, so existing modules compile) and the host grants them right after your

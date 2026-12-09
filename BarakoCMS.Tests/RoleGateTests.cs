@@ -23,7 +23,7 @@ namespace BarakoCMS.Tests;
 /// or the capability gate from issue #272, so migrating an endpoint from one to the other keeps it
 /// in scope rather than dropping it out.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class RoleGateTests
 {
     private readonly IntegrationTestFixture _factory;
@@ -107,6 +107,8 @@ public class RoleGateTests
         new("POST", "/api/requests", "/api/requests"),
         new("GET", "/api/requests/{slug}", $"/api/requests/{NotASlug}"),
         new("DELETE", "/api/requests/{slug}", $"/api/requests/{NotASlug}"),
+        new("POST", "/api/requests/{slug}/restore", $"/api/requests/{NotASlug}/restore"),
+        new("DELETE", "/api/requests/{slug}/erase", $"/api/requests/{NotASlug}/erase"),
         new("POST", "/api/requests/{slug}/dry-run/{contentId}", $"/api/requests/{NotASlug}/dry-run/{NotAGuid}"),
         new("POST", "/api/content-types/{name}/seo-fields", $"/api/content-types/{NotASlug}/seo-fields"),
         new("GET", "/api/redirects", "/api/redirects"),
@@ -135,6 +137,8 @@ public class RoleGateTests
         new("PUT", "/api/connectors/{slug}", $"/api/connectors/{NotASlug}"),
         new("DELETE", "/api/connectors/{slug}", $"/api/connectors/{NotASlug}"),
         new("POST", "/api/connectors/{slug}/test", $"/api/connectors/{NotASlug}/test"),
+        new("POST", "/api/connectors/{slug}/restore", $"/api/connectors/{NotASlug}/restore"),
+        new("DELETE", "/api/connectors/{slug}/erase", $"/api/connectors/{NotASlug}/erase"),
         new("GET", "/api/collection-syncs", "/api/collection-syncs"),
         new("POST", "/api/collection-syncs", "/api/collection-syncs"),
         new("GET", "/api/collection-syncs/{slug}", $"/api/collection-syncs/{NotASlug}"),

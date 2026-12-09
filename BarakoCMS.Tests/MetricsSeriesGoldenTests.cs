@@ -32,7 +32,7 @@ namespace BarakoCMS.Tests;
 /// <c>private_internaldiagnostics_*</c> ones appear when the runtime reports, not when the host
 /// starts, so a name there is not stable between runs.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class MetricsSeriesGoldenTests
 {
     private const string ScrapeKey = "golden-scrape-key-3c1e"; // allow-secret

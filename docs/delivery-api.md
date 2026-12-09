@@ -510,7 +510,8 @@ the `X-Viewer-Token` header of `GET /api/public/{type}` and `GET /api/public/{ty
 - A token that is expired, malformed or for another tenant is a 401, not an anonymous read, so an
   expired session shows as one instead of as a missing page.
 - A token cannot be revoked. The short lifetime is the control, so mint for as little time as the
-  session needs. Rotating `JWT:Key` signs out every viewer at once, and every staff session with them.
+  session needs. Rotating `JWT:Key` signs out every viewer at once, and every staff session with them. It also ends
+  every share link key made since share links became signed links (see [site-settings.md](site-settings.md)).
 - The token is signed under its own `:viewer` audience. The bearer scheme rejects it, so it opens no
   authoring route and cannot mint another token.
 - A response served with a token is `Cache-Control: private, no-store`, `Vary: Authorization,

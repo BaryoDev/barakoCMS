@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// all of them share one deadline and the first that fails ends the reading, a loop over a dataset
 /// the template never declared is refused, and the app's own wiring reads the saved query.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TemplateDatasetReadTests(IntegrationTestFixture fixture)
 {
     private const string TwoLoops = "{{#each lines}}{{row.Qty}},{{/each}}{{#each more}}{{row.Qty}},{{/each}}";

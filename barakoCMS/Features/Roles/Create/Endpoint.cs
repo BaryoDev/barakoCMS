@@ -54,7 +54,7 @@ internal class Endpoint(
             ThrowError("Another role here already has this name.", 409);
 
         Guid.TryParse(User.FindFirst("UserId")?.Value, out var actorId);
-        await RoleScope.ReleaseDeletedNameAsync(session, req.Name, owner, tenant.Slug, actorId, User.FindFirst("Username")?.Value, ct);
+        if (!await RoleScope.ReleaseDeletedNameAsync(session, req.Name, owner, tenant.Slug, actorId, User.FindFirst("Username")?.Value, ct)) ThrowError("Another role here already has this name.", 409);
 
         var role = new Role
         {

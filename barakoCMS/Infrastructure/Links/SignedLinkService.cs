@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Infrastructure.Auth;
 using Marten;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -12,8 +13,30 @@ namespace barakoCMS.Infrastructure.Links;
 /// token id and single use flag. The signature is HMAC-SHA256 over the payload with a key derived from
 /// <c>JWT:Key</c> and the purpose. The separator is <c>~</c> so a link is never mistaken for a JWT.
 /// </summary>
-public sealed class SignedLinkService(IDocumentSession session, IConfiguration config, TimeProvider clock) : ISignedLinkService
+public sealed class SignedLinkService : ISignedLinkService
 {
+    private readonly IDocumentSession session;
+    private readonly IConfiguration config;
+    private readonly TimeProvider clock;
+    private readonly JwtKeyFallback fallback;
+
+    public SignedLinkService(IDocumentSession session, IConfiguration config, TimeProvider clock)
+        : this(session, config, clock, JwtKeyFallback.None)
+    {
+    }
+
+    /// <param name="fallback">
+    /// What the host registered for a blank <c>JWT:Key</c>, so a host that signs access tokens with the
+    /// <c>JWT__Key</c> environment value signs links with it too. See <see cref="JwtKeySource"/>.
+    /// </param>
+    internal SignedLinkService(IDocumentSession session, IConfiguration config, TimeProvider clock, JwtKeyFallback fallback)
+    {
+        this.session = session;
+        this.config = config;
+        this.clock = clock;
+        this.fallback = fallback;
+    }
+
     private const string KeyContext = "barakocms/signed-link/v1/";
 
     private sealed record Payload(string P, string S, long E, string I, bool U);
@@ -91,7 +114,7 @@ public sealed class SignedLinkService(IDocumentSession session, IConfiguration c
 
     private byte[]? Sign(string purpose, string payload)
     {
-        var secret = config["JWT:Key"];
+        var secret = JwtKeySource.Read(config, fallback);
         if (string.IsNullOrEmpty(secret)) return null;
         var purposeKey = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(KeyContext + purpose));
         return HMACSHA256.HashData(purposeKey, Encoding.UTF8.GetBytes(payload));

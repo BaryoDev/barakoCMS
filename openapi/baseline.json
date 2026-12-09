@@ -2887,6 +2887,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "deletedAt": {
+            "description": "When the connector was deleted. Null on a live connector, which is every one but those the deleted list returns.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -2958,6 +2964,18 @@
           }
         },
         "type": "object"
+      },
+      "BarakoCMSFeaturesConnectorsListConnectorsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A connector list request. deleted=true lists the deleted connectors instead of the live ones.",
+            "type": "object"
+          }
+        ]
       },
       "BarakoCMSFeaturesConnectorsSaveConnectorInbound": {
         "additionalProperties": false,
@@ -6905,6 +6923,15 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "without": {
+            "description": "Leaves out the entries an entry of another type points at, or null.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryWithout"
+              }
+            ]
           }
         },
         "type": "object"
@@ -7013,9 +7040,18 @@
             "type": "string"
           },
           "text": {
-            "description": "The query written as text, for example from student where Number = @data.StudentNo select Email limit 1.\nGiven instead of the content type, filters, sort, fields, limit, range, groups and measures,\nand never with them.",
+            "description": "The query written as text, for example from student where Number = @data.StudentNo select Email limit 1.\nGiven instead of the content type, filters, sort, fields, limit, range, groups, measures\nand without, and never with them.",
             "nullable": true,
             "type": "string"
+          },
+          "without": {
+            "description": "Leaves out the entries an entry of another type points at. A query that returns rows only.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryWithout"
+              }
+            ]
           }
         },
         "type": "object"
@@ -7169,6 +7205,18 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesRequestsListRequestsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A request list. deleted=true lists the deleted requests instead of the live ones.",
+            "type": "object"
+          }
+        ]
+      },
       "BarakoCMSFeaturesRequestsRequestResponse": {
         "additionalProperties": false,
         "description": "A request definition as the API describes it.",
@@ -7185,6 +7233,12 @@
           },
           "createdAt": {
             "format": "date-time",
+            "type": "string"
+          },
+          "deletedAt": {
+            "description": "When the request was deleted. Null on a live request, which is every one but those the deleted list returns.",
+            "format": "date-time",
+            "nullable": true,
             "type": "string"
           },
           "headerTemplates": {
@@ -13956,6 +14010,28 @@
         },
         "type": "object"
       },
+      "BarakoCMSModelsQueryWithout": {
+        "additionalProperties": false,
+        "description": "Keeps only the entries that no entry of another type points at, such as the teachers with no time entry on a day.",
+        "properties": {
+          "contentType": {
+            "description": "The other content type, whose entries are looked for.",
+            "type": "string"
+          },
+          "field": {
+            "description": "The reference field of the other type that names an entry of the queried type.",
+            "type": "string"
+          },
+          "filters": {
+            "description": "The same typed comparisons a query has, on the other type. An entry that fails one does not count.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryFilter"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSModelsRollupDefinition": {
         "additionalProperties": false,
         "description": "What a rollup field summarises: the entries of From that point at this entry through Via.",
@@ -18765,6 +18841,14 @@
         "parameters": [
           {
             "in": "query",
+            "name": "deleted",
+            "schema": {
+              "nullable": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": true,
             "schema": {
@@ -18965,6 +19049,77 @@
             "JWTBearerAuth": []
           }
         ],
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/api/connectors/{slug}/erase": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesConnectorsEraseConnectorEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/connectors/{slug}/erase: removes a deleted connector and its secrets for good. It\nonly takes a connector that is already deleted, so a live one cannot be destroyed in one call.",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/api/connectors/{slug}/restore": {
+      "post": {
+        "operationId": "barakoCMSFeaturesConnectorsRestoreConnectorEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesConnectorsConnectorResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/connectors/{slug}/restore: brings a deleted connector back with the secrets it kept.",
         "tags": [
           "Connectors"
         ]
@@ -24556,6 +24711,14 @@
         "parameters": [
           {
             "in": "query",
+            "name": "deleted",
+            "schema": {
+              "nullable": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": true,
             "schema": {
@@ -24755,6 +24918,77 @@
           }
         ],
         "summary": "Composes everything and returns the exact call, without making it.",
+        "tags": [
+          "Requests"
+        ]
+      }
+    },
+    "/api/requests/{slug}/erase": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesRequestsEraseRequestEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/requests/{slug}/erase: removes a deleted request for good. It only takes a request\nthat is already deleted, so a live one cannot be destroyed in one call.",
+        "tags": [
+          "Requests"
+        ]
+      }
+    },
+    "/api/requests/{slug}/restore": {
+      "post": {
+        "operationId": "barakoCMSFeaturesRequestsRestoreRequestEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesRequestsRequestResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/requests/{slug}/restore: brings a deleted request back.",
         "tags": [
           "Requests"
         ]

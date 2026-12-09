@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class AuthTokenReuseTests
 {
     private readonly HttpClient _client;

@@ -21,7 +21,7 @@ namespace BarakoCMS.Tests;
 /// takes the fixed clock the test gives it, and the drain job a write queued is taken out of the
 /// queue first so the system clock never counts them.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class RollupWindowTests
 {
     private readonly IntegrationTestFixture _fixture;

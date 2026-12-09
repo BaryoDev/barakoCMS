@@ -22,7 +22,7 @@ namespace BarakoCMS.Tests;
 /// state an existing deployment upgrades from. So the back-compat theory here runs against a real
 /// pre-upgrade database rather than a contrived one.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class CapabilityGateTests
 {
     private readonly IntegrationTestFixture _factory;
@@ -704,8 +704,16 @@ public class CapabilityGateTests
         var dryRun = await client.SendAsync(
             Probe("POST", $"/api/requests/{NotASlug}/dry-run/{Guid.NewGuid()}"), TestContext.Current.CancellationToken);
         var connectors = await client.GetAsync("/api/connectors", TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/requests?deleted=true", TestContext.Current.CancellationToken);
+        var restore = await client.SendAsync(
+            Probe("POST", $"/api/requests/{NotASlug}/restore"), TestContext.Current.CancellationToken);
+        var erase = await client.SendAsync(
+            Probe("DELETE", $"/api/requests/{NotASlug}/erase"), TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK, "the capability that deletes a request also lists the deleted ones");
+        restore.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the gate is passed and the slug check is what refuses it");
+        erase.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         dryRun.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         connectors.StatusCode.Should().Be(HttpStatusCode.Forbidden,
             "composing a call is not reading the credentials it will be sent with");
@@ -738,8 +746,16 @@ public class CapabilityGateTests
             Probe("DELETE", $"/api/connectors/{NotASlug}"), TestContext.Current.CancellationToken);
         var probe = await client.SendAsync(
             Probe("POST", $"/api/connectors/{NotASlug}/test"), TestContext.Current.CancellationToken);
+        var deleted = await client.GetAsync("/api/connectors?deleted=true", TestContext.Current.CancellationToken);
+        var restore = await client.SendAsync(
+            Probe("POST", $"/api/connectors/{NotASlug}/restore"), TestContext.Current.CancellationToken);
+        var erase = await client.SendAsync(
+            Probe("DELETE", $"/api/connectors/{NotASlug}/erase"), TestContext.Current.CancellationToken);
 
         list.StatusCode.Should().Be(HttpStatusCode.OK);
+        deleted.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the deleted list names the secrets a connector kept, so it needs the delete capability");
+        restore.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        erase.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         one.StatusCode.Should().Be(HttpStatusCode.BadRequest, "reading one connector is the same grant");
         create.StatusCode.Should().Be(HttpStatusCode.Forbidden, "writing a credential is manage_connectors");
         update.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -970,6 +986,8 @@ public class CapabilityGateTests
         ("POST", "/api/requests", HttpStatusCode.BadRequest),
         ("GET", $"/api/requests/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/requests/{NotASlug}", HttpStatusCode.BadRequest),
+        ("POST", $"/api/requests/{NotASlug}/restore", HttpStatusCode.BadRequest),
+        ("DELETE", $"/api/requests/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("POST", $"/api/requests/{NotASlug}/dry-run/{NotAGuid}", HttpStatusCode.BadRequest),
         ("GET", "/api/connectors", HttpStatusCode.OK),
         ("POST", "/api/connectors", HttpStatusCode.BadRequest),
@@ -977,6 +995,8 @@ public class CapabilityGateTests
         ("PUT", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("DELETE", $"/api/connectors/{NotASlug}", HttpStatusCode.BadRequest),
         ("POST", $"/api/connectors/{NotASlug}/test", HttpStatusCode.BadRequest),
+        ("POST", $"/api/connectors/{NotASlug}/restore", HttpStatusCode.BadRequest),
+        ("DELETE", $"/api/connectors/{NotASlug}/erase", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows", HttpStatusCode.OK),
         ("POST", "/api/workflows", HttpStatusCode.BadRequest),
         ("GET", "/api/workflows/actions", HttpStatusCode.OK),

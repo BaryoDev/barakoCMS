@@ -54,6 +54,13 @@ internal sealed record QueryRunContext(IReadOnlyDictionary<string, string>? Valu
 
     /// <summary>How long the rows may take before the statement is stopped. Null is <see cref="QueryRunner.StatementTimeout"/>.</summary>
     public TimeSpan? Timeout { get; init; }
+
+    /// <summary>
+    /// The most rows this run may ask for. Null is <see cref="QueryDefinition.MaxLimit"/>. A caller
+    /// that has to learn whether a result is cut reads one row past a full page, which only this
+    /// run may do: a saved or API limit past the maximum stays refused.
+    /// </summary>
+    public int? RowCeiling { get; init; }
 }
 
 /// <summary>
@@ -82,7 +89,7 @@ internal interface IGrantedQueryRunner
     Task<QueryResult> RunAsync(QueryDefinition definition, ISet<string> grants, CancellationToken ct);
 }
 
-internal sealed class QueryRunner(
+internal sealed partial class QueryRunner(
     IQuerySession session,
     IPermissionResolver? permissions = null,
     ISensitivityService? sensitivity = null,
@@ -109,7 +116,7 @@ internal sealed class QueryRunner(
     /// <summary>What a check found: the reason to refuse, or the schema and the fields the query may name.</summary>
     private sealed record Checked(
         string? Refusal, ContentTypeDefinition? Schema, Dictionary<string, string> Allowed,
-        Reader? Reader = null, Dictionary<string, Followed>? Follows = null);
+        Reader? Reader = null, Dictionary<string, Followed>? Follows = null, WithoutPlan? Without = null);
 
 
     /// <summary>A selected <c>Reference.Field</c>: the reference field, the type it points at and the field read there.</summary>
@@ -248,12 +255,15 @@ internal sealed class QueryRunner(
         var (follows, fieldRefusal) = await CheckFieldsAsync(definition, schema, allowed, reader, context, ct, grants);
         if (fieldRefusal is not null) return Refuse(fieldRefusal);
 
-        if (definition.Limit is < 1 or > QueryDefinition.MaxLimit)
+        if (definition.Limit < 1 || definition.Limit > Math.Max(context?.RowCeiling ?? 0, QueryDefinition.MaxLimit))
         {
             return Refuse($"Limit must be between 1 and {QueryDefinition.MaxLimit}.");
         }
 
-        return new Checked(null, schema, allowed, reader, follows);
+        var (without, withoutRefusal) = await CheckWithoutAsync(definition, schema, reader, context, ct);
+        if (withoutRefusal is not null) return Refuse(withoutRefusal);
+
+        return new Checked(null, schema, allowed, reader, follows, without);
     }
 
     /// <summary>
@@ -317,6 +327,11 @@ internal sealed class QueryRunner(
         if (definition.Filters.Any(f => f is null) || definition.Fields.Any(string.IsNullOrWhiteSpace))
         {
             return "Every filter needs a field and every field a name.";
+        }
+
+        if (definition.Without is { } without && (without.Filters is null || without.Filters.Count > MaxFilters))
+        {
+            return $"A without clause takes at most {MaxFilters} filters.";
         }
 
         // The text form stops at this many terms, and so does the list form: each dotted field costs
@@ -481,6 +496,14 @@ internal sealed class QueryRunner(
 
         var (filtered, filterRefusal) = ApplyFilters(scoped, definition, schema, context);
         if (filterRefusal is not null) return QueryResult.Refused(filterRefusal);
+
+        if (check.Without is { } withoutPlan)
+        {
+            var (anti, antiParameters, antiRefusal) = WithoutCondition(definition.Without!, withoutPlan, context);
+            if (antiRefusal is not null) return QueryResult.Refused(antiRefusal);
+            filtered = filtered!.Where(c => c.MatchesSql(anti!, antiParameters));
+        }
+
         var query = Ordered(filtered!, definition, schema, context);
 
         // Validated above, so the limit is already known to be within the ceiling. There used to be

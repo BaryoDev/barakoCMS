@@ -130,6 +130,7 @@ internal sealed class ConnectorSender(
 
     public async Task<ConnectorCallResult> ProbeAsync(Connector connector, CancellationToken ct)
     {
+        if (connector.DeletedAt is not null) return new ConnectorCallResult(false, null, 0, ConnectorLife.DeletedRefusal(connector));
         if (!Uri.TryCreate(connector.BaseUrl, UriKind.Absolute, out var baseUri)
             || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
@@ -270,6 +271,11 @@ internal sealed class ConnectorSender(
         Connector connector, ComposedRequest composed, SuccessRule rule, string? successJsonPath,
         ConnectorDeliveryDraft? draft, ResponseCapture? capture, CancellationToken ct)
     {
+        if (connector.DeletedAt is not null)
+        {
+            return new ConnectorCallResult(false, null, 0, ConnectorLife.DeletedRefusal(connector));
+        }
+
         if (!composed.Ok)
         {
             return new ConnectorCallResult(false, null, 0, composed.Refusal);
@@ -433,9 +439,9 @@ internal sealed class ConnectorSender(
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
 
-        if (!composed.Ok)
+        if (!composed.Ok || connector is { DeletedAt: not null })
         {
-            return new ConnectorFetchResult(false, null, 0, composed.Refusal, null);
+            return new ConnectorFetchResult(false, null, 0, connector is { DeletedAt: not null } ? ConnectorLife.DeletedRefusal(connector) : composed.Refusal, null);
         }
 
         if (!Uri.TryCreate(composed.Url, UriKind.Absolute, out var target)

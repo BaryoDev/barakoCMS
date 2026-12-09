@@ -378,6 +378,25 @@ public partial class CollectionSyncTests
             .Should().Contain("nosuchfield");
     }
 
+    [Fact]
+    public async Task A_sync_naming_a_deleted_request_is_refused_until_the_request_is_restored()
+    {
+        var setup = await ArrangeAsync(() => (HttpStatusCode.OK, TwoPackages), save: false);
+        var client = await AdminAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        (await client.DeleteAsync($"/api/requests/{setup.Route}", ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var refused = await client.PostAsJsonAsync("/api/collection-syncs", SyncBody(setup), ct);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync(ct)).Should().Contain(setup.Route).And.Contain("There is no request definition");
+
+        (await client.PostAsync($"/api/requests/{setup.Route}/restore", null, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync("/api/collection-syncs", SyncBody(setup), ct)).IsSuccessStatusCode
+            .Should().BeTrue("the control: the same sync saves once the request is back");
+    }
+
     /// <summary>
     /// A feed mapping naming something a feed entry does not carry is refused when it is saved.
     /// </summary>

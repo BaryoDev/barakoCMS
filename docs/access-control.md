@@ -691,7 +691,24 @@ roles cannot be deleted so they cannot reach any of this.
 **Rolling back.** A release before this one does not know the deleted marker, so it lists, reads and
 assigns a deleted role or group as if it were live. Erase what should stay gone before rolling back.
 
-There is no automatic purge window yet. That waits for the retention primitive in #622.
+**Purge window.** A timed sweep erases what has been deleted longer than `Retention:DeletedObjectDays`
+(30 by default). It covers roles, user groups, saved queries, connectors and request definitions, and
+it erases through the same code the erase route runs: the same lock, and the audit row `role.erased`,
+`usergroup.erased`, `query.erased`, `connector.erased` or `request.erased` with the reason
+`retention window` and the actor `retention`. An object restored before the sweep reaches it is live
+and is never touched, whatever its old delete date. A restore and the sweep of one object run one after
+another, so one of them wins and the other finds what it left. The sweep erases a deleted role whatever
+its owner. That includes a platform role, which the route refuses to a caller without `manage_platform_roles`.
+The sweep audits a role's erase under the role's owner tenant, and under the default tenant for a
+platform role, where the route audits it under the tenant of the caller who erased it. `0` or less
+turns the sweep off and keeps every deleted object until someone erases it. See
+[configuration.md](configuration.md#deleted-objects).
+
+Saved queries, connectors and request definitions delete the same way, with a deleted list, a
+restore and an erase under the capability that deletes them. A connector keeps its encrypted secrets
+through the window, and nothing reads them while it is deleted
+([connectors.md](connectors.md#deleting-a-connector)). Request definitions are in
+[connectors.md](connectors.md#deleting-a-request-definition).
 
 ## Tested (2026-07-16): the bug this replaced
 
@@ -1021,13 +1038,13 @@ says.
 | `Features/Monitoring/*` | `view_monitoring` | `GET /api/monitoring/health`, `/metrics` (`/k8s` is the Kubernetes module's, below) | SuperAdmin, Admin |
 | `Features/Redirects/*` | `manage_redirects` | `/api/redirects`, `DELETE /api/redirects/{id}`, `POST /api/redirects/import` | SuperAdmin, Admin |
 | `Features/Queries/*` | `manage_queries` | `/api/queries`, `/api/queries/{slug}`, `POST /api/queries/{slug}/preview` (optional `parameters` body), `POST /api/queries/{slug}/run` | SuperAdmin, Admin |
-| `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}` | SuperAdmin, Admin |
-| `Features/Connectors/*` | `view_connectors` | `GET /api/connectors`, `GET /api/connectors/{slug}` | SuperAdmin, Admin |
-| `Features/Connectors/*` | `manage_connectors` | `POST /api/connectors`, `PUT` and `DELETE /api/connectors/{slug}`, `POST /api/connectors/{slug}/test` | SuperAdmin, Admin |
+| `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}`, `POST /api/requests/{slug}/restore`, `DELETE /api/requests/{slug}/erase`. `GET /api/requests?deleted=true` needs the same capability | SuperAdmin, Admin |
+| `Features/Connectors/*` | `view_connectors` | `GET /api/connectors`, `GET /api/connectors/{slug}`. `GET /api/connectors?deleted=true` also needs `manage_connectors` | SuperAdmin, Admin |
+| `Features/Connectors/*` | `manage_connectors` | `POST /api/connectors`, `PUT` and `DELETE /api/connectors/{slug}`, `POST /api/connectors/{slug}/test`, `POST /api/connectors/{slug}/restore`, `DELETE /api/connectors/{slug}/erase` | SuperAdmin, Admin |
 | `Features/Workflows/*` | `manage_workflows` | `/api/workflows`, `/api/workflows/actions`, `/variables`, `/validate`, `/dry-run`, `PUT /api/workflows/{id}`, `PUT /api/workflows/{id}/enabled`, `DELETE /api/workflows/{id}`, `POST /api/workflow-runs/{id}/cancel` | SuperAdmin, Admin |
 | `Features/EmailTemplates/*` | `manage_workflows` | `POST /api/email-templates/{id}/preview`, which also needs read on the template and the entry ([email-templates.md](email-templates.md#preview)) | SuperAdmin, Admin |
 | `Features/WorkflowRuns/*` | `view_workflow_runs` | `GET /api/workflow-runs`, `GET /api/workflow-runs/{id}`, `GET /api/workflows/health`, `GET /api/workflows/{id}/debug`, `GET /api/webhook-deliveries`, `GET /api/connector-deliveries` | SuperAdmin, Admin |
-| `Features/Workflows/RunWorkflow` | `run_workflows` | `POST /api/workflows/{id}/run`. Also needs read on the entry. Given once to a role of your own that holds `manage_workflows`, and not again after you remove it. The seeded Admin and SuperAdmin get it back on every start, like their other defaults | SuperAdmin, Admin |
+| `Features/Workflows/RunWorkflow` | `run_workflows` | `POST /api/workflows/{id}/run`, and saving a workflow with a `ForEach` step, which stages runs of another workflow. Also needs read on the entry. Given once to a role of your own that holds `manage_workflows`, and not again after you remove it. The seeded Admin and SuperAdmin get it back on every start, like their other defaults | SuperAdmin, Admin |
 | `Features/WorkflowRuns/*` | `retry_workflow_actions` | `POST /api/workflow-runs/{id}/actions/{ordinal}/retry` | SuperAdmin, Admin |
 | `Features/WebhookDeliveries/*`, `Features/ConnectorDeliveries/*` | `view_webhook_response_bodies` | The `responseBody` field on `GET /api/webhook-deliveries`, and the `responseBody` and `requestHeaders` fields on `GET /api/connector-deliveries`, nothing else on the row | SuperAdmin |
 | `Features/Content/History/*` | `rollback_content` | `POST /api/contents/{id}/rollback/{versionId}` | SuperAdmin, Admin |
@@ -1256,7 +1273,7 @@ display prefix.
 | Role changed | `role.updated` | `name`, `nameBefore`, `capabilitiesBefore`, `capabilitiesAfter`, `permissionsBefore`, `permissionsAfter`, `conditionsChanged`; `capabilitiesAdded` and `capabilitiesRemoved` when the lists differ; `conditionsChangedIn` when a condition changed |
 | Role deleted | `role.deleted` | `name`, `capabilities`, `permissions` |
 | Role restored | `role.restored` | `name`, `capabilities`, `permissions` |
-| Role erased | `role.erased` | `name`, `capabilities`, `permissions`; `name`, `reason` when a new role took the name |
+| Role erased | `role.erased` | `name`, `capabilities`, `permissions`; `name`, `reason` when a new role took the name; the same as the route with `reason` `retention window` when the sweep erased it |
 | Global role given to a user | `user.role.assigned` | `roleId`, `roleName` |
 | Global role taken from a user | `user.role.removed` | `roleId`, `roleName` |
 | A user's MFA reset by an administrator | `auth.mfa.reset` | `reason` |

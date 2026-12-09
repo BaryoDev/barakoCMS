@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// quote, an angle bracket, an ampersand, a line break and a placeholder, and it is never read as a
 /// template again.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class TemplateEncodingTests(IntegrationTestFixture fixture)
 {
     private const string Value = "a\"b<c&d\ne{{id}}f";

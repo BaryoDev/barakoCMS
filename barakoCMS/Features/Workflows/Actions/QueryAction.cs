@@ -44,7 +44,9 @@ internal sealed class QueryAction(
     ITemplateVariableExtractor variables,
     ILogger<QueryAction> logger) : IWorkflowAction
 {
-    public const string SlugParameter = "Query";
+    public const string SlugParameter = StepQueryRunner.SlugParameter;
+
+    private readonly StepQueryRunner _reads = new(session, runner, variables, logger);
 
     public string Type => "Query";
 
@@ -53,70 +55,8 @@ internal sealed class QueryAction(
 
     public async Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
     {
-        var (definition, slug, refused) = await LoadAsync(context, ct);
-        if (refused is not null) return refused;
-
-        var (values, problem) = QueryBinding.Bind(definition!, context.Content, context.Outputs);
-        if (problem is not null)
-        {
-            return WorkflowActionResult.Failure($"Query '{slug}': {problem}");
-        }
-
-        var actor = variables is IWorkflowActor source
-            ? await source.ActorOfAsync(context.Content, context.TriggerEvent, context.EventSequence, ct)
-            : Guid.Empty;
-
-        QueryResult result;
-        try
-        {
-            result = await runner.RunAsync(
-                definition!, new QueryRunContext(values) { AsActor = true, Actor = actor }, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The type only. The text of an exception can carry the values the query was given.
-            logger.LogWarning("Query step '{Slug}' failed with {Error}", slug, ex.GetType().Name);
-            return WorkflowActionResult.Failure($"Query '{slug}' could not be run: {ex.GetType().Name}.");
-        }
-
-        if (!result.Ok)
-        {
-            // A refusal is the same answer when asked again, so it is not retried. A run that took too
-            // long may not be, so that one is.
-            var refusal = $"Query '{slug}': {result.Refusal}";
-            return result.TimedOut ? WorkflowActionResult.Failure(refusal) : WorkflowActionResult.PermanentFailure(refusal);
-        }
-
-        return OutputsFrom(slug!, definition!, result);
-    }
-
-    /// <summary>The saved query the step names, or the failure that ends the step: no name, a bad name, another tenant, or no such query.</summary>
-    private async Task<(QueryDefinition? Definition, string? Slug, WorkflowActionResult? Failure)> LoadAsync(
-        WorkflowContext context, CancellationToken ct)
-    {
-        var slug = context.Parameters.GetValueOrDefault(SlugParameter);
-        if (string.IsNullOrWhiteSpace(slug))
-        {
-            return (null, null, WorkflowActionResult.PermanentFailure("No 'Query' parameter names a saved query."));
-        }
-
-        if (!Slugs.IsValid(slug))
-        {
-            return (null, slug, WorkflowActionResult.PermanentFailure("The 'Query' parameter is not a saved query name. A name is lowercase letters, digits and hyphens."));
-        }
-
-        // One tenant for the whole step. The session is the run's own, so this holds unless a host
-        // wired it otherwise, and then nothing is read.
-        if (!string.Equals(TenantScopes.SlugFor(session.TenantId), context.TenantId, StringComparison.Ordinal))
-        {
-            return (null, slug, WorkflowActionResult.PermanentFailure("The query was not run, because this step was not given the tenant of its run."));
-        }
-
-        var definition = await session.Query<QueryDefinition>()
-            .FirstOrDefaultAsync(q => q.Slug == slug && q.DeletedAt == null, ct);
-        return definition is null
-            ? (null, slug, WorkflowActionResult.PermanentFailure($"The saved query '{slug}' does not exist."))
-            : (definition, slug, null);
+        var ran = await _reads.RunAsync(context, shape: null, ct);
+        return ran.Failure ?? OutputsFrom(ran.Slug!, ran.Definition!, ran.Result!);
     }
 
     /// <summary>The first row's selected fields as the step's outputs, or the failure when a name or a value cannot be handed on.</summary>

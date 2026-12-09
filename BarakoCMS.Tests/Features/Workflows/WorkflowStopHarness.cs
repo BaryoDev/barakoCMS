@@ -122,13 +122,13 @@ internal sealed class WorkflowStopHarness(IntegrationTestFixture factory)
 
     public async Task<WorkflowRun> SeedRunAsync(
         Guid workflowId, Guid contentId, IReadOnlyList<WorkflowActionAttempt> attempts, DateTimeOffset? cancelledAt = null,
-        DateTimeOffset? createdAt = null, Action<WorkflowRun>? shape = null)
+        DateTimeOffset? createdAt = null, Action<WorkflowRun>? shape = null, string? tenant = null)
     {
         var run = NewRun(workflowId, contentId, attempts, cancelledAt);
         if (createdAt is { } at) run.CreatedAt = at;
         shape?.Invoke(run);
 
-        await using var session = Store.LightweightSession();
+        await using var session = tenant is null ? Store.LightweightSession() : Store.LightweightSession(tenant);
         session.Store(run);
         await session.SaveChangesAsync(Ct);
 

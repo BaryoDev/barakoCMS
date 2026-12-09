@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// constant or a degrees-for-radians slip shows up as a number rather than as an ordering that
 /// happens to look right.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class DeliveryProximityIntegrationTests
 {
     private readonly IntegrationTestFixture _factory;

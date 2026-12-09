@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests;
 /// A live notice for a content batch is sent once the batch has committed, not when a write in it
 /// is flushed, and a batch that rolls back announces nothing.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentChangeNoticeAfterCommitTests
 {
     private readonly IntegrationTestFixture _factory;

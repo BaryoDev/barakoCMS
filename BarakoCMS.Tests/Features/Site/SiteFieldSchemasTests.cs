@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.Site;
 /// type applied before 5.0.0 up to it (#924). <c>migrations/5.6.1/site-fonts-schema.sql</c> then
 /// moves <c>Fonts</c> to the schema that also takes a font object.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SiteFieldSchemasTests
 {
     private const string Up = "site-field-schemas.sql";

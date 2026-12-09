@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests;
 /// What a type may declare as a formula: the checks at save, the rules a formula shares with the
 /// function rules, and the backfill when a formula changes.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class ComputedExpressionSchemaTests
 {
     private static readonly ContentTypeValidatorService Validator = new();

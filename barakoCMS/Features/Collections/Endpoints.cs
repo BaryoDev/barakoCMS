@@ -1,6 +1,7 @@
 using barakoCMS.Infrastructure;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Sync;
 using barakoCMS.Models;
@@ -163,7 +164,7 @@ internal static class CollectionSyncRules
         }
         else
         {
-            var definition = await session.Query<RequestDefinition>()
+            var definition = await session.Query<RequestDefinition>().Live()
                 .FirstOrDefaultAsync(r => r.Slug == req.RequestSlug, ct);
 
             if (definition is null)
@@ -171,7 +172,7 @@ internal static class CollectionSyncRules
                 return $"There is no request definition with the slug '{req.RequestSlug}'.";
             }
 
-            if (!await session.Query<Connector>().AnyAsync(c => c.Slug == definition.ConnectorSlug, ct))
+            if (!await session.Query<Connector>().Live().AnyAsync(c => c.Slug == definition.ConnectorSlug, ct))
             {
                 return $"Request '{definition.Slug}' names connector '{definition.ConnectorSlug}', "
                      + "which does not exist.";

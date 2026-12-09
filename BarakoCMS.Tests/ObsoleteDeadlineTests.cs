@@ -34,13 +34,62 @@ public class ObsoleteDeadlineTests
     {
         var currentMajor = typeof(barakoCMS.Data.DataSeeder).Assembly.GetName().Version!.Major;
 
-        var offenders = SourceFiles()
-            .SelectMany(file => Offenders(File.ReadAllText(file), currentMajor)
-                .Select(problem => $"{Path.GetFileName(file)}: {problem}"))
-            .ToList();
+        AssertNoDeadlineReached(currentMajor);
+    }
+
+    /// <summary>
+    /// The first release that removed what 6.0 promised is not the one that reads the assembly
+    /// version, so the 6.0 floor is stated here instead of waiting for the version to move.
+    /// </summary>
+    [Fact]
+    public void No_obsolete_member_in_shipped_code_names_barakoCMS_6_0_as_its_deadline()
+    {
+        const int removedInSix = 6;
+
+        AssertNoDeadlineReached(removedInSix);
+    }
+
+    /// <summary>
+    /// Fails on every offender in the shipped source files. Fails first when the scan read nothing it
+    /// recognises, since an empty directory list would otherwise pass as a clean tree. The
+    /// <c>Tenant</c> profile members are the <c>[Obsolete]</c> that names 7.0, so the scan has to
+    /// have seen them. When 7.0 removes them, this check moves to whatever is marked next.
+    /// </summary>
+    private static void AssertNoDeadlineReached(int currentMajor)
+    {
+        var sources = SourceFiles().Select(file => (Name: Path.GetFileName(file), Text: File.ReadAllText(file))).ToList();
+
+        var seenNamingSeven = sources.Sum(source => ObsoleteArguments(source.Text)
+            .Count(message => message.Contains("barakoCMS 7.0", StringComparison.Ordinal)));
+        seenNamingSeven.Should().BeGreaterThan(0,
+            "the Tenant profile members are marked for removal in 7.0, so a scan that found none read no source");
 
         // Every offender in the message: a collection assertion prints only the first ten.
+        var offenders = sources
+            .SelectMany(source => Offenders(source.Text, currentMajor).Select(problem => $"{source.Name}: {problem}"))
+            .ToList();
         offenders.Should().BeEmpty(string.Join(Environment.NewLine, offenders));
+    }
+
+    private static IEnumerable<string> ObsoleteArguments(string source) =>
+        ObsoleteAttribute.Matches(source)
+            .Where(match => !IsInLineComment(source, match.Index))
+            .Select(match => Arguments(source, match.Index + match.Length));
+
+    [Theory]
+    [InlineData("[Obsolete(\"Use B. Removal planned for barakoCMS 7.0.\")]")]
+    [InlineData("[Obsolete(\"Moved to B. Removal planned for barakoCMS 7.0.\")]")]
+    public void A_7_0_deadline_is_accepted_while_building_6_x(string source)
+    {
+        Offenders(source, currentMajor: 6).Should().BeEmpty(source);
+    }
+
+    [Theory]
+    [InlineData("[Obsolete(\"Use B. Removal planned for barakoCMS 6.0.\")]")]
+    [InlineData("[Obsolete(\"Use B. \"\n        + \"B is removed in barakoCMS 6.0.\")]")]
+    public void A_6_0_deadline_is_caught_once_6_0_is_the_version(string source)
+    {
+        Offenders(source, currentMajor: 6).Should().ContainSingle(source);
     }
 
     [Theory]

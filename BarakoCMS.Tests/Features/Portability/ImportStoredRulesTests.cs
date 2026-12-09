@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.Portability;
 /// not refuse a document over that rule when the target already stores it, and still checks every
 /// field the document adds or changes.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ImportStoredRulesTests
 {
     private const string UnknownRule = "matches";

@@ -58,6 +58,9 @@ public sealed class DiagnosticsModule : IBarakoModule
             .Index(x => x.Fingerprint)
             .Index(x => x.LastSeenAt)
             .Index(x => x.Resolved);
+
+        // The slug of the tenant the app was scoped to when the error happened, null before sign-in.
+        schema.TenantKeyed<ClientError>(slug => x => x.Tenant == slug);
     }
 
     /// <summary>

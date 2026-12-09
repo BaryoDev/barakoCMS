@@ -72,6 +72,14 @@ public class Connector
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// When the connector was deleted, or null while it is live. A deleted connector is invisible to
+    /// every reader but the restore, erase and deleted-list routes, sends nothing, and still holds
+    /// its slug and its encrypted secrets until it is erased. A connector stored before this existed
+    /// reads as null, which is live.
+    /// </summary>
+    public DateTime? DeletedAt { get; set; }
 }
 
 /// <summary>

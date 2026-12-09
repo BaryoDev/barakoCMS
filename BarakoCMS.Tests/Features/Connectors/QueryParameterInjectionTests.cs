@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A parameter is a value. Whatever it holds, it matches the entries that hold exactly that and
 /// nothing else, and the run sends one statement.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class QueryParameterInjectionTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

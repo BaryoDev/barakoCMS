@@ -129,5 +129,21 @@ public sealed class ExternalAuthModule : IBarakoModule
             .UseOptimisticConcurrency(true)
             .Index(x => x.ExpiresAt)
             .Index(x => x.SettledAt);
+
+        DeclareTenantOwnership(schema);
+    }
+
+    /// <summary>Says which of the single tenanted documents above hold a tenant's rows, so a tenant can be counted and erased whole.</summary>
+    private static void DeclareTenantOwnership(IModuleSchema schema)
+    {
+        // The id is the tenant slug, lowercased.
+        schema.TenantKeyed<ExternalRoleMap>(slug => x => x.Id == slug);
+        schema.TenantKeyed<ExternalProviderSettings>(slug => x => x.Id == slug);
+
+        schema.NotTenantOwned<SocialProfile>("a person's profile, kept once across tenants like the user row");
+        schema.NotTenantOwned<ExternalIdentity>("links a provider account to a user, whichever tenant the sign-in was for");
+        schema.NotTenantOwned<OidcUsedNonce>("a spent nonce, kept until it expires so a token cannot be replayed");
+        schema.NotTenantOwned<SocialHandoffCode>("a sign-in code that lives for seconds");
+        schema.NotTenantOwned<FacebookDeletionRequest>("a deletion request for a person, which arrives with no tenant");
     }
 }

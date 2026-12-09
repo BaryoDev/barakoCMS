@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Site;
 /// credential for unpublished content in the hands of someone with no account, so every refusal
 /// here sits beside a control that passes.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ShareLinkScopeTests
 {
     private readonly IntegrationTestFixture _fixture;
@@ -53,7 +53,7 @@ public class ShareLinkScopeTests
 
         created.GetProperty("scope").GetString().Should().Be("entry");
         var key = KeyOf(created);
-        ShareLinkTestHost.WebKeyBytes(key).Should().Be(32);
+        key.Should().Contain("~", "a key made now is a signed link");
         var stored = await _host.StoredLinksAsync(tenant);
         stored.Should().HaveCount(1);
         stored[0].EntryId.Should().Be(wip);
