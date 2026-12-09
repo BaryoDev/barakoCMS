@@ -6,6 +6,7 @@ using BarakoCMS.Import;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -681,7 +682,7 @@ public class ImportBySheetIdTests
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
+        var budget = new SheetBudget(150, long.MaxValue, Defaults);
 
         var first = await KeepWithAsync(tenant, owner, new byte[100], budget, now);
         var crowded = await KeepWithAsync(tenant, owner, new byte[100], budget, now);
@@ -699,7 +700,7 @@ public class ImportBySheetIdTests
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
 
-        var kept = await KeepWithAsync(tenant, owner, new byte[123], new SheetBudget(1000, 1000, Defaults), now);
+        var kept = await KeepWithAsync(tenant, owner, new byte[123], new SheetBudget(long.MaxValue, long.MaxValue, Defaults), now);
 
         await using var session = Store.QuerySession(tenant);
         var rows = await session.QueryAsync<long>(
@@ -714,7 +715,7 @@ public class ImportBySheetIdTests
     {
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
-        var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
+        var budget = new SheetBudget(150, long.MaxValue, Defaults);
         await using (var session = Store.LightweightSession(tenant))
         {
             session.Store(new StoredSheet
@@ -735,7 +736,7 @@ public class ImportBySheetIdTests
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var budget = new SheetBudget(150, ImportLimits.DefaultMaxStoredSheetBytes, Defaults);
+        var budget = new SheetBudget(150, long.MaxValue, Defaults);
         var held = (await KeepWithAsync(tenant, owner, new byte[100], budget, now))!.Id;
         await using (var session = Store.LightweightSession(tenant))
         {
@@ -769,29 +770,47 @@ public class ImportBySheetIdTests
         small.Should().NotBeNull("a sheet that fits is still kept, so the refusal was the budget and not the tenant");
     }
 
+    /// <summary>
+    /// Against a database that really enforces the tenant filter: a role that is not a superuser owns
+    /// it, so a session for one tenant sees no other tenant's rows. The sum of the other tenants has to
+    /// cross that on the connection that holds the lock, and put the tenant back for the insert.
+    /// </summary>
     [Fact]
-    public async Task The_deployment_budget_applies_across_tenants_when_the_database_enforces_the_tenant_filter()
+    public async Task The_deployment_budget_counts_the_other_tenants_when_the_database_enforces_the_tenant_filter()
     {
+        var host = await EnforcedHostAsync(Ct);
+        var store = host.Services.GetRequiredService<IDocumentStore>();
         var now = DateTimeOffset.UtcNow;
-        var enforced = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [barakoCMS.Infrastructure.Multitenancy.DatabaseTenancy.EnabledKey] = "true" })
-            .Build();
-        long registered = 0;
-        foreach (var slug in await barakoCMS.Infrastructure.Multitenancy.TenantPartitions.FromRegistryAsync(Store, Ct))
+        var budget = new SheetBudget(long.MaxValue, 2_500, host.Services.GetRequiredService<IConfiguration>());
+        var first = await RegisterAsync(store);
+        var second = await RegisterAsync(store);
+        var third = await RegisterAsync(store);
+
+        var a = await KeepWithAsync(store, first, Guid.NewGuid(), new byte[1_000], budget, now);
+        var b = await KeepWithAsync(store, second, Guid.NewGuid(), new byte[1_000], budget, now);
+        await using (var own = store.QuerySession(third))
         {
-            await using var read = Store.QuerySession(slug);
-            registered += await read.Query<StoredSheet>().Where(s => s.ExpiresAt > now).SumAsync(s => s.SizeBytes, Ct);
+            (await own.Query<StoredSheet>().CountAsync(Ct)).Should().Be(0);
         }
 
-        var budget = new SheetBudget(ImportLimits.DefaultMaxStoredSheetBytesPerTenant, registered + 1_500_000, enforced);
-        var first = await TenantAsync();
-        var second = await TenantAsync();
+        // The environment guard: the third tenant's session cannot see the other two's sheets, so
+        // only a sum that crosses to them can refuse what follows.
+        await using (var elsewhere = store.QuerySession(first))
+        {
+            (await elsewhere.Query<StoredSheet>().CountAsync(Ct)).Should().Be(1, "the policy shows the first tenant its own sheet and nothing more");
+        }
 
-        var kept = await KeepWithAsync(first, Guid.NewGuid(), new byte[1_000_000], budget, now);
-        var refused = await KeepWithAsync(second, Guid.NewGuid(), new byte[1_000_000], budget, now);
+        var refused = await KeepWithAsync(store, third, Guid.NewGuid(), new byte[1_000], budget, now);
+        var fits = await KeepWithAsync(store, third, Guid.NewGuid(), new byte[400], budget, now);
 
-        kept.Should().NotBeNull();
-        refused.Should().BeNull("each tenant is summed through a session of its own, so the first tenant's megabyte counts");
+        a.Should().NotBeNull();
+        b.Should().NotBeNull("1000 and 1000 are within 2500");
+        refused.Should().BeNull("the other two tenants hold 2000, and 2000 and 1000 pass 2500, though this tenant holds nothing");
+        fits.Should().NotBeNull("2000 and 400 are within 2500, so the budget refuses only what passes it");
+        await using var check = store.QuerySession(third);
+        var owner = await check.QueryAsync<string>(
+            $"select tenant_id from {store.Options.DatabaseSchemaName}.mt_doc_import_stored_sheets where id = ?", Ct, fits!.Id);
+        owner.Should().Equal(third, "the setting was put back for the insert, or the policy would have refused the row");
     }
 
     [Theory]
@@ -802,7 +821,7 @@ public class ImportBySheetIdTests
         var tenant = await TenantAsync();
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var budget = new SheetBudget(ImportLimits.DefaultMaxStoredSheetBytesPerTenant, ImportLimits.DefaultMaxStoredSheetBytes, Defaults)
+        var budget = new SheetBudget(ImportLimits.DefaultMaxStoredSheetBytesPerTenant, long.MaxValue, Defaults)
         {
             LockWait = TimeSpan.FromMilliseconds(300),
         };
@@ -1161,6 +1180,38 @@ public class ImportBySheetIdTests
         });
         await session.SaveChangesAsync(Ct);
         return id;
+    }
+
+    private static readonly SemaphoreSlim EnforcedGate = new(1, 1);
+
+    /// <summary>One host on an enforcing database for the class, built on first use.</summary>
+    private static WebApplication? _enforcedHost;
+
+    private async Task<WebApplication> EnforcedHostAsync(CancellationToken ct)
+    {
+        await EnforcedGate.WaitAsync(ct);
+        try
+        {
+            return _enforcedHost ??= await EnforcedDatabaseHost.BuildAsync(
+                _fixture.ConnectionString, ct, modules =>
+                {
+                    modules.Discover = false;
+                    modules.Add(new ImportModule());
+                });
+        }
+        finally
+        {
+            EnforcedGate.Release();
+        }
+    }
+
+    private static async Task<string> RegisterAsync(IDocumentStore store)
+    {
+        var slug = TestNames.Slug("budget");
+        await using var session = store.LightweightSession();
+        session.Store(new Tenant { Id = Guid.NewGuid(), Slug = slug, Name = slug });
+        await session.SaveChangesAsync(Ct);
+        return slug;
     }
 
     private static Task<StoredSheet?> KeepWithAsync(

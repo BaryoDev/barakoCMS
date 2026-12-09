@@ -98,8 +98,7 @@ internal static class SheetKeeper
     {
         await using var session = store.LightweightSession(tenantId);
         await session.BeginTransactionAsync(ct);
-        await session.QueryAsync<string>(
-            "select set_config('lock_timeout', ?, true)", ct, ((long)budget.LockWait.TotalMilliseconds).ToString());
+        await SetAsync(session, "lock_timeout", ((long)budget.LockWait.TotalMilliseconds).ToString(), ct);
         await LockAsync(session, $"import-sheets:{tenantId}", ct);
 
         var size = content.LongLength;
@@ -145,6 +144,10 @@ internal static class SheetKeeper
 
     internal const string DeploymentLockKey = "import-sheets:*deployment*";
 
+    /// <summary>Sets a setting for this transaction only.</summary>
+    private static Task SetAsync(IDocumentSession session, string name, string value, CancellationToken ct) =>
+        session.QueryAsync<int>("select count(*)::int from (select set_config(?, ?, true)) s", ct, name, value);
+
     private static Task LockAsync(IDocumentSession session, string key, CancellationToken ct) =>
         session.QueryAsync<int>(
             "select count(*)::int from (select pg_advisory_xact_lock(hashtextextended(?, 0))) held", ct, key);
@@ -188,30 +191,22 @@ internal static class SheetKeeper
     /// the policy: the app role owns the tables and the policy is forced on the owner, so a definer
     /// function would be filtered too. So the sum stays on the connection that holds the lock, and
     /// the setting is changed for the transaction between tenants and put back for this one at the
-    /// end. It costs one statement a tenant, all on that connection, and a tenant that holds sheets
+    /// end. It costs two statements a tenant, all on that connection, and a tenant that holds sheets
     /// and has no registry entry is not reached, as for the sweep.
     /// </summary>
     private static async Task<long> HeldByOthersAsync(
         IDocumentSession session, string tenantId, IReadOnlyList<string> others, DateTimeOffset now, CancellationToken ct)
     {
-        var connection = session.Connection;
-        var sql = "select set_config('app.tenant_id', @tenant, true); "
-                + SumSql(session.DocumentStore.Options.DatabaseSchemaName, true, "@now", "@tenant");
+        // Marten sets app.tenant_id once, when it opens the connection, and does not set it again for
+        // each command, so a setting changed here holds until it is changed back or the transaction ends.
         long total = 0;
         foreach (var other in others.Where(o => o != tenantId))
         {
-            await using var command = new Npgsql.NpgsqlCommand(sql, connection);
-            command.Parameters.AddWithValue("tenant", other);
-            command.Parameters.AddWithValue("now", now.ToUniversalTime());
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            await reader.NextResultAsync(ct);
-            await reader.ReadAsync(ct);
-            total += reader.GetInt64(0);
+            await SetAsync(session, "app.tenant_id", other, ct);
+            total += await HeldBytesAsync(session, other, now, ct);
         }
 
-        await using var restore = new Npgsql.NpgsqlCommand("select set_config('app.tenant_id', @tenant, true)", connection);
-        restore.Parameters.AddWithValue("tenant", tenantId);
-        await restore.ExecuteNonQueryAsync(ct);
+        await SetAsync(session, "app.tenant_id", tenantId, ct);
         return total;
     }
 
