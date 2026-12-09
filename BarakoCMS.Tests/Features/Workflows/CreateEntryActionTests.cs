@@ -18,10 +18,14 @@ public class CreateEntryActionTests
 
     private static Content Trigger() => new() { Id = Guid.NewGuid(), ContentType = "order" };
 
-    private static (CreateEntryAction Action, IContentCreator Creator, IDocumentSession Session) Build(IReadOnlyList<string> errors, Exception? stageThrows = null)
+    private static (CreateEntryAction Action, IContentCreator Creator, IDocumentSession Session) Build(IReadOnlyList<string> errors, Exception? stageThrows = null, bool busy = false)
     {
         var creator = Substitute.For<IContentCreator>();
-        creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(errors);
+        creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(call =>
+        {
+            call.Arg<ContentCreateRequest>().Busy = busy;
+            return errors;
+        });
         creator.StageAsync(default!, default, default, default)
             .ReturnsForAnyArgs(_ => new Content { Id = Guid.NewGuid(), ContentType = "task" });
         if (stageThrows is not null)
@@ -74,6 +78,46 @@ public class CreateEntryActionTests
         result.Error.Should().Contain("Title is required.");
         await creator.DidNotReceiveWithAnyArgs().StageAsync(default!, default, default, default);
         await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task A_type_busy_with_a_field_change_fails_the_step_but_is_retried_and_says_so()
+    {
+        const string refusal = "'task' has a field change running (7). Try again when it completes.";
+        var (action, creator, session) = Build([refusal], busy: true);
+
+        var result = await action.RunAsync(
+            new Dictionary<string, string> { ["ContentType"] = "task" }, Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue("the field change completes and the same create then passes");
+        result.Error.Should().Contain("task type is busy").And.Contain(refusal);
+        await creator.DidNotReceiveWithAnyArgs().StageAsync(default!, default, default, default);
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task A_type_the_writer_finds_busy_fails_the_step_the_same_way()
+    {
+        var (action, _, session) = Build([], stageThrows: new ContentTypeBusyException("'task' has a field change running (7). Try again when it completes."));
+
+        var result = await action.RunAsync(Parameters(), Trigger(), Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue();
+        result.Error.Should().Contain("task type is busy").And.Contain("field change running");
+        await session.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task A_refusal_that_is_not_busy_stays_permanent_beside_a_busy_one()
+    {
+        var (action, _, _) = Build(["Title is required."], busy: false);
+
+        var result = await action.RunAsync(Parameters(), Trigger(), Ct);
+
+        result.Retryable.Should().BeFalse();
+        result.Error.Should().Be("The task entry was refused: Title is required.");
     }
 
     [Fact]
@@ -195,7 +239,7 @@ public class CreateEntryActionTests
 
     public static TheoryData<Exception> OtherStageFailures => new()
     {
-        new InvalidOperationException("the type is busy"),
+        new InvalidOperationException("the write failed"),
     };
 
     [Theory]

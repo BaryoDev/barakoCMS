@@ -10,6 +10,17 @@ namespace barakoCMS.Infrastructure.Services;
 /// <summary>A create the server refuses for a reason the caller can fix, such as a branch with no code. Callers answer 400.</summary>
 public sealed class ContentCreateRefusedException(string message) : Exception(message);
 
+/// <summary>
+/// A write refused because a field change is running on the type. It is an <see cref="InvalidOperationException"/>
+/// so a caller that catches that still does. The change finishes on its own, so the same write passes later.
+/// </summary>
+internal sealed class ContentTypeBusyException(string message) : InvalidOperationException(message)
+{
+    /// <summary>The words a workflow step records when the type is busy: the type is named and the entry waits.</summary>
+    internal static string StepMessage(string contentType, string detail) =>
+        $"The {contentType} type is busy, so the entry was not created yet: {detail}";
+}
+
 /// <summary>One entry to create, as the caller asked for it.</summary>
 public sealed class ContentCreateRequest
 {
@@ -52,6 +63,14 @@ public sealed class ContentCreateRequest
     /// <summary>Set when <see cref="Permitted"/> refused the entry. Callers answer it as 403.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Forbidden { get; set; }
+
+    /// <summary>
+    /// Set when the checks refused the entry only because a field change is running on its type.
+    /// That passes once the change completes, so a caller that can try again later may, and one that
+    /// cannot answers the errors as it does for any other refusal.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Busy { get; set; }
 }
 
 /// <summary>
@@ -184,21 +203,15 @@ public sealed class ContentCreator(
         if (await RuleRefusalAsync(request, userId, ct) is { } refused)
             return [batch?.Admit is { } gate && await gate(request, ct) is { } denied ? denied : refused];
 
-        bool isValid;
-        List<string> errors;
-        using (barakoCMS.Core.Validation.ReferenceFields.Expecting(batch?.Expected))
-        {
-            (isValid, errors) = schema is null
-                ? await validator.ValidateAsync(request.ContentType, request.Data, existing: null, caller: httpContext.User)
-                : await validator.ValidateFieldsAsync(schema, request.ContentType, request.Data, existing: null, caller: httpContext.User);
-        }
+        // Read once, under the type's shared lock, and used for the validator's branch and the flag alike.
+        var running = await barakoCMS.Infrastructure.Jobs.FieldChanges.RunningAsync(session, request.ContentType, ct);
+        var (isValid, errors) = await ValidateAsync(request, schema, httpContext, batch, running);
 
-        // The validator refuses a write while a field change runs on the type; the batch path does not run that check.
-        if (isValid && schema is not null
-            && await barakoCMS.Infrastructure.Jobs.FieldChanges.RunningAsync(session, request.ContentType, ct) is { } running)
-        {
-            errors.Add(barakoCMS.Infrastructure.Jobs.FieldChanges.Busy(running));
-        }
+        // With no schema the validator's place is taken by the refusal in ValidateAsync; with one it
+        // does not run that check, so it is added here, once the fields are known to be valid.
+        var busy = running is not null && (schema is null || isValid);
+        if (busy && schema is not null)
+            errors.Add(barakoCMS.Infrastructure.Jobs.FieldChanges.Busy(running!));
 
         if (await NeedsBranchAsync(schema, request.ContentType, ct))
             errors.Add("A branch is required.");
@@ -206,6 +219,9 @@ public sealed class ContentCreator(
         var slug = isValid && schema is not null && batch is not null
             ? await BatchClashesAsync(schema, request, batch, errors, ct)
             : null;
+
+        // Busy only when it is the one refusal: a second error, such as a missing branch, is the same on a retry.
+        request.Busy = busy && errors.Count == 1;
 
         if (errors.Count > 0)
             return errors;
@@ -224,6 +240,26 @@ public sealed class ContentCreator(
 
         batch?.Accept(request.ContentType, slug);
         return [];
+    }
+
+    /// <summary>
+    /// The schema validation. While a field change runs on a type with no schema passed in, the
+    /// validator's own refusal comes first and nothing else is checked, so it is returned here from
+    /// the one read of the change.
+    /// </summary>
+    private async Task<(bool IsValid, List<string> Errors)> ValidateAsync(
+        ContentCreateRequest request, ContentTypeDefinition? schema, HttpContext httpContext, ContentCreateBatch? batch,
+        barakoCMS.Models.FieldChange? running)
+    {
+        if (schema is null && running is not null)
+            return (false, [barakoCMS.Infrastructure.Jobs.FieldChanges.WritesWait(running)]);
+
+        using (barakoCMS.Core.Validation.ReferenceFields.Expecting(batch?.Expected))
+        {
+            return schema is null
+                ? await validator.ValidateAsync(request.ContentType, request.Data, existing: null, caller: httpContext.User)
+                : await validator.ValidateFieldsAsync(schema, request.ContentType, request.Data, existing: null, caller: httpContext.User);
+        }
     }
 
     /// <summary>
