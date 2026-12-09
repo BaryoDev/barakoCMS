@@ -159,7 +159,7 @@ public class ModuleConsoleChartScreenTests
 
     [Theory]
     [InlineData("a label with a \u0007 bell", null)]
-    [InlineData(null, "a unit with a ‮ mark")]
+    [InlineData(null, "a unit with a \u202E mark")]
     [InlineData("", null)]
     public void A_series_label_or_unit_with_unsafe_characters_or_empty_drops_the_chart(string? label, string? unit)
         => DroppedFor(Chart("bad") with { Series = [new ModuleScreenSeries("revenue", label, unit)] }, "label and unit");
