@@ -25,6 +25,7 @@ public class ShippedMigrationTests
         "5.5.0/915-external-auth-provider-settings",
         "5.5.0/1270-external-auth-social-handoff",
         "6.0.0/import-stored-sheets",
+        "6.0.0/import-jobs",
     ];
 
     /// <summary>
@@ -251,6 +252,7 @@ public class ShippedMigrationTests
             "ExternalAuth/5.5.0/915-external-auth-provider-settings",
             "Files/4.2.0/stored-files-parent-index",
             "Files/5.0.0/files-storage-settings",
+            "Import/6.0.0/import-jobs",
             "Import/6.0.0/import-stored-sheets",
             "Pages/5.0.0/pages-settings");
         coreOnly.Count.Should().BeGreaterThanOrEqualTo(7, "seven core files were released before the ledger");

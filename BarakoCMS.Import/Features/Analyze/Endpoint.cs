@@ -92,6 +92,16 @@ public class Endpoint(
             });
         if (sheet is null) return;
 
+        var maxRows = ImportLimits.MaxSheetRows(configuration);
+        if (SheetRows.UsedRows(sheet) is var used && used > maxRows)
+        {
+            AddError(
+                $"This sheet uses {used} rows, over the {maxRows} an import will take. Nothing was kept. "
+              + $"Split the file, or raise {ImportLimits.MaxSheetRowsKey}.");
+            await Send.ErrorsAsync(400, ct);
+            return;
+        }
+
         var stored = await KeepAsync(file.FileName, kept, ct);
 
         var take = Math.Min(sheet.RowCount, MaxPreviewRows);

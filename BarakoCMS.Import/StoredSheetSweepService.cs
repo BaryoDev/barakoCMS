@@ -7,12 +7,17 @@ using Microsoft.Extensions.Logging;
 namespace BarakoCMS.Import;
 
 /// <summary>
-/// Deletes kept sheets whose time is up, in every tenant that holds one.
+/// Deletes kept sheets whose time is up, and finished import jobs past their retention, in every
+/// tenant that holds one.
 /// </summary>
 /// <remarks>
 /// An expired sheet already answers 404, so this is what removes the bytes from the database, not
 /// what makes the id stop working. Deleting what is past its time is safe to run on two nodes at
 /// once, so there is no lock: the second delete finds nothing.
+///
+/// A sheet a background import took is deleted at its time like any other. A job that has not
+/// finished by then can never finish, so it is marked failed in the same save, and its status says so
+/// instead of staying queued for ever.
 ///
 /// A tenant that fails to sweep is logged and skipped, so one bad partition does not stop the rest
 /// from being swept. Each tenant is swept through a session of its own. Under database tenancy a bare connection sees
@@ -30,7 +35,10 @@ internal sealed class StoredSheetSweepService(
     /// <summary>Rows deleted in one save, so a pass over a large backlog does not hold one big transaction.</summary>
     private const int BatchSize = 200;
 
-    private const string PartitionsWithSheetsSql = "select distinct tenant_id from public.mt_doc_import_stored_sheets";
+    private const string PartitionsWithSheetsSql =
+        "select tenant_id from public.mt_doc_import_stored_sheets union select tenant_id from public.mt_doc_import_jobs";
+
+    internal const string ExpiredMessage = "The kept sheet expired before the import finished, so it could not go on.";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -44,7 +52,7 @@ internal sealed class StoredSheetSweepService(
                     var removed = await SweepAllTenantsAsync(
                         store, configuration, clock.GetUtcNow(), stoppingToken, logger);
                     if (removed > 0)
-                        logger.LogInformation("Removed {Count} kept spreadsheet(s) whose time was up", removed);
+                        logger.LogInformation("Removed {Count} kept spreadsheet(s) and finished import job(s) whose time was up", removed);
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
@@ -72,7 +80,7 @@ internal sealed class StoredSheetSweepService(
         sweepTenant ??= async tenantId =>
         {
             await using var session = store.LightweightSession(tenantId);
-            return await SweepTenantAsync(session, now, ct);
+            return await SweepTenantAsync(session, now, ct, ImportLimits.JobRetentionDays(configuration));
         };
 
         var removed = 0;
@@ -91,8 +99,13 @@ internal sealed class StoredSheetSweepService(
         return removed;
     }
 
-    /// <summary>Removes the expired sheets of the session's own tenant.</summary>
-    public static async Task<int> SweepTenantAsync(IDocumentSession session, DateTimeOffset now, CancellationToken ct)
+    /// <summary>
+    /// Removes the expired sheets of the session's own tenant, fails the unfinished jobs that held
+    /// them, and removes finished jobs older than <paramref name="jobRetentionDays"/>.
+    /// </summary>
+    public static async Task<int> SweepTenantAsync(
+        IDocumentSession session, DateTimeOffset now, CancellationToken ct,
+        int jobRetentionDays = ImportLimits.DefaultJobRetentionDays)
     {
         var removed = 0;
         while (true)
@@ -100,17 +113,66 @@ internal sealed class StoredSheetSweepService(
             // Ids only: the bytes are what we are getting rid of, not what we want to read.
             var expired = await session.Query<StoredSheet>()
                 .Where(s => s.ExpiresAt <= now)
-                .Select(s => s.Id)
+                .Select(s => new { s.Id, s.JobId })
                 .Take(BatchSize)
                 .ToListAsync(ct);
             if (expired.Count == 0)
-                return removed;
+                break;
 
-            foreach (var id in expired)
-                session.Delete<StoredSheet>(id);
+            await FailUnfinishedAsync(session, expired.Select(s => s.JobId).OfType<Guid>().ToList(), now, ct);
+            foreach (var sheet in expired)
+                session.Delete<StoredSheet>(sheet.Id);
 
             await session.SaveChangesAsync(ct);
             removed += expired.Count;
+        }
+
+        return removed + await RemoveFinishedJobsAsync(session, now.AddDays(-jobRetentionDays), ct);
+    }
+
+    /// <summary>
+    /// Fails the jobs that held an expired sheet and have not finished. Each one is taken under the
+    /// lock the runner's batch holds, and read again under it, so a batch that commits first has
+    /// its cursor and counts kept and one that comes after finds the job final and writes nothing.
+    /// </summary>
+    private static async Task FailUnfinishedAsync(
+        IDocumentSession session, List<Guid> jobIds, DateTimeOffset now, CancellationToken ct)
+    {
+        foreach (var id in jobIds)
+        {
+            await ImportRunner.LockAsync(session, id, ct);
+            if (await session.LoadAsync<ImportJob>(id, ct) is not { } job || job.IsFinal())
+            {
+                await session.SaveChangesAsync(ct);
+                continue;
+            }
+
+            job.State = ImportJobState.Failed;
+            job.Message = ExpiredMessage;
+            job.FinishedAt = job.UpdatedAt = now;
+            session.Store(job);
+            await session.SaveChangesAsync(ct);
+        }
+    }
+
+    private static async Task<int> RemoveFinishedJobsAsync(IDocumentSession session, DateTimeOffset cutoff, CancellationToken ct)
+    {
+        var removed = 0;
+        while (true)
+        {
+            var old = await session.Query<ImportJob>()
+                .Where(j => j.FinishedAt != null && j.FinishedAt <= cutoff)
+                .Select(j => j.Id)
+                .Take(BatchSize)
+                .ToListAsync(ct);
+            if (old.Count == 0)
+                return removed;
+
+            foreach (var id in old)
+                session.Delete<ImportJob>(id);
+
+            await session.SaveChangesAsync(ct);
+            removed += old.Count;
         }
     }
 }

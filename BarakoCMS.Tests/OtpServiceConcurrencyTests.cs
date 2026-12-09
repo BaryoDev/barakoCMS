@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// Marten reports as an AggregateException, and the request has to answer that no code was issued
 /// rather than fail.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class OtpServiceConcurrencyTests
 {
     private readonly IntegrationTestFixture _fixture;

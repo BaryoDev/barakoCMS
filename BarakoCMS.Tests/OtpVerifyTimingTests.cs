@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests;
 /// <summary>
 /// A code check for an address with no pending code takes as long as one with a pending code.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class OtpVerifyTimingTests
 {
     private readonly IntegrationTestFixture _factory;
