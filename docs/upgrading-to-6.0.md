@@ -289,6 +289,16 @@ matches. A request with the key and no valid visitor records no device. When the
 refuses to start if an `IDeviceGate` registered after `AddBarakoCMS` replaces the wrapped one. A host
 with no renderer key sees none of this. See `docs/deploy-in-production.md`.
 
+**Registration is counted once its tenant is known ([#925](https://github.com/BaryoDev/barakoCMS/issues/925)).**
+`POST /api/auth/register` is held to `RateLimiting:Registration` per client address as before, with
+the same limit and the same bucket, unless the tenant has Open sign-up and sets a `submission` policy
+(`docs/multi-tenancy.md`). The count now runs after tenant resolution and authentication. A request
+that those steps end first no longer spends the allowance: the 403 for a verified-domain host with a
+different `X-Tenant`, the 404 for an unknown host when `Multitenancy:RefuseUnknownHosts` is on, and a
+401 or 403 from the token checks for a caller with a bearer token. `RateLimiting:Global` still caps
+them. `RateLimiting:Registration:Renderer` is new and counts only for a tenant that counts per visitor
+behind a renderer.
+
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as

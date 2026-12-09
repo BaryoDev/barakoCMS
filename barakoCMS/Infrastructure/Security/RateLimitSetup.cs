@@ -45,13 +45,15 @@ internal sealed record RateLimitSettings(
     RateLimitWindow Lookup,
     RateLimitWindow LookupReference,
     RateLimitWindow Refresh,
-    RateLimitWindow AuthRenderer)
+    RateLimitWindow AuthRenderer,
+    RateLimitWindow RegistrationRenderer)
 {
     public override string ToString() =>
         $"RateLimitSettings {{ Global = {Global}, Auth = {Auth}, Batch = {Batch}, "
       + $"Registration = {Registration}, RendererKey = {(RendererKey is null ? "unset" : "set")}, Renderer = {Renderer}, SiteShare = {SiteShare}, "
       + $"Delivery = {Delivery?.ToString() ?? "unset"}, ApiKey = {ApiKey?.ToString() ?? "unset"}, Policies = [{string.Join(", ", Policies)}], "
-      + $"Lookup = {Lookup}, LookupReference = {LookupReference}, AuthRenderer = {AuthRenderer} }}";
+      + $"Lookup = {Lookup}, LookupReference = {LookupReference}, AuthRenderer = {AuthRenderer}, "
+      + $"RegistrationRenderer = {RegistrationRenderer} }}";
 }
 
 /// <summary>
@@ -70,6 +72,8 @@ internal sealed record RateLimitSettings(
 /// key in <see cref="RendererHeader"/> is counted in its own bucket instead. The global limiter
 /// honours it, and the delivery limit leaves such a request to that bucket. The telemetry and
 /// registration policies stay per IP, since a leaked renderer key must not buy extra guesses or accounts.
+/// Registration is counted by <see cref="SubmissionRateLimit"/> once the tenant is known, and a tenant's
+/// submission policy can count it per visitor behind a renderer, under <c>Registration:Renderer</c>.
 /// </para>
 /// <para>
 /// The auth policy is the exception, and it carries its own ceiling. A renderer signs viewers in from
@@ -162,6 +166,13 @@ internal static class RateLimitSetup
     public static readonly RateLimitWindow DefaultRefresh = new(60, 15 * 60, 0);
     public static readonly RateLimitWindow DefaultBatch = new(20, 60, 0);
     public static readonly RateLimitWindow DefaultRegistration = new(5, 60 * 60, 0);
+
+    /// <summary>
+    /// The registrations a renderer may make for one tenant's visitors, together, when that tenant's
+    /// submission policy counts per visitor. It bounds a holder of the renderer key over made-up
+    /// addresses, as <see cref="DefaultAuthRenderer"/> does for sign-in.
+    /// </summary>
+    public static readonly RateLimitWindow DefaultRegistrationRenderer = new(100, 60 * 60, 0);
     public static readonly RateLimitWindow DefaultRenderer = new(1000, 60, 10);
     public static readonly RateLimitWindow DefaultSiteShare = new(10, 60, 0);
 
@@ -244,7 +255,8 @@ internal static class RateLimitSetup
             Window(section, "Lookup", DefaultLookup),
             Window(section, "LookupReference", DefaultLookupReference),
             Window(section, "Refresh", DefaultRefresh),
-            Window(section, "Auth:Renderer", DefaultAuthRenderer));
+            Window(section, "Auth:Renderer", DefaultAuthRenderer),
+            Window(section, "Registration:Renderer", DefaultRegistrationRenderer));
     }
 
     /// <summary>
@@ -345,8 +357,9 @@ internal static class RateLimitSetup
 
     private static void AddRegistrationPolicies(RateLimiterOptions options, RateLimitSettings settings)
     {
-        options.AddPolicy(RegistrationPolicy, context =>
-            RateLimitPartition.GetFixedWindowLimiter($"registration-{ClientIp(context)}", _ => Options(settings.Registration)));
+        // Counted by SubmissionRateLimit once the tenant is resolved, because the tenant's submission
+        // policy decides the limit and this limiter runs before the tenant is known.
+        options.AddPolicy(RegistrationPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
 
         // Confirming a registration has the same window as asking for one, counted on its own so a
         // mistyped password there does not use up the registration allowance.

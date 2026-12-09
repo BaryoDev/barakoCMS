@@ -100,6 +100,13 @@ public class Tenant
     public TenantSignInPolicy SignIn { get; set; } = new();
 
     /// <summary>
+    /// How often a person may submit to this tenant anonymously, today by registering. Unset keeps the
+    /// deployment's registration limit. It applies only while <see cref="SignUp"/> is Open, since only
+    /// then does a registration join this tenant.
+    /// </summary>
+    public TenantSubmissionPolicy Submission { get; set; } = new();
+
+    /// <summary>
     /// The <see cref="TenantAccount"/> that owns this tenant. Null means the implicit default account, which
     /// is what every tenant stored before accounts existed has.
     /// </summary>
@@ -160,6 +167,38 @@ public enum TenantSignUp
 
     /// <summary>Anyone who signs up joins as a member with <see cref="Tenant.SignUpRoleId"/>.</summary>
     Open = 3,
+}
+
+/// <summary>
+/// A tenant's submission policy: the rate limit anonymous submissions to it are held to, and what
+/// they are counted by. Registration is the first submission that reads it. The default is what a
+/// tenant had before the policy existed, which is the deployment's registration limit per client
+/// address.
+/// </summary>
+public class TenantSubmissionPolicy
+{
+    /// <summary>
+    /// The name of a policy under <c>RateLimiting:Policies</c>, which sets how many submissions in how
+    /// long. Null keeps the deployment's registration limit.
+    /// </summary>
+    public string? RateLimit { get; set; }
+
+    /// <summary>What <see cref="RateLimit"/> counts a submission against. It does nothing while no limit is named.</summary>
+    public TenantSubmissionPartition Partition { get; set; } = TenantSubmissionPartition.Address;
+}
+
+/// <summary>What a tenant's named submission limit counts a submission against.</summary>
+/// <remarks>Stored as its number, so the values are fixed.</remarks>
+public enum TenantSubmissionPartition
+{
+    /// <summary>
+    /// The client address. Behind a renderer that holds the renderer key, the visitor address it
+    /// forwards in <c>X-Barako-Visitor-IP</c>, so one visitor's attempts do not use up another's.
+    /// </summary>
+    Address = 0,
+
+    /// <summary>Every submission to the tenant together, whoever sends it.</summary>
+    Tenant = 1,
 }
 
 /// <summary>

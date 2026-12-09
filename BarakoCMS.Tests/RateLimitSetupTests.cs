@@ -106,6 +106,7 @@ public class RateLimitSetupTests
         settings.Registration.Should().Be(new RateLimitWindow(5, 3600, 0));
         settings.SiteShare.Should().Be(new RateLimitWindow(10, 60, 0));
         settings.AuthRenderer.Should().Be(new RateLimitWindow(100, 900, 0));
+        settings.RegistrationRenderer.Should().Be(new RateLimitWindow(100, 3600, 0));
         settings.RendererKey.Should().BeNull("no key configured means no renderer partition");
     }
 
@@ -187,6 +188,8 @@ public class RateLimitSetupTests
     [InlineData("Auth:Renderer:WindowSeconds", "0")]
     [InlineData("Batch:PermitLimit", "0")]
     [InlineData("Registration:WindowSeconds", "0")]
+    [InlineData("Registration:Renderer:PermitLimit", "0")]
+    [InlineData("Registration:Renderer:WindowSeconds", "0")]
     [InlineData("Renderer:PermitLimit", "0")]
     [InlineData("SiteShare:PermitLimit", "0")]
     [InlineData("Global:PermitLimit", "lots")]
@@ -350,7 +353,6 @@ public class RateLimitSetupTests
     [Theory]
     [InlineData("/auth", "Auth")]
     [InlineData("/batch", "Batch")]
-    [InlineData("/registration", "Registration")]
     public async Task The_endpoint_policies_still_limit_per_ip_with_a_valid_key(string path, string section)
     {
         using var host = await StartHost(WithRenderer(($"{section}:PermitLimit", "2")));
@@ -358,6 +360,18 @@ public class RateLimitSetupTests
 
         var keyed = await SendMany(client, 3, key: Key, path: path);
         keyed.Should().Equal(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task The_registration_policy_counts_nothing_before_the_tenant_is_known()
+    {
+        using var host = await StartHost(WithRenderer(("Registration:PermitLimit", "2")));
+        var client = host.GetTestClient();
+
+        var codes = await SendMany(client, 4, key: Key, path: "/registration");
+
+        codes.Should().HaveCount(4).And.OnlyContain(c => c == HttpStatusCode.OK,
+            "the tenant's own limit is applied by SubmissionRateLimit once the request is resolved to a tenant");
     }
 
     private static async Task<HttpStatusCode> Redeem(HttpClient client, string? key, string? visitor, string tenant = "site-a")

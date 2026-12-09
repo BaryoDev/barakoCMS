@@ -146,9 +146,19 @@ public sealed class TenantDomainSource : ITenantDomainSource
             .Select(t => (t.Slug, t.Status, (IReadOnlyCollection<string>)Routed(t).ToList()))
             .ToList();
 
+        var submission = new Dictionary<string, TenantSubmissionPolicy>(StringComparer.Ordinal);
+        // Only a tenant a registration joins (Open with a role, the Join outcome of SignUpPolicy). A caller
+        // can name any Active tenant in X-Tenant, and an account made under one that is not Open does
+        // not join it, so its policy has no business limiting that caller.
+        var joinable = tenants.Where(t => t.SignUp == TenantSignUp.Open && t.SignUpRoleId is not null);
+        foreach (var t in joinable.Where(t => !string.IsNullOrWhiteSpace(t.Submission?.RateLimit)))
+        {
+            submission[t.Slug] = new TenantSubmissionPolicy { RateLimit = t.Submission.RateLimit!.Trim(), Partition = t.Submission.Partition };
+        }
+
         try
         {
-            return new TenantDomainMap(entries, slugs, paused);
+            return new TenantDomainMap(entries, slugs, paused) { Submission = submission };
         }
         catch (InvalidOperationException ex)
         {
@@ -157,7 +167,10 @@ public sealed class TenantDomainSource : ITenantDomainSource
             // map degrades to no domains and the conflict is logged loudly instead. The active
             // slugs are kept: in Multi an empty map would answer 404 for every tenant.
             logger.LogError(ex, "Tenant domains conflict; custom domain resolution is disabled until it is resolved");
-            return new TenantDomainMap([], slugs, paused.Select(p => (p.Slug, p.Status, (IReadOnlyCollection<string>)[])));
+            return new TenantDomainMap([], slugs, paused.Select(p => (p.Slug, p.Status, (IReadOnlyCollection<string>)[])))
+            {
+                Submission = submission,
+            };
         }
     }
 }
