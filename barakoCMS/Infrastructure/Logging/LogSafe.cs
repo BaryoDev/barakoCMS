@@ -35,23 +35,36 @@ internal static class LogSafe
     /// This covers this application's own log lines. A reverse proxy's access log still holds the whole
     /// path, so an operator treats it like any other secret in a URL.
     /// </remarks>
-    public static string Path(string? path)
-    {
-        if (IsCallbackPath(path))
-        {
-            var rest = path![CallbackPrefix.Length..];
-            var slash = rest.IndexOf('/');
-            return Value(slash < 0 ? CallbackPrefix + "{id}" : CallbackPrefix + rest[..slash] + "/{id}");
-        }
-
-        return Value(path);
-    }
+    public static string Path(string? path) => Value(MaskCallback(path));
 
     private const string CallbackPrefix = "/api/workflow-callbacks/";
 
-    /// <summary>Whether a path is under the workflow callback route, in any casing.</summary>
+    /// <summary>
+    /// Whether a path holds the workflow callback route as path segments, in any casing, at its start or
+    /// after a path base (<c>/base/api/workflow-callbacks/...</c>, which is what the hosting scope's
+    /// <c>RequestPath</c> is).
+    /// </summary>
     public static bool IsCallbackPath(string? path) =>
-        path is not null && path.StartsWith(CallbackPrefix, StringComparison.OrdinalIgnoreCase);
+        path is not null && path.AsSpan().IndexOf(CallbackPrefix, StringComparison.OrdinalIgnoreCase) >= 0;
+
+    /// <summary>
+    /// The path with the id of a callback address written as <c>{id}</c> and the route in lower case,
+    /// whatever comes before the route kept. A path with no callback address is returned as it came,
+    /// the same string, with no other change and no allocation.
+    /// </summary>
+    public static string? MaskCallback(string? path)
+    {
+        if (path is null) return null;
+
+        var at = path.AsSpan().IndexOf(CallbackPrefix, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return path;
+
+        var rest = path.AsSpan(at + CallbackPrefix.Length);
+        var slash = rest.IndexOf('/');
+        var tenant = slash < 0 ? string.Empty : rest[..slash].ToString() + "/";
+
+        return string.Concat(path.AsSpan(0, at), CallbackPrefix, tenant, "{id}");
+    }
 
     /// <summary>Strips control characters and caps the length.</summary>
     public static string Value(string? value)

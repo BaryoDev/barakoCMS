@@ -39,6 +39,8 @@ public class RequestPathEnricherTests
     [InlineData($"/api/workflow-callbacks/default/{Id}/", "/api/workflow-callbacks/default/{id}")]
     [InlineData($"/API/Workflow-Callbacks/default/{Id}", "/api/workflow-callbacks/default/{id}")]
     [InlineData($"/api/workflow-callbacks/{Id}", "/api/workflow-callbacks/{id}")]
+    [InlineData($"/base/api/workflow-callbacks/default/{Id}", "/base/api/workflow-callbacks/default/{id}")]
+    [InlineData($"/Base/Path/API/Workflow-Callbacks/default/{Id}/", "/Base/Path/api/workflow-callbacks/default/{id}")]
     public void A_callback_address_in_RequestPath_loses_its_id(string raw, string expected)
     {
         var written = Written("RequestPath", raw);
@@ -48,10 +50,23 @@ public class RequestPathEnricherTests
     }
 
     [Fact]
-    public void A_path_that_is_not_a_callback_keeps_its_text_and_loses_control_characters_in_RequestPath()
+    public void A_path_that_is_not_a_callback_is_left_exactly_as_it_was()
     {
+        var longPath = "/" + new string('x', 400);
+        var odd = "/a\nFATAL bogus";
+
         Text(Written("RequestPath", "/api/contents/abc"), "RequestPath").Should().Be("/api/contents/abc");
-        Text(Written("RequestPath", "/a\nFATAL bogus"), "RequestPath").Should().Be("/a FATAL bogus");
+        Text(Written("RequestPath", odd), "RequestPath").Should().Be(odd);
+        Text(Written("RequestPath", longPath), "RequestPath").Should().Be(longPath);
+        Text(Written("RequestPath", "/api/workflow-callbacksx/default/abc"), "RequestPath").Should().Be("/api/workflow-callbacksx/default/abc");
+    }
+
+    [Fact]
+    public void MaskCallback_returns_the_same_string_for_a_path_with_no_callback_address()
+    {
+        var path = new string("/api/contents/abc".AsSpan());
+
+        ReferenceEquals(barakoCMS.Infrastructure.Logging.LogSafe.MaskCallback(path), path).Should().BeTrue();
     }
 
     [Fact]
