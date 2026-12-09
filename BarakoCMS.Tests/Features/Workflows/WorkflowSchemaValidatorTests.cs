@@ -345,6 +345,17 @@ public class WorkflowSchemaValidatorTests
     // The branches below hold the JSON escape for half of a surrogate pair, not the character. It
     // parses, and reading it as a string throws.
 
+    [Theory]
+    [InlineData("""[{"Type":"Email","Parameters":{"To":"a@b.c","Subject":"s","Body":"\ud83d"}}]""")]
+    [InlineData("""[{"Type":"Email","\ud83d":"x","Parameters":{"To":"a@b.c","Subject":"s","Body":"b"}}]""")]
+    public void A_valid_branch_with_a_lone_surrogate_goes_on_to_the_save_rights_without_throwing(string branch)
+    {
+        var workflow = WorkflowWith(new WorkflowAction { Type = "Conditional", Parameters = new() { ["ThenActions"] = branch } });
+
+        Assert.True(_validator.Validate(workflow).IsValid);
+        Assert.Null(Record.Exception(() => WorkflowSaveRights.Needs(workflow).ToList()));
+    }
+
     [Fact]
     public void A_lone_surrogate_in_a_branch_childs_property_name_is_read_without_throwing()
     {
