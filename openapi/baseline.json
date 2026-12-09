@@ -1639,6 +1639,11 @@
       "BarakoCMSFeaturesAuthLoginResponse": {
         "additionalProperties": false,
         "properties": {
+          "approvalChallenge": {
+            "description": "On device approval, a random value that goes with the emailed code. Send it back as\napprovalChallenge to /api/auth/otp/verify. A tenant that does not allow sign-in codes\nspends the approval code only with it, so the mailbox alone is not enough. Returned only\nafter the correct password was supplied, and never stored: the server keeps its hash.",
+            "nullable": true,
+            "type": "string"
+          },
           "email": {
             "description": "On device approval, the account's email \u2014 where the OTP was sent \u2014 so the client can complete\n/api/auth/otp/verify. Only returned after the correct password was supplied.",
             "nullable": true,
@@ -1895,6 +1900,11 @@
       "BarakoCMSFeaturesAuthOtpOtpVerifyRequest": {
         "additionalProperties": false,
         "properties": {
+          "approvalChallenge": {
+            "description": "The approvalChallenge the password sign-in returned with a device approval code. A\ntenant that does not allow sign-in codes spends an approval code only with it. Optional on a\ntenant that does, where a challenge that is sent must still match.",
+            "nullable": true,
+            "type": "string"
+          },
           "code": {
             "type": "string"
           },
@@ -17327,6 +17337,7 @@
     },
     "/api/auth/otp/verify": {
       "post": {
+        "description": "A code carries the purpose and tenant it was issued for. A sign-in code is spent only where the\ntenant allows otp. A device approval code is spent only where the tenant allows the\npassword sign-in it completes, so a password-only tenant can approve a new device. Both are spent\nonly in the tenant that issued them, and an approval code only by the account it was issued to.\nWhere the tenant omits otp, an approval code is also spent only with the challenge the\nlogin answer returned, checked before an attempt is counted. A tenant that refuses codes answers\n403 to every request that is not spending such an approval code, and to every failed attempt at\none, so the status does not say whether a code is pending. A request that sends the challenge looks\nonly at the approval code it matches, so a sign-in code requested for the same address, in this\ntenant or another, does not stand in its way.",
         "operationId": "barakoCMSFeaturesAuthOtpVerifyEndpoint",
         "requestBody": {
           "content": {

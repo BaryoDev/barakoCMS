@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// issued, on top of what the roles require (#920).
 /// </summary>
 [Collection("Integration2")]
-public class TenantSignInPolicyTests
+public partial class TenantSignInPolicyTests
 {
     private const string Password = "ValidPassword123!";
     private static int _ip;

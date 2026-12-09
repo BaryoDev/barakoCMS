@@ -233,6 +233,34 @@ public static class SocialSignIn
     }
 
     /// <summary>
+    /// Trusts the device the sign-in came from, unless the tenant would refuse the account a token,
+    /// in which case the claims are null and nothing is trusted. A mapped grant makes the person a
+    /// member inside the sign-in transaction, so a sign-in with one is not asked beforehand.
+    /// </summary>
+    private static async Task<(DeviceContext Device, IReadOnlyList<System.Security.Claims.Claim>? Claims)> TrustDeviceAsync(
+        HttpContext http,
+        IDocumentSession session,
+        barakoCMS.Core.Interfaces.IDeviceGate deviceGate,
+        barakoCMS.Infrastructure.Auth.ITokenIssuer tokenIssuer,
+        User user,
+        string tenantSlug,
+        MappedRoles? mapped,
+        Action<IDocumentSession>? beforeFinalCommit,
+        CancellationToken ct)
+    {
+        var device = DeviceContext.From(http);
+        if (mapped is null && await tokenIssuer.TokenDenialAsync(user, tenantSlug, ct) is not null)
+        {
+            // The same persisting the refused sign-in below does, so the profile merge is kept.
+            beforeFinalCommit?.Invoke(session);
+            await session.SaveChangesAsync(ct);
+            return (device, null);
+        }
+
+        return (device, await deviceGate.TrustOnOtpAsync(user, device, ct));
+    }
+
+    /// <summary>
     /// Everything after the provider has said who this is: the profile merge, the second factor, the
     /// device, and the token from core's issuer, which is where tenant membership is decided.
     /// </summary>
@@ -311,8 +339,8 @@ public static class SocialSignIn
             return Tokens.Denied();
         }
 
-        var device = DeviceContext.From(http);
-        var deviceClaims = await deviceGate.TrustOnOtpAsync(user, device, ct);
+        var (device, deviceClaims) = await TrustDeviceAsync(http, session, deviceGate, tokenIssuer, user, tenantSlug, mapped, beforeFinalCommit, ct);
+        if (deviceClaims is null) return Tokens.Denied();
         if (mapped is not null)
         {
             return await IssueWithGrantAsync(
