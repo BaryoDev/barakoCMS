@@ -1345,10 +1345,14 @@ old model still running. That wants a second environment, and would be a new dec
 A renderer such as barakoPress signs viewers in from its own address. Counted by socket address, all
 the viewers of its sites shared one sign-in bucket, and the device gate saw one device for all of
 them. A request that carries the renderer key (`RateLimiting:Renderer:Key`) and one valid
-`X-Barako-Visitor-IP` is now counted per visitor against `RateLimiting:Auth`, under a ceiling for the
-whole renderer (`RateLimiting:Auth:Renderer`, 100 in 900 seconds), and the device gate judges and
+`X-Barako-Visitor-IP` is now counted per visitor against `RateLimiting:Auth`, and the device gate judges and
 records the visitor's address in place of the renderer's. With the key and no valid visitor, nothing
 is recorded and the device checked matches nothing stored. Without the key the request is direct.
+
+The shared ceiling for all of a renderer's visitors (`RateLimiting:Auth:Renderer`) is off by default.
+The owner chose per-visitor limits for sign-in, and a ceiling of 100 in 900 seconds turned real
+viewers of a busy site away with 429. It stays as an opt-in for an operator who wants to bound a
+holder of a leaked key spreading guesses over made-up addresses. The account lockout applies either way.
 
 **Why a default changes.** Section 3 says a default keeps today's behaviour, and this one does not
 for a deployment that already sets the renderer key: its sign-in is counted per visitor, and its
