@@ -11,18 +11,8 @@ namespace barakoCMS.Infrastructure.Auth.Passkeys;
 /// </summary>
 internal static class PasskeyNotice
 {
-    public static Task SendAsync(
-        IEmailService email, IConfiguration config, ILogger logger, User user, bool added, string passkeyName, CancellationToken ct) =>
-        SendAsync(email, config, logger, user, added, passkeyName, byAdministrator: false, ct);
-
-    /// <summary>The notice for a passkey an administrator removed, so the owner is not left guessing who did it.</summary>
-    public static Task SendRemovedByAdministratorAsync(
-        IEmailService email, IConfiguration config, ILogger logger, User user, string passkeyName, CancellationToken ct) =>
-        SendAsync(email, config, logger, user, added: false, passkeyName, byAdministrator: true, ct);
-
-    private static async Task SendAsync(
-        IEmailService email, IConfiguration config, ILogger logger, User user, bool added, string passkeyName,
-        bool byAdministrator, CancellationToken ct)
+    public static async Task SendAsync(
+        IEmailService email, IConfiguration config, ILogger logger, User user, bool added, string passkeyName, CancellationToken ct)
     {
         try
         {
@@ -39,8 +29,7 @@ internal static class PasskeyNotice
                   "<p>Your other devices have been signed out.</p>" +
                   "<p><strong>If this wasn't you</strong>, someone else may have access to your account. " +
                   "Change your password immediately and contact an administrator.</p>"
-                : $"<p>The passkey named \"{name}\" was just removed from your {app} account" +
-                  (byAdministrator ? " by an administrator.</p>" : ".</p>") +
+                : $"<p>The passkey named \"{name}\" was just removed from your {app} account.</p>" +
                   "<p><strong>If this wasn't you</strong>, someone else may have access to your account. " +
                   "Change your password immediately and contact an administrator.</p>";
             var subject = added ? $"A passkey was added to your {appName} account" : $"A passkey was removed from your {appName} account";
@@ -49,6 +38,37 @@ internal static class PasskeyNotice
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to send the passkey {Change} notice for {UserId}", added ? "added" : "removed", user.Id);
+        }
+    }
+
+    /// <summary>
+    /// One notice for the passkeys an administrator removed in one call, so removing several does not flood
+    /// the owner. It lists their names, and never the administrator's reason.
+    /// </summary>
+    public static async Task SendRemovedByAdministratorAsync(
+        IEmailService email, IConfiguration config, ILogger logger, User user, IReadOnlyList<string> passkeyNames, CancellationToken ct)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(user.Email) || passkeyNames.Count == 0)
+            {
+                return;
+            }
+
+            var appName = config["Branding:AppName"] ?? "BarakoCMS";
+            var app = WebUtility.HtmlEncode(appName);
+            var removed = passkeyNames.Count == 1
+                ? $"<p>The passkey named \"{WebUtility.HtmlEncode(passkeyNames[0])}\" was just removed from your {app} account by an administrator.</p>"
+                : $"<p>These passkeys were just removed from your {app} account by an administrator:</p><ul>" +
+                  string.Concat(passkeyNames.Select(n => $"<li>{WebUtility.HtmlEncode(n)}</li>")) + "</ul>";
+            var body = removed +
+                "<p>You have been signed out on all your devices.</p>" +
+                "<p><strong>If you did not expect this</strong>, contact an administrator.</p>";
+            await email.SendEmailAsync(user.Email, $"Passkeys were removed from your {appName} account", body, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to send the passkey removal notice for {UserId}", user.Id);
         }
     }
 }

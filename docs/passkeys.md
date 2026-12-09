@@ -83,8 +83,11 @@ lists the user's passkeys in every tenant (`id`, `name`, `tenant`, `createdAt`, 
 `DELETE /api/users/{userId}/passkeys/{passkeyId}` removes one and `DELETE /api/users/{userId}/passkeys` removes
 all, each delete with a `{ "reason": "..." }` body. The caller needs `manage_users` in a global role and meets
 the same limits as the MFA reset: not on yourself, and only a SuperAdmin acts on a user who holds a platform
-role. Each removal is audited as `auth.passkey.removed_by_admin` naming the administrator, and the owner is
-mailed. Sessions the passkey began are not ended. See `docs/access-control.md`.
+role. Each removed passkey is audited as `auth.passkey.removed_by_admin` naming the administrator, in the log of
+the tenant the passkey was registered in. A removal that removes any passkey signs the user out everywhere, as the
+MFA reset does: their refresh tokens are revoked and access tokens issued before stop working. The owner is mailed
+once, with the names of the passkeys and never the reason. A remove-all that finds none is audited once, with
+`removed` 0, and revokes nothing. See `docs/access-control.md`.
 
 A user holds up to 20 passkeys per tenant, checked at start and again at finish. Registering and deleting are
 audited as `auth.passkey.registered` and `auth.passkey.deleted`. A credential id that another account already

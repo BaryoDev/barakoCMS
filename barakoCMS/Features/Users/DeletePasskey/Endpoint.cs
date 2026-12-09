@@ -31,7 +31,7 @@ internal class Validator : FastEndpoints.Validator<Request>
 /// <summary>
 /// DELETE /api/users/{userId}/passkeys/{passkeyId}: an administrator holding manage_users removes one
 /// of another user's passkeys, in whichever tenant it was registered, for someone who lost a device.
-/// The checks are those of <c>POST /api/users/{userId}/mfa/reset</c>. The removal is audited naming
+/// It ends the user's sessions, as the MFA reset does. The checks are those of <c>POST /api/users/{userId}/mfa/reset</c>. The removal is audited naming
 /// the administrator and the owner is mailed. Your own passkeys are removed at /api/auth/passkeys/{id}.
 /// </summary>
 internal class Endpoint(
@@ -69,6 +69,7 @@ internal class Endpoint(
         }
 
         await AdminPasskeyRemoval.RemoveAsync(session, email, configuration, logger,
+            Resolve<barakoCMS.Infrastructure.Services.ISessionEpochService>(),
             TenantSlugs.Normalise(tenant.Slug), verdict.ActorId, User.FindFirst("Username")?.Value, verdict.Target, [row],
             req.Reason, barakoCMS.Infrastructure.DeviceContext.From(HttpContext).IpAddress, ct);
 

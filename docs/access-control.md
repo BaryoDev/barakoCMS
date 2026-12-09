@@ -1023,7 +1023,7 @@ says.
 | `Features/Roles/*` | `manage_roles` | `/api/roles` | SuperAdmin |
 | `Features/Tenants/*` | `manage_tenants` | `/api/tenants` | SuperAdmin |
 | `Features/Tenants/Members/*` | `manage_tenant_members` | `/api/tenants/members` | SuperAdmin, Admin |
-| `Features/Users/*` | `manage_users` | `GET /api/users`, `POST /api/users/{id}/password`, `GET /api/users/{id}/passkeys`, `DELETE /api/users/{id}/passkeys` | SuperAdmin |
+| `Features/Users/*` | `manage_users` | `GET /api/users`, `POST /api/users/{id}/password`, `GET /api/users/{id}/passkeys`, `DELETE /api/users/{id}/passkeys`, `DELETE /api/users/{id}/passkeys/{passkeyId}` | SuperAdmin |
 | `Features/Users/*` | `manage_user_membership` | `/api/users/{id}/roles`, `/api/users/{id}/groups` | SuperAdmin, Admin |
 | `Features/UserGroups/*` | `manage_user_groups` | `/api/user-groups` and everything under it | SuperAdmin, Admin |
 | `Features/ApiKeys/*` | `manage_api_keys` | `/api/api-keys` | SuperAdmin, Admin |
@@ -1280,9 +1280,16 @@ and removing your own passkeys here answers 400 (use `DELETE /api/auth/passkeys/
 - `DELETE /api/users/{userId}/passkeys` removes all of them and answers 200 with `{ "removed": n }`.
   A user with none still gets 200, so the call can be repeated.
 - Both deletes take `{ "reason": "..." }` in the body: required, not blank, at most 500 characters.
-- Each removed passkey writes `auth.passkey.removed_by_admin`, with the acting admin, the user
-  (`targetType` `User`) and `reason`, `passkeyId`, `name` and `tenant` in `metadata`. The owner is mailed
-  that an administrator removed it. As when a user removes their own passkey, their sessions are not ended.
+- Removing any passkey signs the user out everywhere, as the MFA reset does: refresh tokens are revoked and
+  an access token issued before the removal is refused after it. A remove-all that finds no passkey revokes
+  nothing.
+- Each removed passkey writes `auth.passkey.removed_by_admin` in the log of the tenant the passkey was
+  registered in (so that tenant's administrators see it), with the acting admin, the user (`targetType`
+  `User`) and `reason`, `passkeyId`, `name` and `tenant` in `metadata`. A remove-all that finds none writes
+  one row in the request's tenant with `reason` and `removed` 0.
+- The owner is mailed once, listing the removed passkeys by name and never the reason.
+- As for the MFA reset, the default tenant and a slug with no registered tenant skip the membership check,
+  since they have no membership model.
 
 ## What the audit log records about grants
 
@@ -1303,7 +1310,7 @@ display prefix.
 | Global role given to a user | `user.role.assigned` | `roleId`, `roleName` |
 | Global role taken from a user | `user.role.removed` | `roleId`, `roleName` |
 | A user's MFA reset by an administrator | `auth.mfa.reset` | `reason` |
-| A user's passkey removed by an administrator | `auth.passkey.removed_by_admin` | `reason`, `passkeyId`, `name`, `tenant` |
+| A user's passkey removed by an administrator | `auth.passkey.removed_by_admin` | `reason`, `passkeyId`, `name`, `tenant`; `reason`, `removed` (0) when none was found |
 | Tenant created | `tenant.member.added` in the new tenant's log | `invited` (false), `roleIds`, `roleNames`, `tenantCreated` |
 | Tenant status changed | `tenant.deactivated`, `tenant.activated` in that tenant's log | `from`, `to` |
 | Tenant sign-up policy changed | `tenant.signup_changed` in that tenant's log | `from`, `to`, `roleId` |

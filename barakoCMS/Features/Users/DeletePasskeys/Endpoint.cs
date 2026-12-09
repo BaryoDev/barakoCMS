@@ -35,7 +35,7 @@ internal class Validator : FastEndpoints.Validator<Request>
 /// another user holds, in every tenant, for someone who lost a device. A user with none still gets 200
 /// with <c>removed</c> 0, so the call can be repeated. The checks are those of
 /// <c>POST /api/users/{userId}/mfa/reset</c>. Each removal is audited naming the administrator and the
-/// owner is mailed for each.
+/// owner is mailed once. It ends the user's sessions when it removes any.
 /// </summary>
 internal class Endpoint(
     IDocumentSession session,
@@ -67,6 +67,7 @@ internal class Endpoint(
         var rows = await session.Query<PasskeyCredential>().Where(c => c.UserId == req.UserId).ToListAsync(ct);
 
         await AdminPasskeyRemoval.RemoveAsync(session, email, configuration, logger,
+            Resolve<barakoCMS.Infrastructure.Services.ISessionEpochService>(),
             TenantSlugs.Normalise(tenant.Slug), verdict.ActorId, User.FindFirst("Username")?.Value, verdict.Target!, rows,
             req.Reason, barakoCMS.Infrastructure.DeviceContext.From(HttpContext).IpAddress, ct);
 

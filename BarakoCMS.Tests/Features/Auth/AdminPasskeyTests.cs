@@ -515,6 +515,237 @@ public class AdminPasskeyTests
         (await SignInAsync(slug, laptop, 2)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    private async Task<(string Token, string RefreshToken)> LoginAsync(Guid userId)
+    {
+        var username = $"apk-{userId:N}";
+        using var client = Client();
+        var res = await client.PostAsJsonAsync("/api/auth/login",
+            new barakoCMS.Features.Auth.Login.Request { Username = username, Password = Password }, Ct);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
+        var body = (await res.Content.ReadFromJsonAsync<barakoCMS.Features.Auth.Login.Response>(Ct))!;
+        return (body.Token, body.RefreshToken);
+    }
+
+    private async Task<HttpStatusCode> RefreshAsync(string refreshToken)
+    {
+        using var client = Client();
+        return (await client.PostAsJsonAsync("/api/auth/refresh",
+            new barakoCMS.Features.Auth.Refresh.Request { RefreshToken = refreshToken }, Ct)).StatusCode;
+    }
+
+    [Fact]
+    public async Task Removing_a_passkey_ends_the_users_sessions_and_refresh_tokens()
+    {
+        var user = await StoreUserAsync();
+        var row = await StorePasskeyAsync(user);
+        var (token, refresh) = await LoginAsync(user);
+        (await Client(bearer: token).GetAsync("/api/auth/passkeys", Ct)).StatusCode
+            .Should().Be(HttpStatusCode.OK, "the control: the session works until the removal");
+        await Task.Delay(1100, Ct);
+
+        (await RemoveOneAsync(await AdminAsync(), user, row.Id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await Client(bearer: token).GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await RefreshAsync(refresh)).Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Removing_all_ends_the_users_sessions_but_removing_none_revokes_nothing()
+    {
+        var withKey = await StoreUserAsync();
+        var without = await StoreUserAsync();
+        await StorePasskeyAsync(withKey);
+        var (_, keptRefresh) = await LoginAsync(without);
+        var (_, endedRefresh) = await LoginAsync(withKey);
+        var admin = await AdminAsync();
+
+        (await RemoveAllAsync(admin, without)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await RemoveAllAsync(admin, withKey)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await RefreshAsync(keptRefresh)).Should().Be(HttpStatusCode.OK, "nothing was removed, so nothing was revoked");
+        (await RefreshAsync(endedRefresh)).Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task A_refused_call_leaves_the_sessions_alone()
+    {
+        var user = await StoreUserAsync();
+        await StorePasskeyAsync(user);
+        var (_, refresh) = await LoginAsync(user);
+
+        (await RemoveAllAsync(Client(bearer: await _fixture.StoredUserTokenAsync("User")), user)).StatusCode
+            .Should().Be(HttpStatusCode.Forbidden);
+
+        (await RefreshAsync(refresh)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Each_audit_row_is_written_in_the_log_of_the_tenant_the_passkey_was_registered_in()
+    {
+        var user = await StoreUserAsync();
+        var other = await StoreTenantWithMembersAsync(user);
+        await StorePasskeyAsync(user, "default key");
+        await StorePasskeyAsync(user, "other key", other);
+
+        (await RemoveAllAsync(await AdminAsync(), user)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var rows = await InSessionAsync(async s => (await s.Query<AuditEvent>()
+            .Where(e => e.Action == "auth.passkey.removed_by_admin" && e.TargetId == user.ToString()).ToListAsync(Ct)).ToList());
+        rows.Should().HaveCount(2);
+        rows.Single(r => r.Metadata!["name"].ToString() == "other key").TenantSlug.Should().Be(other);
+        rows.Single(r => r.Metadata!["name"].ToString() == "default key").TenantSlug.Should().Be(Tenant.DefaultSlug);
+    }
+
+    [Fact]
+    public async Task A_remove_all_that_finds_nothing_is_audited_once_with_the_reason_and_a_count_of_zero()
+    {
+        var user = await StoreUserAsync();
+        var reason = $"nothing here {Guid.NewGuid():N}";
+        var adminId = await AdminIdAsync();
+
+        (await RemoveAllAsync(await AdminAsync(), user, reason)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var rows = await InSessionAsync(async s => (await s.Query<AuditEvent>()
+            .Where(e => e.Action == "auth.passkey.removed_by_admin" && e.TargetId == user.ToString()).ToListAsync(Ct)).ToList());
+        rows.Should().ContainSingle();
+        rows[0].ActorUserId.Should().Be(adminId);
+        rows[0].Metadata!["reason"].ToString().Should().Be(reason);
+        rows[0].Metadata!["removed"].ToString().Should().Be("0");
+    }
+
+    [Fact]
+    public async Task Removing_several_passkeys_mails_the_owner_once_with_the_names_and_never_the_reason()
+    {
+        var user = await StoreUserAsync();
+        await StorePasskeyAsync(user, "phone <one>");
+        await StorePasskeyAsync(user, "laptop");
+        await StorePasskeyAsync(user, "yubikey");
+        var reason = $"secret-reason-{Guid.NewGuid():N}";
+        var mail = Host().Services.GetRequiredService<RecordingEmailService>();
+        var to = $"apk-{user:N}@example.com";
+
+        (await RemoveAllAsync(await AdminAsync(), user, reason)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var sent = mail.Messages.Where(m => m.To == to).ToList();
+        sent.Should().ContainSingle();
+        sent[0].Body.Should().Contain("phone &lt;one&gt;").And.Contain("laptop").And.Contain("yubikey")
+            .And.Contain("by an administrator").And.NotContain(reason);
+        sent[0].Subject.Should().NotContain(reason);
+    }
+
+    [Fact]
+    public async Task A_removal_that_finds_nothing_and_a_refused_call_send_no_email()
+    {
+        var user = await StoreUserAsync();
+        var kept = await StoreUserAsync();
+        await StorePasskeyAsync(kept);
+        var mail = Host().Services.GetRequiredService<RecordingEmailService>();
+
+        (await RemoveAllAsync(await AdminAsync(), user)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await RemoveAllAsync(Client(bearer: await _fixture.StoredUserTokenAsync("User")), kept)).StatusCode
+            .Should().Be(HttpStatusCode.Forbidden);
+
+        mail.Messages.Should().NotContain(m => m.To == $"apk-{user:N}@example.com" || m.To == $"apk-{kept:N}@example.com");
+    }
+
+    [Fact]
+    public async Task A_SuperAdmin_scoped_to_one_tenant_lists_and_removes_a_passkey_registered_in_another()
+    {
+        var user = await StoreUserAsync();
+        var a = await StoreTenantWithMembersAsync(user);
+        var b = await StoreTenantWithMembersAsync(user);
+        var inB = await StorePasskeyAsync(user, "b key", b);
+        var admin = await AdminAsync(a);
+
+        var list = await BodyAsync(await ListAsync(admin, user));
+        var response = await RemoveOneAsync(admin, user, inB.Id);
+
+        list.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("tenant").GetString()).Should().Equal(b);
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(Ct));
+        (await PasskeysOfAsync(user)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_tenant_scoped_administrator_without_a_global_role_cannot_reach_a_passkey_in_another_tenant()
+    {
+        var memberRole = await StoreCapabilityRoleAsync("manage_users");
+        var caller = await StoreUserAsync();
+        var target = await StoreUserAsync();
+        var a = await StoreTenantWithMembersAsync(target);
+        var b = await StoreTenantWithMembersAsync(target);
+        await InSessionAsync(s =>
+        {
+            s.Store(new Membership { Id = Guid.NewGuid(), UserId = caller, TenantSlug = a, Status = MembershipStatus.Active, RoleIds = [memberRole] });
+            return Task.FromResult(0);
+        });
+        var row = await StorePasskeyAsync(target, "b key", b);
+        var client = As(caller, a);
+
+        (await ListAsync(client, target)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await RemoveOneAsync(client, target, row.Id)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await PasskeysOfAsync(target)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_non_SuperAdmin_cannot_act_on_a_holder_of_a_platform_capability_role()
+    {
+        var caller = await StoreUserAsync(await StoreCapabilityRoleAsync("manage_users"));
+        var target = await StoreUserAsync(await StoreCapabilityRoleAsync("manage_roles"));
+        var row = await StorePasskeyAsync(target);
+        var client = As(caller);
+
+        (await ListAsync(client, target)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await RemoveOneAsync(client, target, row.Id)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await RemoveAllAsync(client, target)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await PasskeysOfAsync(target)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_non_SuperAdmin_cannot_act_on_a_user_who_holds_a_platform_role_only_through_a_membership()
+    {
+        var caller = await StoreUserAsync(await StoreCapabilityRoleAsync("manage_users"));
+        var target = await StoreUserAsync();
+        var platformRole = await StoreCapabilityRoleAsync("manage_roles");
+        await InSessionAsync(s =>
+        {
+            s.Store(new Membership
+            {
+                Id = Guid.NewGuid(), UserId = target, TenantSlug = $"apk-{Guid.NewGuid():N}"[..16],
+                Status = MembershipStatus.Active, RoleIds = [platformRole],
+            });
+            return Task.FromResult(0);
+        });
+        var row = await StorePasskeyAsync(target);
+        var client = As(caller);
+
+        (await ListAsync(client, target)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await RemoveOneAsync(client, target, row.Id)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await PasskeysOfAsync(target)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task An_administrator_can_list_their_own_passkeys_here()
+    {
+        var adminId = await AdminIdAsync();
+        var row = await StorePasskeyAsync(adminId, "admin laptop");
+        try
+        {
+            var response = await ListAsync(await AdminAsync(), adminId);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+            (await BodyAsync(response)).GetProperty("items").EnumerateArray()
+                .Select(i => i.GetProperty("id").GetGuid()).Should().Contain(row.Id);
+        }
+        finally
+        {
+            await InSessionAsync(s =>
+            {
+                s.Delete<PasskeyCredential>(row.Id);
+                return Task.FromResult(0);
+            });
+        }
+    }
+
     private async Task<(Guid User, string Slug)> PersonWithPasskeyTenantAsync()
     {
         var slug = $"apk-{Guid.NewGuid():N}"[..16];
