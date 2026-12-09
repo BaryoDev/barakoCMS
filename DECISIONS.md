@@ -1409,3 +1409,55 @@ document, so there is nothing to migrate). A public create route for content typ
 
 **What would make it wrong.** A policy that has to differ per route of one tenant. It is one policy per
 tenant today, and Forms is its next reader.
+
+## D41. A scheduled workflow runs as the user who last saved it, judged again at every run
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #835.
+
+A run on a clock has no entry and no author, so it read as nobody: a visitor, who sees only Public
+fields. A definition now records its last saver (`LastSavedBy`, with the tenant it was saved in),
+the clock copies it onto the run (`RunAsUserId`), and before every attempt the run loads that user,
+their membership and their roles from the database and judges the run's steps with the same rules a
+save uses (`WorkflowSaveRights`), through the permission resolver that has no cache. If the user is
+gone, blocked, outside an active tenant, or lacks a right, the attempt fails permanently with the
+reason and nothing is written. Steps then read and write as the user. The save-time refusal of a
+clocked `ForEach` over data a visitor cannot read is lifted only when the saver may read it.
+
+What the run carries and judges, as built:
+
+- The children of a Conditional get the same context as a top-level step, so a Transition or a
+  create in a branch acts and is refused as it would at the top.
+- An UpdateField asks, for each target entry, for branch reach, the update right on that entry (rule
+  conditions included), the field in the update field set, and the field sensitivity check a request
+  to update the entry makes. A CreateTask step puts what it copies through the create check. A write to Status is refused on a type with a
+  lifecycle, as a request to change status is, and a Transition step is the step that moves it.
+- A create (CreateContent, CreateEntry, CreateTask) judges field sensitivity and field sets as the user, through the user's stored roles.
+- A run staged by a `ForEach` carries the parent's user, so each staged run is judged against its
+  own steps.
+- The membership rule is the token issuer's: Multi mode first (the default partition and an
+  unregistered slug are refused), then an active tenant and an active membership. It calls
+  `TenancyOptions.RefusesAsync` and does not share a helper with the issuer, which keeps the
+  issuer unchanged.
+- The run copies every content type the workflow fired on, and the judge reads those and not the
+  stored definition, so an edit after queueing changes nothing.
+- Switching a workflow on is a save by the one who switches it on: judged with the same rights check
+  (403 when missing) and recorded as the saver. Switching it off changes nothing.
+- A run failure says "The user this workflow runs as can no longer ...", not the save check's
+  second person text.
+
+**Why a default changes.** None does for an existing definition. A definition with no recorded saver,
+or recorded in another tenant than it sits in, keeps reading as nobody, and so does one saved by a
+service principal key, from the host's file or by a module, since those are not users and hold no
+membership. A definition gets an identity only when a person saves it, which is the change the owner
+asked for. The enable toggle keeps the saver, so switching a workflow on does not make the person
+who switched it the author of steps they did not write.
+
+**Rejected.** Running as a system identity with its own rights (a workflow would then do what no
+person approved). Caching the saver's rights for a run or between runs (a role removed a minute ago
+would still count). Taking the saver from the request (a caller could name someone else). Judging
+once, when the run is queued (a right lost between two steps would not stop the second).
+
+**What would make it wrong.** A team that saves every workflow through one shared account would find
+every scheduled run tied to that account's rights and fail together when it is removed. The run's
+error names the cause. A date-schedule run (a real entry, queued by the content sweep) is not part of
+this and keeps its entry's author.

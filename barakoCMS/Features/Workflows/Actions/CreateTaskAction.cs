@@ -22,13 +22,19 @@ internal class CreateTaskAction : IWorkflowAction
     private readonly ILogger<CreateTaskAction> _logger;
     private readonly IContentWriter _contentWriter;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _configuration;
+    private readonly IServiceProvider? _services;
+
+    /// <summary>The keys the action adds itself, which a user's create rule is not asked about.</summary>
+    private static readonly HashSet<string> ServerKeys = new(StringComparer.OrdinalIgnoreCase) { "SourceContentId", "SourceContentType" };
 
     /// <summary>
     /// Creates a new CreateTaskAction.
     /// </summary>
     public CreateTaskAction(IDocumentSession session, ILogger<CreateTaskAction> logger, IContentWriter contentWriter,
-        Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
+        Microsoft.Extensions.Configuration.IConfiguration? configuration = null,
+        IServiceProvider? services = null)
     {
+        _services = services;
         _configuration = configuration;
         _contentWriter = contentWriter;
         _session = session;
@@ -39,7 +45,14 @@ internal class CreateTaskAction : IWorkflowAction
     public string Type => "CreateTask";
 
     /// <inheritdoc />
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         var contentType = parameters.GetValueOrDefault("ContentType", "Task");
         var copied = parameters.Keys.Where(k => k.StartsWith("Data.")).Select(k => k.Substring(5)).ToList();
@@ -69,6 +82,14 @@ internal class CreateTaskAction : IWorkflowAction
         if (refusal is not null)
             return WorkflowActionResult.PermanentFailure(refusal);
 
+        // A run that acts as a user sets only what that user may set, as a request to create the entry
+        // asks. The two keys the action adds to say where the task came from are not the user's, unless
+        // a Data parameter names one: then the step chose its value and it is asked like any other.
+        var own = ServerKeys.Where(k => !copied.Contains(k, StringComparer.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (runAs is { } user
+            && await ScheduledRunIdentity.CreateRefusalAsync(_services, contentType, data, own, user, ct) is { } denied)
+            return WorkflowActionResult.PermanentFailure(denied);
+
         var created = new barakoCMS.Events.ContentCreated(
             contentId,
             contentType,
@@ -76,7 +97,7 @@ internal class CreateTaskAction : IWorkflowAction
             Enum.TryParse<barakoCMS.Models.ContentStatus>(status, out var parsedStatus)
                 ? parsedStatus
                 : barakoCMS.Models.ContentStatus.Draft,
-            content.LastModifiedBy,
+            runAs ?? content.LastModifiedBy,
             null,
             barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow);
 

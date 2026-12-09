@@ -48,11 +48,11 @@ internal class ConditionalAction : IWorkflowAction
     /// runner does not resend what the earlier child already sent.
     /// </remarks>
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        RunBranchAsync(parameters, content, NoOutputs, ct);
+        RunBranchAsync(parameters, content, NoOutputs, null, ct);
 
     /// <summary>The runner's entry, so the condition can read what the steps before it kept as <c>actions.N.name</c>.</summary>
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
-        RunBranchAsync(context.Parameters, context.Content, context.Outputs, ct);
+        RunBranchAsync(context.Parameters, context.Content, context.Outputs, context, ct);
 
     private static readonly IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> NoOutputs =
         new Dictionary<int, IReadOnlyDictionary<string, string>>();
@@ -61,6 +61,7 @@ internal class ConditionalAction : IWorkflowAction
         Dictionary<string, string> parameters,
         barakoCMS.Models.Content content,
         IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> outputs,
+        WorkflowContext? parent,
         CancellationToken ct)
     {
         var condition = parameters.GetValueOrDefault("Condition");
@@ -80,7 +81,7 @@ internal class ConditionalAction : IWorkflowAction
 
         var verdict = await EvaluateConditionAsync(condition, content, outputs, ct);
         var result = await RunSelectedAsync(
-            parameters, content, verdict.Result, verdict.Result ? thenActionsJson : elseActionsJson, ct);
+            parameters, content, verdict.Result, verdict.Result ? thenActionsJson : elseActionsJson, parent, ct);
 
         // The note says why a condition that could not be evaluated is false. It holds no value.
         return verdict.Note is null ? result : result with { Note = verdict.Note };
@@ -91,6 +92,7 @@ internal class ConditionalAction : IWorkflowAction
         barakoCMS.Models.Content content,
         bool conditionResult,
         string? actionsToExecute,
+        WorkflowContext? parent,
         CancellationToken ct)
     {
 
@@ -138,7 +140,7 @@ internal class ConditionalAction : IWorkflowAction
         var tally = new Tally();
         foreach (var childAction in actions)
         {
-            await RunChildAsync(childAction, availableActions, parameters, content, tally, ct);
+            await RunChildAsync(childAction, availableActions, parameters, content, parent, tally, ct);
         }
 
         _logger.LogInformation(
@@ -162,6 +164,7 @@ internal class ConditionalAction : IWorkflowAction
         WorkflowActionSet availableActions,
         Dictionary<string, string> parameters,
         barakoCMS.Models.Content content,
+        WorkflowContext? parent,
         Tally tally,
         CancellationToken ct)
     {
@@ -196,9 +199,10 @@ internal class ConditionalAction : IWorkflowAction
         WorkflowActionResult childResult;
         try
         {
-            childResult = await plugin.RunAsync(
-                ActionParameters.WithTriggerOf(parameters, ResolveChild(extractor, childAction.Type, childParameters, content)),
-                content, ct);
+            var resolved = ActionParameters.WithTriggerOf(parameters, ResolveChild(extractor, childAction.Type, childParameters, content));
+            childResult = parent?.RunAs is null
+                ? await plugin.RunAsync(resolved, content, ct)
+                : await plugin.RunAsync(ChildContext(parent, resolved, content), ct);
         }
         catch (Exception ex) when (ex is SendOutcomeUnknownException || (ex is OperationCanceledException && ct.IsCancellationRequested))
         {
@@ -217,6 +221,26 @@ internal class ConditionalAction : IWorkflowAction
 
         Record(childResult, childAction.Type, tally);
     }
+
+    /// <summary>
+    /// What a child of a run that acts as a user is given: the parent's own context with the child's
+    /// parameters, so the child acts as that user exactly as the same step would at the top level.
+    /// A run that acts as nobody keeps the plain call every child has always had.
+    /// </summary>
+    private static WorkflowContext ChildContext(
+        WorkflowContext parent, Dictionary<string, string> parameters, barakoCMS.Models.Content content) => new()
+    {
+        Parameters = parameters,
+        Content = content,
+        TriggerEvent = parent.TriggerEvent,
+        EventSequence = parent.EventSequence,
+        TenantId = parent.TenantId,
+        Outputs = parent.Outputs,
+        ProducedFiles = parent.ProducedFiles,
+        Ordinal = parent.Ordinal,
+        Undoing = parent.Undoing,
+        RunAs = parent.RunAs,
+    };
 
     private void Record(WorkflowActionResult childResult, string type, Tally tally)
     {

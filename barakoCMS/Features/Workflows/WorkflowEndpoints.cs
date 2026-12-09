@@ -48,6 +48,7 @@ internal class CreateWorkflowEndpoint(
         WebhookSigning.ProtectSecrets(workflow, protector);
 
         workflow.Id = Guid.NewGuid();
+        ScheduledRunIdentity.Stamp(workflow, User, session);
 
         var response = barakoCMS.Features.Workflows.WorkflowResponse.Saved(workflow, validation.Warnings);
 
@@ -198,7 +199,10 @@ internal sealed class SetWorkflowEnabledValidator : Validator<SetWorkflowEnabled
 /// </remarks>
 internal sealed class SetWorkflowEnabledEndpoint(
     IDocumentSession session,
-    TenantContext tenant) : Endpoint<SetWorkflowEnabledRequest, WorkflowResponse>
+    TenantContext tenant,
+    IPermissionResolver permissions,
+    IWorkflowPluginRegistry registry,
+    barakoCMS.Core.Interfaces.ISensitivityService? sensitivity = null) : Endpoint<SetWorkflowEnabledRequest, WorkflowResponse>
 {
     public override void Configure()
     {
@@ -229,6 +233,22 @@ internal sealed class SetWorkflowEnabledEndpoint(
         // and not repeated requests.
         if (workflow.Enabled != enabled)
         {
+            // A workflow on a clock acts as the user who last saved it. Switching one on hands that
+            // authority to whoever switches it on, so they are judged as a save would judge them,
+            // and become the saver. Switching it off hands nothing over and changes no saver.
+            if (enabled && ForEachTargets.RunsOnClock(workflow))
+            {
+                var missing = await WorkflowSaveRights.MissingAsync(session, permissions, registry, User, workflow, ct, sensitivity);
+                if (missing.Count > 0)
+                {
+                    foreach (var line in missing) AddError(line);
+                    await Send.ErrorsAsync(403, ct);
+                    return;
+                }
+
+                ScheduledRunIdentity.Stamp(workflow, User, session);
+            }
+
             workflow.Enabled = enabled;
 
             // Switching a schedule back on counts due times from now, so the ones that passed while
@@ -476,6 +496,7 @@ internal sealed class UpdateWorkflowEndpoint(
         }
 
         workflow.Id = stored.Id;
+        ScheduledRunIdentity.Stamp(workflow, User, session);
 
         var response = WorkflowResponse.Saved(workflow, validation.Warnings);
         await ArmScheduleAsync(workflow, stored, response, ct);
