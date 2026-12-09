@@ -281,10 +281,10 @@ connectors and requests, and restore what you want to keep.
 **Sign-in behind a renderer is limited and device-checked per visitor ([#1542](https://github.com/BaryoDev/barakoCMS/pull/1542)).**
 This changes behaviour with no setting change on a deployment that already sets
 `RateLimiting:Renderer:Key`. A request that carries the key and one valid `X-Barako-Visitor-IP` is
-counted per visitor against `RateLimiting:Auth` (5 in 900 seconds), under a ceiling for all of the
-renderer's visitors, `RateLimiting:Auth:Renderer` (100 in 900 seconds). Raise it if your busiest
-renderer makes more sign-in attempts than that in 15 minutes. The device gate judges and records such
-a visitor by the visitor's address, so a device recorded on 5.x for the renderer's address no longer
+counted per visitor against `RateLimiting:Auth` (5 in 900 seconds), on that visitor's own bucket,
+with no shared ceiling. To bound a leaked renderer key, set `RateLimiting__Auth__Renderer__PermitLimit`
+and all of the renderer's visitors are also held to that limit together. The device gate judges and
+records such a visitor by the visitor's address, so a device recorded on 5.x for the renderer's address no longer
 matches. A request with the key and no valid visitor records no device. When the key is set the host
 refuses to start if an `IDeviceGate` registered after `AddBarakoCMS` replaces the wrapped one. A host
 with no renderer key sees none of this. See `docs/deploy-in-production.md`.
