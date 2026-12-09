@@ -33,14 +33,17 @@ public class PagesModuleTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly SemaphoreSlim TypeGate = new(1, 1);
-    private static bool _typeDeclared;
+
+    // Keyed by fixture, not one flag for the process: each collection's fixture has its own
+    // database, and other classes declare this type through their own fixture.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IntegrationTestFixture, object> Declared = new();
 
     internal async Task DeclareTypeAsync()
     {
         await TypeGate.WaitAsync(Ct);
         try
         {
-            if (_typeDeclared)
+            if (Declared.TryGetValue(_factory, out _))
             {
                 return;
             }
@@ -74,7 +77,7 @@ public class PagesModuleTests
                 await session.SaveChangesAsync(Ct);
             }
 
-            _typeDeclared = true;
+            Declared.AddOrUpdate(_factory, new object());
         }
         finally
         {
