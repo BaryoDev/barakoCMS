@@ -12,11 +12,18 @@ alone, after the parallel ones, because it touches state the whole process share
 
 Placement is stable. A class that already carries a valid collection attribute keeps it, so adding
 or removing one class moves no other class, and two branches that each add a class still agree on
-the merged tree. Only a class that needs a placement gets one: a class with no [Collection]
-attribute (a test class, one with a [Fact] or [Theory], whose constructor takes IntegrationTestFixture), an attribute naming a collection that
-does not exist for the current count, or a class that breaks a rule below. Each goes to the
-collection with the least recorded work at that moment (scripts/test-class-durations.json, a class
-with no recorded duration counts as 1 second).
+the merged tree. Only a class that needs a placement gets one. That is a test class with no
+[Collection] attribute, a class whose attribute names a collection that does not exist for the
+current count, or a class that breaks a rule below. Each goes to the collection with the least
+recorded work at that moment (scripts/test-class-durations.json, a class with no recorded duration
+counts as 1 second).
+
+A test class is a class or record that is not abstract, has a constructor (primary or written out)
+with a parameter of type IntegrationTestFixture or of a type derived from it, and has a [Fact] or
+[Theory] on it or on a base class declared in the test project. Any [Collection(...)] on the class,
+in any form and on any part of a partial class, counts as an attribute, and a class that gets the
+fixture as IClassFixture<IntegrationTestFixture> is left alone. A class that does not match these
+rules is not found, so it carries no attribute from this script.
 
 scripts/test-collections.json lists what stays serial (one reason per file) and the groups of files
 that must share a collection because they share a static. The rules:
@@ -70,20 +77,23 @@ SERIAL = "IntegrationSerial"
 DEFAULT_COLLECTIONS = 2
 UNKNOWN_WEIGHT = 1.0
 
-ATTRIBUTE = re.compile(r'\[Collection\("(Sequential|Integration\w*)"\)\]')
-CLASS = re.compile(r"\b(?:class|record)\s+(\w+)")
+COLLECTION_ATTRIBUTE = re.compile(r'\bCollection(?:Attribute)?\s*\(')
+MANAGED_ATTRIBUTE = re.compile(r'\bCollection(?:Attribute)?\s*\(\s*"(Sequential|Integration\w*)"\s*\)')
 NAMESPACE = re.compile(r"^\s*namespace\s+([\w.]+)", re.M)
-TYPE = re.compile(r"^[ \t]*(?:\w+[ \t]+)*?(?:class|record|interface|struct)[ \t]+\w+", re.M)
-TEST_METHOD = re.compile(r"\[(?:Fact|Theory)\b")
-FIXTURE_CTOR = re.compile(r"\b(\w+)\s*\(\s*IntegrationTestFixture\s+\w+")
+DECLARATION = re.compile(r"\b(?:class|record\s+struct|record\s+class|record|struct)\s+(\w+)")
+TEST_ATTRIBUTE = re.compile(r"(?:\[|,)\s*(?:[\w.]+\.)?\w*(?:Fact|Theory)\w*\s*(?:\(|,|\])")
+NOT_NAMES = {"where", "in", "is", "as", "and", "or", "not", "when"}
+MODIFIERS = {"public", "internal", "private", "protected", "sealed", "abstract", "partial", "static",
+             "file", "unsafe", "new", "readonly", "ref", "required"}
+FIXTURE = "IntegrationTestFixture"
 
 
 class Found(NamedTuple):
     path: pathlib.Path
     name: str
     full: str
-    start: int
-    end: int  # equal to start for a class with no attribute yet: the attribute is inserted there
+    start: int  # the offset of the collection name in its attribute, or where the attribute is inserted
+    end: int  # equal to start for a class with no attribute yet
     current: str | None  # the collection the attribute names, None when there is none
 
 
@@ -95,42 +105,263 @@ def source_files():
         yield path
 
 
-def unattributed(text, attributed):
-    """(class name, offset of the line that declares it) for every test class that takes the fixture and has no attribute."""
-    found = []
-    for name in dict.fromkeys(FIXTURE_CTOR.findall(text)):
-        if name in attributed:
+def mask(text):
+    """The text with comments and string and character literals blanked out, same length, same lines."""
+    out = list(text)
+    i, n = 0, len(text)
+
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        two = text[i:i + 2]
+        if two == "//":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+        elif two == "/*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+        elif text.startswith('"""', i):
+            quotes = len(text[i:]) - len(text[i:].lstrip('"'))
+            j = text.find('"' * quotes, i + quotes)
+            j = n if j < 0 else j + quotes
+            blank(i, j)
+            i = j
+        elif text[i] == '"':
+            verbatim = i > 0 and text[i - 1] == "@" or (i > 1 and text[i - 2:i] in ("@$", "$@"))
+            j = i + 1
+            while j < n:
+                if verbatim and text[j] == '"' and text[j + 1:j + 2] == '"':
+                    j += 2
+                elif not verbatim and text[j] == "\\":
+                    j += 2
+                elif text[j] == '"' or (not verbatim and text[j] == "\n"):
+                    break
+                else:
+                    j += 1
+            blank(i, j + 1)
+            i = j + 1
+        elif text[i] == "'":
+            j = i + 1
+            while j < n and j < i + 12 and text[j] != "'" and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            blank(i, j + 1)
+            i = j + 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def matching(masked, i, opening, closing, step=1):
+    """The offset of the bracket that closes the one at i (step 1) or opens the one at i (step -1), or -1."""
+    depth = 0
+    j = i
+    while 0 <= j < len(masked):
+        if masked[j] == opening:
+            depth += 1
+        elif masked[j] == closing:
+            depth -= 1
+            if depth == 0:
+                return j
+        j += step
+    return -1
+
+
+def leading(masked, text, keyword_at):
+    """Where a declaration really starts (its first attribute or modifier), its modifiers and its attribute lists."""
+    pos = keyword_at
+    modifiers, attributes = set(), []
+    while True:
+        j = pos
+        while j > 0 and masked[j - 1].isspace():
+            j -= 1
+        if j > 0 and (masked[j - 1].isalnum() or masked[j - 1] == "_"):
+            k = j
+            while k > 0 and (masked[k - 1].isalnum() or masked[k - 1] == "_"):
+                k -= 1
+            if masked[k:j] not in MODIFIERS:
+                return pos, modifiers, attributes
+            modifiers.add(masked[k:j])
+            pos = k
+        elif j > 0 and masked[j - 1] == "]":
+            k = matching(masked, j - 1, "]", "[", -1)
+            if k < 0:
+                return pos, modifiers, attributes
+            attributes.append((k, text[k:j]))
+            pos = k
+        else:
+            return pos, modifiers, attributes
+
+
+def split_bases(header):
+    """The simple names in a base list, and the type arguments of IClassFixture."""
+    depth, parts, current = 0, [], ""
+    for ch in header:
+        if ch in "<(":
+            depth += 1
+        elif ch in ">)":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += ch
+    parts.append(current)
+    names, class_fixtures = [], []
+    for part in parts:
+        part = re.sub(r"\([^()]*\)", "", part).strip()
+        simple = re.match(r"(?:[\w.]+\.)?(\w+)", part)
+        if simple:
+            names.append(simple.group(1))
+        arg = re.match(r"(?:[\w.]+\.)?IClassFixture\s*<\s*(?:[\w.]+\.)?(\w+)", part)
+        if arg:
+            class_fixtures.append(arg.group(1))
+    return names, class_fixtures
+
+
+class Declaration(NamedTuple):
+    path: pathlib.Path
+    full: str
+    name: str
+    insert_at: int
+    keyword_at: int
+    nested: bool
+    abstract: bool
+    attributes: list  # (offset, text) of each attribute list on the declaration
+    bases: list
+    class_fixtures: list
+    parameters: list  # the parameter lists of its constructors, primary one included
+    tests: bool
+
+
+def declarations(path, text):
+    masked = mask(text)
+    ns = NAMESPACE.search(masked)
+    namespace = ns.group(1) if ns else ""
+    found, bodies = [], []
+    for match in DECLARATION.finditer(masked):
+        name = match.group(1)
+        after = masked[match.end():]
+        if name in NOT_NAMES or not re.match(r"\s*(?:<[^{};()]*>)?\s*(?:\(|:|\{|where\b|;)", after):
             continue
-        declared = re.search(rf"^[ \t]*(?:\w+[ \t]+)*?class[ \t]+{re.escape(name)}\b", text, re.M)
-        if declared is None or re.search(r"\babstract\b", declared.group(0)):
+        cursor = match.end()
+        generic = re.match(r"\s*<[^{};()]*>", masked[cursor:])
+        if generic:
+            cursor += generic.end()
+        parameters = []
+        primary = re.match(r"\s*\(", masked[cursor:])
+        if primary:
+            open_at = cursor + primary.end() - 1
+            close_at = matching(masked, open_at, "(", ")")
+            if close_at < 0:
+                continue
+            parameters.append(masked[open_at + 1:close_at])
+            cursor = close_at + 1
+        stop = re.search(r"[{;]", masked[cursor:])
+        if stop is None:
             continue
-        # A helper that takes the fixture is not a test class: it has no [Fact] or [Theory] before the next type.
-        rest = text[declared.end():]
-        following = TYPE.search(rest)
-        if not TEST_METHOD.search(rest[: following.start()] if following else rest):
+        header = masked[cursor:cursor + stop.start()]
+        base_text = re.sub(r"\bwhere\b.*", "", header.partition(":")[2], flags=re.S) if ":" in header else ""
+        bases, class_fixtures = split_bases(base_text)
+        insert_at, modifiers, attributes = leading(masked, text, match.start())
+        body_start = cursor + stop.start()
+        body = ""
+        body_end = body_start
+        if masked[body_start] == "{":
+            body_end = matching(masked, body_start, "{", "}")
+            body_end = len(masked) if body_end < 0 else body_end
+            body = masked[body_start:body_end]
+            for ctor in re.finditer(rf"\b{re.escape(name)}\s*\(", body):
+                before = body[:ctor.start()].rstrip()
+                last_word = re.search(r"(\w+)$", before)
+                if before and not (before[-1] in ";{}]" or (last_word and last_word.group(1) in MODIFIERS - {"new"})):
+                    continue
+                close_at = matching(body, ctor.end() - 1, "(", ")")
+                if close_at > 0:
+                    parameters.append(body[ctor.end():close_at])
+        line_start = text.rfind("\n", 0, insert_at) + 1
+        found.append(Declaration(path, f"{namespace}.{name}" if namespace else name, name, line_start,
+                                 match.start(), False, "abstract" in modifiers, attributes, bases,
+                                 class_fixtures, parameters, bool(TEST_ATTRIBUTE.search(body))))
+        bodies.append((body_start, body_end))
+    # A type declared inside another type's body is nested.
+    return [d._replace(nested=any(a < d.keyword_at < b for a, b in bodies)) for d in found]
+
+
+def fixture_types(everything):
+    """IntegrationTestFixture and every type that derives from it."""
+    types = {FIXTURE}
+    grown = True
+    while grown:
+        grown = False
+        for d in everything:
+            if d.name not in types and types.intersection(d.bases):
+                types.add(d.name)
+                grown = True
+    return types
+
+
+def has_tests(d, by_name, seen=None):
+    """A test method on the class or on any base class the test project declares."""
+    seen = seen if seen is not None else set()
+    if d.tests:
+        return True
+    for base in d.bases:
+        if base in seen:
             continue
-        found.append((name, declared.start()))
-    return found
+        seen.add(base)
+        if any(has_tests(b, by_name, seen) for b in by_name.get(base, [])):
+            return True
+    return False
 
 
 def find_classes():
-    """Every class that carries an integration collection, and every test class that takes IntegrationTestFixture and carries none."""
-    found = []
+    """Every class that carries an integration collection, and every test class that takes the fixture and carries none.
+
+    A test class is a class or record, not abstract, with a constructor (primary or written out) taking
+    IntegrationTestFixture or a type derived from it, and a [Fact] or [Theory] on it or on a base class
+    in the test project. A partial class is one class: any part carrying a [Collection] attribute counts.
+    A class that gets the fixture as IClassFixture<IntegrationTestFixture> is left alone.
+    """
+    everything = []
+    texts = {}
     for path in source_files():
-        text = path.read_text(encoding="utf-8")
-        ns = NAMESPACE.search(text)
-        namespace = ns.group(1) if ns else ""
-        attributed = set()
-        for match in ATTRIBUTE.finditer(text):
-            declared = CLASS.search(text, match.end())
-            if declared is None:
-                sys.exit(f"{path}: no class follows the collection attribute at offset {match.start()}")
-            name = declared.group(1)
-            attributed.add(name)
-            found.append(Found(path, name, f"{namespace}.{name}" if namespace else name,
-                               match.start(), match.end(), match.group(1)))
-        for name, offset in unattributed(text, attributed):
-            found.append(Found(path, name, f"{namespace}.{name}" if namespace else name, offset, offset, None))
+        texts[path] = path.read_text(encoding="utf-8")
+        everything += declarations(path, texts[path])
+    fixtures = fixture_types(everything)
+    by_name = {}
+    for d in everything:
+        by_name.setdefault(d.name, []).append(d)
+
+    found, attributed = [], set()
+    for d in everything:
+        for offset, attribute in d.attributes:
+            if COLLECTION_ATTRIBUTE.search(attribute):
+                attributed.add((d.full, d.nested, d.path if d.nested else None, d.keyword_at if d.nested else None))
+                match = MANAGED_ATTRIBUTE.search(attribute)
+                if match:
+                    found.append(Found(d.path, d.name, d.full, offset + match.start(1), offset + match.end(1), match.group(1)))
+    taking = re.compile(r"\b(?:" + "|".join(sorted(fixtures)) + r")\b\s*\??\s+\w+")
+    parts = {}
+    for d in everything:
+        if not d.nested:
+            parts.setdefault(d.full, []).append(d)
+    for full, group in parts.items():
+        if (full, False, None, None) in attributed:
+            continue
+        if any(d.abstract for d in group) or any(fixtures.intersection(d.class_fixtures) for d in group):
+            continue
+        constructors = [d for d in group if any(taking.search(p) for p in d.parameters)]
+        if not constructors or not any(has_tests(d, by_name) for d in group):
+            continue
+        chosen = sorted(constructors, key=lambda d: (str(d.path), d.insert_at))[0]
+        found.append(Found(chosen.path, chosen.name, full, chosen.insert_at, chosen.insert_at, None))
     return found
 
 
@@ -357,7 +588,7 @@ def main():
                 pieces.append(f'{indent}[Collection("{collection}")]\n')
                 cursor = start
             else:
-                pieces.append(f'[Collection("{collection}")]')
+                pieces.append(collection)
                 cursor = end
         pieces.append(original[cursor:])
         updated = "".join(pieces)

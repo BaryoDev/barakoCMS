@@ -188,6 +188,118 @@ run "$work/drift" >/dev/null
 run "$work/drift" --rebalance >/dev/null
 [ "$(attrs "$work/drift")" = "$want" ]; expect "--rebalance gives the greedy placement again" $?
 
+# --- which classes are found
+fresh detect
+d="$work/detect/BarakoCMS.Tests"
+header=$'using Xunit;\n\nnamespace BarakoCMS.Tests;\n'
+printf '%s\n' "$header" 'public class NestedFirstTests' '{' '    public class Helper { public int X; }' '' '    public NestedFirstTests(IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/NestedFirstTests.cs"
+printf '%s\n' "$header" 'public class SecondParameterTests' '{' '    public SecondParameterTests(string name, IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/SecondParameterTests.cs"
+printf '%s\n' "$header" 'public record RecordTests(IntegrationTestFixture Factory)' '{' '    [Fact]' '    public void Runs() {}' '}' > "$d/RecordTests.cs"
+printf '%s\n' "$header" 'public sealed class DerivedFixture : IntegrationTestFixture {}' '' 'public class DerivedFixtureTests' '{' '    public DerivedFixtureTests(DerivedFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/DerivedFixtureTests.cs"
+printf '%s\n' "$header" 'public class TraitListTests(IntegrationTestFixture factory)' '{' '    [Trait("area", "x"), Fact]' '    public void Runs() {}' '}' > "$d/TraitListTests.cs"
+printf '%s\n' "$header" 'public abstract class BaseTests' '{' '    protected BaseTests(IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/BaseTests.cs"
+printf '%s\n' "$header" 'public class InheritingTests : BaseTests' '{' '    public InheritingTests(IntegrationTestFixture factory) : base(factory) {}' '}' > "$d/InheritingTests.cs"
+printf '%s\n' "$header" 'public class GenericTests<T>' '{' '    public GenericTests(IntegrationTestFixture factory) {}' '' '    [Theory]' '    [InlineData(1)]' '    public void Runs(int x) {}' '}' > "$d/GenericTests.cs"
+printf '%s\n' "$header" '// class CommentedTests(IntegrationTestFixture factory) with [Fact]' 'public class QuotedTests' '{' '    public const string Code = "class FakeTests(IntegrationTestFixture f) { [Fact] }";' '}' > "$d/QuotedTests.cs"
+printf '%s\n' "$header" 'public class ClassFixtureTests : IClassFixture<IntegrationTestFixture>' '{' '    public ClassFixtureTests(IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/ClassFixtureTests.cs"
+printf '%s\n' "$header" 'public class NoTestsHelper' '{' '    public NoTestsHelper(IntegrationTestFixture factory) {}' '}' > "$d/NoTestsHelper.cs"
+printf '%s\n' "$header" 'public class NamedCollectionTests' '{' '    public NamedCollectionTests(IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' | sed 's/^public class NamedCollectionTests/[Collection(Names.Shared)]\npublic class NamedCollectionTests/' > "$d/NamedCollectionTests.cs"
+# a partial class: the attribute in one part, the constructor and the tests in the other
+printf '%s\n' "$header" '[Collection("Integration2")]' 'public partial class SplitTests' '{' '}' > "$d/SplitTests.Part1.cs"
+printf '%s\n' "$header" 'public partial class SplitTests' '{' '    public SplitTests(IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/SplitTests.Part2.cs"
+# a partial class with no attribute in any part
+printf '%s\n' "$header" 'public partial class BarePartialTests' '{' '}' > "$d/BarePartialTests.Part1.cs"
+printf '%s\n' "$header" 'public partial class BarePartialTests' '{' '    public BarePartialTests(IntegrationTestFixture factory) {}' '' '    [Fact]' '    public void Runs() {}' '}' > "$d/BarePartialTests.Part2.cs"
+run "$work/detect" --check >/dev/null 2>&1; [ $? -ne 0 ]; expect "classes the old detection missed fail --check" $?
+run "$work/detect" >/dev/null
+for c in NestedFirstTests SecondParameterTests RecordTests DerivedFixtureTests TraitListTests InheritingTests GenericTests; do
+  [ "$(grep -c 'Collection("Integration[12]")' "$d/$c.cs")" = 1 ]; expect "$c gets one attribute" $?
+done
+for c in BaseTests QuotedTests ClassFixtureTests NoTestsHelper; do
+  [ "$(grep -c 'Collection(' "$d/$c.cs")" = 0 ]; expect "$c gets none (abstract, text only in a comment or string, IClassFixture, no tests)" $?
+done
+[ "$(grep -c 'Collection(' "$d/NamedCollectionTests.cs")" = 1 ] && grep -q 'Names.Shared' "$d/NamedCollectionTests.cs"; expect "a Collection attribute in another form is left alone" $?
+[ "$(cat "$d"/SplitTests.Part*.cs | grep -c 'Collection(')" = 1 ] && grep -q 'Collection("Integration2")' "$d/SplitTests.Part1.cs"; expect "a partial class attributed in one part gets no second attribute" $?
+[ "$(cat "$d"/BarePartialTests.Part*.cs | grep -c 'Collection(')" = 1 ]; expect "a partial class with no attribute gets one, in one part" $?
+grep -q 'InheritingTests' "$d/IntegrationClassLists.cs" && grep -q 'SplitTests' "$d/IntegrationClassLists.cs" && ! grep -q 'ClassFixtureTests' "$d/IntegrationClassLists.cs"; expect "the class lists name what was placed and only that" $?
+run "$work/detect" --check >/dev/null; expect "--check passes after the run" $?
+[ "$(attrs "$work/detect" | grep -c 'BaseTests\|QuotedTests\|ClassFixture\|NoTestsHelper')" = 0 ]; expect "a second look still adds nothing to the classes left alone" $?
+
+# --- more merges
+fresh multi
+cat > "$work/multi/BarakoCMS.Tests/Multi.cs" <<'CS'
+using Xunit;
+
+namespace BarakoCMS.Tests;
+
+[Collection("Integration1")]
+public class MultiOne
+{
+    public MultiOne(IntegrationTestFixture factory) {}
+
+    [Fact]
+    public void Runs() {}
+}
+
+public class Filler1 {}
+public class Filler2 {}
+public class Filler3 {}
+public class Filler4 {}
+public class Filler5 {}
+
+[Collection("Integration2")]
+public class MultiTwo
+{
+    public MultiTwo(IntegrationTestFixture factory) {}
+
+    [Fact]
+    public void Runs() {}
+}
+CS
+commit "$work/multi" "a file with two classes"
+git -C "$work/multi" checkout -q -b a
+printf '\npublic class ZzMultiAfter\n{\n    public ZzMultiAfter(IntegrationTestFixture factory) {}\n\n    [Fact]\n    public void Runs() {}\n}\n' >> "$work/multi/BarakoCMS.Tests/Multi.cs"
+run "$work/multi" >/dev/null; commit "$work/multi" "add ZzMultiAfter"
+git -C "$work/multi" checkout -q main; git -C "$work/multi" checkout -q -b b
+python3 - "$work/multi/BarakoCMS.Tests/Multi.cs" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+new = "public class AaMultiBefore\n{\n    public AaMultiBefore(IntegrationTestFixture factory) {}\n\n    [Fact]\n    public void Runs() {}\n}\n\n"
+open(p, "w").write(s.replace("[Collection(\"Integration1\")]", new + "[Collection(\"Integration1\")]", 1))
+PY
+run "$work/multi" >/dev/null; commit "$work/multi" "add AaMultiBefore"
+git -C "$work/multi" checkout -q a
+git -C "$work/multi" merge -q --no-edit b >/dev/null 2>&1; expect "two branches that add a class to the same file, apart, merge cleanly" $?
+run "$work/multi" --check >/dev/null; expect "--check passes on the merged file" $?
+[ "$(grep -c 'Collection("Integration[12]")' "$work/multi/BarakoCMS.Tests/Multi.cs")" = 4 ]; expect "each of the four classes has one attribute" $?
+
+# One branch adds a class to a together group, the other moves the group. The merge is clean in git,
+# the group is split, and --check says so: rerun the script, which moves the new member to the group.
+fresh groupmerge
+git -C "$work/groupmerge" checkout -q -b a
+mkclass "$work/groupmerge" GroupFour none
+python3 - "$work/groupmerge/scripts/test-collections.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["together"][0]["files"].append("GroupFour.cs")
+json.dump(c, open(sys.argv[1], "w"))
+PY
+run "$work/groupmerge" >/dev/null; commit "$work/groupmerge" "add GroupFour to the group"
+grep -q 'Integration2' "$work/groupmerge/BarakoCMS.Tests/GroupFour.cs"; expect "the new member joins its group" $?
+git -C "$work/groupmerge" checkout -q main; git -C "$work/groupmerge" checkout -q -b b
+for c in GroupOne GroupTwo GroupThree; do
+  sed -i.bak 's/Integration2/Integration1/' "$work/groupmerge/BarakoCMS.Tests/$c.cs" && rm "$work/groupmerge/BarakoCMS.Tests/$c.cs.bak"
+done
+run "$work/groupmerge" --check >/dev/null; commit "$work/groupmerge" "move the group"
+git -C "$work/groupmerge" checkout -q a
+git -C "$work/groupmerge" merge -q --no-edit b >/dev/null 2>&1; expect "the two branches merge cleanly" $?
+run "$work/groupmerge" --check >/dev/null 2>&1; [ $? -ne 0 ]; expect "the merged tree has a split group and --check fails" $?
+out=$(run "$work/groupmerge" --check 2>&1); grep -q 'GroupFour.cs' <<<"$out"; expect "and names the file to fix" $?
+run "$work/groupmerge" >/dev/null
+run "$work/groupmerge" --check >/dev/null; expect "one rerun settles it" $?
+[ "$(grep -l 'Integration1' "$work"/groupmerge/BarakoCMS.Tests/Group*.cs | wc -l | tr -d ' ')" = 4 ]; expect "the new member moved to where the group is" $?
+
 # --- the real repository
 python3 scripts/assign-test-collections.py --check >/dev/null; expect "the real tree passes --check" $?
 
