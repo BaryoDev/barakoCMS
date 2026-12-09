@@ -8565,6 +8565,69 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesTenantsEraseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "The handle again, typed by the caller, so a wrong route is not enough to erase a tenant.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsEraseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "description": "True when every row is gone and only the tenant's tombstone is left. False means call again.",
+            "type": "boolean"
+          },
+          "deleted": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Rows removed so far, across every call, by table. Counts only.",
+            "type": "object"
+          },
+          "failedFiles": {
+            "description": "Ids of files whose bytes could not be removed. Their records stay and the next call tries them again.",
+            "items": {
+              "format": "guid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "peopleKept": {
+            "description": "People whose only membership was this tenant. The erase leaves their user row (email, password hash)\nwhere it is, so this is how many people it did not remove. Null before they were counted.",
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "On an incomplete call, the tables that still hold rows or were not reached.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What did not stop the erase and an operator should know, such as a CDN purge that failed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesTenantsExportRequest": {
         "additionalProperties": false,
         "type": "object"
@@ -14544,13 +14607,15 @@
         "enum": [
           "Active",
           "Suspended",
-          "Archived"
+          "Archived",
+          "Erased"
         ],
         "type": "string",
         "x-enumNames": [
           "Active",
           "Suspended",
-          "Archived"
+          "Archived",
+          "Erased"
         ]
       },
       "BarakoCMSModelsUniquenessRule": {
@@ -27546,6 +27611,73 @@
           }
         ],
         "summary": "POST /api/tenants/{handle}/domains/{domain}/verify: runs the DNS check for a pending domain and\nmoves it to verified when both records are there.",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/erase": {
+      "post": {
+        "description": "The tenant has to be switched off first (Suspended or Archived), and the body repeats its handle in\nconfirm. The default tenant is refused. Nothing is removed while the list of where a tenant's\ndata lives names a table it cannot speak for (an undeclared document, a module switched off or a\nlibrary skipped, a store that is not counted and not handled): the answer is 409 and names each one.\nIt removes rows in batches, under a lock for the tenant, and stops after\nTenants:Erase:MaxRowsPerCall rows with 202 and the tables left. Calling again carries on from\nwhat is left, and so does a call after a crash. The tenant's own row is the one row kept: it becomes a\ntombstone (status Erased, the slug and the counts), so the slug stays refused. The platform's audit gets a\ntenant.erased row that holds counts per table and no entry data. People whose only membership was the\ntenant keep their user row, and the response counts them in peopleKept.",
+        "operationId": "barakoCMSFeaturesTenantsEraseEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant to erase.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEraseRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEraseResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/tenants/{handle}/erase: removes a tenant and every row that carries its id or slug\n(platform admin).",
         "tags": [
           "Tenants"
         ]

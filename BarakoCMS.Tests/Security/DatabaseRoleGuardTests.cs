@@ -27,7 +27,7 @@ namespace BarakoCMS.Tests.Security;
 /// cluster. Every test makes its own role names. Passwords are generated here and the assertions
 /// that look for one say what they looked for, not the text they searched.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public sealed class DatabaseRoleGuardTests(DatabaseRoleGuardTests.Postgres postgres)
     : IClassFixture<DatabaseRoleGuardTests.Postgres>
 {

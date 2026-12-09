@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// The tenant list carries memberCount and siteMode for each tenant, each read with one statement
 /// for the page, inside the caller's account reach.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class TenantListFactsTests
 {
     private readonly IntegrationTestFixture _fixture;

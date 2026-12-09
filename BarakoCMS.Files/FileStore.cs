@@ -323,6 +323,52 @@ internal sealed class FileStore(
         return FileDeleteResult.Deleted;
     }
 
+    public bool CanEraseAll => true;
+
+    public async Task<FileEraseResult> EraseAllAsync(
+        int batchSize, IReadOnlyCollection<Guid> skip, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+        ArgumentNullException.ThrowIfNull(skip);
+        RefuseStagedWork(nameof(EraseAllAsync));
+
+        // Originals and their resizes are all records of this type, each with its own key, so a batch
+        // needs no walk from an original to its resizes. In id order, so a batch is the next rows and
+        // not a different pick each time. The skipped ids are the ones that failed earlier in the erase,
+        // and asking for that many more than a batch leaves a batch once they are left out.
+        var skipped = skip.ToHashSet();
+        var files = (await session.Query<StoredFile>().OrderBy(f => f.Id).Take(batchSize + skipped.Count).ToListAsync(cancellationToken))
+            .Where(f => !skipped.Contains(f.Id))
+            .Take(batchSize)
+            .ToList();
+
+        // Bytes first. A record kept after a failed byte delete is found again by the next call, and
+        // bytes with no record naming them could never be found. A file is its own unit: one that fails
+        // is reported and the rest of the batch goes on.
+        var failed = new List<Guid>();
+        var removable = new List<StoredFile>();
+        foreach (var file in files)
+        {
+            try
+            {
+                await (await storage.ForRemovalAsync(file, cancellationToken)).DeleteAsync(file.StorageKey, cancellationToken);
+                removable.Add(file);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                failed.Add(file.Id);
+            }
+        }
+
+        foreach (var file in removable)
+        {
+            session.Delete(file);
+        }
+
+        await session.SaveChangesAsync(cancellationToken);
+        return new FileEraseResult(removable.Count, failed);
+    }
+
     private static FileSaveResult Refuse(string reason, bool canRetry = false) =>
         new() { Refused = reason, CanRetry = canRetry };
 

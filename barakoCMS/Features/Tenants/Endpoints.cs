@@ -199,6 +199,8 @@ internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest
         RuleFor(r => r.Name).Must(n => !string.IsNullOrWhiteSpace(n))
             .WithMessage("A tenant needs a name.");
         RuleFor(r => r.Status).IsInEnum();
+        RuleFor(r => r.Status).NotEqual(TenantStatus.Erased)
+            .WithMessage("Erased is set by erasing the tenant (POST /api/tenants/{handle}/erase), not by a save.");
         RuleFor(r => r.SignUp).IsInEnum();
         RuleForEach(r => r.SignIn!.Methods)
             .Must(m => methods.Contains((m ?? string.Empty).Trim().ToLowerInvariant()))
@@ -328,6 +330,23 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         Definition.Metadata(new AccountScopedManagement());
     }
 
+    /// <summary>
+    /// The tombstone of an erased tenant with this handle, which a new tenant replaces (it takes the row's id, so the
+    /// save writes over it), or null when the handle is free. A tenant, or a tombstone still being swept, is a validation error.
+    /// </summary>
+    private async Task<Tenant?> FindTombstoneAsync(string handle, CancellationToken ct)
+    {
+        var existing = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
+        if (existing is not null && (existing.Status != TenantStatus.Erased || existing.Erasure?.CompletedAt is null))
+        {
+            AddError(r => r.Handle, existing.Erasure is not null
+                ? "A tenant with this handle is being erased. Finish the erase with POST /api/tenants/{handle}/erase first."
+                : "A tenant with this handle already exists.");
+            ThrowIfAnyErrors();
+        }
+        return existing;
+    }
+
     public override async Task HandleAsync(TenantWriteRequest req, CancellationToken ct)
     {
         var reach = await AccountReach.ForAsync(HttpContext, _session, ct);
@@ -351,9 +370,7 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         { AddError(r => r.Domains, error); }
         ThrowIfAnyErrors();
 
-        if (await _session.Query<Tenant>().AnyAsync(x => x.Slug == handle, ct))
-        { AddError(r => r.Handle, "A tenant with this handle already exists."); ThrowIfAnyErrors(); }
-
+        var tombstone = await FindTombstoneAsync(handle, ct);
         if (req.SignUpRoleId is { } signUpRole && await TenantSignUpRole.RefusalAsync(_session, signUpRole, handle, ct) is { } refusal)
         { AddError(r => r.SignUpRoleId, refusal); ThrowIfAnyErrors(); }
 
@@ -365,7 +382,7 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
 
         var tenant = new Tenant
         {
-            Id = Guid.NewGuid(),
+            Id = tombstone?.Id ?? Guid.NewGuid(),
             Slug = handle,
             Name = req.Name,
             Status = TenantWriteRequestValidator.Requested(req, TenantStatus.Active),
@@ -436,7 +453,16 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         var handle = Route<string>("handle")?.ToLowerInvariant();
         var tenant = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
         // A tenant of another account answers as a tenant that does not exist.
-        if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+        if (tenant is null || tenant.Status == TenantStatus.Erased || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+
+        // A save and an erase of one tenant do not run together: the erase holds this lock, and a save takes it for
+        // as long as it writes. Under it the row is read again, because an erase may have started since it was loaded.
+        // Behind a pooler the lock cannot be relied on, so the check below is all there is, and an erase refuses there.
+        await using var lease = await AdvisoryLease.AcquireAsync(_store, Erase.TenantEraser.LockKey(tenant.Slug), ct);
+        if (lease is null)
+            ThrowError("An erase of this tenant is running. Try again when it has finished.", 409);
+
+        if (!await CheckNotBeingErasedAsync(tenant.Slug, ct)) { await Send.NotFoundAsync(ct); return; }
 
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
@@ -449,13 +475,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
                 ThrowError(held, 409);
         }
 
-        IReadOnlyList<string>? domains = null;
-        if (req.Domains is not null)
-        {
-            domains = TenantDomains.Normalise(req.Domains, TenantDomains.DeploymentHost(_configuration), tenant.Domains, out var domainErrors);
-            foreach (var error in domainErrors)
-            { AddError(r => r.Domains, error); }
-        }
+        var domains = NormaliseDomains(req, tenant);
         if (req.SignUpRoleId is { } signUpRole && await TenantSignUpRole.RefusalAsync(_session, signUpRole, tenant.Slug, ct) is { } refusal)
             AddError(r => r.SignUpRoleId, refusal);
         if (req.SignIn is not null && !await TenantSignUpRole.AllExistAsync(_session, req.SignIn.MfaRoleIds, tenant.Slug, ct))
@@ -490,6 +510,27 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         _domains.Invalidate();
         var facts = await TenantListFacts.ForAsync(_session, TenantPartitions.Enforced(_configuration), [tenant.Slug], ct);
         await Send.OkAsync(TenantResponse.From(tenant, (await TenantDomainClaims.ForAsync(_session, [tenant.Slug], ct))[tenant.Slug], facts), ct);
+    }
+
+    /// <summary>Reads the tenant again, under the erase lock, and refuses a tenant that is being erased or was. False when it is gone.</summary>
+    private async Task<bool> CheckNotBeingErasedAsync(string slug, CancellationToken ct)
+    {
+        await using var current = _store.QuerySession();
+        var latest = await current.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == slug, ct);
+        if (latest is null || latest.Status == TenantStatus.Erased) return false;
+        if (latest.Erasure is not null)
+            ThrowError("This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.", 409);
+        return true;
+    }
+
+    /// <summary>The domains a write asks for, normalised, or null when it sends none. A bad one is a validation error.</summary>
+    private IReadOnlyList<string>? NormaliseDomains(TenantWriteRequest req, Tenant tenant)
+    {
+        if (req.Domains is null) return null;
+        var domains = TenantDomains.Normalise(req.Domains, TenantDomains.DeploymentHost(_configuration), tenant.Domains, out var domainErrors);
+        foreach (var error in domainErrors)
+        { AddError(r => r.Domains, error); }
+        return domains;
     }
 
     /// <summary>
