@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -117,9 +118,7 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
     /// <summary>
     /// The sweep for the next due time reads the same day, so it runs again for entries the first sweep
     /// already handled: the closing run finds teacher A's entry already moved and counts it done, and the
-    /// recording run is refused by the uniqueness rule. The refusal is thrown out of CreateEntry, which
-    /// does not catch it, so the runner records the exception type and keeps the attempt pending for a
-    /// retry that is refused the same way until the attempts run out.
+    /// recording run, which sets SkipIfExists, counts the absence the uniqueness rule refuses as done.
     /// </summary>
     [Fact]
     public async Task A_catch_up_sweep_for_the_next_due_time_moves_no_second_entry_and_records_no_second_absence()
@@ -159,15 +158,61 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
         var recording = (await Harness.RunsOfAsync(w.Record)).Where(r => !firstRuns.Contains(r.Id)).ToList();
         recording.Should().HaveCount(1);
         recording[0].ContentId.Should().Be(w.TeacherC);
+        recording[0].Status.Should().Be(RunStatus.Succeeded, "the uniqueness refusal is counted as done");
+        var skipped = recording[0].Actions.Should().ContainSingle().Subject;
+        skipped.Status.Should().Be(AttemptStatus.Succeeded, skipped.Error);
+        skipped.Attempts.Should().Be(1);
+        skipped.Outputs.Should().Contain("skipped", "true");
+    }
+
+    /// <summary>Without SkipIfExists the refusal is the step's answer: it fails at once, keeps the rule's words and is not retried.</summary>
+    [Fact]
+    public async Task A_catch_up_sweep_without_SkipIfExists_fails_the_absence_step_at_once_and_records_no_second_absence()
+    {
+        var w = await SetUpAsync(skipExistingAbsence: false);
+        await SweepAsync(w, Due);
+        var firstRuns = (await SnapshotAsync(w)).Runs;
+
+        await SweepAsync(w, Due.AddDays(1));
+
+        (await EntriesAsync(w.Absence)).Should().HaveCount(1, "the uniqueness rule on Teacher and Date refuses a second absence for the day");
+        var recording = (await Harness.RunsOfAsync(w.Record)).Where(r => !firstRuns.Contains(r.Id)).ToList();
+        recording.Should().HaveCount(1);
+        recording[0].Status.Should().Be(RunStatus.Failed);
         var refused = recording[0].Actions.Should().ContainSingle().Subject;
-        refused.Status.Should().Be(AttemptStatus.Pending, "the uniqueness refusal is thrown, so it is recorded as a failure that waits for a retry");
+        refused.Status.Should().Be(AttemptStatus.Failed, "a refusal by the rule is the same on every try, so it is not retried");
         refused.Attempts.Should().Be(1);
-        refused.Error.Should().Contain("ContentUniquenessException", "only the exception type reaches the run record");
+        refused.Error.Should().Contain("OneAbsencePerTeacherPerDay").And.Contain("another entry already holds this one");
+    }
+
+    [Fact]
+    public async Task Saving_a_CreateEntry_step_with_a_SkipIfExists_that_is_not_true_or_false_is_refused()
+    {
+        var w = await SetUpAsync();
+        var saver = await new ConfigCallers(factory).SuperAdminAsync(null);
+
+        var response = await saver.PostAsJsonAsync("/api/workflows", new
+        {
+            name = NewName("sweep-bad"), triggerContentType = w.Absence, triggerContentTypes = new[] { w.Absence },
+            triggerEvent = WorkflowEvents.Deleted, triggerEvents = new[] { WorkflowEvents.Deleted },
+            actions = new[]
+            {
+                new
+                {
+                    type = "CreateEntry",
+                    parameters = new Dictionary<string, string> { ["ContentType"] = w.Absence, [CreateEntryAction.SkipIfExistsParameter] = "yes" },
+                    capture = Array.Empty<string>(),
+                },
+            },
+        }, Ct);
+
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("SkipIfExists must be true or false");
     }
 
     // ---- the day -----------------------------------------------------------------------------
 
-    private async Task<Setup> SetUpAsync()
+    private async Task<Setup> SetUpAsync(bool skipExistingAbsence = true)
     {
         var callers = new ConfigCallers(factory);
         var clerk = await callers.SuperAdminAsync(null);
@@ -252,8 +297,9 @@ public class AttendanceSweepTests(IntegrationTestFixture factory)
                 parameters = new Dictionary<string, string>
                 {
                     ["ContentType"] = absence, ["Data.Teacher"] = "{{id}}", ["Data.Date"] = Day, ["Data.Reason"] = "No activity",
+                    [CreateEntryAction.SkipIfExistsParameter] = skipExistingAbsence ? "true" : "false",
                 },
-                capture = Array.Empty<string>(),
+                capture = new[] { "skipped" },
             },
         });
 
