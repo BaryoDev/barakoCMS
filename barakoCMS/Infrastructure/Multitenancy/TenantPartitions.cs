@@ -27,6 +27,9 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// What enforcement costs here: one query per registered tenant per pass rather than one query in
 /// total, paid again on every pass, so a runner draining a backlog pays it per attempt it claims.
 /// A partition holding rows with no registry entry is not reached.
+///
+/// A tenant that is being erased, or was, is left out of every list (<see cref="IsLeftAlone"/>): a pass
+/// that visited it would claim work in it, or write into the partition after the erase removed what was there.
 /// </remarks>
 internal static class TenantPartitions
 {
@@ -34,7 +37,24 @@ internal static class TenantPartitions
     public static bool Enforced(IConfiguration configuration) =>
         configuration.GetValue(DatabaseTenancy.EnabledKey, false);
 
+    /// <summary>Whether a background pass leaves the tenant alone: an erase has started on it, or finished.</summary>
+    public static bool IsLeftAlone(Tenant tenant) => tenant.Erasure is not null || tenant.Status == TenantStatus.Erased;
+
     public static async Task<IReadOnlyList<string>> ListAsync(
+        IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
+    {
+        var listed = await ListAllAsync(store, configuration, distinctTenantIdsSql, ct);
+        var alone = await LeftAloneAsync(store, ct);
+        return alone.Count == 0 ? listed : listed.Where(id => !alone.Contains(TenantScopes.SlugFor(id))).ToList();
+    }
+
+    private static async Task<HashSet<string>> LeftAloneAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        return (await session.Query<Tenant>().ToListAsync(ct)).Where(IsLeftAlone).Select(t => t.Slug).ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static async Task<IReadOnlyList<string>> ListAllAsync(
         IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
     {
         // In Multi, registered tenants and nothing else, whether or not Postgres enforces the
@@ -56,7 +76,7 @@ internal static class TenantPartitions
     public static async Task<IReadOnlyList<string>> FromRegistryAsync(IDocumentStore store, CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        var slugs = await session.Query<Tenant>().Select(t => t.Slug).ToListAsync(ct);
+        var slugs = (await session.Query<Tenant>().ToListAsync(ct)).Where(t => !IsLeftAlone(t)).Select(t => t.Slug);
 
         return slugs
             .Prepend(StorageConstants.DefaultTenantId)

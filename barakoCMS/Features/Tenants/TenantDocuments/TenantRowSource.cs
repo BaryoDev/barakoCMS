@@ -52,24 +52,22 @@ internal abstract class TenantRowSource
 
     /// <summary>
     /// Removes up to <paramref name="limit"/> rows of a table whose <paramref name="column"/> holds
-    /// <paramref name="tenantId"/>, and says how many. Through the session and not a bare connection, so
-    /// a database that enforces tenancy sees the partition the session was opened for. The delete is
-    /// queued and saved, because a session commits only work it has queued: a query run in a transaction
-    /// the session never saved is rolled back when the session ends.
+    /// <paramref name="tenantId"/>, and says how many the delete statement removed. Through the session
+    /// and not a bare connection, so a database that enforces tenancy sees the partition the session
+    /// was opened for. The statement runs in the session's own transaction, and a queued no-op makes the
+    /// save commit it: a session commits only work it has queued, and a transaction it never saved is
+    /// rolled back when the session ends.
     /// </summary>
     internal static async Task<int> DeleteLimitedAsync(
         IDocumentSession session, string table, string column, string tenantId, int limit, CancellationToken ct)
     {
-        var counted = await session.QueryAsync<int>(
-            $"select count(*)::int from (select 1 from {table} where {column} = ? limit ?) as found", ct, tenantId, limit);
-        var rows = counted.Single();
-        if (rows == 0)
-        {
-            return 0;
-        }
-
-        session.QueueSqlCommand(
-            $"delete from {table} where ctid in (select ctid from {table} where {column} = ? limit ?)", tenantId, limit);
+        await session.BeginTransactionAsync(ct);
+        var removed = await session.QueryAsync<int>(
+            $"with gone as (delete from {table} where ctid in (select ctid from {table} where {column} = ? limit ?) returning 1) "
+            + "select count(*)::int from gone",
+            ct, tenantId, limit);
+        var rows = removed.Single();
+        session.QueueSqlCommand("select 1");
         await session.SaveChangesAsync(ct);
         return rows;
     }

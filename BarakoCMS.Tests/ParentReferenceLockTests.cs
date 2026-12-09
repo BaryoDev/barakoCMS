@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests;
 /// in ParentReferenceHookTests shows two writers contending. These show which lock is taken, in
 /// which mode, on whose transaction, and that the commit releases it.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ParentReferenceLockTests
 {
     private const string Field = "ParentPage";

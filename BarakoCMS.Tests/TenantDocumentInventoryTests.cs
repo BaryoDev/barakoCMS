@@ -42,7 +42,7 @@ public class TenantDocumentInventoryTests
     private static readonly Dictionary<Type, string> NamedForATenantButNotOwned = new()
     {
         [typeof(BarakoCMS.FeatureFlags.FeatureFlag)] =
-            "TenantSlugs lists the tenants a flag applies to; the flag is one definition for the deployment. Known residue: an erased slug stays in a flag's list, and a tenant made later with that slug inherits it",
+            "TenantSlugs lists the tenants a flag applies to; the flag is one definition for the deployment. An erase takes the slug out of that list (FeatureFlagTenantEraseCleanup)",
     };
 
     private sealed record Scan(

@@ -394,6 +394,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Workflows.TemplatePlaceholderContextTests"] = "Features/Workflows/TemplatePlaceholderContextTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.TemplateReferenceAndLinkTests"] = "Features/Workflows/TemplateReferenceAndLinkTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.TemplateVariableExtractorIntegrationTests"] = "Features/Workflows/TemplateVariableExtractorIntegrationTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.TenantEraseInFlightTests"] = "Features/Workflows/TenantEraseInFlightTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.TenantPartitionsTests"] = "Features/Workflows/TenantPartitionsTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.TransitionActionJsonTests"] = "Features/Workflows/TransitionActionJsonTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.TransitionActionTests"] = "Features/Workflows/TransitionActionTests.cs",

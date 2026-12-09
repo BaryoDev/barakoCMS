@@ -109,6 +109,24 @@ internal sealed class CdnPurgeSender(
         return tenants.Where(t => t == StorageConstants.DefaultTenantId || slugs.Contains(TenantScopes.SlugFor(t))).ToList();
     }
 
+    /// <summary>
+    /// Purges everything of one tenant in one call, with the bare tenant tag every delivery read carries,
+    /// for a tenant that is being erased: its settings go with it, so nothing would purge the CDN's copies later.
+    /// </summary>
+    /// <returns>The provider's answer, or null when the tenant has no usable purge setup, so nothing was cached through one.</returns>
+    internal async Task<CdnPurgeResult?> PurgeWholeTenantAsync(string tenant, CancellationToken ct)
+    {
+        var options = CdnPurgeOptions.From(configuration);
+        await using var query = store.QuerySession();
+        var resolver = new CdnPurgeResolver(query, protector, configuration, httpClientFactory, loggerFactory);
+        if (await resolver.ResolveAsync(tenant, ct) is not var (_, purger))
+        {
+            return null;
+        }
+
+        return (await CallAsync(purger, [DeliveryCache.TenantTag(tenant)], options, ct)).Result;
+    }
+
     /// <summary>Sends one tenant's due rows as one flush. A test drives it without the timer.</summary>
     public async Task<int> SweepTenantAsync(string tenantId, DateTimeOffset now, CancellationToken ct)
     {

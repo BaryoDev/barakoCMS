@@ -132,18 +132,28 @@ public interface IFileStore
         throw new NotSupportedException($"{GetType().Name} does not delete files.");
 
     /// <summary>
+    /// True when <see cref="EraseAllAsync"/> works on this store, so a tenant erase can ask before it
+    /// removes anything. False unless a store says so.
+    /// </summary>
+    bool CanEraseAll => false;
+
+    /// <summary>
     /// Removes up to <paramref name="batchSize"/> of the scope's tenant's files, public and private, with
-    /// their cached resizes, and the bytes behind each, and returns how many records it removed. Zero
-    /// means the tenant has none left. For erasing a tenant, so it checks no caller and leaves no
-    /// audit row in the tenant being erased.
+    /// their cached resizes, and the bytes behind each, in id order, leaving out the ids in
+    /// <paramref name="skip"/>. Returns how many records it removed and the ids it could not. For
+    /// erasing a tenant, so it checks no caller and leaves no audit row in the tenant being erased.
     /// </summary>
     /// <remarks>
-    /// The bytes go before the record that names them, so a failure leaves the record for the next call
-    /// and no bytes without one. Deleting bytes that are already gone is not an error. It refuses to
-    /// start while the scope's session holds changes that are not saved yet.
+    /// A file is removed on its own: one whose storage cannot be built, or whose storage fails, is
+    /// reported in <see cref="FileEraseResult.Failed"/> with its record kept, and the others in the batch
+    /// are removed. A caller passes the failed ids back as <paramref name="skip"/> to go on past them. The
+    /// bytes go before the record that names them, so a failure leaves the record for the next call
+    /// and no bytes without one. Deleting bytes that are already gone is not an error. Zero removed and
+    /// none failed means the tenant has no file left but the skipped ones. It refuses to start while the
+    /// scope's session holds changes that are not saved yet.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The scope's session holds unsaved changes.</exception>
-    Task<int> EraseAllAsync(int batchSize, CancellationToken cancellationToken = default) =>
+    Task<FileEraseResult> EraseAllAsync(int batchSize, IReadOnlyCollection<Guid> skip, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException($"{GetType().Name} does not erase a tenant's files.");
 
     /// <summary>
@@ -268,6 +278,11 @@ public sealed class FileSaveResult
     /// </summary>
     public bool CanRetry { get; init; }
 }
+
+/// <summary>What one batch of <see cref="IFileStore.EraseAllAsync"/> did.</summary>
+/// <param name="Removed">Records removed, with their bytes.</param>
+/// <param name="Failed">Ids of files whose bytes could not be removed or whose storage could not be built. Their records are kept.</param>
+public sealed record FileEraseResult(int Removed, IReadOnlyList<Guid> Failed);
 
 /// <summary>What <see cref="IFileStore.DeleteAsync"/> did.</summary>
 public enum FileDeleteResult

@@ -18,7 +18,25 @@ namespace barakoCMS.Infrastructure.Audit;
 /// </summary>
 public static class AuditLog
 {
-    public static async Task RecordAsync(
+    /// <summary>
+    /// Records an entry under an id the caller chose, so a writer that may run twice for one event
+    /// stores one entry: the second write replaces the first rather than adding to it.
+    /// </summary>
+    public static Task RecordAsync(
+        IDocumentSession session,
+        Guid id,
+        string tenantSlug,
+        string action,
+        Guid? actorUserId,
+        string? actorUsername,
+        string? targetType = null,
+        string? targetId = null,
+        Dictionary<string, object>? metadata = null,
+        string? ipAddress = null,
+        CancellationToken ct = default) =>
+        RecordCoreAsync(session, id, tenantSlug, action, actorUserId, actorUsername, targetType, targetId, metadata, ipAddress, ct);
+
+    public static Task RecordAsync(
         IDocumentSession session,
         string tenantSlug,
         string action,
@@ -28,15 +46,31 @@ public static class AuditLog
         string? targetId = null,
         Dictionary<string, object>? metadata = null,
         string? ipAddress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        RecordCoreAsync(session, null, tenantSlug, action, actorUserId, actorUsername, targetType, targetId, metadata, ipAddress, ct);
+
+    private static async Task RecordCoreAsync(
+        IDocumentSession session,
+        Guid? id,
+        string tenantSlug,
+        string action,
+        Guid? actorUserId,
+        string? actorUsername,
+        string? targetType,
+        string? targetId,
+        Dictionary<string, object>? metadata,
+        string? ipAddress,
+        CancellationToken ct)
     {
         // An entry this session stored and has not saved yet is the newest, and a query cannot see
         // it. Chaining off the stored one instead would give two entries of one save the same parent.
+        // An entry written again under its own id is not its own parent, so the chain it sits in stays whole.
+        var own = id ?? Guid.Empty;
         var previous = session.PendingChanges.AllChangedFor<AuditEvent>()
-                           .Where(e => e.TenantSlug == tenantSlug)
+                           .Where(e => e.TenantSlug == tenantSlug && e.Id != own)
                            .MaxBy(e => e.CreatedAt)
                        ?? await session.Query<AuditEvent>()
-                           .Where(e => e.TenantSlug == tenantSlug)
+                           .Where(e => e.TenantSlug == tenantSlug && e.Id != own)
                            .OrderByDescending(e => e.CreatedAt)
                            .FirstOrDefaultAsync(ct);
 
@@ -48,6 +82,7 @@ public static class AuditLog
 
         session.Store(new AuditEvent
         {
+            Id = id ?? Guid.NewGuid(),
             TenantSlug = tenantSlug,
             Action = action,
             ActorUserId = actorUserId,

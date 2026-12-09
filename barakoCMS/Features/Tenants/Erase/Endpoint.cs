@@ -20,8 +20,10 @@ namespace barakoCMS.Features.Tenants.Erase;
 /// <para>
 /// It removes rows in batches, under a lock for the tenant, and stops after
 /// <c>Tenants:Erase:MaxRowsPerCall</c> rows with 202 and the tables left. Calling again carries on from
-/// what is left, and so does a call after a crash. The tenant's own row goes last, with a
-/// <c>tenant.erased</c> row in the platform's audit that holds counts per table and no entry data.
+/// what is left, and so does a call after a crash. The tenant's own row is the one row kept: it becomes a
+/// tombstone (status Erased, the slug and the counts), so the slug stays refused. The platform's audit gets a
+/// <c>tenant.erased</c> row that holds counts per table and no entry data. People whose only membership was the
+/// tenant keep their user row, and the response counts them in <c>peopleKept</c>.
 /// </para>
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
@@ -83,5 +85,8 @@ internal sealed class Endpoint(
         Deleted = new Dictionary<string, long>(outcome.Deleted),
         Total = outcome.Deleted.Values.Sum(),
         Remaining = [.. outcome.Names],
+        FailedFiles = [.. outcome.FailedFiles],
+        PeopleKept = outcome.PeopleKept,
+        Warnings = [.. outcome.Warnings],
     };
 }

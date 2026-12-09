@@ -513,6 +513,14 @@ older than this release throws `NotSupportedException`.
 `NotTenantOwned` is about the table. A row kept per person can still hold personal data of members who
 belonged only to a tenant that is erased, and the tenant's count does not include it.
 
+A value of a tenant that sits on a row that is not the tenant's, such as a tenant list on a shared
+row, is removed by an `ITenantEraseCleanup` the module registers in `ConfigureServices`. The host calls
+each one in a scope for the tenant being erased, after the tenant's rows are gone, with the slug and a
+batch size, until it answers zero, so it removes what is there and answers zero when nothing is left. Its
+`Name` is the key its count is kept under. A feature flag, for example, is one row for the deployment,
+and the erase takes the erased slug out of its tenant list. A flag that listed only that slug is
+switched off and not left with an empty list, which means every tenant.
+
 #### Realtime topics
 
 A module names the groups of its own events a client may follow, and the capability needed to read each:
@@ -893,6 +901,11 @@ the scope decides it.
   each of many ids, keyed by id. BarakoCMS.Files reads them all in one query, so the caller bounds
   how many it asks for. A store that does not implement them is asked once per id. The core's
   [file fields](docs/file-fields.md) read through these, 500 ids at a time.
+- `EraseAllAsync` removes a batch of the scope's tenant's files, resizes included, with the bytes
+  behind each, in id order and skipping the ids passed in. It answers how many records it removed
+  and the ids it could not remove, whose records are kept. It is for a tenant erase and checks no
+  caller. `CanEraseAll` says whether a store implements it, so the erase can ask first. The bytes go
+  before the record.
 - `StoredFileInfo` carries `PublicUrl` (what `PublicUrlAsync` would answer, null for a private
   file), `Alt` and `Caption` beside the name, type and size.
 
@@ -909,7 +922,7 @@ rolls back after a save leaves bytes no record names, and one that rolls back af
 leaves a record whose bytes are gone. Do not delete through the seam inside a batch on an object
 store.
 
-With no module that stores files the default throws on every call, naming the module to enable. Every member except `FindPublicAsync` and `OpenPublicAsync` has a
+With no module that stores files the default throws on every call, naming the module to enable. Every member except `FindPublicAsync`, `OpenPublicAsync` and `CanEraseAll` has a
 default that throws `NotSupportedException`, so a store written against those two still compiles.
 
 ### Routes for read-only API keys

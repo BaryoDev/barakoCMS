@@ -108,8 +108,9 @@ public class Tenant
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     /// <summary>
-    /// Where an erase of this tenant has got to, or null when none has started. The row it sits in is
-    /// the last one an erase removes, so a call that stopped halfway finds this and carries on.
+    /// Where an erase of this tenant has got to, or null when none has started. It sits on the tenant's
+    /// own row, which an erase keeps as a tombstone (<see cref="TenantStatus.Erased"/>), so a call that
+    /// stopped halfway finds it and carries on, and the counts outlive the erase.
     /// </summary>
     public TenantErasure? Erasure { get; set; }
 
@@ -132,6 +133,13 @@ public enum TenantStatus
 
     /// <summary>Refused exactly as Suspended is, kept apart so an operator can say the data is kept and nothing more.</summary>
     Archived = 2,
+
+    /// <summary>
+    /// The tenant was erased. The row stays as a tombstone that holds the slug, this status and the
+    /// erase counts and nothing else, and every request to the slug is refused as it is for Archived.
+    /// It is never set by a save: only an erase writes it, and creating a tenant with the slug replaces it.
+    /// </summary>
+    Erased = 3,
 }
 
 /// <summary>Who may join a tenant through registration, social sign-in or an invitation.</summary>
@@ -212,6 +220,19 @@ public sealed class TenantErasure
 
     /// <summary>The user who made the first call.</summary>
     public Guid StartedBy { get; set; }
+
+    /// <summary>Set when the last commit of the erase went through. Null while it is under way.</summary>
+    public DateTime? CompletedAt { get; set; }
+
+    /// <summary>
+    /// People whose only membership was this tenant, counted before the memberships went. Their user
+    /// rows (email, password hash) are not removed, since a person is not a tenant's data, so this says
+    /// how many remain. Null until counted.
+    /// </summary>
+    public long? PeopleKept { get; set; }
+
+    /// <summary>Set once the whole-tenant CDN purge went out (or the tenant had no CDN purge set up).</summary>
+    public DateTime? CdnPurgedAt { get; set; }
 
     /// <summary>Rows removed so far, by table. Counts only, never a row's content.</summary>
     public Dictionary<string, long> Deleted { get; set; } = new();

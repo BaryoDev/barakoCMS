@@ -1076,7 +1076,7 @@ a 403 with a message saying why.
 the gate on the other `/api/tenants` routes. The caller's `manage_tenants` has to come from one of their
 own global roles (or SuperAdmin), the way the deployment's mail settings do. A SuperAdmin membership in
 the tenant being erased, or an account manager's reach, is a 403. The body repeats the handle in
-`confirm`, the default tenant is refused, and the tenant has to be Suspended or Archived first.
+`confirm` exactly as it is in the route, the default tenant is refused, and the tenant has to be Suspended or Archived first.
 It takes no idempotency replay. See `docs/tenant-export-import.md`.
 
 API keys and the audit log are two capabilities for the opposite reason: their old gates were

@@ -15,10 +15,10 @@ using NSubstitute;
 namespace BarakoCMS.Tests;
 
 /// <summary>
-/// <c>IFileStore.EraseAllAsync</c>, which a tenant erase uses to remove a tenant's files (#897): the
+/// <c>IFileStore.EraseAllAsync</c>, which a tenant erase uses to remove a tenant's files: the
 /// bytes go before the record that names them, so a failed delete leaves the record for the next call.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FileStoreEraseTests(IntegrationTestFixture factory)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -84,6 +84,8 @@ public class FileStoreEraseTests(IntegrationTestFixture factory)
         return await query.Query<StoredFile>().LongCountAsync(Ct);
     }
 
+    private static readonly Guid[] NoSkip = [];
+
     [Fact]
     public async Task A_batch_removes_the_bytes_while_the_record_is_still_there_and_then_the_record()
     {
@@ -92,34 +94,59 @@ public class FileStoreEraseTests(IntegrationTestFixture factory)
         var spy = new SpyStorage(async _ => recordsWhenBytesWentSeen.Add(await RecordsAsync(slug)));
 
         using var scope = factory.Services.CreateScopeForTenant(slug);
-        var removed = await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, Ct);
+        var first = await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, NoSkip, Ct);
 
-        removed.Should().Be(2, "a batch is as large as it was asked to be");
+        first.Removed.Should().Be(2, "a batch is as large as it was asked to be");
+        first.Failed.Should().BeEmpty();
         spy.Deleted.Should().HaveCount(2);
         recordsWhenBytesWentSeen.Should().Equal([3, 3], "bytes are deleted before the records that name them");
         (await RecordsAsync(slug)).Should().Be(1);
 
-        (await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, Ct)).Should().Be(1);
-        (await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, Ct)).Should().Be(0);
+        (await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, NoSkip, Ct)).Removed.Should().Be(1);
+        (await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, NoSkip, Ct)).Removed.Should().Be(0);
         (await RecordsAsync(slug)).Should().Be(0);
     }
 
     [Fact]
-    public async Task A_failed_byte_delete_keeps_every_record_of_the_batch_for_the_next_call()
+    public async Task A_file_whose_bytes_cannot_go_is_reported_and_kept_and_the_rest_of_the_batch_is_removed()
     {
-        var slug = await SeedAsync(2);
+        var slug = await SeedAsync(3);
         var failing = true;
         var spy = new SpyStorage(key => failing && key.EndsWith("/1") ? throw new IOException("storage unavailable") : Task.CompletedTask);
 
         using var inTenant = factory.Services.CreateScopeForTenant(slug);
-        var erase = () => StoreFor(inTenant.ServiceProvider, spy).EraseAllAsync(10, Ct);
+        var first = await StoreFor(inTenant.ServiceProvider, spy).EraseAllAsync(10, NoSkip, Ct);
 
-        await erase.Should().ThrowAsync<IOException>();
-        (await RecordsAsync(slug)).Should().Be(2, "a record whose bytes may still exist is kept, so the next call finds them");
+        first.Removed.Should().Be(2, "one file failing does not hold the others back");
+        first.Failed.Should().ContainSingle();
+        (await RecordsAsync(slug)).Should().Be(1, "a record whose bytes may still exist is kept, so the next call finds it");
+
+        using var skipping = factory.Services.CreateScopeForTenant(slug);
+        var skipped = await StoreFor(skipping.ServiceProvider, spy).EraseAllAsync(10, first.Failed, Ct);
+        skipped.Should().Be(new FileEraseResult(0, []), "a failed id passed back is left out, so the call goes on past it");
 
         failing = false;
         using var again = factory.Services.CreateScopeForTenant(slug);
-        (await StoreFor(again.ServiceProvider, spy).EraseAllAsync(10, Ct)).Should().Be(2);
+        (await StoreFor(again.ServiceProvider, spy).EraseAllAsync(10, NoSkip, Ct)).Removed.Should().Be(1);
         (await RecordsAsync(slug)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_batch_takes_the_files_in_id_order()
+    {
+        var slug = await SeedAsync(5);
+        var all = await IdsAsync(slug);
+        var spy = new SpyStorage(_ => Task.CompletedTask);
+
+        using var scope = factory.Services.CreateScopeForTenant(slug);
+        await StoreFor(scope.ServiceProvider, spy).EraseAllAsync(2, NoSkip, Ct);
+
+        (await IdsAsync(slug)).Should().Equal(all.Skip(2), "the two lowest ids went, not two picked at random");
+    }
+
+    private async Task<List<Guid>> IdsAsync(string slug)
+    {
+        await using var query = factory.Services.GetRequiredService<IDocumentStore>().QuerySession(slug);
+        return [.. (await query.Query<StoredFile>().ToListAsync(Ct)).Select(f => f.Id).Order()];
     }
 }
