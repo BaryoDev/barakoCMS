@@ -178,6 +178,12 @@ internal sealed class AttemptResponse
     /// </summary>
     public CompensationResponse? Compensation { get; init; }
 
+    /// <summary>A ForEach step's outputs without the two that count what its query read.</summary>
+    private static Dictionary<string, string>? WithoutReadCounts(string? actionType, Dictionary<string, string>? outputs) =>
+        outputs is null || !string.Equals(actionType, "ForEach", StringComparison.Ordinal)
+            ? outputs
+            : outputs.Where(o => o.Key is not ("matched" or "skipped")).ToDictionary(o => o.Key, o => o.Value);
+
     public static AttemptResponse From(WorkflowActionAttempt a) => new()
     {
         Ordinal = a.Ordinal,
@@ -196,8 +202,10 @@ internal sealed class AttemptResponse
         OnFailure = a.OnFailure.ToString(),
         HaltedBy = a.HaltedBy,
         // A Query step's values are entry data read as another user, so the run record serves none
-        // of them. The next step still reads them from the stored attempt.
-        Outputs = a.ActionType == "Query" ? null : a.Outputs,
+        // of them. The next step still reads them from the stored attempt. A ForEach step's counts
+        // of what the query matched and what it skipped say how much that reader could see, so those
+        // two are held back the same way, and the counts of runs it staged are served.
+        Outputs = a.ActionType == "Query" ? null : WithoutReadCounts(a.ActionType, a.Outputs),
         Compensation = a.Compensation is { } undo ? CompensationResponse.From(undo, a.Compensate?.Type) : null,
     };
 }

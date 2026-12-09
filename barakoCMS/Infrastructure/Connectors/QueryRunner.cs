@@ -54,6 +54,13 @@ internal sealed record QueryRunContext(IReadOnlyDictionary<string, string>? Valu
 
     /// <summary>How long the rows may take before the statement is stopped. Null is <see cref="QueryRunner.StatementTimeout"/>.</summary>
     public TimeSpan? Timeout { get; init; }
+
+    /// <summary>
+    /// The most rows this run may ask for. Null is <see cref="QueryDefinition.MaxLimit"/>. A caller
+    /// that has to learn whether a result is cut reads one row past a full page, which only this
+    /// run may do: a saved or API limit past the maximum stays refused.
+    /// </summary>
+    public int? RowCeiling { get; init; }
 }
 
 /// <summary>
@@ -248,7 +255,7 @@ internal sealed partial class QueryRunner(
         var (follows, fieldRefusal) = await CheckFieldsAsync(definition, schema, allowed, reader, context, ct, grants);
         if (fieldRefusal is not null) return Refuse(fieldRefusal);
 
-        if (definition.Limit is < 1 or > QueryDefinition.MaxLimit)
+        if (definition.Limit < 1 || definition.Limit > Math.Max(context?.RowCeiling ?? 0, QueryDefinition.MaxLimit))
         {
             return Refuse($"Limit must be between 1 and {QueryDefinition.MaxLimit}.");
         }
