@@ -3,6 +3,7 @@ using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using barakoCMS.Modules;
 using FastEndpoints;
+using Marten;
 
 namespace barakoCMS.Features.Modules.List;
 
@@ -25,7 +26,9 @@ namespace barakoCMS.Features.Modules.List;
 internal sealed class Endpoint(
     ModuleCatalogue catalogue,
     ModuleSchemaReport schema,
-    ICallerCapabilities capabilities) : Endpoint<ListModulesRequest, PaginatedResponse<ModuleSummary>>
+    ICallerCapabilities capabilities,
+    IQuerySession session,
+    IConfiguration configuration) : Endpoint<ListModulesRequest, PaginatedResponse<ModuleSummary>>
 {
     public override void Configure()
     {
@@ -90,11 +93,8 @@ internal sealed class Endpoint(
 
         foreach (var screen in entry.Screens.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s))
         {
-            if (!held.TryGetValue(screen.Capability, out var allowed))
-            {
-                allowed = await capabilities.HoldsAsync(User, screen.Capability, ct);
-                held[screen.Capability] = allowed;
-            }
+            var allowed = await HoldsAsync(held, screen.Capability, deploymentWide: false, ct)
+                && (!screen.DeploymentWide || await HoldsAsync(held, screen.Capability, deploymentWide: true, ct));
 
             if (allowed)
             {
@@ -103,5 +103,24 @@ internal sealed class Endpoint(
         }
 
         return visible;
+    }
+
+    /// <summary>
+    /// Whether the caller holds the capability, in the current tenant or, for a deployment-wide
+    /// screen, through a global role: the check such a module's routes make with the same
+    /// legacy role names as the seeded Admin role. Asked once per capability and kind of check.
+    /// </summary>
+    private async Task<bool> HoldsAsync(Dictionary<string, bool> held, string capability, bool deploymentWide, CancellationToken ct)
+    {
+        var key = deploymentWide ? "global:" + capability : capability;
+        if (!held.TryGetValue(key, out var answer))
+        {
+            answer = deploymentWide
+                ? await PlatformScope.HoldsGloballyAsync(session, User, configuration, capability, SystemRoles.LegacyNames(SystemRoles.Admin), ct)
+                : await capabilities.HoldsAsync(User, capability, ct);
+            held[key] = answer;
+        }
+
+        return answer;
     }
 }

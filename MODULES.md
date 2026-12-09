@@ -239,6 +239,12 @@ plus init properties:
 - `Actions`: up to 10 of `ModuleScreenAction(Name, Label, Method, Path)`. `Method` is `POST`, `PUT`,
   `PATCH` or `DELETE`. `Path` is `/api/` segments, where a segment may be a `{name}` placeholder, at
   most 200 characters, never under `/api/auth` (the auth route check ignores case).
+  A `{name}` placeholder in `Path` is filled from the row's field of the same name, so every placeholder
+  must be one of the screen's field names (exact match) or the screen is dropped with a warning.
+- `DeploymentWide`: default false. Set it when the module's routes accept the capability only through a
+  global role, not through a membership in one tenant (a table stored once for the whole deployment, as
+  Feature Flags does). `GET /api/modules` then lists the screen only to a caller who holds `Capability`
+  through a global role, the check those routes make, so the screen does not lead to a 403.
 - `Order`: nav position, 0 or more, lower first. Ties keep declared order.
 
 What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
@@ -275,8 +281,9 @@ public IReadOnlyList<ModuleScreen> ConsoleScreens =>
 `BarakoCMS.FeatureFlags` is the worked example: see `FeatureFlagScreens.cs`. It sets
 `ConsoleRoutePrefix` to `/api/feature-flags`, declares a `list` screen of flags (source route
 `/api/feature-flags/admin`, with toggle and delete actions) and a `form` screen that saves to the same
-route, and gives both the capability its admin routes require (`manage_feature_flags`), so a screen
-shows for exactly the callers whose routes would answer. A test keeps every screen through the
+route, and gives both the capability its admin routes require (`manage_feature_flags`) and
+`DeploymentWide`, so a screen shows for exactly the callers whose routes would answer. Its toggle and
+delete paths use `{key}`, filled from the `key` field of the row. A test keeps every screen through the
 catalogue with no warning and checks each route and action against the routes the host serves.
 
 ### Schema preflight

@@ -42,7 +42,7 @@ public class ModuleConsoleScreenTests
 
     private static ModuleScreen WithAction(string method, string path) => new(ModuleScreenKind.Form, "settle", "Settle", "view_reports")
     {
-        Fields = [new ModuleScreenField("Note", "text")],
+        Fields = [new ModuleScreenField("Note", "text"), new ModuleScreenField("id", "string"), new ModuleScreenField("line", "string")],
         Actions = [new ModuleScreenAction("settle", "Settle", method, path)],
     };
 
@@ -144,6 +144,28 @@ public class ModuleConsoleScreenTests
     {
         Run(WithAction("POST", "/api/reports")).Screens.Should().ContainSingle();
         Run(WithAction("DELETE", "/api/reports/{id}/lines/{line}")).Screens.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void An_action_path_placeholder_that_is_not_a_field_of_the_screen_drops_the_screen()
+    {
+        var bad = WithAction("POST", "/api/reports/settle/{id}") with { Slug = "bad", Fields = [new ModuleScreenField("Note", "text")] };
+
+        var (screens, warnings) = Run(bad, Good("ok"));
+
+        screens.Should().ContainSingle().Which.Slug.Should().Be("ok");
+        warnings.Should().ContainSingle().Which.Should().Contain("'bad'").And.Contain("{id}").And.Contain("not a field");
+    }
+
+    [Fact]
+    public void A_placeholder_that_names_a_field_is_kept_and_the_match_is_exact()
+    {
+        var (kept, keptWarnings) = Run(WithAction("POST", "/api/reports/settle/{id}"));
+        var (dropped, _) = Run(WithAction("POST", "/api/reports/settle/{ID}"));
+
+        kept.Should().ContainSingle();
+        keptWarnings.Should().BeEmpty();
+        dropped.Should().BeEmpty("a placeholder is filled from the field of the same name");
     }
 
     [Fact]

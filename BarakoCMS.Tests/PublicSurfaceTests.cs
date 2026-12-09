@@ -458,6 +458,7 @@ public class PublicSurfaceTests
             "ModuleScreen.IReadOnlyList<ModuleScreenField> Fields { get; init; }",
             "ModuleScreen.IReadOnlyList<ModuleScreenAction> Actions { get; init; }",
             "ModuleScreen.Int32 Order { get; init; }",
+            "ModuleScreen.Boolean DeploymentWide { get; init; }",
         ]);
         Shape(typeof(barakoCMS.Modules.ModuleScreenField)).Should().Contain(
             "ModuleScreenField..ctor(String Name, String Type, String Label)");

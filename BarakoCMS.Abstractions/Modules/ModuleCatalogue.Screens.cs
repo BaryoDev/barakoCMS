@@ -105,7 +105,7 @@ internal sealed partial class ModuleCatalogue
         return IdentityProblem(screen, slugs)
             ?? SourceProblem(screen, prefix)
             ?? FieldsProblem(screen.Fields ?? [], canonicalFieldType)
-            ?? ActionsProblem(screen.Actions ?? [], prefix)
+            ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
             ?? KindProblem(screen);
     }
 
@@ -193,7 +193,11 @@ internal sealed partial class ModuleCatalogue
         return null;
     }
 
-    private static string? ActionsProblem(IReadOnlyList<ModuleScreenAction> actions, string? prefix)
+    [GeneratedRegex(@"\{([A-Za-z][A-Za-z0-9_]*)\}", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    private static partial Regex ScreenPlaceholderPattern();
+
+    private static string? ActionsProblem(
+        IReadOnlyList<ModuleScreenAction> actions, string? prefix, IReadOnlyList<ModuleScreenField> fields)
     {
         if (actions.Count > MaxScreenActions)
         {
@@ -227,6 +231,14 @@ internal sealed partial class ModuleCatalogue
             if (path is not null)
             {
                 return path;
+            }
+
+            var unfilled = ScreenPlaceholderPattern().Matches(action.Path)
+                .Select(m => m.Groups[1].Value)
+                .FirstOrDefault(name => !fields.Any(f => string.Equals(f.Name, name, StringComparison.Ordinal)));
+            if (unfilled is not null)
+            {
+                return $"the path of action '{action.Name}' has a placeholder '{{{unfilled}}}' that is not a field of the screen";
             }
         }
 

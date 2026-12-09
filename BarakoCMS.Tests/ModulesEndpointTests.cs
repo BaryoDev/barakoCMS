@@ -385,23 +385,67 @@ public class ModulesEndpointTests
     }
 
     [Fact]
-    public void Every_route_and_action_a_feature_flags_screen_names_is_a_route_the_host_serves()
+    public void Every_route_and_action_a_feature_flags_screen_names_is_a_route_the_host_serves_under_the_screens_capability()
     {
         var served = HostWithFeatureFlags().Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
-                .Select(m => (Method: m, Path: "/" + e.RoutePattern.RawText!.TrimStart('/').ToLowerInvariant())))
-            .ToHashSet();
+                .Select(m => (Method: m, Path: "/" + e.RoutePattern.RawText!.TrimStart('/').ToLowerInvariant(), Endpoint: e)))
+            .ToArray();
 
         var named = new FeatureFlagsModule().ConsoleScreens
-            .SelectMany(s => s.Actions.Select(a => (a.Method, a.Path)).Concat(s.Route is null ? [] : [("GET", s.Route)]))
+            .SelectMany(s => s.Actions.Select(a => (a.Method, a.Path, s.Capability))
+                .Concat(s.Route is null ? [] : [("GET", s.Route, s.Capability)]))
             .ToArray();
 
         named.Should().HaveCount(4);
-        foreach (var (method, path) in named)
+        foreach (var (method, path, capability) in named)
         {
-            served.Should().Contain((method, path.ToLowerInvariant()), $"a screen names {method} {path}");
+            var matches = served.Where(r => r.Method == method && r.Path == path.ToLowerInvariant()).ToArray();
+            matches.Should().ContainSingle($"a screen names {method} {path}");
+            matches[0].Endpoint.Metadata.GetMetadata<barakoCMS.Infrastructure.Auth.RequiredCapability>()
+                .Should().NotBeNull($"{method} {path} is gated on a capability")
+                .And.Subject.As<barakoCMS.Infrastructure.Auth.RequiredCapability>().Capability
+                .Should().Be(capability, $"the screen that names {method} {path} must show for exactly the callers its route answers");
         }
+    }
+
+    [Fact]
+    public async Task Feature_flags_screens_are_hidden_from_an_admin_who_holds_the_capability_only_through_a_tenant_membership()
+    {
+        // The routes refuse such a caller (PlatformScope.HoldsGloballyAsync), so showing the screens would lead to a 403.
+        var slug = $"flagscreens-{Guid.NewGuid():N}"[..24];
+        var roleId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Store(new barakoCMS.Models.Tenant { Id = Guid.NewGuid(), Slug = slug, Name = slug });
+            session.Store(new barakoCMS.Models.Role
+            {
+                Id = roleId, Name = $"Flag Tenant Admin {Guid.NewGuid():N}",
+                SystemCapabilities = [barakoCMS.Models.SystemCapabilities.ViewModules, FeatureFlagCapabilities.ManageFeatureFlags],
+            });
+            session.Store(new barakoCMS.Models.User { Id = userId, Username = $"tenant-{userId:n}", Email = $"tenant-{userId:n}@example.com" });
+            session.Store(new barakoCMS.Models.Membership
+            {
+                Id = Guid.NewGuid(), UserId = userId, TenantSlug = slug,
+                Status = barakoCMS.Models.MembershipStatus.Active, RoleIds = [roleId],
+            });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var client = HostWithFeatureFlags().CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(
+            roles: ["Admin"], userId: userId.ToString(),
+            additionalClaims: new Dictionary<string, string> { ["tenant"] = slug, ["Username"] = $"tenant-{userId:n}" }));
+        client.DefaultRequestHeaders.Add("X-Tenant", slug);
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, "198.51.100.77");
+
+        var response = await client.GetAsync("/api/modules", TestContext.Current.CancellationToken);
+
+        response.EnsureSuccessStatusCode();
+        ScreensOf(await ItemsAsync(response), "FeatureFlags").Should().BeEmpty();
     }
 
     /// <summary>
@@ -427,23 +471,28 @@ public class ModulesEndpointTests
         };
         form.Fields.Select(f => f.Name).Should().BeEquivalentTo(sample.Keys);
 
-        var save = await client.PostAsJsonAsync(form.Actions.Single().Path, form.Fields.ToDictionary(f => f.Name, f => sample[f.Name]), TestContext.Current.CancellationToken);
-        save.EnsureSuccessStatusCode();
-        var saved = await save.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        foreach (var field in form.Fields)
+        try
         {
-            saved.GetProperty(field.Name).GetRawText().Should().Be(
-                JsonSerializer.Serialize(sample[field.Name]), $"the save route accepted '{field.Name}'");
-        }
+            var save = await client.PostAsJsonAsync(form.Actions.Single().Path, form.Fields.ToDictionary(f => f.Name, f => sample[f.Name]), TestContext.Current.CancellationToken);
+            save.EnsureSuccessStatusCode();
+            var saved = await save.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+            foreach (var field in form.Fields)
+            {
+                saved.GetProperty(field.Name).GetRawText().Should().Be(
+                    JsonSerializer.Serialize(sample[field.Name]), $"the save route accepted '{field.Name}'");
+            }
 
-        var rows = await client.GetFromJsonAsync<JsonElement>(list.Route!, TestContext.Current.CancellationToken);
-        var row = rows.EnumerateArray().Single(r => r.GetProperty("key").GetString() == key);
-        foreach (var field in list.Fields)
+            var rows = await client.GetFromJsonAsync<JsonElement>(list.Route!, TestContext.Current.CancellationToken);
+            var row = rows.EnumerateArray().Single(r => r.GetProperty("key").GetString() == key);
+            foreach (var field in list.Fields)
+            {
+                row.TryGetProperty(field.Name, out _).Should().BeTrue($"the list route sends '{field.Name}'");
+            }
+        }
+        finally
         {
-            row.TryGetProperty(field.Name, out _).Should().BeTrue($"the list route sends '{field.Name}'");
+            await client.DeleteAsync($"/api/feature-flags/admin/{key}", TestContext.Current.CancellationToken);
         }
-
-        (await client.DeleteAsync($"/api/feature-flags/admin/{key}", TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
     }
 
     private static async Task<IReadOnlyList<JsonElement>> ItemsAsync(HttpResponseMessage response)

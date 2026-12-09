@@ -112,7 +112,8 @@ public interface IBarakoModule
     /// </summary>
     /// <remarks>
     /// Core lists the screens in <c>GET /api/modules</c> for an enabled module, and only those whose
-    /// <see cref="ModuleScreen.Capability"/> the caller holds. A screen that breaks the rules on
+    /// <see cref="ModuleScreen.Capability"/> the caller holds (through a global role when the screen
+    /// sets <see cref="ModuleScreen.DeploymentWide"/>). A screen that breaks the rules on
     /// <see cref="ModuleScreen"/> is dropped with a warning, and the module's other screens and
     /// cards still show. The default declares nothing.
     /// </remarks>

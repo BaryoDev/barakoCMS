@@ -53,4 +53,15 @@ public class FeatureFlagsScreensTests
         form.Actions.Should().ContainSingle().Which.Should().Match<ModuleScreenAction>(
             a => a.Method == "POST" && a.Path == "/api/feature-flags/admin");
     }
+
+    [Fact]
+    public void Every_screen_is_deployment_wide_and_every_path_placeholder_is_a_field_of_its_screen()
+    {
+        var (entry, warnings) = Build();
+
+        warnings.Should().BeEmpty("the placeholder rule dropped nothing");
+        entry.Screens.Should().OnlyContain(s => s.DeploymentWide);
+        entry.Screens.Single(s => s.Slug == "flags").Actions.Should().OnlyContain(a => a.Path.Contains("{key}"));
+        entry.Screens.Single(s => s.Slug == "flags").Fields.Select(f => f.Name).Should().Contain("key");
+    }
 }
