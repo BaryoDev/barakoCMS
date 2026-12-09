@@ -51,7 +51,10 @@ internal sealed class AccountAggregateRunner(IServiceProvider services, TimeSpan
         var (prepared, weights) = WithWeights(spec);
         var hiddenMeasures = prepared.Measures!.Count - (spec.Measures?.Count ?? 0);
         using var clock = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        clock.CancelAfter(budget ?? TotalBudget);
+        var limit = budget ?? TotalBudget;
+        // CancelAfter with nothing left still fires on a timer, so a spent budget is cancelled here.
+        if (limit <= TimeSpan.Zero) clock.Cancel();
+        else clock.CancelAfter(limit);
         var rows = new List<TenantRow>();
         var results = new List<TenantResult>();
         var ran = new List<Dictionary<string, object?>>();
