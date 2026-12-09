@@ -1,3 +1,4 @@
+using barakoCMS.Features.Settings.Email;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -52,9 +53,14 @@ internal static class TenantEmailSettingsMap
         IDocumentSession session, ISecretProtector protector, string slug,
         string? apiKey, string? fromAddress, System.Security.Claims.ClaimsPrincipal user, CancellationToken ct)
     {
+        // The row is read and written back whole, so the read and the write share one transaction under
+        // a lock on the row, and two saves of different fields cannot overwrite each other.
         var id = EmailSettings.IdForTenant(slug);
+        await EmailSettingsLock.TakeAsync(session, id, ct);
+
         var row = await session.LoadAsync<EmailSettings>(id, ct)
             ?? new EmailSettings { Id = id, TenantSlug = slug };
+        await EmailSettingsLock.AfterReadAsync(id, ct);
 
         var changed = new List<string>();
 
