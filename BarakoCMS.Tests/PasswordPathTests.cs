@@ -18,7 +18,7 @@ namespace BarakoCMS.Tests;
 /// must change only their own fields, refuse an account with no password cleanly, and an admin
 /// reset must lift a lockout.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class PasswordPathTests
 {
     private const string OldPassword = "OldPassw0rd!x";

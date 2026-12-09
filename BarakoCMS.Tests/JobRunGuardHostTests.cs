@@ -11,7 +11,7 @@ namespace BarakoCMS.Tests;
 /// The job check reaches every host the fixture builds, and works on a real session and a real
 /// queue command. The rules are in <see cref="JobRunGuardTests"/>; this is the part that needs a host.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class JobRunGuardHostTests(IntegrationTestFixture fixture)
 {
     private static readonly string FieldChange = typeof(FieldChangeCommand).FullName!;

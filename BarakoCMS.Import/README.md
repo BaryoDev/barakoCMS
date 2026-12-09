@@ -36,6 +36,8 @@ The module keeps the file analyze receives in one document of its own, so a data
 before 6.0 takes `migrations/6.0.0/import-stored-sheets.sql` with `db-migrate`. It starts a sweep that
 removes files past their 24 hours. `Import:KeepSheets=false` keeps nothing and analyze then answers
 with no `sheetId`; `Import:MaxStoredSheets` and `Import:MaxStoredSheetsPerTenant` bound what is kept.
+Background imports keep their state in a second document, so a database that existed before 6.0 also
+takes `migrations/6.0.0/import-jobs.sql`.
 
 ## The two-step flow
 
@@ -44,7 +46,10 @@ with no `sheetId`; `Import:MaxStoredSheets` and `Import:MaxStoredSheetsPerTenant
    The file is kept for 24 hours, private to the user and the tenant, and the answer carries its
    `sheetId`. A UI uses the preview to let the user map columns to content fields.
 
-   `POST /api/import/spreadsheet` then takes that `sheetId` in place of the file. See `docs/spreadsheet-import.md`.
+   `POST /api/import/spreadsheet` then takes that `sheetId` in place of the file. A kept sheet over
+   500 data rows (`Import:InlineRows`) is imported by a background job and the request answers 202
+   with a `jobId`; `GET /api/import/jobs/{id}` reports it. Analyze refuses a sheet over 50,000 rows
+   (`Import:MaxSheetRows`). See `docs/spreadsheet-import.md`.
 
 2. **Create** — `POST /api/import/content` (JSON):
 

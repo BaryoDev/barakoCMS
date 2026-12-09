@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests;
 /// password is random, is set only through the file the test writes, and is never printed or
 /// asserted in a message.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public sealed class ManagedAdminRoleStepsTests(ManagedAdminRoleStepsTests.Postgres postgres)
     : IClassFixture<ManagedAdminRoleStepsTests.Postgres>
 {
