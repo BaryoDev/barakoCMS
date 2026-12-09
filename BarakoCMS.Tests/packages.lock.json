@@ -1074,7 +1074,7 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
-      "barakocms": {
+      "BarakoCMS": {
         "type": "Project",
         "dependencies": {
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",

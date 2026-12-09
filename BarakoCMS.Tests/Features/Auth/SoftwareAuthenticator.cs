@@ -22,18 +22,21 @@ internal sealed class SoftwareAuthenticator : IDisposable
     private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
     /// <summary>The credential id this authenticator reports, 32 random bytes.</summary>
-    public byte[] CredentialId { get; } = RandomNumberGenerator.GetBytes(32);
+    public byte[] CredentialId { get; }
+
+    /// <summary>A new key. Give <paramref name="credentialId"/> to make a second key that claims an id another one holds.</summary>
+    public SoftwareAuthenticator(byte[]? credentialId = null) => CredentialId = credentialId ?? RandomNumberGenerator.GetBytes(32);
 
     /// <summary>The user handle the server gave at registration, which an assertion returns.</summary>
-    public byte[]? UserHandle { get; private set; }
+    public byte[]? UserHandle { get; set; }
 
     public void Dispose() => _key.Dispose();
 
     /// <summary>The credential <c>navigator.credentials.create</c> returns for these options.</summary>
-    public JsonElement Create(JsonElement options, string origin, string rpId, uint signCount = 0)
+    public JsonElement Create(JsonElement options, string origin, string rpId, uint signCount = 0, bool userVerified = true)
     {
         UserHandle = Decode(options.GetProperty("user").GetProperty("id").GetString()!);
-        var authData = AuthenticatorData(rpId, UserPresent | UserVerified | AttestedCredentialData, signCount, includeKey: true);
+        var authData = AuthenticatorData(rpId, (byte)(UserPresent | (userVerified ? UserVerified : 0) | AttestedCredentialData), signCount, includeKey: true);
         var attestation = Cbor.Map(
             ("fmt", Cbor.Text("none")),
             ("attStmt", Cbor.EmptyMap),

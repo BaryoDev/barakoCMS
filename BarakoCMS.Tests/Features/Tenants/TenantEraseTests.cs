@@ -133,6 +133,8 @@ public class TenantEraseTests : IAsyncLifetime
             shared.Store(new AuditEvent { Action = "erase.seeded", TenantSlug = slug });
             shared.Store(new IdempotencyRecord { Key = $"{IdempotencyKeyScope.TenantPrefix(slug)}anon-{i}" });
             shared.Store(TenantDomain.Claim($"{slug}-{i}.erase.test", slug));
+            shared.Store(new PasskeyCredential { CredentialId = $"{slug}-{i}-{Guid.NewGuid():N}", PublicKey = "k", UserId = Guid.NewGuid(), TenantSlug = slug, Name = "erase" });
+            shared.Store(new PasskeyChallenge { Id = $"{slug}-{i}-{Guid.NewGuid():N}", Purpose = PasskeyChallenge.SignInPurpose, TenantSlug = slug, OptionsJson = "{}", ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
             shared.Store(new DeadLetterEvent
             {
                 Id = Guid.NewGuid(), ProjectionName = "erase", ShardName = "all", Timestamp = DateTimeOffset.UtcNow,
@@ -171,6 +173,7 @@ public class TenantEraseTests : IAsyncLifetime
         Name<Connector>(), Name<ConnectorSecret>(), Name<StoredFile>(), Name<FileBlob>(), Name<Role>(),
         Name<Membership>(), Name<ApiKey>(), Name<AuditEvent>(), Counters, Name<Tenant>(),
         Name<IdempotencyRecord>(), Name<DeadLetterEvent>(), Name<TenantDomain>(), Name<TenantSettings>(),
+        Name<PasskeyCredential>(), Name<PasskeyChallenge>(),
     ];
 
     /// <summary>The event store tables the list does not count by name, read by raw SQL: a stream and a projection floor per tenant.</summary>

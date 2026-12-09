@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Auth.Mfa;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -28,6 +29,7 @@ public class PasskeyTests
     private const string RpId = "passkeys.example.com";
     private const string StartSignIn = "/api/auth/passkeys/sign-in/start";
     private const string FinishSignIn = "/api/auth/passkeys/sign-in/finish";
+    private const string Password = "Passkey-Test-Pw-1!";
     private const string StartRegister = "/api/auth/passkeys/register/start";
     private const string FinishRegister = "/api/auth/passkeys/register/finish";
 
@@ -49,7 +51,12 @@ public class PasskeyTests
             {
                 builder.ConfigureServices(s => s.AddSingleton<IStartupFilter, TestRemoteIpFilter>());
                 builder.ConfigureAppConfiguration((_, config) =>
-                    config.AddInMemoryCollection(new Dictionary<string, string?> { ["App:BaseUrl"] = Origin }));
+                    config.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["App:BaseUrl"] = Origin,
+                        // The default tenant has no policy to name passkey in, so the deployment turns them on for it.
+                        ["Passkeys:Enabled"] = "true",
+                    }));
             });
         }
     }
@@ -86,7 +93,7 @@ public class PasskeyTests
                 Id = userId,
                 Username = $"pk-{userId:N}",
                 Email = $"pk-{userId:N}@example.com",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString()),
+                PasswordHash = PasswordHashing.Hash(Password),
             });
         }
 
@@ -135,11 +142,23 @@ public class PasskeyTests
         return (await BodyAsync(start)).GetProperty("options");
     }
 
+    /// <summary>Starts a registration with the proof an account with a password gives: the current password.</summary>
+    private static async Task<HttpResponseMessage> StartRegistrationAsync(HttpClient client, string? password = Password, string? stepUp = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, StartRegister) { Content = JsonContent.Create(new { currentPassword = password }) };
+        if (stepUp is not null)
+        {
+            request.Headers.Add("X-Step-Up", stepUp);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
     private async Task<SoftwareAuthenticator> RegisterAsync(Person person, string name = "laptop", uint signCount = 0)
     {
         var key = new SoftwareAuthenticator();
         using var client = Client(person.Slug, await TokenAsync(person));
-        var options = await OptionsOfAsync(await client.PostAsync(StartRegister, null, Ct));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
 
         var finish = await client.PostAsJsonAsync(FinishRegister, new { name, credential = key.Create(options, Origin, RpId, signCount) }, Ct);
 
@@ -282,7 +301,7 @@ public class PasskeyTests
         var person = await PersonAsync();
         using var key = new SoftwareAuthenticator();
         using var client = Client(person.Slug, await TokenAsync(person));
-        var options = await OptionsOfAsync(await client.PostAsync(StartRegister, null, Ct));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
 
         var finish = await client.PostAsJsonAsync(
             FinishRegister, new { name = "x", credential = key.Create(options, "https://evil.example.com", RpId) }, Ct);
@@ -457,7 +476,7 @@ public class PasskeyTests
         using var key = new SoftwareAuthenticator();
         using var ownerClient = Client(owner.Slug, await TokenAsync(owner));
         using var otherClient = Client(other.Slug, await TokenAsync(other));
-        var options = await OptionsOfAsync(await ownerClient.PostAsync(StartRegister, null, Ct));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(ownerClient));
         var credential = key.Create(options, Origin, RpId);
 
         var stolen = await otherClient.PostAsJsonAsync(FinishRegister, new { name = "x", credential }, Ct);
@@ -513,22 +532,122 @@ public class PasskeyTests
     }
 
     [Fact]
-    public async Task The_methods_list_names_passkey_only_for_a_tenant_that_allows_it()
+    public async Task The_methods_list_names_passkey_only_for_a_tenant_that_names_it()
     {
         var a = await PersonAsync([TenantSignInPolicy.Social, TenantSignInPolicy.Passkey]);
         var b = await PersonAsync([TenantSignInPolicy.Social]);
         var passwordOnly = await PersonAsync([TenantSignInPolicy.Password]);
+        var empty = await PersonAsync([]);
 
         (await MethodsAsync(a.Slug)).Should().Equal("passkey");
         (await MethodsAsync(b.Slug)).Should().BeEmpty();
         (await MethodsAsync(passwordOnly.Slug)).Should().Equal("password");
-        (await MethodsAsync(Tenant.DefaultSlug)).Should().Contain("passkey", "an empty list allows every built-in method");
+        (await MethodsAsync(empty.Slug)).Should().Contain("password").And.NotContain("passkey", "an empty list means what it meant before passkeys existed");
+        (await MethodsAsync(Tenant.DefaultSlug)).Should().Contain("passkey", "this host turns them on for the default tenant");
+        (await MethodsAsync("nobody-registered-this")).Should().NotContain("passkey");
+    }
+
+    [Fact]
+    public async Task An_empty_methods_list_does_not_allow_passkey_and_naming_it_does()
+    {
+        var empty = await PersonAsync([]);
+        var named = await PersonAsync([TenantSignInPolicy.Password, TenantSignInPolicy.Passkey]);
+
+        await ShouldRefuseTenantAsync(empty.Slug, StartSignIn, null, "passkey");
+        using var client = Client(empty.Slug, await TokenAsync(empty));
+        (await StartRegistrationAsync(client)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        (await StartSignInAsync(named.Slug)).GetProperty("challenge").GetString().Should().NotBeNullOrEmpty();
+        new TenantSignInPolicy().Allows(TenantSignInPolicy.Passkey).Should().BeFalse();
+        new TenantSignInPolicy().Allows(TenantSignInPolicy.Password).Should().BeTrue();
+        new TenantSignInPolicy().Allows(TenantSignInPolicy.MagicLink).Should().BeTrue();
+        new TenantSignInPolicy { Methods = [TenantSignInPolicy.Passkey] }.Allows(TenantSignInPolicy.Password).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task The_default_tenant_has_passkeys_only_when_the_deployment_turns_them_on()
+    {
+        using var host = HostWith(("App:BaseUrl", Origin));
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, $"2001:db8:854:{Interlocked.Increment(ref _ip):x}::1");
+
+        (await client.GetFromJsonAsync<JsonElement>("/api/auth/methods", Ct)).GetProperty("methods").EnumerateArray()
+            .Select(e => e.GetString()).Should().NotContain("passkey");
+        (await client.PostAsync(StartSignIn, null, Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    private WebApplicationFactory<Program> HostWith(params (string Key, string? Value)[] settings) =>
+        _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(s => s.AddSingleton<IStartupFilter, TestRemoteIpFilter>());
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(settings.Select(x => new KeyValuePair<string, string?>(x.Key, x.Value)).ToList()));
+        });
+
+    [Fact]
+    public async Task A_request_with_a_different_host_and_no_origins_set_is_refused()
+    {
+        // No App:BaseUrl and no Passkeys:Origins. The Host header is the caller's, so it is no origin.
+        using var host = HostWith(("Passkeys:Enabled", "true"), ("AllowedHosts", "*"));
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, $"2001:db8:854:{Interlocked.Increment(ref _ip):x}::1");
+        client.DefaultRequestHeaders.Host = RpId;
+
+        (await client.GetFromJsonAsync<JsonElement>("/api/auth/methods", Ct)).GetProperty("methods").EnumerateArray()
+            .Select(e => e.GetString()).Should().NotContain("passkey");
+        (await client.PostAsync(StartSignIn, null, Ct)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Theory]
+    [InlineData("Passkeys:Origins:0", "not a url")]
+    [InlineData("Passkeys:Origins:0", "https://passkeys.example.com/with/a/path")]
+    [InlineData("Passkeys:Origins:0", "http://passkeys.example.com")]
+    [InlineData("Passkeys:Origins:0", "https://other.example.org")]
+    [InlineData("Passkeys:RpId", "not a host name")]
+    public async Task A_malformed_setting_makes_passkeys_unavailable_and_the_methods_list_still_answers(string key, string value)
+    {
+        using var host = HostWith(("App:BaseUrl", Origin), ("Passkeys:Enabled", "true"), (key, value));
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, $"2001:db8:854:{Interlocked.Increment(ref _ip):x}::1");
+
+        var methods = await client.GetAsync("/api/auth/methods", Ct);
+        var start = await client.PostAsync(StartSignIn, null, Ct);
+
+        methods.StatusCode.Should().Be(HttpStatusCode.OK, "an anonymous request must not hear about a bad setting as a 500");
+        (await BodyAsync(methods)).GetProperty("methods").EnumerateArray().Select(e => e.GetString()).Should().NotContain("passkey");
+        start.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task A_second_registration_excludes_every_passkey_the_user_holds_in_any_tenant()
+    {
+        var first = await PersonAsync([TenantSignInPolicy.Passkey]);
+        var second = await PersonAsync([TenantSignInPolicy.Passkey], existingUser: first.UserId);
+        using var key = await RegisterAsync(first);
+        using var client = Client(second.Slug, await TokenAsync(second));
+
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
+
+        options.GetProperty("excludeCredentials").EnumerateArray().Select(e => e.GetProperty("id").GetString())
+            .Should().Contain(SoftwareAuthenticator.Encode(key.CredentialId), "the same authenticator would otherwise replace it");
+    }
+
+    [Fact]
+    public async Task Registration_asks_for_ES256_and_RS256_only()
+    {
+        var person = await PersonAsync();
+        using var client = Client(person.Slug, await TokenAsync(person));
+
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
+
+        options.GetProperty("pubKeyCredParams").EnumerateArray().Select(e => e.GetProperty("alg").GetInt32()).Should().Equal(-7, -257);
     }
 
     [Fact]
     public async Task The_methods_list_leaves_passkey_out_when_the_deployment_has_no_public_url()
     {
-        using var client = _fixture.CreateClient();
+        using var host = HostWith(("Passkeys:Enabled", "true"));
+        using var client = host.CreateClient();
         client.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, $"2001:db8:854:{Interlocked.Increment(ref _ip):x}::1");
 
         var response = await client.GetFromJsonAsync<JsonElement>("/api/auth/methods", Ct);
@@ -587,7 +706,7 @@ public class PasskeyTests
     {
         using var client = Client();
 
-        (await client.PostAsync(StartRegister, null, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await StartRegistrationAsync(client)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await client.GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await client.DeleteAsync($"/api/auth/passkeys/{Guid.NewGuid()}", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
@@ -599,7 +718,7 @@ public class PasskeyTests
         var elsewhere = await PersonAsync(["passkey"]);
         using var client = Client(elsewhere.Slug, await TokenAsync(home));
 
-        var response = await client.PostAsync(StartRegister, null, Ct);
+        var response = await StartRegistrationAsync(client);
 
         response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
     }
@@ -618,5 +737,272 @@ public class PasskeyTests
 
         codes.Take(5).Should().OnlyContain(c => c == HttpStatusCode.OK);
         codes[5].Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    // Proof of ownership before a passkey is added.
+
+    [Fact]
+    public async Task Registering_without_proof_is_refused_audited_and_issues_no_challenge()
+    {
+        var person = await PersonAsync();
+        using var client = Client(person.Slug, await TokenAsync(person));
+
+        var none = await StartRegistrationAsync(client, password: null);
+        var wrong = await StartRegistrationAsync(client, password: "not the password");
+
+        none.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await wrong.Content.ReadAsStringAsync(Ct)).Should().Contain("Current password is incorrect.");
+        (await InSessionAsync(s => s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
+        var audit = await InSessionAsync(async s => await s.Query<AuditEvent>().Where(a => a.ActorUserId == person.UserId).ToListAsync(Ct));
+        audit.Select(a => a.Action).Should().Contain("auth.passkey.registration_refused");
+    }
+
+    [Fact]
+    public async Task An_account_with_MFA_needs_a_step_up_token_and_the_password_is_not_enough()
+    {
+        var person = await PersonAsync();
+        await InSessionAsync(s =>
+        {
+            s.Store(new MfaSecret { Id = person.UserId, Enabled = true, EncryptedSecret = "not-read" });
+            return Task.FromResult(true);
+        });
+        using var client = Client(person.Slug, await TokenAsync(person));
+        var passwordOnly = await StartRegistrationAsync(client);
+        var other = await StartRegistrationAsync(client, stepUp: StepUpFor(Guid.NewGuid()));
+        var proven = await StartRegistrationAsync(client, password: null, stepUp: StepUpFor(person.UserId));
+
+        passwordOnly.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        passwordOnly.Headers.GetValues("X-Step-Up-Required").Should().Contain("true");
+        other.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a step-up token is for one user");
+        proven.StatusCode.Should().Be(HttpStatusCode.OK, await proven.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task An_account_with_no_password_needs_a_sign_in_from_the_last_few_minutes()
+    {
+        var person = await PersonAsync();
+        await InSessionAsync(async s =>
+        {
+            var user = await s.LoadAsync<User>(person.UserId, Ct);
+            user!.PasswordHash = string.Empty;
+            s.Store(user);
+            return true;
+        });
+        using var recent = Client(person.Slug, await TokenForSessionAsync(person, DateTime.UtcNow.AddMinutes(-1)));
+        using var old = Client(person.Slug, await TokenForSessionAsync(person, DateTime.UtcNow.AddMinutes(-30)));
+        using var noSession = Client(person.Slug, await TokenAsync(person));
+
+        (await StartRegistrationAsync(recent, password: null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var stale = await StartRegistrationAsync(old, password: null);
+        stale.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await stale.Content.ReadAsStringAsync(Ct)).Should().Contain("Sign in again");
+        (await StartRegistrationAsync(noSession, password: null)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "no session says nothing about when the person signed in");
+    }
+
+    private string StepUpFor(Guid userId)
+    {
+        using var scope = Host().Services.CreateScope();
+        return StepUpToken.Create(
+            scope.ServiceProvider.GetRequiredService<IJwtMinter>(), scope.ServiceProvider.GetRequiredService<IConfiguration>(), userId).Token;
+    }
+
+    private async Task<string> TokenForSessionAsync(Person person, DateTime startedAt)
+    {
+        using var scope = Host().Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var sessionId = Guid.NewGuid();
+        session.Store(new RefreshToken
+        {
+            Id = Guid.NewGuid(), TokenHash = RefreshToken.HashOf(Guid.NewGuid().ToString()), UserId = person.UserId,
+            ExpiresAt = DateTime.UtcNow.AddDays(1), SessionId = sessionId, SessionStartedAt = startedAt,
+        });
+        await session.SaveChangesAsync(Ct);
+        var user = await session.LoadAsync<User>(person.UserId, Ct);
+        var issued = await scope.ServiceProvider.GetRequiredService<ITokenIssuer>()
+            .IssueAccessTokenAsync(user!, person.Slug, SessionRevocation.With(null, sessionId), ct: Ct);
+        issued.Allowed.Should().BeTrue();
+        return issued.Token;
+    }
+
+    [Fact]
+    public async Task An_API_key_or_station_token_cannot_manage_passkeys()
+    {
+        var person = await PersonAsync();
+        string token;
+        using (var scope = Host().Services.CreateScope())
+        {
+            var user = await scope.ServiceProvider.GetRequiredService<IDocumentSession>().LoadAsync<User>(person.UserId, Ct);
+            token = (await scope.ServiceProvider.GetRequiredService<ITokenIssuer>()
+                .IssueAccessTokenAsync(user!, person.Slug, [new System.Security.Claims.Claim("auth_method", "apikey")], ct: Ct)).Token;
+        }
+
+        using var client = Client(person.Slug, token);
+
+        (await StartRegistrationAsync(client)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.GetAsync("/api/auth/passkeys", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Adding_and_removing_a_passkey_mails_the_owner_and_is_audited()
+    {
+        var person = await PersonAsync();
+        var mail = Host().Services.GetRequiredService<RecordingEmailService>();
+        var to = $"pk-{person.UserId:N}@example.com";
+        using var key = await RegisterAsync(person, "work <laptop>");
+        var id = (await InSessionAsync(s => s.Query<PasskeyCredential>().SingleAsync(c => c.UserId == person.UserId, Ct))).Id;
+
+        mail.Messages.Should().ContainSingle(m => m.To == to && m.Subject.Contains("added"))
+            .Which.Body.Should().Contain("work &lt;laptop&gt;", "the name is HTML encoded");
+        using var client = Client(person.Slug, await TokenAsync(person));
+        (await client.DeleteAsync($"/api/auth/passkeys/{id}", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        mail.Messages.Should().ContainSingle(m => m.To == to && m.Subject.Contains("removed"));
+        var audit = await InSessionAsync(async s => await s.Query<AuditEvent>().Where(a => a.ActorUserId == person.UserId).ToListAsync(Ct));
+        audit.Select(a => a.Action).Should().Contain(["auth.passkey.registered", "auth.passkey.deleted"]);
+    }
+
+    // Finish: the ways it can still go wrong.
+
+    [Fact]
+    public async Task Two_finishes_with_one_challenge_sign_in_once()
+    {
+        var person = await PersonAsync();
+        using var key = await RegisterAsync(person);
+        var options = await StartSignInAsync(person.Slug);
+        var credential = key.Get(options, Origin, RpId, signCount: 1);
+
+        var both = await Task.WhenAll(
+            Enumerable.Range(0, 2).Select(_ => FinishSignInAsync(person.Slug, credential)));
+
+        both.Count(r => r.StatusCode == HttpStatusCode.OK).Should().Be(1);
+        both.Count(r => r.StatusCode == HttpStatusCode.BadRequest).Should().Be(1);
+        (await InSessionAsync(s => s.Query<RefreshToken>().CountAsync(r => r.UserId == person.UserId, Ct))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_second_user_registering_a_credential_id_that_exists_is_refused_cleanly()
+    {
+        var owner = await PersonAsync();
+        var other = await PersonAsync();
+        using var key = await RegisterAsync(owner);
+        using var claimant = new SoftwareAuthenticator(key.CredentialId);
+        using var client = Client(other.Slug, await TokenAsync(other));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
+
+        var finish = await client.PostAsJsonAsync(FinishRegister, new { name = "copy", credential = claimant.Create(options, Origin, RpId) }, Ct);
+
+        finish.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await finish.Content.ReadAsStringAsync(Ct)).Should().Contain("The passkey could not be verified.");
+        (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == other.UserId, Ct))).Should().Be(0);
+        (await SignInAsync(owner.Slug, key)).StatusCode.Should().Be(HttpStatusCode.OK, "the first owner is untouched");
+    }
+
+    [Fact]
+    public async Task A_registration_without_user_verification_is_refused()
+    {
+        var person = await PersonAsync();
+        using var key = new SoftwareAuthenticator();
+        using var client = Client(person.Slug, await TokenAsync(person));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
+
+        var finish = await client.PostAsJsonAsync(
+            FinishRegister, new { name = "x", credential = key.Create(options, Origin, RpId, userVerified: false) }, Ct);
+
+        finish.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task The_cap_of_twenty_passkeys_is_checked_again_at_finish()
+    {
+        var person = await PersonAsync();
+        using var key = new SoftwareAuthenticator();
+        using var client = Client(person.Slug, await TokenAsync(person));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
+        await InSessionAsync(s =>
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                s.Store(new PasskeyCredential
+                {
+                    CredentialId = $"cap-{Guid.NewGuid():N}", PublicKey = "k", UserId = person.UserId, TenantSlug = person.Slug, Name = $"held {i}",
+                });
+            }
+
+            return Task.FromResult(true);
+        });
+
+        var finish = await client.PostAsJsonAsync(FinishRegister, new { name = "one too many", credential = key.Create(options, Origin, RpId) }, Ct);
+
+        finish.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await InSessionAsync(s => s.Query<PasskeyCredential>().CountAsync(c => c.UserId == person.UserId, Ct))).Should().Be(20);
+    }
+
+    [Fact]
+    public async Task A_null_or_missing_name_is_a_400_and_not_a_500()
+    {
+        var person = await PersonAsync();
+        using var key = new SoftwareAuthenticator();
+        using var client = Client(person.Slug, await TokenAsync(person));
+        var options = await OptionsOfAsync(await StartRegistrationAsync(client));
+        var credential = key.Create(options, Origin, RpId);
+
+        var nullName = await client.PostAsJsonAsync(FinishRegister, new { name = (string?)null, credential }, Ct);
+        var missing = await client.PostAsJsonAsync(FinishRegister, new { credential }, Ct);
+        var blank = await client.PostAsJsonAsync(FinishRegister, new { name = "  ", credential }, Ct);
+
+        nullName.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        missing.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        blank.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync(FinishRegister, new { name = "fine", credential }, Ct)).StatusCode
+            .Should().Be(HttpStatusCode.Created, "a validation failure does not spend the challenge");
+    }
+
+    [Theory]
+    [InlineData(TenantStatus.Suspended)]
+    [InlineData(TenantStatus.Archived)]
+    [InlineData(TenantStatus.Erased)]
+    public async Task A_tenant_that_is_switched_off_or_erased_refuses_passkey_sign_in(TenantStatus status)
+    {
+        var person = await PersonAsync([TenantSignInPolicy.Passkey]);
+        using var key = await RegisterAsync(person);
+        var options = await StartSignInAsync(person.Slug);
+        await InSessionAsync(async s =>
+        {
+            var tenant = await s.Query<Tenant>().FirstAsync(t => t.Slug == person.Slug, Ct);
+            tenant.Status = status;
+            if (status == TenantStatus.Erased)
+            {
+                tenant.Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTime.UtcNow };
+            }
+
+            s.Store(tenant);
+            return true;
+        });
+
+        var finish = await FinishSignInAsync(person.Slug, key.Get(options, Origin, RpId, signCount: 1));
+        using var anonymous = Client(person.Slug);
+        var start = await anonymous.PostAsync(StartSignIn, null, Ct);
+
+        finish.IsSuccessStatusCode.Should().BeFalse(await finish.Content.ReadAsStringAsync(Ct));
+        (await finish.Content.ReadAsStringAsync(Ct)).Should().NotContain("refreshToken");
+        start.IsSuccessStatusCode.Should().BeFalse();
+        (await InSessionAsync(s => s.Query<RefreshToken>().CountAsync(r => r.UserId == person.UserId, Ct))).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_signature_from_a_different_key_is_refused()
+    {
+        var person = await PersonAsync();
+        using var key = await RegisterAsync(person);
+        using var impostor = new SoftwareAuthenticator(key.CredentialId) { UserHandle = key.UserHandle };
+
+        var response = await SignInAsync(person.Slug, impostor);
+
+        await ShouldBeRefusedAsync(response);
+        var audit = await InSessionAsync(async s => await s.Query<AuditEvent>()
+            .Where(a => a.ActorUserId == person.UserId && a.Action == "auth.login.failed").ToListAsync(Ct));
+        audit.Should().ContainSingle().Which.Metadata!["reason"].ToString().Should().Be("passkey_invalid");
     }
 }
