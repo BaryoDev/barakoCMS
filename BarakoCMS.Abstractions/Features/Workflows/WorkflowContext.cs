@@ -56,6 +56,12 @@ public sealed class WorkflowContext
     public Models.WorkflowWait? Wait { get; init; }
 
     /// <summary>
+    /// The one-time callback address the runner minted for this send, on the first call of a Request step
+    /// that resumes on a callback. Null for every other call.
+    /// </summary>
+    internal CallbackHandoff? Callback { get; init; }
+
+    /// <summary>
     /// What earlier actions of this run produced and the workflow captured, by the action's
     /// position counting from zero, then by name.
     /// </summary>
@@ -78,4 +84,26 @@ public sealed class WorkflowContext
 
     private static readonly IReadOnlyDictionary<int, IReadOnlyList<Guid>> NoFiles =
         new Dictionary<int, IReadOnlyList<Guid>>();
+}
+
+/// <summary>
+/// The callback address minted for one send. It holds the id itself, so it lives for the one call that
+/// sends the request and is never stored, logged or returned.
+/// </summary>
+internal sealed class CallbackHandoff(string id, string hash, DateTimeOffset expiresAt, string url)
+{
+    /// <summary>The id as the outside service is given it. Secret.</summary>
+    public string Id { get; } = id;
+
+    /// <summary>The SHA-256 of <see cref="Id"/> in lower case hex, which is all that is stored.</summary>
+    public string Hash { get; } = hash;
+
+    /// <summary>When the address stops working.</summary>
+    public DateTimeOffset ExpiresAt { get; } = expiresAt;
+
+    /// <summary>The whole address, holding <see cref="Id"/>. Secret.</summary>
+    public string Url { get; } = url;
+
+    /// <summary>Never the id: a log line or an exception message that names this object stays safe.</summary>
+    public override string ToString() => nameof(CallbackHandoff);
 }

@@ -120,6 +120,11 @@ internal static class RateLimitSetup
 
     /// <summary>The by-host lookup. Not configurable, like <c>tls-ask</c>.</summary>
     public const string ByHostPolicy = "by-host";
+
+    /// <summary>
+    /// The anonymous callback route a Request step hands its work to. Not configurable, like <c>by-host</c>.
+    /// </summary>
+    public const string WorkflowCallbackPolicy = "workflow-callback";
     public const string LookupPolicy = "public-lookup";
 
     public const int MaxPolicyNameLength = 64;
@@ -148,6 +153,7 @@ internal static class RateLimitSetup
         [EmailPreviewPolicy] = null,
         [DomainVerifyPolicy] = null,
         [ByHostPolicy] = null,
+        [WorkflowCallbackPolicy] = null,
     };
 
     private static readonly RateLimitWindow OptInDefaults = new(0, 60, 0);
@@ -219,6 +225,14 @@ internal static class RateLimitSetup
     /// site it serves, counted by the visitor it names.
     /// </summary>
     public static readonly RateLimitWindow ByHost = new(60, 60, 0);
+
+    /// <summary>
+    /// Fixed, per tenant named in the address and client address. The id in the address is 32 random
+    /// bytes, so this bounds load and wasted lookups, not guessing. An outside service reports each
+    /// finished piece of work with one post, and one that finishes more than this in a minute from one
+    /// address is told to slow down and retries.
+    /// </summary>
+    public static readonly RateLimitWindow WorkflowCallback = new(120, 60, 0);
 
     /// <summary>How many buckets the asked names are spread over, which bounds the limiter's partitions.</summary>
     public const int TlsAskBuckets = 4096;
@@ -309,6 +323,7 @@ internal static class RateLimitSetup
         options.AddPolicy(DomainVerifyPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter($"domain-verify|{ClientIp(context)}", _ => Options(DomainVerify)));
 
+        AddWorkflowCallbackPolicy(options);
         options.AddPolicy(TlsAskPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter(TlsAskPartitionKey(context), _ => Options(TlsAsk)));
 
@@ -588,6 +603,19 @@ internal static class RateLimitSetup
 
     private static RateLimitPartition<string> AuthIpPartition(HttpContext context, RateLimitWindow window) =>
         RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
+
+    private static void AddWorkflowCallbackPolicy(RateLimiterOptions options) =>
+        options.AddPolicy(WorkflowCallbackPolicy, context =>
+            RateLimitPartition.GetFixedWindowLimiter(WorkflowCallbackPartitionKey(context), _ => Options(WorkflowCallback)));
+
+    internal static string WorkflowCallbackPartitionKey(HttpContext context)
+    {
+        // The tenant is the one in the address, which no header changes. It is cut short, so the number of
+        // partitions a caller can make up is bounded by the length it may send.
+        var tenant = context.Request.RouteValues.TryGetValue("tenant", out var named) ? named?.ToString() : null;
+        tenant = tenant is { Length: > 63 } ? tenant[..63] : tenant;
+        return $"workflow-callback|{tenant?.ToLowerInvariant()}|{ClientIp(context)}";
+    }
 
     /// <summary>
     /// The bucket of the name a TLS ask is about, not of the caller: a flood of made-up names then

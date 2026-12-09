@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -53,6 +54,19 @@ public interface IRequestComposer
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey, CancellationToken ct);
 }
 
+/// <summary>
+/// The composer for a request sent from a run that hands its work to an outside service and waits for a
+/// callback. A <c>{{callback.url}}</c> or <c>{{callback.id}}</c> hole in the body or a header is filled
+/// from the address minted for the send. <see cref="IRequestComposer"/> leaves those holes as written, as
+/// collection sync, which has no run, always has.
+/// </summary>
+internal interface ICallbackRequestComposer
+{
+    Task<ComposedRequest> ComposeAsync(
+        RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
+        CallbackHandoff callback, CancellationToken ct);
+}
+
 /// <summary>Whether a caller may read a field of an entry. The dry run asks it per granted field.</summary>
 internal delegate ValueTask<bool> FieldReadCheck(string contentType, FieldDefinition field, Content? entry);
 
@@ -69,7 +83,7 @@ internal interface IPreviewRequestComposer
 internal sealed class RequestComposer(
     IQuerySession session,
     IConfiguration config,
-    IQueryRunner queryRunner) : IRequestComposer, IPreviewRequestComposer
+    IQueryRunner queryRunner) : IRequestComposer, IPreviewRequestComposer, ICallbackRequestComposer
 {
     /// <summary>What replaces a granted value the previewing caller may not read.</summary>
     private const string MaskText = "***";
@@ -84,6 +98,9 @@ internal sealed class RequestComposer(
     private sealed record Mask(HashSet<string> Fields)
     {
         public static readonly Mask None = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        /// <summary>The address minted for this send, for a run that waits for a callback. Null otherwise.</summary>
+        public CallbackHandoff? Callback { get; init; }
     }
 
     /// <summary>Sent when a connector names no header of its own. See <see cref="IdempotencyHeaderName"/>.</summary>
@@ -91,19 +108,24 @@ internal sealed class RequestComposer(
 
     public Task<ComposedRequest> ComposeAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey, CancellationToken ct) =>
-        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, ct);
+        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, null, ct);
+
+    public Task<ComposedRequest> ComposeAsync(
+        RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
+        CallbackHandoff callback, CancellationToken ct) =>
+        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, callback, ct);
 
     public Task<ComposedRequest> PreviewAsync(
         RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, CancellationToken ct) =>
-        ComposeGuardedAsync(definition, connector, content, null, mayRead, ct);
+        ComposeGuardedAsync(definition, connector, content, null, mayRead, null, ct);
 
     private async Task<ComposedRequest> ComposeGuardedAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
-        FieldReadCheck? mayRead, CancellationToken ct)
+        FieldReadCheck? mayRead, CallbackHandoff? callback, CancellationToken ct)
     {
         try
         {
-            return await ComposeCoreAsync(definition, connector, content, idempotencyKey, mayRead, ct);
+            return await ComposeCoreAsync(definition, connector, content, idempotencyKey, mayRead, callback, ct);
         }
         catch (TemplateScanException ex)
         {
@@ -114,7 +136,7 @@ internal sealed class RequestComposer(
 
     private async Task<ComposedRequest> ComposeCoreAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
-        FieldReadCheck? mayRead, CancellationToken ct)
+        FieldReadCheck? mayRead, CallbackHandoff? callback, CancellationToken ct)
     {
         // The account's definition wins over a tenant's own of the same name, the same lookup the
         // sensitivity service makes, so the level judged here is the level a read would judge.
@@ -146,7 +168,14 @@ internal sealed class RequestComposer(
         var refusal = Refuse(templates, schema, grants, content);
         if (refusal is not null) return ComposedRequest.Refused(refusal);
 
-        var mask = await MaskAsync(templates, schema, grants, content, mayRead);
+        // The address is in the body or a header. In the path it would travel in the URL, which outbound
+        // calls are logged and traced by.
+        if (callback is not null && HoldsCallbackHole(definition.PathTemplate))
+        {
+            return ComposedRequest.Refused("A callback address goes in the body or a header, not in the path, where it would be logged with the URL.");
+        }
+
+        var mask = (await MaskAsync(templates, schema, grants, content, mayRead)) with { Callback = callback };
 
         // Path and headers are not JSON, whatever the body is. Escaping a path segment as if it were
         // a JSON string would put backslashes in a URL.
@@ -170,6 +199,13 @@ internal sealed class RequestComposer(
             ? composed with { RedactedHeaders = RedactedHeaderNames(definition, schema, grants, query), Note = query.Unreadable ? QueryMaskNote : null }
             : composed;
     }
+
+    private static bool HoldsCallbackHole(string template) =>
+        TemplateHoles.Scan(template).Any(h => h.Reads.Any(r => CallbackHole(r) is not null));
+
+    /// <summary>The part after <c>callback.</c> when a hole reads the callback address, else null.</summary>
+    private static string? CallbackHole(string name) =>
+        name.StartsWith("callback.", StringComparison.OrdinalIgnoreCase) ? name["callback.".Length..] : null;
 
     /// <summary>
     /// The granted fields a preview may not show. Empty for a send, which has no reader to ask: what
@@ -630,6 +666,11 @@ internal sealed class RequestComposer(
     {
         return TemplateHoles.Replace(template, (name, format) =>
         {
+            if (mask.Callback is { } callback && format is null && CallbackValue(callback, name) is { } address)
+            {
+                return Escape(address, escaping);
+            }
+
             if (name.StartsWith("query.", StringComparison.OrdinalIgnoreCase))
             {
                 return format is null ? SubstituteQuery(name["query.".Length..], queryRows, escaping) : null;
@@ -654,6 +695,13 @@ internal sealed class RequestComposer(
             };
         });
     }
+
+    private static string? CallbackValue(CallbackHandoff callback, string name) => CallbackHole(name) switch
+    {
+        { } part when part.Equals("url", StringComparison.OrdinalIgnoreCase) => callback.Url,
+        { } part when part.Equals("id", StringComparison.OrdinalIgnoreCase) => callback.Id,
+        _ => null,
+    };
 
     /// <summary>
     /// The value for a <c>{{query.*}}</c> hole. <see cref="ResolveQueryAsync"/> has already refused

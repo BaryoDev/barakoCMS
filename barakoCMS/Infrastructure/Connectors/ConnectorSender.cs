@@ -211,7 +211,7 @@ internal sealed class ConnectorSender(
         Connector connector, ComposedRequest composed, SuccessRule rule, string? successJsonPath,
         ConnectorDeliveryContext delivery, CancellationToken ct)
     {
-        var draft = new ConnectorDeliveryDraft(composed);
+        var draft = new ConnectorDeliveryDraft(composed, delivery.Secrets);
         ConnectorCallResult result;
 
         try

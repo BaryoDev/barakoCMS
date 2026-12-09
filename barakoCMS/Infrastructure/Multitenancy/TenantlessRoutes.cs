@@ -20,6 +20,9 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// that tenant by name, so it reaches a registered, active tenant's partition and no other.</item>
 /// <item><c>/api/tenants/tls-ask</c>: a reverse proxy asks whether a host is a tenant's domain, on
 /// the deployment's own host. It reads the registry.</item>
+/// <item><c>POST /api/workflow-callbacks/{tenant}/{id}</c>: an outside service answering a Request step. It
+/// names the tenant in the address and the endpoint opens a session for that tenant by name, after
+/// checking it is a registered, active one, so it reads no other partition.</item>
 /// <item><c>/api/auth</c> and below: identity is stored once for the deployment, and a provider
 /// redirects a social sign-in to one fixed address. Which tenant a token is for is the issuer's
 /// decision, and in Multi it refuses the default partition.</item>
@@ -49,6 +52,9 @@ internal static class TenantlessRoutes
         if (path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase))
             return true;
 
+        if (HttpMethods.IsPost(method) && IsWorkflowCallback(path))
+            return true;
+
         if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
             return false;
 
@@ -75,6 +81,22 @@ internal static class TenantlessRoutes
 
         return !RouteLiterals.Contains(segments[3])
             && string.Equals(segments[4], "public", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// True for exactly <c>POST /api/workflow-callbacks/{tenant}/{id}</c>. An outside service calls it on
+    /// the deployment's own host, so the request names no tenant but the one in the address, which the
+    /// endpoint reads and opens its own session for.
+    /// </summary>
+    private static bool IsWorkflowCallback(PathString path)
+    {
+        // ["", "api", "workflow-callbacks", tenant, id]
+        var segments = (path.Value ?? string.Empty).Split('/');
+        return segments.Length == 5
+            && string.Equals(segments[1], "api", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(segments[2], "workflow-callbacks", StringComparison.OrdinalIgnoreCase)
+            && segments[3].Length > 0
+            && segments[4].Length > 0;
     }
 
     /// <summary>

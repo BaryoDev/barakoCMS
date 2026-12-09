@@ -10711,6 +10711,15 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesWorkflowsCallbacksReceiveResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "received": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesWorkflowsCreateWorkflowRequest": {
         "additionalProperties": false,
         "description": "A workflow as a caller writes it, rather than as it is stored.",
@@ -30233,6 +30242,46 @@
         "summary": "The delivery log, newest first.",
         "tags": [
           "WebhookDeliveries"
+        ]
+      }
+    },
+    "/api/workflow-callbacks/{tenant}/{id}": {
+      "post": {
+        "description": "Anonymous. The id is the credential: 32 random bytes the step minted for one send, held only as a\nSHA-256. The tenant is the one in the address, and the lookup reads that tenant's partition.\nA first call answers 200 and a repeat answers 200 and changes nothing, so a sender retrying after a lost\nresponse stops. An id that was never minted, is another tenant's, has run out, was voided by a retried\nsend or belongs to a run that was stopped answers the same empty 404. A body over 64 KB answers 413, a\nbody that is not JSON where the step reads outputs from it answers 400, and an output that is missing,\ntoo long or holds the id answers 422. In each of those the run keeps waiting and the call can be made\nagain. Busy answers 503.\nThe body is read by hand, up to the limit, and never bound, so a body that is not JSON reaches the\nstep's own check and not a binder's error. It is never stored whole, and neither is the id.",
+        "operationId": "barakoCMSFeaturesWorkflowsCallbacksReceiveEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsCallbacksReceiveResponse"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "POST /api/workflow-callbacks/{tenant}/{id}: an outside service answers a Request step that handed its\nwork off, and the run resumes at the next step.",
+        "tags": [
+          "Workflows"
         ]
       }
     },

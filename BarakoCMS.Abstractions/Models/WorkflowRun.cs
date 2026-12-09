@@ -183,7 +183,7 @@ public class WorkflowRun
     public void Recompute()
     {
         NextDueAt = EarliestClaim();
-        ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key;
+        ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key ?? LatestCallbackKey();
 
         var undoing = Actions.Any(a => a.Compensation?.Status is CompensationStatus.Pending or CompensationStatus.Running);
         Compensation = CompensationStartedAt is null ? null
@@ -491,15 +491,40 @@ public class WorkflowRun
     /// <returns>True when this call resumed the attempt. False when it was not parked, or was resumed already.</returns>
     internal bool Resume(WorkflowActionAttempt attempt, WorkflowResume reason, DateTimeOffset now)
     {
-        if (attempt.Status != AttemptStatus.Parked || attempt.Wait is not { ResumedBy: null } wait) return false;
+        if (attempt.Wait is not { ResumedBy: null } wait || !CanBeResumed(attempt, wait)) return false;
 
         wait.ResumedBy = reason;
         wait.ResumedAt = now;
-        attempt.Status = AttemptStatus.Pending;
-        attempt.NextAttemptAt = null;
+
+        // A callback can arrive while the step that sent the request is still recording that it did.
+        // That attempt is still Running and stays so: the runner, finding the wait already resumed
+        // when it records the send, puts the attempt back to Pending instead of parking it.
+        if (attempt.Status == AttemptStatus.Parked)
+        {
+            attempt.Status = AttemptStatus.Pending;
+            attempt.NextAttemptAt = null;
+        }
+
         Recompute();
         return true;
     }
+
+    private static bool CanBeResumed(WorkflowActionAttempt attempt, WorkflowWait wait) =>
+        attempt.Status == AttemptStatus.Parked
+        || (attempt.Status == AttemptStatus.Running && wait.Kind == WorkflowWait.CallbackKind);
+
+    /// <summary>
+    /// The key of the wait of the last step that handed its work to an outside service, which stays set
+    /// after the wait ends so a callback that is posted twice is found twice and the second changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Only the last such step: a run with two of them answers a repeat of the first one's callback as
+    /// an unknown address once the second is minted. The key is the hash of the address, never the address.
+    /// </remarks>
+    private string? LatestCallbackKey() =>
+        Actions.OrderByDescending(a => a.Ordinal)
+            .Select(a => a.Wait)
+            .FirstOrDefault(w => w is { Kind: WorkflowWait.CallbackKind } && !string.IsNullOrEmpty(w.Key))?.Key;
 
     /// <summary>The error on an attempt skipped because an earlier one set to halt failed.</summary>
     internal const string SkippedAfterHalt =

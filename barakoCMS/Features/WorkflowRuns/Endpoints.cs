@@ -890,7 +890,10 @@ internal sealed class RetryAttemptEndpoint(
 
         // A retried Wait waits again, with a deadline from now: left as it was it would be called as
         // resumed by a deadline that has already passed, and fail at once with the same reason.
-        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)) attempt.Wait = null;
+        // A retried Request that waited for a callback sends again and mints a new address, which voids the
+        // old one. Left as it was, the step would be called as already resumed and not send.
+        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)
+            || attempt.Wait is { Kind: WorkflowWait.CallbackKind }) attempt.Wait = null;
 
         attempt.Retryable = null;
         attempt.NextAttemptAt = null;

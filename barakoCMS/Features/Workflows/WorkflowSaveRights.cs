@@ -461,7 +461,8 @@ internal static class WorkflowSaveRights
     {
         yield return action;
         if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) yield break;
+            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(action.Type, "Request", StringComparison.OrdinalIgnoreCase)) yield break;
 
         foreach (var (name, json) in action.Parameters)
         {

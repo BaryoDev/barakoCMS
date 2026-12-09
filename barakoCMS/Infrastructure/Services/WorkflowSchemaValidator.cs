@@ -1,6 +1,7 @@
 using barakoCMS.Features.EmailTemplates;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
@@ -340,7 +341,20 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static bool IsBranch(string? actionType, string name) =>
         (actionType == "Conditional"
             && (name.Equals("ThenActions", StringComparison.OrdinalIgnoreCase) || name.Equals("ElseActions", StringComparison.OrdinalIgnoreCase)))
-        || (actionType == "Wait" && name.Equals("OnTimeout", StringComparison.OrdinalIgnoreCase));
+        || (CarriesTimeoutBranch(actionType) && name.Equals("OnTimeout", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether an action takes an <c>OnTimeout</c> branch of child actions: a Wait, and a Request that
+    /// resumes on a callback.
+    /// </summary>
+    private static bool CarriesTimeoutBranch(string? actionType) =>
+        actionType is "Wait" or "Request";
+
+    /// <summary>Whether an action carries branches of child actions at all.</summary>
+    private static bool CarriesBranches(string? actionType) =>
+        string.Equals(actionType, "Conditional", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(actionType, "Wait", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A branch's text with the attachments of its child emails left out. A step output named there
@@ -882,8 +896,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseChildPolicies(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action.Parameters is null) return;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) return;
+        if (!CarriesBranches(action.Type)) return;
 
         foreach (var (name, json) in action.Parameters)
         {
@@ -933,8 +946,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action?.Parameters is null) return;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)) return;
+        if (!CarriesBranches(action.Type)) return;
 
         foreach (var (name, json) in action.Parameters)
         {
@@ -964,6 +976,15 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                             });
                             result.IsValid = false;
                         }
+                        else if (ResumesOnCallback(element))
+                        {
+                            result.Errors.Add(new ValidationError
+                            {
+                                Field = $"{field}.parameters",
+                                Message = "A Request that resumes on a callback cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the Request among the workflow's own actions"
+                            });
+                            result.IsValid = false;
+                        }
                         else if (ChildActions($"[{element.GetRawText()}]") is [var nested])
                         {
                             RefuseWaitChildren(nested, field, result);
@@ -978,6 +999,20 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 // Not JSON: the branch is reported as unreadable elsewhere and never runs.
             }
         }
+    }
+
+    /// <summary>Whether a child action in a branch is a Request that names a <c>ResumeOn</c>, in any casing.</summary>
+    private static bool ResumesOnCallback(System.Text.Json.JsonElement child)
+    {
+        var json = System.Text.Json.JsonValueKind.Object;
+        var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
+        if (type.ValueKind != System.Text.Json.JsonValueKind.String
+            || !string.Equals(type.GetString(), "Request", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "parameters", StringComparison.OrdinalIgnoreCase)).Value;
+        return parameters.ValueKind == json
+            && parameters.EnumerateObject().Any(p => string.Equals(p.Name, "ResumeOn", StringComparison.OrdinalIgnoreCase)
+                && p.Value.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()));
     }
 
     /// <summary>
@@ -1121,6 +1156,17 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             return;
         }
 
+        if (CallbackAttempts.NamesResumeOn(undo.Type, undo.Parameters))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{undoPrefix}.parameters.{CallbackAttempts.ResumeOnParameter}",
+                Message = "A compensation runs once and cannot wait, so it cannot resume on a callback"
+            });
+            result.IsValid = false;
+            return;
+        }
+
         if (string.Equals(undo.Type, "Conditional", StringComparison.Ordinal))
         {
             result.Errors.Add(new ValidationError
@@ -1250,6 +1296,45 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         ValidateWebhookParameters(action, fieldPrefix, result);
         ValidateCreateEntryParameters(action, fieldPrefix, result);
         ValidateWaitParameters(action, fieldPrefix, result);
+        ValidateCallbackParameters(action, fieldPrefix, result);
+    }
+
+    /// <summary>
+    /// A Request that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c> within the
+    /// bound a Wait's is. <c>Timeout</c> and <c>OnTimeout</c> mean nothing without it, so they are refused.
+    /// </summary>
+    private static void ValidateCallbackParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (!string.Equals(action.Type, "Request", StringComparison.Ordinal)) return;
+
+        var parameters = action.Parameters ?? [];
+        var resumeOn = CallbackAttempts.Option(parameters, CallbackAttempts.ResumeOnParameter);
+
+        if (string.IsNullOrWhiteSpace(resumeOn))
+        {
+            foreach (var name in new[] { CallbackAttempts.TimeoutParameter, CallbackAttempts.OnTimeoutParameter })
+            {
+                if (string.IsNullOrWhiteSpace(CallbackAttempts.Option(parameters, name))) continue;
+
+                result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{name}", Message = $"{name} applies only to a Request with ResumeOn set to callback" });
+                result.IsValid = false;
+            }
+
+            return;
+        }
+
+        if (!CallbackAttempts.WantsCallback("Request", parameters))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{CallbackAttempts.ResumeOnParameter}", Message = $"ResumeOn must be '{CallbackAttempts.CallbackValue}'" });
+            result.IsValid = false;
+            return;
+        }
+
+        if (!WorkflowWaitLimits.TryParseTimeout(CallbackAttempts.Option(parameters, CallbackAttempts.TimeoutParameter), out _, out var problem))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{CallbackAttempts.TimeoutParameter}", Message = problem! });
+            result.IsValid = false;
+        }
     }
 
     /// <summary>

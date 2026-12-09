@@ -1,0 +1,170 @@
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
+using barakoCMS.Models;
+using Marten;
+
+namespace barakoCMS.Features.Workflows.Callbacks;
+
+/// <summary>
+/// A Request step that resumes on a callback: how the runner reads its options, mints the address before
+/// the send, and keeps the wait on the attempt through the send's outcome.
+/// </summary>
+/// <remarks>
+/// The wait is an ordinary <see cref="WorkflowWait"/> of kind <see cref="WorkflowWait.CallbackKind"/> on the
+/// attempt, so the step parks and resumes through the same path as a Wait step: the runner parks it, the
+/// deadline claim ends it, and a resume is one write of the run. The key is the hash of the address, and
+/// the address is not stored. The wait is written onto the attempt while it is still running, in its own
+/// save before the request goes out, so a callback that arrives before the send records its outcome finds
+/// the wait and is kept.
+/// </remarks>
+internal static class CallbackAttempts
+{
+    public const string ResumeOnParameter = "ResumeOn";
+    public const string TimeoutParameter = "Timeout";
+    public const string OnTimeoutParameter = "OnTimeout";
+    public const string CallbackValue = "callback";
+
+    private const int Tries = 3;
+
+    /// <summary>The step option as the author wrote it, in any casing of the name, or null.</summary>
+    public static string? Option(IReadOnlyDictionary<string, string>? parameters, string name)
+    {
+        if (parameters is null) return null;
+
+        foreach (var (key, value) in parameters)
+        {
+            if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) return value;
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a Request step names a <c>ResumeOn</c> at all, which only <c>callback</c> may be.</summary>
+    public static bool NamesResumeOn(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
+        string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(Option(parameters, ResumeOnParameter));
+
+    /// <summary>Whether a Request step resumes on a callback.</summary>
+    public static bool WantsCallback(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
+        NamesResumeOn(actionType, parameters)
+        && string.Equals(Option(parameters, ResumeOnParameter)!.Trim(), CallbackValue, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the attempt holds a callback wait that a callback has already ended.</summary>
+    public static bool IsResumed(WorkflowActionAttempt attempt) =>
+        attempt.Wait is { Kind: WorkflowWait.CallbackKind, ResumedBy: not null };
+
+    /// <summary>
+    /// Whether the callback came in before the send was recorded: the step asks to park on the wait the
+    /// attempt already holds, and a callback has ended it. The attempt then goes to Pending, not Parked.
+    /// </summary>
+    public static bool ResumedBeforeParking(WorkflowActionAttempt attempt, WorkflowWait asked) =>
+        IsResumed(attempt) && string.Equals(attempt.Wait!.Key, asked.Key, StringComparison.Ordinal);
+
+    /// <summary>
+    /// What the attempt keeps of its callback wait once the step has an outcome other than parking. A wait
+    /// no callback ever ended is dropped, so a send that is tried again mints a new address and the old
+    /// one is void. A wait a callback ended stays, so the second half of the step does not send again.
+    /// </summary>
+    public static void Settle(WorkflowActionAttempt attempt, AttemptStatus outcome)
+    {
+        if (attempt.Wait is not { Kind: WorkflowWait.CallbackKind } wait) return;
+
+        if (wait.ResumedBy is null)
+        {
+            attempt.Wait = null;
+            return;
+        }
+
+        if (outcome == AttemptStatus.Succeeded) wait.Received = null;
+    }
+
+    /// <summary>The outcome of minting: the address, or why the step may not send.</summary>
+    internal sealed record Minted(CallbackHandoff? Handoff, string? Refusal, bool Retryable)
+    {
+        public static Minted Refused(string refusal, bool retryable) => new(null, refusal, retryable);
+    }
+
+    /// <summary>
+    /// Mints the address for one send and commits its hash and expiry on the running attempt, in a save of
+    /// its own, before anything is sent. Minting again for the same attempt replaces the hash, which voids
+    /// the address a lost earlier try held.
+    /// </summary>
+    /// <remarks>
+    /// Refused, with nothing sent, when the options are wrong, the deployment has no public URL, the tenant
+    /// already has as many runs waiting as it may, or the attempt no longer holds its lease.
+    /// </remarks>
+    public static async Task<Minted> MintAsync(
+        IDocumentStore store, IConfiguration config, string tenantId, Guid runId, int ordinal, string node,
+        IReadOnlyDictionary<string, string> parameters, CancellationToken ct)
+    {
+        if (!WorkflowWaitLimits.TryParseTimeout(Option(parameters, TimeoutParameter), out var timeout, out var problem))
+        {
+            return Minted.Refused(problem!, retryable: false);
+        }
+
+        if (BaseUrl(config) is not { } baseUrl)
+        {
+            return Minted.Refused(
+                $"A callback address needs the deployment's public URL, and {CanonicalHost.BaseUrlKey} is not set to an absolute http or https URL.",
+                retryable: false);
+        }
+
+        var limit = WorkflowWaitLimits.MaxWaitingRuns(config);
+        await using (var read = store.QuerySession(tenantId))
+        {
+            var waiting = await read.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked, ct);
+            if (waiting >= limit)
+            {
+                return Minted.Refused(
+                    $"This tenant already has {limit} runs waiting, the most it may have, so this step did not send.", retryable: true);
+            }
+        }
+
+        var id = CallbackIds.NewId();
+        var hash = CallbackIds.Hash(id);
+        var expiresAt = DateTimeOffset.UtcNow + timeout;
+        var wait = new WorkflowWait
+        {
+            Kind = WorkflowWait.CallbackKind,
+            Key = hash,
+            Description = "A callback from the service this step sent its request to.",
+            Deadline = expiresAt,
+        };
+
+        for (var tries = 0; tries < Tries; tries++)
+        {
+            await using var session = store.LightweightSession(tenantId);
+
+            var run = await session.LoadAsync<WorkflowRun>(runId, ct);
+            var attempt = run?.Actions.FirstOrDefault(a => a.Ordinal == ordinal);
+
+            if (run is null || attempt is null || attempt.Status != AttemptStatus.Running || attempt.LeasedBy != node || run.CancelledAt is not null)
+            {
+                return Minted.Refused("The step no longer holds its lease, so it did not send.", retryable: true);
+            }
+
+            attempt.Wait = wait;
+            run.Recompute();
+            session.Update(run);
+
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return new Minted(
+                    new CallbackHandoff(id, hash, expiresAt, CallbackIds.UrlFor(baseUrl, TenantScopes.SlugFor(tenantId), id)), null, false);
+            }
+            catch (Exception ex) when (ConcurrencyConflict.Is(ex))
+            {
+                // The run was written between the read and the save. Read it again.
+            }
+        }
+
+        return Minted.Refused("The run was changing while the callback address was being saved, so the step did not send.", retryable: true);
+    }
+
+    private static string? BaseUrl(IConfiguration config)
+    {
+        var value = config[CanonicalHost.BaseUrlKey]?.Trim();
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? value!.TrimEnd('/') : null;
+    }
+}
