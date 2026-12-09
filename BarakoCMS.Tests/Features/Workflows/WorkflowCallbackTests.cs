@@ -6,6 +6,7 @@ using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Callbacks;
+using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
@@ -949,6 +950,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         preview.GetProperty("body").GetString().Should().Contain(
             "\"callback\":\"https://{App:BaseUrl}/api/workflow-callbacks/{tenant}/{callback-id}\"");
         preview.GetProperty("headers").GetProperty("X-Callback-Id").GetString().Should().Be("{callback-id}");
+        preview.GetProperty("note").GetString().Should().Contain("App:BaseUrl", "this host names no public URL, which a real send would refuse");
 
         await using var session = Store.QuerySession();
         (await session.Query<WorkflowRun>().CountAsync(r => r.ContentId == entry, Ct)).Should().Be(0, "a dry run stores no run");
@@ -966,6 +968,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         res.StatusCode.Should().Be(HttpStatusCode.OK);
         var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
         preview.GetProperty("body").GetString().Should().Contain("{{callback.url}}", "a plain Request is not given an address");
+        (preview.TryGetProperty("note", out var note) ? note.ValueKind : JsonValueKind.Null).Should().Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -979,6 +982,56 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
         res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await res.Content.ReadAsStringAsync(Ct)).Should().Contain("resumeOn must be 'callback'");
+    }
+
+    [Fact]
+    public async Task Each_listed_callback_variable_resolves_in_a_callback_send_and_in_its_dry_run()
+    {
+        var listed = (await (await _harness.AdminAsync()).GetFromJsonAsync<TemplateVariableCollection>("/api/workflows/variables", Ct))!
+            .SystemVariables.Where(v => v.Name.StartsWith("{{callback.", StringComparison.Ordinal)).Select(v => v.Name).ToList();
+        listed.Should().BeEquivalentTo(TemplateVariableExtractor.CallbackVariables);
+
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+        var handoff = new CallbackHandoff("an-id", "a-hash", DateTimeOffset.UtcNow.AddHours(1), "https://cms.example.test/api/workflow-callbacks/default/an-id");
+
+        foreach (var name in listed)
+        {
+            await SetBodyAsync(request, "{\"v\":\"" + name + "\"}");
+
+            var preview = JsonDocument.Parse(await (await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=callback", null, Ct))
+                .Content.ReadAsStringAsync(Ct)).RootElement;
+            preview.GetProperty("body").GetString().Should().NotContain("{{", name);
+
+            using var scope = fixture.Services.CreateScope();
+            var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+            var definition = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == request, Ct);
+            var connector = await session.Query<Connector>().FirstAsync(c => c.Slug == definition.ConnectorSlug, Ct);
+            var content = await session.LoadAsync<Content>(entry, Ct);
+            var composer = (ICallbackRequestComposer)scope.ServiceProvider.GetRequiredService<IRequestComposer>();
+
+            var sent = await composer.ComposeAsync(definition, connector, content!, null, handoff, Ct);
+
+            sent.Ok.Should().BeTrue(sent.Refusal);
+            sent.Body.Should().Be("{\"v\":\"" + (name == "{{callback.url}}" ? handoff.Url : handoff.Id) + "\"}");
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{}")]
+    public async Task A_dry_run_posted_as_json_with_an_empty_or_object_body_still_answers_with_the_preview(string body)
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync(
+            $"/api/requests/{request}/dry-run/{entry}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
+        JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("wouldSend").GetBoolean().Should().BeTrue();
     }
 
     // ---- Helpers -------------------------------------------------------------------------------------
@@ -1106,6 +1159,15 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         });
         await session.SaveChangesAsync(Ct);
         return slug;
+    }
+
+    private async Task SetBodyAsync(string requestSlug, string body)
+    {
+        await using var session = Store.LightweightSession();
+        var request = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == requestSlug, Ct);
+        request.BodyTemplate = body;
+        session.Store(request);
+        await session.SaveChangesAsync(Ct);
     }
 
     private async Task AddHeaderAsync(string requestSlug, string name, string template)

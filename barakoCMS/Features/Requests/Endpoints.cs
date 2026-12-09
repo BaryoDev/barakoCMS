@@ -8,6 +8,7 @@ using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
+using Microsoft.Extensions.Hosting;
 
 namespace barakoCMS.Features.Requests;
 
@@ -522,12 +523,39 @@ internal sealed class DryRunRequestQuery
 internal sealed class DryRunRequestEndpoint(
     IQuerySession session,
     IRequestComposer composer,
-    barakoCMS.Core.Interfaces.ISensitivityService sensitivity) : Endpoint<DryRunRequestQuery, DryRunResponse>
+    barakoCMS.Core.Interfaces.ISensitivityService sensitivity,
+    Microsoft.Extensions.Configuration.IConfiguration config,
+    Microsoft.Extensions.Hosting.IHostEnvironment environment) : Endpoint<DryRunRequestQuery, DryRunResponse>
 {
     public override void Configure()
     {
         Post("/api/requests/{slug}/dry-run/{contentId}");
         Definition.RequireCapability(SystemCapabilities.ManageRequests, RequestRules.LegacyRoles);
+
+        // Binds the query alone. The default binder reads a JSON body whenever the Content-Type says
+        // JSON, which would answer 400 to a POST with that header and no body, as before this took a query.
+        RequestBinder(new QueryOnlyBinder());
+    }
+
+    private sealed class QueryOnlyBinder : IRequestBinder<DryRunRequestQuery>
+    {
+        public ValueTask<DryRunRequestQuery> BindAsync(BinderContext ctx, CancellationToken ct) =>
+            ValueTask.FromResult(new DryRunRequestQuery { ResumeOn = ctx.HttpContext.Request.Query["resumeOn"].FirstOrDefault() });
+    }
+
+    /// <summary>
+    /// The preview fills the callback address without reading <c>App:BaseUrl</c>. A real send refuses when it
+    /// is not an https URL (http in Development), so the preview says so when that would happen.
+    /// </summary>
+    private string? NoteFor(ComposedRequest composed, bool standInCallback)
+    {
+        if (!standInCallback || CallbackAttempts.BaseUrl(config, environment.IsDevelopment()) is not null)
+        {
+            return composed.Note;
+        }
+
+        var warning = $"The callback address is a stand-in. {barakoCMS.Infrastructure.Security.CanonicalHost.BaseUrlKey} is not set to an https URL, so a step that resumes on a callback would not send.";
+        return composed.Note is null ? warning : $"{composed.Note} {warning}";
     }
 
     public override async Task HandleAsync(DryRunRequestQuery req, CancellationToken ct)
@@ -587,7 +615,7 @@ internal sealed class DryRunRequestEndpoint(
             Url = composed.Url,
             Headers = composed.Headers,
             Body = composed.Body,
-            Note = composed.Note,
+            Note = NoteFor(composed, standInCallback),
         }, cancellation: ct);
     }
 

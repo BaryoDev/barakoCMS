@@ -946,18 +946,27 @@ public class TemplateVariableExtractor(
     private static List<TemplateVariable> GetSystemVariables() =>
         [.. GetEntryVariables(), .. GetPeopleVariables(), .. GetLinkVariables(), .. GetScheduleVariables(), .. GetCallbackVariables()];
 
+    private const string CallbackUrlVariable = "{{callback.url}}";
+    private const string CallbackIdVariable = "{{callback.id}}";
+
+    /// <summary>
+    /// The listed variables that resolve only in the request a Request step with <c>ResumeOn</c> callback
+    /// sends, and not in a plain template.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> CallbackVariables = [CallbackUrlVariable, CallbackIdVariable];
+
     private static List<TemplateVariable> GetCallbackVariables() =>
     [
         new()
         {
-            Name = "{{callback.url}}",
+            Name = CallbackUrlVariable,
             Description = "The one-time address the outside service posts to. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
             Example = "https://cms.example.com/api/workflow-callbacks/default/{callback-id}",
             Type = "string"
         },
         new()
         {
-            Name = "{{callback.id}}",
+            Name = CallbackIdVariable,
             Description = "The id inside that address. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
             Example = "{callback-id}",
             Type = "string"
