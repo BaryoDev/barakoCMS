@@ -709,6 +709,12 @@ Saving refuses a workflow when:
 
 A workflow that a `ForEach` starts cannot be deleted or renamed. `DELETE /api/workflows/{id}` and a `PUT` that changes the name answer 409 and name the workflows whose step starts it. Switching it off is allowed, and the step then fails for good until it is switched on. The target, its conditions and its steps are checked again when the step runs, since any of them can change after the parent is saved.
 
+### Running a sweep twice: CreateEntry and a uniqueness rule
+
+A sweep that records one entry per day, such as an absence, is run again by a catch-up or a retry, and the type's uniqueness rule (for example one absence per Teacher and Date) refuses the second entry. A `CreateEntry` step treats that refusal as final: the step fails at once, is not retried, and the attempt keeps the rule's own words, the ones `POST /api/contents` answers 409 with. It names the rule and the type, and not the entry that holds the values, since the person reading the run may have no right to read it. A refusal because another write of the same values has not finished is the one that may pass later, so that one is still retried.
+
+Set `SkipIfExists` to `true` on the step to count the refusal as done. The step then succeeds with the output `skipped` set to `true` and writes nothing, as a `Transition` of an entry already in its end state does. No id is returned, because the refusal does not say which entry holds the values. `SkipIfExists` covers a uniqueness rule only: a missing field or any other refused value still fails the step. It takes `true` or `false` (false is the default), or a placeholder resolved when the step runs, and saving refuses any other text.
+
 `GET /api/workflows/health` (needs `view_workflow_runs`) is paged by workflow. Each item has the last 10 finished runs, `successRate`, `finishedRuns` and `averageActionDurationMs`. The rate is succeeded over succeeded, failed and partially failed in the window. Pending, running and cancelled runs are left out, and a workflow with no finished run has a null rate. `windowDays` defaults to 7 and is clamped to what retention keeps (at most 90); the response says the window it used. The average skips actions with no recorded duration and looks at the newest 200 runs in the window.
 
 The `lastOutcomes` list includes cancelled and abandoned runs. Workflows are ordered by name, then id.
