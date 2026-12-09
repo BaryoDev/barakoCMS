@@ -19,10 +19,13 @@ namespace barakoCMS.Infrastructure.Audit;
 public static class AuditLog
 {
     /// <summary>
-    /// Records an entry under an id the caller chose, so a writer that may run twice for one event
-    /// stores one entry: the second write replaces the first rather than adding to it.
+    /// Records an entry once under an id the caller chose, for a writer that may run twice for one event.
+    /// The log is append-only: when an entry with the id exists nothing is written and the answer is
+    /// false, so a second writer never replaces the first entry or breaks the chain. The entry is
+    /// inserted, not stored, so two writers that race fail on the key and not by overwriting.
     /// </summary>
-    public static Task RecordAsync(
+    /// <returns>True when the entry was staged, false when one with the id was there already.</returns>
+    public static async Task<bool> RecordOnceAsync(
         IDocumentSession session,
         Guid id,
         string tenantSlug,
@@ -33,8 +36,17 @@ public static class AuditLog
         string? targetId = null,
         Dictionary<string, object>? metadata = null,
         string? ipAddress = null,
-        CancellationToken ct = default) =>
-        RecordCoreAsync(session, id, tenantSlug, action, actorUserId, actorUsername, targetType, targetId, metadata, ipAddress, ct);
+        CancellationToken ct = default)
+    {
+        if (await session.LoadAsync<AuditEvent>(id, ct) is not null
+            || session.PendingChanges.AllChangedFor<AuditEvent>().Any(e => e.Id == id))
+        {
+            return false;
+        }
+
+        await RecordCoreAsync(session, id, tenantSlug, action, actorUserId, actorUsername, targetType, targetId, metadata, ipAddress, ct);
+        return true;
+    }
 
     public static Task RecordAsync(
         IDocumentSession session,
@@ -64,13 +76,11 @@ public static class AuditLog
     {
         // An entry this session stored and has not saved yet is the newest, and a query cannot see
         // it. Chaining off the stored one instead would give two entries of one save the same parent.
-        // An entry written again under its own id is not its own parent, so the chain it sits in stays whole.
-        var own = id ?? Guid.Empty;
         var previous = session.PendingChanges.AllChangedFor<AuditEvent>()
-                           .Where(e => e.TenantSlug == tenantSlug && e.Id != own)
+                           .Where(e => e.TenantSlug == tenantSlug)
                            .MaxBy(e => e.CreatedAt)
                        ?? await session.Query<AuditEvent>()
-                           .Where(e => e.TenantSlug == tenantSlug && e.Id != own)
+                           .Where(e => e.TenantSlug == tenantSlug)
                            .OrderByDescending(e => e.CreatedAt)
                            .FirstOrDefaultAsync(ct);
 
@@ -80,7 +90,7 @@ public static class AuditLog
         var createdAt = new DateTime(now.Ticks - now.Ticks % 10, now.Kind);
         var hash = AuditChain.ComputeHash(prevHash, tenantSlug, action, actorUserId, targetType, targetId, createdAt);
 
-        session.Store(new AuditEvent
+        var entry = new AuditEvent
         {
             Id = id ?? Guid.NewGuid(),
             TenantSlug = tenantSlug,
@@ -94,6 +104,16 @@ public static class AuditLog
             CreatedAt = createdAt,
             PrevHash = prevHash,
             Hash = hash,
-        });
+        };
+
+        // A caller's own id is inserted, so a second writer fails on the key and cannot overwrite the entry.
+        if (id is null)
+        {
+            session.Store(entry);
+        }
+        else
+        {
+            session.Insert(entry);
+        }
     }
 }

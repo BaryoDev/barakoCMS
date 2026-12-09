@@ -93,7 +93,7 @@ internal sealed class TenantEraser(
     internal const string FilesName = "files";
     internal const string EventStreamsName = "event streams";
 
-    /// <summary>The documents the file store removes, bytes first. The walker's sources for them only sweep what the store left.</summary>
+    /// <summary>The documents the file store removes, bytes first, by source name (a document source is named by its type). The walker's sources for them only sweep what the store left.</summary>
     private static readonly HashSet<string> FileDocuments = ["BarakoCMS.Files.StoredFile", "BarakoCMS.Files.FileBlob"];
 
     /// <summary>Uncounted stores this class removes data from, so the list's refusal knows they are dealt with.</summary>
@@ -334,7 +334,7 @@ internal sealed class TenantEraser(
     {
         var unfinished = new List<string>();
         var sources = walker.Inventory().Sources.Where(s => s.DocumentType != typeof(Tenant)).ToList();
-        var fileSources = run.Files is null ? [] : sources.Where(s => FileDocuments.Contains(s.DocumentType.FullName ?? string.Empty)).ToList();
+        var fileSources = run.Files is null ? [] : sources.Where(s => FileDocuments.Contains(s.Name)).ToList();
 
         if (run.Files is { } files)
         {
@@ -452,8 +452,8 @@ internal sealed class TenantEraser(
 
         // Under the platform's slug, not the tenant's: the tenant's audit is gone with it, and the platform's is
         // where an operator looks. Counts only, so no entry data is kept here. The id comes from the slug and
-        // the start, so a second finish of the same erase replaces this row.
-        await AuditLog.RecordAsync(
+        // the start, and a second finish of the same erase writes no second row (the log is append-only).
+        await AuditLog.RecordOnceAsync(
             run.Session, AuditId(run.Slug, erasing.StartedAt), Tenant.DefaultSlug, AuditAction, actorId, actorName,
             targetType: "Tenant", targetId: run.Slug,
             metadata: new Dictionary<string, object>

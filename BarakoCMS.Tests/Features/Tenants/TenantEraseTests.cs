@@ -7,6 +7,7 @@ using barakoCMS.Events;
 using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Caching;
 using barakoCMS.Infrastructure.Caching.Purge;
@@ -922,5 +923,42 @@ public class TenantEraseTests : IAsyncLifetime
 
         outcome.Kind.Should().Be(TenantEraseKind.Erased);
         outcome.Warnings.Should().ContainSingle().Which.Should().Contain("CDN purge");
+    }
+
+    [Fact]
+    public async Task A_second_audit_record_under_the_same_id_leaves_the_first_row_unchanged_and_writes_nothing()
+    {
+        var slug = NewHandle();
+        _seeded.Add(slug);
+        var id = Guid.NewGuid();
+
+        await using (var first = Store.LightweightSession())
+        {
+            (await AuditLog.RecordOnceAsync(first, id, slug, "erase.once", null, "first", metadata: new() { ["n"] = 1 }, ct: Ct))
+                .Should().BeTrue();
+            await first.SaveChangesAsync(Ct);
+        }
+
+        AuditEvent? before;
+        await using (var read = Store.QuerySession())
+        {
+            before = await read.LoadAsync<AuditEvent>(id, Ct);
+        }
+
+        before.Should().NotBeNull();
+        await using (var second = Store.LightweightSession())
+        {
+            (await AuditLog.RecordOnceAsync(second, id, slug, "erase.twice", null, "second", metadata: new() { ["n"] = 2 }, ct: Ct))
+                .Should().BeFalse("an entry with the id is there, so nothing is written");
+            await second.SaveChangesAsync(Ct);
+        }
+
+        await using var query = Store.QuerySession();
+        var after = await query.LoadAsync<AuditEvent>(id, Ct);
+        after!.Action.Should().Be("erase.once");
+        after.Hash.Should().Be(before!.Hash);
+        after.PrevHash.Should().Be(before.PrevHash);
+        after.ActorUsername.Should().Be("first");
+        (await query.Query<AuditEvent>().Where(e => e.TenantSlug == slug).CountAsync(Ct)).Should().Be(1);
     }
 }

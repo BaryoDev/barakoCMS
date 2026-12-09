@@ -123,7 +123,8 @@ public class FileStoreEraseTests(IntegrationTestFixture factory)
 
         using var skipping = factory.Services.CreateScopeForTenant(slug);
         var skipped = await StoreFor(skipping.ServiceProvider, spy).EraseAllAsync(10, first.Failed, Ct);
-        skipped.Should().Be(new FileEraseResult(0, []), "a failed id passed back is left out, so the call goes on past it");
+        skipped.Removed.Should().Be(0, "a failed id passed back is left out, so the call goes on past it");
+        skipped.Failed.Should().BeEmpty();
 
         failing = false;
         using var again = factory.Services.CreateScopeForTenant(slug);
