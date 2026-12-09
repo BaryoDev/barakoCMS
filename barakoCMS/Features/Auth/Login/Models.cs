@@ -57,6 +57,13 @@ internal class Response
     public string? MfaChallengeToken { get; set; }
 
     /// <summary>
+    /// The second factors that can answer <see cref="MfaChallengeToken"/>: <c>totp</c> (a code from the authenticator
+    /// app, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one
+    /// here, <c>passkey</c> (at /api/auth/mfa/passkey/start and /finish). Set with <see cref="RequiresMfa"/>.
+    /// </summary>
+    public string[]? MfaMethods { get; set; }
+
+    /// <summary>
     /// The account holds a role that requires MFA and has not set it up. The token works only for
     /// <c>/api/auth/mfa/setup</c>, <c>/enable</c>, <c>/status</c>, refresh and logout until it does.
     /// </summary>

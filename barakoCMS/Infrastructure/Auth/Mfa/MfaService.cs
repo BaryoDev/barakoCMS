@@ -9,7 +9,8 @@ public sealed class MfaService(
     IDocumentSession session,
     IMfaSecretProtector protector,
     IConfiguration config,
-    IJwtMinter minter) : IMfaService
+    IJwtMinter minter,
+    barakoCMS.Infrastructure.Multitenancy.TenantContext tenant) : IMfaService
 {
     private const int RecoveryCodeCount = 10;
     private const int SecretBytes = 20; // 160-bit TOTP secret
@@ -26,7 +27,8 @@ public sealed class MfaService(
         var grant = grantTenantSlug is not null && grantRoleIds is { Count: > 0 }
             ? new PendingExternalGrant(grantTenantSlug, grantSource ?? string.Empty, grantRoleIds)
             : null;
-        return MfaChallengeToken.Create(minter, config, userId, grant, firstFactor).Token;
+        // The tenant the sign-in began in: the one the module names for a grant, else the request's.
+        return MfaChallengeToken.Create(minter, config, userId, grant, firstFactor, grantTenantSlug ?? tenant.Slug).Token;
     }
 
     public async Task<bool> IsEnabledAsync(Guid userId, CancellationToken ct)
