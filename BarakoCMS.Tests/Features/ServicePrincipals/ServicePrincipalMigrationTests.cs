@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.ServicePrincipals;
 /// to run twice. Production runs <c>AutoCreate.CreateOnly</c>, so db-assert reports the table as
 /// outstanding until the file has run. It is run into a scratch schema, so shared tables are untouched.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ServicePrincipalMigrationTests
 {
     private const string Table = "mt_doc_service_principals";

@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.ContentApi;
 /// These facts pin that: the stream reads ContentCreated then ContentTransitioned, the state is
 /// the target state, and a batch that does not commit leaves nothing.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class BatchCreateThenTransitionTests(IntegrationTestFixture host)
 {
     private async Task<string> TypeAsync()

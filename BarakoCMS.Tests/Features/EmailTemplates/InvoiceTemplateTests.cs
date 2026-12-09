@@ -8,7 +8,7 @@ namespace BarakoCMS.Tests.Features.EmailTemplates;
 /// An invoice rendered from entries with a template and a saved query, no code: the customer, a row
 /// for each line, and a subtotal, tax and total from the rows.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class InvoiceTemplateTests(IntegrationTestFixture fixture)
 {
     private static InvoiceKit.Line Widget => new("Widget", 2, 10.00m, 20.00m);
