@@ -954,6 +954,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<barakoCMS.Infrastructure.Auth.AuthMailQueue>());
         services.AddSingleton<barakoCMS.Infrastructure.Auth.AccountLockout>();
         services.AddSingleton<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyRelyingParty>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyProof>();
         services.AddHostedService<barakoCMS.Infrastructure.Auth.Passkeys.PasskeySettingsCheck>();
         services.AddHostedService<barakoCMS.Infrastructure.Auth.RefreshRetryWindowCheck>();
         services.AddScoped<ITokenRevocationService, TokenRevocationService>();

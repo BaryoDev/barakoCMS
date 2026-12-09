@@ -26,6 +26,7 @@ internal static class PasskeyNotice
             var name = WebUtility.HtmlEncode(passkeyName);
             var body = added
                 ? $"<p>A passkey named \"{name}\" was just added to your {app} account. It can sign in to the account without a password.</p>" +
+                  "<p>Your other devices have been signed out.</p>" +
                   "<p><strong>If this wasn't you</strong>, someone else may have access to your account. " +
                   "Change your password immediately and contact an administrator.</p>"
                 : $"<p>The passkey named \"{name}\" was just removed from your {app} account.</p>" +

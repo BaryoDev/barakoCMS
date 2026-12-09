@@ -12,7 +12,8 @@ namespace barakoCMS.Features.Auth.Passkeys.RegisterFinish;
 /// <summary>
 /// POST /api/auth/passkeys/register/finish: verify what the authenticator made and store the passkey.
 /// The challenge from the start call is spent by the first finish that names it, verified or not, and
-/// only for the user and tenant it was started for.
+/// only for the user and tenant it was started for. A stored passkey ends the user's other sessions, as
+/// turning on MFA does, and keeps the one the request came from.
 /// </summary>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal class Endpoint(
@@ -21,6 +22,7 @@ internal class Endpoint(
     IConfiguration config,
     barakoCMS.Core.Interfaces.IEmailService email,
     ILogger<Endpoint> logger,
+    Microsoft.Extensions.Caching.Memory.IMemoryCache cache,
     PasskeyRelyingParty relyingParty) : Endpoint<PasskeyRegisterFinishRequest, PasskeyResponse>
 {
     public override void Configure()
@@ -86,6 +88,11 @@ internal class Endpoint(
             ThrowError(PasskeyRefusals.Failed);
             return;
         }
+
+        // A session someone else holds must not outlive the passkey they may just have planted. Every
+        // other session ends, in every tenant, and the access tokens they hold stop working with them.
+        await SessionRoutes.EndAllAsync(
+            session, cache, slug, user.Id, user.Username, user.Id, SessionRoutes.CurrentOf(User), ct);
 
         await PasskeyNotice.SendAsync(email, config, logger, user, added: true, row.Name, ct);
         await Send.ResponseAsync(PasskeyViews.Of(row), 201, ct);

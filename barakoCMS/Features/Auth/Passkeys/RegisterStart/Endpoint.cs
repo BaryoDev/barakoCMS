@@ -1,4 +1,3 @@
-using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Auth.Mfa;
 using barakoCMS.Infrastructure.Auth.Passkeys;
@@ -16,17 +15,19 @@ namespace barakoCMS.Features.Auth.Passkeys.RegisterStart;
 /// the creation options and keeps their challenge for five minutes. Refused for a tenant that does not
 /// allow passkeys. The caller proves they are the owner first (see <see cref="PasskeyProof"/>): a step-up
 /// token for an account with MFA, else the current password, else a sign-in from the last few minutes.
+/// A locked account is refused, and a wrong password counts toward the lock.
 /// </summary>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal class Endpoint(
     IDocumentSession session,
     TenantContext tenant,
-    IConfiguration config,
-    IMfaService mfa,
+    PasskeyProof proof,
     PasskeyRelyingParty relyingParty) : Endpoint<PasskeyRegisterStartRequest, PasskeyRegisterStartResponse>
 {
     /// <summary>Most passkeys one user holds in one tenant.</summary>
     internal const int MaxPerUser = 20;
+
+    internal const string RefusedAction = "auth.passkey.registration_refused";
 
     public override void Configure()
     {
@@ -56,11 +57,10 @@ internal class Endpoint(
             return;
         }
 
-        var proof = await PasskeyProof.CheckAsync(
-            session, config, mfa, User, HttpContext.Request.Headers[StepUp.Header].ToString(), user, req.CurrentPassword, ct);
-        if (!proof.Proven)
+        var proven = await proof.CheckAsync(HttpContext, user, req.CurrentPassword, slug, RefusedAction, ct);
+        if (!proven.Proven)
         {
-            await RefuseAsync(slug, user, proof, ct);
+            Refuse(proven);
             return;
         }
 
@@ -88,12 +88,9 @@ internal class Endpoint(
         }, cancellation: ct);
     }
 
-    private async Task RefuseAsync(string slug, User user, PasskeyProofResult proof, CancellationToken ct)
+    /// <summary>Answers a proof <see cref="PasskeyProof"/> refused, which it has already audited.</summary>
+    private void Refuse(PasskeyProofResult proof)
     {
-        await AuditLog.RecordAsync(session, slug, "auth.passkey.registration_refused", user.Id, user.Username,
-            metadata: new() { ["reason"] = "proof_missing" },
-            ipAddress: barakoCMS.Infrastructure.DeviceContext.From(HttpContext).IpAddress, ct: ct);
-        await session.SaveChangesAsync(ct);
         if (proof.NeedsStepUp)
         {
             HttpContext.Response.Headers[StepUp.RequiredHeader] = "true";
