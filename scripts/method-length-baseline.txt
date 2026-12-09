@@ -16,7 +16,6 @@
 82 barakoCMS/Core/Validation/UniquenessRules.cs::UniquenessRules.Problems
 86 barakoCMS/Data/DataSeeder.cs::DataSeeder.BackfillSearchTextAsync
 95 barakoCMS/Data/DataSeeder.cs::DataSeeder.SeedUsersAsync
-73 barakoCMS/Extensions/ServiceCollectionExtensions.cs::ServiceCollectionExtensions.AddHstsAndCors
 79 barakoCMS/Extensions/ServiceCollectionExtensions.cs::ServiceCollectionExtensions.AddJwtAndApiKeyAuth
 118 barakoCMS/Extensions/ServiceCollectionExtensions.cs::ServiceCollectionExtensions.AddMartenStore
 135 barakoCMS/Extensions/ServiceCollectionExtensions.cs::ServiceCollectionExtensions.MapGlobalDocuments
