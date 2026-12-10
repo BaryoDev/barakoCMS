@@ -246,6 +246,7 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | `Webhooks:AllowedHosts` | `Webhooks__AllowedHosts` | none | A list of host names, one indexed entry each, for example Webhooks__AllowedHosts__0. | Unset: no host is on the allow list. A single value logs a warning when the guard is first built and allows nothing. |
 | `Webhooks:DeliveryLogRetentionDays` | `Webhooks__DeliveryLogRetentionDays` | 30 | Days. 0 or less keeps the log forever. | Blank or malformed throws on the request or job that reads it. |
 | `Webhooks:ResponseBodyRetentionHours` | `Webhooks__ResponseBodyRetentionHours` | 24 | Hours. 0 or less keeps the bodies forever. | Blank or malformed throws on the request or job that reads it. |
+| `Webhooks:Partitioning:Enabled` | `Webhooks__Partitioning__Enabled` | false | true or false. True makes the webhook delivery table a table partitioned by day. | Blank or malformed throws at start. On, start is refused when the server is older than PostgreSQL 14 or the table has not been moved yet (`db-partition webhook-deliveries`). Off on a table that was moved, a `CreateOnly` host (production) refuses to start. See [migrations.md](migrations.md#partitioning-the-webhook-delivery-table). |
 
 ### Deleted objects
 
