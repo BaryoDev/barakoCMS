@@ -1,3 +1,4 @@
+using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
@@ -151,6 +152,14 @@ internal sealed class OutboxSender(
 
     private async Task<OutboxSendResult> SendAsync(OutboxMessage message, CancellationToken ct)
     {
+        // Before the address is made, and here and not in the transport, which gets the filled copy that no
+        // longer says it carries one. The one-time address is a bearer secret, so it does not go over http.
+        if (message.Callback is not null
+            && WebhookSigning.IsInsecureSignedUrl(message.Url, new Dictionary<string, string>(), WebhookSigning.AllowsInsecureSignedUrls(config), carriesCallback: true))
+        {
+            return OutboxSendResult.Refused(WebhookSigning.InsecureCallbackUrlReason);
+        }
+
         var filled = new OutboxCallbackFiller(protector).Fill(message, DateTimeOffset.UtcNow);
 
         return filled.Message is null
