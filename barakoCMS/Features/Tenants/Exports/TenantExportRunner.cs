@@ -443,15 +443,8 @@ internal sealed class TenantExportRunner(
     /// <summary>Tests only: runs between the save's read of the stored job and its write, so a test can cancel in that window.</summary>
     internal Func<Task>? BeforeSaveWrite { get; set; }
 
-    /// <summary>Tests only: runs between the save's read of the stored version and its read of the stored job, so a test can cancel in that window.</summary>
-    internal Func<Task>? BetweenSaveReads { get; set; }
-
-    /// <summary>
-    /// The version of the stored job, read on its own and null when there is none. A write that names it is refused
-    /// when the job was written after this read, so it is read before the job, never after.
-    /// </summary>
-    internal static async Task<Guid?> StoredVersionAsync(IQuerySession session, Guid jobId, CancellationToken ct) =>
-        (await session.MetadataForAsync(new TenantExportJob { Id = jobId }, ct))?.CurrentVersion;
+    /// <summary>Tests only: runs before the save reads the stored job, so a test can cancel in that window.</summary>
+    internal Func<Task>? BeforeSaveRead { get; set; }
 
     private async Task SaveAsync(string slug, TenantExportJob job, CancellationToken ct)
     {
@@ -461,21 +454,20 @@ internal sealed class TenantExportRunner(
             await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
 
             // An operator can cancel a running export. What the cancel set is not written over, and the run ends. The
-            // version is read first and the job second, so a cancel after the version read makes the version stale and
-            // the write below is refused, and one before it is seen in the job.
-            var version = await StoredVersionAsync(session, job.Id, ct);
-            if (BetweenSaveReads is { } between)
+            // job is stored after this session loaded the stored one, so the write is checked against the version
+            // that load saw and is refused when a cancel (or anything else) landed after it.
+            if (BeforeSaveRead is { } before)
             {
-                await between();
+                await before();
             }
 
             var stored = await session.LoadAsync<TenantExportJob>(job.Id, ct);
-            if (version is null || stored is null or { State: TenantExportState.Expired })
+            if (stored is null or { State: TenantExportState.Expired })
             {
                 throw new TenantExportCancelledException();
             }
 
-            session.UpdateExpectedVersion(job, version.Value);
+            session.Store(job);
             if (BeforeSaveWrite is { } hook)
             {
                 await hook();

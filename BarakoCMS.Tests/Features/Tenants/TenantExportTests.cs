@@ -776,7 +776,7 @@ public class TenantExportTests : IAsyncLifetime
             (await Runner.NoteFailureAsync(slug, jobId, 5, Ct)).Should().BeFalse();
             var held = (await Exports.FindAsync(slug, jobId, Ct))!;
 
-            // After both reads and before the save, so only the version the write names can refuse it.
+            // After the read and before the save, so only the version the session remembers can refuse the write.
             Exports.BeforeQueueWrite = async () => await Exports.ExpireAsync(slug, held, "cancelled", Ct);
             await Exports.QueueAsync(slug, jobId, TimeSpan.FromHours(1), Ct);
 
@@ -795,34 +795,32 @@ public class TenantExportTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_cancel_that_lands_between_the_version_read_and_the_job_read_is_seen_and_nothing_is_queued()
+    public async Task A_job_cancelled_before_it_is_read_is_not_queued_and_keeps_its_count()
     {
         var slug = await SeedAsync(2, Own, secrets: false);
         var jobId = await StartJobAsync(slug);
         try
         {
             (await Runner.NoteFailureAsync(slug, jobId, 5, Ct)).Should().BeFalse();
-            var held = (await Exports.FindAsync(slug, jobId, Ct))!;
-            Exports.BetweenQueueReads = async () => await Exports.ExpireAsync(slug, held, "cancelled", Ct);
+            await Exports.ExpireAsync(slug, (await Exports.FindAsync(slug, jobId, Ct))!, "cancelled", Ct);
 
             await Exports.QueueAsync(slug, jobId, TimeSpan.FromHours(1), Ct);
 
             (await QueuedRunsAsync(slug, jobId)).Should().Be(0, "a job that is cancelled when it is read is not queued again");
             var job = (await Exports.FindAsync(slug, jobId, Ct))!;
-            job.State.Should().Be(TenantExportState.Expired, "the cancel is not written over by a copy read before it");
+            job.State.Should().Be(TenantExportState.Expired);
             job.Message.Should().Be("cancelled");
-            job.FailedRuns.Should().Be(1);
+            job.FailedRuns.Should().Be(1, "the cancelled job is not written");
         }
         finally
         {
-            Exports.BetweenQueueReads = null;
             await DropQueuedRunsAsync(slug, jobId);
             await CancelAsync(slug, jobId);
         }
     }
 
     [Fact]
-    public async Task A_run_whose_first_save_meets_a_cancel_between_its_two_reads_ends_and_the_cancel_stands()
+    public async Task A_cancel_that_lands_before_the_save_reads_the_stored_job_ends_the_run_and_stands()
     {
         var slug = await SeedAsync(2, Own, secrets: false);
         var jobId = await StartJobAsync(slug);
@@ -830,9 +828,9 @@ public class TenantExportTests : IAsyncLifetime
 
         try
         {
-            Runner.BetweenSaveReads = async () =>
+            Runner.BeforeSaveRead = async () =>
             {
-                Runner.BetweenSaveReads = null;
+                Runner.BeforeSaveRead = null;
                 await Exports.ExpireAsync(slug, held, "cancelled", Ct);
             };
 
@@ -844,7 +842,7 @@ public class TenantExportTests : IAsyncLifetime
         }
         finally
         {
-            Runner.BetweenSaveReads = null;
+            Runner.BeforeSaveRead = null;
             await CancelAsync(slug, jobId);
         }
     }
