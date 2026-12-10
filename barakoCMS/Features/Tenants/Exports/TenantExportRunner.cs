@@ -231,7 +231,6 @@ internal sealed class TenantExportRunner(
         }
 
         run.Job.BytesWritten += closed.Bytes;
-        run.Job.FailedRuns = 0;
         if (AfterPartFile is { } between)
         {
             await between(run.Job.Sources.Sum(p => p.Parts.Count));
@@ -387,6 +386,12 @@ internal sealed class TenantExportRunner(
     /// Records that a run failed. Before the queue's last attempt it says so on the job and the queue runs it
     /// again. On the last it finishes the job as failed, because the queue gives up at the same count.
     /// </summary>
+    /// <remarks>
+    /// The count matches the queue's count for the record that is failing. A queued run stays one record, retried in
+    /// place, until it queues its successor, so the count goes back to zero there
+    /// (<see cref="TenantExportService.QueueAsync"/>) and not when a part closes: a run that closes a part and then
+    /// fails is still the same record, and the queue counts that failure against it.
+    /// </remarks>
     public async Task<bool> NoteFailureAsync(string slug, Guid jobId, int maxAttempts, CancellationToken ct)
     {
         var job = await LoadAsync(slug, jobId, ct);
