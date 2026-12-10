@@ -568,7 +568,7 @@ With `vector` 0.8.0 or later installed and `Modules:AI:Enabled` on, the AI modul
 in the background after the host is up. The host answers `/health` before it starts and is never held
 up by it. Each step is safe to run again, and a node that starts while another one is preparing waits
 for it (a session advisory lock). The waiting node ranks in the application until the first has
-finished, the index build included.
+finished.
 
 1. It reads `pg_extension`. With no `vector`, or one older than 0.8.0, it logs why at information
    level, creates nothing, and semantic search ranks in the application as before. It never runs
@@ -585,11 +585,10 @@ finished, the index build included.
    replaced only when the stored document is newer than it.
 4. From then on search ranks in one statement: the tenant, the type, the model, the cosine distance
    (at most 0.6, which is a similarity of 0.4), the check that the entry is still Published and Public,
-   and the limit. The query runs with `hnsw.iterative_scan = strict_order`, so a type that is a small
-   part of a large table still fills its page.
-5. It builds the HNSW index (`vector_cosine_ops`) with `CREATE INDEX CONCURRENTLY`, which does not
-   block writes. Until it finishes, search is exact and slower on a large type. An index an
-   interrupted build left invalid is dropped and built again.
+   and the limit, with entries at the same distance in id order. The ranking is exact: every visible
+   entry of the tenant and type is a candidate, so a type that is a small part of a large table gets the
+   same answer it would get alone. The cost of a search grows with the number of embeddings the tenant
+   has for that type. No approximate index is built in this release.
 
 `POST /api/ai/index/{type}` still writes the `ContentEmbedding` document and also writes the row, in
 the same save, so a host without the extension loses nothing. A vector whose length is not
@@ -603,7 +602,7 @@ takes the stored documents of that length, so nothing is indexed again. Index a 
 embedding model changed, because the stored vectors are the old model's. A search of a type whose
 vectors are of another model, with the same length, answers 409 and says to reindex.
 
-The table has a vector column and an HNSW index, and `pg_dump` and the restore carry both.
+The table has a vector column, and `pg_dump` and the restore carry it.
 `scripts/restore-check.sh` restores a database with one. The `db-assert` and `db-migrate` commands do
 not know the table: they work from the tables the host declares, and the module makes this one itself
 when it starts, so a clean `db-assert` says nothing about it and `--status` never lists it.

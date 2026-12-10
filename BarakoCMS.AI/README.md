@@ -76,8 +76,10 @@ response says so with `"truncated": true`.
 ## Ranking in the database
 
 With pgvector 0.8.0 or later in the database, search ranks in Postgres in one statement and the scan
-limit does not apply to the ranking: every embedding of the type in the tenant is a candidate. The
-module prepares this in the background after start, creates nothing without the extension, and never
+limit does not apply to the ranking. The ranking is exact: every visible entry of the tenant and type
+is a candidate, the nearest come back first, and entries at the same distance come back in id order.
+The cost of a search grows with the number of embeddings the tenant has for that type. No approximate
+index is built in this release. The module prepares this in the background after start, creates nothing without the extension, and never
 runs `CREATE EXTENSION`. A host without pgvector keeps ranking in the application, and nothing about
 the routes or the response changes. `docs/deploy-in-production.md` in the barakoCMS repository lists
 the steps.

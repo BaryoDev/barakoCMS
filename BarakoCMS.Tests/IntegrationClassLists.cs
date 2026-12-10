@@ -720,7 +720,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.ValidationIntegrationTests"] = "ValidationIntegrationTests.cs",
         ["BarakoCMS.Tests.ValidationRulesEndpointTests"] = "ValidationRulesEndpointTests.cs",
         ["BarakoCMS.Tests.VectorEnforcementTests"] = "VectorEnforcementTests.cs",
-        ["BarakoCMS.Tests.VectorRecallTests"] = "VectorRecallTests.cs",
+        ["BarakoCMS.Tests.VectorParityTests"] = "VectorParityTests.cs",
         ["BarakoCMS.Tests.VectorSearchDatabaseTests"] = "VectorSearchDatabaseTests.cs",
         ["BarakoCMS.Tests.VectorStartupTests"] = "VectorStartupTests.cs",
         ["BarakoCMS.Tests.ViewerTokenAuthoringRoutesTests"] = "ViewerTokenAuthoringRoutesTests.cs",

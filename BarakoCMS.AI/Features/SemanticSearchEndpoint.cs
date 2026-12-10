@@ -141,8 +141,8 @@ public class SemanticSearchEndpoint(
         var options = Resolve<IOptions<AiOptions>>().Value;
         List<VectorHit> hits;
 
-        // A session of its own, disposed before the reads below: the ranking holds its transaction, and so
-        // its connection, until the session ends, and the reads would otherwise need a second one.
+        // A session of its own for the one ranking statement, disposed before the reads below, so the
+        // ranking and the reads never hold two connections at once.
         await using (var ranking = Resolve<ISessionFactory>().OpenSession())
         {
             hits = await VectorQuery.RankAsync(

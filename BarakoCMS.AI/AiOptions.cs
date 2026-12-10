@@ -19,7 +19,7 @@ public sealed class AiOptions
 
     public const int DefaultEmbeddingDimensions = 768;
 
-    /// <summary>The most dimensions an HNSW index holds for the pgvector <c>vector</c> type.</summary>
+    /// <summary>The most dimensions an HNSW index holds for the pgvector <c>vector</c> type. It stays the limit so an index can be added later without a new table.</summary>
     public const int MaxEmbeddingDimensions = 2000;
 
     /// <summary>

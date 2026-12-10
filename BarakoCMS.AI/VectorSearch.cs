@@ -60,7 +60,7 @@ internal sealed class VectorSearch
     /// <summary>What the last start step's backfill did.</summary>
     internal BackfillResult Backfill { get; private set; } = BackfillResult.None;
 
-    /// <summary>Completes when the start step has finished with any outcome, the index build included.</summary>
+    /// <summary>Completes when the start step has finished with any outcome.</summary>
     public Task Settled => _settled.Task;
 
     internal void Set(VectorSearchState state, VectorSql? sql = null) => _current = new Snapshot(state, sql);

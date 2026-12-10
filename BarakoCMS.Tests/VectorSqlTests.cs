@@ -17,9 +17,9 @@ public class VectorSqlTests
 
     private static IEnumerable<string> Statements(VectorSql sql) =>
     [
-        sql.CreateTable, sql.CreateTypeIndex, sql.CreateHnswIndex, sql.DropHnswIndex, sql.SyncTenantPolicy,
+        sql.CreateTable, sql.CreateTypeIndex, sql.SyncTenantPolicy,
         sql.BackfillBatch, sql.Upsert, sql.Search(false), sql.Search(true), sql.HoldsVectors, sql.DocumentsExist,
-        sql.DocumentTenants, VectorSql.ReadColumnLength, VectorSql.ReadIndexValid, VectorSql.ReadExtension,
+        sql.DocumentTenants, VectorSql.ReadColumnLength, VectorSql.ReadExtension,
     ];
 
     [Theory]
@@ -98,7 +98,7 @@ public class VectorSqlTests
 
         sql.Should().Contain("e.tenant_id = ?", "the tenant is named in the statement");
         sql.Should().Contain("c.tenant_id = e.tenant_id", "the entry is joined in the same tenant");
-        sql.Should().Contain("ORDER BY").And.Contain("LIMIT ?");
+        sql.Should().Contain("ORDER BY").And.Contain(", e.id LIMIT ?", "entries at the same distance come back in id order");
         sql.Should().Contain("OPERATOR(extensions.<=>)", "the operator is schema qualified because the search path does not hold that schema");
         sql.Should().Contain("extensions.vector");
         sql.Should().Contain("c.data ->> 'ContentType' = e.content_type", "a retyped entry does not keep an old vector");
@@ -151,11 +151,11 @@ public class VectorSqlTests
     }
 
     [Fact]
-    public void The_index_is_built_without_blocking_writes_and_only_if_it_is_not_there()
+    public void The_table_and_the_type_index_are_made_only_if_they_are_not_there()
     {
-        Sql().CreateHnswIndex.Should().Be(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS barako_ai_embedding_vectors_768_embedding_hnsw "
-            + "ON public.barako_ai_embedding_vectors_768 USING hnsw (embedding extensions.vector_cosine_ops)");
+        Sql().CreateTypeIndex.Should().Be(
+            "CREATE INDEX IF NOT EXISTS barako_ai_embedding_vectors_768_tenant_type_idx "
+            + "ON public.barako_ai_embedding_vectors_768 (tenant_id, content_type)");
         Sql().CreateTable.Should().Contain("IF NOT EXISTS").And.Contain("extensions.vector(768)");
     }
 
@@ -204,6 +204,6 @@ public class VectorSqlTests
     [InlineData("", false)]
     [InlineData(null, false)]
     [InlineData("vector", false)]
-    public void Iterative_scans_are_used_from_pgvector_0_8_0_and_compared_as_numbers(string? version, bool supported) =>
+    public void Pgvector_is_used_from_0_8_0_the_oldest_tested_version_and_compared_as_numbers(string? version, bool supported) =>
         VectorStartup.IsSupported(version).Should().Be(supported);
 }

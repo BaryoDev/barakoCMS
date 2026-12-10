@@ -34,14 +34,14 @@ public class VectorRestoreCheckScriptTests
 
         script.Should().Contain(Squash(sql.CreateTable));
         script.Should().Contain(Squash(sql.CreateTypeIndex));
-        script.Should().Contain(Squash(sql.CreateHnswIndex.Replace(" CONCURRENTLY", string.Empty)));
+        script.Should().NotContain("hnsw", "the module builds no HNSW index");
     }
 
     [Fact]
     public void The_script_proves_the_row_the_index_and_the_policy_come_back()
     {
         Script.Should().Contain("VECTORS_BEFORE").And.Contain("VECTORS_AFTER");
-        Script.Should().Contain("barako_ai_embedding_vectors_768_embedding_hnsw");
+        Script.Should().Contain("barako_ai_embedding_vectors_768_tenant_type_idx");
         Script.Should().Contain("pg_policies where tablename = 'barako_ai_embedding_vectors_768'");
     }
 }

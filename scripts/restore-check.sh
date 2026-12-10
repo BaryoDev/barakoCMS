@@ -22,7 +22,7 @@
 #   6. boot the app against the restored database, as the app role, and assert the content is there
 #
 # The database runs the pgvector image, and the AI module's vectors table is made the way the module
-# makes it (one table per dimension, an HNSW index, the tenant policy) with a row in it, so the
+# makes it (one table per dimension, a tenant and type index, the tenant policy) with a row in it, so the
 # restore has to carry a vector column, its index and its policy as well (#621). The statements are
 # held equal to the module's by VectorRestoreCheckScriptTests.
 #
@@ -180,13 +180,12 @@ USERS_BEFORE=$(psql_q "select count(*) from public.mt_doc_users;")
 echo "$CONTENT_BEFORE content rows, $USERS_BEFORE users"
 
 # The AI module makes its table at run time, as the app role. The same statements here, against the
-# schema the owner job put vector in, so the dump has a vector column, an HNSW index and a policy.
+# schema the owner job put vector in, so the dump has a vector column, an index and a policy.
 VECTOR_TABLE="public.barako_ai_embedding_vectors_768"
 docker exec -i -e PGOPTIONS="-c role=$APP_ROLE" "$PG" psql -U postgres -d "$DB" -X -v ON_ERROR_STOP=1 -q >/dev/null <<'SQL' \
     || fail "the vectors table could not be made"
 CREATE TABLE IF NOT EXISTS public.barako_ai_embedding_vectors_768 (tenant_id varchar NOT NULL, id uuid NOT NULL, content_type varchar NOT NULL, model varchar NOT NULL, embedding extensions.vector(768) NOT NULL, updated_at timestamptz NOT NULL, PRIMARY KEY (tenant_id, id));
 CREATE INDEX IF NOT EXISTS barako_ai_embedding_vectors_768_tenant_type_idx ON public.barako_ai_embedding_vectors_768 (tenant_id, content_type);
-CREATE INDEX IF NOT EXISTS barako_ai_embedding_vectors_768_embedding_hnsw ON public.barako_ai_embedding_vectors_768 USING hnsw (embedding extensions.vector_cosine_ops);
 ALTER TABLE public.barako_ai_embedding_vectors_768 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.barako_ai_embedding_vectors_768 FORCE ROW LEVEL SECURITY;
 CREATE POLICY marten_tenant_isolation ON public.barako_ai_embedding_vectors_768 USING (tenant_id = current_setting('app.tenant_id', true)) WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
@@ -295,11 +294,11 @@ echo "same"
 
 VECTORS_AFTER=$(psql_q "select count(*) from $VECTOR_TABLE;")
 [ "$VECTORS_AFTER" = "$VECTORS_BEFORE" ] || fail "vector rows: $VECTORS_BEFORE before, $VECTORS_AFTER after"
-[ "$(psql_q "select count(*) from pg_indexes where indexname = 'barako_ai_embedding_vectors_768_embedding_hnsw';")" = 1 ] \
-    || fail "the HNSW index on the vectors table did not come back with the restore"
+[ "$(psql_q "select count(*) from pg_indexes where indexname = 'barako_ai_embedding_vectors_768_tenant_type_idx';")" = 1 ] \
+    || fail "the tenant and type index on the vectors table did not come back with the restore"
 [ -n "$(psql_q "select 1 from pg_policies where tablename = 'barako_ai_embedding_vectors_768' and policyname = 'marten_tenant_isolation';")" ] \
     || fail "the tenant policy on the vectors table did not come back with the restore"
-echo "$VECTORS_AFTER vector row, its HNSW index and its policy"
+echo "$VECTORS_AFTER vector row, its index and its policy"
 
 CONTENT_AFTER=$(psql_q "select count(*) from public.mt_doc_contents;")
 USERS_AFTER=$(psql_q "select count(*) from public.mt_doc_users;")

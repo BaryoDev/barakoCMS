@@ -134,16 +134,14 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
         values.Should().Contain(type).And.Contain(new AiOptions().EmbeddingModel);
         values.Should().Contain("3", "the limit is a parameter of the statement");
         // Marten numbers the placeholders, so the limit is the last parameter and not a literal.
-        texts[0].Should().MatchRegex(@"ORDER BY \(e\.embedding OPERATOR\(public\.<=>\) CAST\(\$\d+ AS public\.vector\)\) LIMIT \$\d+\z",
-            "the ordering by distance and the limit are in the statement, and the limit is a parameter");
+        texts[0].Should().MatchRegex(@"ORDER BY \(e\.embedding OPERATOR\(public\.<=>\) CAST\(\$\d+ AS public\.vector\)\), e\.id LIMIT \$\d+\z",
+            "the ordering by distance then id and the limit are in the statement, and the limit is a parameter");
         texts[0].Should().NotContain(type, "no request value is part of the text");
         texts[0].Should().NotContain("photovoltaic");
 
         logger.RawCommands.Should().NotContain(c => c.Sql.Contains("mt_doc_content_embeddings"),
             "the stored vectors are not read into the application");
-        logger.RawCommands.Any(c =>
-                c.Parameters.Any(p => Equals(p.Value, "hnsw.iterative_scan")) && c.Parameters.Any(p => Equals(p.Value, "strict_order")))
-            .Should().BeTrue("an index scan with a filter keeps going until the limit is filled");
+        logger.RawCommands.Should().NotContain(c => c.Sql.Contains("set_config"), "no setting is sent before the statement");
     }
 
     [Theory]
@@ -396,6 +394,30 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
         // One batch is one transaction, so the document upserts and the row writes are in one save.
         var batches = logger.RawCommands.Where(c => c.Sql.Contains("barako_ai_embedding_vectors_128") && c.Sql.Contains("ON CONFLICT")).ToList();
         batches.Should().HaveCount(entries.Count);
+    }
+
+    [Fact]
+    public async Task Entries_at_the_same_distance_come_back_in_id_order_on_every_run()
+    {
+        var (host, admin, _) = await ReadyHostAsync();
+        var type = NewType();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var twins = await SeedAsync(
+            store, StorageConstants.DefaultTenantId, type,
+            Enumerable.Range(0, 6).Select(i => ($"twin-{i}", Words)).Append(("coffee", "espresso beans roast grinder barista")).ToArray());
+        await IndexAsync(admin, type);
+        var vector = (await new FakeEmbeddingClient().EmbedAsync(Words, Ct))!;
+        var expected = twins.Where(t => t.Data["Slug"].ToString()!.StartsWith("twin-"))
+            .Select(t => t.Id).OrderBy(id => id.ToString("D"), StringComparer.Ordinal).ToList();
+
+        for (var run = 0; run < 2; run++)
+        {
+            await using var session = store.LightweightSession(StorageConstants.DefaultTenantId);
+            var hits = await VectorQuery.RankAsync(session, host.Services.GetRequiredService<VectorSearch>().ReadySql!, type, new AiOptions().EmbeddingModel, vector, 10, null, Ct);
+
+            hits.Take(6).Select(h => h.Id).Should().Equal(expected, "six rows at one distance come back in id order");
+            hits.Take(6).Select(h => h.Distance).Distinct().Should().HaveCount(1, "they really are at the same distance");
+        }
     }
 
     [Fact]

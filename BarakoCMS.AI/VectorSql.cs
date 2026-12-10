@@ -66,8 +66,6 @@ internal sealed partial class VectorSql
 
     public string Table => $"{_content}.{TableName}";
 
-    public string HnswIndexName => TableName + "_embedding_hnsw";
-
     private string TypeIndexName => TableName + "_tenant_type_idx";
 
     private string Vector => $"{_ext}.vector";
@@ -95,21 +93,10 @@ internal sealed partial class VectorSql
     public string CreateTypeIndex =>
         $"CREATE INDEX IF NOT EXISTS {TypeIndexName} ON {Table} (tenant_id, content_type)";
 
-    public string CreateHnswIndex =>
-        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {HnswIndexName} ON {Table} USING hnsw (embedding {_ext}.vector_cosine_ops)";
-
-    public string DropHnswIndex => $"DROP INDEX CONCURRENTLY IF EXISTS {_content}.{HnswIndexName}";
-
     /// <summary>The length of the <c>embedding</c> column (<c>atttypmod</c>), or no row when the table is missing. One parameter: <c>schema.table</c>.</summary>
     public const string ReadColumnLength =
         "SELECT a.atttypmod FROM pg_attribute a "
         + "WHERE a.attrelid = to_regclass(@table) AND a.attname = 'embedding' AND NOT a.attisdropped";
-
-    /// <summary>Whether the HNSW index exists and is valid. Parameters: <c>schema</c>, <c>name</c>. No row when it does not exist.</summary>
-    public const string ReadIndexValid =
-        "SELECT i.indisvalid FROM pg_index i "
-        + "JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
-        + "WHERE n.nspname = @schema AND c.relname = @name";
 
     /// <summary>The schema pgvector is in and its version. No row when it is not installed.</summary>
     public const string ReadExtension =
@@ -277,7 +264,7 @@ internal sealed partial class VectorSql
 
         return sql
             .Append($"AND {distance} <= ? ")
-            .Append($"ORDER BY {CosineDistance("e.embedding", QueryVector)} LIMIT ?")
+            .Append($"ORDER BY {CosineDistance("e.embedding", QueryVector)}, e.id LIMIT ?")
             .ToString();
     }
 

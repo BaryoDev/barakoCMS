@@ -174,7 +174,7 @@ response cap, and a webhook response body read has a deadline.
 ([#621](https://github.com/BaryoDev/barakoCMS/issues/621)).** A host on the pgvector image with the AI
 module on makes `barako_ai_embedding_vectors_768` after start and copies the stored embeddings into
 it. Nothing about the routes or responses changes, and a host without the extension keeps ranking in
-the application. If your embedding model does not make 768 values, nothing breaks: search and indexing
+the application. The ranking is exact and no approximate index is built in this release. If your embedding model does not make 768 values, nothing breaks: search and indexing
 keep using the stored documents, as before, until you set `Modules:AI:EmbeddingDimensions` to the
 model's length and restart. That is enough, because the copy at start takes the stored documents of
 that length. Index a type again only if you changed the model. See

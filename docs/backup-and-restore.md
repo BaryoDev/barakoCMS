@@ -168,7 +168,7 @@ warning when the dump's header has `vector` in `public`. Before taking the backu
 `ALTER EXTENSION vector SET SCHEMA extensions;` on the source, after the owner job has run there so the schema exists.
 
 With the AI module on a pgvector database, the dump holds `barako_ai_embedding_vectors_<N>`: its
-`extensions.vector(N)` column, its HNSW index and its tenant policy. They restore the same way, as long
+`extensions.vector(N)` column, its tenant and type index and its tenant policy. They restore the same way, as long
 as the owner job installed `vector` before the restore. `scripts/restore-check.sh` runs on the pgvector
 image and proves it with a row, the index and the policy. Without the owner job's `vector` the restore
 fails on that table, which is the failure to fix by running the job, not by editing the dump. The

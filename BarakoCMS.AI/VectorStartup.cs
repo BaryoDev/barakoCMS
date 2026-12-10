@@ -18,9 +18,9 @@ namespace BarakoCMS.AI;
 /// </summary>
 /// <remarks>
 /// The steps, each safe to run again: read the extension, take an advisory lock so two nodes starting
-/// together do not both build, make the table for the configured dimension and its tenant policy, copy the
-/// embeddings stored as documents into it, then build the HNSW index without blocking writes. Search
-/// switches to the database when the copy is done and keeps working without the index, only slower.
+/// together do not both copy, make the table for the configured dimension, its tenant and type index and its
+/// tenant policy, then copy the embeddings stored as documents into it. Search switches to the database when
+/// the copy is done. No approximate index is built: ranking is exact.
 /// A failure at any step is logged as a warning and leaves search ranking in the application, as before.
 /// </remarks>
 internal sealed class VectorStartup(
@@ -30,7 +30,7 @@ internal sealed class VectorStartup(
     VectorSearch search,
     ILogger<VectorStartup> logger)
 {
-    /// <summary>pgvector 0.8.0 added iterative index scans, which a filtered HNSW search needs to return enough rows.</summary>
+    /// <summary>The oldest pgvector version the module is tested with.</summary>
     internal static readonly Version MinimumExtensionVersion = new(0, 8, 0);
 
     /// <summary>The advisory lock key of the start step, the same on every node.</summary>
@@ -91,8 +91,8 @@ internal sealed class VectorStartup(
         {
             search.Set(VectorSearchState.Unavailable);
             logger.LogInformation(
-                "Vector search in the database is unavailable: pgvector {Version} is installed and 0.8.0 or later is needed, so semantic "
-                + "search ranks in the application. A new {Image} image does not update the extension in an existing database: run ALTER EXTENSION vector UPDATE as the owner.",
+                "Vector search in the database is unavailable: pgvector {Version} is installed and 0.8.0 is the oldest version the module is tested with, so "
+                + "semantic search ranks in the application. A new {Image} image does not update the extension in an existing database: run ALTER EXTENSION vector UPDATE as the owner.",
                 version, VectorExtensionCheck.Image);
             return;
         }
@@ -139,11 +139,9 @@ internal sealed class VectorStartup(
         logger.LogInformation(
             "Vector search in the database is ready: {Converted} of {Scanned} stored embeddings were copied into {Table}.",
             result.Converted, result.Scanned, sql.Table);
-
-        await BuildIndexAsync(sql, ct);
     }
 
-    /// <summary>True for pgvector 0.8.0 and later. Compared as numbers, so 0.10.0 is later than 0.8.0.</summary>
+    /// <summary>True for pgvector 0.8.0 and later, the oldest version the module is tested with. Compared as numbers, so 0.10.0 is later than 0.8.0.</summary>
     internal static bool IsSupported(string? extensionVersion)
     {
         if (string.IsNullOrWhiteSpace(extensionVersion))
@@ -235,7 +233,7 @@ internal sealed class VectorStartup(
 
     private static async Task ExecuteAsync(NpgsqlConnection connection, string statement, CancellationToken ct)
     {
-        // A first index build over many rows can run past the default 30 seconds.
+        // The default 30 seconds is too short for a statement over a large table.
         await using var command = new NpgsqlCommand(statement, connection) { CommandTimeout = 0 };
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -298,38 +296,6 @@ internal sealed class VectorStartup(
             }
 
             cursor = parts[0];
-        }
-    }
-
-    /// <summary>
-    /// Builds the HNSW index without blocking writes, dropping one an interrupted build left invalid. A failure
-    /// is a warning: search is exact without the index, so it is slower and not wrong.
-    /// </summary>
-    private async Task BuildIndexAsync(VectorSql sql, CancellationToken ct)
-    {
-        try
-        {
-            await using var connection = store.Storage.Database.CreateConnection();
-            await connection.OpenAsync(ct);
-
-            await using (var check = new NpgsqlCommand(VectorSql.ReadIndexValid, connection))
-            {
-                check.Parameters.AddWithValue("schema", sql.Schema);
-                check.Parameters.AddWithValue("name", sql.HnswIndexName);
-                if (await check.ExecuteScalarAsync(ct) is false)
-                {
-                    logger.LogInformation("The HNSW index {Index} was left invalid by an interrupted build, so it is built again.", sql.HnswIndexName);
-                    await ExecuteAsync(connection, sql.DropHnswIndex, ct);
-                }
-            }
-
-            await ExecuteAsync(connection, sql.CreateHnswIndex, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(ex,
-                "The HNSW index on {Table} could not be built. Search is exact without it, only slower on a large type. "
-                + "It is tried again at the next start.", sql.Table);
         }
     }
 }

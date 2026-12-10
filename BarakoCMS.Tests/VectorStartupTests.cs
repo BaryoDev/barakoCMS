@@ -100,30 +100,34 @@ public class VectorStartupTests(IntegrationTestFixture factory)
             "select schemaname || '.' || tablename from pg_tables where tablename = 'barako_ai_embedding_vectors_128'")).Should().Be(Table);
         (await ScalarAsync<int>(Connection, "select a.atttypmod from pg_attribute a where a.attrelid = to_regclass('" + Table + "') and a.attname = 'embedding'"))
             .Should().Be(Dimensions);
-        (await ScalarAsync<bool>(Connection,
-            "select i.indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname = 'barako_ai_embedding_vectors_128_embedding_hnsw'"))
-            .Should().BeTrue("the HNSW index is built and valid");
-        (await ScalarAsync<string>(Connection,
-            "select indexdef from pg_indexes where indexname = 'barako_ai_embedding_vectors_128_embedding_hnsw'"))
-            .Should().Contain("USING hnsw").And.Contain("vector_cosine_ops");
         (await ScalarAsync<long>(Connection, "select count(*) from pg_indexes where tablename = 'barako_ai_embedding_vectors_128'"))
-            .Should().Be(3, "the primary key, the tenant and type index, and the HNSW index, none of them twice");
+            .Should().Be(2, "the primary key and the tenant and type index, none of them twice");
     }
 
     [Fact]
-    public async Task An_index_a_build_left_invalid_is_dropped_and_built_again()
+    public async Task The_start_step_makes_no_index_but_the_primary_key_and_the_tenant_and_type_index()
     {
         await FreshAsync(Connection);
         var host = Host(factory);
-        await StartAsync(host.Services);
-        await ExecuteAsync(Connection,
-            "update pg_index set indisvalid = false where indexrelid = 'public.barako_ai_embedding_vectors_128_embedding_hnsw'::regclass");
 
         await StartAsync(host.Services);
 
-        (await ScalarAsync<bool>(Connection,
-            "select i.indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname = 'barako_ai_embedding_vectors_128_embedding_hnsw'"))
-            .Should().BeTrue();
+        var names = new List<string>();
+        await using (var connection = new NpgsqlConnection(Connection))
+        {
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(
+                "select indexname from pg_indexes where tablename = 'barako_ai_embedding_vectors_128' order by indexname", connection);
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                names.Add(reader.GetString(0));
+            }
+        }
+
+        names.Should().Equal(
+            ["barako_ai_embedding_vectors_128_pkey", "barako_ai_embedding_vectors_128_tenant_type_idx"],
+            "ranking is exact, so no approximate index is built");
     }
 
     [Fact]
