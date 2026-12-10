@@ -595,12 +595,12 @@ the same save, so a host without the extension loses nothing. A vector whose len
 `EmbeddingDimensions` is stored as a document only, and the log says so once per request.
 
 `POST /api/ai/index/{type}` indexes the first 500 entries of a type by id and answers `"more": true` when there are
-others. `POST /api/ai/reindex` indexes every entry of a type, or of every type with `{}`, in the background: it
+others. `POST /api/ai/reindex` indexes the entries of a type, or of every type with `{}`, in the background: it
 answers 202 with a job, reads 50 entries at a time after a cursor, commits each batch with the cursor, and goes on
-from the cursor after a failure or a restart. One reindex runs per tenant. A request for what the running job does
-answers 200 with that job, and any other request answers 409. `GET /api/ai/reindex/{id}` shows the job and
+from the cursor after a failure or a restart. It indexes each Published, Public entry it reaches once and none twice. An entry created or published at an id the job has already passed is not read, so start another reindex for it. An entry with no public text is skipped and counted. One reindex runs per tenant. A request for what the running job does
+answers 200 with that job, and any other request answers 409. A job that has not moved for 30 minutes no longer holds the place: the next start marks it failed and begins a new one, and until a start does, its state still reads running or queued. `GET /api/ai/reindex/{id}` shows the job and
 `GET /api/ai/index/{type}` shows, per model, how many entries of the type have a vector, how many were edited
-since, and how many have none. All three need `manage_search_index`. The jobs are rows of `mt_doc_ai_reindex_jobs`,
+since, and how many have none, and whether search ranks in the database or in the application. All three need `manage_search_index`. The jobs are rows of `mt_doc_ai_reindex_jobs`,
 which `db-migrate` makes from `migrations/6.0.0/ai-reindex-jobs.sql`, and `rollback-ai-reindex-jobs.sql` drops it
 and loses only the status of reindexes still kept. The `ContentEmbedding` document is still written next to the row.
 
@@ -610,7 +610,7 @@ documents, and indexing stores them. It does not use the table until you set
 `Modules:AI:EmbeddingDimensions` to the model's length and restart. That is enough: the copy in step 3
 takes the stored documents of that length, so nothing is indexed again. Index a type again only when the
 embedding model changed, because the stored vectors are the old model's. A search of a type whose
-vectors are of another model, with the same length, answers 409 and says to reindex. The 409 clears when a reindex of the type has finished, since the rows then carry the configured model.
+vectors are all of another model, with the same length, answers 409 and says to reindex. The 409 clears as soon as one entry of the type has a vector of the configured model. While a reindex runs, entries not yet indexed again are left out of the results, so read the `otherModel` count in `GET /api/ai/index/{type}`.
 
 The table has a vector column, and `pg_dump` and the restore carry it.
 `scripts/restore-check.sh` restores a database with one. The `db-assert` and `db-migrate` commands do

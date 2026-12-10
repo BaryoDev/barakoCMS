@@ -13,7 +13,8 @@ namespace BarakoCMS.AI.Features;
 /// </summary>
 /// <remarks>
 /// Answers 202 with the job and a link to read it. The job walks entries by id in batches that each commit with their
-/// cursor, so it misses none and indexes none twice, and a stopped job goes on from where it stopped. One reindex runs
+/// cursor, so it indexes none twice, and a stopped job goes on from where it stopped. An entry created or published at an id
+/// the job has already passed is not read. One reindex runs
 /// per tenant: a request for what the running job already does is answered with that job (200, <c>joined</c>), and a
 /// request for anything else is refused with 409. It writes the same vectors as <c>POST /api/ai/index/{type}</c>, which
 /// stays as the quick form for the first 500 entries of a type.

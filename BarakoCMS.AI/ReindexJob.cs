@@ -5,7 +5,7 @@ public enum ReindexJobState
     /// <summary>Started and waiting for a worker.</summary>
     Queued,
 
-    /// <summary>A worker has indexed at least one batch, or is working on the first.</summary>
+    /// <summary>At least one batch has been indexed.</summary>
     Running,
 
     /// <summary>Every visible entry of the type, or of every type, was read.</summary>
@@ -45,7 +45,7 @@ public sealed class ReindexJob
     /// <summary>The embedding model at the start. Each batch writes the model the host is configured with at that time.</summary>
     public string Model { get; set; } = string.Empty;
 
-    /// <summary>Published, Public entries of the types, counted when the job started. Entries made since are read too, so this is a guide.</summary>
+    /// <summary>Published, Public entries of the types, counted when the job started. Entries made since are read only when their id is after the job's cursor, so this is a guide.</summary>
     public int Total { get; set; }
 
     /// <summary>Entries embedded and stored.</summary>

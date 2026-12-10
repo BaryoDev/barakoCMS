@@ -15,9 +15,9 @@ public sealed record IndexResponse(string Type, int Indexed, int Skipped)
 /// <summary>
 /// POST /api/ai/index/{type} — (re)build the vector index for a content type in the current tenant.
 /// Embeds each Published, document-Public entry from its Public fields only, the first 500 by id. Admin-only,
-/// since it drives the embedding backend. Returns how many were indexed vs skipped (skips mean the backend was
-/// unreachable for that item), and whether the type has more entries than that: <c>POST /api/ai/reindex</c> is
-/// the route that walks every entry.
+/// since it drives the embedding backend. Returns how many were indexed vs skipped (skips mean the backend gave
+/// no vector for that item, or it has no public text), and whether the type has more entries than that: <c>POST /api/ai/reindex</c> is
+/// the route that walks them all.
 /// Each vector is written as a <see cref="ContentEmbedding"/> document and, when the database has pgvector, as
 /// a row of the vectors table in the same save.
 /// </summary>

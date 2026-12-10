@@ -21,7 +21,7 @@ public sealed class ReindexJobResponse
     /// <summary>The embedding model the host was configured with when the job started.</summary>
     public string Model { get; set; } = string.Empty;
 
-    /// <summary>Published, Public entries the job was going to read when it started. A guide: entries made since are read too.</summary>
+    /// <summary>Published, Public entries the job was going to read when it started. A guide: entries made since are read only when their id is after the job's cursor.</summary>
     public int Total { get; set; }
 
     /// <summary>Entries embedded and stored so far.</summary>
@@ -102,8 +102,8 @@ public sealed class IndexStatusResponse
     public int NotIndexed { get; set; }
 
     /// <summary>
-    /// Entries whose vector was made with another model than the configured one. Search of the type answers 409 until
-    /// they are indexed again. Always 0 when the host stores no model.
+    /// Entries whose vector was made with another model than the configured one. Search leaves them out, and answers 409
+    /// only while no entry of the type has a vector of the configured model. Always 0 when the host stores no model.
     /// </summary>
     public int OtherModel { get; set; }
 
