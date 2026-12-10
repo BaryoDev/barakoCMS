@@ -93,7 +93,7 @@ internal sealed partial class ModuleCatalogue
     {
         if (option is null || !IsOptionValue(option.Value))
         {
-            return $"an option value of {where} must be 1 to {MaxScreenOptionValueLength} characters with no control, format or separator characters";
+            return $"an option value of {where} must be 1 to {MaxScreenOptionValueLength} characters with no control, format, line separator or paragraph separator characters";
         }
 
         return IsPlainText(option.Label)

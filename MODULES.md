@@ -302,8 +302,8 @@ without free-form layout.
   The console shows the label in place of the raw value of a cell, and offers the options as the choices
   of a form field. Only on a `string`, `int` or `choice` field, and not on a field a chart plots or a
   table totals (the `XField` of a chart may have them). At most 50 in a list and 200 in a screen, fields
-  and parameter choices together. A `Value` is 1 to 40 characters with no control or format
-  characters and is unique in its list. On an `int` field it is an integer without a plus sign or
+  and parameter choices together. A `Value` is 1 to 40 characters with no control, format, line
+  separator or paragraph separator characters and is unique in its list. On an `int` field it is an integer without a plus sign or
   leading zeros. The console matches the cell's JSON text to `Value` ordinal (`0` to `"0"`, `true` to
   `"true"`), and a cell with no match shows its raw value. A `Label` is 1 to 60 characters of plain text.
 - `Parameters` on a screen: up to 8 of `ModuleScreenParameter(Name, Type, Label)` with `Default`,

@@ -5,7 +5,7 @@ namespace barakoCMS.Modules;
 /// for it.
 /// </summary>
 /// <param name="Value">
-/// Text of 1 to 40 characters with no control, format or separator characters. It is the cell's JSON
+/// Text of 1 to 40 characters with no control, format, line separator or paragraph separator characters. It is the cell's JSON
 /// text: the console compares <c>0</c> to <c>"0"</c>, <c>true</c> to <c>"true"</c> and a string to
 /// itself, ordinal, and a cell with no match shows its raw value. On an <c>int</c> field a value must
 /// be an integer written without a plus sign or leading zeros. Unique within the list.
