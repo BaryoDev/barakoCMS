@@ -32,13 +32,16 @@ public sealed class AiOptions
     public const int DefaultSemanticSearchScanLimit = 1000;
 
     /// <summary>
-    /// Most embeddings one semantic search reads for a type. The endpoint is anonymous, so this is what
-    /// bounds the memory a caller can make one request cost. When a type holds more, the search ranks
-    /// only this many and the response sets <c>truncated</c>, since a better match may sit outside them.
-    /// It bounds the in-memory path only: with pgvector the database ranks and there is no scan to bound,
-    /// and it still caps how many entries a <c>filter[...]</c> may match.
+    /// Most embeddings the in-application ranking reads for a type. That path runs on a host without pgvector
+    /// 0.8.0 or later, before the vectors table is ready, and for a query vector of another length than
+    /// <see cref="EmbeddingDimensions"/>. When a type holds more, it ranks only this many and the response sets
+    /// <c>truncated</c>, since a better match may sit outside them.
+    /// With pgvector the database ranks every entry of the tenant and type, whatever this is set to, and the cost
+    /// of a search grows with how many there are; <see cref="SemanticSearchTimeoutSeconds"/> and the two
+    /// concurrency settings below bound that instead. On either path this still caps how many entries a
+    /// <c>filter[...]</c> may match.
     /// The default is twice the 500 entries one index run writes, so a type indexed that way is still
-    /// searched whole, and at 768 dimensions a full scan stays near 8 MB.
+    /// searched whole, and at 768 dimensions a full in-application scan stays near 8 MB.
     /// </summary>
     public int SemanticSearchScanLimit { get; set; } = DefaultSemanticSearchScanLimit;
 
@@ -48,6 +51,35 @@ public sealed class AiOptions
     public int SemanticSearchPermitLimit { get; set; } = 60;
 
     public int SemanticSearchWindowSeconds { get; set; } = 60;
+
+    public const int DefaultSemanticSearchTimeoutSeconds = 5;
+
+    /// <summary>The most seconds one database ranking statement may run, 1 to 300. Set on that statement only.</summary>
+    /// <remarks>
+    /// A search that runs past it is cancelled in the database and answers 503. The host's connection
+    /// string allows a command 30 seconds unless it says otherwise, which is too long to hold a connection
+    /// for one anonymous search. The in-application path is not covered.
+    /// </remarks>
+    public int SemanticSearchTimeoutSeconds { get; set; } = DefaultSemanticSearchTimeoutSeconds;
+
+    public const int MaxSemanticSearchTimeoutSeconds = 300;
+
+    public const int DefaultSemanticSearchMaxConcurrentPerTenant = 2;
+
+    public const int DefaultSemanticSearchMaxConcurrent = 8;
+
+    /// <summary>
+    /// Most searches of one tenant that may be embedding or ranking in the database at once. The next one
+    /// answers 429 at once, before any model call. Counted per host process, not across instances.
+    /// </summary>
+    public int SemanticSearchMaxConcurrentPerTenant { get; set; } = DefaultSemanticSearchMaxConcurrentPerTenant;
+
+    /// <summary>
+    /// Most searches of every tenant together that may be embedding or ranking in the database at once, per host
+    /// process. The database pool a process draws from holds 100 connections unless the connection string
+    /// says otherwise, and every other request shares it.
+    /// </summary>
+    public int SemanticSearchMaxConcurrent { get; set; } = DefaultSemanticSearchMaxConcurrent;
 
     public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(EmbeddingBaseUrl);
 

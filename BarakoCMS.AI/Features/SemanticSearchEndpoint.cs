@@ -5,7 +5,10 @@ using FastEndpoints;
 using Marten;
 // RequireRateLimiting lives here; this project is not a Web SDK project, so it is not implicitly used.
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace BarakoCMS.AI.Features;
 
@@ -14,8 +17,11 @@ public sealed record SemanticHit(string ContentType, string? Slug, string Title,
 public sealed record SemanticResponse(IReadOnlyList<SemanticHit> Results, int Count, string Query)
 {
     /// <summary>
-    /// True when the type holds more embeddings than <see cref="AiOptions.SemanticSearchScanLimit"/>, so
-    /// only part of it was ranked and a better match may exist outside that part.
+    /// True when only part of what matched was ranked, so a better match may exist outside that part. The
+    /// in-application ranking sets it when the type holds more embeddings than
+    /// <see cref="AiOptions.SemanticSearchScanLimit"/>. A <c>filter[...]</c> sets it, on either path, when
+    /// more entries match than that. The database ranks every entry of the tenant and type and never sets
+    /// it for a search without a filter.
     /// </summary>
     public bool Truncated { get; init; }
 }
@@ -29,6 +35,8 @@ public sealed record SemanticResponse(IReadOnlyList<SemanticHit> Results, int Co
 /// vectors are read, a bounded number, and ranked in memory as before.
 /// Anonymous and cacheable; the literal "semantic" segment wins over the {slug} route. Takes the
 /// delivery list's <c>filter[field][op]=value</c> parameters, applied before ranking.
+/// A search that cannot get a place among the ones ranking answers 429, and one whose database ranking runs
+/// past <see cref="AiOptions.SemanticSearchTimeoutSeconds"/> answers 503, both with Retry-After and neither cached.
 /// </summary>
 public class SemanticSearchEndpoint(
     IQuerySession session,
@@ -38,6 +46,13 @@ public class SemanticSearchEndpoint(
     internal const int MaxQueryLength = 500;
 
     private const double Floor = 0.4; // ignore weak matches so an unrelated query returns nothing
+
+    // A ranking that ran out of time says the database is slow, so a client is asked to wait longer than
+    // for a refused place, which frees up as soon as another search finishes.
+    internal const int TimeoutRetryAfterSeconds = 30;
+    internal const int BusyRetryAfterSeconds = 1;
+    internal const string TimeoutMessage = "The search took too long. Please try again later.";
+    internal const string BusyMessage = "Too many searches are running. Please try again later.";
 
     public override void Configure()
     {
@@ -79,31 +94,66 @@ public class SemanticSearchEndpoint(
 
         if (q.Length < 2 || !embed.IsConfigured) { await Send.OkAsync(empty, ct); return; }
 
-        var queryVector = await embed.EmbedAsync(q, ct);
-        if (queryVector is null) { await Send.OkAsync(empty, ct); return; }
-
-        var scanLimit = Math.Clamp(Resolve<IOptions<AiOptions>>().Value.SemanticSearchScanLimit, 1, int.MaxValue - 1);
-        var matched = await MatchingIdsAsync(type, filter, scanLimit, ct);
-        if (matched.Ids is { Length: 0 })
+        // Read once, so the place taken below and the path chosen after the embedding agree. Only a search that
+        // may rank in the database takes a place: the in-application path reads a bounded number of rows.
+        // Taken before the embedding call, so a refused search costs neither a model call nor a connection.
+        var sql = Resolve<VectorSearch>().ReadySql;
+        var place = sql is null ? null : Resolve<SemanticRankingGate>().TryEnter(session.TenantId);
+        if (sql is not null && place is null)
         {
-            SetCache(type, []);
-            await Send.OkAsync(empty, ct);
+            await RefuseAsync(StatusCodes.Status429TooManyRequests, BusyRetryAfterSeconds, BusyMessage, ct);
             return;
         }
 
+        // Every path out gives the place back before it sends, so the next search is not refused by one that
+        // has already answered, and the finally covers an exception.
+        try
+        {
+            await EmbedAndRankAsync(new Ask(type, q, def, limit, filter), sql, place, ct);
+        }
+        finally
+        {
+            place?.Dispose();
+        }
+    }
+
+    private sealed record Ask(string Type, string Query, ContentTypeDefinition Def, int Limit, IPublicContentFilter Filter);
+
+    private async Task EmbedAndRankAsync(Ask ask, VectorSql? sql, SemanticRankingGate.Place? place, CancellationToken ct)
+    {
+        var queryVector = await embed.EmbedAsync(ask.Query, ct);
+        if (queryVector is null)
+        {
+            place?.Dispose();
+            await Send.OkAsync(new SemanticResponse(Array.Empty<SemanticHit>(), 0, ask.Query), ct);
+            return;
+        }
+
+        var scanLimit = Math.Clamp(Resolve<IOptions<AiOptions>>().Value.SemanticSearchScanLimit, 1, int.MaxValue - 1);
+        var matched = await MatchingIdsAsync(ask.Type, ask.Filter, scanLimit, ct);
+        if (matched.Ids is { Length: 0 })
+        {
+            place?.Dispose();
+            SetCache(ask.Type, []);
+            await Send.OkAsync(new SemanticResponse(Array.Empty<SemanticHit>(), 0, ask.Query), ct);
+            return;
+        }
+
+        var search = new Search(ask.Type, ask.Query, ask.Def, ask.Limit, queryVector);
+
         // Only a query the table can hold goes to the database. A host whose model makes vectors of another
         // length than Modules:AI:EmbeddingDimensions keeps ranking the stored documents here, as it did before.
-        if (Resolve<VectorSearch>().ReadySql is { } sql && queryVector.Length == sql.Dimensions && VectorQuery.IsUsable(queryVector))
+        if (sql is not null && queryVector.Length == sql.Dimensions && VectorQuery.IsUsable(queryVector))
         {
-            await RankInDatabaseAsync(sql, new Search(type, q, def, limit, queryVector), matched, ct);
+            await RankInDatabaseAsync(sql, search, matched, place, ct);
+            return;
         }
-        else
-        {
-            // The in-memory path stays for a host with no pgvector, one older than 0.8.0, the time before the
-            // table is ready, and vectors of another length than the table. It reads a bounded number of
-            // rows, as #620 made it.
-            await RankInMemoryAsync(new Search(type, q, def, limit, queryVector), matched, scanLimit, ct);
-        }
+
+        // The in-memory path stays for a host with no pgvector, one older than 0.8.0, the time before the
+        // table is ready, and vectors of another length than the table. It reads a bounded number of
+        // rows, as #620 made it.
+        place?.Dispose();
+        await RankInMemoryAsync(search, matched, scanLimit, ct);
     }
 
     private sealed record Search(string Type, string Query, ContentTypeDefinition Def, int Limit, float[] Vector);
@@ -136,18 +186,36 @@ public class SemanticSearchEndpoint(
         return new Matched([.. matching.Take(scanLimit)], matching.Count > scanLimit);
     }
 
-    private async Task RankInDatabaseAsync(VectorSql sql, Search search, Matched matched, CancellationToken ct)
+    private async Task RankInDatabaseAsync(
+        VectorSql sql, Search search, Matched matched, SemanticRankingGate.Place? place, CancellationToken ct)
     {
         var options = Resolve<IOptions<AiOptions>>().Value;
         List<VectorHit> hits;
 
         // A session of its own for the one ranking statement, disposed before the reads below, so the
-        // ranking and the reads never hold two connections at once.
-        await using (var ranking = Resolve<ISessionFactory>().OpenSession())
+        // ranking and the reads never hold two connections at once. Its command timeout is the setting and
+        // applies to nothing else: Npgsql then sends a cancel request for the statement and keeps the
+        // connection, and a ranking that ran out of time is told apart from a client that left below.
+        try
         {
+            await using var ranking = Resolve<IDocumentStore>().LightweightSession(
+                new Marten.Services.SessionOptions { TenantId = session.TenantId, Timeout = options.SemanticSearchTimeoutSeconds });
             hits = await VectorQuery.RankAsync(
                 ranking, sql, search.Type, options.EmbeddingModel, search.Vector, search.Limit, matched.Ids, ct);
         }
+        catch (Exception ex) when (!ct.IsCancellationRequested && RanOutOfTime(ex))
+        {
+            place?.Dispose();
+
+            // Neither the exception nor its message is logged: Marten puts the statement and its values in it.
+            Logger.LogWarning(
+                "A semantic search ranking ran past {Seconds} seconds for tenant {Tenant}, type {Type}.",
+                options.SemanticSearchTimeoutSeconds, session.TenantId, search.Type);
+            await RefuseAsync(StatusCodes.Status503ServiceUnavailable, TimeoutRetryAfterSeconds, TimeoutMessage, ct);
+            return;
+        }
+
+        place?.Dispose();
 
         if (hits.Count == 0 && await VectorQuery.NeedsReindexAsync(session, sql, search.Type, options.EmbeddingModel, ct))
         {
@@ -159,6 +227,35 @@ public class SemanticSearchEndpoint(
         }
 
         await RespondAsync(search, hits.Select(h => (h.Id, h.Score)).ToList(), matched.Truncated, ct);
+    }
+
+    /// <summary>
+    /// A statement that ran out of its command timeout, whether Npgsql ended it (a timeout inside an
+    /// <see cref="NpgsqlException"/>, which Marten wraps) or the server did (<c>57014</c>). The caller checks first that
+    /// the client has not gone: a cancelled request ends the statement the same way.
+    /// </summary>
+    private static bool RanOutOfTime(Exception exception)
+    {
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is TimeoutException or PostgresException { SqlState: PostgresErrorCodes.QueryCanceled })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Answers a search that was not run, with a fixed text that carries no query and no row. It is not cached
+    /// anywhere, and a client is told when to come back.
+    /// </summary>
+    private async Task RefuseAsync(int status, int retryAfterSeconds, string message, CancellationToken ct)
+    {
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await Send.StringAsync(message, status, "text/plain; charset=utf-8", ct);
     }
 
     private async Task RankInMemoryAsync(Search search, Matched matched, int scanLimit, CancellationToken ct)
