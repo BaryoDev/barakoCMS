@@ -25,11 +25,11 @@
   </ItemGroup>
 
   <ItemGroup Label="Persistence and storage">
-    <PackageVersion Include="Marten" Version="9.64.0" />
+    <PackageVersion Include="Marten" Version="10.0.0" />
     <!-- Marten 9 already brings JasperFx transitively; referenced explicitly because the host
          calls RunJasperFxCommands for the db-patch / db-assert / db-apply schema commands, and a
          compile-time dependency should not rest on someone else's dependency graph. -->
-    <PackageVersion Include="JasperFx" Version="2.102.0" />
+    <PackageVersion Include="JasperFx" Version="3.24.0" />
     <!-- Durable work behind IDurableOutbox (#965). Used only from barakoCMS/Infrastructure/Jobs/,
          and only switched on by Jobs:Wolverine:Enabled. Brings its Postgres envelope storage. -->
     <PackageVersion Include="WolverineFx.Marten" Version="6.68.1" />

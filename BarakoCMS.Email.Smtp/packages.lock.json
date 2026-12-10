@@ -51,8 +51,8 @@
       },
       "FastExpressionCompiler": {
         "type": "Transitive",
-        "resolved": "5.4.1",
-        "contentHash": "nqMykMspK5cQd35Y8ulQzAujxCcCwZVUne32pC5xNpXqrbPCuKOPMWkKHJ3LveAZPm6dsVvump0TJ1SZ9RzfTQ=="
+        "resolved": "6.0.0",
+        "contentHash": "EvY3eiWFnSYAUd4F4zvt3VTe8z75XxfqEUW3Fp2SsM1El4rfSNzah49/DLk6VlkL5yOLHZXf6XL19HQrcgTDxg=="
       },
       "FluentValidation": {
         "type": "Transitive",
@@ -66,10 +66,10 @@
       },
       "JasperFx.Events": {
         "type": "Transitive",
-        "resolved": "2.102.0",
-        "contentHash": "xDAgHYqNwiX4+S6gnevMNhLjI03NRUb2gGqIpAHTd0CXcprcqGb4nivvExHgPoAEh5H0HFNJvn6fVjNGrhhSZg==",
+        "resolved": "3.24.0",
+        "contentHash": "+pRpSO0/SauQx7o8XFVlyYNdbP3IKN/hMPH20/v4YEBFAwQHNBmuF6kRJ+Q68BQ1SDgci3A2i5kDqY+cfNvi4w==",
         "dependencies": {
-          "JasperFx": "2.102.0"
+          "JasperFx": "3.24.0"
         }
       },
       "Microsoft.Bcl.TimeProvider": {
@@ -165,8 +165,8 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "Transitive",
-        "resolved": "10.0.11",
-        "contentHash": "/a1aJz4m7ylhEDf25ugQChLQoN5XwoGjWw/BoR/ZWWKsO1v4DdJElS1uyngahz4B/eOzjFk1KNTkarRLE5wsIg=="
+        "resolved": "11.0.0",
+        "contentHash": "a2c4Kp55miXT6G+DSb75pczXQJHgNMzPyZEyMxrrKxuQrgvctcDWJWD9fVe/uGbQdu4Z0c3B7AVKp1DXmD64nQ=="
       },
       "Microsoft.Extensions.Diagnostics": {
         "type": "Transitive",
@@ -268,10 +268,11 @@
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Transitive",
-        "resolved": "10.0.11",
-        "contentHash": "Ljd0Uxoq5XpScD2Bg0nM/r3mwx7Ao5Uq24eo2ARxbGvqJ7Zht6rt2cJtwVRH4Cv+1ZVMdXz6TB43KbpmsxRrvQ==",
+        "resolved": "11.0.0",
+        "contentHash": "MTMO2V1eT9Dm5VIpJGLNwIjAjoBErUlfuB+DEaZ0tb8J+Nf/Xlj8he5AztK9p1iOJPIyuBeOrVy2u/CSdsfzPw==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
+          "System.Diagnostics.DiagnosticSource": "11.0.0"
         }
       },
       "Microsoft.Extensions.Logging.Configuration": {
@@ -378,8 +379,8 @@
       },
       "NetTopologySuite": {
         "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "5/+2O2ADomEdUn09mlSigACdqvAf0m/pVPGtIPEPQWnyrVykYY0NlfXLIdkMgi41kvH9kNrPqYaFBTZtHYH7Xw=="
+        "resolved": "2.6.0",
+        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
       },
       "NetTopologySuite.IO.PostGis": {
         "type": "Transitive",
@@ -391,34 +392,21 @@
       },
       "Npgsql": {
         "type": "Transitive",
-        "resolved": "9.0.4",
-        "contentHash": "68BASXH0FAEuL/J4J0eRfYC8/3vzqQTmoW8zDzNf0JgaVxc7LZeEkS6jaG0ib3voFLxY5ZiCwJG+uQM+mzuu0Q==",
+        "resolved": "11.0.0",
+        "contentHash": "ozQ8GJcEAiW6XSKz2RUpdJDvM4l380BdHx/MRB7QJHL2cTH/0js7f/cisCaYMrZvVUj4/HIW80UjXxI+ikQQzQ==",
         "dependencies": {
-          "Microsoft.Extensions.Logging.Abstractions": "8.0.2"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "11.0.0"
         }
       },
       "Npgsql.NetTopologySuite": {
         "type": "Transitive",
-        "resolved": "9.0.4",
-        "contentHash": "7AwBLPz8EPmgAXveZ55K0Tz/9bNb8j4VI4pkTOQjyHrce8wWfAA9pefm3REidy+Kt2UFiAWef34YVi7sb/kB4A==",
+        "resolved": "11.0.0",
+        "contentHash": "zVBn87xjPtDmrGNOVyVO7IPPN1dW0l5zbgU4NaJYeTKitfPUi+ea/n0kNhZdFDxXYqe3JqXwbLyvtqZ6pAi7MQ==",
         "dependencies": {
-          "NetTopologySuite": "2.5.0",
+          "NetTopologySuite": "2.6.0",
           "NetTopologySuite.IO.PostGIS": "2.1.0",
-          "Npgsql": "9.0.4"
-        }
-      },
-      "Patched.DistributedLock.Core": {
-        "type": "Transitive",
-        "resolved": "1.0.11",
-        "contentHash": "JUDAhM5ca24AxE+3OGFYGQoPszKkEOLX7jykJgglJxam668Cf5aHmB/MOJR7/fWZPWFC0egwQ9S9yQyzrFaECA=="
-      },
-      "Patched.DistributedLock.Postgres": {
-        "type": "Transitive",
-        "resolved": "1.3.3",
-        "contentHash": "dCk328m177iENwX1TpUhoYapIAncPwYbeahz8YPb3IXMalteLl6p2w+cSmhDMptlu9zesjUGBYLmHi4Mu3X5fw==",
-        "dependencies": {
-          "Npgsql": "8.0.6",
-          "Patched.DistributedLock.Core": "[1.0.11, 1.1.0)"
+          "Npgsql": "11.0.0"
         }
       },
       "Polly.Core": {
@@ -439,6 +427,11 @@
         "resolved": "0.55.0",
         "contentHash": "GIfgOvuF8MpU52bprhwtDEtx0gmVIGOepM8bw0lH/TSMD0rg1Xp+5Y53kPG8rFVdcpbNANlhDQ5mEVVPO3/2Tg=="
       },
+      "System.Diagnostics.DiagnosticSource": {
+        "type": "Transitive",
+        "resolved": "11.0.0",
+        "contentHash": "+boRR9uSKiIPtFeRLGwO5xylhDF80xpwM+dmk5jgIqqeUKLbujGkGICMTKqQrBzKO6fIp8BU8DV6YZkQukqo3A=="
+      },
       "System.Diagnostics.EventLog": {
         "type": "Transitive",
         "resolved": "10.0.0",
@@ -451,39 +444,38 @@
       },
       "Weasel.Core": {
         "type": "Transitive",
-        "resolved": "9.51.0",
-        "contentHash": "BEqn6tFX+3q25gRRQtbz5yRjxmqs3g4Ivb4TSIWhSmqhMvLUzxNUwJRJFexrpIsHtIsa9MAQACI/Tg/l1WhIKA==",
+        "resolved": "10.0.1",
+        "contentHash": "NDfp/8NwYJlmHPi46UVwPfR9JvEeGKoM1wM53c8MgiwN1M87aOP6yDgi6/ybxqnB5t5rUSSrdis7rKyQAHr5QQ==",
         "dependencies": {
-          "JasperFx": "2.101.0"
+          "JasperFx": "3.20.1"
         }
       },
       "Weasel.Postgresql": {
         "type": "Transitive",
-        "resolved": "9.51.0",
-        "contentHash": "Pu3EbjdrTeY1Kzq/ZjUUv8SerxG5tVzG7jjhYNfAqVEHp2798Ka5eUGLheEtNazGkLPYLdco2OO+ZWApumUUxQ==",
+        "resolved": "10.0.1",
+        "contentHash": "gf1wvCYIsbGzdtjw9yvqFriw8YE8EO+035u4OlIXQUqFpIunsTjvczyhGp0afIQnFBoq4DNd47cjRTYVFzJssQ==",
         "dependencies": {
-          "JasperFx.Events": "2.101.0",
-          "Npgsql": "9.0.4",
-          "Npgsql.NetTopologySuite": "9.0.4",
-          "Patched.DistributedLock.Postgres": "1.3.3",
-          "Weasel.Core": "9.51.0"
+          "JasperFx.Events": "3.20.1",
+          "Npgsql": "11.0.0",
+          "Npgsql.NetTopologySuite": "11.0.0",
+          "Weasel.Core": "10.0.1"
         }
       },
       "Weasel.Storage": {
         "type": "Transitive",
-        "resolved": "9.51.0",
-        "contentHash": "s7iDXPSkmFklvVSYf/Y/NMSt2kcxmm+P+IM3JllH/UAKTg+rqhzBf/QLPaYonGQLALHEHxqwHPsuhn3a7vLoSw==",
+        "resolved": "10.0.1",
+        "contentHash": "uxmad9ldGuWDpbm6Tu9DbX+G40lezu2lrFjSHUQnRvSM5HxY9/Ui89OoJK/w2BRReta1Wt37/9paZ25G6mKzFg==",
         "dependencies": {
-          "JasperFx.Events": "2.101.0",
-          "Weasel.Core": "9.51.0"
+          "JasperFx.Events": "3.20.1",
+          "Weasel.Core": "10.0.1"
         }
       },
       "barakocms.abstractions": {
         "type": "Project",
         "dependencies": {
           "FastEndpoints": "[8.3.0, )",
-          "JasperFx": "[2.102.0, )",
-          "Marten": "[9.64.0, )",
+          "JasperFx": "[3.24.0, )",
+          "Marten": "[10.0.0, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.16, )"
         }
       },
@@ -501,11 +493,11 @@
       },
       "JasperFx": {
         "type": "CentralTransitive",
-        "requested": "[2.102.0, )",
-        "resolved": "2.102.0",
-        "contentHash": "C0d8tXlR1avOvaBpYWri0VzJtpgfmVkK8opXAu2A7fVxsxPVof1xIQj+s0qAOSN8uav7E18iMA6Xhfamh267jg==",
+        "requested": "[3.24.0, )",
+        "resolved": "3.24.0",
+        "contentHash": "OU7wBxmG/O652k93U+KwbA9/SNNDeswtzuSOL28CWxadtTBx2V+c325Sa832aH9iYtLZ9GPixtqAHSKzBFOPxA==",
         "dependencies": {
-          "FastExpressionCompiler": "5.4.1",
+          "FastExpressionCompiler": "6.0.0",
           "ImTools": "4.0.0",
           "Microsoft.Bcl.TimeProvider": "10.0.0",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0",
@@ -519,16 +511,16 @@
       },
       "Marten": {
         "type": "CentralTransitive",
-        "requested": "[9.64.0, )",
-        "resolved": "9.64.0",
-        "contentHash": "fOfs3+dyAR1enPDRFRbSQQPqhr50X0PNMCGz4lS+NwdtzxiHHG+UwfA9gLDhxC8vwz9AnTJ1IEy+Vyn4yCG3Uw==",
+        "requested": "[10.0.0, )",
+        "resolved": "10.0.0",
+        "contentHash": "RvQqHNM/WECWi93Cn+u/GZg5vlo4psY9twL+lp5+MLHM6bFOFiIK3wP5Iu31ua2XxH5iTq06W67ek1d2qZVE9g==",
         "dependencies": {
-          "JasperFx": "2.102.0",
-          "JasperFx.Events": "2.102.0",
+          "JasperFx": "3.24.0",
+          "JasperFx.Events": "3.24.0",
           "Microsoft.Extensions.Hosting.Abstractions": "10.0.0",
           "Microsoft.IO.RecyclableMemoryStream": "3.0.1",
-          "Weasel.Postgresql": "9.51.0",
-          "Weasel.Storage": "9.51.0"
+          "Weasel.Postgresql": "10.0.1",
+          "Weasel.Storage": "10.0.1"
         }
       },
       "Microsoft.Extensions.DependencyModel": {
