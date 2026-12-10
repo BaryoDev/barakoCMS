@@ -172,8 +172,16 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
     }
 
     private static Task<HttpResponseMessage> SearchAsync(
-        WebApplicationFactory<Program> host, string type, string query, string? tenant = null,
-        CancellationToken token = default, string extra = "limit=10")
+        WebApplicationFactory<Program> host, string type, string query, string? tenant = null, string extra = "limit=10") =>
+        SendAsync(host, type, query, tenant, extra, Ct);
+
+    /// <summary>A search the caller can walk away from: cancelling the token is the client disconnecting.</summary>
+    private static Task<HttpResponseMessage> SearchCancellableAsync(
+        WebApplicationFactory<Program> host, string type, string query, CancellationToken token) =>
+        SendAsync(host, type, query, null, "limit=10", token);
+
+    private static Task<HttpResponseMessage> SendAsync(
+        WebApplicationFactory<Program> host, string type, string query, string? tenant, string extra, CancellationToken token)
     {
         // Each request has an address of its own, so the per address rate limit never answers for these tests.
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/public/{type}/semantic?q={Uri.EscapeDataString(query)}&{extra}");
@@ -183,7 +191,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             request.Headers.Add("X-Tenant", tenant);
         }
 
-        return host.CreateClient().SendAsync(request, token == default ? Ct : token);
+        return host.CreateClient().SendAsync(request, token);
     }
 
     private static async Task<int> HitsAsync(HttpResponseMessage response)
@@ -286,7 +294,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
         await using (var held = await HoldTableLockAsync())
         {
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-            var search = SearchAsync(host, type, Words, token: cancel.Token);
+            var search = SearchCancellableAsync(host, type, Words, cancel.Token);
             await UntilAsync(async () => await RankingStatementsAsync(waitingOnLock: true) == 1, "the ranking to wait on the lock");
 
             await cancel.CancelAsync();
@@ -443,7 +451,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
                 default:
                     using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct))
                     {
-                        var search = SearchAsync(host, type, Words, token: cancel.Token);
+                        var search = SearchCancellableAsync(host, type, Words, cancel.Token);
                         await UntilAsync(async () => await RankingStatementsAsync(waitingOnLock: true) == 1, "the ranking to wait on the lock");
                         gate.Held.Should().Be(1, "the one place is held while the ranking waits");
                         await cancel.CancelAsync();
