@@ -295,7 +295,7 @@ public class WebhookDeliveryPartitioningTests(IntegrationTestFixture fixture)
         await using (var connection = new NpgsqlConnection(database.ConnectionString))
         {
             await connection.OpenAsync(Ct);
-            await ExecuteOn(connection, "set time_zone 'Asia/Manila'");
+            await ExecuteOn(connection, "set time zone 'Asia/Manila'");
             (await WebhookDeliveryPartitioning.EnsureWindowsAsync(connection, DeliveryTable, day, day.AddDays(1), Ct)).IsComplete.Should().BeTrue();
         }
 
