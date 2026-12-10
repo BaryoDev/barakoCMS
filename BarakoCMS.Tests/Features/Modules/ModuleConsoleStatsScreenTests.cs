@@ -237,8 +237,8 @@ public class ModuleConsoleStatsScreenTests
 
     [Theory]
     [InlineData("a label with a \u0007 bell", null)]
-    [InlineData("abc‮def", null)]
-    [InlineData(null, "a unit with a ‮ mark")]
+    [InlineData("abc\u202Edef", null)]
+    [InlineData(null, "a unit with a \u202E mark")]
     [InlineData("", null)]
     [InlineData(null, "")]
     [InlineData("   ", null)]
