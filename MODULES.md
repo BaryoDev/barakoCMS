@@ -372,8 +372,12 @@ spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xFiel
 lists for a screen that does not use them. Adding the members, the kinds, the chart and table
 parameters, and the options, parameters and links does not move `ModuleContract.Version`: they are
 init properties with a default on records, and no member of `IBarakoModule` changes. A module built
-against an older package keeps working and sends none of them. A module built against this package
-and run on an older core loses them silently, which the package floor on the module covers.
+against an older package keeps working and sends none of them. A module that sets these members
+needs a core that has them. On an older core it fails when its screens are read: a module that builds
+them in the `ConsoleScreens` getter shows no screens and the host logs one warning that names the
+module (reading them threw `TypeLoadException`), and a module that builds them in its constructor or a
+field initializer stops the host from starting. The package reference to this version of
+`BarakoCMS.Abstractions` is what keeps the two together.
 Each module in the answer also has `consoleRoutePrefix`, the `ConsoleRoutePrefix` the module declared
 (`/api/feature-flags` for Feature Flags), so a console can scope a screen's actions to the module's own
 routes instead of guessing from the first path. It is null when the module declares none, when the
