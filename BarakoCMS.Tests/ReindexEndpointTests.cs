@@ -455,7 +455,8 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         await using (var back = store.LightweightSession(tenant))
         {
             // An hour back and an hour ahead, so the answer does not depend on how far the database clock is from this one.
-            foreach (var entry in entries)
+            // Content is stored with optimistic concurrency, so it is loaded again for its version and not stored from the seed.
+            foreach (var entry in await back.LoadManyAsync<Content>(Ct, entries.Select(e => e.Id).ToArray()))
             {
                 entry.UpdatedAt = DateTime.UtcNow.AddHours(-1);
                 back.Store(entry);
