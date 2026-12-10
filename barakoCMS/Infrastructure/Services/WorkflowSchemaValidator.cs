@@ -343,7 +343,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
     /// <summary>
     /// Whether an action carries branches of child actions at all. A Webhook does only when it names a
-    /// <c>ResumeOn</c>, so a Webhook that never had branches is not read for them now.
+    /// <c>ResumeOn</c>, so a Webhook that never had branches is not read for them now. The secret and
+    /// rights walks read a Webhook's branches either way, so nothing in one is left unchecked there.
     /// </summary>
     private static bool CarriesBranches(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
         BranchParameters.Carries(actionType)
