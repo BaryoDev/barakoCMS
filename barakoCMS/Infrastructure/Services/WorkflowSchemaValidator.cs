@@ -2,6 +2,7 @@ using barakoCMS.Features.EmailTemplates;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Callbacks;
+using barakoCMS.Features.Workflows.Decisions;
 using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
@@ -953,6 +954,15 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                             });
                             result.IsValid = false;
                         }
+                        else if (string.Equals(TextOf(type), "Decision", StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Errors.Add(new ValidationError
+                            {
+                                Field = $"{field}.type",
+                                Message = "A Decision cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the Decision among the workflow's own actions"
+                            });
+                            result.IsValid = false;
+                        }
                         else if (ResumesOnCallback(element))
                         {
                             result.Errors.Add(new ValidationError
@@ -1169,6 +1179,18 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         for (var i = 0; i < workflow.Actions.Count; i++)
         {
             var action = workflow.Actions[i];
+            if (action?.Type == "Decision"
+                && action.Parameters?.GetValueOrDefault("AssigneeUser")?.Contains("{{", StringComparison.Ordinal) == true)
+            {
+                result.Errors.Add(new ValidationError
+                {
+                    Field = $"actions[{i}].parameters.AssigneeUser",
+                    Message = "A workflow on a schedule has no entry, so a Decision on it names AssigneeUser as an id and not a placeholder"
+                });
+                result.IsValid = false;
+                continue;
+            }
+
             if (action?.Type != "Wait" || action.Parameters is null) continue;
 
             var target = action.Parameters.GetValueOrDefault("Target");
@@ -1286,12 +1308,12 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         var undoPrefix = $"{fieldPrefix}.compensate";
-        if (string.Equals(undo.Type, "Wait", StringComparison.Ordinal))
+        if (undo.Type is "Wait" or "Decision")
         {
             result.Errors.Add(new ValidationError
             {
                 Field = $"{undoPrefix}.type",
-                Message = "A compensation runs once and cannot wait, so it cannot be a Wait"
+                Message = $"A compensation runs once and cannot wait, so it cannot be a {undo.Type}"
             });
             result.IsValid = false;
             return;
@@ -1420,6 +1442,23 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         ValidateCreateEntryParameters(action, fieldPrefix, result);
         ValidateWaitParameters(action, fieldPrefix, result);
         ValidateCallbackParameters(action, fieldPrefix, result);
+        ValidateDecisionParameters(action, fieldPrefix, result);
+    }
+
+    /// <summary>
+    /// A Decision's timeout, options (2 to 8, each an id and a label within bounds), exactly one
+    /// assignee and a branch for no option that does not exist. Missing parameters are reported with the
+    /// required ones.
+    /// </summary>
+    private static void ValidateDecisionParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (action.Type != "Decision") return;
+
+        foreach (var (parameter, message) in DecisionRules.Problems(action.Parameters ?? []))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{parameter}", Message = message });
+            result.IsValid = false;
+        }
     }
 
     /// <summary>

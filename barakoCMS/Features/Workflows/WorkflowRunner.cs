@@ -1458,6 +1458,7 @@ internal sealed class WorkflowRunner(
             Expect = asked.Expect,
             Description = description,
             Deadline = asked.Deadline,
+            Assignee = asked.Assignee,
         });
     }
 

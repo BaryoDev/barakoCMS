@@ -20,22 +20,37 @@ internal static class BranchParameters
     public const string Else = "ElseActions";
     public const string OnTimeout = "OnTimeout";
 
+    /// <summary>
+    /// A Decision holds one branch per option, in a parameter named <c>Branch.</c> and the option's id.
+    /// </summary>
+    public const string OptionPrefix = "Branch.";
+
     private static readonly string[] Names = [Then, Else, OnTimeout];
 
     /// <summary>Whether the action type carries branches of child actions at all, in any casing.</summary>
     public static bool Carries(string? type) =>
         string.Equals(type, "Conditional", StringComparison.OrdinalIgnoreCase)
         || string.Equals(type, "Wait", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(type, "Request", StringComparison.OrdinalIgnoreCase);
+        || string.Equals(type, "Request", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(type, "Decision", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether the parameter is a branch the action type runs: ThenActions and ElseActions of a Conditional, OnTimeout of a Wait or a Request.</summary>
+    /// <summary>
+    /// Whether the parameter is a branch the action type runs: ThenActions and ElseActions of a
+    /// Conditional, OnTimeout of a Wait or a Request, OnTimeout and one per option of a Decision.
+    /// </summary>
     public static bool IsBranch(string? type, string name) =>
         (type == "Conditional" && (Same(name, Then) || Same(name, Else)))
-        || (type is "Wait" or "Request" && Same(name, OnTimeout));
+        || (type is "Wait" or "Request" && Same(name, OnTimeout))
+        || (type == "Decision" && (Same(name, OnTimeout) || IsOption(name)));
 
     /// <summary>Whether the safety walks read the parameter as a branch of this type, in any casing of both.</summary>
     public static bool IsWalked(string? type, string name) =>
-        Carries(type) && Names.Contains(name, StringComparer.OrdinalIgnoreCase);
+        Carries(type) && (Names.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || (string.Equals(type, "Decision", StringComparison.OrdinalIgnoreCase) && IsOption(name)));
+
+    /// <summary>Whether the name is the branch of a Decision option, in any casing of the prefix.</summary>
+    public static bool IsOption(string name) =>
+        name.Length > OptionPrefix.Length && name.StartsWith(OptionPrefix, StringComparison.OrdinalIgnoreCase);
 
     private static bool Same(string name, string branch) => name.Equals(branch, StringComparison.OrdinalIgnoreCase);
 }

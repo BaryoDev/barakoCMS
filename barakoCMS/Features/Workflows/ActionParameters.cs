@@ -50,6 +50,7 @@ internal static class ActionParameters
     private static bool IsBuiltInResolvedByTheAction(string actionType, string parameter) =>
         (actionType == "Conditional" && parameter.Equals("Condition", StringComparison.OrdinalIgnoreCase))
         || BranchParameters.IsBranch(actionType, parameter)
+        || (actionType == "Decision" && parameter.Equals(Decisions.DecisionOptions.Parameter, StringComparison.OrdinalIgnoreCase))
         || (actionType == "Publish" && parameter.Equals(Actions.PublishPayload.PayloadParameter, StringComparison.OrdinalIgnoreCase))
         || (actionType == "Email"
             && (parameter.Equals(Actions.EmailAction.AttachmentsParameter, StringComparison.OrdinalIgnoreCase)
