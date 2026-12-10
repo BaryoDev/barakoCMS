@@ -77,7 +77,12 @@ internal static class PlainText
         return text[..end];
     }
 
-    private static bool IsUnsafe(Rune rune) =>
-        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
-            or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+    private static bool IsUnsafe(Rune rune) => Rune.GetUnicodeCategory(rune) switch
+    {
+        UnicodeCategory.Control => true,
+        UnicodeCategory.Format => true,
+        UnicodeCategory.LineSeparator => true,
+        UnicodeCategory.ParagraphSeparator => true,
+        _ => false,
+    };
 }
