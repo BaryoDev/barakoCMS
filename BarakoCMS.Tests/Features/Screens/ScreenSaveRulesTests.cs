@@ -296,7 +296,7 @@ public class ScreenSaveRulesTests(IntegrationTestFixture fixture)
 
         var longTitle = await WithTitleAsync(new string('x', 61));
         var bidi = await WithTitleAsync("Open \u202Etxt.exe");
-        var isolate = await WithTitleAsync("Open ⁦ now");
+        var isolate = await WithTitleAsync("Open \u2066 now");
         var control = await WithTitleAsync("Line\u0007bell");
         var newline = await WithTitleAsync("two\nlines");
         var longSlug = await TrySaveAsync(manager, Screen(new string('a', 41), type.Name, ["Title"], [role.Name]));
@@ -326,7 +326,7 @@ public class ScreenSaveRulesTests(IntegrationTestFixture fixture)
         var label = await TrySaveAsync(manager, new
         {
             slug = Slug("l"), title = "T", kind = "list", contentType = type.Name,
-            fields = new[] { new { name = "Title", label = "Name‏" } }, actions = Array.Empty<object>(), roles = new[] { role.Name }, order = 0,
+            fields = new[] { new { name = "Title", label = "Name\u200F" } }, actions = Array.Empty<object>(), roles = new[] { role.Name }, order = 0,
         });
         var repeatedField = await TrySaveAsync(manager, Screen(Slug("r"), type.Name, ["Title", "title"], [role.Name]));
         var repeatedAction = await TrySaveAsync(manager, Screen(
