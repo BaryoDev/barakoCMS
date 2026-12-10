@@ -54,6 +54,8 @@ Where the app answers and how it names itself.
 | `Tenants:Export:MaxRunning` | `Tenants__Export__MaxRunning` | 1 | Greater than 0. | How many exports may be queued or running on the whole deployment at once. A value below 1 counts as 1. |
 | `Tenants:Export:PartMaxBytes` | `Tenants__Export__PartMaxBytes` | 52428800 | Greater than 0. | A part of a source closes at this many bytes. A value below 1 counts as 1. |
 | `Tenants:Export:PartMaxRows` | `Tenants__Export__PartMaxRows` | 100000 | Greater than 0. | A part of a source closes at this many rows. A value below 1 counts as 1. |
+| `Config:Tests:MaxCasesStored` | `Config__Tests__MaxCasesStored` | 200 | 1 to 1000. | The most test cases a tenant holds. A config document with more is refused on plan and apply. Blank keeps the default. Out of range or malformed throws at start. |
+| `Config:Tests:MaxEntriesPerCase` | `Config__Tests__MaxEntriesPerCase` | 20 | 1 to 100. | The most entries one test case gives. Blank keeps the default. Out of range or malformed throws at start. |
 | `Metrics:TenantLabel` | `Metrics__TenantLabel` | true | true or false. | Blank or malformed throws on the request or job that reads it. When false, metrics carry the label all instead of the tenant. |
 | `Multitenancy:RefuseUnknownHosts` | `Multitenancy__RefuseUnknownHosts` | false | true or false. | Blank or malformed throws at start. |
 | `Multitenancy:CacheDuration` | `Multitenancy__CacheDuration` | 00:05:00 | A time span, hh:mm:ss. | Blank or malformed throws at start. |

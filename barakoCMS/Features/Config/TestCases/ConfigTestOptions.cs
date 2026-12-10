@@ -24,16 +24,13 @@ internal sealed record ConfigTestOptions(int MaxCasesStored, int MaxEntriesPerCa
     public const int MaxKeyLength = 60;
 
     public static ConfigTestOptions From(IConfiguration configuration) => new(
-        Read(configuration, MaxCasesStoredKey, DefaultMaxCasesStored, CeilingMaxCasesStored),
-        Read(configuration, MaxEntriesPerCaseKey, DefaultMaxEntriesPerCase, CeilingMaxEntriesPerCase));
+        InRange(MaxCasesStoredKey, configuration.GetValue("Config:Tests:MaxCasesStored", DefaultMaxCasesStored), CeilingMaxCasesStored),
+        InRange(MaxEntriesPerCaseKey, configuration.GetValue("Config:Tests:MaxEntriesPerCase", DefaultMaxEntriesPerCase), CeilingMaxEntriesPerCase));
 
-    private static int Read(IConfiguration configuration, string key, int fallback, int ceiling)
-    {
-        var value = configuration.GetValue(key, fallback);
-        return value >= 1 && value <= ceiling
+    private static int InRange(string key, int value, int ceiling) =>
+        value >= 1 && value <= ceiling
             ? value
             : throw new InvalidOperationException($"{key} is {value}, and it has to be a whole number from 1 to {ceiling}.");
-    }
 }
 
 /// <summary>Refuses to start a host whose test case bounds are out of range.</summary>
