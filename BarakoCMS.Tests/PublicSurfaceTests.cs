@@ -433,10 +433,12 @@ public class PublicSurfaceTests
         typeof(barakoCMS.Modules.ModuleScreenParameterType),
         typeof(barakoCMS.Modules.ModuleScreenLink),
         typeof(barakoCMS.Modules.ModuleScreenLinkValue),
+        typeof(barakoCMS.Modules.ModuleScreenStat),
+        typeof(barakoCMS.Modules.ModuleScreenGoodWhen),
     ];
 
     [Fact]
-    public void The_screen_seam_is_eleven_public_types_of_the_contract_assembly()
+    public void The_screen_seam_is_thirteen_public_types_of_the_contract_assembly()
     {
         foreach (var type in ScreenSeam)
         {
@@ -451,7 +453,7 @@ public class PublicSurfaceTests
             .ToArray();
 
         screens.Should().BeEquivalentTo(ScreenSeam.Select(t => t.FullName!).ToArray(),
-            "a twelfth screen type is a widening of the contract, to be added here on purpose");
+            "a fourteenth screen type is a widening of the contract, to be added here on purpose");
     }
 
     [Fact]
@@ -476,7 +478,11 @@ public class PublicSurfaceTests
             "ModuleScreen.IReadOnlyList<String> TotalsFields { get; init; }",
             "ModuleScreen.IReadOnlyList<ModuleScreenParameter> Parameters { get; init; }",
             "ModuleScreen.IReadOnlyList<ModuleScreenLink> Links { get; init; }",
+            "ModuleScreen.IReadOnlyList<ModuleScreenStat> Stats { get; init; }",
         ]);
+        Shape(typeof(barakoCMS.Modules.ModuleScreenStat)).Should().Contain(
+            "ModuleScreenStat..ctor(String Field, String Label, String Unit, String PreviousField, String GoodWhen)");
+        barakoCMS.Modules.ModuleScreenGoodWhen.All.Should().Equal("up", "down");
         Shape(typeof(barakoCMS.Modules.ModuleScreenSeries)).Should().Contain(
             "ModuleScreenSeries..ctor(String Field, String Label, String Unit)");
         Shape(typeof(barakoCMS.Modules.ModuleScreenField)).Should().Contain(
@@ -504,7 +510,7 @@ public class PublicSurfaceTests
         barakoCMS.Modules.ModuleScreenParameterType.All.Should().Equal("string", "int", "date", "bool");
         Shape(typeof(barakoCMS.Modules.ModuleScreenAction)).Should().Contain(
             "ModuleScreenAction..ctor(String Name, String Label, String Method, String Path)");
-        barakoCMS.Modules.ModuleScreenKind.All.Should().Equal("list", "form", "detail", "chart", "table");
+        barakoCMS.Modules.ModuleScreenKind.All.Should().Equal("list", "form", "detail", "chart", "table", "stats");
         barakoCMS.Modules.ModuleScreenChartType.All.Should().Equal("line", "bar", "pie", "donut");
     }
 

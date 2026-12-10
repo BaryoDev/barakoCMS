@@ -348,12 +348,15 @@ public class ScreenSaveRulesTests(IntegrationTestFixture fixture)
         var manager = await _kit.ManagerAsync(tenant);
 
         var chart = await TrySaveAsync(manager, Screen(Slug("c"), type.Name, ["Title"], [role.Name], kind: "chart"));
+        var stats = await TrySaveAsync(manager, Screen(Slug("s"), type.Name, ["Title"], [role.Name], kind: "stats"));
         var nonsense = await TrySaveAsync(manager, Screen(Slug("n"), type.Name, ["Title"], [role.Name], kind: "<script>"));
         var form = await TrySaveAsync(manager, Screen(Slug("f"), type.Name, ["Title"], [role.Name], kind: "form"));
         var list = await TrySaveAsync(manager, Screen(Slug("l"), type.Name, ["Title"], [role.Name], kind: "list"));
 
         chart.Response.StatusCode.Should().Be(HttpStatusCode.BadRequest, chart.Text);
         chart.Text.Should().Contain("'chart'");
+        stats.Response.StatusCode.Should().Be(HttpStatusCode.BadRequest, stats.Text);
+        stats.Text.Should().Contain("'stats'");
         nonsense.Response.StatusCode.Should().Be(HttpStatusCode.BadRequest, nonsense.Text);
         nonsense.Text.Should().NotContain("<script>", "a kind that is not one of ours is not echoed back");
         form.Response.StatusCode.Should().Be(HttpStatusCode.OK, form.Text);

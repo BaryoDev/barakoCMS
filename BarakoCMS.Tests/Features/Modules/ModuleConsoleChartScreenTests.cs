@@ -57,7 +57,7 @@ public class ModuleConsoleChartScreenTests
     [Fact]
     public void The_kinds_and_chart_types_are_the_closed_sets_the_console_draws()
     {
-        ModuleScreenKind.All.Should().Equal("list", "form", "detail", "chart", "table");
+        ModuleScreenKind.All.Should().Equal("list", "form", "detail", "chart", "table", "stats");
         ModuleScreenChartType.All.Should().Equal("line", "bar", "pie", "donut");
     }
 

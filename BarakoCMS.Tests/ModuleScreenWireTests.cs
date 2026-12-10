@@ -24,6 +24,8 @@ public class ModuleScreenWireTests
     private const string Linked = "Wire Linked Module";
     private const string Golden = "Wire Golden Module";
     private const string Limits = "Wire Limits Module";
+    private const string StatsModule = "Wire Stats Module";
+    private const string StatsLimits = "Wire Stats Limits Module";
 
     private static readonly Lock Gate = new();
     private static readonly List<string> Warnings = [];
@@ -97,6 +99,31 @@ public class ModuleScreenWireTests
                 Order = 3,
             }),
         new WireModule(Limits, "/api/wire-limits", LimitScreens()),
+        new WireModule(StatsModule, "/api/wire-stats",
+            new ModuleScreen(ModuleScreenKind.Stats, "traffic", "Traffic", Plain)
+            {
+                Route = "/api/wire-stats/traffic",
+                Fields = [new("visitors", "int"), new("visitorsPrevious", "int"), new("bounceRate", "decimal")],
+                Stats =
+                [
+                    new ModuleScreenStat("visitors", "  Visitors ", null, "visitorsPrevious", ModuleScreenGoodWhen.Up),
+                    new ModuleScreenStat("bounceRate", "Bounce rate", "%", null, ModuleScreenGoodWhen.Down),
+                ],
+            },
+            new ModuleScreen(ModuleScreenKind.List, "rows", "Rows", Plain)
+            {
+                Route = "/api/wire-stats/rows",
+                Fields = [new("visitors", "int")],
+                Order = 1,
+            },
+            new ModuleScreen(ModuleScreenKind.Stats, "secret-traffic", "Secret traffic", Secret)
+            {
+                Route = "/api/wire-stats/secret-numbers",
+                Fields = [new("hiddenCount", "int")],
+                Stats = [new ModuleScreenStat("hiddenCount", "Hidden count")],
+                Order = 2,
+            }),
+        new WireModule(StatsLimits, "/api/wire-stats-limits", StatsLimitScreen()),
     ];
 
     private WebApplicationFactory<Program> Host()
@@ -139,6 +166,23 @@ public class ModuleScreenWireTests
             Screen(0, []),
             .. Enumerable.Range(1, 11).Select(i => Screen(i, Enumerable.Range(0, 10).Select(link).ToArray())),
         ];
+    }
+
+    /// <summary>One stats screen at every limit: 8 stats with a value and a previous field each, 60 character names, labels and units, 8 parameters.</summary>
+    private static ModuleScreen StatsLimitScreen()
+    {
+        static string Long(string seed, int length) => (seed + new string('x', length))[..length];
+
+        var fields = Enumerable.Range(0, 16).Select(i => new ModuleScreenField(Long($"num_{i}_", 60), "decimal", Long("Label", 60))).ToArray();
+        return new ModuleScreen(ModuleScreenKind.Stats, "everything", Long("Everything ", 60), Plain)
+        {
+            Route = "/api/wire-stats-limits/everything",
+            Fields = fields,
+            Stats = Enumerable.Range(0, 8)
+                .Select(i => new ModuleScreenStat(fields[i * 2].Name, Long("Stat", 60), Long("Unit", 60), fields[(i * 2) + 1].Name, ModuleScreenGoodWhen.Down))
+                .ToArray(),
+            Parameters = Enumerable.Range(0, 8).Select(i => new ModuleScreenParameter($"p{i}", "string", Long("Param", 60)) { Default = Long($"d{i}", 40) }).ToArray(),
+        };
     }
 
     private static async Task<JsonElement> ModuleOfAsync(HttpClient client, string route, string name)
@@ -207,7 +251,7 @@ public class ModuleScreenWireTests
     {
         var manager = await ManagerAsync();
 
-        foreach (var name in new[] { Linked, Golden, Limits })
+        foreach (var name in new[] { Linked, Golden, Limits, StatsModule, StatsLimits })
         {
             var routed = await ModuleOfAsync(manager, Screens, name);
             var listed = await ModuleOfAsync(manager, Listing, name);
@@ -228,6 +272,8 @@ public class ModuleScreenWireTests
         {
             screen.GetProperty("links").GetArrayLength().Should().Be(0);
             screen.GetProperty("parameters").GetArrayLength().Should().Be(0);
+            screen.GetProperty("stats").ValueKind.Should().Be(JsonValueKind.Array);
+            screen.GetProperty("stats").GetArrayLength().Should().Be(0);
             var fields = screen.GetProperty("fields").EnumerateArray().ToArray();
             fields.Should().NotBeEmpty();
             foreach (var field in fields)
@@ -235,6 +281,73 @@ public class ModuleScreenWireTests
                 field.GetProperty("options").GetArrayLength().Should().Be(0);
             }
         }
+    }
+
+    private static JsonElement ScreenOf(JsonElement module, string slug) =>
+        module.GetProperty("screens").EnumerateArray().Single(s => s.GetProperty("slug").GetString() == slug);
+
+    [Theory]
+    [InlineData(Screens)]
+    [InlineData(Listing)]
+    public async Task The_stats_come_back_on_the_wire_as_field_label_unit_previous_field_and_good_when(string route)
+    {
+        var viewer = await ViewerAsync();
+
+        var traffic = ScreenOf(await ModuleOfAsync(viewer, route, StatsModule), "traffic");
+
+        traffic.GetProperty("kind").GetString().Should().Be("stats");
+        traffic.GetProperty("stats").EnumerateArray().Should().NotBeEmpty();
+        traffic.EnumerateObject().Last().Name.Should().Be("stats");
+        traffic.GetProperty("stats").GetRawText().Should().Be(
+            """[{"field":"visitors","label":"Visitors","unit":null,"previousField":"visitorsPrevious","goodWhen":"up"},"""
+          + """{"field":"bounceRate","label":"Bounce rate","unit":"%","previousField":null,"goodWhen":"down"}]""");
+    }
+
+    [Theory]
+    [InlineData(Screens)]
+    [InlineData(Listing)]
+    public async Task A_stats_screen_the_caller_cannot_see_is_absent_with_its_route_and_tiles(string route)
+    {
+        var viewer = await ViewerAsync();
+        var manager = await ManagerAsync();
+
+        var response = await viewer.GetAsync(route + "?pageSize=100", TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(body);
+        var seen = document.RootElement.GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("name").GetString() == StatsModule).GetProperty("screens").EnumerateArray()
+            .Select(s => s.GetProperty("slug").GetString()).ToArray();
+        seen.Should().Equal("traffic", "rows");
+        body.Should().NotContain("secret-traffic").And.NotContain("secret-numbers").And.NotContain("hiddenCount").And.NotContain("Hidden count");
+
+        var hidden = ScreenOf(await ModuleOfAsync(manager, route, StatsModule), "secret-traffic");
+        hidden.GetProperty("route").GetString().Should().Be("/api/wire-stats/secret-numbers");
+        hidden.GetProperty("stats").EnumerateArray().Should().ContainSingle().Which.GetProperty("field").GetString().Should().Be("hiddenCount");
+    }
+
+    private const string RowsBeforeStats = """
+        {"kind":"list","slug":"rows","title":"Rows","contentType":null,"route":"/api/wire-stats/rows",
+         "fields":[{"name":"visitors","type":"int","label":null,"options":[]}],
+         "actions":[],"order":1,"chartType":null,"xField":null,"series":[],"totalsFields":[],"links":[],"parameters":[]}
+        """;
+
+    [Theory]
+    [InlineData(Screens)]
+    [InlineData(Listing)]
+    public async Task A_console_that_does_not_know_the_stats_kind_can_skip_it_and_read_the_rest(string route)
+    {
+        var viewer = await ViewerAsync();
+
+        var screens = (await ModuleOfAsync(viewer, route, StatsModule)).GetProperty("screens").EnumerateArray().ToArray();
+
+        screens.Select(s => s.GetProperty("kind").GetString()).Should().Equal("stats", "list");
+        var rest = screens.Where(s => s.GetProperty("kind").GetString() != "stats").ToArray();
+        rest.Should().ContainSingle();
+        using var expected = JsonDocument.Parse(RowsBeforeStats);
+        IsSubset(expected.RootElement, rest[0], "rows").Should().BeNull();
+        rest[0].GetProperty("stats").GetArrayLength().Should().Be(0);
     }
 
     /// <summary>
@@ -349,5 +462,31 @@ public class ModuleScreenWireTests
         }
 
         Warnings.Where(w => w.Contains(Limits)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_stats_screen_at_every_limit_is_kept_and_both_routes_answer_under_a_megabyte()
+    {
+        _ = Host();
+        var viewer = await ViewerAsync();
+
+        foreach (var route in new[] { Screens, Listing })
+        {
+            var response = await viewer.GetAsync(route + "?pageSize=100", TestContext.Current.CancellationToken);
+            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, route);
+            body.Length.Should().BeLessThan(1_000_000, route);
+            using var document = JsonDocument.Parse(body);
+            var screen = ScreenOf(
+                document.RootElement.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("name").GetString() == StatsLimits).Clone(),
+                "everything");
+            screen.GetProperty("stats").GetArrayLength().Should().Be(8, "no stat at the limits was dropped");
+            screen.GetProperty("stats")[7].GetProperty("label").GetString().Should().HaveLength(60);
+            screen.GetProperty("stats")[7].GetProperty("unit").GetString().Should().HaveLength(60);
+            screen.GetProperty("fields").GetArrayLength().Should().Be(16);
+        }
+
+        Warnings.Where(w => w.Contains(StatsLimits)).Should().BeEmpty();
     }
 }
