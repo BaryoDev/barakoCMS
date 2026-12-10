@@ -77,7 +77,8 @@ internal static class ReindexRunner
     /// <summary>
     /// Starts the job in <paramref name="session"/>: stores it and queues its run, committed by the one save, or none
     /// of it. The check for a running job and the start are under one lock on the tenant, so two requests at once
-    /// start one job and the other is answered with it.
+    /// start one job and the other is answered with it. A job that looks dead is marked failed only under its own lock,
+    /// after reading it again.
     /// </summary>
     /// <exception cref="AmbiguousContentTypeException">Two stored names differ only by case and none is exact.</exception>
     public static async Task<StartResult> StartAsync(
@@ -97,14 +98,7 @@ internal static class ReindexRunner
         var running = (await session.Query<ReindexJob>()
             .Where(j => j.State == ReindexJobState.Queued || j.State == ReindexJobState.Running)
             .ToListAsync(ct)).ToList();
-        foreach (var dead in running.Where(j => now - j.UpdatedAt > StaleAfter).ToList())
-        {
-            dead.State = ReindexJobState.Failed;
-            dead.Message = "The job did not move for a long time, so a new one was started.";
-            dead.FinishedAt = dead.UpdatedAt = now;
-            session.Store(dead);
-            running.Remove(dead);
-        }
+        await MarkDeadAsync(session, running, now, ct);
 
         if (running.Count > 0)
         {
@@ -132,6 +126,41 @@ internal static class ReindexRunner
             .QueueJobAsync(expireOn: now.UtcDateTime.Add(QueueLifetime), ct: ct);
         await session.SaveChangesAsync(ct);
         return new StartResult(StartOutcome.Started, job);
+    }
+
+    /// <summary>
+    /// Takes the jobs that have not moved for <see cref="StaleAfter"/> out of <paramref name="running"/>, and marks them
+    /// failed in the session's save.
+    /// </summary>
+    private static async Task MarkDeadAsync(IDocumentSession session, List<ReindexJob> running, DateTimeOffset now, CancellationToken ct)
+    {
+        for (var i = running.Count - 1; i >= 0; i--)
+        {
+            if (now - running[i].UpdatedAt <= StaleAfter)
+            {
+                continue;
+            }
+
+            // A run may still be writing this job, so wait for its lock and look again before calling it dead.
+            await LockJobAsync(session, running[i].Id, ct);
+            var current = await session.LoadAsync<ReindexJob>(running[i].Id, ct);
+            if (current is null || current.IsFinal())
+            {
+                running.RemoveAt(i);
+            }
+            else if (now - current.UpdatedAt <= StaleAfter)
+            {
+                running[i] = current;
+            }
+            else
+            {
+                current.State = ReindexJobState.Failed;
+                current.Message = "The job did not move for a long time, so a new one was started.";
+                current.FinishedAt = current.UpdatedAt = now;
+                session.Store(current);
+                running.RemoveAt(i);
+            }
+        }
     }
 
     private static async Task<int> CountVisibleAsync(IQuerySession session, List<string> types, CancellationToken ct) =>
@@ -388,7 +417,11 @@ internal static class ReindexRunner
     private static async Task LockAsync(IDocumentSession session, Guid jobId, CancellationToken ct)
     {
         await session.BeginTransactionAsync(ct);
-        await session.QueryAsync<int>(
-            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, $"ai-reindex:{session.TenantId}:{jobId}");
+        await LockJobAsync(session, jobId, ct);
     }
+
+    /// <summary>The job's lock in the transaction the session already has.</summary>
+    private static Task LockJobAsync(IDocumentSession session, Guid jobId, CancellationToken ct) =>
+        session.QueryAsync<int>(
+            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, $"ai-reindex:{session.TenantId}:{jobId}");
 }
