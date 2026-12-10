@@ -162,7 +162,7 @@ public sealed record ModuleScreenField(string Name, string Type, string? Label =
     /// <summary>
     /// A closed list of value and label pairs the console shows in place of the raw value of a cell,
     /// and offers as the choices of a form field. Empty by default. Only on a field of type
-    /// <c>string</c>, <c>int</c> or <c>choice</c>, and not on a field a chart plots or a table totals.
+    /// <c>string</c>, <c>int</c> or <c>choice</c>, and not on a field a chart plots, a table totals or a stat reads (its value or its previous value).
     /// See <see cref="ModuleScreenOption"/> for the limits.
     /// </summary>
     public IReadOnlyList<ModuleScreenOption> Options { get; init; } = [];

@@ -11,8 +11,8 @@ namespace barakoCMS.Modules;
 /// <param name="Label">A heading, 1 to 60 characters after trimming, plain text, or null to use the field's label.</param>
 /// <param name="Unit">A unit shown with the value, such as <c>PHP</c> or <c>%</c>, 1 to 60 characters after trimming, or null for none.</param>
 /// <param name="PreviousField">
-/// The name of another of the screen's numeric fields that holds the value to compare with, or null for
-/// no comparison. It is not <paramref name="Field"/>, and no field name is used twice across all the
+/// The name of another of the screen's numeric fields, with no options, that holds the value to compare
+/// with, or null for no comparison. It is not <paramref name="Field"/>, and no field name is used twice across all the
 /// <paramref name="Field"/> and <paramref name="PreviousField"/> entries of a screen.
 /// </param>
 /// <param name="GoodWhen">One of <see cref="ModuleScreenGoodWhen"/>: which direction of the change is good news. Null for neither.</param>

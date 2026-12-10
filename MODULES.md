@@ -327,18 +327,19 @@ the console has no row to fill it from. Screen titles, field labels, series labe
 never markup, and a console must draw them as text. A console that meets a screen kind it does not
 know skips that screen.
 
-Field names in `XField`, `Series` and `TotalsFields` match a field name exactly, case included. A chart
-or table with no `Route` (a `ContentType` source has no route to compute anything), a `Route` outside
-the prefix, an unknown `ChartType`, a missing or unknown `XField`, a series or totals field that is
-not one of the fields or not numeric, or a totals field named twice, is dropped with a warning.
+Field names in `XField`, `Series`, `TotalsFields` and in the `Field` and `PreviousField` of a stat match a
+field name exactly, case included. A chart, table or stats screen with no `Route` (a `ContentType` source
+has no route to compute anything), a `Route` outside the prefix, an unknown `ChartType`, a missing or
+unknown `XField`, a series, totals or stat field that is not one of the fields or not numeric, or a
+totals field named twice, is dropped with a warning.
 
 **Parameters, links and options.** Three members let a screen take input and lead to another screen
 without free-form layout.
 
 - `Options` on a `ModuleScreenField(Name, Type, Label)`: a list of `ModuleScreenOption(Value, Label)`.
   The console shows the label in place of the raw value of a cell, and offers the options as the choices
-  of a form field. Only on a `string`, `int` or `choice` field, and not on a field a chart plots or a
-  table totals (the `XField` of a chart may have them). At most 50 in a list and 200 in a screen, fields
+  of a form field. Only on a `string`, `int` or `choice` field, and not on a field a chart plots, a
+  table totals or a stat reads, as its value or its previous value (the `XField` of a chart may have them). At most 50 in a list and 200 in a screen, fields
   and parameter choices together. A `Value` is 1 to 40 characters with no control, format, line
   separator or paragraph separator characters and is unique in its list. On an `int` field it is an integer without a plus sign or
   leading zeros. The console matches the cell's JSON text to `Value` ordinal (`0` to `"0"`, `true` to
