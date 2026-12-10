@@ -139,5 +139,7 @@ internal static class CoreTenantExportPolicies
         catalog.ExportSource(NumberCounterTable.Name, TenantExportMode.Include);
         catalog.ExportSource(CoreTenantDocuments.AiVectorTablePrefix + "*", TenantExportMode.Exclude,
             "embeddings computed from the tenant's content, in tables the AI module makes at run time. Indexing again rebuilds them");
+        catalog.ExportSource(CoreTenantDocuments.KeptDeliveriesTablePrefix + "*", TenantExportMode.Exclude,
+            "a copy of the webhook deliveries kept from before the table was partitioned. The live table is the record, and webhook deliveries are not exported either");
     }
 }

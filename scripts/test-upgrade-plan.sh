@@ -155,8 +155,12 @@ core_later=$(newer_than_50 <<< "$core_all")
 core_50=$(grep '^migrations/5\.0\.0/' <<< "$core_all" || true)
 count_50=$(grep -c . <<< "$core_50" || true)
 count_later=$(grep -c . <<< "$core_later" || true)
+# A rollback with no forward file (rollback-to-3.x.sql, rollback-webhook-deliveries-partition.sql) is
+# in the plan and runs last in its folder, but the checks below count forward files, so it is left out.
 core_rollbacks_all=$(grep '^rollback ' <<< "$out" | while read -r _ path; do
-    grep -qxF "${path%/*}/${path##*/rollback-}" <<< "$module_files" || echo "$path"
+    forward="${path%/*}/${path##*/rollback-}"
+    grep -qxF "$forward" <<< "$module_files" && continue
+    grep -qxF "$forward" <<< "$core_all" && echo "$path"
 done)
 expected_rollbacks=$(reverse_lines <<< "$core_50" | sed 's#/\([^/]*\)$#/rollback-\1#')
 core_without_later=$(grep -vxF -f <(printf '%s\n' "$core_later" "") <<< "$core_all" || true)
@@ -246,6 +250,21 @@ expect "from 5.9.0 a file of a later release joins the plan beside the shipped o
     "core migrations/9.9.0/a-change.sql
 core migrations/9.9.0/b-change.sql
 rollback migrations/9.9.0/rollback-b-change.sql" "$(grep -vxF -f <(printf '%s\n' "$shipped") <<< "$out")"
+
+# A rollback with no forward file in a folder newer than the start (the shape of
+# rollback-webhook-deliveries-partition.sql) runs last in its folder, after the rollbacks that have one.
+repo="$work/new-orphan"
+copy_repo "$repo"
+mkdir -p "$repo/migrations/9.9.0"
+printf -- 'select 1;\n' > "$repo/migrations/9.9.0/b-change.sql"
+printf -- 'select 1;\n' > "$repo/migrations/9.9.0/rollback-b-change.sql"
+printf -- 'select 1;\n' > "$repo/migrations/9.9.0/rollback-no-forward-file.sql"
+plan "$repo" 5.9.0
+expect "a rollback with no forward file is listed last in its folder" \
+    "rollback migrations/9.9.0/rollback-b-change.sql
+rollback migrations/9.9.0/rollback-no-forward-file.sql" "$(grep '^rollback migrations/9.9.0/' <<< "$out")"
+plan "$repo" 3.21.0
+expect "and it does not move the checks that count forward files" "$proven" "$(only_proven "$out")"
 
 repo="$work/new-module"
 copy_repo "$repo"

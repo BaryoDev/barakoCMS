@@ -277,3 +277,16 @@ Zero or less keeps a window forever, the same reading `Workflows:Retention` uses
 as "delete immediately" just as naturally and keeping is the direction a mistake can be recovered
 from. The two windows are independent: a deployment can keep rows forever while still clearing
 bodies hourly, or the other way round.
+
+### The table can be partitioned by day
+
+With `Webhooks:Partitioning:Enabled` on, `mt_doc_webhook_deliveries` is a table partitioned by day, and
+the API keeps a partition for yesterday through seven days ahead. The list endpoints, the sweep and the
+body clearing read and write it as they did before, and a delivery for a day with no partition is stored
+in the DEFAULT partition and listed like any other. The setting is off by default. A database that
+already holds deliveries is moved by `db-partition webhook-deliveries`, which copies while the API
+serves and swaps in one transaction. [migrations.md](migrations.md#partitioning-the-webhook-delivery-table)
+has the steps, what is kept (the old table, as `mt_doc_webhook_deliveries_pre622`, for one release) and
+how to go back. Retention still deletes expired rows in this release. It does not yet drop a partition.
+While the kept table exists it is outside retention and the body clear, so response bodies and expired rows
+stay in it until you drop it. A tenant erase deletes that tenant's rows from it.

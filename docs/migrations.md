@@ -398,6 +398,129 @@ from `migrations/` as a change to that module, so the module's version has to mo
 - Once the version it is in has been released, do not edit it, not even a comment. Pin its
   checksum in `ShippedMigrationTests.Released` in the release commit; the test names the line to add.
 
+## Partitioning the webhook delivery table
+
+The webhook delivery table, `mt_doc_webhook_deliveries`, can be a table partitioned by day, one
+partition for each day a delivery was made. It is off. A host that does not set
+`Webhooks:Partitioning:Enabled` declares the table as it always has, and start makes no change to it.
+A new database gets the partitioned table from its first start when the setting is on. An existing
+database is moved by a command you run, never by a start.
+
+What the setting does today: the table is split by `created_at`, the API makes the day partitions from
+yesterday to seven days ahead at start and every hour, and a delivery for a day with no partition lands
+in the `mt_doc_webhook_deliveries_default` partition Marten keeps, where it is still read and listed.
+Retention is unchanged: it still deletes expired rows one tenant at a time. Dropping whole partitions
+for retention is a later change.
+
+PostgreSQL 14 or later is needed. The command refuses an older server, and so does a start with the
+setting on. The window is one day and is not a setting.
+
+### Moving an existing database
+
+`db-partition webhook-deliveries` copies the table into a partitioned one built from the declaration
+Marten writes for this build, then swaps the two. It needs the same `AllowedHosts` and `InitialAdmin`
+settings as `db-migrate`, and `Webhooks__Partitioning__Enabled=true`, because that setting is what makes
+the build declare the partitioned table. Take a backup first.
+
+1. While the API serves, with the setting on for the command only:
+
+   ```bash
+   docker compose run --rm --no-deps -e Webhooks__Partitioning__Enabled=true app db-partition webhook-deliveries --prepare
+   ```
+
+   This makes `mt_doc_webhook_deliveries_p622` and a partition for each day from the day before the
+   oldest delivery to a week ahead (never more than 400 days behind the newest, older rows go to the
+   DEFAULT partition). It then puts a trigger on the old table so that every insert, update and delete
+   after that point reaches the copy too, and copies what was there, one tenant at a time in batches
+   of 5000 rows with a pause between them. It can be stopped with Ctrl+C and run again: it carries on
+   from the position it recorded for each tenant. `--status` says where it stands.
+
+   The trigger keeps the copy current for as long as it exists, and the copy only has partitions up to
+   a week ahead of the day you prepared. If the swap comes later than that, running the command again
+   repairs the days that fell into the copy's DEFAULT partition: the rows of each such day leave
+   DEFAULT, the day gets its partition and the rows go back, in one transaction. It refuses, and says
+   to run again, only for a day that still cannot be made.
+
+2. Stop the API, then run the same command without `--prepare`, and start the API with the setting on:
+
+   ```bash
+   docker compose stop app
+   docker compose run --rm --no-deps -e Webhooks__Partitioning__Enabled=true app db-partition webhook-deliveries
+   docker compose run --rm --no-deps -e Webhooks__Partitioning__Enabled=true app db-assert
+   ```
+
+   The swap is one transaction. It takes an exclusive lock on the old table (waiting at most five
+   seconds and trying up to six times), applies the deletes the trigger noted, counts the rows in both
+   tables and stops if the counts differ, renames the old table to `mt_doc_webhook_deliveries_pre622`,
+   gives the copy the names Marten declares, and drops the trigger. A failure rolls all of it back and
+   the command can be run again. With `Tenancy:DatabaseEnforcement` on, the table and each of its
+   partitions carry the `marten_tenant_isolation` policy afterwards, and each is forced, as the table is,
+   so a statement that names a partition is filtered by tenant too.
+
+A second run on a moved database prints `already` and changes nothing. The command refuses, and says
+why, when the server is older than PostgreSQL 14, when the setting is off, when
+`mt_doc_webhook_deliveries_pre622` already exists next to an unpartitioned table, when the old table
+has a column the command does not know, and when a copy is there that this command did not make.
+
+Do not run `db-apply` or `db-patch` with the setting on before the move. Under the settings this
+repository ships (`CreateOnly`) both stop and change nothing, and so does a start, which says to run
+this command. A host built to create and update everything (`AutoCreate.All`) would drop the table and
+lose its rows, because Weasel plans a rebuild for a table that has to change shape.
+
+With the tenant filter enforced by the database the command visits the tenants the registry lists,
+erased ones included, and the default tenant. If the table holds rows of a tenant the registry does not
+list, the row counts differ at the swap and it stops without changing anything.
+
+What it costs: the table and its indexes exist twice until you drop the kept table, the copy writes
+every row again (to the WAL, and so to replicas), and each delivery written while the trigger exists is
+written twice. Time it with `--prepare` on a restored backup before the real run. The write stall at the swap
+is the time to count both tables.
+
+The copy is a new table. Grants, comments and views on `mt_doc_webhook_deliveries` stay with the kept
+table, and a view over it keeps reading that frozen table, so repeat them on the new one if you have any.
+The move runs as the table's owner, and the new table has the same owner.
+
+### What is kept, and going back
+
+The old table stays as `mt_doc_webhook_deliveries_pre622` for one release. It is no longer written to
+after the swap. Drop it once you are sure of the move:
+
+```sql
+DROP TABLE public.mt_doc_webhook_deliveries_pre622;
+```
+
+While it exists the kept table is outside retention and the response body clear, which work on the
+live table, so the response bodies and the expired rows in it stay until it is dropped. A tenant erase
+does reach it: it deletes that tenant's rows from the kept table too, for as long as the table exists. A tenant export leaves it out, as it leaves out the webhook deliveries themselves.
+If your deliveries hold bodies you must not keep, drop the kept table as soon as `db-assert` is clean
+and the API is healthy.
+
+To go back before the swap, run `db-partition webhook-deliveries --abort`: it removes the trigger, the
+copy and the bookkeeping tables, and does not touch the old table.
+
+To go back after the swap, stop the API, turn the setting off, and apply
+`migrations/6.0.0/rollback-webhook-deliveries-partition.sql` with `psql`, as the database owner, as its header says. While the
+kept table exists it is made equal to the partitioned one (rows written since are added, rows deleted
+since are removed), the partitioned table is dropped and the kept table takes its name back. Once the
+kept table is dropped the file builds a new table and copies every row, which takes as long as the move
+did. Either way the `created_at` column is lost. If `Tenancy:DatabaseEnforcement` was turned on after
+the move, the restored table gets the partitioned table's policy and is forced, whichever way it was
+made. Nothing runs this file for you.
+
+### Rows in the DEFAULT partition
+
+PostgreSQL refuses to make a day partition for a day the DEFAULT partition already holds rows for. The
+API logs a warning naming the day when that happens and again while the DEFAULT partition holds rows
+(by the statistics collector's count, which lags). The rows are still read. Move them out by hand: this
+release has no step that does it.
+
+Making a day partition scans the DEFAULT partition, with the table locked, to prove it holds no row for
+that day. With millions of rows in DEFAULT that stalls writes for seconds, once a day. It applies to a
+host that keeps deliveries forever (`Webhooks:DeliveryLogRetentionDays` 0 or less) or moved a table
+with more than 400 days of history. A start or an hourly pass that cannot get the lock in two seconds
+skips the day, logs a warning and tries again an hour later: start does not fail for it, and the rows
+go to DEFAULT meanwhile.
+
 ## Limits
 
 - The ledger lives in the `public` schema, where the shipped files also name their tables. On a
