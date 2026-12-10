@@ -70,8 +70,10 @@ internal sealed class InstalledPackage
     public List<string> Sections { get; set; } = [];
 
     /// <summary>
-    /// Whether the file that was installed is kept. False for a package installed before the file was
-    /// kept. The file is not returned by any route.
+    /// True when the file that was installed is kept: a file is stored for this tenant and its digest
+    /// is this record's hash. False for a record with no file, or whose stored file is another one.
+    /// No package route returns the file. A tenant export archive, which only a platform administrator
+    /// can start and download, carries it as stored.
     /// </summary>
     public bool HasBaseline { get; set; }
 

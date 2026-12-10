@@ -7,13 +7,14 @@ namespace barakoCMS.Features.Config.Packages;
 /// <remarks>
 /// <para>
 /// <see cref="Json"/> is the canonical text <see cref="PackageHash"/> hashed, so the text and the
-/// recorded hash can be checked against each other. A record from before this document existed has
-/// no file.
+/// recorded hash can be checked against each other. A record can exist without a file, and a file is
+/// the record's baseline only when <see cref="Sha256"/> equals the record's hash.
 /// </para>
 /// <para>
-/// No route serves it, and nothing writes it to a log or an audit entry. The store keeps it per
-/// tenant, so it has no tenant member of its own. A package may not carry a credential, so a tenant
-/// export writes it as stored.
+/// No package route returns it, and nothing writes it to a log or an audit entry. A tenant export
+/// archive, which only a platform administrator can start and download, carries it as stored, since a
+/// package may not carry a credential. The store keeps it per tenant, so it has no tenant member of
+/// its own.
 /// </para>
 /// </remarks>
 internal sealed class TenantPackageFile

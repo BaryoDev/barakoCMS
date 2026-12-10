@@ -31,8 +31,9 @@ internal sealed class Endpoint(IQuerySession session) : EndpointWithoutRequest<I
             return;
         }
 
-        // Asked of the row's key and not loaded: the file can be 2 MiB and this only says whether it is there.
-        var hasBaseline = await session.Query<TenantPackageFile>().AnyAsync(f => f.Id == TenantPackageFile.SingletonId, ct);
+        // Asked and not loaded: the file can be 2 MiB. A file whose digest is not the record's hash is not this install's.
+        var hasBaseline = await session.Query<TenantPackageFile>()
+            .AnyAsync(f => f.Id == TenantPackageFile.SingletonId && f.Sha256 == row.Hash, ct);
         await Send.OkAsync(new InstalledPackageResponse { Installed = InstalledPackage.From(row, hasBaseline) }, ct);
     }
 }
