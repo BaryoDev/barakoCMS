@@ -597,7 +597,7 @@ Bounds:
 
 A `Request` step sends the runner's `Idempotency-Key` unchanged, even with `ResumeOn`, so after a retry the key is the same and the address is new. A receiver of a `Request` that dedupes on the key and not on the address it was given can keep the voided address and leave the run waiting to its deadline. Dedupe on the address, or take the key as per attempt; making the `Request` key follow the address is a separate change.
 
-A `Request` or `Webhook` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch, an `OnTimeout` or a `Decision` branch, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
+A `Request`, `Webhook` or `Publish` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch, an `OnTimeout` or a `Decision` branch, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
 
 ### A `Webhook` step
 
@@ -624,6 +624,28 @@ The body is signed as usual, so a receiver that checks `X-Barako-Signature` read
 - **A 2xx parks the run.** Any other answer fails the step as a webhook does today, drops the wait and voids the address, and a retry sends again with a new one.
 - **A new address goes with a new `Idempotency-Key`.** A webhook sends the runner's key, which is the same on every retry of a step. With `ResumeOn` the key is the runner's key, a hyphen and 16 hex characters of a digest of the address's hash, so a retry that mints a new address sends a new key. Tries inside one attempt carry one address and one key. A receiver that dedupes on the key then does not keep an address a retry voided. The digest is not the stored hash.
 - **The address stays out of every record.** The delivery row (`GET /api/webhook-deliveries`) holds no body, and its recorded request headers and its stored response body are scrubbed of the id and the url, as written, with the slashes escaped, or URL-encoded, even when the receiver echoes them back in its answer. Neither is logged.
+
+### A `Publish` step
+
+A `Publish` step takes the same `ResumeOn`, `Timeout` and `OnTimeout`, with the same rules at save and the same route, answers, bounds and wait as a `Request` step. A published message goes out through the outbox, so the step parks the run in the same save that stores the message, and the outbox sender sends it later:
+
+```json
+{ "Type": "Publish", "Parameters": {
+    "Url": "https://example.com/in", "Topic": "tickets", "MessageType": "ticket.created",
+    "Payload": "{\"title\":\"{{data.Title}}\",\"notify\":\"{{callback.url}}\",\"callbackId\":\"{{callback.id}}\"}",
+    "ResumeOn": "callback", "Timeout": "24h" } }
+```
+
+The `Payload` template may name two more placeholders, and only on a step that has `ResumeOn: callback`: `{{callback.url}}`, the whole address, and `{{callback.id}}`, the id alone. Any other name under `callback.`, and any format on these two (`{{callback.id|upper}}`), is refused when the workflow is saved, and the message lists the names that are allowed. A payload that names either one on a step with no `ResumeOn` is refused the same way.
+
+The id is never stored. The outbox message holds a reference (a random nonce, the SHA-256 hash of the id, the step's position, the deadline and the address up to the id) and a stand-in string where each placeholder was. When the sender sends the message it derives the id again from the nonce, the tenant, the run and the step under a key made from the `Secrets:Key` key ring, checks that its hash is the stored one, puts the address and the id in place of the stand-ins in a copy of the body, signs the copy and sends it. Nothing of the copy is written back. The stored message, the delivery row, `GET /api/webhook-deliveries`, the run and the logs never hold the id or the url, even when the receiver echoes them. The key ring is the one that protects secrets, so a rotated key still finds the ids of messages stored before the rotation.
+
+- **A redelivery sends the same bytes.** After a failed try the sender sends the same id in the same body, with the same `X-Barako-Delivery` and `Idempotency-Key` (the message id), signed again with a new timestamp.
+- **A new attempt sends a new id.** When the step runs again, it mints a new nonce, so a new id and a new hash, and a new message with a new message id. The old id answers 404.
+- **Nothing changes without `ResumeOn`.** A message with no reference is sent exactly as it was stored, with the same body, the same message id (derived from the step's key alone) and the same headers.
+- **No outputs.** A published message declares no paths to read, so the callback body is not read and the run resumes with none. Post `{}`.
+- **A message that cannot be filled is dead-lettered.** If the stored hash matches the id derived under no key of the ring (the key was removed), or the message no longer names the tenant it was derived for, or the deadline has passed, the sender does not send. It dead-letters the message with a reason that names no secret.
+- **A dead-lettered message leaves the run parked.** The run does not fail early. It waits for its deadline, and then takes `OnTimeout` or fails as a timeout does. The dead letter shows in `GET /api/webhook-deliveries`.
 
 ## Watching the runner
 

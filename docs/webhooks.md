@@ -185,6 +185,8 @@ Two deliveries of one message can reach the receiver at once. The write that arr
 is still running is answered `409`; retry it, and it gets the stored response once the first has
 finished.
 
+A `Publish` step can also park its run and resume when the receiver posts to a one-time address (`ResumeOn: callback`). The address goes into the payload through `{{callback.url}}` and `{{callback.id}}`. It is added when the sender sends the message, so the message in the outbox never holds it. See [A `Publish` step](workflow-runs.md#a-publish-step).
+
 A receiver that writes back without the key makes one entry for every delivery it sees.
 
 `dotnet new barakocms-service` generates a receiver that does all of this: it verifies the delivery, drops a message id it has seen and writes back with the key. See [service-workflow-or-module.md](service-workflow-or-module.md).
