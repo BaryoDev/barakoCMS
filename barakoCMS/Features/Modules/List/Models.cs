@@ -163,13 +163,15 @@ internal sealed record ModuleScreenSeriesSummary(string Field, string? Label, st
 /// <param name="Default"><see cref="barakoCMS.Modules.ModuleScreenParameter.Default"/>, or null.</param>
 /// <param name="Required"><see cref="barakoCMS.Modules.ModuleScreenParameter.Required"/>.</param>
 /// <param name="Choices">The closed list to pick from, empty for a free value.</param>
+/// <param name="ChoicesRoute"><see cref="barakoCMS.Modules.ModuleScreenParameter.ChoicesRoute"/>, or null.</param>
 internal sealed record ModuleScreenParameterSummary(
     string Name,
     string Type,
     string? Label,
     string? Default,
     bool Required,
-    IReadOnlyList<ModuleScreenOptionSummary> Choices)
+    IReadOnlyList<ModuleScreenOptionSummary> Choices,
+    string? ChoicesRoute)
 {
     public static ModuleScreenParameterSummary From(barakoCMS.Modules.ModuleScreenParameter p) => new(
         p.Name,
@@ -177,7 +179,8 @@ internal sealed record ModuleScreenParameterSummary(
         p.Label,
         p.Default,
         p.Required,
-        p.Choices.Select(o => new ModuleScreenOptionSummary(o.Value, o.Label)).ToArray());
+        p.Choices.Select(o => new ModuleScreenOptionSummary(o.Value, o.Label)).ToArray(),
+        p.ChoicesRoute);
 }
 
 /// <summary>A control on each row that opens another screen of the module and passes values from the row.</summary>

@@ -136,7 +136,7 @@ internal sealed partial class ModuleCatalogue
             ?? OptionsProblem(screen, canonicalFieldType)
             ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
             ?? KindProblem(screen, canonicalFieldType)
-            ?? ParametersProblem(screen)
+            ?? ParametersProblem(screen, prefix)
             ?? LinksProblem(screen)
             ?? OptionBudgetProblem(screen);
     }

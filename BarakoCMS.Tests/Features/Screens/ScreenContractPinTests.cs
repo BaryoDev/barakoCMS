@@ -76,7 +76,7 @@ public class ScreenContractPinTests
         static List<string> Names(Type type) => type.GetProperties().Select(p => p.Name).ToList();
 
         Names(typeof(ScreenParameterResponse)).Should().Equal(Names(typeof(ModuleScreenParameterSummary)))
-            .And.Equal("Name", "Type", "Label", "Default", "Required", "Choices");
+            .And.Equal("Name", "Type", "Label", "Default", "Required", "Choices", "ChoicesRoute");
         Names(typeof(ScreenLinkResponse)).Should().Equal(Names(typeof(ModuleScreenLinkSummary)))
             .And.Equal("Name", "Label", "Screen", "Values");
         Names(typeof(ScreenLinkValueResponse)).Should().Equal(Names(typeof(ModuleScreenLinkValueSummary)))

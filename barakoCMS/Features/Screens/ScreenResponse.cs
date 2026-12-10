@@ -68,7 +68,7 @@ internal sealed record ScreenLinkValueResponse(string Target, string Field);
 
 /// <summary>An empty parameter, only so the shape matches a module screen's.</summary>
 internal sealed record ScreenParameterResponse(
-    string Name, string Type, string? Label, string? Default, bool Required, IReadOnlyList<ScreenOptionResponse> Choices);
+    string Name, string Type, string? Label, string? Default, bool Required, IReadOnlyList<ScreenOptionResponse> Choices, string? ChoicesRoute);
 
 /// <summary>An empty chart series, only so the shape matches a module screen's.</summary>
 internal sealed record ScreenSeriesResponse(string Field, string? Label, string? Unit);

@@ -24,7 +24,7 @@ internal sealed partial class ModuleCatalogue
     private static ModuleScreenParameter[] TrimmedParameters(IReadOnlyList<ModuleScreenParameter>? parameters) =>
         (parameters ?? []).Select(p => p with { Label = p.Label?.Trim(), Choices = TrimmedOptions(p.Choices) }).ToArray();
 
-    private static string? ParametersProblem(ModuleScreen screen)
+    private static string? ParametersProblem(ModuleScreen screen, string? prefix)
     {
         var parameters = screen.Parameters ?? [];
         if (parameters.Count == 0)
@@ -46,7 +46,7 @@ internal sealed partial class ModuleCatalogue
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var parameter in parameters)
         {
-            var problem = ParameterProblem(parameter, placeholders) ?? (names.Add(parameter.Name) ? null : $"the parameter '{parameter.Name}' appears twice");
+            var problem = ParameterProblem(parameter, placeholders, prefix) ?? (names.Add(parameter.Name) ? null : $"the parameter '{parameter.Name}' appears twice");
             if (problem is not null)
             {
                 return problem;
@@ -56,7 +56,7 @@ internal sealed partial class ModuleCatalogue
         return null;
     }
 
-    private static string? ParameterProblem(ModuleScreenParameter? parameter, List<string> placeholders)
+    private static string? ParameterProblem(ModuleScreenParameter? parameter, List<string> placeholders, string? prefix)
     {
         if (parameter is null || parameter.Name is null || !ScreenFieldNamePattern().IsMatch(parameter.Name))
         {
@@ -85,7 +85,7 @@ internal sealed partial class ModuleCatalogue
             return $"the default of parameter '{name}' does not fit its type {parameter.Type}";
         }
 
-        return ChoicesProblem(parameter);
+        return ChoicesRouteProblem(parameter, prefix) ?? ChoicesProblem(parameter);
     }
 
     private static string? ChoicesProblem(ModuleScreenParameter parameter)

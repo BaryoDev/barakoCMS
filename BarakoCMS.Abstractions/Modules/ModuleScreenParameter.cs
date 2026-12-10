@@ -38,6 +38,22 @@ public sealed record ModuleScreenParameter(string Name, string Type, string? Lab
     /// Counted in the 200 options a screen takes. Empty means a free value.
     /// </summary>
     public IReadOnlyList<ModuleScreenOption> Choices { get; init; } = [];
+
+    /// <summary>
+    /// A GET route of this module that answers the choices at run time, in place of a fixed
+    /// <see cref="Choices"/> list: the sites a tenant added, say. Only on a <c>string</c> or <c>int</c>
+    /// parameter, and not together with <see cref="Choices"/>. Null by default.
+    /// </summary>
+    /// <remarks>
+    /// The same checks as a chart's <see cref="ModuleScreen.Route"/>: under
+    /// <see cref="IBarakoModule.ConsoleRoutePrefix"/>, with no <c>{placeholder}</c>, query string or
+    /// fragment. The route answers a JSON array of <c>{ "value": ..., "label": "..." }</c>, at most 200
+    /// entries, and answers only what the calling person may see. Core never calls it and its
+    /// authorization is the module's own. A console that gets an error or a shape it can not read shows a
+    /// plain input for the parameter. A <see cref="Default"/> is allowed and is not checked against the
+    /// list. Not counted in the 200 options of a screen, since the list is not declared.
+    /// </remarks>
+    public string? ChoicesRoute { get; init; }
 }
 
 /// <summary>
