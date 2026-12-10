@@ -91,6 +91,7 @@ internal sealed partial class ModuleCatalogue
         Actions = (screen.Actions ?? []).Select(a => a with { Label = a.Label.Trim() }).ToArray(),
         Series = (screen.Series ?? []).Select(x => x with { Label = x.Label?.Trim(), Unit = x.Unit?.Trim() }).ToArray(),
         TotalsFields = (screen.TotalsFields ?? []).ToArray(),
+        Parameters = TrimmedParameters(screen.Parameters),
     };
 
     /// <summary>
@@ -134,6 +135,7 @@ internal sealed partial class ModuleCatalogue
             ?? OptionsProblem(screen, canonicalFieldType)
             ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
             ?? KindProblem(screen, canonicalFieldType)
+            ?? ParametersProblem(screen)
             ?? OptionBudgetProblem(screen);
     }
 

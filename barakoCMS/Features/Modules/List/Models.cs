@@ -95,6 +95,7 @@ internal sealed record ModuleCardSummary(string Id, string Title, string Route, 
 /// <param name="XField"><see cref="barakoCMS.Modules.ModuleScreen.XField"/> of a chart, else null.</param>
 /// <param name="Series">The series of a chart, empty for any other kind.</param>
 /// <param name="TotalsFields">The fields of a table the route returns a total for, empty for any other kind.</param>
+/// <param name="Parameters">The values a person can set before the screen loads, empty when it takes none.</param>
 /// <param name="Order">
 /// The position among the screens this caller sees, 0 to n-1 in array order. Not the declared
 /// <see cref="barakoCMS.Modules.ModuleScreen.Order"/>, so a gap does not show a hidden screen.
@@ -111,7 +112,8 @@ internal sealed record ModuleScreenSummary(
     string? ChartType,
     string? XField,
     IReadOnlyList<ModuleScreenSeriesSummary> Series,
-    IReadOnlyList<string> TotalsFields)
+    IReadOnlyList<string> TotalsFields,
+    IReadOnlyList<ModuleScreenParameterSummary> Parameters)
 {
     public static ModuleScreenSummary From(barakoCMS.Modules.ModuleScreen screen, int position) => new(
         screen.Kind,
@@ -126,7 +128,8 @@ internal sealed record ModuleScreenSummary(
         screen.ChartType,
         screen.XField,
         screen.Series.Select(x => new ModuleScreenSeriesSummary(x.Field, x.Label, x.Unit)).ToArray(),
-        screen.TotalsFields.ToArray());
+        screen.TotalsFields.ToArray(),
+        screen.Parameters.Select(ModuleScreenParameterSummary.From).ToArray());
 }
 
 /// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
@@ -144,3 +147,27 @@ internal sealed record ModuleScreenActionSummary(string Name, string Label, stri
 
 /// <summary>One series a chart plots. <paramref name="Label"/> and <paramref name="Unit"/> are null when the console should use the field's label and show no unit.</summary>
 internal sealed record ModuleScreenSeriesSummary(string Field, string? Label, string? Unit);
+
+/// <summary>A value a person sets before a screen loads, sent to the screen's route as a query string value.</summary>
+/// <param name="Name"><see cref="barakoCMS.Modules.ModuleScreenParameter.Name"/>.</param>
+/// <param name="Type"><see cref="barakoCMS.Modules.ModuleScreenParameter.Type"/>.</param>
+/// <param name="Label"><see cref="barakoCMS.Modules.ModuleScreenParameter.Label"/>, trimmed, or null.</param>
+/// <param name="Default"><see cref="barakoCMS.Modules.ModuleScreenParameter.Default"/>, or null.</param>
+/// <param name="Required"><see cref="barakoCMS.Modules.ModuleScreenParameter.Required"/>.</param>
+/// <param name="Choices">The closed list to pick from, empty for a free value.</param>
+internal sealed record ModuleScreenParameterSummary(
+    string Name,
+    string Type,
+    string? Label,
+    string? Default,
+    bool Required,
+    IReadOnlyList<ModuleScreenOptionSummary> Choices)
+{
+    public static ModuleScreenParameterSummary From(barakoCMS.Modules.ModuleScreenParameter p) => new(
+        p.Name,
+        p.Type,
+        p.Label,
+        p.Default,
+        p.Required,
+        p.Choices.Select(o => new ModuleScreenOptionSummary(o.Value, o.Label)).ToArray());
+}

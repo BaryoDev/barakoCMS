@@ -105,12 +105,13 @@ internal sealed partial class ModuleCatalogue
         !string.IsNullOrEmpty(value) && value.Length <= MaxScreenOptionValueLength && !value.Any(IsUnsafeChar);
 
     /// <summary>
-    /// The most options a screen holds in all, since the answer carries every one of them to every
-    /// caller who sees the screen.
+    /// The most options a screen holds in all, field options and parameter choices together, since
+    /// the answer carries every one of them to every caller who sees the screen.
     /// </summary>
     private static string? OptionBudgetProblem(ModuleScreen screen)
     {
-        var total = (screen.Fields ?? []).Sum(f => f?.Options?.Count ?? 0);
+        var total = (screen.Fields ?? []).Sum(f => f?.Options?.Count ?? 0)
+            + (screen.Parameters ?? []).Sum(p => p?.Choices?.Count ?? 0);
         return total > MaxScreenOptions ? $"a screen takes at most {MaxScreenOptions} options in all" : null;
     }
 }

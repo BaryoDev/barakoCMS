@@ -103,6 +103,13 @@ public sealed record ModuleScreen(string Kind, string Slug, string Title, string
     /// fields, of a numeric type.
     /// </summary>
     public IReadOnlyList<string> TotalsFields { get; init; } = [];
+
+    /// <summary>
+    /// Values a person sets before the screen loads, sent to <see cref="Route"/> as query string
+    /// values, at most 8. Not on a <c>form</c> or a screen with a <see cref="ContentType"/> source.
+    /// See <see cref="ModuleScreenParameter"/>.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenParameter> Parameters { get; init; } = [];
 }
 
 /// <summary>One series a chart plots: a numeric field of the route's rows.</summary>

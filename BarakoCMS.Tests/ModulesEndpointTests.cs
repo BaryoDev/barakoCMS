@@ -339,7 +339,7 @@ public class ModulesEndpointTests
         var screens = ScreensOf(items, Zulu).Where(s => s.GetProperty("slug").GetString() != "audit").ToArray();
         screens.Should().HaveCount(2);
         screens[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order", "chartType", "xField", "series", "totalsFields"]);
+            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order", "chartType", "xField", "series", "totalsFields", "parameters"]);
         screens[0].GetProperty("chartType").ValueKind.Should().Be(JsonValueKind.Null);
         screens[0].GetProperty("xField").ValueKind.Should().Be(JsonValueKind.Null);
         screens[0].GetProperty("series").GetArrayLength().Should().Be(0);
