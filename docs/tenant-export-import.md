@@ -258,7 +258,14 @@ What is not in it, each counted in `notExported` or `redactedFields` with its re
   values of the tenant settings are left out. A workflow step's credential-named parameters are left
   out at every depth of a branch and in compensations, by the rule `GET /api/config/export` uses, and
   a top level one keeps its name with an empty value. Runs and logs lose the credential-named values they
-  recorded, and a run's callback keys. A connector's `SecretKeys` name what to enter again.
+  recorded, and a run's callback keys. A connector's `SecretKeys` name what to enter again. A connector
+  setting with a credential-looking name is blanked even when it is not one (a `TokenUrl`), and counted.
+- Token fields. A field of the `token` type is a credential for its entry, so the value is removed from
+  `Data` of every entry, for types the tenant defines and for types its account shares, and counted as
+  `Data (token field)`. An import mints new ones, so a printed claim link or a QR code made from an old token
+  stops working. An entry whose content type has no definition stops the export, because its token fields
+  cannot be told from data.
+- The S3 block of the storage settings goes whole, bucket and region included, so the target enters it again.
 - One time codes, sign-in links and challenges, passkeys, pending registrations, idempotency records,
   outbox messages and delivery logs, queued jobs, failed projection events, share links and the replay
   guards of links. Platform roles, tenant accounts, users and host settings belong to no tenant's rows.
@@ -286,7 +293,14 @@ with every closed part, so a job that stopped anywhere goes on from its last clo
 twice. A run works for half the queue's lease and queues itself again. The job stops with a fixed message
 when the archive would pass `Tenants:Export:MaxBytes`, and a partial archive is never offered. A sweep
 removes archives after `Tenants:Export:RetentionHours` (default 24), fails a job that never finished, and
-removes stray work files.
+removes temporary archives and work folders that nothing has written to for a day, unless their job is
+queued or running.
+
+Secrets are left out by name and by type, not by looking at values. The limit: a credential typed into a URL, a
+path template or a body template is not looked for and is written as stored. That covers `Connector.BaseUrl`,
+`CollectionSync.FeedUrl`, `RequestDefinition.PathTemplate` and `BodyTemplate`, and any entry data a person
+filled with a secret in a field that is not a `token`. Keep credentials in connector secrets, and read an
+archive of a tenant that did not before it leaves your hands.
 
 The archive is the tenant's data: content, members and, when asked, the audit log with other people's
 addresses. It is not encrypted. Handle it like the database. Send it over TLS, keep it off shared
