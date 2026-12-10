@@ -295,7 +295,7 @@ public class ScreenSaveRulesTests(IntegrationTestFixture fixture)
             await TrySaveAsync(manager, Screen(Slug("t"), type.Name, ["Title"], [role.Name], title: title));
 
         var longTitle = await WithTitleAsync(new string('x', 61));
-        var bidi = await WithTitleAsync("Open ‮txt.exe");
+        var bidi = await WithTitleAsync("Open \u202Etxt.exe");
         var isolate = await WithTitleAsync("Open ⁦ now");
         var control = await WithTitleAsync("Line\u0007bell");
         var newline = await WithTitleAsync("two\nlines");
