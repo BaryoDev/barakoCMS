@@ -34,12 +34,12 @@ public class PackageBaselineTests
     private Task<TenantPackage?> RecordAsync(string tenant) =>
         _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct));
 
-    /// <summary>A record the way slice 1 wrote it: the label and no stored file.</summary>
-    private Task LegacyRecordAsync(string tenant, Dictionary<string, object> document) =>
+    /// <summary>A record with no stored file.</summary>
+    private Task RecordWithoutFileAsync(string tenant, Dictionary<string, object> document) =>
         _callers.StoreInTenantAsync(tenant, new TenantPackage
         {
             Name = "blog-starter", Version = "1.0.0", Title = "Blog starter", Hash = HashOf(document),
-            CoreVersionAtInstall = "6.0.0", Sections = ["contentTypes", "roles"], InstalledAt = DateTime.UtcNow, InstalledBy = "slice-one",
+            CoreVersionAtInstall = "6.0.0", Sections = ["contentTypes", "roles"], InstalledAt = DateTime.UtcNow, InstalledBy = "no-file",
         });
 
     private static async Task<bool> HasBaselineAsync(HttpClient client) =>
@@ -65,13 +65,13 @@ public class PackageBaselineTests
     }
 
     [Fact]
-    public async Task A_record_written_before_the_file_was_kept_reads_hasBaseline_false_and_is_answered_as_it_was()
+    public async Task A_record_with_no_stored_file_reads_hasBaseline_false_and_is_answered_as_it_was()
     {
         var (tenant, client) = await NewTenantAsync();
         var (document, _, _) = Sample();
-        await LegacyRecordAsync(tenant, document);
+        await RecordWithoutFileAsync(tenant, document);
 
-        (await HasBaselineAsync(client)).Should().BeFalse("slice 1 stored no file");
+        (await HasBaselineAsync(client)).Should().BeFalse("no file is stored for the record");
         var (planned, plan) = await PackagePlanAsync(client, document);
         planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
         plan.GetProperty("package").GetProperty("state").GetString().Should().Be("same");
@@ -88,6 +88,40 @@ public class PackageBaselineTests
         otherBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("Upgrading is not supported");
         (await FileAsync(tenant)).Should().BeNull("a refused install stores nothing");
         (await RecordAsync(tenant))!.Version.Should().Be("1.0.0");
+    }
+
+    [Fact]
+    public async Task A_file_with_text_beyond_ascii_is_stored_and_hashed_as_the_same_text()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        ((Dictionary<string, object>)document["package"])["description"] = "caf\u00e9 \u65e5\u672c\u8a9e \ud83d\ude00";
+
+        var (response, body) = await PlanThenInstallAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var file = (await FileAsync(tenant))!;
+        file.Json.Should().Be(CanonicalOf(document)).And.Contain("caf\u00e9").And.Contain("\u65e5\u672c\u8a9e").And.Contain("\ud83d\ude00");
+        PackageHash.Of(file.Json).Should().Be((await RecordAsync(tenant))!.Hash, "the stored text hashes to the recorded hash");
+    }
+
+    [Fact]
+    public async Task A_stored_file_is_a_baseline_only_when_its_hash_is_the_records_hash()
+    {
+        var (matching, matchingClient) = await NewTenantAsync();
+        var (mismatched, mismatchedClient) = await NewTenantAsync();
+        var (first, _, _) = Sample(name: "blog-starter");
+        var (second, _, _) = Sample(name: "blog-starter");
+        await RecordWithoutFileAsync(matching, first);
+        await _callers.StoreInTenantAsync(matching, new TenantPackageFile { Json = CanonicalOf(first), Sha256 = HashOf(first) });
+        await RecordWithoutFileAsync(mismatched, second);
+        // The file of another install of the same package, left beside a record it does not belong to.
+        await _callers.StoreInTenantAsync(mismatched, new TenantPackageFile { Json = CanonicalOf(first), Sha256 = HashOf(first) });
+
+        HashOf(first).Should().NotBe(HashOf(second), "the control: the two files differ, so the pair below is a real mismatch");
+        (await FileAsync(mismatched)).Should().NotBeNull("the control: a file is stored");
+        (await HasBaselineAsync(matchingClient)).Should().BeTrue();
+        (await HasBaselineAsync(mismatchedClient)).Should().BeFalse("the stored file is not the file this record hashed");
     }
 
     [Fact]
@@ -194,7 +228,7 @@ public class PackageBaselineTests
         var (third, _, _) = Sample(name: "blog-starter");
         (await PlanThenInstallAsync(alphaClient, first)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await PlanThenInstallAsync(betaClient, second)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
-        await LegacyRecordAsync(legacy, third);
+        await RecordWithoutFileAsync(legacy, third);
 
         (await FileAsync(alpha))!.Json.Should().Be(CanonicalOf(first), "a later install in another tenant did not overwrite it");
         (await FileAsync(beta))!.Json.Should().Be(CanonicalOf(second));
