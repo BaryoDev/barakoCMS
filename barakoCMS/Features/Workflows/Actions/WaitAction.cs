@@ -47,12 +47,12 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
     public string Type => "Wait";
 
     /// <summary>
-    /// What a run does after this step fails: what the definition says, and Halt for a Wait that does
-    /// not say, Continue for any other action. A step that timed out or could not wait has not got
+    /// What a run does after this step fails: what the definition says, and Halt for a Wait or a
+    /// Decision that does not say, Continue for any other action. A step that timed out or could not wait has not got
     /// what the steps after it were waiting for, so they do not run unless the author says so.
     /// </summary>
     internal static WorkflowFailurePolicy PolicyOf(WorkflowAction action) =>
-        action.OnFailure ?? (string.Equals(action.Type, "Wait", StringComparison.Ordinal)
+        action.OnFailure ?? (action.Type is "Wait" or "Decision"
             ? WorkflowFailurePolicy.Halt
             : WorkflowFailurePolicy.Continue);
 

@@ -11087,6 +11087,11 @@
         "additionalProperties": false,
         "description": "What a step waits for. The key a signal finds it by is not served: it can be an entry id or another\nmodule's reference, and the description says what the wait is for.",
         "properties": {
+          "answer": {
+            "description": "For a Decision that was answered, the id of the option chosen. Never the user who chose it.\nNull for every other wait.",
+            "nullable": true,
+            "type": "string"
+          },
           "deadline": {
             "description": "When the wait ends if nothing resumed the run first.",
             "format": "date-time",
@@ -11264,6 +11269,81 @@
           }
         },
         "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowsDecisionsAnswerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "option": {
+            "description": "The id of the option chosen, one of the ids the decision lists.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowsDecisionsAnswerResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "option": {
+            "description": "The option the decision recorded.",
+            "type": "string"
+          },
+          "taskId": {
+            "format": "guid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowsDecisionsListDecisionResponse": {
+        "additionalProperties": false,
+        "description": "An open decision the caller may answer. No run internals.",
+        "properties": {
+          "deadline": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsDecisionsListOptionResponse"
+            },
+            "type": "array"
+          },
+          "taskId": {
+            "format": "guid",
+            "type": "string"
+          },
+          "title": {
+            "description": "The task's title. Plain text: core never renders it as HTML.",
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowsDecisionsListOptionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowsDecisionsListRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsPaginatedRequest"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object"
+          }
+        ]
       },
       "BarakoCMSFeaturesWorkflowsDeleteWorkflowRequest": {
         "additionalProperties": false,
@@ -13793,6 +13873,48 @@
             "description": "Items for the current page",
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesContentTypeContentTypeResponse"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Current page number (1-indexed)",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "Number of items per page",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total number of items across all pages",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalPages": {
+            "description": "Total number of pages",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSModelsPaginatedResponseOfDecisionResponse": {
+        "additionalProperties": false,
+        "description": "Generic paginated response with metadata.",
+        "properties": {
+          "hasNextPage": {
+            "description": "Whether there is a next page",
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "description": "Whether there is a previous page",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Items for the current page",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsDecisionsListDecisionResponse"
             },
             "type": "array"
           },
@@ -31454,6 +31576,134 @@
           }
         },
         "summary": "Resume a waiting workflow run from a callback.",
+        "tags": [
+          "Workflows"
+        ]
+      }
+    },
+    "/api/workflow-decisions": {
+      "get": {
+        "description": "The open decisions assigned to the caller or to a role the caller holds, soonest deadline first.",
+        "operationId": "barakoCMSFeaturesWorkflowsDecisionsListEndpoint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfDecisionResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "List the workflow decisions the caller may answer.",
+        "tags": [
+          "Workflows"
+        ]
+      }
+    },
+    "/api/workflow-decisions/{taskId}/answer": {
+      "post": {
+        "description": "Picks one of the options of a Decision step. Only the user or a holder of the role the decision is assigned to may answer, once, before its deadline.",
+        "operationId": "barakoCMSFeaturesWorkflowsDecisionsAnswerEndpoint",
+        "parameters": [
+          {
+            "description": "The task the decision made, from the route.",
+            "in": "path",
+            "name": "taskId",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsDecisionsAnswerRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsDecisionsAnswerResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "Answer a workflow decision.",
         "tags": [
           "Workflows"
         ]
