@@ -1008,7 +1008,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public void Saving_a_webhook_needs_the_rights_of_its_onTimeout_children_only_when_it_resumes_on_a_callback()
+    public void Saving_a_webhook_needs_the_rights_of_its_onTimeout_children_whether_or_not_it_resumes_on_a_callback()
     {
         var child = JsonSerializer.Serialize(new[]
         {
@@ -1018,7 +1018,10 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         WorkflowSaveRights.Needs(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", child))))
             .Should().ContainSingle(n => n.Type == "ticket" && n.Action == "create");
         WorkflowSaveRights.Needs(Workflow(Webhook(("OnTimeout", child))))
-            .Should().BeEmpty("without ResumeOn the branch is never read, and the save refuses the parameter");
+            .Should().ContainSingle(n => n.Type == "ticket" && n.Action == "create",
+                "the rights walk reads the branch like the secret walk does, and the save refuses the parameter anyway");
+        WorkflowSaveRights.Needs(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "1h"))))
+            .Should().BeEmpty("a Webhook with no OnTimeout carries no children to ask for");
     }
 
     [Theory]
