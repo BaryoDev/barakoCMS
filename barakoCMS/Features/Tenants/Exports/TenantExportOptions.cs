@@ -107,17 +107,25 @@ internal sealed class TenantExportPaths
 
     /// <summary>
     /// Whether a contributor may write the entry: a relative path of segments made of letters, digits,
-    /// dot, dash and underscore, none empty, <c>.</c> or <c>..</c>, and not one the host writes itself.
+    /// dot, dash and underscore, none empty, <c>.</c> or <c>..</c>, and not under a name the host writes itself, in any case.
     /// </summary>
     public static bool IsContributorEntryName(string? name)
     {
-        if (string.IsNullOrEmpty(name) || name.Length > 200 || name == ManifestEntry || name == MembersEntry
-            || name.StartsWith("data/", StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(name) || name.Length > 200)
         {
             return false;
         }
 
-        foreach (var segment in name.Split('/'))
+        // The first segment, compared without regard to case: an archive extracted on a disk that ignores case, or a file
+        // named like a folder, would collide with what the host writes.
+        var segments = name.Split('/');
+        if (segments[0].Equals(ManifestEntry, StringComparison.OrdinalIgnoreCase) || segments[0].Equals(MembersEntry, StringComparison.OrdinalIgnoreCase)
+            || segments[0].Equals("data", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var segment in segments)
         {
             if (segment.Length == 0 || segment is "." or ".." || !segment.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
             {

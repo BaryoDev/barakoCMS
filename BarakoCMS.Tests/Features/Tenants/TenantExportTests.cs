@@ -1070,6 +1070,11 @@ public class TenantExportTests : IAsyncLifetime
     [InlineData("a//b")]
     [InlineData("manifest.json")]
     [InlineData("data/x")]
+    [InlineData("data")]
+    [InlineData("DATA/x")]
+    [InlineData("Manifest.json")]
+    [InlineData("manifest.json/x")]
+    [InlineData("Members.NDJSON")]
     [InlineData("")]
     [InlineData("a b")]
     public void A_contributor_entry_name_that_could_leave_the_folder_or_replace_the_manifest_is_refused(string name) =>
