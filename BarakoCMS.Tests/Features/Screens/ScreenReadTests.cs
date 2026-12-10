@@ -168,11 +168,22 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
     {
         var tenant = await _kit.TenantAsync();
         var type = await _kit.TypeAsync(tenant);
+        type.Lifecycle = new LifecycleDefinition
+        {
+            States = ["Draft", "Done"],
+            InitialState = "Draft",
+            Transitions = [new StateTransition { Name = "Finish", From = "Draft", To = "Done" }],
+        };
+        await _kit.StoreAsync(tenant, type);
         var role = await _kit.RoleAsync(tenant, [Reads(type.Name)]);
         var manager = await _kit.ManagerAsync(tenant);
         var clerk = await _kit.ClientAsync(tenant, role);
         var slug = Slug();
-        (await SaveAsync(manager, Screen(slug, type.Name, ["Title"], [role.Name]))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await SaveAsync(manager, Screen(slug, type.Name, ["Title"], [role.Name], [Action("finish", "transition", "Finish")])))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var before = await BodyAsync(await clerk.GetAsync($"/api/screens/{slug}", Ct));
+        FieldNames(before).Should().Equal("Title");
+        ActionNames(before).Should().Equal("finish");
         var entry = new Content
         {
             Id = Guid.NewGuid(),

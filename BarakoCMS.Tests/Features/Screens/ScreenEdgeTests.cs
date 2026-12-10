@@ -64,6 +64,9 @@ public class ScreenEdgeTests(IntegrationTestFixture fixture)
         var asManager = (await BodyAsync(await f.Manager.GetAsync("/api/screens?all=true", Ct))).GetProperty("items")[0];
         ActionNames(asManager).Should().Equal(["run"], "the manager's view is the screen as stored");
 
+        var listed = (await BodyAsync(await runner.GetAsync("/api/screens", Ct))).GetProperty("items")[0];
+        ActionNames(listed).Should().BeEmpty("the list route drops it as the get route does");
+
         await ChangeWorkflowAsync(f.Tenant, f.Workflow.Id, w => w.Enabled = true);
         ActionNames(await BodyAsync(await runner.GetAsync($"/api/screens/{f.Slug}", Ct))).Should().Equal("run");
 
@@ -86,22 +89,31 @@ public class ScreenEdgeTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task A_service_principal_cannot_save_or_replace_a_screen_and_may_delete_one()
+    public async Task A_service_principal_key_is_refused_on_every_screen_route_since_keys_reach_the_content_api_only()
     {
         var f = await SeedAsync();
-        var managing = await _kit.ManagerRoleAsync(f.Tenant);
+        var managing = await _kit.ManagerRoleAsync(f.Tenant, SystemCapabilities.RunWorkflows);
         var bot = await _kit.PrincipalAsync(f.Tenant, managing);
         var slug = Slug("bot");
+        (await SaveAsync(f.Manager, Screen(slug, f.Type.Name, ["Title"], [f.Plain.Name]))).StatusCode
+            .Should().Be(HttpStatusCode.OK, "the control: a person holding the same capability saves it");
 
-        var created = await SaveAsync(bot, Screen(slug, f.Type.Name, ["Title"], [f.Plain.Name]));
-        var replaced = await ReplaceAsync(bot, f.Slug, Screen(f.Slug, f.Type.Name, ["Title"], [f.Plain.Name]));
-        var control = await SaveAsync(f.Manager, Screen(slug, f.Type.Name, ["Title"], [f.Plain.Name]));
-        var deleted = await bot.DeleteAsync($"/api/screens/{slug}", Ct);
+        var responses = new[]
+        {
+            await SaveAsync(bot, Screen(Slug("new"), f.Type.Name, ["Title"], [f.Plain.Name])),
+            await ReplaceAsync(bot, slug, Screen(slug, f.Type.Name, ["Title"], [f.Plain.Name])),
+            await bot.DeleteAsync($"/api/screens/{slug}", Ct),
+            await bot.GetAsync("/api/screens", Ct),
+            await bot.GetAsync($"/api/screens/{slug}", Ct),
+        };
 
-        created.StatusCode.Should().Be(HttpStatusCode.Forbidden, await created.Content.ReadAsStringAsync(Ct));
-        replaced.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        control.StatusCode.Should().Be(HttpStatusCode.OK, "the same save by a person works");
-        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent, "a delete judges no field, so it needs no stored user");
+        foreach (var response in responses)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("limited to the content API", "the API key scope check refuses it, before the screen routes run");
+        }
+
+        Slugs(await BodyAsync(await f.Manager.GetAsync("/api/screens?all=true", Ct))).Should().Contain(slug, "the screen is still there");
     }
 
     [Fact]
@@ -140,5 +152,41 @@ public class ScreenEdgeTests(IntegrationTestFixture fixture)
         rows.Select(r => r.Action).Should().BeEquivalentTo(["screen.created", "screen.updated", "screen.deleted"]);
         rows.Select(r => r.TargetId).Distinct().Should().ContainSingle();
         rows.Should().OnlyContain(r => r.ActorUserId != null);
+    }
+
+    [Fact]
+    public async Task A_form_screen_does_not_let_a_role_write_a_field_its_create_rule_leaves_out()
+    {
+        var tenant = await _kit.TenantAsync();
+        var type = await _kit.TypeAsync(tenant);
+        var role = await _kit.RoleAsync(tenant,
+        [
+            new ContentTypePermission
+            {
+                ContentTypeSlug = type.Name,
+                Read = new PermissionRule { Enabled = true },
+                Create = new PermissionRule { Enabled = true, WritableFields = ["Title"] },
+            },
+        ]);
+        var manager = await _kit.ManagerAsync(tenant);
+        var clerk = await _kit.ClientAsync(tenant, role);
+        var slug = Slug();
+        (await SaveAsync(manager, Screen(slug, type.Name, ["Title", "Notes"], [role.Name], kind: "form"))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var form = await BodyAsync(await clerk.GetAsync($"/api/screens/{slug}", Ct));
+        var refused = await clerk.PostAsJsonAsync("/api/contents", new
+        {
+            contentType = type.Name,
+            data = new Dictionary<string, object> { ["Title"] = "a", ["Notes"] = "b" },
+        }, Ct);
+        var allowed = await clerk.PostAsJsonAsync("/api/contents", new
+        {
+            contentType = type.Name,
+            data = new Dictionary<string, object> { ["Title"] = "a" },
+        }, Ct);
+
+        form.GetProperty("fields").EnumerateArray().Select(x => x.GetProperty("name").GetString()).Should().Equal("Title", "Notes");
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the form shows Notes, and the content route still judges the write");
+        allowed.IsSuccessStatusCode.Should().BeTrue("got {0}: {1}", allowed.StatusCode, await allowed.Content.ReadAsStringAsync(Ct));
     }
 }

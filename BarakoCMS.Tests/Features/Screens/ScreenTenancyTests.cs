@@ -104,10 +104,17 @@ public class ScreenTenancyTests(IntegrationTestFixture fixture)
 
         // A role of another tenant is refused exactly as a role that exists nowhere, so the answer does
         // not say whether another tenant has it. Only the role text the caller sent differs.
-        var foreignId = (await byId.Content.ReadAsStringAsync(Ct)).Replace(globex.Clerk.Id.ToString(), "ROLE");
-        var missingId = (await nobodysId.Content.ReadAsStringAsync(Ct)).Replace(nobodyId, "ROLE");
-        var foreignName = (await byName.Content.ReadAsStringAsync(Ct)).Replace(globex.Clerk.Name, "ROLE");
-        var missingName = (await nobodysName.Content.ReadAsStringAsync(Ct)).Replace(NobodyName, "ROLE");
+        // The trace id differs on every request, so the detail and the errors are what is compared.
+        static async Task<string> ReasonAsync(HttpResponseMessage response, string sent)
+        {
+            var body = await BodyAsync(response);
+            return body.GetProperty("detail").GetString() + "|" + body.GetProperty("errors").GetRawText().Replace(sent, "ROLE");
+        }
+
+        var foreignId = (await ReasonAsync(byId, globex.Clerk.Id.ToString())).Replace(globex.Clerk.Id.ToString(), "ROLE");
+        var missingId = (await ReasonAsync(nobodysId, nobodyId)).Replace(nobodyId, "ROLE");
+        var foreignName = (await ReasonAsync(byName, globex.Clerk.Name)).Replace(globex.Clerk.Name, "ROLE");
+        var missingName = (await ReasonAsync(nobodysName, NobodyName)).Replace(NobodyName, "ROLE");
         foreignId.Should().Contain("ROLE", "the refusal names the role that was sent").And.Be(missingId);
         foreignName.Should().Contain("ROLE").And.Be(missingName);
         shared.StatusCode.Should().Be(HttpStatusCode.OK, await shared.Content.ReadAsStringAsync(Ct));

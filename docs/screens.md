@@ -24,9 +24,10 @@ caller read it. The list below is what the screen adds and what it leaves alone.
 to an API key `cap:` scope. Holding it does not show a screen: a manager sees the screens their own
 roles are on, and `?all=true` is how they see the rest.
 
-A save and a replace need a person. A service principal's key answers 403, because the field check
-below is judged as a stored user. A delete judges no field, so a service principal that holds
-`manage_screens` through a role may delete a screen.
+An API key is refused on every screen route, a service principal's key included, with 403 and
+"API keys are limited to the content API". Keys reach the content surface only, and `manage_screens`
+is not a capability a `cap:` scope can grant. A save and a replace also check that the caller is a
+stored person, because what a role may read is judged against a stored user.
 
 Each write leaves one audit row: `screen.created`, `screen.updated` or `screen.deleted`, naming the
 slug, kind, content type and the number of roles, and the caller.
