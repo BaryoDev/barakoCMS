@@ -59,15 +59,15 @@ internal static class Envelope
     /// </summary>
     public static byte[]? Tampered(byte[] body)
     {
-        const string key = "\"createdAt\":\"";
+        const string marker = "\"createdAt\":\"";
         var text = Encoding.UTF8.GetString(body);
-        var start = text.IndexOf(key, StringComparison.Ordinal);
+        var start = text.IndexOf(marker, StringComparison.Ordinal);
         if (start < 0)
         {
             return null;
         }
 
-        start += key.Length;
+        start += marker.Length;
         for (var at = text.IndexOf('"', start) - 1; at >= start; at--)
         {
             if (char.IsAsciiDigit(text[at]))
