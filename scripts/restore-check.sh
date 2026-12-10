@@ -21,6 +21,11 @@
 #      from before the dump
 #   6. boot the app against the restored database, as the app role, and assert the content is there
 #
+# The database runs the pgvector image, and the AI module's vectors table is made the way the module
+# makes it (one table per dimension, a tenant and type index, the tenant policy) with a row in it, so the
+# restore has to carry a vector column, its index and its policy as well (#621). The statements are
+# held equal to the module's by VectorRestoreCheckScriptTests.
+#
 # Step 3 is a drop, not a truncate. Restoring over a database that still has its schema can succeed
 # for the wrong reason: the objects the dump failed to carry are already present.
 #
@@ -134,7 +139,8 @@ dotnet publish barakoCMS/barakoCMS.csproj -c Release -o "$WORK/publish" --nologo
 
 step "starting postgres"
 PG_ID=$(docker run -d --cidfile "$WORK/pg.cid" --name "$PG" -e POSTGRES_DB="$DB" -e POSTGRES_USER=postgres \
-    -e POSTGRES_PASSWORD=barako-ci-not-an-example -p "$(publish_spec "$PG_PORT" 5432)" postgres:16-alpine 2>"$WORK/docker-run.err") \
+    -e POSTGRES_PASSWORD=barako-ci-not-an-example -p "$(publish_spec "$PG_PORT" 5432)" \
+    pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f 2>"$WORK/docker-run.err") \
     || fail "$(publish_failure "$WORK/docker-run.err" "$PG_PORT" postgres)"
 PG_PORT=$(published_port "$PG_ID" 5432) || fail "cannot tell which host port postgres was published on"
 # The API connects as the app role, never the owner.
@@ -172,6 +178,23 @@ done
 USERS_BEFORE=$(psql_q "select count(*) from public.mt_doc_users;")
 [ "${CONTENT_BEFORE:-0}" -gt 0 ] || fail "no content was seeded, so a restore would prove nothing"
 echo "$CONTENT_BEFORE content rows, $USERS_BEFORE users"
+
+# The AI module makes its table at run time, as the app role. The same statements here, against the
+# schema the owner job put vector in, so the dump has a vector column, an index and a policy.
+VECTOR_TABLE="public.barako_ai_embedding_vectors_768"
+docker exec -i -e PGOPTIONS="-c role=$APP_ROLE" "$PG" psql -U postgres -d "$DB" -X -v ON_ERROR_STOP=1 -q >/dev/null <<'SQL' \
+    || fail "the vectors table could not be made"
+CREATE TABLE IF NOT EXISTS public.barako_ai_embedding_vectors_768 (tenant_id varchar NOT NULL, id uuid NOT NULL, content_type varchar NOT NULL, model varchar NOT NULL, embedding extensions.vector(768) NOT NULL, updated_at timestamptz NOT NULL, PRIMARY KEY (tenant_id, id));
+CREATE INDEX IF NOT EXISTS barako_ai_embedding_vectors_768_tenant_type_idx ON public.barako_ai_embedding_vectors_768 (tenant_id, content_type);
+ALTER TABLE public.barako_ai_embedding_vectors_768 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.barako_ai_embedding_vectors_768 FORCE ROW LEVEL SECURITY;
+CREATE POLICY marten_tenant_isolation ON public.barako_ai_embedding_vectors_768 USING (tenant_id = current_setting('app.tenant_id', true)) WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
+SQL
+docker exec -e PGOPTIONS="-c role=$APP_ROLE" "$PG" psql -U postgres -d "$DB" -X -v ON_ERROR_STOP=1 -q -c \
+    "SET app.tenant_id = 'restore-check'; INSERT INTO $VECTOR_TABLE VALUES ('restore-check', gen_random_uuid(), 'article', 'model', CAST(array_fill(0.1::real, ARRAY[768]) AS extensions.vector(768)), now());" >/dev/null \
+    || fail "the vectors table could not take a row"
+VECTORS_BEFORE=$(psql_q "select count(*) from $VECTOR_TABLE;")
+[ "$VECTORS_BEFORE" = 1 ] || fail "the vectors table holds $VECTORS_BEFORE rows before the dump, expected 1"
 
 security_listing >"$WORK/security-before.txt"
 [ -n "$(psql_q "select 1 from pg_policies limit 1;")" ] \
@@ -268,6 +291,14 @@ security_listing >"$WORK/security-after.txt"
 diff -u "$WORK/security-before.txt" "$WORK/security-after.txt" >&2 \
     || fail "the policies or forced row level security differ after the restore"
 echo "same"
+
+VECTORS_AFTER=$(psql_q "select count(*) from $VECTOR_TABLE;")
+[ "$VECTORS_AFTER" = "$VECTORS_BEFORE" ] || fail "vector rows: $VECTORS_BEFORE before, $VECTORS_AFTER after"
+[ "$(psql_q "select count(*) from pg_indexes where indexname = 'barako_ai_embedding_vectors_768_tenant_type_idx';")" = 1 ] \
+    || fail "the tenant and type index on the vectors table did not come back with the restore"
+[ -n "$(psql_q "select 1 from pg_policies where tablename = 'barako_ai_embedding_vectors_768' and policyname = 'marten_tenant_isolation';")" ] \
+    || fail "the tenant policy on the vectors table did not come back with the restore"
+echo "$VECTORS_AFTER vector row, its index and its policy"
 
 CONTENT_AFTER=$(psql_q "select count(*) from public.mt_doc_contents;")
 USERS_AFTER=$(psql_q "select count(*) from public.mt_doc_users;")

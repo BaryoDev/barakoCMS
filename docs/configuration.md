@@ -334,6 +334,7 @@ Settings live under Modules:AI. The older Ai section is read when Modules:AI is 
 | `Modules:AI:Enabled` | `Modules__AI__Enabled` | false | true or false. | Blank or malformed throws on the request or job that reads it. |
 | `Modules:AI:EmbeddingBaseUrl` | `Modules__AI__EmbeddingBaseUrl` | http://localhost:11434 | An absolute URL. | Blank is read as empty. |
 | `Modules:AI:EmbeddingModel` | `Modules__AI__EmbeddingModel` | nomic-embed-text | A model name. | Blank is read as empty. |
+| `Modules:AI:EmbeddingDimensions` | `Modules__AI__EmbeddingDimensions` | 768 | 1 to 2000. | Blank or malformed throws on the request or job that reads it. Outside the range refuses start. |
 | `Modules:AI:SemanticSearchScanLimit` | `Modules__AI__SemanticSearchScanLimit` | 1000 | 1 or more. | Blank or malformed throws on the request or job that reads it. |
 | `Modules:AI:SemanticSearchPermitLimit` | `Modules__AI__SemanticSearchPermitLimit` | 60 | 1 or more. | Blank or malformed throws on the request or job that reads it. |
 | `Modules:AI:SemanticSearchWindowSeconds` | `Modules__AI__SemanticSearchWindowSeconds` | 60 | 1 or more. | Blank or malformed throws on the request or job that reads it. |
