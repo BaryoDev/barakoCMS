@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -103,20 +104,37 @@ public class ScreenTenancyTests(IntegrationTestFixture fixture)
         }
 
         // A role of another tenant is refused exactly as a role that exists nowhere, so the answer does
-        // not say whether another tenant has it. Only the role text the caller sent differs.
-        // The trace id differs on every request, so the detail and the errors are what is compared.
-        static async Task<string> ReasonAsync(HttpResponseMessage response, string sent)
+        // not say whether another tenant has it. The only role text in a refusal is the quoted echo of
+        // what the caller sent (cut to 40 characters), so each echo is checked against what was sent and
+        // then replaced. The trace id differs on every request, so the detail and the errors are compared.
+        static async Task<(string Normalized, string Raw)> ReasonAsync(HttpResponseMessage response, string sent)
         {
+            var raw = await response.Content.ReadAsStringAsync(Ct);
             var body = await BodyAsync(response);
-            return body.GetProperty("detail").GetString() + "|" + body.GetProperty("errors").GetRawText().Replace(sent, "ROLE");
+            var errors = body.GetProperty("errors").EnumerateArray()
+                .Select(e => string.Join(",", e.EnumerateObject().Select(p => p.Name + "=" + p.Value)));
+            var text = body.GetProperty("detail").GetString() + "|" + string.Join(";", errors);
+
+            var echoed = Regex.Matches(text, "'([^']*)'").Select(m => m.Groups[1].Value).ToList();
+            echoed.Should().NotBeEmpty("the refusal names the role that was sent");
+            foreach (var echo in echoed)
+            {
+                var prefix = echo.EndsWith("...", StringComparison.Ordinal) ? echo[..^3] : echo;
+                sent.StartsWith(prefix, StringComparison.Ordinal).Should()
+                    .BeTrue($"the echo '{echo}' is the text the caller sent, '{sent}', and nothing else");
+            }
+
+            return (Regex.Replace(text, "'[^']*'", "'ROLE'"), raw);
         }
 
-        var foreignId = (await ReasonAsync(byId, globex.Clerk.Id.ToString())).Replace(globex.Clerk.Id.ToString(), "ROLE");
-        var missingId = (await ReasonAsync(nobodysId, nobodyId)).Replace(nobodyId, "ROLE");
-        var foreignName = (await ReasonAsync(byName, globex.Clerk.Name)).Replace(globex.Clerk.Name, "ROLE");
-        var missingName = (await ReasonAsync(nobodysName, NobodyName)).Replace(NobodyName, "ROLE");
-        foreignId.Should().Contain("ROLE", "the refusal names the role that was sent").And.Be(missingId);
-        foreignName.Should().Contain("ROLE").And.Be(missingName);
+        var foreignId = await ReasonAsync(byId, globex.Clerk.Id.ToString());
+        var missingId = await ReasonAsync(nobodysId, nobodyId);
+        var foreignName = await ReasonAsync(byName, globex.Clerk.Name);
+        var missingName = await ReasonAsync(nobodysName, NobodyName);
+        foreignId.Normalized.Should().Be(missingId.Normalized, "a role id of another tenant is refused as an id that exists nowhere");
+        foreignName.Normalized.Should().Be(missingName.Normalized, "a role name of another tenant is refused as a name that exists nowhere");
+        foreignId.Raw.Should().NotContain(globex.Clerk.Name, "sent by id, the other tenant's role name is not given away");
+        foreignName.Raw.Should().NotContain(globex.Clerk.Id.ToString(), "sent by name, the other tenant's role id is not given away");
         shared.StatusCode.Should().Be(HttpStatusCode.OK, await shared.Content.ReadAsStringAsync(Ct));
     }
 
