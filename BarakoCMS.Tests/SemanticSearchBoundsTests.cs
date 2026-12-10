@@ -153,10 +153,20 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
         host.Services.GetRequiredService<VectorSearch>().State.Should().Be(VectorSearchState.NotStarted,
             "the start step was not run, so search ranks the stored documents in the application");
         var gate = host.Services.GetRequiredService<SemanticRankingGate>();
+
+        // The first request of a tenant reads the content table in the private-site check, before the endpoint
+        // and before any place. The answer is cached per tenant, so one search first keeps that read out of the
+        // lock below, and the only statement left to wait on it is the filter read.
+        using (var control = await SearchAsync(host, type, Words, tenant, "limit=10&filter[Category][eq]=news"))
+        {
+            (await HitsAsync(control)).Should().BeGreaterThan(0, "the control: the filter matches and the stored vectors are ranked");
+        }
+
         Task<HttpResponseMessage> search;
         await using (var held = await _kit.HoldTableLockAsync(ContentTable))
         {
             search = SearchAsync(host, type, Words, tenant, "limit=10&filter[Category][eq]=news");
+            await UntilAsync(() => gate.HeldBy(tenant) == 1, "the search to hold a place for its filter read");
             await UntilAsync(async () => await _kit.StatementsAsync(ContentTable, waitingOnLock: true) == 1, "the filter read to wait on the lock");
             gate.HeldBy(tenant).Should().Be(1, "the filter read holds a place on the in-application path too");
         }
