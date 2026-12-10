@@ -43,7 +43,7 @@ public sealed class AiModule : IBarakoModule
 
     public string? Glyph => "sparkles";
 
-    public int HttpContractVersion => 3;
+    public int HttpContractVersion => 4;
 
     /// <summary>Settings used to live at the root "Ai" section. See IBarakoModule.</summary>
     public string? LegacyConfigurationSection => AiOptions.SectionName;
@@ -56,6 +56,12 @@ public sealed class AiModule : IBarakoModule
             .Bind(configuration)
             .Validate(o => o.SemanticSearchPermitLimit >= 1 && o.SemanticSearchWindowSeconds >= 1,
                 "Modules:AI semantic search rate limit values must be at least 1.")
+            .Validate(o => o.SemanticSearchTimeoutSeconds is null or (>= 1 and <= AiOptions.MaxSemanticSearchTimeoutSeconds),
+                $"Modules:AI:SemanticSearchTimeoutSeconds must be 1 to {AiOptions.MaxSemanticSearchTimeoutSeconds}.")
+            .Validate(o => o.SemanticSearchMaxConcurrentPerTenant >= 0 && o.SemanticSearchMaxConcurrent >= 0,
+                "Modules:AI semantic search concurrency values must be 0 or more.")
+            .Validate(o => o.SemanticSearchQueueSeconds is >= 0 and <= AiOptions.MaxSemanticSearchQueueSeconds,
+                $"Modules:AI:SemanticSearchQueueSeconds must be 0 to {AiOptions.MaxSemanticSearchQueueSeconds}.")
             .Validate(o => o.EmbeddingDimensions is >= 1 and <= AiOptions.MaxEmbeddingDimensions,
                 $"Modules:AI:EmbeddingDimensions must be 1 to {AiOptions.MaxEmbeddingDimensions}.")
             .Validate(o => o.Completion.TimeoutSeconds >= 1 && o.Completion.MaxInputChars >= 1 && o.Completion.MaxOutputChars >= 1,
@@ -77,6 +83,7 @@ public sealed class AiModule : IBarakoModule
         });
         // The start step runs in the background once the host is up, and only when the module is on.
         services.AddSingleton<VectorSearch>();
+        services.AddSingleton<SemanticRankingGate>();
         services.AddSingleton<VectorStartup>();
         services.AddHostedService<VectorStartService>();
         services.AddHttpClient<IEmbeddingClient, OllamaEmbeddingClient>(OllamaEmbeddingClient.Configure);
