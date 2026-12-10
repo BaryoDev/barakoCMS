@@ -9,6 +9,9 @@ internal sealed partial class ModuleCatalogue
     internal const int MaxScreenActions = 10;
     internal const int MaxScreenTextLength = 60;
     internal const int MaxScreenCapabilityLength = 60;
+    internal const int MaxScreenOptionsPerList = 50;
+    internal const int MaxScreenOptions = 200;
+    internal const int MaxScreenOptionValueLength = 40;
 
     private static readonly string[] ActionMethods = ["POST", "PUT", "PATCH", "DELETE"];
 
@@ -78,7 +81,12 @@ internal sealed partial class ModuleCatalogue
     {
         Title = screen.Title.Trim(),
         Fields = (screen.Fields ?? [])
-            .Select(f => f with { Type = canonicalFieldType?.Invoke(f.Type) ?? f.Type, Label = f.Label?.Trim() })
+            .Select(f => f with
+            {
+                Type = canonicalFieldType?.Invoke(f.Type) ?? f.Type,
+                Label = f.Label?.Trim(),
+                Options = TrimmedOptions(f.Options),
+            })
             .ToArray(),
         Actions = (screen.Actions ?? []).Select(a => a with { Label = a.Label.Trim() }).ToArray(),
         Series = (screen.Series ?? []).Select(x => x with { Label = x.Label?.Trim(), Unit = x.Unit?.Trim() }).ToArray(),
@@ -123,8 +131,10 @@ internal sealed partial class ModuleCatalogue
         return IdentityProblem(screen, slugs)
             ?? SourceProblem(screen, prefix)
             ?? FieldsProblem(screen.Fields ?? [], canonicalFieldType)
+            ?? OptionsProblem(screen, canonicalFieldType)
             ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
-            ?? KindProblem(screen, canonicalFieldType);
+            ?? KindProblem(screen, canonicalFieldType)
+            ?? OptionBudgetProblem(screen);
     }
 
     private static string? IdentityProblem(ModuleScreen screen, HashSet<string> slugs)

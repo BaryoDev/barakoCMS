@@ -47,8 +47,14 @@ internal sealed record ScreenResponse(
     public IReadOnlyList<string>? Roles { get; init; }
 }
 
-/// <summary>One field. <paramref name="Label"/> is null when the console should show the name.</summary>
-internal sealed record ScreenFieldResponse(string Name, string Type, string? Label);
+/// <summary>
+/// One field. <paramref name="Label"/> is null when the console should show the name.
+/// <paramref name="Options"/> is always empty: a stored screen takes its fields from a content type.
+/// </summary>
+internal sealed record ScreenFieldResponse(string Name, string Type, string? Label, IReadOnlyList<ScreenOptionResponse> Options);
+
+/// <summary>An empty option, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenOptionResponse(string Value, string Label);
 
 /// <summary>An empty chart series, only so the shape matches a module screen's.</summary>
 internal sealed record ScreenSeriesResponse(string Field, string? Label, string? Unit);
@@ -160,7 +166,7 @@ internal sealed class ScreenReader(
             if (viewer.Caller is not null && !await sensitivity.MayReadFieldAsync(type.Name, declared, null, viewer.Caller, ct))
                 continue;
 
-            shown.Add(new ScreenFieldResponse(declared.Name, FieldTypeRegistry.CanonicalName(declared.Type) ?? declared.Type, field.Label));
+            shown.Add(new ScreenFieldResponse(declared.Name, FieldTypeRegistry.CanonicalName(declared.Type) ?? declared.Type, field.Label, []));
         }
 
         return shown;

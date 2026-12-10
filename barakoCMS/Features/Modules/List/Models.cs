@@ -119,7 +119,8 @@ internal sealed record ModuleScreenSummary(
         screen.Title,
         screen.ContentType,
         screen.Route,
-        screen.Fields.Select(f => new ModuleScreenFieldSummary(f.Name, f.Type, f.Label)).ToArray(),
+        screen.Fields.Select(f => new ModuleScreenFieldSummary(
+            f.Name, f.Type, f.Label, f.Options.Select(o => new ModuleScreenOptionSummary(o.Value, o.Label)).ToArray())).ToArray(),
         screen.Actions.Select(a => new ModuleScreenActionSummary(a.Name, a.Label, a.Method, a.Path)).ToArray(),
         position,
         screen.ChartType,
@@ -129,7 +130,14 @@ internal sealed record ModuleScreenSummary(
 }
 
 /// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
-internal sealed record ModuleScreenFieldSummary(string Name, string Type, string? Label);
+/// <param name="Name"><see cref="barakoCMS.Modules.ModuleScreenField.Name"/>.</param>
+/// <param name="Type"><see cref="barakoCMS.Modules.ModuleScreenField.Type"/>, in the field type registry's own spelling.</param>
+/// <param name="Label"><see cref="barakoCMS.Modules.ModuleScreenField.Label"/>, trimmed, or null.</param>
+/// <param name="Options">The closed list of values and labels the field has, empty when it has none.</param>
+internal sealed record ModuleScreenFieldSummary(string Name, string Type, string? Label, IReadOnlyList<ModuleScreenOptionSummary> Options);
+
+/// <summary>One value and label pair of a closed list.</summary>
+internal sealed record ModuleScreenOptionSummary(string Value, string Label);
 
 /// <summary>One call a screen offers: a method and a path under the module's own route prefix.</summary>
 internal sealed record ModuleScreenActionSummary(string Name, string Label, string Method, string Path);

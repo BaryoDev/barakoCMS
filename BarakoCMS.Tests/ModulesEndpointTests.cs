@@ -349,7 +349,7 @@ public class ModulesEndpointTests
         screens[0].GetProperty("route").ValueKind.Should().Be(JsonValueKind.Null);
         var fields = screens[0].GetProperty("fields").EnumerateArray().ToArray();
         fields.Should().HaveCount(2);
-        fields[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "type", "label"]);
+        fields[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "type", "label", "options"]);
         fields[0].GetProperty("label").GetString().Should().Be("Report title");
         fields[1].GetProperty("label").ValueKind.Should().Be(JsonValueKind.Null);
         var action = screens[1].GetProperty("actions").EnumerateArray().Single();

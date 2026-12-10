@@ -132,7 +132,16 @@ public static class ModuleScreenChartType
 /// <c>int</c>, <c>money</c> or <c>datetime</c>). An unknown name drops the screen.
 /// </param>
 /// <param name="Label">A heading for the field, 1 to 60 characters after trimming, or null to use the name.</param>
-public sealed record ModuleScreenField(string Name, string Type, string? Label = null);
+public sealed record ModuleScreenField(string Name, string Type, string? Label = null)
+{
+    /// <summary>
+    /// A closed list of value and label pairs the console shows in place of the raw value of a cell,
+    /// and offers as the choices of a form field. Empty by default. Only on a field of type
+    /// <c>string</c>, <c>int</c> or <c>choice</c>, and not on a field a chart plots or a table totals.
+    /// See <see cref="ModuleScreenOption"/> for the limits.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenOption> Options { get; init; } = [];
+}
 
 /// <summary>What a person can do from a screen: one call to an endpoint the module serves.</summary>
 /// <param name="Name">Lowercase letters, digits and hyphens, 1 to 40 characters. Unique within the screen.</param>

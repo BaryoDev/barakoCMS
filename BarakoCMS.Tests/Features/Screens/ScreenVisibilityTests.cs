@@ -184,7 +184,7 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
         module.Should().NotBeEmpty();
         item.EnumerateObject().Select(p => p.Name).Should().Equal(module);
         item.GetProperty("route").ValueKind.Should().Be(JsonValueKind.Null);
-        item.GetProperty("fields")[0].EnumerateObject().Select(p => p.Name).Should().Equal("name", "type", "label");
+        item.GetProperty("fields")[0].EnumerateObject().Select(p => p.Name).Should().Equal("name", "type", "label", "options");
         item.GetProperty("fields")[0].GetProperty("type").GetString().Should().Be("string", "the type is read from the content type");
     }
 
