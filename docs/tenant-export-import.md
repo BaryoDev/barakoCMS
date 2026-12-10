@@ -299,7 +299,13 @@ downtime.
 How it runs: a `TenantExportJob` document and a command on the job queue, like the import job. Rows are read
 a page of `Tenants:Export:BatchSize` (default 500) at a time by key. The cursor of each source is saved
 with every closed part, so a job that stopped anywhere goes on from its last closed part and writes no line
-twice. A run works for half the queue's lease and queues itself again. The job stops with a fixed message
+twice. A run works for half the queue's lease and queues itself again. A run that fails is retried by the
+queue up to `Jobs:MaxAttempts` times on one queue record, and the job says so in `message` meanwhile. A run
+the queue cancels at the lease counts as a failed attempt, as a graceful restart does, and a process that is
+killed is not counted. The count starts again when a run queues the next one, so a run that closes a part
+and then fails does not clear it. The last failure ends the job as `Failed` and removes its files. A part is
+written whole, so one part has to close inside the lease: a part that is slower than that is cancelled
+before it closes, and five such runs in a row fail the export. The job stops with a fixed message
 when the archive would pass `Tenants:Export:MaxBytes`, and a partial archive is never offered. A sweep
 removes archives after `Tenants:Export:RetentionHours` (default 24), fails a job that never finished, and
 removes temporary archives and work folders that nothing has written to for a day, unless their job is
