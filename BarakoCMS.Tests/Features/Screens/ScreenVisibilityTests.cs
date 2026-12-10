@@ -189,6 +189,29 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_stored_screen_answers_links_parameters_and_field_options_as_empty_lists_never_null()
+    {
+        var s = await SeedAsync();
+        var slug = Slug();
+        await SavedAsync(s.Manager, Screen(slug, s.Type.Name, ["Title", "Notes"], [s.Clerk.Name]));
+        var clerk = await _kit.ClientAsync(s.Tenant, s.Clerk);
+
+        var item = (await BodyAsync(await clerk.GetAsync("/api/screens", Ct))).GetProperty("items")[0];
+
+        item.GetProperty("links").ValueKind.Should().Be(JsonValueKind.Array);
+        item.GetProperty("links").GetArrayLength().Should().Be(0);
+        item.GetProperty("parameters").ValueKind.Should().Be(JsonValueKind.Array);
+        item.GetProperty("parameters").GetArrayLength().Should().Be(0);
+        var fields = item.GetProperty("fields").EnumerateArray().ToArray();
+        fields.Should().NotBeEmpty();
+        foreach (var field in fields)
+        {
+            field.GetProperty("options").ValueKind.Should().Be(JsonValueKind.Array);
+            field.GetProperty("options").GetArrayLength().Should().Be(0);
+        }
+    }
+
+    [Fact]
     public async Task A_role_renamed_after_the_save_still_sees_the_screen_and_the_manager_sees_the_new_name()
     {
         var s = await SeedAsync();
