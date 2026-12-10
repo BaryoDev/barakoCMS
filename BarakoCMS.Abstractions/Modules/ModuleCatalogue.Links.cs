@@ -130,7 +130,7 @@ internal sealed partial class ModuleCatalogue
 
         if (!bySlug.TryGetValue(link.Screen, out var target))
         {
-            return $"the screen '{Clean(link.Screen, 40)}' is not a screen of this module";
+            return $"the screen '{Clean(link.Screen, 40)}' is not a kept screen of this module: it does not exist or was dropped";
         }
 
         var isForm = target.Kind == ModuleScreenKind.Form;

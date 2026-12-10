@@ -204,7 +204,7 @@ public class ModuleConsoleLinkTests
 
     [Fact]
     public void A_link_to_a_screen_that_does_not_exist_is_dropped_with_a_warning_and_the_screen_stays()
-        => LinkDropped(ToForm("go", "ghost"), "'ghost' is not a screen of this module");
+        => LinkDropped(ToForm("go", "ghost"), "'ghost' is not a kept screen of this module");
 
     [Fact]
     public void A_link_to_a_screen_the_catalogue_dropped_is_dropped_with_a_warning_and_the_screen_stays()
@@ -213,7 +213,7 @@ public class ModuleConsoleLinkTests
 
         screens.Single().Links.Should().BeEmpty();
         warnings.Should().HaveCount(2);
-        warnings.Last().Should().Contain("link 'edit'").And.Contain("not a screen of this module");
+        warnings.Last().Should().Contain("link 'edit'").And.Contain("not a kept screen of this module");
     }
 
     [Fact]
