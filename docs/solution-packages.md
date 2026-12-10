@@ -72,8 +72,8 @@ own routes ask for, as for `apply`. They are in the Config group of the OpenAPI 
 | --- | --- |
 | `POST /api/config/packages/plan` | Reads the file, checks it, and answers the plan, the file's hash and the state. Writes nothing. |
 | `POST /api/config/packages/install` | Applies the file and records the package. |
-| `GET /api/config/packages` | The package the tenant runs, or `{ "installed": null }`. |
-| `DELETE /api/config/packages` | Forgets the record. The configuration the package applied stays. Answers 204 even when there was nothing to forget. |
+| `GET /api/config/packages` | The package the tenant runs, or `{ "installed": null }`. `hasBaseline` says whether the installed file is kept. |
+| `DELETE /api/config/packages` | Forgets the record and the file kept with it. The configuration the package applied stays. Answers 204 even when there was nothing to forget. |
 
 Plan and install take `{ "document": { ... } }`. Install also takes `expectHash`, which is required:
 the 64 hex characters of the hash the plan returned. A missing or malformed one is a 400. One that does
@@ -141,9 +141,27 @@ install, the sections the file held, when, and by whom. It is a label, not a loc
 configuration afterwards does not change it, and the plan of a later install does not detect the edit.
 A tenant erase deletes it with the rest of the tenant.
 
-An existing database needs `migrations/6.0.0/tenant-packages.sql` (rollback in
-`rollback-tenant-packages.sql`, which keeps the table, since nothing a host reads is lost: the
-configuration stays and only the label goes).
+## The installed file
+
+Install also keeps the file it installed, in the same transaction as the record, so the file and the
+record are both there or both absent. It is the canonical JSON the hash was taken over, header
+included, so the text and the recorded hash can be checked against each other. It is at most 2 MiB,
+the size limit of a package, and there is one per tenant. Nothing else reads it yet: no route returns
+it, and it is in no log or audit entry. A later release compares it with a new version of the package.
+
+- `hasBaseline` on `GET /api/config/packages` is `true` when the file is kept. It is `false` for a tenant
+  that installed a package before the file was kept. That tenant plans and installs exactly as before, and
+  the same file again does not add one. Remove the record and install again to get one.
+- A refused or failed install keeps nothing, and the same file again writes nothing.
+- `DELETE /api/config/packages` removes the file with the record.
+- A tenant erase removes it, and a tenant export archive carries it, as the `TenantPackageFile` source.
+  A package holds no secret value, so it is written as stored.
+- Each tenant has its own. One tenant cannot read, replace or delete another's.
+
+An existing database needs `migrations/6.0.0/tenant-packages.sql` and
+`migrations/6.0.0/tenant-package-files.sql`. The rollbacks (`rollback-tenant-packages.sql` and
+`rollback-tenant-package-files.sql`) keep the tables, since nothing a host reads is lost: the
+configuration stays and only the label and the kept file go.
 
 ## Not in this version
 
