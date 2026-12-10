@@ -492,6 +492,7 @@ public class PublicSurfaceTests
             "ModuleScreenParameter.String Default { get; init; }",
             "ModuleScreenParameter.Boolean Required { get; init; }",
             "ModuleScreenParameter.IReadOnlyList<ModuleScreenOption> Choices { get; init; }",
+            "ModuleScreenParameter.String ChoicesRoute { get; init; }",
         ]);
         Shape(typeof(barakoCMS.Modules.ModuleScreenLink)).Should().Contain(
         [
