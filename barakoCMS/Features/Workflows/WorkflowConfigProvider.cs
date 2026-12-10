@@ -484,12 +484,35 @@ internal sealed class WorkflowConfigProvider(
         };
     }
 
-    /// <summary>The address each action of the workflow sends to, so a plan names where a document would point it.</summary>
-    private static List<string> Targets(WorkflowDefinition workflow) =>
-        [.. workflow.Actions
-            .Select((action, i) => (Index: i, action.Type, Url: action.Parameters.FirstOrDefault(p => string.Equals(p.Key, "Url", StringComparison.OrdinalIgnoreCase)).Value))
+    /// <summary>
+    /// The address each action of the workflow sends to, so a plan names where a document would point it.
+    /// An action nested in a branch (a Conditional's then and else, an OnTimeout, a Decision's options)
+    /// and an action's compensation run too, so they are read the way the save checks read them.
+    /// </summary>
+    internal static List<string> Targets(WorkflowDefinition workflow)
+    {
+        var lines = new List<string>();
+        for (var i = 0; i < workflow.Actions.Count; i++)
+        {
+            var action = workflow.Actions[i];
+            AddTargets(lines, $"action {i}", WorkflowSaveRights.Expand(action));
+            if (action.Compensate is { } undo)
+            {
+                AddTargets(lines, $"action {i} compensation",
+                    WorkflowSaveRights.Expand(new WorkflowAction { Type = undo.Type, Parameters = undo.Parameters }));
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>The first action of <paramref name="expanded"/> is the step itself, the rest sit in its branches.</summary>
+    private static void AddTargets(List<string> lines, string label, IEnumerable<WorkflowAction> expanded) =>
+        lines.AddRange(expanded
+            .Select((action, n) => (Label: n == 0 ? label : $"{label}, in a branch", action.Type,
+                Url: action.Parameters.FirstOrDefault(p => string.Equals(p.Key, "Url", StringComparison.OrdinalIgnoreCase)).Value))
             .Where(a => !string.IsNullOrWhiteSpace(a.Url))
-            .Select(a => $"action {a.Index} ({a.Type}) sends to {a.Url}")];
+            .Select(a => $"{a.Label} ({a.Type}) sends to {a.Url}"));
 
     private static void AddIfChanged<T>(List<string> details, string what, T before, T after)
     {
