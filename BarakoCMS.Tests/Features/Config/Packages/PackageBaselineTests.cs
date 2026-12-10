@@ -1,0 +1,241 @@
+using System.Net;
+using System.Text.Json;
+using barakoCMS.Features.Config.Packages;
+using barakoCMS.Models;
+using FluentAssertions;
+using Marten;
+using static BarakoCMS.Tests.Features.Config.ConfigCallers;
+using static BarakoCMS.Tests.Features.Config.Packages.PackageCalls;
+
+namespace BarakoCMS.Tests.Features.Config.Packages;
+
+/// <summary>
+/// An install keeps the file it installed, per tenant, next to the record (#1204): the exact text the
+/// recorded hash was taken over, written in the install's transaction and removed with the record.
+/// </summary>
+[Collection("Integration1")]
+public class PackageBaselineTests
+{
+    private const string Marker = "baseline-marker-5521";
+
+    private readonly ConfigCallers _callers;
+
+    public PackageBaselineTests(IntegrationTestFixture fixture) => _callers = new ConfigCallers(fixture);
+
+    private async Task<(string Tenant, HttpClient Client)> NewTenantAsync()
+    {
+        var tenant = await _callers.TenantAsync();
+        return (tenant, await _callers.SuperAdminAsync(tenant));
+    }
+
+    private Task<TenantPackageFile?> FileAsync(string tenant) =>
+        _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackageFile>(TenantPackageFile.SingletonId, Ct));
+
+    private Task<TenantPackage?> RecordAsync(string tenant) =>
+        _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct));
+
+    /// <summary>A record the way slice 1 wrote it: the label and no stored file.</summary>
+    private Task LegacyRecordAsync(string tenant, Dictionary<string, object> document) =>
+        _callers.StoreInTenantAsync(tenant, new TenantPackage
+        {
+            Name = "blog-starter", Version = "1.0.0", Title = "Blog starter", Hash = HashOf(document),
+            CoreVersionAtInstall = "6.0.0", Sections = ["contentTypes", "roles"], InstalledAt = DateTime.UtcNow, InstalledBy = "slice-one",
+        });
+
+    private static async Task<bool> HasBaselineAsync(HttpClient client) =>
+        (await InstalledAsync(client))!.Value.GetProperty("hasBaseline").GetBoolean();
+
+    [Fact]
+    public async Task An_install_keeps_the_exact_file_its_hash_was_taken_over()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        ((Dictionary<string, object>)document["package"])["description"] = Marker;
+
+        var (response, body) = await PlanThenInstallAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var file = await FileAsync(tenant);
+        file.Should().NotBeNull("the install stored the file");
+        file!.Json.Should().Be(CanonicalOf(document), "the stored text is the canonical file, header and all, and not the body the engine read");
+        file.Json.Should().Contain(Marker).And.Contain("\"package\"");
+        file.Sha256.Should().Be(HashOf(document));
+        PackageHash.Of(file.Json).Should().Be((await RecordAsync(tenant))!.Hash, "the text and the recorded hash agree, which is what a later check relies on");
+        (await HasBaselineAsync(client)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_record_written_before_the_file_was_kept_reads_hasBaseline_false_and_is_answered_as_it_was()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        await LegacyRecordAsync(tenant, document);
+
+        (await HasBaselineAsync(client)).Should().BeFalse("slice 1 stored no file");
+        var (planned, plan) = await PackagePlanAsync(client, document);
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        plan.GetProperty("package").GetProperty("state").GetString().Should().Be("same");
+
+        var (same, sameBody) = await PackageInstallAsync(client, document, HashOf(document));
+        same.StatusCode.Should().Be(HttpStatusCode.OK, sameBody.ToString());
+        sameBody.GetProperty("package").GetProperty("state").GetString().Should().Be("same");
+        (await FileAsync(tenant)).Should().BeNull("the same file again writes nothing, so the record stays without a baseline");
+        (await HasBaselineAsync(client)).Should().BeFalse();
+
+        var (newer, _, _) = Sample(version: "1.1.0");
+        var (other, otherBody) = await PackageInstallAsync(client, newer, HashOf(newer));
+        other.StatusCode.Should().Be(HttpStatusCode.Conflict, otherBody.ToString());
+        otherBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("Upgrading is not supported");
+        (await FileAsync(tenant)).Should().BeNull("a refused install stores nothing");
+        (await RecordAsync(tenant))!.Version.Should().Be("1.0.0");
+    }
+
+    [Fact]
+    public async Task An_install_that_is_refused_stores_no_file()
+    {
+        var (wrongHash, wrongHashClient) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        var (mismatch, _) = await PackageInstallAsync(wrongHashClient, document, new string('0', 64));
+        mismatch.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await FileAsync(wrongHash)).Should().BeNull("the hash did not match");
+
+        var (unmet, unmetClient) = await NewTenantAsync();
+        var (needy, _, _) = Sample();
+        ((Dictionary<string, object>)needy["package"])["requires"] = new { core = ">=999.0.0" };
+        var (needsNewer, _) = await PackageInstallAsync(unmetClient, needy, HashOf(needy));
+        needsNewer.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await FileAsync(unmet)).Should().BeNull("a requirement is not met");
+
+        var (failing, failingClient) = await NewTenantAsync();
+        var (broken, _, _) = Sample();
+        broken["siteSettings"] = new Dictionary<string, object> { ["other"] = new { status = "Published" } };
+        var (invalid, _) = await PackageInstallAsync(failingClient, broken, HashOf(broken));
+        invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await FileAsync(failing)).Should().BeNull("a section failed, so nothing was kept");
+        (await InstalledAsync(failingClient)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_refused_second_install_leaves_the_first_file_as_it_was()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (first, _, _) = Sample();
+        (await PlanThenInstallAsync(client, first)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var (newer, _, _) = Sample(version: "1.1.0");
+        var (otherVersion, _) = await PackageInstallAsync(client, newer, HashOf(newer));
+        var (shop, _, _) = Sample(name: "shop-starter");
+        var (otherPackage, _) = await PackageInstallAsync(client, shop, HashOf(shop));
+
+        otherVersion.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        otherPackage.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await FileAsync(tenant))!.Json.Should().Be(CanonicalOf(first), "a refused install does not touch what is stored");
+        (await RecordAsync(tenant))!.Version.Should().Be("1.0.0");
+    }
+
+    [Fact]
+    public async Task Installing_the_same_file_again_changes_nothing()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        (await PlanThenInstallAsync(client, document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // What is stored is replaced, so a write by the second install is visible and not the same text over itself.
+        await _callers.StoreInTenantAsync(tenant, new TenantPackageFile { Json = "untouched", Sha256 = "untouched" });
+        var (again, body) = await PlanThenInstallAsync(client, document);
+
+        again.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("package").GetProperty("state").GetString().Should().Be("same");
+        (await FileAsync(tenant))!.Json.Should().Be("untouched");
+    }
+
+    [Fact]
+    public async Task Removing_the_record_removes_the_file_and_the_same_file_can_be_kept_again()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        (await PlanThenInstallAsync(client, document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await FileAsync(tenant)).Should().NotBeNull("the control: the install kept it");
+
+        (await client.DeleteAsync("/api/config/packages", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await FileAsync(tenant)).Should().BeNull("the file goes with the record");
+        (await RecordAsync(tenant)).Should().BeNull();
+        (await InstalledAsync(client)).Should().BeNull();
+
+        (await PlanThenInstallAsync(client, document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await FileAsync(tenant))!.Json.Should().Be(CanonicalOf(document));
+        (await HasBaselineAsync(client)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Removing_with_no_record_answers_204_and_clears_a_file_left_without_one()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        (await client.DeleteAsync("/api/config/packages", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent, "nothing recorded, nothing stored");
+
+        await _callers.StoreInTenantAsync(tenant, new TenantPackageFile { Json = "stray", Sha256 = "stray" });
+        (await RecordAsync(tenant)).Should().BeNull("the control: there is a file and no record");
+
+        (await client.DeleteAsync("/api/config/packages", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await FileAsync(tenant)).Should().BeNull();
+        var audit = (await _callers.InTenantAsync(null, s => s.Query<AuditEvent>().Where(e => e.TenantSlug == tenant && e.Action == "package.removed").ToListAsync(Ct)))!;
+        audit.Should().BeEmpty("a delete with no record writes no entry, with or without a file");
+    }
+
+    [Fact]
+    public async Task Each_tenant_keeps_its_own_file_and_one_tenant_cannot_overwrite_read_or_delete_another()
+    {
+        var (alpha, alphaClient) = await NewTenantAsync();
+        var (beta, betaClient) = await NewTenantAsync();
+        var (legacy, legacyClient) = await NewTenantAsync();
+        var (first, _, _) = Sample(name: "alpha-starter");
+        var (second, _, _) = Sample(name: "beta-starter");
+        var (third, _, _) = Sample(name: "blog-starter");
+        (await PlanThenInstallAsync(alphaClient, first)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PlanThenInstallAsync(betaClient, second)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await LegacyRecordAsync(legacy, third);
+
+        (await FileAsync(alpha))!.Json.Should().Be(CanonicalOf(first), "a later install in another tenant did not overwrite it");
+        (await FileAsync(beta))!.Json.Should().Be(CanonicalOf(second));
+        (await FileAsync(legacy)).Should().BeNull("a tenant with a record and no file does not see another tenant's file");
+        (await HasBaselineAsync(legacyClient)).Should().BeFalse("hasBaseline reads this tenant's file only");
+        (await HasBaselineAsync(alphaClient)).Should().BeTrue();
+        var all = (await _callers.InTenantAsync(alpha, s => s.Query<TenantPackageFile>().ToListAsync(Ct)))!;
+        all.Should().ContainSingle("a query in a tenant lists that tenant's file only").Which.Json.Should().Be(CanonicalOf(first));
+
+        (await betaClient.DeleteAsync("/api/config/packages", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await legacyClient.DeleteAsync("/api/config/packages", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await FileAsync(beta)).Should().BeNull("its own delete took its own file");
+        (await FileAsync(alpha))!.Json.Should().Be(CanonicalOf(first), "another tenant's delete did not reach it");
+        (await HasBaselineAsync(alphaClient)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_file_is_not_served_by_any_read_of_the_package_and_is_in_no_audit_entry()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        ((Dictionary<string, object>)document["package"])["description"] = Marker;
+
+        var (planned, plan) = await PackagePlanAsync(client, document);
+        var (installed, install) = await PlanThenInstallAsync(client, document);
+        var read = await client.GetStringAsync("/api/config/packages", Ct);
+
+        planned.StatusCode.Should().Be(HttpStatusCode.OK);
+        installed.StatusCode.Should().Be(HttpStatusCode.OK, install.ToString());
+        (await FileAsync(tenant))!.Json.Should().Contain(Marker, "the control: the marker is in what is stored");
+        plan.ToString().Should().NotContain(Marker);
+        install.ToString().Should().NotContain(Marker);
+        read.Should().NotContain(Marker);
+        using var parsed = JsonDocument.Parse(read);
+        parsed.RootElement.GetProperty("installed").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ["name", "version", "title", "hash", "installedAt", "installedBy", "sections", "hasBaseline"]);
+
+        var entries = (await _callers.InTenantAsync(null, s => s.Query<AuditEvent>().Where(e => e.TenantSlug == tenant).ToListAsync(Ct)))!;
+        entries.Should().NotBeEmpty();
+        entries.Should().Contain(e => e.Action == "package.installed");
+        entries.Select(e => JsonSerializer.Serialize(e.Metadata)).Should().NotContain(m => m.Contains(Marker), "no audit entry carries the file");
+    }
+}
