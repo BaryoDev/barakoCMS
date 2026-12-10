@@ -424,18 +424,19 @@ afterwards. This version stores, checks and exports cases. Nothing runs them yet
   store can write back, so `1e400` is refused. `none` lists kinds of message that must not be sent
   (`emails`, `sms`, `requests`). `skipped` lists module actions the case lets be skipped. Nothing reads
   `skipped` yet.
-- A content type, a workflow, a request or a lifecycle state a case names has to exist in the tenant,
-  or for a type and a workflow in the same document. The section is checked after the others, so a
-  case may name a type or a workflow the same document creates. No section creates a request, so a
-  request has to be the tenant's own, and it does not count once it is deleted. Content type names
-  match ignoring case. A refusal names the case, the field and what is missing, so a caller who holds
-  `manage_config` can learn which names exist.
-- Removing something a stored case names (a request through its delete route, a workflow, a lifecycle
-  state) does not touch the case. The case stays, and the tenant's own export is then refused when it
-  is applied back, installed as a package or imported as a tenant, with a message that names the case
-  and what is missing. Change the case or remove it (a document without it, with `allowDestructive`),
-  or restore what it names. A package or a tenant export that carries a case naming a request the
-  target tenant does not have is refused the same way.
+- A content type, a workflow or a lifecycle state a case names has to exist in the tenant, or for a
+  type and a workflow in the same document. The section is checked after the others, so a case may
+  name a type or a workflow the same document creates. Content type names match ignoring case. A
+  refusal names the case, the field and what is missing, so a caller who holds `manage_config` can
+  learn which names exist.
+- A request is not part of a config document, so a case may name a request the tenant does not have.
+  The name is checked for shape, the case is stored, and the plan carries a note for each such request
+  that names the case and the request. A request that is deleted counts as missing. The case fails
+  when it is run.
+- Removing a type, a workflow or a lifecycle state that a stored case names does not touch the case.
+  The case stays, and the tenant's own export is then refused when it is applied back, installed as a
+  package or imported as a tenant, with a message that names the case and what is missing. Change the
+  case or remove it (a document without it, with `allowDestructive`), or bring back what it names.
 - A tenant holds at most 200 cases (`Config:Tests:MaxCasesStored`, up to 1000), a case gives at most 20
   entries (`Config:Tests:MaxEntriesPerCase`, up to 100), and a case is at most 64 KiB as JSON. A
   setting out of range stops the host at start.

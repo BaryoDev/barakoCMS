@@ -123,7 +123,7 @@ with a destructive change answers 409 and nothing is applied.
 
 So a package converges a tenant to "exactly these" for workflows, connectors, test cases and permission rules.
 For content types, numbering rules and roles it only adds and changes.
-A test case that names a request the tenant does not have is refused, since a package carries no requests.
+A request is not part of a package, so a test case may name one the tenant does not have. It installs, and the plan notes the request.
 
 Install is all or nothing. The configuration, the record and the audit entry commit together, and a
 failure in any section, a requirement that is not met or a write that races another install leaves
