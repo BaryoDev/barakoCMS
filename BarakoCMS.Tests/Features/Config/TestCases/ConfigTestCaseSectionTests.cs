@@ -425,6 +425,36 @@ public class ConfigTestCaseSectionTests
     }
 
     [Fact]
+    public async Task A_case_row_carries_the_tenant_that_stored_it_and_a_tenant_reads_only_its_own()
+    {
+        var first = await _callers.TenantAsync();
+        var second = await _callers.TenantAsync();
+        await _callers.StoreInTenantAsync(first, new ConfigTestCase { Id = Guid.NewGuid(), Key = "same-key", Body = new TestCaseBody { Description = "first" } });
+        await _callers.StoreInTenantAsync(second, new ConfigTestCase { Id = Guid.NewGuid(), Key = "same-key", Body = new TestCaseBody { Description = "second" } });
+
+        (await StoredAsync(first)).Should().ContainSingle().Which.Body.Description.Should().Be("first");
+        (await StoredAsync(second)).Should().ContainSingle().Which.Body.Description.Should().Be("second");
+
+        await using var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new Npgsql.NpgsqlCommand(
+            "select tenant_id || ':' || (data -> 'Body' ->> 'Description') from public.mt_doc_config_test_cases where tenant_id in (@a, @b) order by 1",
+            connection);
+        command.Parameters.AddWithValue("a", first);
+        command.Parameters.AddWithValue("b", second);
+        var rows = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                rows.Add(reader.GetString(0));
+            }
+        }
+
+        rows.Should().BeEquivalentTo($"{first}:first", $"{second}:second");
+    }
+
+    [Fact]
     public async Task Cases_are_per_tenant_and_the_same_key_may_be_used_by_two_tenants()
     {
         var (first, firstClient) = await NewTenantAsync();

@@ -324,6 +324,7 @@ public class TestCaseRulesTests
     [InlineData("two\nlines")]
     [InlineData("reads \u202Eforwards")]
     [InlineData("zero\u200Bwidth")]
+    [InlineData("tagged \U000E0020 text")]
     public void A_description_that_is_not_short_plain_text_is_refused(string description)
     {
         var body = Valid();
@@ -506,5 +507,29 @@ public class TestCaseRulesTests
         Check(onlyWorkflow).Should().BeEmpty("a run of the workflow is something a case can match");
         Refused(Check(nothing), "expect.runs[0]", "is empty");
         Refused(Check(noWorkflow), "expect.runs[0].workflow", "no workflow");
+    }
+
+    [Fact]
+    public void Text_beyond_ascii_is_accepted_in_a_description_a_subject_and_a_skipped_name()
+    {
+        var body = Valid();
+        body.Description = "Caf\u00E9 \u65E5\u672C\u8A9E \U0001F600";
+        body.Expect!.Emails = [new ExpectedEmail { Subject = "Facture approuv\u00E9e \u65E5\u672C", BodyContains = "\U0001F600" }];
+        body.Expect.Skipped = ["paiement-captur\u00E9"];
+
+        Check(body).Should().BeEmpty("accents, CJK and an emoji without joiners are plain text");
+    }
+
+    [Fact]
+    public void A_format_character_outside_the_basic_plane_is_turned_to_one_question_mark_in_a_quoted_name()
+    {
+        var body = Valid();
+        body.Given!.Entries![0]!.Type = "gh\U000E0020ost";
+        body.Given.Entries[0]!.State = null;
+
+        var errors = Check(body);
+
+        errors.Should().ContainSingle();
+        errors[0].Should().Contain("'gh?ost'");
     }
 }

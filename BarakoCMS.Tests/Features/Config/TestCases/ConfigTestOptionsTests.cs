@@ -46,7 +46,7 @@ public class ConfigTestOptionsTests
     }
 
     [Fact]
-    public async Task The_host_refuses_to_start_on_a_value_out_of_range_and_starts_on_the_defaults()
+    public async Task The_check_that_runs_at_start_refuses_a_value_out_of_range_and_passes_the_defaults()
     {
         var bad = new ConfigTestOptionsCheck(Settings((ConfigTestOptions.MaxCasesStoredKey, "5000")));
         var good = new ConfigTestOptionsCheck(Settings());
