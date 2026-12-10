@@ -91,14 +91,17 @@ public class SemanticSearchEndpoint(
             return;
         }
 
-        if (Resolve<VectorSearch>().ReadySql is { } sql)
+        // Only a query the table can hold goes to the database. A host whose model makes vectors of another
+        // length than Modules:AI:EmbeddingDimensions keeps ranking the stored documents here, as it did before.
+        if (Resolve<VectorSearch>().ReadySql is { } sql && queryVector.Length == sql.Dimensions && VectorQuery.IsUsable(queryVector))
         {
             await RankInDatabaseAsync(sql, new Search(type, q, def, limit, queryVector), matched, ct);
         }
         else
         {
-            // The in-memory path stays for a host with no pgvector, one older than 0.8.0, and the time before
-            // the table is ready. It reads a bounded number of rows, as #620 made it.
+            // The in-memory path stays for a host with no pgvector, one older than 0.8.0, the time before the
+            // table is ready, and vectors of another length than the table. It reads a bounded number of
+            // rows, as #620 made it.
             await RankInMemoryAsync(new Search(type, q, def, limit, queryVector), matched, scanLimit, ct);
         }
     }
@@ -136,17 +139,15 @@ public class SemanticSearchEndpoint(
     private async Task RankInDatabaseAsync(VectorSql sql, Search search, Matched matched, CancellationToken ct)
     {
         var options = Resolve<IOptions<AiOptions>>().Value;
-        if (search.Vector.Length != sql.Dimensions || !VectorQuery.IsUsable(search.Vector))
-        {
-            AddError(
-                $"Embedding dimension mismatch: the query vector has {search.Vector.Length} dimensions, the search uses {sql.Dimensions}. "
-                + "The index was built with a different embedding model, so reindex it.");
-            await Send.ErrorsAsync(409, ct);
-            return;
-        }
+        List<VectorHit> hits;
 
-        var hits = await VectorQuery.RankAsync(
-            Resolve<IDocumentSession>(), sql, search.Type, options.EmbeddingModel, search.Vector, search.Limit, matched.Ids, ct);
+        // A session of its own, disposed before the reads below: the ranking holds its transaction, and so
+        // its connection, until the session ends, and the reads would otherwise need a second one.
+        await using (var ranking = Resolve<ISessionFactory>().OpenSession())
+        {
+            hits = await VectorQuery.RankAsync(
+                ranking, sql, search.Type, options.EmbeddingModel, search.Vector, search.Limit, matched.Ids, ct);
+        }
 
         if (hits.Count == 0 && await VectorQuery.NeedsReindexAsync(session, sql, search.Type, options.EmbeddingModel, ct))
         {

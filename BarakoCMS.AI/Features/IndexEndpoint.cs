@@ -13,7 +13,7 @@ public sealed record IndexResponse(string Type, int Indexed, int Skipped);
 /// POST /api/ai/index/{type} — (re)build the vector index for a content type in the current tenant.
 /// Embeds each Published, document-Public entry from its Public fields only. Admin-only, since it drives
 /// the embedding backend. Returns how many were indexed vs skipped (skips mean the backend was
-/// unreachable for that item, or, once the database ranks, that the vector is not the configured length).
+/// unreachable for that item).
 /// Each vector is written as a <see cref="ContentEmbedding"/> document and, when the database has pgvector, as
 /// a row of the vectors table in the same save.
 /// </summary>
@@ -65,13 +65,23 @@ public class IndexEndpoint(IDocumentSession session, IEmbeddingClient embed) : E
         var table = Resolve<VectorSearch>().WritableSql;
         var model = Resolve<IOptions<AiOptions>>().Value.EmbeddingModel;
 
-        int indexed = 0, skipped = 0;
+        int indexed = 0, skipped = 0, documentsOnly = 0;
         foreach (var c in items)
         {
             var vector = await embed.EmbedAsync(PublicText.ToEmbeddableText(c, def), ct);
-            if (vector is null || !Store(c, def, type, vector, table, model)) { skipped++; continue; }
+            if (vector is null) { skipped++; continue; }
+
+            if (!Store(c, def, type, vector, table, model)) { documentsOnly++; }
 
             indexed++;
+        }
+
+        if (documentsOnly > 0 && table is not null)
+        {
+            Logger.LogInformation(
+                "{Count} entries of {Type} were stored as embedding documents only: the model returned vectors of another length than the {Dimensions} "
+                + "of Modules:AI:EmbeddingDimensions, so they are ranked in the application. Set the key to the model's length and restart to rank them in the database.",
+                documentsOnly, type, table.Dimensions);
         }
 
         await session.SaveChangesAsync(ct);
@@ -80,19 +90,11 @@ public class IndexEndpoint(IDocumentSession session, IEmbeddingClient embed) : E
 
     /// <summary>
     /// Stores the entry's embedding document and, with the vectors table in use, its row, in the session's own
-    /// save. False for a vector of another length than the table holds: it cannot go in the table, and as a
-    /// document alone a search that reads only the table would answer 409 for it, so it is counted as skipped.
+    /// save. False when only the document was stored, for a vector of another length than the table holds:
+    /// it cannot go in the table, and a search of that length reads documents only, as it did before the table.
     /// </summary>
     private bool Store(Content c, ContentTypeDefinition def, string type, float[] vector, VectorSql? table, string model)
     {
-        if (table is not null && vector.Length != table.Dimensions)
-        {
-            Logger.LogWarning(
-                "Entry {Entry} was not indexed: the model returned {Length} dimensions and Modules:AI:EmbeddingDimensions is {Dimensions}.",
-                c.Id, vector.Length, table.Dimensions);
-            return false;
-        }
-
         session.Store(new ContentEmbedding
         {
             Id = c.Id,
@@ -102,11 +104,12 @@ public class IndexEndpoint(IDocumentSession session, IEmbeddingClient embed) : E
             Vector = vector,
             UpdatedAt = DateTime.UtcNow,
         });
-        if (table is not null)
+        if (table is null || vector.Length != table.Dimensions)
         {
-            VectorQuery.QueueWrite(session, table, c.Id, type, model, vector);
+            return table is null;
         }
 
+        VectorQuery.QueueWrite(session, table, c.Id, type, model, vector);
         return true;
     }
 }

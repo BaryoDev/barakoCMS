@@ -40,10 +40,19 @@ internal static class VectorQuery
         await session.QueryAsync<int>(
             "select count(*)::int from (select set_config(?, ?, true)) s", ct, IterativeScanSetting, IterativeScanMode);
 
+        var rows = await session.AdvancedSql.QueryAsync<string>(
+            sql.Search(onlyIds is not null), ct, SearchArguments(session.TenantId, type, model, query, limit, onlyIds));
+        return rows.Select(ParseHit).ToList();
+    }
+
+    /// <summary>The parameters of <see cref="VectorSql.Search"/>, in the order its placeholders take them.</summary>
+    internal static object[] SearchArguments(
+        string tenant, string type, string model, float[] query, int limit, IReadOnlyCollection<Guid>? onlyIds)
+    {
         var vector = VectorSql.FormatVector(query);
         var arguments = new List<object>
         {
-            vector, session.TenantId, type, model,
+            vector, tenant, type, model,
             (int)ContentStatus.Published, (int)SensitivityLevel.Public,
         };
         if (onlyIds is not null)
@@ -55,9 +64,7 @@ internal static class VectorQuery
         arguments.Add(VectorSql.MaxDistance);
         arguments.Add(vector);
         arguments.Add((long)limit);
-
-        var rows = await session.AdvancedSql.QueryAsync<string>(sql.Search(onlyIds is not null), ct, [.. arguments]);
-        return rows.Select(ParseHit).ToList();
+        return [.. arguments];
     }
 
     private static VectorHit ParseHit(string row)
