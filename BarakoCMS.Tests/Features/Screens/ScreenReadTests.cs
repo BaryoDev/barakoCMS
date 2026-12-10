@@ -188,7 +188,13 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
 
         await UpdateAsync<Role>(role.Id, r => r.Permissions = []);
 
-        (await clerk.GetAsync($"/api/screens/{slug}", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the screen is still the caller's, it lists the role");
+        var left = await clerk.GetAsync($"/api/screens/{slug}", Ct);
+        left.StatusCode.Should().Be(HttpStatusCode.OK, "the screen is still the caller's, it lists the role");
+        var leftBody = await BodyAsync(left);
+        FieldNames(leftBody).Should().BeEmpty("a role with no Read rule on the type reads nothing there, and a role with no rule at all is not read as one that reads everything");
+        ActionNames(leftBody).Should().BeEmpty();
+        FieldNames((await BodyAsync(await clerk.GetAsync("/api/screens", Ct))).GetProperty("items")[0]).Should().BeEmpty();
+        FieldNames((await BodyAsync(await manager.GetAsync("/api/screens?all=true", Ct))).GetProperty("items")[0]).Should().Equal(["Title"], "the manager's view is the screen as stored");
         var after = await clerk.GetAsync($"/api/contents?contentType={type.Name}", Ct);
         var text = await after.Content.ReadAsStringAsync(Ct);
         text.Should().NotContain(entry.Id.ToString());

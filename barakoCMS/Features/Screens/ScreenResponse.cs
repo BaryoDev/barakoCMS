@@ -76,7 +76,8 @@ internal sealed record ScreenViewer(ClaimsPrincipal? Caller, bool MayRunWorkflow
 }
 
 /// <summary>Works out which screens a caller sees and what each one shows them.</summary>
-internal sealed class ScreenReader(IQuerySession session, ISensitivityService sensitivity, TenantContext tenant)
+internal sealed class ScreenReader(
+    IQuerySession session, ISensitivityService sensitivity, IPermissionResolver permissions, TenantContext tenant)
 {
     /// <summary>The ids of the live roles the caller holds in this tenant, as text, or none when the caller is not a user.</summary>
     public async Task<HashSet<string>> CallerRoleIdsAsync(ClaimsPrincipal caller, CancellationToken ct)
@@ -111,13 +112,24 @@ internal sealed class ScreenReader(IQuerySession session, ISensitivityService se
         IReadOnlyList<ScreenDefinition> screens, ScreenViewer viewer, CancellationToken ct)
     {
         var types = await AccountContentTypes.ResolveManyAsync(session, screens.Select(s => s.ContentType), ct);
-        var workflows = await WorkflowIdsAsync(screens, ct);
+        var workflows = await WorkflowIdsAsync(screens, viewer.Caller is not null, ct);
         var roleNames = viewer.Caller is null ? await RoleNamesAsync(screens, ct) : null;
 
+        var user = viewer.Caller is null ? null : await ActingCaller.LoadAsync(session, viewer.Caller, ct);
         var rendered = new List<ScreenResponse>();
         foreach (var screen in screens)
         {
             types.TryGetValue(screen.ContentType, out var type);
+
+            // The type's own routes answer a caller with no Read rule on it with nothing. Without this
+            // gate a role with no rule at all would get every field, since a role with no rules reads all.
+            // The screen still answers, with no fields and no actions, as for a field the caller cannot read.
+            if (type is not null && viewer.Caller is not null
+                && (user is null || !await permissions.CanPerformActionAsync(user, type.Name, "read", null, ct)))
+            {
+                type = null;
+            }
+
             rendered.Add(new ScreenResponse(
                 screen.Kind, screen.Slug, screen.Title, screen.ContentType, null,
                 await FieldsAsync(screen, type, viewer, ct),
@@ -178,15 +190,18 @@ internal sealed class ScreenReader(IQuerySession session, ISensitivityService se
         return offered;
     }
 
-    /// <summary>The id of each workflow a screen names, for the names that belong to exactly one workflow.</summary>
-    private async Task<Dictionary<string, Guid>> WorkflowIdsAsync(IEnumerable<ScreenDefinition> screens, CancellationToken ct)
+    /// <summary>
+    /// The id of each workflow a screen names, for the names that belong to exactly one workflow. A caller is
+    /// not offered a workflow that is switched off; the manager's view shows the screen as stored.
+    /// </summary>
+    private async Task<Dictionary<string, Guid>> WorkflowIdsAsync(IEnumerable<ScreenDefinition> screens, bool enabledOnly, CancellationToken ct)
     {
         var names = screens.SelectMany(s => s.Actions).Where(a => a.Kind == ScreenActionKinds.Workflow)
             .Select(a => a.Target).Distinct(StringComparer.Ordinal).ToList();
         if (names.Count == 0)
             return [];
 
-        var found = await session.Query<WorkflowDefinition>().Where(w => w.Name.In(names)).ToListAsync(ct);
+        var found = await session.Query<WorkflowDefinition>().Where(w => w.Name.In(names) && (w.Enabled || !enabledOnly)).ToListAsync(ct);
         return found.GroupBy(w => w.Name, StringComparer.Ordinal)
             .Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.Single().Id, StringComparer.Ordinal);

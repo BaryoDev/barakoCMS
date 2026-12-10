@@ -335,6 +335,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Roles.RoleReferenceTenancyTests"] = "Features/Roles/RoleReferenceTenancyTests.cs",
         ["BarakoCMS.Tests.Features.Roles.RoleUpdateNameAndSlugTests"] = "Features/Roles/RoleUpdateNameAndSlugTests.cs",
         ["BarakoCMS.Tests.Features.Roles.TenantRoleScopeTests"] = "Features/Roles/TenantRoleScopeTests.cs",
+        ["BarakoCMS.Tests.Features.Screens.ScreenEdgeTests"] = "Features/Screens/ScreenEdgeTests.cs",
         ["BarakoCMS.Tests.Features.Screens.ScreenReadTests"] = "Features/Screens/ScreenReadTests.cs",
         ["BarakoCMS.Tests.Features.Screens.ScreenSaveRulesTests"] = "Features/Screens/ScreenSaveRulesTests.cs",
         ["BarakoCMS.Tests.Features.Screens.ScreenTenancyTests"] = "Features/Screens/ScreenTenancyTests.cs",

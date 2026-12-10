@@ -89,13 +89,27 @@ public class ScreenTenancyTests(IntegrationTestFixture fixture)
             await session.SaveChangesAsync(Ct);
         }
 
+        var nobodyId = Guid.NewGuid().ToString();
+        const string NobodyName = "No such role anywhere";
         var byId = await SaveAsync(acme.Manager, Screen(Slug("a"), acme.Type.Name, ["Title"], [globex.Clerk.Id.ToString()]));
         var byName = await SaveAsync(acme.Manager, Screen(Slug("b"), acme.Type.Name, ["Title"], [globex.Clerk.Name]));
+        var nobodysId = await SaveAsync(acme.Manager, Screen(Slug("n"), acme.Type.Name, ["Title"], [nobodyId]));
+        var nobodysName = await SaveAsync(acme.Manager, Screen(Slug("m"), acme.Type.Name, ["Title"], [NobodyName]));
         var shared = await SaveAsync(acme.Manager, Screen(Slug("c"), acme.Type.Name, ["Title"], [platform.Name]));
 
-        byId.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await byId.Content.ReadAsStringAsync(Ct)).Should().NotContain(globex.Clerk.Name, "the other tenant's role names are not given away");
-        byName.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var refused in new[] { byId, byName, nobodysId, nobodysName })
+        {
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+
+        // A role of another tenant is refused exactly as a role that exists nowhere, so the answer does
+        // not say whether another tenant has it. Only the role text the caller sent differs.
+        var foreignId = (await byId.Content.ReadAsStringAsync(Ct)).Replace(globex.Clerk.Id.ToString(), "ROLE");
+        var missingId = (await nobodysId.Content.ReadAsStringAsync(Ct)).Replace(nobodyId, "ROLE");
+        var foreignName = (await byName.Content.ReadAsStringAsync(Ct)).Replace(globex.Clerk.Name, "ROLE");
+        var missingName = (await nobodysName.Content.ReadAsStringAsync(Ct)).Replace(NobodyName, "ROLE");
+        foreignId.Should().Contain("ROLE", "the refusal names the role that was sent").And.Be(missingId);
+        foreignName.Should().Contain("ROLE").And.Be(missingName);
         shared.StatusCode.Should().Be(HttpStatusCode.OK, await shared.Content.ReadAsStringAsync(Ct));
     }
 

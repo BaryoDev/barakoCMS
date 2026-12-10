@@ -3,6 +3,7 @@ using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
+using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 
 namespace BarakoCMS.Tests.Features.Screens;
@@ -76,6 +77,34 @@ internal sealed class ScreenKit(IntegrationTestFixture fixture)
     /// <summary>A signed-in member of the tenant holding these roles there.</summary>
     public Task<HttpClient> ClientAsync(string tenant, params Role[] roles) =>
         _callers.ClientAsync(tenant, [], roles.Select(r => r.Id).ToArray());
+
+    /// <summary>A service principal of the tenant holding this role, with a key that acts as it.</summary>
+    public async Task<HttpClient> PrincipalAsync(string tenant, Role role)
+    {
+        var principal = new ServicePrincipal { Id = Guid.NewGuid(), TenantSlug = tenant, Name = $"scr-bot-{Guid.NewGuid():n}"[..20], RoleIds = [role.Id] };
+        var secret = "bcms_" + Guid.NewGuid().ToString("N");
+        var key = new ApiKey
+        {
+            Id = Guid.NewGuid(),
+            Name = "screens",
+            KeyHash = ApiKeyService.Hash(secret),
+            Prefix = secret[..12],
+            UserId = Guid.NewGuid(),
+            ServicePrincipalId = principal.Id,
+            TenantSlug = tenant,
+            Scopes = [],
+        };
+        await using (var session = fixture.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(principal);
+            session.Store(key);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var client = fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", secret);
+        return client;
+    }
 
     public async Task<HttpClient> ManagerAsync(string tenant, params string[] more) =>
         await ClientAsync(tenant, await ManagerRoleAsync(tenant, more));

@@ -24,8 +24,12 @@ caller read it. The list below is what the screen adds and what it leaves alone.
 to an API key `cap:` scope. Holding it does not show a screen: a manager sees the screens their own
 roles are on, and `?all=true` is how they see the rest.
 
-A save and a replace need a person. A service key answers 403, because the field check below is
-judged as a stored user.
+A save and a replace need a person. A service principal's key answers 403, because the field check
+below is judged as a stored user. A delete judges no field, so a service principal that holds
+`manage_screens` through a role may delete a screen.
+
+Each write leaves one audit row: `screen.created`, `screen.updated` or `screen.deleted`, naming the
+slug, kind, content type and the number of roles, and the caller.
 
 ## The body
 
@@ -66,9 +70,11 @@ for any caller without `run_workflows`, and the run endpoint still answers 403 t
 
 ## What a read does
 
-Read access is judged again at every read, so a later change cannot widen a screen. For a caller who
+Read access is judged again at every read, so a later change cannot widen a screen. A caller whose
+roles have no enabled Read rule on the screen's type gets the screen with no fields and no actions,
+since a role with no rule at all would otherwise count as one that reads every field. For a caller who
 is not reading as a manager, a field they cannot read now is dropped, a field or transition that was
-removed from the type is dropped, and a workflow action is dropped without `run_workflows`. With
+removed from the type is dropped, and a workflow action is dropped without `run_workflows`, and when the workflow is deleted or switched off. With
 `?all=true`, and in the answer to a save, the screen is shown as stored, so editing one does not lose
 a field.
 
