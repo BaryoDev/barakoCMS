@@ -17,8 +17,8 @@
 -- dropped: that takes as long as the move's copy did.
 --
 -- WHAT IS LOST. The created_at column, which only the partitioned table has, and the partitions.
--- The tenant policy is kept: on the kept table as it was, and on a table built here as a copy of the
--- partitioned table's policy.
+-- The tenant policy is kept: the table that comes back gets the partitioned table's policy, and is
+-- forced when either table was, so turning enforcement on after the move does not leave it bare.
 --
 -- Safe to run twice: the second run finds no partitioned table and says so.
 -- barako:rerunnable
@@ -88,7 +88,16 @@ BEGIN
             EXECUTE format('ALTER INDEX public.%I RENAME TO %I', r.relname, replace(r.relname, '_pre622', ''));
         END LOOP;
 
-        IF kept_forced THEN
+        -- Enforcement may have been turned on after the move, so the kept table can lack what the
+        -- partitioned table has. The partitioned table's policy wins.
+        IF parent_enabled AND using_expr IS NOT NULL THEN
+            ALTER TABLE public.mt_doc_webhook_deliveries ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS marten_tenant_isolation ON public.mt_doc_webhook_deliveries;
+            EXECUTE format(
+                'CREATE POLICY marten_tenant_isolation ON public.mt_doc_webhook_deliveries USING (%s) WITH CHECK (%s)',
+                using_expr, check_expr);
+        END IF;
+        IF kept_forced OR parent_forced THEN
             ALTER TABLE public.mt_doc_webhook_deliveries FORCE ROW LEVEL SECURITY;
         END IF;
     ELSE
