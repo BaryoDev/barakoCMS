@@ -491,7 +491,7 @@ DROP TABLE public.mt_doc_webhook_deliveries_pre622;
 
 While it exists the kept table is outside retention and the response body clear, which work on the
 live table, so the response bodies and the expired rows in it stay until it is dropped. A tenant erase
-does reach it: it deletes that tenant's rows from the kept table too, for as long as the table exists.
+does reach it: it deletes that tenant's rows from the kept table too, for as long as the table exists. A tenant export leaves it out, as it leaves out the webhook deliveries themselves.
 If your deliveries hold bodies you must not keep, drop the kept table as soon as `db-assert` is clean
 and the API is healthy.
 

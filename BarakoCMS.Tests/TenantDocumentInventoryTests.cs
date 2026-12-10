@@ -408,6 +408,21 @@ public class TenantDocumentInventoryTests
         source.DocumentType.Should().BeNull("the tables are not documents, and one per dimension is made when the module starts");
     }
 
+    [Fact]
+    public void The_table_the_delivery_move_keeps_is_in_the_list_by_its_name_prefix_and_is_left_out_of_an_export()
+    {
+        var inventory = Built.Value.Inventory;
+        var source = inventory.Sources.Single(s => s.Name == CoreTenantDocuments.KeptDeliveriesTablePrefix + "*");
+
+        source.Key.Should().Be(TenantKey.Conjoined);
+        source.KeyedBy.Should().Be("tenant_id");
+        source.DocumentType.Should().BeNull("the table is not mapped, and exists only on a database the move has run on");
+        var policy = inventory.ExportPolicyOf(source);
+        policy.Should().NotBeNull("a source with no export policy makes every tenant export refuse");
+        policy!.Mode.Should().Be(TenantExportMode.Exclude, "the live table is the record, and deliveries are not exported either");
+        policy.Reason.Should().NotBeNullOrWhiteSpace();
+    }
+
     private static bool NamedForATenant(Type type) =>
         type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(p => TenantNamed.IsMatch(p.Name));
 
