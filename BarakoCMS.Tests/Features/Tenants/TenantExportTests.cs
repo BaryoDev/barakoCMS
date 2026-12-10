@@ -230,7 +230,7 @@ public class TenantExportTests : IAsyncLifetime
             ProtectedValues = new() { ["Mail.Key"] = "SENT_SETTING_PROTECTED" },
             Values = new() { ["Site.Name"] = mark },
         });
-        shared.Store(new Station { Id = Guid.NewGuid(), Name = "export-station", TenantSlug = slug, KeyHash = "SENT_STATION_HASH" });
+        shared.Store(new Station { Id = Guid.NewGuid(), Name = "export-station", TenantSlug = slug, KeyHash = $"SENT_STATION_HASH-{slug}" });
         shared.Store(new EmailSettings { Id = Guid.NewGuid(), TenantSlug = slug, ProtectedApiKey = "SENT_EMAIL_KEY", FromAddress = $"from@{mark}.test" });
         shared.Store(new CdnPurgeSettings { Id = Guid.NewGuid(), TenantSlug = slug, ProtectedToken = "SENT_CDN_TOKEN" });
         await shared.SaveChangesAsync(Ct);
