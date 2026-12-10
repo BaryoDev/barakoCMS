@@ -69,4 +69,17 @@ public class ScreenContractPinTests
         module.Should().NotBeEmpty();
         stored.Should().Equal([.. module, "Kind", "Target"]);
     }
+
+    [Fact]
+    public void A_stored_parameter_and_link_have_the_properties_of_a_module_parameter_and_link()
+    {
+        static List<string> Names(Type type) => type.GetProperties().Select(p => p.Name).ToList();
+
+        Names(typeof(ScreenParameterResponse)).Should().Equal(Names(typeof(ModuleScreenParameterSummary)))
+            .And.Equal("Name", "Type", "Label", "Default", "Required", "Choices");
+        Names(typeof(ScreenLinkResponse)).Should().Equal(Names(typeof(ModuleScreenLinkSummary)))
+            .And.Equal("Name", "Label", "Screen", "Values");
+        Names(typeof(ScreenLinkValueResponse)).Should().Equal(Names(typeof(ModuleScreenLinkValueSummary)))
+            .And.Equal("Target", "Field");
+    }
 }

@@ -28,6 +28,7 @@ namespace barakoCMS.Features.Screens;
 /// <param name="XField">Always null.</param>
 /// <param name="Series">Always empty.</param>
 /// <param name="TotalsFields">Always empty.</param>
+/// <param name="Links">Always empty.</param>
 /// <param name="Parameters">Always empty.</param>
 internal sealed record ScreenResponse(
     string Kind,
@@ -42,6 +43,7 @@ internal sealed record ScreenResponse(
     string? XField,
     IReadOnlyList<ScreenSeriesResponse> Series,
     IReadOnlyList<string> TotalsFields,
+    IReadOnlyList<ScreenLinkResponse> Links,
     IReadOnlyList<ScreenParameterResponse> Parameters)
 {
     /// <summary>The names of the roles the screen is for. Given only to a caller who manages screens, never to anybody else.</summary>
@@ -57,6 +59,12 @@ internal sealed record ScreenFieldResponse(string Name, string Type, string? Lab
 
 /// <summary>An empty option, only so the shape matches a module screen's.</summary>
 internal sealed record ScreenOptionResponse(string Value, string Label);
+
+/// <summary>An empty link, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenLinkResponse(string Name, string Label, string Screen, IReadOnlyList<ScreenLinkValueResponse> Values);
+
+/// <summary>An empty link value, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenLinkValueResponse(string Target, string Field);
 
 /// <summary>An empty parameter, only so the shape matches a module screen's.</summary>
 internal sealed record ScreenParameterResponse(
@@ -146,7 +154,7 @@ internal sealed class ScreenReader(
                 screen.Kind, screen.Slug, screen.Title, screen.ContentType, null,
                 await FieldsAsync(screen, type, viewer, ct),
                 Actions(screen, type, viewer, workflows),
-                rendered.Count, null, null, [], [], [])
+                rendered.Count, null, null, [], [], [], [])
             {
                 Roles = roleNames is null ? null : screen.RoleIds.Select(id => roleNames.GetValueOrDefault(id, id)).ToList(),
             });

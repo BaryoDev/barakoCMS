@@ -110,6 +110,12 @@ public sealed record ModuleScreen(string Kind, string Slug, string Title, string
     /// See <see cref="ModuleScreenParameter"/>.
     /// </summary>
     public IReadOnlyList<ModuleScreenParameter> Parameters { get; init; } = [];
+
+    /// <summary>
+    /// Controls on each row that open another screen of the module, at most 10. Only on a <c>list</c>
+    /// or a <c>table</c>. See <see cref="ModuleScreenLink"/>.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenLink> Links { get; init; } = [];
 }
 
 /// <summary>One series a chart plots: a numeric field of the route's rows.</summary>

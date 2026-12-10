@@ -74,7 +74,7 @@ internal sealed partial class ModuleCatalogue
             return [];
         }
 
-        return kept.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
+        return DropBrokenLinks(name, kept, warn).Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
     }
 
     private static ModuleScreen Trimmed(ModuleScreen screen, Func<string, string?>? canonicalFieldType) => screen with
@@ -92,6 +92,7 @@ internal sealed partial class ModuleCatalogue
         Series = (screen.Series ?? []).Select(x => x with { Label = x.Label?.Trim(), Unit = x.Unit?.Trim() }).ToArray(),
         TotalsFields = (screen.TotalsFields ?? []).ToArray(),
         Parameters = TrimmedParameters(screen.Parameters),
+        Links = TrimmedLinks(screen.Links),
     };
 
     /// <summary>
@@ -136,6 +137,7 @@ internal sealed partial class ModuleCatalogue
             ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
             ?? KindProblem(screen, canonicalFieldType)
             ?? ParametersProblem(screen)
+            ?? LinksProblem(screen)
             ?? OptionBudgetProblem(screen);
     }
 

@@ -52,11 +52,11 @@ public class ModuleConsoleParameterTests
     public void A_parameter_of_each_type_is_kept_with_its_default_and_choices()
     {
         var (screens, warnings) = Run(WithParameters(
-            new("asOf", "date", "As of") { Default = "2026-02-28" },
-            new("range", "string", "Range") { Default = "7d", Choices = [new("24h", "24 hours"), new("7d", "7 days")] },
-            new("level", "int") { Default = "-3", Choices = [new("-3", "Low"), new("5", "High")] },
-            new("archived", "bool") { Default = "false" },
-            new("free", "string")));
+            new ModuleScreenParameter("asOf", "date", "As of") { Default = "2026-02-28" },
+            new ModuleScreenParameter("range", "string", "Range") { Default = "7d", Choices = [new("24h", "24 hours"), new("7d", "7 days")] },
+            new ModuleScreenParameter("level", "int") { Default = "-3", Choices = [new("-3", "Low"), new("5", "High")] },
+            new ModuleScreenParameter("archived", "bool") { Default = "false" },
+            new ModuleScreenParameter("free", "string")));
 
         warnings.Should().BeEmpty();
         var kept = screens.Should().ContainSingle().Which.Parameters;
@@ -184,7 +184,7 @@ public class ModuleConsoleParameterTests
     [InlineData("string", "")]
     [InlineData("string", ".lead")]
     public void A_default_that_does_not_fit_the_type_drops_the_screen(string type, string value)
-        => Dropped(WithParameters(new("a", type) { Default = value }), "does not fit");
+        => Dropped(WithParameters(new ModuleScreenParameter("a", type) { Default = value }), "does not fit");
 
     [Theory]
     [InlineData("a&b")]
@@ -197,16 +197,16 @@ public class ModuleConsoleParameterTests
     [InlineData("a?b")]
     public void A_default_or_choice_value_with_a_query_character_drops_the_screen(string value)
     {
-        Dropped(WithParameters(new("a", "string") { Default = value }), "does not fit");
-        Dropped(WithParameters(new("a", "string") { Choices = [new(value, "Label")] }), "does not fit");
+        Dropped(WithParameters(new ModuleScreenParameter("a", "string") { Default = value }), "does not fit");
+        Dropped(WithParameters(new ModuleScreenParameter("a", "string") { Choices = [new(value, "Label")] }), "does not fit");
     }
 
     [Fact]
     public void A_default_outside_the_choices_drops_the_screen()
     {
-        Dropped(WithParameters(new("a", "string") { Default = "z", Choices = [new("x", "X"), new("y", "Y")] }), "not one of its choices");
+        Dropped(WithParameters(new ModuleScreenParameter("a", "string") { Default = "z", Choices = [new("x", "X"), new("y", "Y")] }), "not one of its choices");
 
-        var (kept, warnings) = Run(WithParameters(new("a", "string") { Default = "y", Choices = [new("x", "X"), new("y", "Y")] }));
+        var (kept, warnings) = Run(WithParameters(new ModuleScreenParameter("a", "string") { Default = "y", Choices = [new("x", "X"), new("y", "Y")] }));
         warnings.Should().BeEmpty();
         kept.Should().ContainSingle();
     }
@@ -215,18 +215,18 @@ public class ModuleConsoleParameterTests
     [InlineData("date")]
     [InlineData("bool")]
     public void Choices_on_a_date_or_bool_parameter_drop_the_screen(string type)
-        => Dropped(WithParameters(new("a", type) { Choices = [new(type == "bool" ? "true" : "2026-01-01", "One")] }), "is not string or int");
+        => Dropped(WithParameters(new ModuleScreenParameter("a", type) { Choices = [new(type == "bool" ? "true" : "2026-01-01", "One")] }), "is not string or int");
 
     [Fact]
     public void Fifty_choices_are_kept_and_fifty_one_drop_the_screen()
     {
         ModuleScreenOption[] Many(int n) => Enumerable.Range(0, n).Select(i => new ModuleScreenOption($"v{i}", $"Value {i}")).ToArray();
 
-        var (kept, warnings) = Run(WithParameters(new("a", "string") { Choices = Many(50) }));
+        var (kept, warnings) = Run(WithParameters(new ModuleScreenParameter("a", "string") { Choices = Many(50) }));
         kept.Should().ContainSingle();
         warnings.Should().BeEmpty();
 
-        Dropped(WithParameters(new("a", "string") { Choices = Many(51) }), "at most 50 choices");
+        Dropped(WithParameters(new ModuleScreenParameter("a", "string") { Choices = Many(51) }), "at most 50 choices");
     }
 
     [Fact]
@@ -251,8 +251,8 @@ public class ModuleConsoleParameterTests
     [Fact]
     public void A_choice_value_used_twice_or_a_choice_that_does_not_fit_an_int_drops_the_screen()
     {
-        Dropped(WithParameters(new("a", "string") { Choices = [new("x", "One"), new("x", "Two")] }), "appears twice");
-        Dropped(WithParameters(new("a", "int") { Choices = [new("x", "One")] }), "does not fit");
+        Dropped(WithParameters(new ModuleScreenParameter("a", "string") { Choices = [new("x", "One"), new("x", "Two")] }), "appears twice");
+        Dropped(WithParameters(new ModuleScreenParameter("a", "int") { Choices = [new("x", "One")] }), "does not fit");
     }
 
     [Fact]

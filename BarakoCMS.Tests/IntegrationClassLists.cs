@@ -559,6 +559,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.ModuleContentPermissionDefaultsTests"] = "ModuleContentPermissionDefaultsTests.cs",
         ["BarakoCMS.Tests.ModuleEventSurfaceTests"] = "ModuleEventSurfaceTests.cs",
         ["BarakoCMS.Tests.ModuleSchemaPreflightTests"] = "ModuleSchemaPreflightTests.cs",
+        ["BarakoCMS.Tests.ModuleScreenWireTests"] = "ModuleScreenWireTests.cs",
         ["BarakoCMS.Tests.ModuleScreensRouteTests"] = "ModuleScreensRouteTests.cs",
         ["BarakoCMS.Tests.ModuleWithoutMartenTests"] = "ModuleWithoutMartenTests.cs",
         ["BarakoCMS.Tests.ModulesEndpointTests"] = "ModulesEndpointTests.cs",

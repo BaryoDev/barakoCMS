@@ -218,4 +218,14 @@ public class ModuleConsoleOptionsTests
 
         screens.Should().ContainSingle().Which.Fields[1].Options.Should().ContainSingle().Which.Label.Should().Be("Padded");
     }
+
+    [Fact]
+    public void The_limits_are_the_ones_the_docs_state()
+    {
+        ModuleCatalogue.MaxScreenOptionsPerList.Should().Be(50);
+        ModuleCatalogue.MaxScreenOptions.Should().Be(200);
+        ModuleCatalogue.MaxScreenOptionValueLength.Should().Be(40);
+        ModuleCatalogue.MaxScreenParameters.Should().Be(8);
+        ModuleCatalogue.MaxScreenLinks.Should().Be(10);
+    }
 }
