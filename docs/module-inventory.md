@@ -72,36 +72,6 @@ permission check decides.
 An admin can save screens of their own without module code: see [screens.md](screens.md). They answer
 in this shape.
 
-## Screens for any signed-in caller
-
-`GET /api/modules/screens` lists the module screens the caller may see, to any signed-in caller. It
-needs no capability and no role, so a role that may use a module's screens and may not list modules
-(`view_modules`) can still learn they exist. The gate on `GET /api/modules` does not change.
-
-The answer is the paginated envelope, sorted by module name (ordinal), and the page size defaults to
-the largest, as for the module list. Each item has exactly four members:
-
-| Member | Is |
-| --- | --- |
-| `name` | the module's name, verbatim |
-| `glyph` | the icon name, or null |
-| `consoleRoutePrefix` | the path prefix its screens' routes and actions sit under, or null |
-| `screens` | the same list `GET /api/modules` gives this caller for the module |
-
-`screens` has the same filter, the same order and the same renumbering 0 to n-1 as in the module
-list, because one class decides both (`ModuleScreenAccess`). Nothing else about the module is in the
-answer: no contract version, package, category, description, schema state or cards. A module the
-caller sees no screen of, a module that is not enabled and a module that declares no screen are not
-in the list, so the route does not show that a module the caller cannot use exists. A caller who sees
-none gets 200 with `items: []`.
-
-The answer is sent `Cache-Control: no-store`, since it differs by caller and a grant can be taken
-away. An API key is refused with 403 ("API keys are limited to the content API"), a read-only key
-included, because the route has no capability a key scope could grant. The capability check is the
-current tenant's, as for the module list. Screens an admin stored are not in this answer. They are at
-`GET /api/screens` ([screens.md](screens.md)). Being a new route, it does not move the admin contract
-number.
-
 `BarakoCMS.FeatureFlags` is the first-party example: a `flags` list and a `flag` form, both gated on
 `manage_feature_flags`, the capability its admin routes require. Its source is `FeatureFlagScreens.cs`.
 
@@ -133,6 +103,37 @@ so two calls and two deployments of the same set agree on the order.
 A host running no modules gets `items: []` and a 200. "None" is an answer, and a 404 would be
 indistinguishable from a route that never shipped, which is exactly what a client library asking this
 question is trying to tell apart.
+
+## Screens for any signed-in caller
+
+`GET /api/modules/screens` lists the module screens the caller may see, to any signed-in caller. It
+needs no capability and no role, so a role that may use a module's screens and may not list modules
+(`view_modules`) can still learn they exist. The gate on `GET /api/modules` does not change.
+
+The answer is the paginated envelope, sorted by module name (ordinal), and the page size defaults to
+the largest, as for the module list. Each item has exactly four members:
+
+| Member | Is |
+| --- | --- |
+| `name` | the module's name, verbatim |
+| `glyph` | the icon name, or null |
+| `consoleRoutePrefix` | the path prefix its screens' routes and actions sit under, or null |
+| `screens` | the same list `GET /api/modules` gives this caller for the module |
+
+`screens` has the same filter, the same order and the same renumbering 0 to n-1 as in the module
+list, because one class decides both (`ModuleScreenAccess`). Nothing else about the module is in the
+answer: no contract version, package, category, description, schema state or cards. A module the
+caller sees no screen of, a module that is not enabled and a module that declares no screen are not
+in the list, so the route does not show that a module the caller cannot use exists. A caller who sees
+none gets 200 with `items: []`.
+
+Every response on the route, whatever its status, is sent `Cache-Control: no-store`, since the
+answer differs by caller and a grant can be taken away. An API key is refused with 403 ("API keys are limited to the content API"), a read-only key
+included, because the route has no capability a key scope could grant. A screen needs its
+capability in the current tenant. A deployment wide screen, such as the Feature Flags ones, also
+needs it through a global role, as in the module list. Screens an admin stored are not in this answer. They are at
+`GET /api/screens` ([screens.md](screens.md)). Being a new route, it does not move the admin contract
+number.
 
 ## What it does not report
 
