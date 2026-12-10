@@ -559,7 +559,7 @@ public class TenantExportTests : IAsyncLifetime
         var dataEntries = entries.Keys.Where(k => k.StartsWith("data/")).ToList();
         dataEntries.Should().HaveCountGreaterThan(5);
         manifest.GetProperty("sources").EnumerateArray().SelectMany(s => s.GetProperty("parts").EnumerateArray())
-            .Select(p => p.GetProperty("path").GetString()).Should().BeEquivalentTo(dataEntries, "the archive holds the parts the manifest names and nothing else");
+            .Select(p => p.GetProperty("path").GetString()).Should().BeEquivalentTo(dataEntries.Append("members.ndjson"), "the archive holds the parts the manifest names and nothing else");
         foreach (var part in dataEntries)
         {
             Lines(entries[part]).Should().OnlyHaveUniqueItems(part);
