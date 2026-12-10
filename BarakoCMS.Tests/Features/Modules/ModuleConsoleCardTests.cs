@@ -296,6 +296,39 @@ public class ModuleConsoleCardTests
     }
 
     [Fact]
+    public void A_title_or_refresh_label_with_a_format_character_outside_the_basic_plane_or_ill_formed_text_drops_the_card()
+    {
+        string[] pieces = [char.ConvertFromUtf32(0xE0041), "\uD800", "\uDC00", "\uDE00\uD83D"];
+
+        pieces.Should().HaveCount(4);
+        foreach (var piece in pieces)
+        {
+            var (byTitle, titleWarnings) = Run(Card(title: "Recent" + piece));
+            var (byLabel, labelWarnings) = Run(new ConsoleCard("recent", "Recent", "/api/reports/summary", "Refresh" + piece));
+
+            byTitle.Should().BeEmpty();
+            titleWarnings.Should().ContainSingle().Which.Should().Contain("title");
+            byLabel.Should().BeEmpty();
+            labelWarnings.Should().ContainSingle().Which.Should().Contain("refresh label");
+        }
+    }
+
+    [Fact]
+    public void A_card_id_with_an_unsafe_code_point_or_ill_formed_text_is_dropped_and_the_log_line_shows_a_question_mark()
+    {
+        var (cards, warnings) = Run(
+            Card(id: "a" + char.ConvertFromUtf32(0xE0041) + "b"),
+            Card(id: "c\uD800d"),
+            Card(id: "e\uDE00\uD83Df"));
+
+        cards.Should().BeEmpty();
+        warnings.Should().HaveCount(3);
+        warnings[0].Should().Contain("console card 'a?b' dropped");
+        warnings[1].Should().Contain("console card 'c?d' dropped");
+        warnings[2].Should().Contain("console card 'e??f' dropped");
+    }
+
+    [Fact]
     public void A_route_under_api_auth_is_dropped_and_a_look_alike_is_kept()
     {
         Run(Card(route: "/api/auth/methods")).Cards.Should().BeEmpty();

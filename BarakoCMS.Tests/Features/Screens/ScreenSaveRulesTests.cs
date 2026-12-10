@@ -316,6 +316,28 @@ public class ScreenSaveRulesTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_title_with_a_format_character_outside_the_basic_plane_is_refused_as_one_inside_it_is()
+    {
+        var tenant = await _kit.TenantAsync();
+        var type = await _kit.TypeAsync(tenant);
+        var role = await _kit.RoleAsync(tenant, [Reads(type.Name)]);
+        var manager = await _kit.ManagerAsync(tenant);
+
+        async Task<(HttpResponseMessage Response, string Text)> WithTitleAsync(string title) =>
+            await TrySaveAsync(manager, Screen(Slug("t"), type.Name, ["Title"], [role.Name], title: title));
+
+        var inside = await WithTitleAsync("Open \u202Etxt");
+        var outside = await WithTitleAsync("Open " + char.ConvertFromUtf32(0xE0041) + "txt");
+        var emoji = await WithTitleAsync("Open " + char.ConvertFromUtf32(0x1F600) + " now");
+
+        inside.Response.StatusCode.Should().Be(HttpStatusCode.BadRequest, inside.Text);
+        inside.Text.Should().Contain("no control or format characters");
+        outside.Response.StatusCode.Should().Be(HttpStatusCode.BadRequest, outside.Text);
+        outside.Text.Should().Contain("no control or format characters");
+        emoji.Response.StatusCode.Should().Be(HttpStatusCode.OK, "an emoji is not a format character: " + emoji.Text);
+    }
+
+    [Fact]
     public async Task A_field_label_with_a_bidi_mark_and_a_repeated_field_or_action_are_refused()
     {
         var tenant = await _kit.TenantAsync();

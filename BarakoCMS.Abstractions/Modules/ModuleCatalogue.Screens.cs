@@ -334,6 +334,6 @@ internal sealed partial class ModuleCatalogue
     private static bool IsPlainText(string? value)
     {
         var text = value?.Trim();
-        return !string.IsNullOrEmpty(text) && text.Length <= MaxScreenTextLength && !text.Any(IsUnsafeChar);
+        return !string.IsNullOrEmpty(text) && text.Length <= MaxScreenTextLength && !PlainText.HasUnsafe(text);
     }
 }

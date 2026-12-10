@@ -348,6 +348,20 @@ public class ModuleConsoleScreenTests
     }
 
     [Fact]
+    public void A_field_label_with_a_format_character_outside_the_basic_plane_drops_that_screen_and_keeps_the_others()
+    {
+        var tagged = Good("tagged") with
+        {
+            Fields = [new ModuleScreenField("Title", "string", "Name" + char.ConvertFromUtf32(0xE0041))],
+        };
+
+        var (screens, warnings) = Run(tagged, Good("plain"));
+
+        screens.Should().ContainSingle().Which.Slug.Should().Be("plain");
+        warnings.Should().ContainSingle().Which.Should().Contain("'tagged'").And.Contain("label of field 'Title'");
+    }
+
+    [Fact]
     public void Screens_come_out_ordered_by_position_then_declaration()
     {
         var (screens, _) = Run(Good("c") with { Order = 5 }, Good("a") with { Order = 1 }, Good("b") with { Order = 1 }, Good("d") with { Order = 0 });

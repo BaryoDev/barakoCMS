@@ -147,6 +147,11 @@ path your module serves, and the console calls it with the caller's own credenti
 - `RefreshLabel`: optional, null by default. When set, 1 to 24 characters after trimming, no control,
   format, line separator or paragraph separator characters. The console shows a button with this label.
 
+The text of a title and a refresh label is judged by code point. A control, format, line separator or
+paragraph separator character is refused wherever it falls in Unicode, tag characters outside the basic
+plane included, and so is text that is not well formed UTF-16 (a lone surrogate). A card whose title or refresh label holds such a
+character was kept in 5.10 and is dropped at start now, with one log line. Lengths count UTF-16 units.
+
 A card that breaks a rule is dropped and a warning names the module and the card id. The module
 still runs. Core lists the cards of an enabled module in `GET /api/modules` and nothing more.
 
@@ -230,7 +235,11 @@ plus init properties:
 
 - `Kind`: `list`, `form`, `detail`, `chart`, `table` or `stats` (`ModuleScreenKind`). Anything else drops the screen.
 - `Slug`: lowercase letters, digits and hyphens, 1 to 40 characters, unique within the module.
-- `Title`: 1 to 60 characters after trimming, no control or format characters.
+- `Title`: 1 to 60 characters after trimming, no control or format characters. Every title, label, unit and
+  option value on a screen is held to the same rule, judged by code point: a control, format, line
+  separator or paragraph separator character is refused wherever it falls in Unicode, tag characters
+  outside the basic plane included, and so is text that is not well formed UTF-16 (a lone surrogate).
+  Lengths count UTF-16 units.
 - `Capability`: the capability a caller must hold to see the screen, lowercase letters, digits and
   underscores, at most 60 characters. Required, so no screen is open to every caller who can list
   modules. A screen is not access control: every route it names still checks its own permission.
