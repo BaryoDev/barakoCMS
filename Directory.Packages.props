@@ -99,6 +99,10 @@
          transitively (Serilog.Settings.Configuration, Mvc.Testing); referenced directly because
          core now compiles against it. -->
     <PackageVersion Include="Microsoft.Extensions.DependencyModel" Version="10.0.16" />
+    <!-- Transitive via Microsoft.IdentityModel.Tokens, which asks for 10.0.2. Pinned to 10.0.16 for
+         GHSA-jhxf-6qff-p2jg (High, denial of service, fixed in 10.0.16). Transitive pinning is on,
+         so this is the whole fix. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup Label="Aspire spike">
