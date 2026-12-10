@@ -83,7 +83,15 @@ public class ServiceConformanceTests
         (ServiceDefect.RememberBeforeWrite, "retry-after-failure-handled,concurrent-copy-not-lost,slow-write-answers-in-time"),
         (ServiceDefect.NoWriteTimeout, "slow-write-answers-in-time"),
         (ServiceDefect.DropIdempotencyKey, "write-carries-idempotency-key"),
+        (ServiceDefect.DropBearer, "write-carries-idempotency-key"),
         (ServiceDefect.NoBodyCap, "oversized-body-refused"),
+        (ServiceDefect.AcceptUnparseableTimestamp, "stale-timestamp-refused"),
+        (ServiceDefect.RefuseDuplicates, "duplicate-handled-once"),
+        // Answering 2xx with nothing written: every check that counts the write fails, and the ones that
+        // wait for a write to be held or failed never see one.
+        (ServiceDefect.NoWrite, "valid-delivery-accepted,duplicate-handled-once,concurrent-copy-not-lost,retry-after-failure-handled,slow-write-answers-in-time,write-carries-idempotency-key"),
+        // Two results for one message, so every check that expects exactly one fails.
+        (ServiceDefect.WriteTwice, "valid-delivery-accepted,duplicate-handled-once,concurrent-copy-not-lost,retry-after-failure-handled,slow-write-answers-in-time"),
     ];
 
     public static TheoryData<ServiceDefect, string> Defects()
@@ -217,7 +225,7 @@ public class ServiceConformanceTests
 
     [Theory]
     [InlineData(1_700_000_000L, "whsec_test_not_a_real_secret", """{"messageId":"x"}""")]
-    [InlineData(1_700_000_001L, "whsec_test_not_a_real_secret", "{\"name\":\"café 中文\"}\r\n")]
+    [InlineData(1_700_000_001L, "whsec_test_not_a_real_secret", "{\"name\":\"caf\u00e9 \u4e2d\u6587\"}\r\n")]
     [InlineData(0L, "a", "")]
     public void The_packs_signature_is_the_cores(long timestamp, string secret, string text)
     {
@@ -268,7 +276,7 @@ public class ServiceConformanceTests
         text.Should().Contain("\\u00e9");
         using var doc = JsonDocument.Parse(body);
         doc.RootElement.GetProperty("messageId").GetGuid().Should().Be(id);
-        doc.RootElement.GetProperty("topic").GetString().Should().Be("café");
+        doc.RootElement.GetProperty("topic").GetString().Should().Be("caf\u00e9");
     }
 
     [Fact]

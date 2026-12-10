@@ -29,7 +29,7 @@ checks one after another. A check passes when the service does what the last col
 | Check | What is sent | Passes when |
 |---|---|---|
 | `valid-delivery-accepted` | a correctly signed delivery | Accepted, and one write to barakoCMS |
-| `raw-body-is-verified` | a signed body that is indented, has CRLF line ends and a `é` escape | Accepted. A service that parses the body and writes it back out before it checks the signature fails here |
+| `raw-body-is-verified` | a signed body that is indented, has CRLF line ends and a `\u00e9` escape | Accepted. A service that parses the body and writes it back out before it checks the signature fails here |
 | `bad-signature-refused` | a body signed with another secret | Refused |
 | `tampered-body-refused` | a signed body with one letter or digit of the payload changed afterwards | Refused |
 | `missing-header-refused` | one delivery with no `X-Barako-Signature`, one with no `X-Barako-Timestamp` | both Refused |

@@ -17,7 +17,7 @@ internal static class Envelope
             new { messageId = id, topic = Topic, messageType, tenant, createdAt = createdAt.UtcDateTime, payload }, Web);
 
     /// <summary>
-    /// The same message indented, with CRLF line ends and a <c>é</c> escape. A receiver that parses
+    /// The same message indented, with CRLF line ends and a <c>\u00e9</c> escape. A receiver that parses
     /// the body and writes it back out gets different bytes than the ones that were signed.
     /// </summary>
     public static byte[] Pretty(Guid id, DateTimeOffset createdAt, string messageType, string tenant, IReadOnlyDictionary<string, string> payload)

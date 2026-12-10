@@ -29,7 +29,12 @@ public enum ServiceDefect
     RememberBeforeWrite,
     NoWriteTimeout,
     DropIdempotencyKey,
+    DropBearer,
     NoBodyCap,
+    AcceptUnparseableTimestamp,
+    RefuseDuplicates,
+    NoWrite,
+    WriteTwice,
 }
 
 /// <summary>
@@ -161,8 +166,14 @@ internal sealed class ReferenceService : IAsyncDisposable
             return _defect == ServiceDefect.AcceptMissingTimestamp;
         }
 
-        if (!long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
-            || !InWindow(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds))
+        if (!long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+        {
+            if (_defect != ServiceDefect.AcceptUnparseableTimestamp)
+            {
+                return false;
+            }
+        }
+        else if (!InWindow(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds))
         {
             return false;
         }
@@ -205,7 +216,12 @@ internal sealed class ReferenceService : IAsyncDisposable
             {
                 if (_seen.TryGetValue(id, out var state))
                 {
-                    return state == State.Done || _defect == ServiceDefect.AnswerCopyInProgress ? 200 : 503;
+                    return state switch
+                    {
+                        State.Done when _defect == ServiceDefect.RefuseDuplicates => 409,
+                        State.Done => 200,
+                        _ => _defect == ServiceDefect.AnswerCopyInProgress ? 200 : 503,
+                    };
                 }
 
                 _seen[id] = _defect == ServiceDefect.RememberBeforeWrite ? State.Done : State.InFlight;
@@ -214,7 +230,11 @@ internal sealed class ReferenceService : IAsyncDisposable
 
         try
         {
-            await WriteAsync(id, _defect == ServiceDefect.NoWriteTimeout ? CancellationToken.None : ct);
+            if (_defect != ServiceDefect.NoWrite)
+            {
+                await WriteAsync(id, _defect == ServiceDefect.NoWriteTimeout ? CancellationToken.None : ct);
+            }
+
             lock (_gate)
             {
                 _seen[id] = State.Done;
@@ -238,21 +258,27 @@ internal sealed class ReferenceService : IAsyncDisposable
 
     private async Task WriteAsync(Guid id, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/contents")
+        for (var attempt = 0; attempt < (_defect == ServiceDefect.WriteTwice ? 2 : 1); attempt++)
         {
-            Content = JsonContent.Create(new { contentType = "payResult", data = new { EntryId = "e-1" } }),
-        };
-        if (_defect != ServiceDefect.DropIdempotencyKey)
-        {
-            request.Headers.TryAddWithoutValidation("Idempotency-Key", id.ToString());
-        }
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/contents")
+            {
+                Content = JsonContent.Create(new { contentType = "payResult", data = new { EntryId = "e-1" } }),
+            };
+            if (_defect != ServiceDefect.DropIdempotencyKey)
+            {
+                request.Headers.TryAddWithoutValidation("Idempotency-Key", id.ToString());
+            }
 
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "bcms_reference_not_a_real_key");
+            if (_defect != ServiceDefect.DropBearer)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "bcms_reference_not_a_real_key");
+            }
 
-        using var response = await _sink.SendAsync(request, ct);
-        if (_defect != ServiceDefect.IgnoreWriteStatus)
-        {
-            response.EnsureSuccessStatusCode();
+            using var response = await _sink.SendAsync(request, ct);
+            if (_defect != ServiceDefect.IgnoreWriteStatus)
+            {
+                response.EnsureSuccessStatusCode();
+            }
         }
     }
 }
