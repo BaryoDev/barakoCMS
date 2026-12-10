@@ -120,12 +120,12 @@ public class TestCaseRulesTests
         body.Expect!.Requests = [new ExpectedRequest { Request = "other-gone" }, new ExpectedRequest { Request = "gone-request" }, new ExpectedRequest { Request = "notify-erp" }];
 
         Check(body).Should().BeEmpty("a request is not part of a config document, so the run of the case fails it");
-        var notes = TestCaseRules.MissingRequestNotes(Key, body, Lookups());
+        var missing = TestCaseRules.MissingRequests(body, Lookups()).ToList();
 
-        notes.Should().HaveCount(2, "each missing request once, and the one the tenant has not at all");
-        notes[0].Should().StartWith($"'{Key}': ").And.Contain("'gone-request'").And.Contain("fails when it is run");
-        notes[1].Should().Contain("'other-gone'");
-        TestCaseRules.MissingRequestNotes(Key, Valid(), Lookups()).Should().BeEmpty();
+        missing.Should().Equal("gone-request", "other-gone");
+        var note = TestCaseRules.MissingRequestNote(Key, "gone-request");
+        note.Should().StartWith($"'{Key}': ").And.Contain("'gone-request'").And.Contain("fails when it is run");
+        TestCaseRules.MissingRequests(Valid(), Lookups()).Should().BeEmpty("the tenant has notify-erp");
     }
 
     [Fact]
@@ -370,7 +370,7 @@ public class TestCaseRulesTests
         var body = Valid();
         body.Given!.Entries = Enumerable.Range(0, 3).Select(i => (TestCaseEntry?)new TestCaseEntry { Ref = $"e{i}", Type = "note" }).ToList();
         body.When!.Entry = "e0";
-        body.Expect!.Entries = [new ExpectedEntry { Ref = "e0" }];
+        body.Expect!.Entries = [new ExpectedEntry { Ref = "e0", Status = "Published" }];
 
         Check(body, options: Options(entries: 3)).Should().BeEmpty("three entries sit at the bound");
         var over = Check(body, options: Options(entries: 2));
@@ -473,5 +473,38 @@ public class TestCaseRulesTests
         Refused(Check(nested), "when.data.lines[1].price", "too large");
         Refused(Check(blank), "when.data", "blank field name");
         Check(fine).Should().BeEmpty("a finite number is stored as it is");
+    }
+
+    [Fact]
+    public void An_expected_entry_has_to_say_what_to_match_besides_its_ref()
+    {
+        var onlyRef = Valid();
+        onlyRef.Expect!.Entries = [new ExpectedEntry { Ref = "inv1" }];
+        var onlyState = Valid();
+        onlyState.Expect!.Entries = [new ExpectedEntry { Ref = "inv1", State = "Approved" }];
+        var onlyStatus = Valid();
+        onlyStatus.Expect!.Entries = [new ExpectedEntry { Ref = "inv1", Status = "Published" }];
+        var nothing = Valid();
+        nothing.Expect!.Entries = [null];
+
+        Refused(Check(onlyRef), "expect.entries[0]", "state or status");
+        Refused(Check(nothing), "expect.entries[0]", "is empty");
+        Check(onlyState).Should().BeEmpty();
+        Check(onlyStatus).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_expected_run_may_name_only_its_workflow_and_means_that_the_workflow_ran()
+    {
+        var onlyWorkflow = Valid();
+        onlyWorkflow.Expect!.Runs = [new ExpectedRun { Workflow = "invoice-approved" }];
+        var nothing = Valid();
+        nothing.Expect!.Runs = [null];
+        var noWorkflow = Valid();
+        noWorkflow.Expect!.Runs = [new ExpectedRun { Status = "Succeeded" }];
+
+        Check(onlyWorkflow).Should().BeEmpty("a run of the workflow is something a case can match");
+        Refused(Check(nothing), "expect.runs[0]", "is empty");
+        Refused(Check(noWorkflow), "expect.runs[0].workflow", "no workflow");
     }
 }

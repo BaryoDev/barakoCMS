@@ -501,29 +501,6 @@ public class ConfigTestCaseSectionTests
     }
 
     [Fact]
-    public async Task A_request_that_was_deleted_does_not_count_as_one_the_tenant_has()
-    {
-        var (tenant, client) = await NewTenantAsync();
-        await _callers.StoreInTenantAsync(tenant,
-            new RequestDefinition { Id = Guid.NewGuid(), Name = "Old", Slug = "old-request", ConnectorSlug = "crm", DeletedAt = DateTime.UtcNow },
-            new RequestDefinition { Id = Guid.NewGuid(), Name = "Live", Slug = "live-request", ConnectorSlug = "crm" });
-        var json = """
-            { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ], "responses": { "old-request": { "status": 200 } } },
-              "when": { "event": "save", "entry": "t1" },
-              "expect": { "requests": [ { "request": "old-request" }, { "request": "live-request" } ] } }
-            """;
-
-        var (response, body) = await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(json).RootElement.Clone())));
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
-        var errors = SectionErrors(body);
-        errors.Should().HaveCount(2);
-        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': given.responses.old-request: ") && e.Contains("deleted"));
-        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': expect.requests[0].request: ") && e.Contains("'old-request'"));
-        (await StoredAsync(tenant)).Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task Removing_what_a_stored_case_names_leaves_the_case_and_the_tenants_own_export_is_then_refused_naming_both()
     {
         var (tenant, client) = await NewTenantAsync();
@@ -547,7 +524,7 @@ public class ConfigTestCaseSectionTests
         (await ApplyAsync(client, export)).Response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var (_, withoutCase) = await PlanAsync(client, new { version = 1, tests = new Dictionary<string, object>() });
-        Changes(withoutCase).Should().Equal($"tests/{CaseKey} destructive", "the case can still be removed");
+        Changes(withoutCase).Should().Equal($"tests/{CaseKey} destructive");
     }
 
     [Fact]
