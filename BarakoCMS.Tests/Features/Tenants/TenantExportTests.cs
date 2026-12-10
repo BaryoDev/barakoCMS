@@ -960,4 +960,34 @@ public class TenantExportTests : IAsyncLifetime
         text.Should().Contain("\"ApiKey\":\"\"", "the name stays and the value does not");
         changed.Should().NotBeEmpty();
     }
+
+    [Fact]
+    public void Keys_that_differ_only_by_case_are_both_blanked_and_both_counted_and_a_camel_case_document_is_still_redacted()
+    {
+        var redacted = new Dictionary<string, long>();
+        var twins = """{"Actions":[{"Type":"Webhook","Parameters":{"Secret":"TWIN_A","secret":"TWIN_B","Note":"kept","note":"kept too"}}]}""";
+
+        var line = Text(TenantExportLines.Prepare(Encoding.UTF8.GetBytes(twins), [], redacted, TenantExportRedactors.WorkflowDefinition));
+
+        line.Should().NotContain("TWIN_A").And.NotContain("TWIN_B");
+        using var parsed = JsonDocument.Parse(line);
+        var parameters = parsed.RootElement.GetProperty("Actions")[0].GetProperty("Parameters").EnumerateObject().ToList();
+        parameters.Select(p => p.Name).Should().Equal("Secret", "secret", "Note", "note");
+        parameters.Where(p => p.Name.Equals("secret", StringComparison.OrdinalIgnoreCase)).Select(p => p.Value.GetString()).Should().Equal("", "");
+        parameters.Where(p => p.Name.Equals("note", StringComparison.OrdinalIgnoreCase)).Select(p => p.Value.GetString()).Should().Equal("kept", "kept too");
+        redacted.Should().ContainKey("Actions.Parameters (credential)").WhoseValue.Should().Be(1, "one document, counted once");
+
+        var camel = Text(TenantExportLines.Prepare(
+            Encoding.UTF8.GetBytes("""{"actions":[{"type":"Webhook","parameters":{"secret":"CAMEL_SECRET"}}]}"""), [], new(), TenantExportRedactors.WorkflowDefinition));
+        camel.Should().NotContain("CAMEL_SECRET");
+    }
+
+    [Fact]
+    public void A_document_that_repeats_a_key_stops_the_export_with_a_fixed_message()
+    {
+        var act = () => TenantExportLines.Prepare(
+            Encoding.UTF8.GetBytes("""{"Actions":[],"Actions":[{"Parameters":{"Secret":"REPEATED"}}]}"""), [], new(), TenantExportRedactors.WorkflowDefinition);
+
+        act.Should().Throw<TenantExportStopException>().WithMessage(TenantExportMessages.UnreadableDocument);
+    }
 }

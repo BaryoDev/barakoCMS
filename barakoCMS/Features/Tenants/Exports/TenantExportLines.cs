@@ -70,12 +70,7 @@ internal static class TenantExportLines
     /// <summary>Runs the redactor over the parsed document and returns the document unchanged when it took nothing out.</summary>
     private static byte[] Redact(byte[] document, Func<JsonObject, IReadOnlyCollection<string>> redactor, Dictionary<string, long> redacted)
     {
-        if (JsonNode.Parse(document, TenantExportRedactors.CaseInsensitive) is not JsonObject node)
-        {
-            throw new InvalidOperationException("A stored row is not a JSON object.");
-        }
-
-        var labels = redactor(node);
+        var (node, labels) = RedactParsed(document, redactor);
         if (labels.Count == 0)
         {
             return document;
@@ -88,6 +83,39 @@ internal static class TenantExportLines
 
         return Encoding.UTF8.GetBytes(node.ToJsonString(Compact));
     }
+
+    /// <summary>
+    /// The redactors look names up without regard to case, so a camel case document is still redacted. That parse throws
+    /// for a dictionary with two keys that differ only by case, which a tenant can store, so such a document is parsed again
+    /// with names compared exactly and both keys are redacted. A document that cannot be read either way stops the
+    /// export, because it cannot be shown to hold no secret.
+    /// </summary>
+    private static (JsonObject Node, IReadOnlyCollection<string> Labels) RedactParsed(
+        byte[] document, Func<JsonObject, IReadOnlyCollection<string>> redactor)
+    {
+        try
+        {
+            var node = Parse(document, TenantExportRedactors.CaseInsensitive);
+            return (node, redactor(node));
+        }
+        catch (ArgumentException)
+        {
+            // Two keys that differ only by case. Falls through to the exact parse.
+        }
+
+        try
+        {
+            var node = Parse(document, new JsonNodeOptions());
+            return (node, redactor(node));
+        }
+        catch (ArgumentException)
+        {
+            throw new TenantExportStopException(TenantExportMessages.UnreadableDocument);
+        }
+    }
+
+    private static JsonObject Parse(byte[] document, JsonNodeOptions options) =>
+        JsonNode.Parse(document, options) as JsonObject ?? throw new InvalidOperationException("A stored row is not a JSON object.");
 
     private static readonly JsonSerializerOptions Compact = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -165,6 +193,7 @@ internal static class TenantExportMessages
     public const string Failed = "The export failed and was stopped. Start a new one.";
     public const string OverCap = "The archive would be larger than the limit this deployment allows (Tenants:Export:MaxBytes), so it was stopped.";
     public const string UnknownContentType = "An entry has a content type with no definition, so its token fields cannot be left out and the export was stopped.";
+    public const string UnreadableDocument = "A stored document repeats a key, so it cannot be checked for secrets and the export was stopped.";
     public const string TenantGone = "The tenant was erased, so the export was stopped.";
     public const string NoDisk = "There is not enough free space for the archive, so the export was stopped.";
     public const string NotConfigured = "Tenant export is not configured on this deployment. Set Tenants:Export:Directory to a folder on a volume.";
