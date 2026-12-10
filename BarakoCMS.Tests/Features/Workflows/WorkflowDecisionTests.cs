@@ -3,9 +3,11 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Decisions;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -64,7 +66,9 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
             run.Status.Should().Be(RunStatus.Parked);
             run.ParkedKey.Should().Be(parked.TaskId.ToString("N"));
             run.Actions[0].Wait!.Kind.Should().Be("Decision");
-            run.Actions[0].Wait!.Assignee.Should().Be("role:" + RoleName(role));
+            run.Actions[0].Wait!.Assignee.Should().Be("role:" + role.ToString("N"), "the role is stored by id, found by name once");
+            run.Actions[0].Wait!.Nonce.Should().NotBeNullOrEmpty();
+            run.Actions[0].Wait!.Title.Should().Be("Approve the refund");
             WorkflowStopHarness.TimesRun(run.Actions[1]).Should().Be(0, "nothing after a waiting step is offered");
 
             var task = await LoadTaskAsync(parked.TaskId);
@@ -265,7 +269,6 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
         var holder = await CallerAsync(role);
         var wrongRole = await CallerAsync(otherRole);
         var nobody = await CallerAsync();
-        var blocked = await CallerAsync(role, blocked: true);
         var apiKey = await CallerAsync([role], new Dictionary<string, string> { ["auth_method"] = "apikey" });
         Parked parked = null!;
 
@@ -278,10 +281,39 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
                 (await AnswerAsync(refused.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
             }
 
-            (await AnswerAsync(blocked.Client, parked.TaskId, Approve)).StatusCode.Should().BeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized);
             (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull("none of them changed anything");
 
             (await AnswerAsync(holder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
+        });
+    }
+
+    /// <summary>
+    /// A blocked user's token is refused by the session epoch check once it is known, so the route's own
+    /// check is reached while the epoch is still cached: the token is used once (a list, which changes nothing),
+    /// the user is blocked, and the answer is refused by the route.
+    /// </summary>
+    [Fact]
+    public async Task A_user_blocked_after_the_decision_parked_is_refused_with_403()
+    {
+        var (role, _) = await StoreRoleAsync();
+        var holder = await CallerAsync(role);
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = RoleName(role));
+            (await ListAsync(holder.Client)).Should().ContainSingle(i => i.GetProperty("taskId").GetGuid() == parked.TaskId);
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var user = (await session.LoadAsync<User>(holder.Id, Ct))!;
+                user.BlockedAt = DateTime.UtcNow;
+                session.Store(user);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            (await AnswerAsync(holder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull();
         });
     }
 
@@ -405,7 +437,288 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
         (await AnswerAsync(member.Client, Guid.NewGuid(), Approve)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // ---- The role is an id ----
+
+    [Fact]
+    public async Task A_role_renamed_after_the_park_still_lets_its_holders_answer_and_a_new_role_with_the_old_name_does_not()
+    {
+        var (role, oldName) = await StoreRoleAsync();
+        var holder = await CallerAsync(role);
+        var (impostor, _) = await StoreRoleAsync();
+        var squatter = await CallerAsync(impostor);
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = oldName);
+
+            await RenameRoleAsync(role, "Renamed-" + Guid.NewGuid().ToString("n")[..8]);
+            await RenameRoleAsync(impostor, oldName);
+
+            (await AnswerAsync(squatter.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "the name is not who may answer");
+            (await ListAsync(squatter.Client)).Should().NotContain(i => i.GetProperty("taskId").GetGuid() == parked.TaskId);
+            (await ListAsync(holder.Client)).Should().Contain(i => i.GetProperty("taskId").GetGuid() == parked.TaskId);
+            (await AnswerAsync(holder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
+        });
+    }
+
+    [Fact]
+    public async Task A_role_name_that_two_roles_this_tenant_reaches_share_fails_the_step_and_is_refused_at_save()
+    {
+        var (first, name) = await StoreRoleAsync();
+        var second = Guid.NewGuid();
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            session.Store(new Role { Id = second, Name = name, TenantSlug = Tenant.DefaultSlug });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        Parked parked = null!;
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = name, expectParked: false);
+        });
+
+        var run = await _harness.LoadRunAsync(parked.Run.Id);
+        run.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        run.Actions[0].Error.Should().Contain("more than one role");
+
+        using var scope = fixture.Services.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<IWorkflowSchemaValidator>();
+        var workflow = new WorkflowDefinition
+        {
+            Name = "Ambiguous",
+            TriggerContentType = "article",
+            TriggerEvent = WorkflowEvents.Published,
+            Actions = [new WorkflowAction { Type = "Decision", Parameters = new() { ["AssigneeRole"] = name, ["Title"] = "t", ["Options"] = OptionsJson(), ["Timeout"] = "1h" } }],
+        };
+        (await validator.ValidateAsync(workflow, Ct)).Errors.Should().Contain(e => e.Field == "actions[0].parameters.AssigneeRole" && e.Message.Contains("More than one role"));
+        first.Should().NotBe(second);
+    }
+
+    [Fact]
+    public async Task The_same_role_name_in_another_tenant_is_not_this_tenants_role()
+    {
+        var (role, name) = await StoreRoleAsync();
+        var elsewhere = Guid.NewGuid();
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            session.Store(new Role { Id = elsewhere, Name = name, TenantSlug = "dec-other-" + Guid.NewGuid().ToString("n")[..8] });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var holder = await CallerAsync(role);
+        var foreignHolder = await CallerAsync(elsewhere);
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = name);
+            parked.Run.Actions[0].Wait!.Assignee.Should().Be("role:" + role.ToString("N"), "the other tenant's role is not reached, so the name is not ambiguous");
+
+            (await AnswerAsync(foreignHolder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await AnswerAsync(holder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
+        });
+    }
+
+    // ---- The run cannot carry the answer out ----
+
+    [Fact]
+    public async Task A_workflow_switched_off_or_deleted_after_the_park_refuses_the_answer_and_changes_nothing()
+    {
+        var (role, _) = await StoreRoleAsync();
+        var member = await CallerAsync(role);
+        Parked off = null!;
+        Parked gone = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            off = await ParkAsync(p => p["AssigneeRole"] = RoleName(role), queued: true);
+            gone = await ParkAsync(p => p["AssigneeRole"] = RoleName(role), queued: true);
+
+            await EditWorkflowAsync(off.Run.WorkflowDefinitionId, w => w.Enabled = false);
+            await DeleteWorkflowAsync(gone.Run.WorkflowDefinitionId);
+
+            foreach (var parked in new[] { off, gone })
+            {
+                var answer = await AnswerAsync(member.Client, parked.TaskId, Approve);
+                answer.StatusCode.Should().Be(HttpStatusCode.Conflict);
+                (await answer.Content.ReadAsStringAsync(Ct)).Should().Contain("switched off or deleted");
+                (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull("a refused answer changes nothing");
+            }
+
+            (await ListAsync(member.Client)).Should().NotContain(i => i.GetProperty("taskId").GetGuid() == off.TaskId || i.GetProperty("taskId").GetGuid() == gone.TaskId);
+        });
+    }
+
+    [Fact]
+    public async Task An_entry_deleted_while_the_decision_waits_refuses_the_answer_as_a_step_on_it_would_be_skipped()
+    {
+        var (role, _) = await StoreRoleAsync();
+        var member = await CallerAsync(role);
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = RoleName(role));
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                session.HardDelete<Content>(parked.Run.ContentId);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            var answer = await AnswerAsync(member.Client, parked.TaskId, Approve);
+            answer.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await answer.Content.ReadAsStringAsync(Ct)).Should().Contain("no longer exists");
+            (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull();
+        });
+    }
+
+    [Fact]
+    public async Task A_tenant_at_its_cap_of_waiting_runs_is_refused_before_the_task_is_made()
+    {
+        var (role, _) = await StoreRoleAsync();
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = RoleName(role));
+
+            var key = $"{Guid.NewGuid():N}-0";
+            var taskId = DeterministicId.From(key);
+            var settings = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [WorkflowWaitLimits.MaxWaitingRunsKey] = "1" })
+                .Build();
+
+            using var scope = fixture.Services.CreateScope();
+            var services = scope.ServiceProvider;
+            var action = new DecisionAction(
+                services.GetRequiredService<IDocumentSession>(), services.GetRequiredService<IContentWriter>(), services,
+                services.GetRequiredService<ILogger<DecisionAction>>(), settings);
+
+            var result = await action.RunAsync(new WorkflowContext
+            {
+                Parameters = new Dictionary<string, string>
+                {
+                    ["Title"] = "Over the bound", ["Options"] = OptionsJson(), ["Timeout"] = "2h",
+                    ["AssigneeRole"] = RoleName(role), ["IdempotencyKey"] = key, ["RunId"] = Guid.NewGuid().ToString(),
+                },
+                Content = new Content { Id = Guid.NewGuid(), ContentType = "article" },
+                TriggerEvent = WorkflowEvents.Published,
+            }, Ct);
+
+            result.Succeeded.Should().BeFalse();
+            result.Parked.Should().BeFalse();
+            result.Error.Should().Contain("already has 1 runs waiting");
+            result.Retryable.Should().BeTrue();
+
+            await using var read = _harness.Store.QuerySession();
+            (await read.LoadAsync<Content>(taskId, Ct)).Should().BeNull("no task is left open with no wait behind it");
+        });
+    }
+
+    // ---- What the answer was authorised against ----
+
+    [Fact]
+    public async Task An_answer_authorised_against_an_earlier_park_does_not_resume_the_step_parked_again()
+    {
+        var (role, _) = await StoreRoleAsync();
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = RoleName(role));
+            var seen = (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Wait!;
+            var (key, nonce, assignee) = (seen.Key, seen.Nonce, seen.Assignee);
+
+            // The state a retry leaves: the same step parked again, with a nonce of its own and a new assignee.
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var run = (await session.LoadAsync<WorkflowRun>(parked.Run.Id, Ct))!;
+                run.Actions[0].Wait!.Nonce = Guid.NewGuid().ToString("N");
+                run.Actions[0].Wait!.Assignee = DecisionAssignee.ForUser(Guid.NewGuid());
+                session.Update(run);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            using var scope = fixture.Services.CreateScope();
+            var waits = scope.ServiceProvider.GetRequiredService<WorkflowWaits>();
+
+            (await waits.ResumeAsync(parked.Run.Id, WorkflowResume.ConditionMet,
+                w => w.Kind == "Decision" && w.Key == key && w.ResumedBy is null && w.Nonce == nonce && w.Assignee == assignee, Ct))
+                .Should().BeFalse("the earlier park's nonce and assignee are not the ones waiting now");
+            (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull();
+        });
+    }
+
+    [Fact]
+    public async Task A_decision_that_is_not_ready_answers_409_with_Retry_After()
+    {
+        var user = await CallerAsync();
+        var (_, notReady) = await SeedHandBuiltAsync(TenantScopes.TenantIdFor(Tenant.DefaultSlug), user.Id, parked: false);
+
+        var answer = await AnswerAsync(user.Client, notReady, Approve);
+        answer.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        answer.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task What_a_decision_stands_at_is_not_told_to_a_user_it_is_not_for()
+    {
+        var assignee = await CallerAsync();
+        var stranger = await CallerAsync();
+        var (runId, taskId) = await SeedHandBuiltAsync(TenantScopes.TenantIdFor(Tenant.DefaultSlug), assignee.Id);
+
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            var run = (await session.LoadAsync<WorkflowRun>(runId, Ct))!;
+            run.Actions[0].Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-5);
+            session.Update(run);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await AnswerAsync(stranger.Client, taskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "a passed deadline is not said to anyone but the assignee");
+        (await AnswerAsync(assignee.Client, taskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task A_title_on_the_wait_is_what_the_list_serves_not_the_task_entry_and_hidden_characters_are_taken_out()
+    {
+        var (role, _) = await StoreRoleAsync();
+        var member = await CallerAsync(role);
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p =>
+            {
+                p["AssigneeRole"] = RoleName(role);
+                p["Title"] = "Pay \u202Eevil\u202C now\u0007";
+            });
+
+            await EditTaskAsync(parked.TaskId, task => task.Data["Title"] = "Edited by someone else");
+
+            var item = (await ListAsync(member.Client)).Single(i => i.GetProperty("taskId").GetGuid() == parked.TaskId);
+            item.GetProperty("title").GetString().Should().Be("Pay evil now");
+        });
+    }
+
     // ---- Tenants ----
+
+    [Fact]
+    public async Task The_list_holds_only_the_decisions_of_the_tenant_it_is_asked_in()
+    {
+        var tenantA = "dec-a-" + Guid.NewGuid().ToString("n")[..8];
+        var tenantB = "dec-b-" + Guid.NewGuid().ToString("n")[..8];
+        var user = await CallerAsync(tenant: tenantA);
+        var (_, inA) = await SeedHandBuiltAsync(TenantScopes.TenantIdFor(tenantA), user.Id);
+        var (_, inB) = await SeedHandBuiltAsync(TenantScopes.TenantIdFor(tenantB), user.Id);
+
+        var seen = (await ListAsync(user.Client)).Select(i => i.GetProperty("taskId").GetGuid()).ToList();
+
+        seen.Should().Contain(inA).And.NotContain(inB, "the same user is the assignee in both, and each list is of one tenant");
+    }
 
     [Fact]
     public async Task Another_tenants_user_gets_404_for_a_task_id_and_the_run_does_not_move()
@@ -519,7 +832,10 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
 
         var done = await _harness.LoadRunAsync(parked.Run.Id);
         done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
-        fixture.Email.Messages.Count(m => m.To == address).Should().Be(1);
+        // Each host has a mail service of its own, and either host's runner may have run the branch.
+        var sent = fixture.Email.Messages.Count(m => m.To == address)
+            + restarted.Services.GetRequiredService<RecordingEmailService>().Messages.Count(m => m.To == address);
+        sent.Should().Be(1, "the branch ran once, on whichever host");
         WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
     }
 
@@ -672,8 +988,6 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
 
     private Task<Caller> CallerAsync(WebApplicationFactory<Program> host, params Guid[] roles) => CallerAsync(host, roles, null);
 
-    private Task<Caller> CallerAsync(Guid role, bool blocked) => CallerAsync(fixture, [role], null, blocked);
-
     private Task<Caller> CallerAsync(Guid[] roles, Dictionary<string, string> claims) => CallerAsync(fixture, roles, claims);
 
     private Task<Caller> CallerAsync(string tenant) => CallerAsync(fixture, [], new Dictionary<string, string> { ["tenant"] = tenant }, tenant: tenant);
@@ -700,6 +1014,31 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fixture.CreateToken([], id.ToString(), extra));
         if (tenant is not null) client.DefaultRequestHeaders.Add("X-Tenant", tenant);
         return new Caller(id, client);
+    }
+
+    private async Task RenameRoleAsync(Guid roleId, string name)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var role = (await session.LoadAsync<Role>(roleId, Ct))!;
+        role.Name = name;
+        session.Store(role);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task EditWorkflowAsync(Guid id, Action<WorkflowDefinition> edit)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var workflow = (await session.LoadAsync<WorkflowDefinition>(id, Ct))!;
+        edit(workflow);
+        session.Store(workflow);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task DeleteWorkflowAsync(Guid id)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        session.HardDelete<WorkflowDefinition>(id);
+        await session.SaveChangesAsync(Ct);
     }
 
     private async Task SetRolesAsync(Guid userId, params Guid[] roles)
@@ -810,7 +1149,7 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>A parked decision for one user, stored by hand in a tenant partition, with its task.</summary>
-    private async Task<(Guid RunId, Guid TaskId)> SeedHandBuiltAsync(string martenTenant, Guid assignee)
+    private async Task<(Guid RunId, Guid TaskId)> SeedHandBuiltAsync(string martenTenant, Guid assignee, bool parked = true)
     {
         var run = new WorkflowRun
         {
@@ -828,11 +1167,11 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
             ActionType = "Decision",
             IdempotencyKey = $"{run.Id:N}-0",
             Parameters = new() { ["Options"] = OptionsJson(), ["Title"] = "Hand built", ["Timeout"] = "2h" },
-            Status = AttemptStatus.Parked,
-            Attempts = 1,
+            Status = parked ? AttemptStatus.Parked : AttemptStatus.Pending,
+            Attempts = parked ? 1 : 0,
         };
         var taskId = DeterministicId.From(attempt.IdempotencyKey);
-        attempt.Wait = new WorkflowWait
+        if (parked) attempt.Wait = new WorkflowWait
         {
             Kind = "Decision",
             Key = taskId.ToString("N"),
@@ -840,6 +1179,8 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
             Deadline = DateTimeOffset.UtcNow.AddHours(2),
             ParkedAt = DateTimeOffset.UtcNow,
             Assignee = DecisionAssignee.ForUser(assignee),
+            Nonce = Guid.NewGuid().ToString("N"),
+            Title = "Hand built",
         };
         run.Actions.Add(attempt);
         run.Recompute();

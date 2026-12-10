@@ -167,21 +167,35 @@ public class WorkflowDecisionValidationTests
         Errors(Decision(p => p["AssigneeUser"] = Guid.NewGuid().ToString())).Should().Contain(e => e.Field == "actions[0].parameters.AssigneeUser");
     }
 
-    [Fact]
-    public void A_user_is_named_by_id_and_a_role_is_not_a_placeholder()
+    [Theory]
+    [InlineData("someone@example.com")]
+    [InlineData("{{data.Owner}}")]
+    [InlineData("{{data.Owner}}-{{data.Other}}")]
+    [InlineData("")]
+    public void A_user_is_named_by_an_id_written_out_and_never_by_a_placeholder(string user)
     {
-        Errors(Decision(p => { p.Remove("AssigneeRole"); p["AssigneeUser"] = "someone@example.com"; })).Should().Contain(e => e.Field == "actions[0].parameters.AssigneeUser");
-        Errors(Decision(p => { p.Remove("AssigneeRole"); p["AssigneeUser"] = "{{data.Owner}}"; })).Should().BeEmpty();
+        var errors = Errors(Decision(p =>
+        {
+            p.Remove("AssigneeRole");
+            if (user.Length > 0) p["AssigneeUser"] = user;
+        }));
+
+        errors.Should().Contain(e => e.Field == "actions[0].parameters.AssigneeUser");
+    }
+
+    [Fact]
+    public void A_user_id_written_out_is_accepted_and_a_role_is_not_a_placeholder()
+    {
+        Errors(Decision(p => { p.Remove("AssigneeRole"); p["AssigneeUser"] = Guid.NewGuid().ToString(); })).Should().BeEmpty();
         Errors(Decision(p => p["AssigneeRole"] = "{{data.Team}}")).Should().Contain(e => e.Field == "actions[0].parameters.AssigneeRole");
     }
 
     [Fact]
-    public void A_workflow_on_a_schedule_names_its_user_as_an_id()
+    public void A_workflow_on_a_schedule_names_its_user_as_an_id_like_any_other()
     {
         var parameters = Decision(p => { p.Remove("AssigneeRole"); p["AssigneeUser"] = "{{data.Owner}}"; });
         var workflow = WorkflowWith(parameters, WorkflowEvents.Schedule);
         workflow.Schedule = "0 9 * * *";
-        workflow.TriggerContentType = "ticket";
 
         _validator.Validate(workflow).Errors.Should().Contain(e => e.Field == "actions[0].parameters.AssigneeUser");
     }
@@ -329,15 +343,15 @@ public class WorkflowDecisionValidationTests
     }
 
     [Fact]
-    public void A_decision_leaves_its_options_and_branches_to_the_step_to_resolve()
+    public void A_decision_leaves_its_options_branches_and_assignee_to_the_step_to_read()
     {
-        foreach (var name in new[] { "Options", "OnTimeout", "Branch.approve", "Branch.anything" })
+        foreach (var name in new[] { "Options", "OnTimeout", "Branch.approve", "Branch.anything", "AssigneeUser", "AssigneeRole" })
         {
-            ActionParameters.IsResolvedByTheAction("Decision", name).Should().BeTrue(name);
+            ActionParameters.IsResolvedByTheAction("Decision", name).Should().BeTrue(name, "the step reads it as written, so a placeholder in it is seen and refused");
         }
 
         ActionParameters.IsResolvedByTheAction("Decision", "Title").Should().BeFalse();
-        ActionParameters.IsResolvedByTheAction("Decision", "AssigneeUser").Should().BeFalse();
+        ActionParameters.IsResolvedByTheAction("Email", "AssigneeUser").Should().BeFalse();
     }
 
     [Fact]
