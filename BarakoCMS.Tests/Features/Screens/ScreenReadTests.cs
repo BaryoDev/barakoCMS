@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using static BarakoCMS.Tests.Features.Screens.ScreenKit;
 
@@ -24,7 +25,12 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
     private static List<string> ActionNames(JsonElement screen) =>
         screen.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("name").GetString()!).ToList();
 
-    /// <summary>Loads and stores a document. A content type lives in its tenant, so it needs the tenant's session.</summary>
+    /// <summary>
+    /// Loads and stores a document. A content type lives in its tenant, so it needs the tenant's session.
+    /// A role is changed here and not through PUT /api/roles/{id}, so this evicts the cached permission
+    /// decisions the way that endpoint does. Without it a decision cached by an earlier read keeps
+    /// answering for five minutes, and the test proves the cache, not the rule.
+    /// </summary>
     private async Task UpdateAsync<T>(Guid id, Action<T> change, string? tenant = null) where T : class
     {
         var store = fixture.Services.GetRequiredService<IDocumentStore>();
@@ -33,6 +39,12 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
         change(stored!);
         session.Store(stored!);
         await session.SaveChangesAsync(Ct);
+
+        if (typeof(T) == typeof(Role))
+        {
+            using var scope = fixture.Services.CreateScope();
+            scope.ServiceProvider.GetRequiredService<IPermissionResolver>().InvalidateAllPermissions();
+        }
     }
 
     [Fact]
