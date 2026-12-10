@@ -1172,7 +1172,6 @@ public static class ServiceCollectionExtensions
             .MultiTenanted()
             .DocumentAlias("locale_settings");
         MapTenantPackages(options);
-        MapTenantExportJobs(options);
 
         // Conjoined multi-tenant, deliberately, unlike the settings documents above. A credential
         // belongs to the tenant that added it, and one tenant's admin reaching another's is the
@@ -1303,6 +1302,7 @@ public static class ServiceCollectionExtensions
         options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackage>()
             .MultiTenanted()
             .DocumentAlias("tenant_packages");
+        MapTenantExportJobs(options);
     }
 
     // migrations/6.0.0/tenant-export-jobs.sql creates the table in an existing database. Conjoined, so a job lives in

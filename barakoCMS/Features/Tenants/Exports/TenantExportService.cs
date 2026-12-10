@@ -49,6 +49,9 @@ internal sealed class TenantExportService(
     /// <summary>How long a job that never finished is left before the sweep fails it.</summary>
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(24);
 
+    /// <summary>Tests only: false stores the job without queueing its run, so a test drives the runner itself and nothing else works on the job meanwhile.</summary>
+    internal bool EnqueueRuns { get; set; } = true;
+
     public async Task<TenantExportResult> StartAsync(
         string slug, bool includeAudit, Guid actorId, string? actorName, CancellationToken ct)
     {
@@ -103,7 +106,11 @@ internal sealed class TenantExportService(
         await runner.RecordAsync(slug, job, TenantExportRunner.RequestedAction, TenantExportRunner.Metadata(job), ct);
         await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
         session.Store(job);
-        await QueueOnAsync(session, slug, job.Id, null, ct);
+        if (EnqueueRuns)
+        {
+            await QueueOnAsync(session, slug, job.Id, null, ct);
+        }
+
         await session.SaveChangesAsync(ct);
         return new TenantExportResult(TenantExportKind.Ok, null, job, []);
     }
