@@ -21,7 +21,8 @@ internal static class EnforcedDatabaseHost
 {
     public static async Task<WebApplication> BuildAsync(
         string adminConnectionString, CancellationToken ct,
-        Action<BarakoModuleBuilder> modules, Action<IServiceCollection>? services = null)
+        Action<BarakoModuleBuilder> modules, Action<IServiceCollection>? services = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         var id = Guid.NewGuid().ToString("N")[..12];
         var role = "barako_rls_" + id;
@@ -64,6 +65,10 @@ internal static class EnforcedDatabaseHost
             ["Seed:DemoContent"] = "false",
             [DatabaseTenancy.EnabledKey] = "true",
         });
+        if (settings is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(settings);
+        }
 
         builder.Services.AddBarakoCMS(builder.Configuration, modules);
         builder.Services.AddFastEndpoints(o =>
