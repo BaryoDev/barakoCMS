@@ -342,13 +342,14 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Whether an action carries branches of child actions at all. A Webhook does only when it names a
-    /// <c>ResumeOn</c>, so a Webhook that never had branches is not read for them now. The secret and
-    /// rights walks read a Webhook's branches either way, so nothing in one is left unchecked there.
+    /// Whether an action carries branches of child actions at all. A Webhook or a Publish does only when it
+    /// names a <c>ResumeOn</c>, so one that never had branches is not read for them now. The secret and
+    /// rights walks read their branches either way, so nothing in one is left unchecked there.
     /// </summary>
     private static bool CarriesBranches(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
         BranchParameters.Carries(actionType)
-        && (!string.Equals(actionType, "Webhook", StringComparison.OrdinalIgnoreCase)
+        && (!(string.Equals(actionType, "Webhook", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(actionType, "Publish", StringComparison.OrdinalIgnoreCase))
             || CallbackAttempts.NamesResumeOn(actionType, parameters));
 
     /// <summary>
@@ -639,7 +640,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 }
             }
 
-            foreach (var problem in PublishPayload.Problems(payload, definitions))
+            foreach (var problem in PublishPayload.Problems(payload, definitions, CallbackAttempts.WantsCallback(action.Type, action.Parameters)))
             {
                 result.Errors.Add(new ValidationError
                 {
@@ -1500,7 +1501,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// A Request or Webhook that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c>
+    /// A Request, Webhook or Publish that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c>
     /// within the bound a Wait's is. <c>Timeout</c> and <c>OnTimeout</c> mean nothing without it, so they
     /// are refused.
     /// </summary>

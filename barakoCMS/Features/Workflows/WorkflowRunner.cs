@@ -2,6 +2,7 @@ using System.Diagnostics;
 using JasperFx;
 using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -1077,12 +1078,16 @@ internal sealed class WorkflowRunner(
     }
 
     /// <summary>
-    /// Adds the messages a successful action queued to the save that records it. A message already
-    /// stored under the same id is left alone, so an attempt that ran twice queues once.
+    /// Adds the messages a successful action queued to the save that records it, and the messages of a step
+    /// that parked, which is stored in the same save as its wait. A message already stored under the same
+    /// id is left alone, so an attempt that ran twice queues once.
     /// </summary>
     private static async Task StoreOutboxAsync(IDocumentSession session, Outcome outcome, CancellationToken ct)
     {
-        if (outcome.Status != AttemptStatus.Succeeded || outcome.Outbox is not { Count: > 0 } messages) return;
+        if (outcome.Status is not (AttemptStatus.Succeeded or AttemptStatus.Parked) || outcome.Outbox is not { Count: > 0 } messages)
+        {
+            return;
+        }
 
         foreach (var message in messages)
         {
@@ -1346,18 +1351,34 @@ internal sealed class WorkflowRunner(
     }
 
     /// <summary>
-    /// For a Request step that waits for a callback and has not yet been called back, mints the address and
-    /// commits its hash before the request goes out. Null for every other step, and for the second half of
-    /// one that has been called back.
+    /// For a step that waits for a callback and has not yet been called back, mints the address and commits
+    /// its hash before the request goes out. Null for every other step, and for the second half of one that
+    /// has been called back. A Publish step's id is derived from the secret key ring, since its message is
+    /// sent later by the outbox, which has to derive the same id.
     /// </summary>
     private async Task<CallbackAttempts.Minted?> MintCallbackAsync(
         IServiceProvider scope, WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId,
-        Dictionary<string, string> resolved, CancellationToken ct) =>
-        undo || !CallbackAttempts.WantsCallback(attempt.ActionType, resolved) || CallbackAttempts.IsResumed(attempt)
-            ? null
-            : await CallbackAttempts.MintAsync(
-                scope.GetRequiredService<IDocumentStore>(), config, tenantId, run.Id, attempt.Ordinal, _node, resolved, ct,
-                allowPlainHttp: scope.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.IsDevelopment() == true);
+        Dictionary<string, string> resolved, CancellationToken ct)
+    {
+        if (undo || !CallbackAttempts.WantsCallback(attempt.ActionType, resolved) || CallbackAttempts.IsResumed(attempt))
+        {
+            return null;
+        }
+
+        KeyRing? ring = null;
+        if (attempt.ActionType == "Publish")
+        {
+            ring = (scope.GetService<ISecretProtector>() as IKeyRingProtector)?.Ring;
+            if (ring is null)
+            {
+                return CallbackAttempts.Minted.Refused("No key ring is configured to derive a callback address from.", retryable: false);
+            }
+        }
+
+        return await CallbackAttempts.MintAsync(
+            scope.GetRequiredService<IDocumentStore>(), config, tenantId, run.Id, attempt.Ordinal, _node, resolved, ct,
+            allowPlainHttp: scope.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.IsDevelopment() == true, ring: ring);
+    }
 
     /// <summary>The failure of a step that refused to send, because its callback address could not be minted.</summary>
     private static Outcome NotSent(Stopwatch timer, CallbackAttempts.Minted minted)
@@ -1372,7 +1393,11 @@ internal sealed class WorkflowRunner(
     {
         if (result.Parked)
         {
-            return ParkedOutcome(result.Wait!, undo, attempt, elapsedMs);
+            // A Publish step parks with its message, which is stored in the save that stores the wait.
+            var parked = ParkedOutcome(result.Wait!, undo, attempt, elapsedMs);
+            return parked.Status == AttemptStatus.Parked && staging is { Messages.Count: > 0 }
+                ? parked with { Outbox = [.. staging.Messages] }
+                : parked;
         }
 
         if (result.Succeeded)
@@ -1673,7 +1698,7 @@ internal sealed class WorkflowRunner(
     /// <param name="Outputs">On a success, the outputs the workflow captures, already filtered.</param>
     /// <param name="ProducedFiles">On a success, the stored files the action declared it made on this run.</param>
     /// <param name="ResponseStatus">The status the action's remote call answered with, when it reported one.</param>
-    /// <param name="Outbox">On a success, the messages the action queued, stored in the save that records the outcome.</param>
+    /// <param name="Outbox">On a success or a park, the messages the action queued, stored in the save that records the outcome.</param>
     /// <param name="Created">On a success, the entries the action reported it created.</param>
     /// <param name="Registered">Whether a handler was found for the action type. Only then is the type used as a metric label.</param>
     /// <param name="Wait">For a Parked status, what the step waits for.</param>

@@ -1,4 +1,5 @@
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
 using Marten;
 
@@ -16,12 +17,18 @@ namespace barakoCMS.Features.Workflows.Outbox;
 ///
 /// A sender holds a message for <see cref="LeaseDuration"/> before sending it, under optimistic
 /// concurrency, so two nodes polling the same table do not both send it.
+///
+/// A message that carries an <see cref="OutboxCallback"/> is given its one-time address here, on a copy
+/// (see <see cref="OutboxCallbackFiller"/>). The copy is sent and signed. The tracked message, which is
+/// what is saved back, never holds the address. A message the address cannot be made for is dead-lettered
+/// with a reason that names nothing secret.
 /// </remarks>
 internal sealed class OutboxSender(
     IDocumentStore store,
     IOutboxTransport transport,
     IConfiguration config,
-    ILogger<OutboxSender> logger) : BackgroundService
+    ILogger<OutboxSender> logger,
+    ISecretProtector? protector = null) : BackgroundService
 {
     public const string MaxAttemptsKey = "Outbox:MaxAttempts";
     public const int DefaultMaxAttempts = 10;
@@ -121,7 +128,7 @@ internal sealed class OutboxSender(
                 continue;
             }
 
-            var result = await transport.SendAsync(message, ct);
+            var result = await SendAsync(message, ct);
 
             RecordResult(session, message, result, now);
 
@@ -140,6 +147,15 @@ internal sealed class OutboxSender(
         }
 
         return delivered;
+    }
+
+    private async Task<OutboxSendResult> SendAsync(OutboxMessage message, CancellationToken ct)
+    {
+        var filled = new OutboxCallbackFiller(protector).Fill(message, DateTimeOffset.UtcNow);
+
+        return filled.Message is null
+            ? OutboxSendResult.Refused(filled.Refusal!)
+            : await transport.SendAsync(filled.Message, ct);
     }
 
     private void RecordResult(IDocumentSession session, OutboxMessage message, OutboxSendResult result, DateTimeOffset now)
