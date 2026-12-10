@@ -7,6 +7,7 @@ using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Settings.Email;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 
@@ -289,6 +290,123 @@ public class TenantEmailSettingsTests
             new { fromAddress = "Shop <hello@tenant.example>" }, TestContext.Current.CancellationToken);
 
         res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// Runs the first save of the tenant's row to the point where it has read the row, holds it
+    /// there, starts the second, and releases the first once the second has either queued for the row
+    /// or finished. Returns whether the second queued.
+    /// </summary>
+    /// <remarks>
+    /// Without the lock the second save reads the row while the first still holds its copy, finishes
+    /// at once, and the first then stores its copy back over the second's field. The overlap is made
+    /// by the hook and by Postgres's own list of waiting sessions, not by a delay.
+    /// </remarks>
+    private async Task<(bool Queued, HttpResponseMessage First, HttpResponseMessage Second)> OverlapAsync(
+        string tenant, Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var id = EmailSettings.IdForTenant(tenant);
+        var store = _factory.Services.GetRequiredService<IDocumentStore>();
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+
+        EmailSettingsLock.AfterRead = async (rowId, token) =>
+        {
+            if (rowId != id || Interlocked.Increment(ref reads) != 1) return;
+            firstRead.TrySetResult();
+            await release.Task.WaitAsync(token);
+        };
+
+        try
+        {
+            var one = first();
+            await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+            var two = second();
+            var queued = await EmailRowLockProbe.WaitForQueuedAsync(store, id, 1, two, ct);
+
+            release.TrySetResult();
+            return (queued, await one, await two);
+        }
+        finally
+        {
+            EmailSettingsLock.AfterRead = null;
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task Two_saves_of_different_fields_that_overlap_both_survive()
+    {
+        var tenant = await TenantAsync();
+        var one = await MemberClientAsync(tenant, SystemRoles.AdminRoleId, "Admin");
+        var two = await MemberClientAsync(tenant, SystemRoles.AdminRoleId, "Admin");
+        var ct = TestContext.Current.CancellationToken;
+
+        var (queued, first, second) = await OverlapAsync(tenant,
+            () => one.PutAsJsonAsync("/api/tenant-settings/email", new { apiKey = TenantKey }, ct),
+            () => two.PutAsJsonAsync("/api/tenant-settings/email", new { fromAddress = "hello@overlap.example" }, ct));
+
+        queued.Should().BeTrue("the second save waits for the row while the first holds it between its read and its store");
+        first.StatusCode.Should().Be(HttpStatusCode.OK, await first.Content.ReadAsStringAsync(ct));
+        second.StatusCode.Should().Be(HttpStatusCode.OK, await second.Content.ReadAsStringAsync(ct));
+
+        var row = await RowAsync(tenant);
+        row!.FromAddress.Should().Be("hello@overlap.example", "the second save's field is not undone by the first");
+        row.ProtectedApiKey.Should().NotBeEmpty("the first save's field is kept");
+        (await ResolveAsync(tenant)).ApiKey.Should().Be(TenantKey);
+    }
+
+    [Fact]
+    public async Task A_save_through_the_tenant_route_and_one_by_handle_that_overlap_both_survive()
+    {
+        var tenant = await TenantAsync();
+        var member = await MemberClientAsync(tenant, SystemRoles.AdminRoleId, "Admin");
+        var platform = await _factory.CreateClientAsync("SuperAdmin");
+        platform.DefaultRequestHeaders.Add(TestRemoteIpFilter.Header, NextIp());
+        var ct = TestContext.Current.CancellationToken;
+
+        var (queued, first, second) = await OverlapAsync(tenant,
+            () => member.PutAsJsonAsync("/api/tenant-settings/email", new { apiKey = TenantKey }, ct),
+            () => platform.PutAsJsonAsync($"/api/tenants/{tenant}/email", new { fromAddress = "hello@overlap.example" }, ct));
+
+        queued.Should().BeTrue("both routes take the same lock on the tenant's row");
+        first.StatusCode.Should().Be(HttpStatusCode.OK, await first.Content.ReadAsStringAsync(ct));
+        second.StatusCode.Should().Be(HttpStatusCode.OK, await second.Content.ReadAsStringAsync(ct));
+
+        var row = await RowAsync(tenant);
+        row!.FromAddress.Should().Be("hello@overlap.example");
+        row.ProtectedApiKey.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task Each_of_two_overlapping_saves_is_audited()
+    {
+        var tenant = await TenantAsync();
+        var one = await MemberClientAsync(tenant, SystemRoles.AdminRoleId, "Admin");
+        var two = await MemberClientAsync(tenant, SystemRoles.AdminRoleId, "Admin");
+        var ct = TestContext.Current.CancellationToken;
+
+        var (queued, _, _) = await OverlapAsync(tenant,
+            () => one.PutAsJsonAsync("/api/tenant-settings/email", new { apiKey = TenantKey }, ct),
+            () => two.PutAsJsonAsync("/api/tenant-settings/email", new { fromAddress = "hello@overlap.example" }, ct));
+
+        queued.Should().BeTrue();
+        using var scope = _factory.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+        var entries = await session.Query<AuditEvent>()
+            .Where(e => e.Action == "settings.email.tenant.changed" && e.TenantSlug == tenant)
+            .ToListAsync(ct);
+        entries.Should().HaveCount(2, "each save changed something and records its own entry");
+    }
+
+    private async Task<EmailSettings?> RowAsync(string slug)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IQuerySession>()
+            .LoadAsync<EmailSettings>(EmailSettings.IdForTenant(slug), TestContext.Current.CancellationToken);
     }
 
     private sealed record SentMessage(string? Authorization, string? From);

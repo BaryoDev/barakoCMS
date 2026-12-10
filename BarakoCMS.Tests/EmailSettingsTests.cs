@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Settings.Email;
 using barakoCMS.Models;
 
 namespace BarakoCMS.Tests;
@@ -184,6 +185,41 @@ public class EmailSettingsTests : IAsyncLifetime
 
         resolved.ApiKey.Should().Be(Key, "an omitted field is not an instruction to delete a credential");
         resolved.FromAddress.Should().Be("billing@example.com");
+    }
+
+    /// <summary>
+    /// Two saves of different fields of the host row wait for each other. A session that holds the
+    /// row's lock stands in for a save in progress: both requests queue behind it, which Postgres
+    /// reports, and neither answers until it lets go. Then each loads what the other left.
+    /// </summary>
+    [Fact]
+    public async Task Two_saves_of_different_fields_of_the_host_row_both_survive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _factory.Services.GetRequiredService<IDocumentStore>();
+        var one = await SuperAdminAsync();
+        var two = await SuperAdminAsync();
+
+        await using var holder = store.LightweightSession();
+        await EmailSettingsLock.TakeAsync(holder, EmailSettings.SingletonId, ct);
+
+        var first = Put(one, new { apiKey = Key });
+        var second = Put(two, new { fromAddress = "overlap@example.com" });
+        var queued = await EmailRowLockProbe.WaitForQueuedAsync(
+            store, EmailSettings.SingletonId, 2, Task.WhenAny(first, second), ct);
+
+        queued.Should().BeTrue("both saves wait for the row while another save holds it");
+        // A session with nothing queued does not commit on SaveChanges, so the lock would stay held.
+        holder.QueueSqlCommand("select 1");
+        await holder.SaveChangesAsync(ct);
+
+        (await first.WaitAsync(TimeSpan.FromSeconds(30), ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await second.WaitAsync(TimeSpan.FromSeconds(30), ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var scope = _factory.Services.CreateScope();
+        var resolved = await scope.ServiceProvider.GetRequiredService<IEmailSettingsProvider>().GetAsync(ct);
+        resolved.ApiKey.Should().Be(Key, "the save of the key is not undone by the save of the address");
+        resolved.FromAddress.Should().Be("overlap@example.com");
     }
 
     /// <summary>An empty key, unlike an absent one, clears the stored value.</summary>

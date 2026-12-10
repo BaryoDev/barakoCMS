@@ -15,29 +15,51 @@ public class OtpService : IOtpService
     private readonly ILogger<OtpService> _logger;
 
     private readonly barakoCMS.Infrastructure.Auth.AuthMailQueue? _mail;
+    private readonly barakoCMS.Infrastructure.Multitenancy.TenantContext? _tenant;
 
     public OtpService(IDocumentSession session, IEmailService email, IConfiguration config, ILogger<OtpService> logger,
         barakoCMS.Infrastructure.Auth.AuthMailQueue? mail = null)
+        : this(session, email, config, logger, mail, null)
+    {
+    }
+
+    public OtpService(IDocumentSession session, IEmailService email, IConfiguration config, ILogger<OtpService> logger,
+        barakoCMS.Infrastructure.Auth.AuthMailQueue? mail,
+        barakoCMS.Infrastructure.Multitenancy.TenantContext? tenant)
     {
         _mail = mail;
+        _tenant = tenant;
         _session = session;
         _email = email;
         _config = config;
         _logger = logger;
     }
 
-    public async Task<bool> SendCodeAsync(string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+    private sealed record IssuedCode(string To, string Subject, string Body, string? Challenge);
+
+    public async Task<bool> SendCodeAsync(string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
+        await SendAsync(email, device, OtpPurposes.SignIn, null, ct) is not null;
+
+    /// <summary>
+    /// Sends the code that approves a new device after a correct password, bound to this tenant and
+    /// this account, and returns the challenge the login answer hands back to the caller.
+    /// </summary>
+    public Task<ApprovalCodeSent?> SendApprovalCodeAsync(User user, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct) =>
+        SendAsync(user.Email, device, OtpPurposes.DeviceApproval, user.Id, ct);
+
+    private async Task<ApprovalCodeSent?> SendAsync(
+        string email, barakoCMS.Infrastructure.DeviceContext device, string purpose, Guid? userId, CancellationToken ct)
     {
-        var issued = await IssueAsync(email, device, ct);
+        var issued = await IssueAsync(email, device, purpose, userId, ct);
         if (issued is null)
         {
-            return false;
+            return null;
         }
 
         try
         {
-            await _email.SendEmailAsync(issued.Value.To, issued.Value.Subject, issued.Value.Body, ct);
-            return true;
+            await _email.SendEmailAsync(issued.To, issued.Subject, issued.Body, ct);
+            return new ApprovalCodeSent(issued.Challenge);
         }
         catch (Exception ex)
         {
@@ -45,7 +67,7 @@ public class OtpService : IOtpService
             // did not reach anybody. It used to be swallowed here and reported as success, which
             // told the user to check an inbox nothing had been sent to.
             _logger.LogError(ex, "Failed to send OTP email");
-            return false;
+            return null;
         }
     }
 
@@ -60,33 +82,45 @@ public class OtpService : IOtpService
             return await SendCodeAsync(email, device, ct);
         }
 
-        var issued = await IssueAsync(email, device, ct);
+        var issued = await IssueAsync(email, device, OtpPurposes.SignIn, null, ct);
         if (issued is null)
         {
             return false;
         }
 
-        _mail.Enqueue(issued.Value.To, issued.Value.Subject, issued.Value.Body, "otp");
+        _mail.Enqueue(issued.To, issued.Subject, issued.Body, "otp");
         return true;
     }
 
-    private async Task<(string To, string Subject, string Body)?> IssueAsync(
-        string email, barakoCMS.Infrastructure.DeviceContext device, CancellationToken ct)
+    private async Task<IssuedCode?> IssueAsync(
+        string email, barakoCMS.Infrastructure.DeviceContext device, string purpose, Guid? userId, CancellationToken ct)
     {
         email = (email ?? string.Empty).Trim().ToLowerInvariant();
+        var tenantSlug = barakoCMS.Infrastructure.Auth.TenantSlugs.Normalise(_tenant?.Slug);
 
-        // Invalidate any outstanding codes for this email.
-        var existing = await _session.Query<OtpCode>()
-            .Where(o => o.Email == email && !o.Consumed)
-            .ToListAsync(ct);
+        // A new sign-in code replaces every unspent sign-in code for the address, in any tenant, as
+        // it always did, so a caller naming many tenants cannot pile up live codes. A new approval
+        // code replaces only the unspent approval codes for this address in this tenant. A sign-in
+        // code never replaces an approval code, since a person waiting on one holds a password the
+        // caller of the anonymous route does not.
+        var existing = (await _session.Query<OtpCode>()
+                .Where(o => o.Email == email && !o.Consumed)
+                .ToListAsync(ct))
+            .Where(o => o.PurposeOrSignIn() == purpose
+                && (purpose == OtpPurposes.SignIn || o.TenantSlug == tenantSlug || o.TenantSlug is null));
         foreach (var o in existing) { o.Consumed = true; _session.Update(o); }
 
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        var challenge = purpose == OtpPurposes.DeviceApproval ? barakoCMS.Infrastructure.Auth.OtpChallenge.New() : default;
         _session.Store(new OtpCode
         {
             Email = email,
             CodeHash = BCrypt.Net.BCrypt.HashPassword(code),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
+            Purpose = purpose,
+            TenantSlug = tenantSlug,
+            UserId = userId,
+            ChallengeHash = challenge.Hash,
         });
         try
         {
@@ -110,7 +144,7 @@ public class OtpService : IOtpService
             $"<p>You are trying to sign in using <strong>{WebUtility.HtmlEncode(DeviceForEmail(device.UserAgent))}</strong> from {WebUtility.HtmlEncode(device.IpAddress)}. " +
             $"Sharing this code lets another device or person access your account. <strong>DO NOT SHARE.</strong> " +
             $"If this wasn't you, you can ignore this email.</p>";
-        return (email, $"Your {appName} sign-in code", body);
+        return new IssuedCode(email, $"Your {appName} sign-in code", body, challenge.Challenge);
     }
 
     private static readonly string[] Browsers = ["Edge", "Opera", "Chrome", "Firefox", "Safari"];

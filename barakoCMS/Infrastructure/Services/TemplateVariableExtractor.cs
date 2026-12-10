@@ -156,6 +156,12 @@ internal interface IWorkflowActor
 {
     /// <summary>The user on the event, or <see cref="Guid.Empty"/> when there is nobody.</summary>
     Task<Guid> ActorOfAsync(Content content, string? triggerEvent, long eventSequence, CancellationToken ct);
+
+    /// <summary>
+    /// The user a run on a clock acts as. When set it is the answer to every question of who is behind
+    /// the run, in place of the event's user. Null leaves the event's user, as every other run has.
+    /// </summary>
+    Guid? RunAs { get; set; }
 }
 
 /// <summary>How a substituted value is written into the text a template produces.</summary>
@@ -193,6 +199,9 @@ public class TemplateVariableExtractor(
 {
     Task<Guid> IWorkflowActor.ActorOfAsync(Content content, string? triggerEvent, long eventSequence, CancellationToken ct) =>
         ActorAsync(content, triggerEvent, eventSequence, ct);
+
+    /// <inheritdoc />
+    public Guid? RunAs { get; set; }
 
     /// <summary>The setting that holds the console's URL, which <c>links.console</c> is built on.</summary>
     public const string ConsoleUrlKey = "App:ConsoleUrl";
@@ -649,6 +658,8 @@ public class TemplateVariableExtractor(
     /// </remarks>
     private async Task<Guid> ActorAsync(Content content, string? triggerEvent, long eventSequence, CancellationToken ct)
     {
+        if (RunAs is { } runAs) return runAs;
+
         if (eventSequence <= 0)
         {
             return triggerEvent == WorkflowEvents.Created ? content.CreatedBy : content.LastModifiedBy;
@@ -933,7 +944,34 @@ public class TemplateVariableExtractor(
     };
 
     private static List<TemplateVariable> GetSystemVariables() =>
-        [.. GetEntryVariables(), .. GetPeopleVariables(), .. GetLinkVariables(), .. GetScheduleVariables()];
+        [.. GetEntryVariables(), .. GetPeopleVariables(), .. GetLinkVariables(), .. GetScheduleVariables(), .. GetCallbackVariables()];
+
+    private const string CallbackUrlVariable = "{{callback.url}}";
+    private const string CallbackIdVariable = "{{callback.id}}";
+
+    /// <summary>
+    /// The listed variables that resolve only in the request a Request step with <c>ResumeOn</c> callback
+    /// sends, and not in a plain template.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> CallbackVariables = [CallbackUrlVariable, CallbackIdVariable];
+
+    private static List<TemplateVariable> GetCallbackVariables() =>
+    [
+        new()
+        {
+            Name = CallbackUrlVariable,
+            Description = "The one-time address the outside service posts to. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
+            Example = "https://cms.example.com/api/workflow-callbacks/default/{callback-id}",
+            Type = "string"
+        },
+        new()
+        {
+            Name = CallbackIdVariable,
+            Description = "The id inside that address. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
+            Example = "{callback-id}",
+            Type = "string"
+        },
+    ];
 
     private static List<TemplateVariable> GetScheduleVariables() =>
     [

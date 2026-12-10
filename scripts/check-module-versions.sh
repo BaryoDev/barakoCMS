@@ -232,11 +232,26 @@ fi
 
 failed=0
 
-# BarakoCMS.Testing runs a real core inside the module author's tests, so a Testing package is only
-# right for the core it was built with. It carries the core's version for that reason. It sat at
-# 4.3.0 through two core releases with nothing comparing the two (#1112).
+# Two packages are versioned with the core and measured differently from every other module:
+#
+#   BarakoCMS.Testing    runs a real core inside the module author's tests, so a Testing package is
+#                        only right for the core it was built with. It sat at 4.3.0 through two core
+#                        releases with nothing comparing the two (#1112), so the equality is
+#                        checked here.
+#   BarakoCMS.Templates  scaffolds modules against the core's version. Its equality with the core
+#                        is already enforced by check-pinned-versions.sh, together with the version
+#                        in template.json, so it is not compared again here.
+#
+# Both are exempt from the source-change measurement below while the core's version is published.
 core_csproj=barakoCMS/barakoCMS.csproj
 testing_csproj=BarakoCMS.Testing/BarakoCMS.Testing.csproj
+core_pinned=("$testing_csproj" BarakoCMS.Templates/BarakoCMS.Templates.csproj)
+core_nuget="" # whether the core's version is on NuGet, asked once and only when a pinned package needs it
+is_core_pinned() { # $1 = csproj
+  local pinned
+  for pinned in "${core_pinned[@]}"; do [ "$1" = "$pinned" ] && return 0; done
+  return 1
+}
 if [ -f "$testing_csproj" ]; then
   core_version=""
   [ -f "$core_csproj" ] && core_version=$(read_version < "$core_csproj")
@@ -253,19 +268,23 @@ fi
 for csproj in "${csprojs[@]}"; do
   module=$(dirname "$csproj")
 
-  # Testing's source-change measurement is skipped while the core's own version is published. Its
-  # version equals the core's (checked above), and a release only runs when the core's version is not
-  # on NuGet, so with the core published no release can happen at this number and a Testing change
-  # waits for the next core version. Measuring it then could only fire falsely: after a release, any
-  # change to Testing would fail until the core moved, and moving the core starts a release.
+  # A core-pinned package's source-change measurement is skipped while the core's own version is
+  # published. Its version equals the core's, and a release only runs when the core's version is not
+  # on NuGet, so with the core published no release can happen at this number and a change to the
+  # package waits for the next core version. Measuring it then could only fire falsely: after a
+  # release, any change to the package would fail until the core moved, and moving the core starts
+  # a release.
   #
-  # With the core unpublished a release is coming, and Testing is measured like any module. A release
-  # that published Testing and failed before it pushed the core leaves Testing's number on NuGet
-  # with the core's not there, and the rerun would drop a Testing fix at --skip-duplicate. The same
-  # goes when NuGet cannot be asked. The core itself is outside this check, as its own gate decides.
-  if [ "$csproj" = "$testing_csproj" ]; then
-    ask_nuget "$core_csproj" BarakoCMS "$(read_version < "$core_csproj")"
-    core_nuget=$nuget
+  # With the core unpublished a release is coming, and the package is measured like any module. A
+  # release that published the package and failed before it pushed the core leaves the package's
+  # number on NuGet with the core's not there, and the rerun would drop a fix at --skip-duplicate.
+  # The same goes when NuGet cannot be asked. The core itself is outside this check, as its own
+  # gate decides.
+  if is_core_pinned "$csproj"; then
+    if [ -z "$core_nuget" ]; then
+      ask_nuget "$core_csproj" BarakoCMS "$(read_version < "$core_csproj")"
+      core_nuget=$nuget
+    fi
     nuget=""
     [ "$core_nuget" = "published" ] && continue
   fi

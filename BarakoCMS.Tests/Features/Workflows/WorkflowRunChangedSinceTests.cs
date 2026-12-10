@@ -321,7 +321,7 @@ public class WorkflowRunChangedSinceTests
 
         var expected = new Dictionary<string, int>
         {
-            ["Pending"] = 2, ["Running"] = 1, ["Succeeded"] = 1, ["Failed"] = 2, ["PartiallyFailed"] = 1, ["Cancelled"] = 1,
+            ["Pending"] = 2, ["Running"] = 1, ["Succeeded"] = 1, ["Failed"] = 2, ["PartiallyFailed"] = 1, ["Cancelled"] = 1, ["Parked"] = 0,
         };
 
         foreach (var query in new[]
@@ -335,7 +335,7 @@ public class WorkflowRunChangedSinceTests
             var counts = doc.RootElement.GetProperty("statusCounts").EnumerateObject()
                 .ToDictionary(p => p.Name, p => p.Value.GetInt32());
 
-            counts.Should().HaveCount(6, query);
+            counts.Should().HaveCount(7, query);
             counts.Should().BeEquivalentTo(expected, query);
         }
 

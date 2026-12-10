@@ -186,8 +186,10 @@ public sealed class ContentTransitionResult
         IReadOnlyList<string> errors,
         string? transition = null,
         string? fromState = null,
-        string? toState = null)
+        string? toState = null,
+        bool permanent = false)
     {
+        Permanent = permanent;
         Outcome = outcome;
         Errors = errors;
         Transition = transition;
@@ -216,6 +218,12 @@ public sealed class ContentTransitionResult
     /// <summary>The state the entry is in now. Set when the move was made.</summary>
     public string? ToState { get; }
 
+    /// <summary>
+    /// True for a conflict the same move meets again however often it is sent, such as a uniqueness
+    /// rule another entry already holds the values of. A caller that retries a conflict stops at one.
+    /// </summary>
+    internal bool Permanent { get; }
+
     internal static ContentTransitionResult Transitioned(string transition, string fromState, string toState) =>
         new(ContentTransitionOutcome.Transitioned, [], transition, fromState, toState);
 
@@ -231,8 +239,8 @@ public sealed class ContentTransitionResult
         return new(ContentTransitionOutcome.Invalid, [.. errors]);
     }
 
-    internal static ContentTransitionResult Conflict(string reason) =>
-        new(ContentTransitionOutcome.Conflict, [reason]);
+    internal static ContentTransitionResult Conflict(string reason, bool permanent = false) =>
+        new(ContentTransitionOutcome.Conflict, [reason], permanent: permanent);
 
     internal static ContentTransitionResult RuleFailed(string message) =>
         new(ContentTransitionOutcome.RuleFailed, [message]);

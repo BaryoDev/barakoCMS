@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// The dry run of each content type and entry write, side by side with the real write: the same
 /// refusal, the same permission check, and no document or event left behind (#892).
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class DryRunWriteTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;

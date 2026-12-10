@@ -127,6 +127,13 @@ internal sealed class TenantWriteRequest
     public TenantSignInBody? SignIn { get; set; }
 
     /// <summary>
+    /// The tenant's submission policy, replaced whole. Null on an update leaves it as it is. Only a
+    /// caller who manages every account may change it (403 otherwise). Naming a rate limit that is not
+    /// defined, or does not count by IP, is a 400; a name the tenant already holds is not checked again.
+    /// </summary>
+    public TenantSubmissionBody? Submission { get; set; }
+
+    /// <summary>
     /// The domains the tenant answers on, as bare hosts such as <c>example.com</c>.
     /// </summary>
     /// <remarks>
@@ -199,15 +206,22 @@ internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest
         RuleFor(r => r.Name).Must(n => !string.IsNullOrWhiteSpace(n))
             .WithMessage("A tenant needs a name.");
         RuleFor(r => r.Status).IsInEnum();
+        RuleFor(r => r.Status).NotEqual(TenantStatus.Erased)
+            .WithMessage("Erased is set by erasing the tenant (POST /api/tenants/{handle}/erase), not by a save.");
         RuleFor(r => r.SignUp).IsInEnum();
         RuleForEach(r => r.SignIn!.Methods)
             .Must(m => methods.Contains((m ?? string.Empty).Trim().ToLowerInvariant()))
             .When(r => r.SignIn is not null)
             .WithMessage($"A sign-in method is one of: {string.Join(", ", methods)}.");
+        RuleFor(r => r.SignIn!.Methods)
+            .Must(m => !NamesPasskeyAlone(m))
+            .When(r => r.SignIn is not null)
+            .WithMessage(PasskeyAloneMessage);
         RuleFor(r => r.SignIn!.SessionMinutes)
             .InclusiveBetween(TenantSignInBody.MinSessionMinutes, TenantSignInBody.MaxSessionMinutes)
             .When(r => r.SignIn?.SessionMinutes is not null)
             .WithMessage($"sessionMinutes is between {TenantSignInBody.MinSessionMinutes} and {TenantSignInBody.MaxSessionMinutes}, or null for the deployment's length.");
+        RuleFor(r => r.Submission!.Partition).IsInEnum().When(r => r.Submission is not null);
         RuleFor(r => r.SignUpRoleId).NotNull().When(r => r.SignUp == TenantSignUp.Open)
             .WithMessage("An Open sign-up policy needs signUpRoleId, the role a person who signs up is given.");
         RuleFor(r => r.SignUpRoleId).Null().When(r => r.SignUp != TenantSignUp.Open)
@@ -226,6 +240,21 @@ internal sealed class TenantWriteRequestValidator : Validator<TenantWriteRequest
             true => TenantStatus.Active,
             null => current,
         });
+
+    internal const string PasskeyAloneMessage =
+        "A methods list that names passkey and nothing else locks every member out: a passkey is added by someone "
+      + "who is already signed in, so nobody could sign in to add one. Name another method with it, such as password or otp.";
+
+    /// <summary>Whether <paramref name="methods"/> names <c>passkey</c> and no other method.</summary>
+    private static bool NamesPasskeyAlone(List<string>? methods)
+    {
+        var named = (methods ?? [])
+            .Select(m => (m ?? string.Empty).Trim().ToLowerInvariant())
+            .Where(m => m.Length > 0)
+            .Distinct()
+            .ToList();
+        return named is [TenantSignInPolicy.Passkey];
+    }
 
     private static bool BeBlank(string? value) => string.IsNullOrWhiteSpace(value);
 
@@ -328,6 +357,23 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         Definition.Metadata(new AccountScopedManagement());
     }
 
+    /// <summary>
+    /// The tombstone of an erased tenant with this handle, which a new tenant replaces (it takes the row's id, so the
+    /// save writes over it), or null when the handle is free. A tenant, or a tombstone still being swept, is a validation error.
+    /// </summary>
+    private async Task<Tenant?> FindTombstoneAsync(string handle, CancellationToken ct)
+    {
+        var existing = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
+        if (existing is not null && (existing.Status != TenantStatus.Erased || existing.Erasure?.CompletedAt is null))
+        {
+            AddError(r => r.Handle, existing.Erasure is not null
+                ? "A tenant with this handle is being erased. Finish the erase with POST /api/tenants/{handle}/erase first."
+                : "A tenant with this handle already exists.");
+            ThrowIfAnyErrors();
+        }
+        return existing;
+    }
+
     public override async Task HandleAsync(TenantWriteRequest req, CancellationToken ct)
     {
         var reach = await AccountReach.ForAsync(HttpContext, _session, ct);
@@ -346,14 +392,16 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         var handle = req.Handle?.Trim().ToLowerInvariant() ?? string.Empty;
         if (!TenantHandles.IsValidHandle(handle))
         { AddError(r => r.Handle, "Invalid or reserved handle (3-40 chars, a-z, 0-9, hyphens)."); }
+        if (!TenantSubmissionBody.MayBeSetBy(reach, new TenantSubmissionPolicy(), req.Submission))
+        { await Send.ForbiddenAsync(ct); return; }
         var domains = TenantDomains.Normalise(req.Domains ?? new List<string>(), TenantDomains.DeploymentHost(_configuration), out var domainErrors);
         foreach (var error in domainErrors)
         { AddError(r => r.Domains, error); }
+        if (req.Submission?.NameRefusal(_configuration, new TenantSubmissionPolicy()) is { } unknownLimit)
+        { AddError(r => r.Submission, unknownLimit); }
         ThrowIfAnyErrors();
 
-        if (await _session.Query<Tenant>().AnyAsync(x => x.Slug == handle, ct))
-        { AddError(r => r.Handle, "A tenant with this handle already exists."); ThrowIfAnyErrors(); }
-
+        var tombstone = await FindTombstoneAsync(handle, ct);
         if (req.SignUpRoleId is { } signUpRole && await TenantSignUpRole.RefusalAsync(_session, signUpRole, handle, ct) is { } refusal)
         { AddError(r => r.SignUpRoleId, refusal); ThrowIfAnyErrors(); }
 
@@ -363,18 +411,7 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         if (await TenantDomainClash.FindAsync(_session, domains, exceptSlug: null, ct) is { } clash)
         { ThrowError(TenantDomainClash.Message(clash, reach), 409); }
 
-        var tenant = new Tenant
-        {
-            Id = Guid.NewGuid(),
-            Slug = handle,
-            Name = req.Name,
-            Status = TenantWriteRequestValidator.Requested(req, TenantStatus.Active),
-            SignUp = req.SignUp ?? TenantSignUp.NotSet,
-            SignUpRoleId = req.SignUpRoleId,
-            SignIn = req.SignIn?.ToPolicy() ?? new TenantSignInPolicy(),
-            Domains = domains.ToList(),
-            AccountId = accountId is { } id ? AccountReach.Stored(id) : null,
-        };
+        var tenant = NewTenant(req, handle, domains, accountId, tombstone?.Id);
         _session.Store(tenant);
         await TenantDomainClaims.StageAsync(_session, handle, domains, trusted: false, ct);
 
@@ -398,6 +435,20 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         var facts = await TenantListFacts.ForAsync(_session, TenantPartitions.Enforced(_configuration), [handle], ct);
         await Send.OkAsync(TenantResponse.From(tenant, (await TenantDomainClaims.ForAsync(_session, [handle], ct))[handle], facts), ct);
     }
+
+    private static Tenant NewTenant(TenantWriteRequest req, string handle, IReadOnlyList<string> domains, Guid? accountId, Guid? tombstoneId) => new()
+    {
+        Id = tombstoneId ?? Guid.NewGuid(),
+        Slug = handle,
+        Name = req.Name,
+        Status = TenantWriteRequestValidator.Requested(req, TenantStatus.Active),
+        SignUp = req.SignUp ?? TenantSignUp.NotSet,
+        SignUpRoleId = req.SignUpRoleId,
+        SignIn = req.SignIn?.ToPolicy() ?? new TenantSignInPolicy(),
+        Submission = req.Submission?.ToPolicy() ?? new TenantSubmissionPolicy(),
+        Domains = domains.ToList(),
+        AccountId = accountId is { } id ? AccountReach.Stored(id) : null,
+    };
 }
 
 /// <summary>PUT /api/tenants/{handle}: update a tenant's name, domains and status (platform admin).</summary>
@@ -430,13 +481,20 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
 
     public override async Task HandleAsync(TenantWriteRequest req, CancellationToken ct)
     {
-        var reach = await AccountReach.ForAsync(HttpContext, _session, ct);
-        if (reach is null) { await Send.ForbiddenAsync(ct); return; }
+        var managed = await ManagedTenants.FindAsync(HttpContext, _session, Route<string>("handle"), ct);
+        if (managed.Reach is not { } reach) { await Send.ForbiddenAsync(ct); return; }
+        if (managed.Tenant is not { } tenant) { await Send.NotFoundAsync(ct); return; }
 
-        var handle = Route<string>("handle")?.ToLowerInvariant();
-        var tenant = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == handle, ct);
-        // A tenant of another account answers as a tenant that does not exist.
-        if (tenant is null || !reach.Covers(tenant)) { await Send.NotFoundAsync(ct); return; }
+        if (!TenantSubmissionBody.MayBeSetBy(reach, tenant.Submission, req.Submission)) { await Send.ForbiddenAsync(ct); return; }
+
+        // A save and an erase of one tenant do not run together: the guard holds the erase lock for as long as the
+        // save writes, and reads the tenant again under it, because an erase may have started since it was loaded.
+        await using var guard = await Erase.TenantWriteGuard.TakeAsync(_store, tenant.Slug, ct);
+        if (guard.Refusal is { } refused)
+        {
+            if (refused.Message is null) { await Send.NotFoundAsync(ct); return; }
+            ThrowError(refused.Message, refused.Status);
+        }
 
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
@@ -449,17 +507,13 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
                 ThrowError(held, 409);
         }
 
-        IReadOnlyList<string>? domains = null;
-        if (req.Domains is not null)
-        {
-            domains = TenantDomains.Normalise(req.Domains, TenantDomains.DeploymentHost(_configuration), tenant.Domains, out var domainErrors);
-            foreach (var error in domainErrors)
-            { AddError(r => r.Domains, error); }
-        }
+        var domains = NormaliseDomains(req, tenant);
         if (req.SignUpRoleId is { } signUpRole && await TenantSignUpRole.RefusalAsync(_session, signUpRole, tenant.Slug, ct) is { } refusal)
             AddError(r => r.SignUpRoleId, refusal);
         if (req.SignIn is not null && !await TenantSignUpRole.AllExistAsync(_session, req.SignIn.MfaRoleIds, tenant.Slug, ct))
             AddError(r => r.SignIn, "One or more MFA roles do not exist.");
+        if (req.Submission?.NameRefusal(_configuration, tenant.Submission ?? new TenantSubmissionPolicy()) is { } unknownLimit)
+            AddError(r => r.Submission, unknownLimit);
         ThrowIfAnyErrors();
 
         if (domains is not null
@@ -475,6 +529,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         tenant.Status = status;
         await ApplySignUpAsync(tenant, req, ct);
         await ApplySignInAsync(tenant, req, ct);
+        await ApplySubmissionAsync(tenant, req, ct);
 
         if (domains is not null)
         {
@@ -490,6 +545,16 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         _domains.Invalidate();
         var facts = await TenantListFacts.ForAsync(_session, TenantPartitions.Enforced(_configuration), [tenant.Slug], ct);
         await Send.OkAsync(TenantResponse.From(tenant, (await TenantDomainClaims.ForAsync(_session, [tenant.Slug], ct))[tenant.Slug], facts), ct);
+    }
+
+    /// <summary>The domains a write asks for, normalised, or null when it sends none. A bad one is a validation error.</summary>
+    private IReadOnlyList<string>? NormaliseDomains(TenantWriteRequest req, Tenant tenant)
+    {
+        if (req.Domains is null) return null;
+        var domains = TenantDomains.Normalise(req.Domains, TenantDomains.DeploymentHost(_configuration), tenant.Domains, out var domainErrors);
+        foreach (var error in domainErrors)
+        { AddError(r => r.Domains, error); }
+        return domains;
     }
 
     /// <summary>
@@ -566,5 +631,31 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         }
 
         tenant.SignIn = signIn;
+    }
+
+    /// <summary>Applies a sent submission policy, recording a change in the tenant's log.</summary>
+    private async Task ApplySubmissionAsync(Tenant tenant, TenantWriteRequest req, CancellationToken ct)
+    {
+        if (req.Submission is null)
+        {
+            return;
+        }
+
+        var submission = req.Submission.ToPolicy();
+        if (TenantSubmissionBody.Differs(tenant.Submission, submission))
+        {
+            Guid.TryParse(User.FindFirst("UserId")?.Value, out var actorId);
+            await barakoCMS.Infrastructure.Audit.AuditLog.RecordAsync(
+                _session, tenant.Slug, "tenant.submission_changed", actorId,
+                User.FindFirst("Username")?.Value, targetType: "Tenant", targetId: tenant.Slug,
+                metadata: new Dictionary<string, object>
+                {
+                    ["rateLimit"] = submission.RateLimit ?? string.Empty,
+                    ["partition"] = submission.Partition.ToString(),
+                },
+                ct: ct);
+        }
+
+        tenant.Submission = submission;
     }
 }

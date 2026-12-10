@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// <summary>
 /// The per-status counts on the run list read at most a cap of runs per status, and stay inside the tenant.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RunStatusCountTests
 {
     private readonly IntegrationTestFixture _fixture;
@@ -57,11 +57,11 @@ public class RunStatusCountTests
 
         a.Counts.Should().BeEquivalentTo(new Dictionary<string, int>
         {
-            ["Pending"] = 2, ["Running"] = 0, ["Succeeded"] = 3, ["Failed"] = 1, ["PartiallyFailed"] = 0, ["Cancelled"] = 0,
+            ["Pending"] = 2, ["Running"] = 0, ["Succeeded"] = 3, ["Failed"] = 1, ["PartiallyFailed"] = 0, ["Cancelled"] = 0, ["Parked"] = 0,
         });
         b.Counts.Should().BeEquivalentTo(new Dictionary<string, int>
         {
-            ["Pending"] = 5, ["Running"] = 0, ["Succeeded"] = 0, ["Failed"] = 0, ["PartiallyFailed"] = 0, ["Cancelled"] = 4,
+            ["Pending"] = 5, ["Running"] = 0, ["Succeeded"] = 0, ["Failed"] = 0, ["PartiallyFailed"] = 0, ["Cancelled"] = 4, ["Parked"] = 0,
         });
         a.Capped.Should().BeEmpty();
         b.Capped.Should().BeEmpty();

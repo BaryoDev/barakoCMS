@@ -71,6 +71,7 @@ public class TenancyOptionsTests
     [InlineData("GET", "/api/tenants/acme/public")]
     [InlineData("HEAD", "/api/tenants/acme/public")]
     [InlineData("GET", "/api/tenants/tls-ask")]
+    [InlineData("POST", "/api/workflow-callbacks/acme/abc")]
     public void A_listed_route_answers_without_a_tenant(string method, string path)
     {
         TenantlessRoutes.Allows(method, new PathString(path)).Should().BeTrue();
@@ -105,6 +106,10 @@ public class TenancyOptionsTests
     [InlineData("GET", "/api/tenants/tls-ask/more")]
     [InlineData("GET", "/api/tenants/acme/public/more")]
     [InlineData("POST", "/api/meta")]
+    [InlineData("GET", "/api/workflow-callbacks/acme/abc")]
+    [InlineData("PUT", "/api/workflow-callbacks/acme/abc")]
+    [InlineData("POST", "/api/workflow-callbacks/acme")]
+    [InlineData("POST", "/api/workflow-callbacks/acme/abc/more")]
     [InlineData("POST", "/health/live")]
     [InlineData("POST", "/metrics")]
     [InlineData("GET", "/api/authx")]

@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Overview;
 /// <c>GET /api/overview</c>. Every test works in a tenant of its own, so no other test's runs,
 /// sign-ins or entries count, and a caller sees only what its capabilities open.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class OverviewTests
 {
     private const string Route = "/api/overview";
@@ -371,7 +371,7 @@ public class OverviewTests
 
         var failed = Count(await ReadAsync(client, "?range=7d"), "failedRuns");
 
-        failed.GetProperty("current").GetInt32().Should().Be(2, "Failed and PartiallyFailed, not the other four");
+        failed.GetProperty("current").GetInt32().Should().Be(2, "Failed and PartiallyFailed, not the other five");
         failed.GetProperty("prior").GetInt32().Should().Be(2);
     }
 

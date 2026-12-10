@@ -222,7 +222,7 @@ psql_q() { docker exec "$PG" psql -U postgres -d barako_cms -tAc "$1"; }
 if command -v lsof >/dev/null 2>&1; then
     port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 elif command -v ss >/dev/null 2>&1; then
-    port_in_use() { ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN; }
+    port_in_use() { ss -ltn "sport = :$1" 2>/dev/null | grep LISTEN >/dev/null; }
 else
     echo "note: neither lsof nor ss is available, so the port check below is skipped" >&2
     port_in_use() { return 1; }

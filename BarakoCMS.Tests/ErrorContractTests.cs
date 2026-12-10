@@ -275,24 +275,35 @@ public class ErrorContractTests
     }
 
     /// <summary>
-    /// The content-type resource answers on both its new name and its deprecated one.
+    /// The content-type list answers on /api/content-types.
     /// </summary>
-    /// <remarks>
-    /// Read was at /api/schemas while create and the delivery toggle were at /api/content-types.
-    /// Consolidating without keeping the alias would break every existing client on the read path,
-    /// so both have to work until 5.0, and both have to be exercised or the alias rots.
-    /// </remarks>
-    [Theory]
-    [InlineData("/api/content-types")]
-    [InlineData("/api/schemas")]
-    public async Task The_content_type_list_answers_on_both_routes(string url)
+    [Fact]
+    public async Task The_content_type_list_answers_on_its_route()
     {
         await AuthenticateAsync("Admin", "SuperAdmin");
 
-        var response = await _client.GetAsync(url);
+        var response = await _client.GetAsync("/api/content-types");
 
-        response.IsSuccessStatusCode.Should().BeTrue("{0} returned {1}", url, response.StatusCode);
+        response.IsSuccessStatusCode.Should().BeTrue("/api/content-types returned {0}", response.StatusCode);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.TryGetProperty("items", out _).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// The /api/schemas alias of the content-type list was removed in 6.0 and answers 404.
+    /// </summary>
+    /// <remarks>
+    /// The caller is an authorized one, so a 404 here means the route is gone, not that the gate
+    /// refused. Without this, the alias could come back and the content-type list would answer
+    /// 200 on two routes again.
+    /// </remarks>
+    [Fact]
+    public async Task The_removed_schemas_alias_answers_404_for_an_authorized_caller()
+    {
+        await AuthenticateAsync("Admin", "SuperAdmin");
+
+        var response = await _client.GetAsync("/api/schemas");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 }

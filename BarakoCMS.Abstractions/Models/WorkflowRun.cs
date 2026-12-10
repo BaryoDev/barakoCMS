@@ -56,6 +56,25 @@ public class WorkflowRun
     /// </summary>
     public Guid? StartedBy { get; set; }
 
+    /// <summary>
+    /// The user a run on the Schedule trigger acts as: the workflow's last saver when the run was
+    /// queued. Null for every other run, and for a scheduled run of a definition with no saver.
+    /// </summary>
+    /// <remarks>
+    /// Copied with the actions, so a run is judged as the user who vouched for the steps it carries
+    /// even if the workflow is saved by somebody else before it runs. It names the user and carries
+    /// no rights: each attempt is judged against the rights the user holds then.
+    /// </remarks>
+    public Guid? RunAsUserId { get; set; }
+
+    /// <summary>
+    /// The content types the workflow fired on when the run was queued, for a run that acts as a user.
+    /// Null for every other run. The judge asked at each attempt reads these and not the stored
+    /// definition, so a workflow that triggers on several types is judged for all of them and an edit
+    /// made after queueing changes nothing.
+    /// </summary>
+    public List<string>? RunAsContentTypes { get; set; }
+
     /// <summary>What runs this run, copied from the workflow when it was queued. Null for the built-in runner.</summary>
     public string? Executor { get; set; }
 
@@ -119,6 +138,28 @@ public class WorkflowRun
     /// </remarks>
     public DateTimeOffset? CancelledAt { get; set; }
 
+    /// <summary>
+    /// The <see cref="WorkflowWait.Key"/> of the open wait of a parked attempt, or null when no
+    /// attempt of the run is parked. Recomputed with the attempts.
+    /// </summary>
+    /// <remarks>
+    /// Indexed, so a signal finds the runs parked on a key without reading the others. It is the key
+    /// alone: the kind is checked on the runs it returns.
+    /// </remarks>
+    public string? ParkedKey { get; set; }
+
+    /// <summary>
+    /// The <see cref="WorkflowWait.Key"/> of the last callback wait of the run that a callback or the
+    /// deadline has ended, or null. It is how a repeat of a callback that already resumed the run is
+    /// found and answered. Recomputed with the attempts, and removed with the run.
+    /// </summary>
+    /// <remarks>
+    /// Indexed on its own, apart from <see cref="ParkedKey"/>: that index is meant for the runs that
+    /// are waiting now. The key is the hash of the address, never the address. A run with two callback
+    /// steps answers a repeat of the first one's address as unknown once the second has ended.
+    /// </remarks>
+    public string? UsedCallbackKey { get; set; }
+
     /// <summary>What <see cref="NextDueAt"/> holds for a run with an attempt that has no wait.</summary>
     /// <remarks>
     /// A fixed moment in the past, not the writing node's clock. The reader compares with its own
@@ -147,10 +188,15 @@ public class WorkflowRun
     ///
     /// A stopped run reads Cancelled once nothing of it is waiting or in flight, whatever its
     /// actions did, an Unknown one included. The attempts say which of them went out.
+    ///
+    /// A run with a parked step reads Parked and is not finished: it holds no lease, and its
+    /// <see cref="NextDueAt"/> is the step's deadline.
     /// </remarks>
     public void Recompute()
     {
         NextDueAt = EarliestClaim();
+        ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key ?? OpenCallbackKey();
+        UsedCallbackKey = UsedCallbackKeyOf();
 
         var undoing = Actions.Any(a => a.Compensation?.Status is CompensationStatus.Pending or CompensationStatus.Running);
         Compensation = CompensationStartedAt is null ? null
@@ -163,6 +209,16 @@ public class WorkflowRun
         {
             Status = RunStatus.Succeeded;
             CompletedAt ??= DateTimeOffset.UtcNow;
+            return;
+        }
+
+        // Parked when nothing ahead of the parked step is still to run: its deadline is the run's next
+        // due time, and the steps after it wait behind it. Anything ahead of it, such as a step
+        // waiting on a retry, keeps the run reading as it did.
+        if (!undoing && Actions.Where(a => a.Status == AttemptStatus.Parked).OrderBy(a => a.Ordinal).FirstOrDefault() is { } parked
+            && !Actions.Any(a => a.Ordinal < parked.Ordinal && (a.Status is AttemptStatus.Pending or AttemptStatus.Running)))
+        {
+            Status = RunStatus.Parked;
             return;
         }
 
@@ -204,13 +260,15 @@ public class WorkflowRun
     /// so it is stopped too, but as Unknown and not as Cancelled. It was claimed, so its request may
     /// have gone out, and Cancelled is kept for an action that never did.
     ///
+    /// A parked step holds no lease and has sent nothing, so it is Cancelled, and its wait ends with it.
+    ///
     /// A run with nothing waiting and nothing in flight has finished, and is left exactly as it is.
     /// Marking it would rewrite what a run that succeeded or failed says happened.
     /// </remarks>
     /// <returns>How many attempts were stopped, Cancelled and Unknown together.</returns>
     public int Cancel(DateTimeOffset now)
     {
-        if (!Actions.Any(a => a.Status is AttemptStatus.Pending or AttemptStatus.Running
+        if (!Actions.Any(a => a.Status is AttemptStatus.Pending or AttemptStatus.Running or AttemptStatus.Parked
                 || a.Compensation?.Status is CompensationStatus.Pending or CompensationStatus.Running))
         {
             return 0;
@@ -223,7 +281,7 @@ public class WorkflowRun
         foreach (var attempt in Actions)
         {
             var abandoned = attempt.Status == AttemptStatus.Running && !(attempt.LeaseExpiresAt > now);
-            if (attempt.Status != AttemptStatus.Pending && !abandoned) continue;
+            if (attempt.Status is not (AttemptStatus.Pending or AttemptStatus.Parked) && !abandoned) continue;
 
             if (abandoned)
             {
@@ -304,7 +362,7 @@ public class WorkflowRun
 
         foreach (var attempt in Actions)
         {
-            if (attempt.Status == AttemptStatus.Pending)
+            if (attempt.Status is AttemptStatus.Pending or AttemptStatus.Parked)
             {
                 attempt.Status = AttemptStatus.Cancelled;
                 attempt.NextAttemptAt = null;
@@ -342,7 +400,7 @@ public class WorkflowRun
     /// </remarks>
     internal WorkflowActionAttempt? NextCompensation(DateTimeOffset now)
     {
-        if (Actions.Any(a => a.Status is AttemptStatus.Pending or AttemptStatus.Running))
+        if (Actions.Any(a => a.Status is AttemptStatus.Pending or AttemptStatus.Running or AttemptStatus.Parked))
         {
             return null;
         }
@@ -432,6 +490,57 @@ public class WorkflowRun
         return resumed;
     }
 
+    /// <summary>
+    /// Ends the wait of a parked attempt: it goes back to Pending for the runner to call again, with
+    /// the wait recording what resumed it and when.
+    /// </summary>
+    /// <remarks>
+    /// The caller saves the run, and the save is the claim. Two resumers, a condition and a deadline or
+    /// two nodes, both load the run with the attempt parked and both call this. Their writes carry the
+    /// same version, so the second is refused by optimistic concurrency and loads the run again, where
+    /// the attempt is no longer parked and this returns false. Internal with <see cref="HaltAfter"/>:
+    /// the runner and the signal service are the only callers.
+    /// </remarks>
+    /// <returns>True when this call resumed the attempt. False when it was not parked, or was resumed already.</returns>
+    internal bool Resume(WorkflowActionAttempt attempt, WorkflowResume reason, DateTimeOffset now)
+    {
+        if (attempt.Wait is not { ResumedBy: null } wait || !CanBeResumed(attempt, wait)) return false;
+
+        wait.ResumedBy = reason;
+        wait.ResumedAt = now;
+
+        // A callback can arrive while the step that sent the request is still recording that it did.
+        // That attempt is still Running and stays so: the runner, finding the wait already resumed
+        // when it records the send, puts the attempt back to Pending instead of parking it.
+        if (attempt.Status == AttemptStatus.Parked)
+        {
+            attempt.Status = AttemptStatus.Pending;
+            attempt.NextAttemptAt = null;
+        }
+
+        Recompute();
+        return true;
+    }
+
+    private static bool CanBeResumed(WorkflowActionAttempt attempt, WorkflowWait wait) =>
+        attempt.Status == AttemptStatus.Parked
+        || (attempt.Status == AttemptStatus.Running && wait.Kind == WorkflowWait.CallbackKind);
+
+    /// <summary>
+    /// The key of a callback wait that is open on an attempt that is still sending: the callback may come
+    /// before the send is recorded, and finds the run by this key. Null once a callback has ended it.
+    /// </summary>
+    private string? OpenCallbackKey() =>
+        Actions.Where(a => a.Status == AttemptStatus.Running)
+            .Select(a => a.Wait)
+            .FirstOrDefault(w => w is { Kind: WorkflowWait.CallbackKind, ResumedBy: null } && !string.IsNullOrEmpty(w.Key))?.Key;
+
+    /// <summary>The key of the last callback wait that has been ended, for the answer to a repeat.</summary>
+    private string? UsedCallbackKeyOf() =>
+        Actions.OrderByDescending(a => a.Ordinal)
+            .Select(a => a.Wait)
+            .FirstOrDefault(w => w is { Kind: WorkflowWait.CallbackKind, ResumedBy: not null } && !string.IsNullOrEmpty(w.Key))?.Key;
+
     /// <summary>The error on an attempt skipped because an earlier one set to halt failed.</summary>
     internal const string SkippedAfterHalt =
         "Not run: an earlier action failed and is set to halt the run. Retry that action to run this one.";
@@ -449,7 +558,7 @@ public class WorkflowRun
     {
         DateTimeOffset? earliest = null;
 
-        if (!Actions.Any(a => a.Status is AttemptStatus.Pending or AttemptStatus.Running))
+        if (!Actions.Any(a => a.Status is AttemptStatus.Pending or AttemptStatus.Running or AttemptStatus.Parked))
         {
             var undo = Actions.OrderByDescending(a => a.Ordinal).Select(a => a.Compensation)
                 .FirstOrDefault(c => c?.Status is CompensationStatus.Pending or CompensationStatus.Running);
@@ -464,6 +573,13 @@ public class WorkflowRun
             if (attempt.Status == AttemptStatus.Running)
             {
                 return Earlier(earliest, attempt.LeaseExpiresAt ?? DueAtOnce);
+            }
+
+            // Nothing after a parked step is claimed until it is resumed, so its deadline is the
+            // last thing that can make the run due.
+            if (attempt.Status == AttemptStatus.Parked)
+            {
+                return Earlier(earliest, attempt.Wait?.Deadline ?? DueAtOnce);
             }
 
             if (attempt.Status != AttemptStatus.Pending) continue;
@@ -482,9 +598,11 @@ public class WorkflowRun
 
 /// <remarks>
 /// Stored as a number, so a new value goes on the end. Cancelled is a run somebody stopped, or one
-/// whose workflow was switched off or deleted while it waited.
+/// whose workflow was switched off or deleted while it waited. Parked is a run with a step waiting
+/// for something or for its deadline: it is not finished, holds no lease, and its
+/// <see cref="WorkflowRun.NextDueAt"/> is that deadline.
 /// </remarks>
-public enum RunStatus { Pending, Running, Succeeded, Failed, PartiallyFailed, Cancelled }
+public enum RunStatus { Pending, Running, Succeeded, Failed, PartiallyFailed, Cancelled, Parked }
 
 /// <summary>Where the undoing of a rolled back run stands.</summary>
 /// <remarks>Numbered explicitly. Marten stores an enum as its number, so a member goes on the end.</remarks>
@@ -721,6 +839,16 @@ public class WorkflowActionAttempt
     /// <summary>The entries the action created, once it has succeeded. Null until then, and when it reported none.</summary>
     public List<CreatedRef>? Created { get; set; }
 
+    /// <summary>
+    /// What this step waits for, or waited for, once it has parked. Null for a step that never did.
+    /// </summary>
+    /// <remarks>
+    /// Kept after the step is resumed, with <see cref="WorkflowWait.ResumedBy"/> set, so the run
+    /// says what it waited for and what ended the wait. Served over the API, so it holds no personal
+    /// data.
+    /// </remarks>
+    public WorkflowWait? Wait { get; set; }
+
     /// <summary>What undoes this action, copied from the workflow when the run was queued. Null when nothing does.</summary>
     public WorkflowCompensation? Compensate { get; set; }
 
@@ -772,5 +900,9 @@ public sealed record WorkflowAttemptEntry
 ///
 /// Skipped is also an action that did not run because an earlier one set to halt failed. That one
 /// carries <see cref="WorkflowActionAttempt.HaltedBy"/>, and it never went out either.
+///
+/// <see cref="Parked"/> is a step that ran far enough to say it must wait. It holds no lease and
+/// nothing is in flight. It is resumed once, by what it waits for or by its deadline, and then runs
+/// again as a Pending attempt. Numbered by position, so it goes on the end.
 /// </remarks>
-public enum AttemptStatus { Pending, Running, Succeeded, Failed, Unknown, Skipped, Cancelled }
+public enum AttemptStatus { Pending, Running, Succeeded, Failed, Unknown, Skipped, Cancelled, Parked }

@@ -47,6 +47,10 @@ internal sealed class ListModulesRequest : ListRequest;
 /// <param name="Cards">
 /// The console cards the module declared and core accepted. Empty when the module is not enabled.
 /// </param>
+/// <param name="Screens">
+/// The console screens the module declared and core accepted, and only those whose capability the
+/// caller holds, ordered by their declared position. Empty when the module is not enabled or declares none.
+/// </param>
 internal sealed record ModuleSummary(
     string Name,
     int ContractVersion,
@@ -58,9 +62,12 @@ internal sealed record ModuleSummary(
     string? Category = null,
     string? Description = null,
     string? Glyph = null,
-    IReadOnlyList<ModuleCardSummary>? Cards = null)
+    IReadOnlyList<ModuleCardSummary>? Cards = null,
+    IReadOnlyList<ModuleScreenSummary>? Screens = null)
 {
     public IReadOnlyList<ModuleCardSummary> Cards { get; init; } = Cards ?? [];
+
+    public IReadOnlyList<ModuleScreenSummary> Screens { get; init; } = Screens ?? [];
 }
 
 /// <summary>One console card: where to draw it from and what to call it.</summary>
@@ -69,3 +76,57 @@ internal sealed record ModuleSummary(
 /// <param name="Route"><see cref="barakoCMS.Modules.ConsoleCard.Route"/>.</param>
 /// <param name="RefreshLabel"><see cref="barakoCMS.Modules.ConsoleCard.RefreshLabel"/>, trimmed, or null for no button.</param>
 internal sealed record ModuleCardSummary(string Id, string Title, string Route, string? RefreshLabel);
+
+/// <summary>One console screen a caller may see: its kind and the parameters the console renders it from.</summary>
+/// <param name="Kind"><see cref="barakoCMS.Modules.ModuleScreen.Kind"/>.</param>
+/// <param name="Slug"><see cref="barakoCMS.Modules.ModuleScreen.Slug"/>.</param>
+/// <param name="Title"><see cref="barakoCMS.Modules.ModuleScreen.Title"/>, trimmed.</param>
+/// <param name="ContentType"><see cref="barakoCMS.Modules.ModuleScreen.ContentType"/>, or null.</param>
+/// <param name="Route"><see cref="barakoCMS.Modules.ModuleScreen.Route"/>, or null.</param>
+/// <param name="Fields">The fields, by field type registry name.</param>
+/// <param name="Actions">The calls a person can make from the screen.</param>
+/// <param name="ChartType"><see cref="barakoCMS.Modules.ModuleScreen.ChartType"/> of a chart, else null.</param>
+/// <param name="XField"><see cref="barakoCMS.Modules.ModuleScreen.XField"/> of a chart, else null.</param>
+/// <param name="Series">The series of a chart, empty for any other kind.</param>
+/// <param name="TotalsFields">The fields of a table the route returns a total for, empty for any other kind.</param>
+/// <param name="Order">
+/// The position among the screens this caller sees, 0 to n-1 in array order. Not the declared
+/// <see cref="barakoCMS.Modules.ModuleScreen.Order"/>, so a gap does not show a hidden screen.
+/// </param>
+internal sealed record ModuleScreenSummary(
+    string Kind,
+    string Slug,
+    string Title,
+    string? ContentType,
+    string? Route,
+    IReadOnlyList<ModuleScreenFieldSummary> Fields,
+    IReadOnlyList<ModuleScreenActionSummary> Actions,
+    int Order,
+    string? ChartType,
+    string? XField,
+    IReadOnlyList<ModuleScreenSeriesSummary> Series,
+    IReadOnlyList<string> TotalsFields)
+{
+    public static ModuleScreenSummary From(barakoCMS.Modules.ModuleScreen screen, int position) => new(
+        screen.Kind,
+        screen.Slug,
+        screen.Title,
+        screen.ContentType,
+        screen.Route,
+        screen.Fields.Select(f => new ModuleScreenFieldSummary(f.Name, f.Type, f.Label)).ToArray(),
+        screen.Actions.Select(a => new ModuleScreenActionSummary(a.Name, a.Label, a.Method, a.Path)).ToArray(),
+        position,
+        screen.ChartType,
+        screen.XField,
+        screen.Series.Select(x => new ModuleScreenSeriesSummary(x.Field, x.Label, x.Unit)).ToArray(),
+        screen.TotalsFields.ToArray());
+}
+
+/// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
+internal sealed record ModuleScreenFieldSummary(string Name, string Type, string? Label);
+
+/// <summary>One call a screen offers: a method and a path under the module's own route prefix.</summary>
+internal sealed record ModuleScreenActionSummary(string Name, string Label, string Method, string Path);
+
+/// <summary>One series a chart plots. <paramref name="Label"/> and <paramref name="Unit"/> are null when the console should use the field's label and show no unit.</summary>
+internal sealed record ModuleScreenSeriesSummary(string Field, string? Label, string? Unit);

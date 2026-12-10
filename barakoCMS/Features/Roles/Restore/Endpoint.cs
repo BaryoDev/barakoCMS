@@ -1,6 +1,7 @@
 using FastEndpoints;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Retention;
 using Marten;
 using barakoCMS.Models;
 
@@ -20,6 +21,7 @@ internal class Endpoint(
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
+        await DeletedObjectLock.TakeAsync(session, DeletedObjectLock.RoleKey(req.Id), ct);
         var role = await session.LoadAsync<Role>(req.Id, ct);
 
         var platformCaller = await RoleScope.IsPlatformCallerAsync(HttpContext, ct);

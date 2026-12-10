@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The barakocms-module template's module class and what it declares, compiled as written, so
+       BarakoCMS.Tests can hold the generated module's console screens to the catalogue's rules.
+       A library built on the contract package alone and without [assembly: BarakoModuleAssembly], so
+       discovery leaves it out and no host in the test process registers the template's module, its
+       capabilities or its screens. Not its endpoints: those need the generated project's own
+       references and are exercised by its own tests. Not packed, and named outside BarakoCMS.* so the
+       module version check does not treat it as a package. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>MyBarakoModule</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\BarakoCMS.Templates\templates\barakocms-module\src\MyBarakoModule\ModuleName*.cs" LinkBase="Template" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BarakoCMS.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\BarakoCMS.Abstractions\BarakoCMS.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,9 +1,13 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using static BarakoCMS.Tests.Rules.RuleKit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -12,7 +16,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// CreateContent faces the type's rules, numbers the entry, and creates it once however often an
 /// attempt runs.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class CreateContentActionTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -204,6 +208,85 @@ public class CreateContentActionTests(IntegrationTestFixture fixture)
         using var scope = fixture.Services.CreateScope();
         (await scope.ServiceProvider.GetRequiredService<IDocumentSession>()
             .Query<Content>().AnyAsync(c => c.ContentType == type, Ct)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_entry_a_uniqueness_rule_refuses_fails_the_step_once_and_the_run_keeps_the_rules_words()
+    {
+        var held = new UniquenessRefusalRun(fixture);
+        await held.StoreTypeAsync();
+        await held.StoreEntryAsync("B-1");
+
+        var attempt = await held.RunStepAsync(
+            "CreateContent", new() { ["ContentType"] = held.Type, ["Data.Badge"] = "B-1" }, await held.StoreSubjectAsync());
+
+        held.ShouldBeRefusedOnce(attempt);
+        using var scope = fixture.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<IDocumentSession>()
+            .Query<Content>().CountAsync(c => c.ContentType == held.Type, Ct)).Should().Be(1, "the refused entry is not written");
+    }
+
+    [Fact]
+    public async Task A_write_another_write_of_the_values_has_not_finished_is_still_thrown_so_the_step_is_retried()
+    {
+        var creator = Substitute.For<IContentCreator>();
+        creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(Array.Empty<string>());
+        creator.StageAsync(default!, default, default, default).ThrowsAsyncForAnyArgs(
+            ContentUniquenessException.InProgress("ticket", UniquenessRefusalRun.Rule, whenState: null));
+        using var scope = fixture.Services.CreateScope();
+        var action = ActivatorUtilities.CreateInstance<CreateContentAction>(scope.ServiceProvider, creator);
+
+        var act = async () => await action.RunAsync(
+            new() { ["ContentType"] = "ticket", ["Data.Badge"] = "B-1" }, new Content { Id = Guid.NewGuid(), ContentType = "Order" }, Ct);
+
+        (await act.Should().ThrowAsync<ContentUniquenessException>()).Which.IsInProgress.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_type_with_a_field_change_running_fails_the_step_but_is_retried_and_creates_nothing(bool accountOwned)
+    {
+        var run = new BusyTypeRun(fixture);
+        await run.StoreBusyTypeAsync(accountOwned);
+
+        var result = await RunAsync(new() { ["ContentType"] = run.Type, ["Data.Title"] = "T", ["IdempotencyKey"] = "k-busy" });
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue("the field change completes and the same create then passes");
+        result.Error.Should().Contain($"The {run.Type} type is busy").And.Contain("field change running");
+        (await run.EntryCountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_type_the_writer_finds_busy_fails_the_step_the_same_way()
+    {
+        var creator = Substitute.For<IContentCreator>();
+        creator.CheckAsync(default!, default, default!, default, default).ReturnsForAnyArgs(Array.Empty<string>());
+        creator.StageAsync(default!, default, default, default).ThrowsAsyncForAnyArgs(
+            new ContentTypeBusyException("'ticket' has a field change running (7). Try again when it completes."));
+        using var scope = fixture.Services.CreateScope();
+        var action = ActivatorUtilities.CreateInstance<CreateContentAction>(scope.ServiceProvider, creator);
+
+        var result = await action.RunAsync(
+            new() { ["ContentType"] = "ticket", ["Data.Badge"] = "B-1" }, new Content { Id = Guid.NewGuid(), ContentType = "Order" }, Ct);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue();
+        result.Error.Should().Contain("ticket type is busy").And.Contain("field change running");
+    }
+
+    [Fact]
+    public async Task Through_the_runner_a_busy_type_leaves_the_step_waiting_to_try_again()
+    {
+        var run = new BusyTypeRun(fixture);
+        await run.StoreBusyTypeAsync();
+
+        var attempt = await run.RunStepAsync(
+            "CreateContent", new() { ["ContentType"] = run.Type, ["Data.Title"] = "T" }, await run.StoreSubjectAsync());
+
+        run.ShouldWaitToRetry(attempt);
+        (await run.EntryCountAsync()).Should().Be(0);
     }
 
     [Fact]

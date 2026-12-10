@@ -22,6 +22,7 @@ internal class Endpoint(
     TenantContext tenant,
     ITokenIssuer tokenIssuer,
     IMfaService mfa,
+    MfaFactors factors,
     IJwtMinter minter) : Endpoint<MagicLinkConfirmRequest, MagicLinkConfirmResponse>
 {
     private const string Refused = "Invalid or expired link.";
@@ -66,8 +67,13 @@ internal class Endpoint(
         if (await mfa.IsEnabledAsync(user.Id, ct))
         {
             if (!await TrySaveAsync(ct)) { ThrowError(Refused); return; }
-            var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, "link");
-            await Send.ResponseAsync(new MagicLinkConfirmResponse { RequiresMfa = true, MfaChallengeToken = challenge });
+            var (challenge, _) = MfaChallengeToken.Create(minter, config, user.Id, null, "link", tenant.Slug);
+            await Send.ResponseAsync(new MagicLinkConfirmResponse
+            {
+                RequiresMfa = true,
+                MfaChallengeToken = challenge,
+                MfaMethods = await factors.OfferedAsync(user.Id, "link", ct),
+            });
             return;
         }
 
@@ -106,6 +112,14 @@ internal class Endpoint(
 
     private async Task IssueAsync(User user, CancellationToken ct)
     {
+        // Before the device is trusted: an account the tenant would refuse a token is refused here.
+        if (await tokenIssuer.TokenDenialAsync(user, tenant.Slug, ct) is not null)
+        {
+            await TrySaveAsync(ct);
+            ThrowError(Refused);
+            return;
+        }
+
         var device = DeviceContext.From(HttpContext);
         var deviceClaims = await deviceGate.TrustOnOtpAsync(user, device, ct);
 

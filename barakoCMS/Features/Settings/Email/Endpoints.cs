@@ -104,8 +104,13 @@ internal sealed class UpdateEmailSettingsEndpoint(
 
     public override async Task HandleAsync(UpdateEmailSettingsRequest req, CancellationToken ct)
     {
+        // The row is read and written back whole, so the read and the write share one transaction under
+        // a lock on the row, and two saves of different fields cannot overwrite each other.
+        await EmailSettingsLock.TakeAsync(session, EmailSettings.SingletonId, ct);
+
         var settings = await session.LoadAsync<EmailSettings>(EmailSettings.SingletonId, ct)
             ?? new EmailSettings();
+        await EmailSettingsLock.AfterReadAsync(EmailSettings.SingletonId, ct);
 
         var changed = new List<string>();
 

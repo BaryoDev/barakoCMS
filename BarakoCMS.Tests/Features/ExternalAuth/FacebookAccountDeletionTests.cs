@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.ExternalAuth;
 /// in, the person chooses to keep or delete it, and an unanswered choice erases it when the window
 /// passes. Over real HTTP, with the sweep called directly.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class FacebookAccountDeletionTests
 {
     private const string BaseUrl = "https://cms.test.example";
@@ -995,6 +995,10 @@ public class FacebookAccountDeletionTests
             s.Store(new OtpCode { Email = email, CodeHash = "c", ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
             s.Store(new MagicLinkToken { Email = email, TokenHash = Unique("m"), TenantSlug = tenant, ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
             s.Store(new PendingRegistration { Email = email, Username = Unique("p"), TokenHash = Unique("r"), ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
+            s.Store(new PasskeyCredential { CredentialId = Unique("pk"), PublicKey = "k", UserId = user.Id, TenantSlug = tenant, Name = "mine" });
+            s.Store(new PasskeyCredential { CredentialId = Unique("pk"), PublicKey = "k", UserId = bystander.Id, TenantSlug = tenant, Name = "theirs" });
+            s.Store(new PasskeyChallenge { Id = Unique("pc"), Purpose = PasskeyChallenge.RegistrationPurpose, TenantSlug = tenant, UserId = user.Id, OptionsJson = "{\"user\":{\"name\":\"" + email + "\"}}", ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
+            s.Store(new PasskeyChallenge { Id = Unique("pc"), Purpose = PasskeyChallenge.RegistrationPurpose, TenantSlug = tenant, UserId = bystander.Id, OptionsJson = "{}", ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
             return 0;
         });
 
@@ -1026,6 +1030,10 @@ public class FacebookAccountDeletionTests
             (await s.Query<OtpCode>().CountAsync(o => o.Email == email, Ct)).Should().Be(0);
             (await s.Query<MagicLinkToken>().CountAsync(t => t.Email == email, Ct)).Should().Be(0);
             (await s.Query<PendingRegistration>().CountAsync(r => r.Email == email, Ct)).Should().Be(0);
+            (await s.Query<PasskeyCredential>().CountAsync(c => c.UserId == user.Id, Ct)).Should().Be(0, "the erased user's passkeys go");
+            (await s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == user.Id, Ct)).Should().Be(0, "a challenge holds the email and display name");
+            (await s.Query<PasskeyCredential>().CountAsync(c => c.UserId == bystander.Id, Ct)).Should().Be(1);
+            (await s.Query<PasskeyChallenge>().CountAsync(c => c.UserId == bystander.Id, Ct)).Should().Be(1);
 
             var groupAfter = (await s.LoadAsync<UserGroup>(group.Id, Ct))!;
             groupAfter.UserIds.Should().Equal(bystander.Id);

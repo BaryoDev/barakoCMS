@@ -219,6 +219,135 @@ public IReadOnlyList<ConsoleCard> ConsoleCards =>
     [new ConsoleCard("recent-reports", "Recent reports", "/api/reports/summary", "Refresh")];
 ```
 
+**Console screens.** A module can ask the console for screens of a closed set of kinds by overriding
+`ConsoleScreens` on `IBarakoModule`. A module picks a kind and fills in its parameters. It does not
+describe positions, styling or components. A need outside the set means the set gets one more kind,
+for every module, not free-form layout. A screen is `new ModuleScreen(kind, slug, title, capability)`
+plus init properties:
+
+- `Kind`: `list`, `form`, `detail`, `chart` or `table` (`ModuleScreenKind`). Anything else drops the screen.
+- `Slug`: lowercase letters, digits and hyphens, 1 to 40 characters, unique within the module.
+- `Title`: 1 to 60 characters after trimming, no control or format characters.
+- `Capability`: the capability a caller must hold to see the screen, lowercase letters, digits and
+  underscores, at most 60 characters. Required, so no screen is open to every caller who can list
+  modules. A screen is not access control: every route it names still checks its own permission.
+- `ContentType`: a content type the screen shows or saves to. `Route`: a GET path your module serves
+  for the rows or the record. Set one as the source, not both.
+- `Fields`: up to 50 of `ModuleScreenField(Name, Type, Label)`. `Name` is the JSON property name a renderer reads from the route's JSON (camelCase by default, such as `rolloutPercent`), or the field name of the content type, not the C# property name. `Type` is a name from the content
+  model's field type registry (`string`, `int`, `money`, `datetime` and so on). An unknown type drops
+  the screen. Names are unique within the screen.
+- `Actions`: up to 10 of `ModuleScreenAction(Name, Label, Method, Path)`. `Method` is `POST`, `PUT`,
+  `PATCH` or `DELETE`. `Path` is `/api/` segments, where a segment may be a `{name}` placeholder, at
+  most 200 characters, never under `/api/auth` (the auth route check ignores case).
+  A `{name}` placeholder in `Path` is filled from the row's field of the same name, so every placeholder
+  must be one of the screen's field names (exact match) or the screen is dropped with a warning.
+- `DeploymentWide`: default false. Set it when the module's routes accept the capability only through a
+  global role, not through a membership in one tenant (a table stored once for the whole deployment, as
+  Feature Flags does). `GET /api/modules` then lists the screen only to a caller who holds `Capability`
+  through a global role, the check those routes make, so the screen does not lead to a 403.
+  The global check grants the capability's Admin legacy roles too, as `PlatformScope.HoldsGloballyAsync` does
+  for Feature Flags. A module whose routes name other legacy roles should check that its screens match.
+- `Order`: nav position, 0 or more, lower first. Ties keep declared order.
+- `ChartType`, `XField`, `Series`: the parameters of a `chart`. `TotalsFields`: the parameter of a
+  `table`. See below. A screen of another kind that sets one is dropped.
+
+What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
+least one field and either a `ContentType` to save to or at least one action. A `chart` or a `table`
+needs a `Route`, see the next two paragraphs.
+
+**Chart and table: the route computes the aggregates.** The console never sums, groups or averages.
+Your route does that and returns the result, and the screen only says how to show it. There is no
+aggregate function in the descriptor, so there is nothing for the console to get wrong, and the
+numbers on screen are the numbers your route (and its permission check) produced.
+
+A `chart` reads a series from a `Route` (a GET under the prefix). The route returns an array of rows,
+one per point, each with the `XField` property and one property per series, named by the JSON the route
+sends. The parameters:
+
+- `ChartType`: `line`, `bar`, `pie` or `donut` (`ModuleScreenChartType`). Anything else drops the screen.
+  A pie or a donut takes one series, with `XField` as the label of each slice.
+- `XField`: the name of one of the screen's `Fields`. Any type.
+- `Series`: 1 to 8 of `ModuleScreenSeries(Field, Label, Unit)`. `Field` names one of the screen's fields,
+  and that field must have a numeric type (`int`, `decimal` or `money`, aliases included). `Label` and
+  `Unit` are optional, 1 to 60 characters after trimming (`Unit` is shown with the values, such as `PHP`).
+  A field appears in at most one series.
+
+A `table` reads rows and their totals from a `Route`. The route returns an object with the rows and a
+`totals` object keyed by field name, with a value for each field in `TotalsFields`:
+
+- `Fields`: the columns, in order, as for a list.
+- `TotalsFields`: the names of the columns that have a total, at least one, each a numeric field of the
+  screen. The route puts the total of each in `totals`, for example `{ "rows": [...], "totals": { "debit": 1200.50 } }`.
+
+The `Route` of a chart or table is a fixed path: a `{name}` placeholder in it drops the screen, because
+the console has no row to fill it from. Screen titles, field labels, series labels and units are text,
+never markup, and a console must draw them as text. A console that meets a screen kind it does not
+know skips that screen.
+
+Field names in `XField`, `Series` and `TotalsFields` match a field name exactly, case included. A chart
+or table with no `Route` (a `ContentType` source has no route to compute anything), a `Route` outside
+the prefix, an unknown `ChartType`, a missing or unknown `XField`, a series or totals field that is
+not one of the fields or not numeric, or a totals field named twice, is dropped with a warning.
+
+Override `ConsoleRoutePrefix` (for example `/api/reports`) to say where your own routes live. Every
+action `Path` and a screen `Route` must be at that prefix or under it. Core does not check that the
+prefix is yours, and does not list core's own routes to keep it away from them: a module is installed
+code, the console calls the route with the caller's own token, and the route's own permission check
+decides. A module with no prefix can declare no action and no route.
+
+Core checks these rules when it builds the module list. A screen that breaks one is dropped and a
+warning names the module, the slug and the reason. The module's other screens and cards still show. At
+most 12 screens per module are kept. `GET /api/modules` lists `screens` for an enabled module, only the
+ones whose capability the caller holds, in the order you declared with `Order`, and `[]` for a module
+with none. The `order` in the answer is renumbered 0 to n-1 among the screens the caller sees, so a gap
+does not show that another screen exists. A field `Type` is returned in the field type registry's own
+spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xField`, `series` and
+`totalsFields` on every screen: null and empty lists for a kind that does not use them. Adding the
+members, the kinds and the chart and table parameters does not move `ModuleContract.Version`.
+
+```csharp
+public string? ConsoleRoutePrefix => "/api/reports";
+
+public IReadOnlyList<ModuleScreen> ConsoleScreens =>
+[
+    new ModuleScreen(ModuleScreenKind.List, "reports", "Reports", "view_reports")
+    {
+        ContentType = "report",
+        Fields = [new ModuleScreenField("title", "string"), new ModuleScreenField("amount", "money")],
+    },
+    new ModuleScreen(ModuleScreenKind.Chart, "monthly", "Monthly amounts", "view_reports")
+    {
+        Route = "/api/reports/monthly",
+        ChartType = ModuleScreenChartType.Bar,
+        XField = "month",
+        Fields = [new ModuleScreenField("month", "string"), new ModuleScreenField("amount", "money")],
+        Series = [new ModuleScreenSeries("amount", "Amount", "PHP")],
+    },
+    new ModuleScreen(ModuleScreenKind.Table, "ledger", "Ledger", "view_reports")
+    {
+        Route = "/api/reports/ledger",
+        Fields = [new ModuleScreenField("account", "string"), new ModuleScreenField("debit", "money"), new ModuleScreenField("credit", "money")],
+        TotalsFields = ["debit", "credit"],
+    },
+];
+```
+
+The `monthly` route answers `[{ "month": "2026-11", "amount": 1200.5 }, ...]`. The `ledger` route answers
+`{ "rows": [{ "account": "Cash", "debit": 900, "credit": 0 }], "totals": { "debit": 900, "credit": 0 } }`,
+with the totals worked out in the route.
+
+`BarakoCMS.FeatureFlags` is the worked example: see `FeatureFlagScreens.cs`. It sets
+`ConsoleRoutePrefix` to `/api/feature-flags`, declares a `list` screen of flags (source route
+`/api/feature-flags/admin`, with toggle and delete actions) and a `form` screen that saves to the same
+route, and gives both the capability its admin routes require (`manage_feature_flags`) and
+`DeploymentWide`, so a screen shows for exactly the callers whose routes would answer. Its toggle and
+delete paths use `{key}`, filled from the `key` field of the row. A test keeps every screen through the
+catalogue with no warning and checks each route and action against the routes the host serves.
+
+A module made from the `barakocms-module` template starts with the same shape: a `list` screen of its
+notes (the template's `GET` route) and a `form` screen that saves one (its `POST` route), each gated
+on the capability its route requires. See `ModuleNameScreens.cs` in the template.
+
 ### Schema preflight
 
 Production runs `AutoCreate.CreateOnly`, which creates a missing table with its indexes and never
@@ -492,6 +621,35 @@ Events are partitioned per tenant. Mark a projected document `MultiTenanted()` s
 
 A host older than 4.9 throws `NotSupportedException` from both methods.
 
+#### Documents that are not stored per tenant
+
+A document the module maps with `SingleTenanted()` sits in one table for every tenant, so the host
+cannot tell whose rows it holds. Say which, in `ConfigureSchema`, so a tenant's data can be counted
+and later exported or erased as one unit:
+
+```csharp
+schema.For<Ticket>().SingleTenanted();
+schema.TenantKeyed<Ticket>(slug => x => x.TenantSlug == slug);   // its rows carry the tenant
+schema.NotTenantOwned<Badge>("one row per person, across tenants");
+```
+
+`TenantKeyed` takes the filter that selects one tenant's rows, from the slug. A document keyed by
+the slug itself uses `slug => x => x.Id == slug`. A document stored per tenant needs nothing. A
+single tenanted document with neither call is reported by the host's tests, and by the inventory
+that erase will read. Both methods take only the module's own types, and name no Marten type. A host
+older than this release throws `NotSupportedException`.
+
+`NotTenantOwned` is about the table. A row kept per person can still hold personal data of members who
+belonged only to a tenant that is erased, and the tenant's count does not include it.
+
+A value of a tenant that sits on a row that is not the tenant's, such as a tenant list on a shared
+row, is removed by an `ITenantEraseCleanup` the module registers in `ConfigureServices`. The host calls
+each one in a scope for the tenant being erased, after the tenant's rows are gone, with the slug and a
+batch size, until it answers zero, so it removes what is there and answers zero when nothing is left. Its
+`Name` is the key its count is kept under. A feature flag, for example, is one row for the deployment,
+and the erase takes the erased slug out of its tenant list. A flag that listed only that slug is
+switched off and not left with an empty list, which means every tenant.
+
 #### Realtime topics
 
 A module names the groups of its own events a client may follow, and the capability needed to read each:
@@ -540,7 +698,20 @@ public void ConfigureWorkflowActions(IModuleWorkflowActions actions)
 }
 ```
 
-The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`, `Wait`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+
+#### Workflow wait triggers
+
+A module adds what a `Wait` step can wait for, named under the module the same way:
+
+```csharp
+public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits)
+{
+    waits.Add<PaymentSettledTrigger>("Sample.PaymentSettled");
+}
+```
+
+The kind starts with the module's `Name` and a dot, and may not be `EntryState` (core's own) or one another module added; either stops the host at startup. The class implements `IWorkflowWaitTrigger`: `OpenAsync` says what to watch (a key, an optional value, and a description with no personal data, since it is served by the runs API), `Validate` may refuse parameters at save, and `IsMetAsync` says whether the wait is already met, which is asked before the run parks, after it is stored, and again when the deadline passes. Set `ChecksCurrentState` to true when `IsMetAsync` reads the truth as it is now, and a signal then only says "look again". The module wakes the runs with `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)`. A signal for a trigger that does not check the current state is ignored for a wait that began after `occurredAt`. A host older than this never calls `ConfigureWorkflowWaits`, and cannot run a `Wait` step. See `docs/workflow-runs.md`.
 
 #### Sensitive actions
 
@@ -555,7 +726,7 @@ public override void Configure()
 }
 ```
 
-Without a valid `X-Step-Up` header the call gets 403 with `X-Step-Up-Required: true`. The client asks for a code, posts it to `POST /api/auth/mfa/step-up`, and retries with the returned token, which lasts `Auth:StepUp:Seconds` (default 300). The setting is clamped to 30 to 3600 seconds, and a non-numeric value falls back to 300. The user must have MFA turned on. Stations and API keys can never pass a step-up endpoint, and get 403 without the retry header. The token is not tied to a tenant or a session, and stays valid until it expires even if the user turns MFA off. A TOTP already used at sign-in is refused until the next 30 second step, so have the client ask for a fresh code rather than reuse the one just typed.
+Without a valid `X-Step-Up` header the call gets 403 with `X-Step-Up-Required: true`. The CORS policy exposes `X-Step-Up-Required`, so a browser client can read it. The client asks for a code, posts it to `POST /api/auth/mfa/step-up`, and retries with the returned token, which lasts `Auth:StepUp:Seconds` (default 300). The setting is clamped to 30 to 3600 seconds, and a non-numeric value falls back to 300. The user must have MFA turned on. Stations and API keys can never pass a step-up endpoint, and get 403 without the retry header. The token is not tied to a tenant or a session, and stays valid until it expires even if the user turns MFA off. A TOTP already used at sign-in is refused until the next 30 second step, so have the client ask for a fresh code rather than reuse the one just typed.
 
 A role with `RequireMfa` makes MFA mandatory for everyone holding it. Until they enroll, their token reaches only the MFA setup endpoints, and other calls get 403 with `X-Mfa-Enrollment-Required: true`. An endpoint that must stay reachable during enrollment calls `Definition.AllowDuringMfaEnrollment()`.
 
@@ -872,6 +1043,11 @@ the scope decides it.
   each of many ids, keyed by id. BarakoCMS.Files reads them all in one query, so the caller bounds
   how many it asks for. A store that does not implement them is asked once per id. The core's
   [file fields](docs/file-fields.md) read through these, 500 ids at a time.
+- `EraseAllAsync` removes a batch of the scope's tenant's files, resizes included, with the bytes
+  behind each, in id order and skipping the ids passed in. It answers how many records it removed
+  and the ids it could not remove, whose records are kept. It is for a tenant erase and checks no
+  caller. `CanEraseAll` says whether a store implements it, so the erase can ask first. The bytes go
+  before the record.
 - `StoredFileInfo` carries `PublicUrl` (what `PublicUrlAsync` would answer, null for a private
   file), `Alt` and `Caption` beside the name, type and size.
 
@@ -888,7 +1064,7 @@ rolls back after a save leaves bytes no record names, and one that rolls back af
 leaves a record whose bytes are gone. Do not delete through the seam inside a batch on an object
 store.
 
-With no module that stores files the default throws on every call, naming the module to enable. Every member except `FindPublicAsync` and `OpenPublicAsync` has a
+With no module that stores files the default throws on every call, naming the module to enable. Every member except `FindPublicAsync`, `OpenPublicAsync` and `CanEraseAll` has a
 default that throws `NotSupportedException`, so a store written against those two still compiles.
 
 ### Routes for read-only API keys
@@ -969,12 +1145,19 @@ dotnet test
 
 `-n Acme.Notes` gives a module named `Notes` in the `Acme.Notes` package: an `IBarakoModule` that
 declares `ContractVersion`, binds its options from `Modules:Notes`, seeds one content type and
-grants its capability to Admin at seed; one endpoint, `GET /api/notes/notes`, gated on that
-capability, paged and tenant scoped; a README in the structure below; an icon placeholder; a
-`Directory.Build.props` carrying the packaging metadata and the `barakocms-module` tag; and a test
-project on `BarakoCMS.Testing` with three tests. The tests need Docker. `--BarakoCMSVersion` and
+grants its capabilities to Admin at seed; two endpoints, `GET /api/notes/notes` (paged and tenant
+scoped) and `POST /api/notes/notes`, each gated on a capability; a `list` screen and a `form`
+screen over them (see Console screens above), with `ConsoleRoutePrefix` set to `/api/notes`; a
+README in the structure below; an icon placeholder; a `Directory.Build.props` carrying the
+packaging metadata and the `barakocms-module` tag; and a test project on `BarakoCMS.Testing` with
+five tests. The tests need Docker. `--BarakoCMSVersion` and
 `--TestingVersion` pin the packages the module builds against; the defaults are the versions the
 template shipped beside.
+
+### Writing content from your own route
+
+A route that creates content as the caller calls `IContentCreator.CreateAuthorizedAsync(permissions, contentType, data, HttpContext, ct)`.
+It does what `POST /api/contents` does for one entry, and answers in the same order: loads the caller, refuses undefined input, asks whether their role may create the type, refuses a type whose line type no longer points back at it, drops fields they may not write, validates, runs the type's hooks, applies the caller's create rule to the entry as it will be stored (on the branch it is written to), checks line totals, and commits the request's own session. That commit includes anything the route staged in the session before the call, so stage nothing you would not store with the entry. Call it inside a request, with the `IContentCreator` injected into the route: a creator from another scope, a null `HttpContext` or one with no `RequestServices` throws `InvalidOperationException`. Any answer but `Created`, or an exception, leaves nothing pending in the session: the entry and anything the route staged before the call are dropped, so the call is all or nothing. The route does not save. Handle every `AuthorizedCreateStatus` and save nothing after any but `Created`: `Created` 200 with the id, `Unauthorized` 401, `Forbidden` 403 (no detail), `RuleRefused` 422 (with the rule's message), `Invalid` 400 (with the errors), `Conflict` 409 (a client-allocated number another request took first). A null or blank `contentType` throws. Calling `CheckAsync` and `StageAsync` yourself skips steps and is the way a route ends up around a type's permissions. The template's `POST /api/<name>/notes` is the example, and it answers 200 with the new id, as `POST /api/contents` does.
 
 ### Test it on a real host
 

@@ -72,6 +72,51 @@ public class SeedFileTests
     };
 
     [Fact]
+    public async Task A_seed_file_leaves_alone_a_tenant_that_is_being_erased_or_was_erased()
+    {
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var erased = TestNames.Compact("seed-gone-");
+        var erasing = TestNames.Compact("seed-going-");
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(new Tenant
+            {
+                Id = Guid.NewGuid(), Slug = erased, Status = TenantStatus.Erased,
+                Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTime.UtcNow },
+            });
+            session.Store(new Tenant
+            {
+                Id = Guid.NewGuid(), Slug = erasing, Name = "Kept as it is", Status = TenantStatus.Suspended,
+                Erasure = new TenantErasure { StartedBy = Guid.NewGuid() },
+            });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var emails = new List<string>();
+        foreach (var slug in new[] { erased, erasing })
+        {
+            var email = $"{slug}@example.com";
+            emails.Add(email);
+            await StartAsync(await FileAsync(Document(slug, $"{slug}.example.com", email, TestNames.Compact("Seed Desk "), TestNames.Compact("customer"))));
+        }
+
+        await using var query = store.QuerySession();
+        var after = await query.Query<Tenant>().Where(t => t.Slug == erased || t.Slug == erasing).ToListAsync(Ct);
+        after.Single(t => t.Slug == erased).Status.Should().Be(TenantStatus.Erased);
+        after.Single(t => t.Slug == erased).Name.Should().BeEmpty("a tombstone holds no name");
+        var going = after.Single(t => t.Slug == erasing);
+        going.Status.Should().Be(TenantStatus.Suspended, "the file does not switch a tenant on while it is being erased");
+        going.Name.Should().Be("Kept as it is");
+        going.Domains.Should().BeEmpty();
+        (await query.Query<User>().Where(u => emails.Contains(u.Email)).CountAsync(Ct)).Should().Be(0, "no member is added to a tenant that is going");
+        (await query.Query<Membership>().Where(m => m.TenantSlug == erased || m.TenantSlug == erasing).CountAsync(Ct)).Should().Be(0);
+
+        await using var cleanup = store.LightweightSession();
+        cleanup.DeleteWhere<Tenant>(t => t.Slug == erased || t.Slug == erasing);
+        await cleanup.SaveChangesAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_seed_file_creates_its_tenant_domain_and_member_and_a_second_start_changes_nothing()
     {
         var slug = TestNames.Compact("seed-");

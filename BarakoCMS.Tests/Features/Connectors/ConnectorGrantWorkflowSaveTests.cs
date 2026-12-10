@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// A Request step sends what its connector was granted as the system, so a workflow that runs one is
 /// saved only by someone who may read each granted field the request names (#1423).
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -81,6 +81,32 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
 
         missing.Should().ContainSingle("a restore brings the grant back, so a workflow saved meanwhile is judged against it")
             .Which.Should().Contain(subject.Type + ".Ssn").And.Contain("the deleted connector '");
+    }
+
+    [Fact]
+    public async Task A_saver_is_still_asked_about_a_granted_field_of_a_deleted_request()
+    {
+        var subject = await GrantKit.SeedAsync(fixture, ["Ssn"]);
+        var definition = Definition(subject, "{\"v\":\"{{Ssn}}\"}");
+        await StoreAsync(fixture, definition);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+        await RequestKit.MarkRequestDeletedAsync(fixture, definition);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, definition.Slug));
+
+        missing.Should().ContainSingle("a restore brings the request back under this workflow, so it is judged now")
+            .Which.Should().Contain(subject.Type + ".Ssn").And.Contain("the deleted request '");
+    }
+
+    [Fact]
+    public async Task A_live_request_is_not_called_deleted_in_the_refusal()
+    {
+        var (subject, slug) = await PlainAsync("{\"v\":\"{{Ssn}}\"}", ["Ssn"]);
+        var (saver, _) = await UserAsync(fixture, [], subject.Type);
+
+        var missing = await MissingAsync(saver, Workflow(subject.Type, slug));
+
+        missing.Should().ContainSingle().Which.Should().Contain("the request '").And.NotContain("deleted request");
     }
 
     [Fact]
@@ -189,6 +215,28 @@ public class ConnectorGrantWorkflowSaveTests(IntegrationTestFixture fixture)
         var missing = await MissingAsync(saver, Workflow(seed.Lines, definition.Slug));
 
         missing.Should().ContainSingle().Which.Should().Contain("could not be found");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_request_that_sends_the_rows_of_a_query_with_a_without_clause_is_refused_at_save(bool granted)
+    {
+        var seed = await GrantKit.SeedLinesAsync(fixture, (lines, _) => granted ? [lines + ".Note"] : []);
+        var query = new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Slug = Name("wsw"), Name = "Without", ContentType = seed.Lines, Fields = ["Qty"],
+            Without = new QueryWithout { ContentType = seed.Products, Field = "Name" },
+        };
+        var definition = RequestKit.Definition(seed.Subject, "{{query.rows}}");
+        definition.QuerySlug = query.Slug;
+        await StoreAsync(fixture, query, definition);
+        var (saver, _) = await UserAsync(fixture, [SystemCapabilities.ViewSensitive], seed.Lines, seed.Products);
+
+        var missing = await MissingAsync(saver, Workflow(seed.Lines, definition.Slug));
+
+        missing.Should().NotBeEmpty();
+        missing.Should().Contain(m => m.Contains(query.Slug) && m.Contains("without clause"));
     }
 
     [Fact]

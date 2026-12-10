@@ -100,12 +100,26 @@ public class Tenant
     public TenantSignInPolicy SignIn { get; set; } = new();
 
     /// <summary>
+    /// How often a person may submit to this tenant anonymously, today by registering. Unset keeps the
+    /// deployment's registration limit. It applies only while <see cref="SignUp"/> is Open, since only
+    /// then does a registration join this tenant.
+    /// </summary>
+    public TenantSubmissionPolicy Submission { get; set; } = new();
+
+    /// <summary>
     /// The <see cref="TenantAccount"/> that owns this tenant. Null means the implicit default account, which
     /// is what every tenant stored before accounts existed has.
     /// </summary>
     public Guid? AccountId { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Where an erase of this tenant has got to, or null when none has started. It sits on the tenant's
+    /// own row, which an erase keeps as a tombstone (<see cref="TenantStatus.Erased"/>), so a call that
+    /// stopped halfway finds it and carries on, and the counts outlive the erase.
+    /// </summary>
+    public TenantErasure? Erasure { get; set; }
 
     /// <summary>The implicit tenant that existing single-tenant data and non-handle requests use.</summary>
     public const string DefaultSlug = "default";
@@ -126,6 +140,13 @@ public enum TenantStatus
 
     /// <summary>Refused exactly as Suspended is, kept apart so an operator can say the data is kept and nothing more.</summary>
     Archived = 2,
+
+    /// <summary>
+    /// The tenant was erased. The row stays as a tombstone that holds the slug, this status and the
+    /// erase counts and nothing else, and every request to the slug is refused as it is for Archived.
+    /// It is never set by a save: only an erase writes it, and creating a tenant with the slug replaces it.
+    /// </summary>
+    Erased = 3,
 }
 
 /// <summary>Who may join a tenant through registration, social sign-in or an invitation.</summary>
@@ -149,6 +170,38 @@ public enum TenantSignUp
 }
 
 /// <summary>
+/// A tenant's submission policy: the rate limit anonymous submissions to it are held to, and what
+/// they are counted by. Registration is the first submission that reads it. The default is what a
+/// tenant had before the policy existed, which is the deployment's registration limit per client
+/// address.
+/// </summary>
+public class TenantSubmissionPolicy
+{
+    /// <summary>
+    /// The name of a policy under <c>RateLimiting:Policies</c>, which sets how many submissions in how
+    /// long. Null keeps the deployment's registration limit.
+    /// </summary>
+    public string? RateLimit { get; set; }
+
+    /// <summary>What <see cref="RateLimit"/> counts a submission against. It does nothing while no limit is named.</summary>
+    public TenantSubmissionPartition Partition { get; set; } = TenantSubmissionPartition.Address;
+}
+
+/// <summary>What a tenant's named submission limit counts a submission against.</summary>
+/// <remarks>Stored as its number, so the values are fixed.</remarks>
+public enum TenantSubmissionPartition
+{
+    /// <summary>
+    /// The client address. Behind a renderer that holds the renderer key, the visitor address it
+    /// forwards in <c>X-Barako-Visitor-IP</c>, so one visitor's attempts do not use up another's.
+    /// </summary>
+    Address = 0,
+
+    /// <summary>Every submission to the tenant together, whoever sends it.</summary>
+    Tenant = 1,
+}
+
+/// <summary>
 /// A tenant's rules for signing in. Each is checked when a token for the tenant is issued, on top of
 /// what the deployment and the member's roles already require, so the strictest applies. The
 /// defaults are what a tenant did before the policy existed.
@@ -159,9 +212,10 @@ public class TenantSignInPolicy
     public const string Otp = "otp";
     public const string Social = "social";
     public const string MagicLink = "magic-link";
+    public const string Passkey = "passkey";
 
     /// <summary>The methods <see cref="Methods"/> may name.</summary>
-    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink];
+    public static readonly IReadOnlyList<string> KnownMethods = [Password, Otp, Social, MagicLink, Passkey];
 
     /// <summary>Every member needs a second factor here, whatever their roles.</summary>
     public bool RequireMfa { get; set; }
@@ -170,8 +224,9 @@ public class TenantSignInPolicy
     public List<Guid> MfaRoleIds { get; set; } = new();
 
     /// <summary>
-    /// The ways to start a sign-in here. Empty allows every built-in method. A method a module adds
-    /// through <c>ISignInMethod</c> is allowed only when named here.
+    /// The ways to start a sign-in here. Empty allows every built-in method that existed before
+    /// <c>passkey</c> did, which is the same as it allowed then. <c>passkey</c> and a method a module
+    /// adds through <c>ISignInMethod</c> are allowed only when named here.
     /// </summary>
     public List<string> Methods { get; set; } = new();
 
@@ -184,7 +239,8 @@ public class TenantSignInPolicy
 
     /// <summary>Whether <paramref name="method"/> may start a sign-in here.</summary>
     public bool Allows(string method) =>
-        Methods.Count == 0 || Methods.Contains(method, StringComparer.OrdinalIgnoreCase);
+        Methods.Contains(method, StringComparer.OrdinalIgnoreCase)
+        || (Methods.Count == 0 && !string.Equals(method, Passkey, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether an emailed sign-in link may start a sign-in here. Links were gated by <c>otp</c> before
@@ -196,4 +252,30 @@ public class TenantSignInPolicy
     /// <summary>Whether <paramref name="method"/> is named in <see cref="Methods"/>. An empty list names nothing.</summary>
     public bool AllowsExplicitly(string method) =>
         Methods.Contains(method, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>An erase of a tenant that has started and not finished.</summary>
+public sealed class TenantErasure
+{
+    /// <summary>When the first call started.</summary>
+    public DateTime StartedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>The user who made the first call.</summary>
+    public Guid StartedBy { get; set; }
+
+    /// <summary>Set when the last commit of the erase went through. Null while it is under way.</summary>
+    public DateTime? CompletedAt { get; set; }
+
+    /// <summary>
+    /// People whose only membership was this tenant, counted before the memberships went. Their user
+    /// rows (email, password hash) are not removed, since a person is not a tenant's data, so this says
+    /// how many remain. Null until counted.
+    /// </summary>
+    public long? PeopleKept { get; set; }
+
+    /// <summary>Set once the whole-tenant CDN purge went out (or the tenant had no CDN purge set up).</summary>
+    public DateTime? CdnPurgedAt { get; set; }
+
+    /// <summary>Rows removed so far, by table. Counts only, never a row's content.</summary>
+    public Dictionary<string, long> Deleted { get; set; } = new();
 }

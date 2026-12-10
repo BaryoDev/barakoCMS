@@ -155,9 +155,12 @@ connector. One planned as an update that finds the connector deleted since answe
 telling the caller to plan again, and does not erase it. A test that finds the connector erased
 while the probe was out answers 404 and records nothing.
 
-The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. There is no
-automatic purge window yet; that waits for the retention primitive. Erasing a tenant is not built
-yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
+The audit log records `connector.deleted`, `connector.restored` and `connector.erased`. A connector
+deleted longer than `Retention:DeletedObjectDays` (30 days by default) is erased by a timed sweep, with
+its secrets, under the slug's lock and with a `connector.erased` row whose reason is `retention window`
+and whose actor is `retention`. A connector restored first is live and is not touched. `0` or less
+turns the sweep off. See [configuration.md](configuration.md#deleted-objects). Erasing a tenant is not
+built yet. When it is, it must erase its deleted connectors and their secrets with the live ones.
 
 **Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
 and sends through a deleted connector as if it were live. Erase what should stay gone before
@@ -454,7 +457,7 @@ from student where Number = @data.StudentNo select Email, BirthDate, Name limit 
 from invoiceLine where Invoice = @id order by createdAt select Product.Name, Qty, Price, Total limit 200
 ```
 
-- Clauses come in this order: `from`, `where` (joined with `and`, at most 10), `in <dateField>
+- Clauses come in this order: `from`, `where` (joined with `and`, at most 10), `without`, `in <dateField>
   <range>`, `group by`, `order by <field> [desc]`, `select`, `limit`. A range is `today`, `last7Days`,
   `last30Days`, `thisMonth`, `lastMonth`, `thisYear`, or `yyyy-MM-dd to yyyy-MM-dd`.
 - Operators are `=`, `!=`, `<`, `<=`, `>`, `>=` and `contains`. `contains` still matches the text
@@ -484,6 +487,56 @@ called `Status`, say), the type's field wins everywhere: in `select`, `order by`
 whether the query needs a value for the run. The system field of that name cannot be named then.
 `status` takes one status name (`Draft`, `Published`, `Archived` or `Scheduled`, any case). A list, a number or
 anything else is refused as not a status.
+
+## Entries nothing points at (`without`)
+
+A saved query can keep only the entries that no entry of another type points at, for example the
+teachers with no time entry on a day. It is one clause, `without`, and the database answers it in one
+statement (`NOT EXISTS`). Neither list is loaded.
+
+```
+from teacher without timeEntry.Teacher where Date = @data.Day select Name, Email limit 500
+```
+
+As JSON, next to the other parts of the query:
+
+```json
+{ "contentType": "teacher", "fields": ["Name"],
+  "without": { "contentType": "timeEntry", "field": "Teacher",
+               "filters": [{ "field": "Date", "op": "eq", "value": "2026-12-08" }] } }
+```
+
+- `without` names one other content type and the reference field on it that points at the queried
+  type. At most one `without` clause, and nothing else is joined: no fields of the other type come
+  back. `filters` on the other type are the same typed filters a query has (`eq`, `ne`, `lt`, `lte`,
+  `gt`, `gte`, `contains`, a parameter, and `id`, `status`, `createdAt`, `updatedAt` as in a step).
+  An entry of the other type that fails a filter does not count. In text, a `where` written after
+  `without` belongs to it, so the query's own `where` comes first.
+- Saving refuses, with a 400 that names what is wrong, an other type that does not exist or that the
+  saver may not read, a field that does not exist or that the saver may not read on every entry, a
+  field that is not a reference to the queried type, a filter on a field the saver may not read, and
+  read rules for the other type that depend on the entry (they cannot be checked in the database).
+  A reference field that holds a list works the same as one that holds one id.
+- Only the entries of the other type the reader may see are counted. Another tenant's entries, an
+  entry of a branch the reader does not hold, an entry whose sensitivity level the reader may not
+  see, and an entry the reader's read rules hide are treated as not there. So a row that comes back
+  tells the reader nothing about an entry they cannot read: a teacher whose only time entry is hidden
+  from the reader comes back as having none. Archived entries count like any status unless a filter
+  on `status` leaves them out, and an erased entry is gone.
+- The query runs as a user: the previewing user, or the user behind a workflow event. A run with no
+  reader at all, a request or a connector, refuses a query with `without`, and a Request step that
+  sends the rows of one is refused when the workflow is saved. A run by the system, such as a
+  scheduled step with no user behind it, reads as anonymous on both types: Public fields and
+  documents only, and the other type's Read rules are not applied, the same as the queried type is
+  read. An aggregate query cannot be saved with a `without`.
+- A reference is matched however it was stored: lower or upper case, with or without hyphens, or in
+  braces.
+- Times in a `createdAt` or `updatedAt` filter are UTC.
+- Cost: each page of a run scans the visible entries of the other type that pass its filters. On a
+  large type, filter it, for example with a date window.
+- Downgrading: a release before this one ignores `without` and returns every row, which answers the
+  opposite question. An older console that saves a query it loaded drops the clause the same way.
+  Remove or disable the saved queries that have a `without` before a downgrade.
 
 ## The Query workflow step
 
@@ -532,7 +585,54 @@ preview, and a request definition that names it reports the query as missing. It
 - Saving a query over a deleted slug replaces the deleted one, as a create after a delete always
   did.
 
-Restore and erase need the same capability as delete (`ManageQueries`). There is no automatic purge
-window yet; that waits for the retention primitive in #622. Roles and user groups behave the same
-way (docs/access-control.md), and so do connectors (above). Request definitions are still hard
-deletes.
+Restore and erase need the same capability as delete (`ManageQueries`). Saving, restoring and erasing
+one slug run one after another. A query deleted longer than `Retention:DeletedObjectDays` (30 days by
+default) is erased by the timed sweep, audited as `query.erased` with the reason `retention window`.
+Roles and user groups behave the same way (docs/access-control.md), and so do connectors (above) and
+request definitions (below).
+
+## Deleting a request definition
+
+`DELETE /api/requests/{slug}` marks the request deleted and answers 204 as it always did. It is
+kept, with its slug, through a restore window, and nothing runs it while it is deleted:
+
+- It is gone from `GET /api/requests` and `GET /api/requests/{slug}`, and the dry run answers 404.
+- A Request workflow step that names it fails with "No request definition with the slug ...", as
+  for a slug that never existed, and sends nothing. A collection sync that names it fails the same
+  way and fetches nothing, and saving a sync that names it is refused.
+- A workflow saved while the request is deleted is still checked as if the request were live: its
+  saver must be able to read each connector-granted field the request names, and the refusal says
+  "deleted request". A restore brings the request back under that workflow, so the check cannot wait
+  for it.
+- The configuration export and a plan or apply have no requests section, so there is nothing to
+  leave out of them.
+
+The routes, all behind `manage_requests`, the capability that deletes:
+
+- `GET /api/requests?deleted=true` lists them, with `deletedAt`. It is a filter on the list, as for
+  saved queries and connectors.
+- `POST /api/requests/{slug}/restore` brings one back. It checks again that the connector it names
+  exists and is live, and the rules a save applies to the stored values, as a save does. It answers
+  400 and leaves the request deleted when either fails, so a rule tightened while the request was
+  deleted is met at the restore. Restore answers 404 for a live request.
+- `DELETE /api/requests/{slug}/erase` removes a deleted request for good. A live request cannot be
+  erased in one call (404).
+
+A deleted request still holds its slug. Saving a request with that slug erases the deleted one in
+the same save, so a save after a delete answers as it always did and the new request has a new id.
+The erase is audited as `request.erased` with the reason `slug reused`.
+
+Save, delete, restore and erase of one slug take a lock on that tenant and slug and run one after
+another, so a save that arrives while a delete is committing reads the deleted request and creates
+a new one, and a restore never brings back what an erase just removed. A save and a restore also
+take the lock of the connector they name, after the request's own and before they read it, so a
+request cannot commit live naming a connector that was deleted at that moment.
+
+The audit log records `request.deleted`, `request.restored` and `request.erased`. A request deleted
+longer than `Retention:DeletedObjectDays` (30 days by default) is erased by the timed sweep under the
+slug's lock, audited as `request.erased` with the reason `retention window`. `0` or less turns the
+sweep off. See [configuration.md](configuration.md#deleted-objects).
+
+**Rolling back.** A release before this one does not know the deleted marker, so it lists, reads
+and runs a deleted request as if it were live. Erase what should stay gone before rolling back. No
+index is added, so there is no migration.

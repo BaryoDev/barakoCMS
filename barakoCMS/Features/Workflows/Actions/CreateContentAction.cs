@@ -20,13 +20,16 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// values, and no user stands behind the run. Sensitivity is asked of a caller with no roles, so a
 /// field above Public is dropped rather than written, which keeps a workflow from filling a field
 /// no ordinary caller may see. The entry is created by the empty user id, as other writes with no
-/// user are.
+/// user are. A run on the Schedule trigger of a workflow with a recorded saver is the exception: the
+/// entry is created by that user, whom the runner judged against their rights as they are now, and
+/// sensitivity is still asked of a caller with no roles.
 ///
 /// Retry safe. The new entry's id comes from the attempt's <c>IdempotencyKey</c>, which is the same
 /// on every rerun of one attempt. The run's own attempt record is committed apart from this
 /// action's write, so a rerun after the write but before the record finds the entry under that id
 /// and reports it again instead of creating a second one. A rule or validation refusal is
-/// permanent: the same values are refused on every retry.
+/// permanent: the same values are refused on every retry. A type with a field change running refuses
+/// every write until the change completes, so that refusal is retried.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Creates an entry with numbering, initial state and rules.",
@@ -43,7 +46,14 @@ internal sealed class CreateContentAction(
     public bool HonoursIdempotencyKey => true;
 
     /// <inheritdoc />
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         if (!parameters.TryGetValue("ContentType", out var type) || string.IsNullOrWhiteSpace(type))
             return WorkflowActionResult.PermanentFailure("ContentType is required.");
@@ -90,19 +100,13 @@ internal sealed class CreateContentAction(
         var code = branch is { } branchId ? await branchCodes.CodeOfAsync(branchId, ct) : null;
         using var _ = envelope.Use(branch, code);
 
-        var errors = await creator.CheckAsync(request, Guid.Empty, new DefaultHttpContext(), batch: null, ct);
+        var errors = await creator.CheckAsync(request, runAs ?? Guid.Empty, new DefaultHttpContext { User = ScheduledRunIdentity.PrincipalOf(runAs) }, batch: null, ct);
         if (errors.Count > 0)
-            return WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
+            return CheckRefusal(request, errors);
 
-        barakoCMS.Models.Content created;
-        try
-        {
-            created = await creator.StageAsync(request, Guid.Empty, batch: null, ct);
-        }
-        catch (ContentCreateRefusedException refused)
-        {
-            return WorkflowActionResult.PermanentFailure(refused.Message);
-        }
+        var (created, refusedStage) = await StageAsync(request, runAs, ct);
+        if (refusedStage is not null)
+            return refusedStage;
 
         try
         {
@@ -114,7 +118,46 @@ internal sealed class CreateContentAction(
             return WorkflowActionResult.Failure("The entry was created by another run of this attempt.");
         }
 
-        return await DoneAsync(created, type, ct);
+        return await DoneAsync(created!, type, ct);
+    }
+
+    /// <summary>
+    /// The refusal of the checks. A field change running on the type is the one that passes later, so
+    /// it is retried; every other is the same on each try.
+    /// </summary>
+    private static WorkflowActionResult CheckRefusal(ContentCreateRequest request, IReadOnlyList<string> errors) =>
+        request.Busy
+            ? WorkflowActionResult.Failure(ContentTypeBusyException.StepMessage(request.ContentType, string.Join(" ", errors)))
+            : WorkflowActionResult.PermanentFailure(request.RuleFailure ?? string.Join(" ", errors));
+
+    /// <summary>
+    /// Stages the entry. A refusal the same values meet on every retry is permanent and keeps the
+    /// words it was given: a number that does not fit, or a uniqueness rule another entry already
+    /// holds. Another write of the same values not yet finished is not, so it is thrown and retried.
+    /// </summary>
+    private async Task<(barakoCMS.Models.Content? Created, WorkflowActionResult? Refusal)> StageAsync(
+        ContentCreateRequest request, Guid? runAs, CancellationToken ct)
+    {
+        try
+        {
+            return (await creator.StageAsync(request, runAs ?? Guid.Empty, batch: null, ct), null);
+        }
+        catch (ContentTypeBusyException busy)
+        {
+            // The writer refuses while a field change runs on the type, as the checks do, and it ends the same way.
+            return (null, WorkflowActionResult.Failure(ContentTypeBusyException.StepMessage(request.ContentType, busy.Message)));
+        }
+        catch (ContentCreateRefusedException refused)
+        {
+            return (null, WorkflowActionResult.PermanentFailure(refused.Message));
+        }
+        catch (barakoCMS.Core.Interfaces.ContentUniquenessException refused) when (!refused.IsInProgress)
+        {
+            // This action's session is not saved after a refusal, and the runner records the outcome
+            // in a session of its own, so nothing staged here is committed. The text is the one the
+            // API answers 409 with: it names the rule and the type, and not the entry that holds the values.
+            return (null, WorkflowActionResult.PermanentFailure($"The {request.ContentType} entry was refused: {refused.Message}"));
+        }
     }
 
     private static Guid ResolveId(Dictionary<string, string> parameters) =>

@@ -78,7 +78,7 @@ internal static class EntryResponse
         return response;
     }
 
-    private static async Task SetETagAsync(
+    internal static async Task SetETagAsync(
         barakoCMS.Models.Content content,
         IQuerySession session,
         IContentSourcingPolicy sourcing,

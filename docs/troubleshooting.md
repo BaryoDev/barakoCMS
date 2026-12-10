@@ -254,6 +254,19 @@ route that names it. A `RateLimiting:Renderer:Key` is a secret of 32 characters 
 absent. The message gives the length, never the key. The full list of rate limit settings is in
 [configuration.md](configuration.md).
 
+### A device gate was registered after AddBarakoCMS
+
+Raised by `RendererAwareDeviceGate` at start, only when `RateLimiting:Renderer:Key` is set.
+
+<!-- source: barakoCMS/Infrastructure/Security/RendererAwareDeviceGate.cs -->
+```text
+RateLimiting:Renderer:Key is set, but the IDeviceGate that sign-in resolves is not the one barakoCMS
+```
+
+Something registered `IDeviceGate` after `AddBarakoCMS`, so sign-ins through a renderer would be
+judged by the renderer's address. Fix: register your device gate before `AddBarakoCMS`, or from a
+module, so barakoCMS wraps it.
+
 ## Database and modules
 
 ### No database connection string

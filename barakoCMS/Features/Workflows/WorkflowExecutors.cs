@@ -67,12 +67,16 @@ internal sealed class WorkflowExecutors(IEnumerable<IWorkflowExecutor> executors
     /// A run stored before executors existed has none and goes to the built-in runner, which is the
     /// only one that ever ran it.
     /// </remarks>
+    /// <remarks>
+    /// A parked run is due once its deadline has passed, and never on a null: a run stored before
+    /// waits existed has no parked status, so a null belongs only to Pending and Running.
+    /// </remarks>
     public static Expression<Func<WorkflowRun, bool>> DueFor(string executor, DateTimeOffset now) =>
         executor == BuiltIn
-            ? r => (r.Status == RunStatus.Pending || r.Status == RunStatus.Running)
-                && (r.NextDueAt == null || r.NextDueAt <= now)
+            ? r => (((r.Status == RunStatus.Pending || r.Status == RunStatus.Running) && (r.NextDueAt == null || r.NextDueAt <= now))
+                    || (r.Status == RunStatus.Parked && r.NextDueAt <= now))
                 && (r.Executor == null || r.Executor == BuiltIn)
-            : r => (r.Status == RunStatus.Pending || r.Status == RunStatus.Running)
-                && (r.NextDueAt == null || r.NextDueAt <= now)
+            : r => (((r.Status == RunStatus.Pending || r.Status == RunStatus.Running) && (r.NextDueAt == null || r.NextDueAt <= now))
+                    || (r.Status == RunStatus.Parked && r.NextDueAt <= now))
                 && r.Executor == executor;
 }

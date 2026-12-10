@@ -16,7 +16,8 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// It runs as the system and sets <c>SkipPermissionChecks</c>, so the transition permission, the
 /// read floor and field sensitivity on the values it sends are not asked. No user stands behind a
 /// run, and the workflow's author chose the move. The audit row names the system actor and says the
-/// permission checks were skipped.
+/// permission checks were skipped. A run on the Schedule trigger of a workflow with a recorded saver
+/// moves the entry as that user and skips nothing: the audit row names them and the checks are asked.
 ///
 /// The workflow names the type it moves in <c>ContentType</c>. The target id is usually templated
 /// from the entry that triggered the run, so a user who can edit that entry could point the field at
@@ -27,7 +28,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// again, so a rerun after the move committed but before the attempt was recorded changes nothing.
 /// A transition that ends where it starts is the one case this cannot tell, and it is always moved.
 /// A refusal by a rule, validation or a missing field is permanent. A conflict is retryable, since
-/// another writer may finish and leave the entry in the state the move starts from.
+/// another writer may finish and leave the entry in the state the move starts from. The one
+/// conflict that is not is a uniqueness rule another entry already holds the values of: that is
+/// permanent, and the run keeps the rule's words.
 /// </remarks>
 [WorkflowActionMetadata(
     Description = "Moves an entry through a named lifecycle transition.",
@@ -40,7 +43,14 @@ internal sealed class TransitionAction(IDocumentSession session, IContentTransit
     public string Type => "Transition";
 
     /// <inheritdoc />
-    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
+        RunAsync(parameters, content, null, ct);
+
+    /// <inheritdoc />
+    public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
+        RunAsync(context.Parameters, context.Content, context.RunAs, ct);
+
+    private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         if (!parameters.TryGetValue("Transition", out var name) || string.IsNullOrWhiteSpace(name))
             return WorkflowActionResult.PermanentFailure("Transition is required.");
@@ -91,15 +101,21 @@ internal sealed class TransitionAction(IDocumentSession session, IContentTransit
         if (refusal is not null)
             return WorkflowActionResult.PermanentFailure(refusal);
 
+        // A run on a clock acts as its saver, who is held to the transition right, the read floor and
+        // the type's own rules by the transitioner as a person's request is. Every other run acts as
+        // the system on the authority of whoever saved the workflow.
         var result = await transitioner.TransitionAsync(
-            target, name, ContentTransitionActor.ForSystem("workflow"),
-            new ContentTransitionOptions { Data = data, SkipPermissionChecks = true }, ct);
+            target, name, runAs is { } user ? ContentTransitionActor.ForUser(user) : ContentTransitionActor.ForSystem("workflow"),
+            new ContentTransitionOptions { Data = data, SkipPermissionChecks = runAs is null }, ct);
 
         var message = result.Errors.FirstOrDefault() ?? "The transition was refused.";
         return result.Outcome switch
         {
             ContentTransitionOutcome.Transitioned => WorkflowActionResult.Success(
                 Outputs(target, result.FromState, result.ToState, skipped: false)),
+            // A conflict a retry cannot clear, a uniqueness rule another entry holds the values of,
+            // ends at once with the rule's words, which name the rule and the type and nothing else.
+            ContentTransitionOutcome.Conflict when result.Permanent => WorkflowActionResult.PermanentFailure(message),
             ContentTransitionOutcome.Conflict => WorkflowActionResult.Failure(message),
             _ => WorkflowActionResult.PermanentFailure(message),
         };

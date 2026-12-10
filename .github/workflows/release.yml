@@ -907,14 +907,14 @@ jobs:
         run: |
           for i in $(seq 1 20); do
             code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 \
-              https://playground.baryo.dev/barakocms-api/api/schemas || true)
+              https://playground.baryo.dev/barakocms-api/api/content-types || true)
             if [ "$code" = "401" ]; then
               echo "playground API routed and refused an anonymous caller after ${i} attempt(s)"
               break
             fi
             sleep 3
           done
-          [ "${code:-}" = "401" ] || { echo "playground did not return 401 (last: ${code:-none}); 404 means routing is down, 200 means /api/schemas lost its role check" >&2; exit 1; }
+          [ "${code:-}" = "401" ] || { echo "playground did not return 401 (last: ${code:-none}); 404 means routing is down, 200 means /api/content-types lost its role check" >&2; exit 1; }
 
       # Read-only smoke on the public demo (no writes — no SMOKE_WRITE, no creds), so we confirm the
       # app is live and its DB reachable without leaving test content on playground.

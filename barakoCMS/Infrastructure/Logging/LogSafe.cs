@@ -26,6 +26,46 @@ internal static class LogSafe
 {
     public const int MaxLength = 256;
 
+    /// <summary>
+    /// A request path, safe to log. The id in a workflow callback address is the credential for one send,
+    /// so that segment is written as <c>{id}</c> and the tenant is kept. Anything else is
+    /// <see cref="Value"/>.
+    /// </summary>
+    /// <remarks>
+    /// This covers this application's own log lines. A reverse proxy's access log still holds the whole
+    /// path, so an operator treats it like any other secret in a URL.
+    /// </remarks>
+    public static string Path(string? path) => Value(MaskCallback(path));
+
+    private const string CallbackPrefix = "/api/workflow-callbacks/";
+
+    /// <summary>
+    /// Whether a path holds the workflow callback route as path segments, in any casing, at its start or
+    /// after a path base (<c>/base/api/workflow-callbacks/...</c>, which is what the hosting scope's
+    /// <c>RequestPath</c> is).
+    /// </summary>
+    public static bool IsCallbackPath(string? path) =>
+        path is not null && path.AsSpan().IndexOf(CallbackPrefix, StringComparison.OrdinalIgnoreCase) >= 0;
+
+    /// <summary>
+    /// The path with the id of a callback address written as <c>{id}</c> and the route in lower case,
+    /// whatever comes before the route kept. A path with no callback address is returned as it came,
+    /// the same string, with no other change and no allocation.
+    /// </summary>
+    public static string? MaskCallback(string? path)
+    {
+        if (path is null) return null;
+
+        var at = path.AsSpan().IndexOf(CallbackPrefix, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return path;
+
+        var rest = path.AsSpan(at + CallbackPrefix.Length);
+        var slash = rest.IndexOf('/');
+        var tenant = slash < 0 ? string.Empty : rest[..slash].ToString() + "/";
+
+        return string.Concat(path.AsSpan(0, at), CallbackPrefix, tenant, "{id}");
+    }
+
     /// <summary>Strips control characters and caps the length.</summary>
     public static string Value(string? value)
     {

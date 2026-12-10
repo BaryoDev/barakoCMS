@@ -54,6 +54,8 @@
   <ItemGroup Label="Security">
     <PackageVersion Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageVersion Include="DnsClient" Version="1.8.0" />
+    <!-- WebAuthn (passkey) verification, MIT. The core library only, not Fido2.AspNet, which brings its own session and cookie wiring. -->
+    <PackageVersion Include="Fido2" Version="4.3.3" />
     <PackageVersion Include="IdentityModel" Version="7.0.0" />
     <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
     <PackageVersion Include="Otp.NET" Version="1.4.1" />

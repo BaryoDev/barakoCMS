@@ -24,7 +24,7 @@ refuses() { ! "$@" >/dev/null 2>&1; }
 
 echo "OpenAPI release check"
 GOOD="$WORK/good.json"
-printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/schemas":{}}}\n' > "$GOOD"
+printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/content-types":{}}}\n' > "$GOOD"
 runs bash scripts/openapi-release-check.sh "$GOOD"; check "a document with paths and the delivery path passes" $?
 runs bash scripts/openapi-release-check.sh "$GOOD" "$GOOD"; check "a document identical to the baseline passes" $?
 : > "$WORK/empty.json"
@@ -38,15 +38,15 @@ echo '[1,2]' > "$WORK/array.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/array.json"; check "a JSON array fails" $?
 echo 'not json' > "$WORK/text.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/text.json"; check "text that is not JSON fails" $?
-echo '{"paths":{"/api/schemas":{}}}' > "$WORK/nopublic.json"
+echo '{"paths":{"/api/content-types":{}}}' > "$WORK/nopublic.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/nopublic.json"; check "a document without /api/public/{type} fails" $?
-printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/schemas":{},"/api/new":{}}}\n' > "$WORK/changed.json"
+printf '{"openapi":"3.0.0","paths":{"/api/public/{type}":{},"/api/content-types":{},"/api/new":{}}}\n' > "$WORK/changed.json"
 refuses bash scripts/openapi-release-check.sh "$WORK/changed.json" "$GOOD"; check "a document that differs from the baseline fails" $?
 # An addition the baseline does not list is the case a pull request produces. It must fail, and the
 # message must name the command that refreshes the baseline.
 msg="$(bash scripts/openapi-release-check.sh "$WORK/changed.json" "$GOOD" 2>&1 || true)"
-printf '%s' "$msg" | grep -qF 'bash scripts/openapi-fetch.sh'; check "an addition missing from the baseline fails, naming the refresh command" $?
-printf '%s' "$msg" | grep -qF '/api/new'; check "the failure shows the added path" $?
+printf '%s' "$msg" | grep -F 'bash scripts/openapi-fetch.sh' >/dev/null; check "an addition missing from the baseline fails, naming the refresh command" $?
+printf '%s' "$msg" | grep -F '/api/new' >/dev/null; check "the failure shows the added path" $?
 
 echo "Production bundle"
 SRC="$WORK/src"
@@ -62,21 +62,21 @@ runs bash scripts/release-assets-check.sh 9.8.7 "$WORK/out"; check "the read-bac
 mkdir "$WORK/out2"
 runs bash "$SRC/scripts/build-prod-bundle.sh" 9.8.7 "$WORK/out2"
 cmp -s "$WORK/out/SHA256SUMS" "$WORK/out2/SHA256SUMS"; check "building twice gives the same sum" $?
-tar -tzf "$WORK/out/barako-cms-prod-9.8.7.tar.gz" | grep -qx 'barako-cms-prod-9.8.7/scripts/backup-cron.sh'; check "the archive carries the backup script" $?
-tar -xzOf "$WORK/out/barako-cms-prod-9.8.7.tar.gz" barako-cms-prod-9.8.7/docker-compose.prod.yml | grep -qF '${BARAKO_TAG:-9.8.7}'; check "the compose file defaults BARAKO_TAG to the version" $?
+tar -tzf "$WORK/out/barako-cms-prod-9.8.7.tar.gz" | grep -x 'barako-cms-prod-9.8.7/scripts/backup-cron.sh' >/dev/null; check "the archive carries the backup script" $?
+tar -xzOf "$WORK/out/barako-cms-prod-9.8.7.tar.gz" barako-cms-prod-9.8.7/docker-compose.prod.yml | grep -F '${BARAKO_TAG:-9.8.7}' >/dev/null; check "the compose file defaults BARAKO_TAG to the version" $?
 grep -qF '${BARAKO_TAG:?' "$REPO/docker-compose.prod.yml"; check "the repository's compose file still requires BARAKO_TAG" $?
 bundled_compose="$(tar -xzOf "$WORK/out/barako-cms-prod-9.8.7.tar.gz" barako-cms-prod-9.8.7/docker-compose.prod.yml)"
 bundled_env="$(tar -xzOf "$WORK/out/barako-cms-prod-9.8.7.tar.gz" barako-cms-prod-9.8.7/.env.prod.example)"
-! printf '%s' "$bundled_compose" | grep -qF 'BARAKO_TAG is required'; check "the bundle's compose file does not say BARAKO_TAG is required" $?
-printf '%s' "$bundled_compose" | grep -qF 'defaults to the release this bundle came from'; check "the bundle's compose file says the tag defaults to its release" $?
-! printf '%s' "$bundled_env" | grep -qF 'Pin it'; check "the bundle's env example does not tell people to pin a tag it defaults" $?
-printf '%s' "$bundled_env" | grep -qF 'defaults to the release it came from'; check "the bundle's env example says the tag defaults to its release" $?
+! printf '%s' "$bundled_compose" | grep -F 'BARAKO_TAG is required' >/dev/null; check "the bundle's compose file does not say BARAKO_TAG is required" $?
+printf '%s' "$bundled_compose" | grep -F 'defaults to the release this bundle came from' >/dev/null; check "the bundle's compose file says the tag defaults to its release" $?
+! printf '%s' "$bundled_env" | grep -F 'Pin it' >/dev/null; check "the bundle's env example does not tell people to pin a tag it defaults" $?
+printf '%s' "$bundled_env" | grep -F 'defaults to the release it came from' >/dev/null; check "the bundle's env example says the tag defaults to its release" $?
 printf '%s\n' "$bundled_env" | grep -xF 'COMPOSE_PROJECT_NAME=barako-cms' >/dev/null; check "the bundle's env example fixes the compose project name" $?
 NAME_LINE='name: "${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME in .env: barako-cms for a bundle install, or the old project name for a stack started from a checkout}"'
 printf '%s\n' "$bundled_compose" | grep -xF "$NAME_LINE" >/dev/null; check "the bundle's compose file requires COMPOSE_PROJECT_NAME in a top-level name: line" $?
 ! grep -q '^name:' "$REPO/docker-compose.prod.yml"; check "the repository's compose file has no top-level name: line" $?
-printf '%s' "$bundled_env" | grep -qF 'a value in .env wins over the compose default'; check "the bundle's env example says a BARAKO_TAG in .env wins over the default" $?
-printf '%s' "$bundled_env" | grep -qF 'set BARAKO_TAG in .env to the new version'; check "the bundle's env example says to set BARAKO_TAG to the new version on upgrade" $?
+printf '%s' "$bundled_env" | grep -F 'a value in .env wins over the compose default' >/dev/null; check "the bundle's env example says a BARAKO_TAG in .env wins over the default" $?
+printf '%s' "$bundled_env" | grep -F 'set BARAKO_TAG in .env to the new version' >/dev/null; check "the bundle's env example says to set BARAKO_TAG to the new version on upgrade" $?
 grep -qF 'set COMPOSE_PROJECT_NAME in .env' "$REPO/scripts/prod-bundle-check.sh"; check "prod-bundle-check.sh asserts the missing-name message" $?
 grep -qF 'Pin it' "$REPO/.env.prod.example"; check "the repository's env example keeps its own wording" $?
 refuses bash scripts/release-assets-check.sh 9.8.7 "$WORK/out" --download-typo x; check "an unknown third argument fails" $?
@@ -104,7 +104,7 @@ repack() { # label, 1 to drop the name: line from the compose file
 repack keep 0 >/dev/null; check "the read-back passes a repacked bundle that keeps the name: line (control)" $?
 msg="$(repack drop 1)"; rc=$?
 [ "$rc" != 0 ]; ok=$?; check "the read-back fails a bundle whose compose file has no name: line" "$ok"
-printf '%s' "$msg" | grep -qF 'top-level name: line'; check "the failure names the missing name: line" $?
+printf '%s' "$msg" | grep -F 'top-level name: line' >/dev/null; check "the failure names the missing name: line" $?
 
 # The line has to do its job in compose itself: a missing COMPOSE_PROJECT_NAME stops compose with
 # the message, and the name is barako-cms when it is set, with the secrets file added too. This is
@@ -117,7 +117,7 @@ if docker compose version >/dev/null 2>&1; then
   grep -v '^COMPOSE_PROJECT_NAME=' "$cdir/.env" > "$cdir/no-name.env"
   nn_out="$(cd "$cdir" && env -u COMPOSE_PROJECT_NAME docker compose --env-file no-name.env -f docker-compose.prod.yml config 2>&1)"; rc=$?
   [ "$rc" != 0 ]; ok=$?; check "compose refuses the bundle when .env has no COMPOSE_PROJECT_NAME" "$ok"
-  printf '%s' "$nn_out" | grep -qF 'set COMPOSE_PROJECT_NAME in .env'; check "compose prints the message that names the variable" $?
+  printf '%s' "$nn_out" | grep -F 'set COMPOSE_PROJECT_NAME in .env' >/dev/null; check "compose prints the message that names the variable" $?
   nm="$(cd "$cdir" && env -u COMPOSE_PROJECT_NAME docker compose --env-file .env -f docker-compose.prod.yml config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')"
   [ "$nm" = barako-cms ]; ok=$?; check "compose resolves the project name to barako-cms from .env" "$ok"
   nm="$(cd "$cdir" && env -u COMPOSE_PROJECT_NAME SECRETS_AS_FILES=true docker compose --env-file .env -f docker-compose.prod.yml -f docker-compose.secrets.yml config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')"
@@ -140,7 +140,7 @@ assert t.count(old) == 1
 open(p, "w").write(t.replace(old, old + "      - ./extra.conf:/etc/extra.conf:ro\n"))
 PY
 msg="$(bash "$SRC/scripts/build-prod-bundle.sh" 9.8.7 "$WORK/out4" 2>&1 || true)"
-printf '%s' "$msg" | grep -qF 'mounts ./extra.conf and the bundle does not carry it'; check "a mount the bundle does not carry fails the build, naming it" $?
+printf '%s' "$msg" | grep -F 'mounts ./extra.conf and the bundle does not carry it' >/dev/null; check "a mount the bundle does not carry fails the build, naming it" $?
 cp "$SRC/docker-compose.prod.yml.orig" "$SRC/docker-compose.prod.yml"
 python3 - "$SRC/docker-compose.prod.yml" <<'PY'
 import sys

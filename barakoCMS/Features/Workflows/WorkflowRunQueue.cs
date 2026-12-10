@@ -115,9 +115,28 @@ internal interface IWorkflowRunQueue
     WorkflowRun StageManual(
         WorkflowDefinition workflow, barakoCMS.Models.Content content, Guid? runId, Guid? startedBy);
 
+    /// <summary>
+    /// Stages, and commits, one run of a chosen workflow for each of these entries, under the ids it
+    /// is given, and skips every run that is already there.
+    /// </summary>
+    /// <remarks>
+    /// The ids are the caller's, so asking for the same runs again stages none of them and says how
+    /// many it found. A run another writer inserted between the check and the save is skipped the
+    /// same way, and the others in the batch are still saved. The caller has checked the workflow is
+    /// on and each entry matches its conditions, as <see cref="StageManual"/> leaves to its caller.
+    /// A parent run that acts as a user hands that user on in <paramref name="runAs"/>, so each staged
+    /// run is judged against the user's rights for its own steps, as the parent is for its.
+    /// </remarks>
+    Task<StagedRuns> StageFanOutAsync(
+        WorkflowDefinition workflow, IReadOnlyList<(barakoCMS.Models.Content Entry, Guid RunId)> entries,
+        string triggerKey, CancellationToken ct, Guid? runAs = null);
+
     /// <summary>Whether any workflow fires on this event for this content type.</summary>
     Task<bool> ListensAsync(string contentType, string eventType, CancellationToken ct);
 }
+
+/// <summary>What <see cref="IWorkflowRunQueue.StageFanOutAsync"/> did: runs it added, and runs it found already stored.</summary>
+internal readonly record struct StagedRuns(int Staged, int AlreadyThere);
 
 internal sealed class WorkflowRunQueue(
     IDocumentSession session, ILogger<WorkflowRunQueue> logger, WorkflowMetrics metrics) : IWorkflowRunQueue
@@ -296,6 +315,34 @@ internal sealed class WorkflowRunQueue(
         return run;
     }
 
+    public async Task<StagedRuns> StageFanOutAsync(
+        WorkflowDefinition workflow, IReadOnlyList<(barakoCMS.Models.Content Entry, Guid RunId)> entries,
+        string triggerKey, CancellationToken ct, Guid? runAs = null)
+    {
+        var wanted = entries.DistinctBy(e => e.RunId).ToList();
+        if (wanted.Count == 0) return default;
+
+        // An optimisation, not what makes a repeat safe: a repeat of a step that already staged
+        // everything would reach the same counts through the insert below, after a failed save and
+        // one insert at a time. Looked up first, it inserts nothing. The insert below still absorbs a
+        // run that appears after this read, and is what the counts rest on.
+        var ids = wanted.Select(e => e.RunId).ToArray();
+        var there = (await session.Query<WorkflowRun>().Where(r => r.Id.IsOneOf(ids)).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
+
+        // Sequence zero, as for a manual start: no stored event caused these runs.
+        var runs = wanted.Where(e => !there.Contains(e.RunId)).Select(e =>
+        {
+            var run = NewRun(workflow, e.Entry.Id, e.Entry.ContentType, WorkflowEvents.Manual, eventSequence: 0, e.RunId);
+            run.TriggerKey = triggerKey;
+            run.RunAsUserId = runAs;
+            return run;
+        }).ToList();
+
+        var queued = await InsertRunsAsync(runs, ct);
+        metrics.Queued(WorkflowEvents.Manual, queued, session.TenantId);
+        return new StagedRuns(queued, wanted.Count - queued);
+    }
+
     public async Task<bool> EnqueueScheduledAsync(
         WorkflowDefinition workflow, barakoCMS.Models.Content content, string triggerKey, CancellationToken ct)
     {
@@ -366,7 +413,7 @@ internal sealed class WorkflowRunQueue(
                 // edited it is not expecting to have rewritten yesterday's outbox.
                 Parameters = new Dictionary<string, string>(actions[i].Parameters ?? []),
                 Label = actions[i].Label,
-                OnFailure = actions[i].OnFailure ?? WorkflowFailurePolicy.Continue,
+                OnFailure = Actions.WaitAction.PolicyOf(actions[i]),
                 Capture = actions[i].Capture is { } capture ? [.. capture] : [],
                 Compensate = actions[i].Compensate is { } undo
                     ? new WorkflowCompensation { Type = undo.Type, Parameters = new Dictionary<string, string>(undo.Parameters ?? []) }

@@ -70,7 +70,7 @@ python3 scripts/test-shards.py --shard 1 --of 4 --listing "$work/stray.txt" >/de
 grep -v '^Discovered' "$work/full.txt" > "$work/nocount.txt"
 python3 scripts/test-shards.py --shard 1 --of 4 --listing "$work/nocount.txt" >/dev/null 2>&1; [ $? -ne 0 ]; expect "a listing without a Discovered count fails" $?
 { cat "$work/full.txt"; printf '  BarakoCMS.Tests.Outer+Inner.Nested_test\n'; } | sed 's/^Discovered 900 /Discovered 901 /' > "$work/nested.txt"
-python3 scripts/test-shards.py --shard 1 --of 1 --listing "$work/nested.txt" | grep -qx 'BarakoCMS.Tests.Outer+Inner'; expect "a nested class keeps its plus sign" $?
+python3 scripts/test-shards.py --shard 1 --of 1 --listing "$work/nested.txt" | grep -x 'BarakoCMS.Tests.Outer+Inner' >/dev/null; expect "a nested class keeps its plus sign" $?
 
 # Balancing by recorded durations. A file naming some classes, skewed so a hash split would be uneven.
 python3 - "$work/durations.json" <<'PY'

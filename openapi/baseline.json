@@ -1005,6 +1005,171 @@
         ],
         "type": "object"
       },
+      "BarakoCMSFeaturesAccountsAggregateRequest": {
+        "additionalProperties": false,
+        "description": "The aggregate spec of a saved query (POST /api/queries), run over every tenant of an\naccount. Grouping, measures, filters and range mean what they mean there.",
+        "properties": {
+          "contentType": {
+            "description": "A content type the account owns.",
+            "maxLength": 128,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryFilter"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "from": {
+            "description": "First day of the range, yyyy-MM-dd, as for a saved query's run.",
+            "nullable": true,
+            "type": "string"
+          },
+          "groupBy": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryGroup"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryMeasure"
+            },
+            "nullable": false,
+            "type": "array"
+          },
+          "range": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryRange"
+              }
+            ]
+          },
+          "tenants": {
+            "description": "Handles of the tenants to read, when the account has more than\nMaxTenants. Omit it to read every tenant of the account.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "to": {
+            "description": "Last day of the range, yyyy-MM-dd.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentType",
+          "measures"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAccountsAggregateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "complete": {
+            "description": "True when at least one tenant ran and every tenant asked for did. False when a tenant is listed as skipped or refused, the totals leave it out, or Notes is not empty.",
+            "type": "boolean"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "maxRowsPerTenant": {
+            "description": "The most rows one tenant returns.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxTenants": {
+            "description": "The most tenants one run reads.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "notes": {
+            "description": "Anything else that makes the totals incomplete, such as a total too large to report.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "description": "One row per group and tenant, or one per tenant when the spec groups on nothing. The tenant is on every row.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateTenantRow"
+            },
+            "type": "array"
+          },
+          "tenants": {
+            "description": "One entry per tenant asked for, whether it ran or not.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateTenantResult"
+            },
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": {},
+            "description": "Every measure over the tenants that ran, ignoring the grouping.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAccountsAggregateTenantResult": {
+        "additionalProperties": false,
+        "description": "How one tenant went.",
+        "properties": {
+          "groups": {
+            "description": "How many groups the tenant has.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why the tenant was skipped or refused, or null when it ran.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rowsOmitted": {
+            "description": "Groups past the per-tenant row bound. They are in the tenant's totals and not in Rows.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "description": "ok, skipped (not read, see Reason) or refused (the aggregate refused the spec for this tenant).",
+            "type": "string"
+          },
+          "tenant": {
+            "description": "The tenant's handle.",
+            "type": "string"
+          },
+          "totals": {
+            "additionalProperties": {},
+            "description": "Every measure over the tenant's whole set, ignoring the grouping.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAccountsAggregateTenantRow": {
+        "additionalProperties": false,
+        "properties": {
+          "tenant": {
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {},
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesAccountsBrandingResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1639,6 +1804,11 @@
       "BarakoCMSFeaturesAuthLoginResponse": {
         "additionalProperties": false,
         "properties": {
+          "approvalChallenge": {
+            "description": "On device approval, a random value that goes with the emailed code. Send it back as\napprovalChallenge to /api/auth/otp/verify. A tenant that does not allow sign-in codes\nspends the approval code only with it, so the mailbox alone is not enough. Returned only\nafter the correct password was supplied, and never stored: the server keeps its hash.",
+            "nullable": true,
+            "type": "string"
+          },
           "email": {
             "description": "On device approval, the account's email \u2014 where the OTP was sent \u2014 so the client can complete\n/api/auth/otp/verify. Only returned after the correct password was supplied.",
             "nullable": true,
@@ -1661,6 +1831,14 @@
           "mfaEnrollmentRequired": {
             "description": "The account holds a role that requires MFA and has not set it up. The token works only for\n/api/auth/mfa/setup, /enable, /status, refresh and logout until it does.",
             "type": "boolean"
+          },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken: totp (a code from the authenticator\napp, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one\nhere, passkey (at /api/auth/mfa/passkey/start and /finish). Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "refreshToken": {
             "type": "string"
@@ -1706,6 +1884,14 @@
           "mfaChallengeToken": {
             "nullable": true,
             "type": "string"
+          },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken: totp (a code from the authenticator\napp, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one\nhere, passkey (at /api/auth/mfa/passkey/start and /finish). Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "refreshToken": {
             "type": "string"
@@ -1791,6 +1977,55 @@
         "properties": {
           "message": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthMfaPasskeyFinishMfaPasskeyFinishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "challengeToken": {
+            "description": "The same challenge token the start call was given. A passkey started for another pending sign-in does not finish this one.",
+            "maxLength": 8192,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          },
+          "credential": {
+            "description": "What navigator.credentials.get returned, as its toJSON() gives it."
+          }
+        },
+        "required": [
+          "challengeToken"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "challengeToken": {
+            "description": "The challenge token the first factor returned with requiresMfa.",
+            "maxLength": 8192,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "challengeToken"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "description": "When the challenge stops being accepted.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "description": "The WebAuthn request options, to pass to navigator.credentials.get as publicKey. They list the user's own passkeys only."
           }
         },
         "type": "object"
@@ -1895,6 +2130,11 @@
       "BarakoCMSFeaturesAuthOtpOtpVerifyRequest": {
         "additionalProperties": false,
         "properties": {
+          "approvalChallenge": {
+            "description": "The approvalChallenge the password sign-in returned with a device approval code. A\ntenant that does not allow sign-in codes spends an approval code only with it. Optional on a\ntenant that does, where a challenge that is sent must still match.",
+            "nullable": true,
+            "type": "string"
+          },
           "code": {
             "type": "string"
           },
@@ -1915,6 +2155,14 @@
             "nullable": true,
             "type": "string"
           },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken: totp (a code from the authenticator\napp, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one\nhere, passkey (at /api/auth/mfa/passkey/start and /finish). Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
           "refreshToken": {
             "type": "string"
           },
@@ -1928,6 +2176,163 @@
           },
           "token": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysDeleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "currentPassword": {
+            "description": "The account's password, in a JSON body, for an account that has one and no MFA. The same proof\nas adding a passkey: an account with MFA sends a step-up token in X-Step-Up instead, and\none with neither must have signed in a few minutes ago.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysListRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsPaginatedRequest"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object"
+          }
+        ]
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyRegisterFinishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "description": "What navigator.credentials.create returned, as its toJSON() gives it."
+          },
+          "name": {
+            "description": "The name the user gives the passkey, up to 64 characters.",
+            "maxLength": 64,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "currentPassword": {
+            "description": "The account's password, for an account that has one and no MFA. An account with MFA sends a\nstep-up token in X-Step-Up instead, and one with neither must have signed in a few minutes ago.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "description": "When the challenge stops being accepted.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "description": "The WebAuthn creation options, to pass to navigator.credentials.create as publicKey."
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "description": "What navigator.credentials.get returned, as its toJSON() gives it."
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiry": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mfaChallengeToken": {
+            "nullable": true,
+            "type": "string"
+          },
+          "mfaEnrollmentRequired": {
+            "description": "True when the tenant requires MFA and this account has not enrolled. The token is limited to enrolment.",
+            "type": "boolean"
+          },
+          "mfaMethods": {
+            "description": "The second factors that can answer MfaChallengeToken. Always totp alone here: the passkey\nthat just signed in cannot be the second factor too. Set with RequiresMfa.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "refreshTokenExpiry": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requiresMfa": {
+            "description": "True when the passkey was good but the account has MFA enabled: no tokens are issued and the\nclient finishes at /api/auth/mfa/verify with MfaChallengeToken.",
+            "type": "boolean"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesAuthPasskeysSignInStartPasskeySignInStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "description": "When the challenge stops being accepted.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "options": {
+            "description": "The WebAuthn request options, to pass to navigator.credentials.get as publicKey."
           }
         },
         "type": "object"
@@ -5979,6 +6384,132 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesModulesListModuleScreenActionSummary": {
+        "additionalProperties": false,
+        "description": "One call a screen offers: a method and a path under the module's own route prefix.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenFieldSummary": {
+        "additionalProperties": false,
+        "description": "One field on a screen. Label is null when the console should use the name.",
+        "properties": {
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenSeriesSummary": {
+        "additionalProperties": false,
+        "description": "One series a chart plots. Label and Unit are null when the console should use the field's label and show no unit.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenSummary": {
+        "additionalProperties": false,
+        "description": "One console screen a caller may see: its kind and the parameters the console renders it from.",
+        "properties": {
+          "actions": {
+            "description": "The calls a person can make from the screen.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenActionSummary"
+            },
+            "type": "array"
+          },
+          "chartType": {
+            "description": "ChartType of a chart, else null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "contentType": {
+            "description": "ContentType, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields, by field type registry name.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenFieldSummary"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "Kind.",
+            "type": "string"
+          },
+          "order": {
+            "description": "The position among the screens this caller sees, 0 to n-1 in array order. Not the declared\nOrder, so a gap does not show a hidden screen.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "route": {
+            "description": "Route, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "series": {
+            "description": "The series of a chart, empty for any other kind.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSeriesSummary"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "description": "Slug.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title, trimmed.",
+            "type": "string"
+          },
+          "totalsFields": {
+            "description": "The fields of a table the route returns a total for, empty for any other kind.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "xField": {
+            "description": "XField of a chart, else null.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesModulesListModuleSummary": {
         "additionalProperties": false,
         "description": "What core will say about a module: the name it registered under, the module contract version it\ndeclared, whether the enabled list let it run, and what the schema preflight found for it.\nNothing else is safe to publish here, because everything else a module knows is about the\ndeployment rather than about the module.",
@@ -6038,6 +6569,13 @@
           "schemaState": {
             "description": "One of ModuleSchemaState: ready when the preflight found\nnothing the store would refuse, needs-migration when the module wanted a change to an\nexisting object, unknown when the preflight did not run for it (switched off, or the\nmodule is not enabled).",
             "type": "string"
+          },
+          "screens": {
+            "description": "The console screens the module declared and core accepted, and only those whose capability the\ncaller holds, ordered by their declared position. Empty when the module is not enabled or declares none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSummary"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -6923,6 +7461,15 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "without": {
+            "description": "Leaves out the entries an entry of another type points at, or null.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryWithout"
+              }
+            ]
           }
         },
         "type": "object"
@@ -7031,9 +7578,18 @@
             "type": "string"
           },
           "text": {
-            "description": "The query written as text, for example from student where Number = @data.StudentNo select Email limit 1.\nGiven instead of the content type, filters, sort, fields, limit, range, groups and measures,\nand never with them.",
+            "description": "The query written as text, for example from student where Number = @data.StudentNo select Email limit 1.\nGiven instead of the content type, filters, sort, fields, limit, range, groups, measures\nand without, and never with them.",
             "nullable": true,
             "type": "string"
+          },
+          "without": {
+            "description": "Leaves out the entries an entry of another type points at. A query that returns rows only.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsQueryWithout"
+              }
+            ]
           }
         },
         "type": "object"
@@ -7152,6 +7708,10 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesRequestsDryRunRequestQuery": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSFeaturesRequestsDryRunResponse": {
         "additionalProperties": false,
         "description": "What would be sent, without sending it.",
@@ -7187,6 +7747,18 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesRequestsListRequestsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A request list. deleted=true lists the deleted requests instead of the live ones.",
+            "type": "object"
+          }
+        ]
+      },
       "BarakoCMSFeaturesRequestsRequestResponse": {
         "additionalProperties": false,
         "description": "A request definition as the API describes it.",
@@ -7203,6 +7775,12 @@
           },
           "createdAt": {
             "format": "date-time",
+            "type": "string"
+          },
+          "deletedAt": {
+            "description": "When the request was deleted. Null on a live request, which is every one but those the deleted list returns.",
+            "format": "date-time",
+            "nullable": true,
             "type": "string"
           },
           "headerTemplates": {
@@ -8073,7 +8651,7 @@
       },
       "BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse": {
         "additionalProperties": false,
-        "description": "The caller's own tenant's mail override. There is no field that could hold the API key.",
+        "description": "A tenant's mail override. There is no field that could hold the API key.",
         "properties": {
           "apiKeySet": {
             "type": "boolean"
@@ -8519,6 +9097,93 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesTenantsEmailSetTenantEmailRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "description": "Null leaves the stored key alone; empty clears it, so the host default applies again.",
+            "maxLength": 2048,
+            "minLength": 0,
+            "nullable": true,
+            "type": "string"
+          },
+          "fromAddress": {
+            "description": "Null leaves it alone; empty clears it, so the host default applies again.",
+            "maxLength": 320,
+            "minLength": 0,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsEmailTenantEmailHandleRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsEraseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "The handle again, typed by the caller, so a wrong route is not enough to erase a tenant.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsEraseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "description": "True when every row is gone and only the tenant's tombstone is left. False means call again.",
+            "type": "boolean"
+          },
+          "deleted": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Rows removed so far, across every call, by table. Counts only.",
+            "type": "object"
+          },
+          "failedFiles": {
+            "description": "Ids of files whose bytes could not be removed. Their records stay and the next call tries them again.",
+            "items": {
+              "format": "guid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "peopleKept": {
+            "description": "People whose only membership was this tenant. The erase leaves their user row (email, password hash)\nwhere it is, so this is how many people it did not remove. Null before they were counted.",
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "On an incomplete call, the tables that still hold rows or were not reached.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What did not stop the erase and an operator should know, such as a CDN purge that failed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesTenantsExportRequest": {
         "additionalProperties": false,
         "type": "object"
@@ -8744,6 +9409,55 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesTenantsSiteModeSetSiteModeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "Live, Holding or Private.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The event-sourced entry's stream version, as PUT /api/contents/{id} takes it. Zero\nsends none. A document type is guarded by the If-Match header instead.",
+            "format": "int64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsSiteModeSiteModeHandleRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsSiteModeSiteModeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "entryId": {
+            "description": "The site entry the mode is read from and written to, or null when the tenant has no published one.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
+          "mode": {
+            "description": "The Mode the tenant's site entry stores, or null when it has none or the tenant has no\npublished site entry. With several published entries, the Private one if any, else the oldest.",
+            "nullable": true,
+            "type": "string"
+          },
+          "multiplePublished": {
+            "description": "True when the tenant has more than one published site entry. Delivery reads Private from any\nof them, so no one entry's mode is the tenant's, and a write is refused with 409 until one is left.",
+            "type": "boolean"
+          },
+          "tenant": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The entry's event stream version, to echo back in version on an event-sourced type. Zero when there is none.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesTenantsTenantByHostResponse": {
         "additionalProperties": false,
         "properties": {
@@ -8889,6 +9603,14 @@
           },
           "status": {
             "$ref": "#/components/schemas/BarakoCMSModelsTenantStatus"
+          },
+          "submission": {
+            "description": "The rate limit anonymous submissions to the tenant are held to, and what it counts by.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsTenantSubmissionBody"
+              }
+            ]
           }
         },
         "type": "object"
@@ -8919,6 +9641,21 @@
             "minimum": 5.0,
             "nullable": true,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsTenantSubmissionBody": {
+        "additionalProperties": false,
+        "description": "A tenant's submission policy as the API reads and writes it. See TenantSubmissionPolicy.",
+        "properties": {
+          "partition": {
+            "$ref": "#/components/schemas/BarakoCMSModelsTenantSubmissionPartition"
+          },
+          "rateLimit": {
+            "description": "The name of a policy under RateLimiting:Policies, or null to keep the registration limit.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -9006,6 +9743,15 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BarakoCMSModelsTenantStatus"
+              }
+            ]
+          },
+          "submission": {
+            "description": "The tenant's submission policy, replaced whole. Null on an update leaves it as it is. Only a\ncaller who manages every account may change it (403 otherwise). Naming a rate limit that is not\ndefined, or does not count by IP, is a 400; a name the tenant already holds is not checked again.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsTenantSubmissionBody"
               }
             ]
           }
@@ -9295,6 +10041,88 @@
       },
       "BarakoCMSFeaturesUsersBlockRequest": {
         "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesUsersDeletePasskeyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesUsersDeletePasskeysRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 0,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesUsersDeletePasskeysResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesUsersListPasskeysRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsPaginatedRequest"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object"
+          }
+        ]
+      },
+      "BarakoCMSFeaturesUsersListPasskeysResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tenant": {
+            "type": "string"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "BarakoCMSFeaturesUsersListRequest": {
@@ -9664,6 +10492,15 @@
                 "$ref": "#/components/schemas/BarakoCMSModelsAttemptStatus"
               }
             ]
+          },
+          "wait": {
+            "description": "What the action waits for, or waited for, once it has parked. Null for an action that never did.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowRunsWaitResponse"
+              }
+            ]
           }
         },
         "type": "object"
@@ -9929,6 +10766,15 @@
             "nullable": true,
             "type": "string"
           },
+          "wait": {
+            "description": "What a parked run waits for and until when. Null for a run that is not parked. The wait of an\naction that was resumed is on the action.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowRunsWaitResponse"
+              }
+            ]
+          },
           "workflowDefinitionId": {
             "format": "guid",
             "type": "string"
@@ -9960,6 +10806,51 @@
             "description": "Runs created in the bucket, of any status.",
             "format": "int32",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowRunsWaitResponse": {
+        "additionalProperties": false,
+        "description": "What a step waits for. The key a signal finds it by is not served: it can be an entry id or another\nmodule's reference, and the description says what the wait is for.",
+        "properties": {
+          "deadline": {
+            "description": "When the wait ends if nothing resumed the run first.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "What the step waits for, in a sentence.",
+            "type": "string"
+          },
+          "expect": {
+            "description": "The value it waits to see, such as the state, or null for any.",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "The wait trigger, such as EntryState.",
+            "type": "string"
+          },
+          "parkedAt": {
+            "description": "When the run was parked.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "resumedAt": {
+            "description": "When the wait ended. Null while it is open.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "resumedBy": {
+            "description": "The name of a WorkflowResume: what ended the wait. Null while it is open.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsWorkflowResume"
+              }
+            ]
           }
         },
         "type": "object"
@@ -10025,6 +10916,15 @@
           },
           "transition": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesWorkflowsCallbacksReceiveResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "received": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -10497,7 +11397,7 @@
             "type": "string"
           },
           "onFailure": {
-            "description": "Continue or Halt. Continue for an action saved without the setting, or with null.",
+            "description": "Continue or Halt. Continue for an action saved without the setting, or with null, and Halt for a Wait step saved so.",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BarakoCMSModelsWorkflowFailurePolicy"
@@ -10572,6 +11472,12 @@
           },
           "id": {
             "format": "guid",
+            "type": "string"
+          },
+          "lastSavedBy": {
+            "description": "The person who last saved the workflow, which is whom its runs on a schedule act as. Left out\nwhen none is recorded: a workflow saved before this was kept, by a service principal, or from\nthe host's own configuration file.",
+            "format": "guid",
+            "nullable": true,
             "type": "string"
           },
           "name": {
@@ -11166,6 +12072,80 @@
         },
         "type": "object"
       },
+      "BarakoCMSImportFeaturesImportJobStatusJobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "created": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "dataRows": {
+            "description": "Rows below the header that hold a value, which is what the job writes.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "The first refused rows, each with the zero-based sheet row analyze numbers and the reasons.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSImportFeaturesBulkCreateResponse_RowError"
+            },
+            "type": "array"
+          },
+          "errorsTruncated": {
+            "description": "True when more rows were refused than errors lists.",
+            "type": "boolean"
+          },
+          "failed": {
+            "description": "Every row refused so far. errors lists only the first ones.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "finishedAt": {
+            "description": "Null until the job has completed, failed or stopped.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "message": {
+            "description": "Why the job failed or stopped, or that a batch failed and it will try again. Null otherwise.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rowsDone": {
+            "description": "Rows read so far, written or refused. created plus failed.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "skippedBlankRows": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "Queued, Running, Completed, Failed or Stopped.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSImportFeaturesImportJobStatusRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "BarakoCMSImportFeaturesImportSheetRequest": {
         "additionalProperties": false,
         "description": "Multipart form: the file in file, or the id of a kept one in sheetId, and these as form fields.",
@@ -11228,10 +12208,21 @@
             "format": "int32",
             "type": "integer"
           },
+          "jobId": {
+            "description": "Set when the import runs in the background, in an answer of 202. Nothing is written yet, so\ncreated and failed are 0. Read the job at StatusUrl.",
+            "format": "guid",
+            "nullable": true,
+            "type": "string"
+          },
           "skippedBlankRows": {
             "description": "Rows below the header with every cell blank. Skipped, and counted here.",
             "format": "int32",
             "type": "integer"
+          },
+          "statusUrl": {
+            "description": "Where to read the job, GET /api/import/jobs/{id}. Set with JobId.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -11496,7 +12487,8 @@
           "Failed",
           "Unknown",
           "Skipped",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ],
         "type": "string",
         "x-enumNames": [
@@ -11506,7 +12498,8 @@
           "Failed",
           "Unknown",
           "Skipped",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ]
       },
       "BarakoCMSModelsCompensationStatus": {
@@ -13015,6 +14008,48 @@
         },
         "type": "object"
       },
+      "BarakoCMSModelsPaginatedResponseOfPasskeyResponse": {
+        "additionalProperties": false,
+        "description": "Generic paginated response with metadata.",
+        "properties": {
+          "hasNextPage": {
+            "description": "Whether there is a next page",
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "description": "Whether there is a previous page",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Items for the current page",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyResponse"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Current page number (1-indexed)",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "Number of items per page",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total number of items across all pages",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalPages": {
+            "description": "Total number of pages",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSModelsPaginatedResponseOfPresetResponse": {
         "additionalProperties": false,
         "description": "Generic paginated response with metadata.",
@@ -13199,6 +14234,48 @@
             "description": "Items for the current page",
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesRequestsRequestResponse"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Current page number (1-indexed)",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "Number of items per page",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total number of items across all pages",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalPages": {
+            "description": "Total number of pages",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSModelsPaginatedResponseOfResponse": {
+        "additionalProperties": false,
+        "description": "Generic paginated response with metadata.",
+        "properties": {
+          "hasNextPage": {
+            "description": "Whether there is a next page",
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "description": "Whether there is a previous page",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Items for the current page",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesUsersListPasskeysResponse"
             },
             "type": "array"
           },
@@ -13901,6 +14978,28 @@
         },
         "type": "object"
       },
+      "BarakoCMSModelsQueryWithout": {
+        "additionalProperties": false,
+        "description": "Keeps only the entries that no entry of another type points at, such as the teachers with no time entry on a day.",
+        "properties": {
+          "contentType": {
+            "description": "The other content type, whose entries are looked for.",
+            "type": "string"
+          },
+          "field": {
+            "description": "The reference field of the other type that names an entry of the queried type.",
+            "type": "string"
+          },
+          "filters": {
+            "description": "The same typed comparisons a query has, on the other type. An entry that fails one does not count.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSModelsQueryFilter"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSModelsRollupDefinition": {
         "additionalProperties": false,
         "description": "What a rollup field summarises: the entries of From that point at this entry through Via.",
@@ -14152,7 +15251,8 @@
           "Succeeded",
           "Failed",
           "PartiallyFailed",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ],
         "type": "string",
         "x-enumNames": [
@@ -14161,7 +15261,8 @@
           "Succeeded",
           "Failed",
           "PartiallyFailed",
-          "Cancelled"
+          "Cancelled",
+          "Parked"
         ]
       },
       "BarakoCMSModelsSensitivityLevel": {
@@ -14391,13 +15492,27 @@
         "enum": [
           "Active",
           "Suspended",
-          "Archived"
+          "Archived",
+          "Erased"
         ],
         "type": "string",
         "x-enumNames": [
           "Active",
           "Suspended",
-          "Archived"
+          "Archived",
+          "Erased"
+        ]
+      },
+      "BarakoCMSModelsTenantSubmissionPartition": {
+        "description": "What a tenant's named submission limit counts a submission against.",
+        "enum": [
+          "Address",
+          "Tenant"
+        ],
+        "type": "string",
+        "x-enumNames": [
+          "Address",
+          "Tenant"
         ]
       },
       "BarakoCMSModelsUniquenessRule": {
@@ -14618,6 +15733,18 @@
         "x-enumNames": [
           "Continue",
           "Halt"
+        ]
+      },
+      "BarakoCMSModelsWorkflowResume": {
+        "description": "Why a parked step was resumed.",
+        "enum": [
+          "ConditionMet",
+          "TimedOut"
+        ],
+        "type": "string",
+        "x-enumNames": [
+          "ConditionMet",
+          "TimedOut"
         ]
       },
       "BarakoCMSModelsWorkflowValidationResult": {
@@ -15369,6 +16496,70 @@
           }
         ],
         "summary": "PUT /api/accounts/{slug}: change an account's name and console branding (platform manager only).",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/api/accounts/{slug}/aggregate": {
+      "post": {
+        "description": "For a platform manager (manage_tenants) or a manager of the account. Anyone else is\nrefused with 403, and an account the caller does not manage answers 404, as the account's\ncontent type routes do. The content type has to be one the account owns. The aggregate runs once\nper tenant, in that tenant's own session, under what the caller may read in that tenant (see\nAccountAggregateRunner), and the answer carries the tenant on every row. A tenant\nthat is not active, or where the caller reads nothing of the type, is listed with the reason and\nleft out of the totals. A caller signed in with an API key is refused with 403 whoever owns the key (the\nkey scope processor does it first, and the handler repeats it): a key is limited to its own tenant, and this route reads others. A run has a total time budget of\nTotalBudget, and a tenant not reached by then is skipped. An account with more than\nMaxTenants tenants answers 400 until the request names the\ntenants to read, and a tenant returns at most MaxRowsPerTenant rows.",
+        "operationId": "barakoCMSFeaturesAccountsAggregateEndpoint",
+        "parameters": [
+          {
+            "description": "The account, from the route.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAccountsAggregateResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/accounts/{slug}/aggregate: one aggregate over every tenant of an account that shares a content type.",
         "tags": [
           "Accounts"
         ]
@@ -16727,7 +17918,7 @@
     },
     "/api/auth/methods": {
       "get": {
-        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
+        "description": "password is listed unless the tenant's policy excludes it. email-code needs the\ntenant to allow otp and an email provider that delivers (not the mock). SMTP delivers with\nonly a host, so an API key is not the test. magic-link needs the same kind of provider and\na tenant that allows magic-link, which a list naming otp also does. passkey is off\nuntil a tenant names it (an empty list does not include it, and the default tenant needs\nPasskeys:Enabled) and needs a relying party the deployment can work out (see\nPasskeyRelyingParty). Any other id\ncomes from an ISignInMethod a module registers. /api/auth/providers still\nlists social providers.",
         "operationId": "barakoCMSFeaturesAuthMethodsEndpoint",
         "responses": {
           "200": {
@@ -16852,6 +18043,106 @@
           }
         ],
         "summary": "POST /api/auth/mfa/enable \u2014 confirm a pending enrollment with a code from the authenticator app.\nOn success MFA becomes required at login and one-time recovery codes are returned once.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/mfa/passkey/finish": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthMfaPasskeyFinishEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaPasskeyFinishMfaPasskeyFinishRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "MfaPasskeyFinishRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaVerifyResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "POST /api/auth/mfa/passkey/finish: answer an MFA challenge with a passkey, and get what a correct code at\n/api/auth/mfa/verify gets. The challenge is spent by the first finish that names it, verified or not,\nand only the MFA challenge token it was started with finishes it. The passkey must be the pending user's own,\nin this tenant; its signature, origin, relying party id, user presence and verification must check out, and\nits counter must not go backwards. A failed assertion counts toward the account's lock as a wrong code does,\nand a locked account is refused before the challenge is spent. A passkey that signed in cannot also be the\nsecond factor.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/mfa/passkey/start": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthMfaPasskeyStartEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "MfaPasskeyStartRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthMfaPasskeyStartMfaPasskeyStartResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "POST /api/auth/mfa/passkey/start: begin answering an MFA challenge with a passkey. The options list the\npending user's own passkeys in this tenant and nobody else's, and the challenge they carry is kept for\nfive minutes, tied to the MFA challenge token it was started with. Refused for a tenant that does not\nallow passkeys, for a user with no passkey here, for a locked account, and when the first factor was a\npasskey already.",
         "tags": [
           "Auth"
         ]
@@ -17014,7 +18305,7 @@
             "description": "Bad Request"
           }
         },
-        "summary": "POST /api/auth/mfa/verify \u2014 complete a two-step login. Takes the challenge token issued by\n/api/auth/login (RequiresMfa) plus a TOTP or recovery code, and on success returns the same JWT +\nrefresh token password login issues. Wrong codes count toward the same lockout as password failures,\nso the 6-digit space can't be brute-forced.",
+        "summary": "POST /api/auth/mfa/verify \u2014 complete a two-step login. Takes the challenge token issued by\n/api/auth/login (RequiresMfa) plus a TOTP or recovery code, and on success returns the same JWT +\nrefresh token password login issues. Wrong codes count toward the same lockout as password failures,\nso the 6-digit space can't be brute-forced. A passkey answers the same challenge at\n/api/auth/mfa/passkey/start and /finish.",
         "tags": [
           "Auth"
         ]
@@ -17184,6 +18475,7 @@
     },
     "/api/auth/otp/verify": {
       "post": {
+        "description": "A code carries the purpose and tenant it was issued for. A sign-in code is spent only where the\ntenant allows otp. A device approval code is spent only where the tenant allows the\npassword sign-in it completes, so a password-only tenant can approve a new device. Both are spent\nonly in the tenant that issued them, and an approval code only by the account it was issued to.\nWhere the tenant omits otp, an approval code is also spent only with the challenge the\nlogin answer returned, checked before an attempt is counted. A tenant that refuses codes answers\n403 to every request that is not spending such an approval code, and to every failed attempt at\none, so the status does not say whether a code is pending. A request that sends the challenge looks\nonly at the approval code it matches, so a sign-in code requested for the same address, in this\ntenant or another, does not stand in its way.",
         "operationId": "barakoCMSFeaturesAuthOtpVerifyEndpoint",
         "requestBody": {
           "content": {
@@ -17211,6 +18503,312 @@
           }
         },
         "summary": "POST /api/auth/otp/verify \u2014 exchange a valid email code for the same JWT + refresh token that\npassword login issues. Single-use, expiry-checked, with a per-code attempt cap.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys": {
+      "get": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysListEndpoint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfPasskeyResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/auth/passkeys: the signed-in user's own passkeys in this tenant, newest first.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/register/finish": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysRegisterFinishEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyRegisterFinishRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeyRegisterFinishRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterFinishPasskeyResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/auth/passkeys/register/finish: verify what the authenticator made and store the passkey.\nThe challenge from the start call is spent by the first finish that names it, verified or not, and\nonly for the user and tenant it was started for. A stored passkey ends the user's other sessions, as\nturning on MFA does, and keeps the one the request came from.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/register/start": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysRegisterStartEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeyRegisterStartRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysRegisterStartPasskeyRegisterStartResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/auth/passkeys/register/start: begin registering a passkey for the signed-in user. Returns\nthe creation options and keeps their challenge for five minutes. Refused for a tenant that does not\nallow passkeys. The caller proves they are the owner first (see PasskeyProof): a step-up\ntoken for an account with MFA, else the current password, else a sign-in from the last few minutes.\nA locked account is refused, and a wrong password counts toward the lock.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/sign-in/finish": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysSignInFinishEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "PasskeySignInFinishRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysSignInFinishPasskeySignInFinishResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "POST /api/auth/passkeys/sign-in/finish: verify the assertion and issue the tokens the code and link\nroutes issue. The challenge is spent by the first finish that names it, verified or not. The\npasskey must belong to this tenant, its signature, origin, relying party id, user presence and\nuser verification must check out, and its counter must not go backwards.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/sign-in/start": {
+      "post": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysSignInStartEndpoint",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysSignInStartPasskeySignInStartResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "POST /api/auth/passkeys/sign-in/start: begin a passkey sign-in. Usernameless: it names no user and\nlists no credential, so the browser offers the passkeys it holds for this site and the finish call\nfinds the person from the one chosen. The same answer for everyone, so it says nothing about who\nhas a passkey. Refused for a tenant that does not allow passkeys.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/passkeys/{id}": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesAuthPasskeysDeleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "*/*": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysDeleteRequest"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesAuthPasskeysDeleteRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/auth/passkeys/{id}: remove one of the signed-in user's own passkeys. The caller proves\nthey are the owner first, as when adding one (see PasskeyProof), so a stolen access\ntoken cannot take the owner's passkeys away. Another user's passkey, and one in another tenant,\nanswers 404 like one that does not exist.",
         "tags": [
           "Auth"
         ]
@@ -19034,7 +20632,7 @@
     },
     "/api/content-types": {
       "get": {
-        "operationId": "barakoCMSFeaturesContentTypeGetEndpoint1",
+        "operationId": "barakoCMSFeaturesContentTypeGetEndpoint",
         "parameters": [
           {
             "in": "query",
@@ -22182,9 +23780,50 @@
         ]
       }
     },
+    "/api/import/jobs/{id}": {
+      "get": {
+        "description": "Only the user who started the job reads it, in the tenant it ran in. An id that is unknown, not a\nguid, another user's or another tenant's answers the same 404, so a caller cannot tell which of\nthem it holds. No permission on the content type is asked: a user who lost the right to create\nstill sees that the job stopped, and why.",
+        "operationId": "BarakoCMSImportFeaturesImportJobStatusEndpoint",
+        "parameters": [
+          {
+            "description": "The jobId that POST /api/import/spreadsheet answered with.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSImportFeaturesImportJobStatusJobResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/import/jobs/{id}: how far a background import got, and which rows it refused.",
+        "tags": [
+          "Import"
+        ]
+      }
+    },
     "/api/import/spreadsheet": {
       "post": {
-        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.",
+        "description": "Authorised like the bulk create: the target content type's own create permission, checked for\nthe type and again for each row as stored. One request, one transaction. Bounded by the upload\nsize, the expanded size, MaxRecords data rows and\nMaxSeconds; past any of them the answer is a refusal and nothing is\nwritten. A crash or timeout midway rolls the transaction back, so there is no half import. A\nsecond run creates the entries again, so use dryRun first; a uniqueness rule on the type\nrefuses the repeats.\n            \nA kept sheet (sheetId) goes through the same limits, checks and permission as a file, and\nonly the user who analyzed it can use it. It is deleted when a real run starts, so a crash\nmidway cannot leave a file that imports twice. A dry run and a refusal before the write, such as\na bad mapping, leave it for the next try. A file sent with the request is used as it always was,\nand a sheetId sent beside it is ignored.\n            \nA kept sheet with more than InlineRowsKey data rows, and no dry run,\nis imported in the background instead: the request validates the mapping, hands the sheet to an\nImportJob and answers 202 with its id, and the job writes in batches. The same limits\napply, except that the row limit is MaxSheetRowsKey and not\nMaxRecordsKey. A background import is not all or nothing, since its\nbatches commit one by one: a refused row is reported on the job and the rest are written.",
         "operationId": "BarakoCMSImportFeaturesImportSheetEndpoint",
         "requestBody": {
           "content": {
@@ -22200,7 +23839,7 @@
           "x-position": 1
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -22208,7 +23847,7 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Accepted"
           },
           "401": {
             "description": "Unauthorized"
@@ -24580,6 +26219,14 @@
         "parameters": [
           {
             "in": "query",
+            "name": "deleted",
+            "schema": {
+              "nullable": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": true,
             "schema": {
@@ -24756,6 +26403,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "callback shows the request as a Request step with ResumeOn callback sends it: the\n{{callback.url}} and {{callback.id}} holes are filled with stand-ins, and no address is\nminted or stored. Left out, the holes are shown as written. Any other value is a 400.",
+            "in": "query",
+            "name": "resumeOn",
+            "schema": {
+              "nullable": true,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24779,6 +26435,77 @@
           }
         ],
         "summary": "Composes everything and returns the exact call, without making it.",
+        "tags": [
+          "Requests"
+        ]
+      }
+    },
+    "/api/requests/{slug}/erase": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesRequestsEraseRequestEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/requests/{slug}/erase: removes a deleted request for good. It only takes a request\nthat is already deleted, so a live one cannot be destroyed in one call.",
+        "tags": [
+          "Requests"
+        ]
+      }
+    },
+    "/api/requests/{slug}/restore": {
+      "post": {
+        "operationId": "barakoCMSFeaturesRequestsRestoreRequestEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesRequestsRequestResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/requests/{slug}/restore: brings a deleted request back.",
         "tags": [
           "Requests"
         ]
@@ -25213,62 +26940,6 @@
         "summary": "POST /api/roles/{id}/restore: brings a deleted role back with the permissions it had.",
         "tags": [
           "Roles"
-        ]
-      }
-    },
-    "/api/schemas": {
-      "get": {
-        "operationId": "barakoCMSFeaturesContentTypeGetEndpoint2",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pageSize",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sortOrder",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfContentTypeResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        },
-        "security": [
-          {
-            "JWTBearerAuth": []
-          }
-        ],
-        "tags": [
-          "ContentType"
         ]
       }
     },
@@ -26746,7 +28417,7 @@
     },
     "/api/tenants/import": {
       "post": {
-        "description": "Always a new tenant: a handle that exists answers 409 and nothing is written, so an import can\nnever overwrite or merge into a tenant that is serving. The tenant is created Active with the\ncaller as its administrator, as POST /api/tenants does, and the bundle's configuration\nand entries are applied to it through the config engine as one transaction. The handle is claimed first\nas a Suspended tenant, which nothing serves, so two imports of one handle cannot both proceed. It\nbecomes Active, with its administrator, only after the apply committed. A refused import returns\nthe plan that explains it and no tenant, and leaves no tenant or membership.\nThe caller needs the capability each section asks for in the new tenant, exactly as for\nPOST /api/config/apply, so an import cannot write what the caller could not write there.\nDomains, sign-up and sign-in rules are not in a bundle: set them on the new tenant afterwards.",
+        "description": "Always a new tenant: a handle that exists answers 409 and nothing is written, so an import can\nnever overwrite or merge into a tenant that is serving. The tenant is created Active with the\ncaller as its administrator, as POST /api/tenants does, and the bundle's configuration\nand entries are applied to it through the config engine as one transaction. The handle is claimed first\nas a Suspended tenant, which nothing serves, so two imports of one handle cannot both proceed. It\nbecomes Active, with its administrator, only after the apply committed. The handle's erase lock is\nheld from before the claim until then, so an erase of the handle is refused with 409 while the import runs, and an\nimport of a handle whose erase holds the lock answers 409. A refused import returns\nthe plan that explains it and no tenant, and leaves no tenant or membership.\nThe caller needs the capability each section asks for in the new tenant, exactly as for\nPOST /api/config/apply, so an import cannot write what the caller could not write there.\nDomains, sign-up and sign-in rules are not in a bundle: set them on the new tenant afterwards.",
         "operationId": "barakoCMSFeaturesTenantsImportEndpoint",
         "requestBody": {
           "content": {
@@ -27277,6 +28948,186 @@
         ]
       }
     },
+    "/api/tenants/{handle}/email": {
+      "get": {
+        "description": "The API key is never returned, only whether one is set. The default tenant has no override and\nanswers 400 with where its settings live. A tenant that does not exist, or one of an account\nthe caller does not manage, answers 404.",
+        "operationId": "barakoCMSFeaturesTenantsEmailGetTenantEmailEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose mail override is read.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/email: a named tenant's mail override, as GET /api/tenant-settings/email\nanswers for the caller's own tenant (platform admin, or a manager of the tenant's account).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "put": {
+        "description": "The change is recorded in the named tenant's audit log, under the signed-in caller. The key is\nstored encrypted and never returned. A tenant whose erase is running or has started and not\nfinished answers 409 and nothing is written, and an erased tenant answers 404.",
+        "operationId": "barakoCMSFeaturesTenantsEmailSetTenantEmailEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose mail override is written.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEmailSetTenantEmailRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "SetTenantEmailRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesSettingsTenantEmailTenantEmailSettingsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/tenants/{handle}/email: sets a named tenant's mail override, with the body and rules of\nPUT /api/tenant-settings/email (platform admin, or a manager of the tenant's account).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/erase": {
+      "post": {
+        "description": "The tenant has to be switched off first (Suspended or Archived), and the body repeats its handle in\nconfirm. The default tenant is refused. Nothing is removed while the list of where a tenant's\ndata lives names a table it cannot speak for (an undeclared document, a module switched off or a\nlibrary skipped, a store that is not counted and not handled): the answer is 409 and names each one.\nIt removes rows in batches, under a lock for the tenant, and stops after\nTenants:Erase:MaxRowsPerCall rows with 202 and the tables left. Calling again carries on from\nwhat is left, and so does a call after a crash. The tenant's own row is the one row kept: it becomes a\ntombstone (status Erased, the slug and the counts), so the slug stays refused. The platform's audit gets a\ntenant.erased row that holds counts per table and no entry data. People whose only membership was the\ntenant keep their user row, and the response counts them in peopleKept.",
+        "operationId": "barakoCMSFeaturesTenantsEraseEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant to erase.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEraseRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsEraseResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/tenants/{handle}/erase: removes a tenant and every row that carries its id or slug\n(platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
     "/api/tenants/{handle}/export": {
       "get": {
         "description": "The configuration comes from the config engine, in the tenant named by the route, for the\ncaller. A section the caller does not hold the read capability for is named under\nconfig.withheld and complete is false, so a bundle cut short says so. The entries\nare read a page at a time and written to the response as they are read, so the size of a tenant\nis not held in memory by the request.\nNot in the bundle: members and their accounts (password hashes included), API keys, mail\nsettings, stored files, redirects and the audit log. See TenantBundle.",
@@ -27351,6 +29202,119 @@
           }
         },
         "summary": "GET /api/tenants/{handle}/public: anonymous public profile for a tenant's landing page.",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/site-mode": {
+      "get": {
+        "description": "The caller's own session is for one tenant, and the API refuses a request whose tenant differs\nfrom the token's. A platform admin who manages other tenants reads them here by handle instead:\nthe entry is read in a session opened for the named tenant, so no other tenant's entry can be\nreturned. A tenant with no published site entry answers 200 with a null mode and no entry. A\ntenant with more than one answers the Private one if any, else the oldest, with\nmultiplePublished true and no ETag, since a write is refused until one is left.\nThe read runs under the route's policy alone: it makes no per-type read check on the entry, so a\ncaller who passes the policy is shown the stored mode whatever the site type's read rules say.",
+        "operationId": "barakoCMSFeaturesTenantsSiteModeGetSiteModeEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose site mode is read.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSiteModeResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/site-mode: the site mode a named tenant stores, and the ETag to send\nback as If-Match when setting it (platform admin, or a manager of the tenant's account).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "put": {
+        "description": "The entry is read and written in a session opened for the named tenant, and the rest of its data\nis stored as it was. What runs, in order: the write rule for fields the caller may not see or set\n(ApplyWriteAsync, and a 403 if it would leave a different mode than the one asked for),\nthe tenant's own site type save rules (422 on a refusal), the schema validation of the\nentry (400), and the type's before-save hooks and line totals (400). So a tenant that declared\nmore required fields, another set of options, a rule or a hook holds the write to them.\nWhat does not run is the per-role Update permission on the entry: the caller is a platform admin\nor an account manager and holds no role in the tenant, so the route's policy is what authorises\nthe write in its place.\nA tenant with more than one published site entry answers 409, because delivery reads Private from\nany of them and so no single entry's mode is the tenant's. A mode the entry already stores answers\n200 with the current ETag and appends nothing, so no version, webhook or audit entry moves.\nThe precondition is the entry's ETag, as on the content write: send the one GET returned\nas If-Match, and a stale one answers 412. With none sent the write is bound to the version\nread before the entry, so a racing writer is still refused, and Content:Concurrency:Require\nturns a missing header into 428. An event-sourced site type takes version instead.\nA tenant whose erase is running, or has started and not finished, answers 409 and nothing is\nwritten. An erased tenant answers 404. The erase lock is held from before the entry is loaded\nuntil the write is saved.",
+        "operationId": "barakoCMSFeaturesTenantsSiteModeSetSiteModeEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant whose site mode is set.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSetSiteModeRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "SetSiteModeRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsSiteModeSiteModeResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/tenants/{handle}/site-mode: sets the Mode of a named tenant's site entry to\nLive, Holding or Private (platform admin, or a manager of the tenant's\naccount), as a write of that entry through the checks the site settings config write makes.",
         "tags": [
           "Tenants"
         ]
@@ -28338,6 +30302,212 @@
         ]
       }
     },
+    "/api/users/{userId}/passkeys": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesUsersDeletePasskeysEndpoint",
+        "parameters": [
+          {
+            "description": "Bound from the {userId} route segment.",
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "*/*": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesUsersDeletePasskeysRequest"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesUsersDeletePasskeysRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesUsersDeletePasskeysResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/users/{userId}/passkeys: an administrator holding manage_users removes every passkey\nanother user holds, in every tenant, for someone who lost a device. A user with none still gets 200\nwith removed 0, so the call can be repeated. The checks are those of\nPOST /api/users/{userId}/mfa/reset. Each removal is audited naming the administrator and the\nowner is mailed once. It ends the user's sessions when it removes any.",
+        "tags": [
+          "Users"
+        ]
+      },
+      "get": {
+        "operationId": "barakoCMSFeaturesUsersListPasskeysEndpoint",
+        "parameters": [
+          {
+            "description": "Bound from the {userId} route segment.",
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/users/{userId}/passkeys: an administrator holding manage_users lists another user's passkeys\nin every tenant, newest first, so they can tell which to remove for someone who lost a device. The\nchecks are those of POST /api/users/{userId}/mfa/reset. Never the credential id or the key.",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/users/{userId}/passkeys/{passkeyId}": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesUsersDeletePasskeyEndpoint",
+        "parameters": [
+          {
+            "description": "Bound from the {userId} route segment.",
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bound from the {passkeyId} route segment.",
+            "in": "path",
+            "name": "passkeyId",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "*/*": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesUsersDeletePasskeyRequest"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesUsersDeletePasskeyRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/users/{userId}/passkeys/{passkeyId}: an administrator holding manage_users removes one\nof another user's passkeys, in whichever tenant it was registered, for someone who lost a device.\nIt ends the user's sessions, as the MFA reset does. The checks are those of\nPOST /api/users/{userId}/mfa/reset. The removal is audited naming the administrator and the\nowner is mailed. Your own passkeys are removed at /api/auth/passkeys/{id}.",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
     "/api/users/{userId}/password": {
       "post": {
         "operationId": "barakoCMSFeaturesUsersResetPasswordResetPasswordEndpoint",
@@ -28665,6 +30835,64 @@
         "summary": "The delivery log, newest first.",
         "tags": [
           "WebhookDeliveries"
+        ]
+      }
+    },
+    "/api/workflow-callbacks/{tenant}/{id}": {
+      "post": {
+        "description": "The one-time address of a Request step's send. The first valid post resumes the run and a repeat answers 200.",
+        "operationId": "barakoCMSFeaturesWorkflowsCallbacksReceiveEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowsCallbacksReceiveResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "413": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "Resume a waiting workflow run from a callback.",
+        "tags": [
+          "Workflows"
         ]
       }
     },

@@ -135,12 +135,12 @@ internal static class RunQueries
         return durations.Count == 0 ? null : durations.Average();
     }
 
-    /// <summary>A workflow's newest finished runs (not pending, not running), newest first.</summary>
+    /// <summary>A workflow's newest finished runs (not pending, running or parked), newest first.</summary>
     internal static async Task<IReadOnlyList<WorkflowRun>> RecentFinishedAsync(
         IQuerySession session, Guid workflowId, int count, CancellationToken ct) =>
         await session.Query<WorkflowRun>()
             .Where(r => r.WorkflowDefinitionId == workflowId
-                        && r.Status != RunStatus.Pending && r.Status != RunStatus.Running)
+                        && r.Status != RunStatus.Pending && r.Status != RunStatus.Running && r.Status != RunStatus.Parked)
             .OrderByDescending(r => r.CreatedAt)
             .Take(count)
             .ToListAsync(ct);

@@ -101,6 +101,28 @@ internal static class LineWriter
         }
     }
 
+    /// <summary>
+    /// Why the header type's lines cannot be written with it, or null when the line type's parent
+    /// field is a single reference back to the header type.
+    /// </summary>
+    public static async Task<string?> ParentErrorAsync(
+        IQuerySession session, string headerType, LinesDefinition lines, CancellationToken ct)
+    {
+        var name = barakoCMS.Core.ContentTypeName.Normalize(headerType);
+        var lineName = barakoCMS.Core.ContentTypeName.Normalize(lines.ContentType);
+        var lineDefinition = await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name.ToLower() == lineName, ct);
+        var parent = lineDefinition?.Fields.FieldNamed(lines.ParentField);
+        if (parent is null
+            || !string.Equals(parent.Type, "reference", StringComparison.OrdinalIgnoreCase)
+            || parent.Multiple
+            || !string.Equals(parent.ReferenceType, name, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"The lines of '{headerType}' no longer point at it: '{lines.ContentType}' has no single reference field '{lines.ParentField}' to it. Set the lines again.";
+        }
+
+        return null;
+    }
+
     /// <summary>A line request with the parent field set to the header, whatever the caller sent there.</summary>
     public static ContentCreateRequest Line(
         LinesDefinition lines, Dictionary<string, object> data, Guid headerId, ContentStatus status, SensitivityLevel sensitivity)

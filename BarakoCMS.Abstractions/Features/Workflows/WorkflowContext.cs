@@ -29,8 +29,37 @@ public sealed class WorkflowContext
     /// </summary>
     public long EventSequence { get; init; }
 
+    /// <summary>
+    /// The user a run on the Schedule trigger acts as, or null. An action that reads or writes for a
+    /// caller does it for this user when it is set, in place of the user behind the event.
+    /// </summary>
+    /// <remarks>
+    /// Set only for a run of a workflow with a recorded saver, after the runner has judged that user
+    /// against the rights they hold now. Null for a run an event or a person started.
+    /// </remarks>
+    public Guid? RunAs { get; init; }
+
     /// <summary>The tenant the run belongs to.</summary>
     public string TenantId { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Why this call is the second half of a step that parked, or null when it is the first call.
+    /// </summary>
+    /// <remarks>
+    /// A step that returned <see cref="WorkflowActionResult.Park"/> is called again once it is resumed,
+    /// with its parameters as they were when the run was queued. The wait it opened is in
+    /// <see cref="Wait"/>.
+    /// </remarks>
+    public Models.WorkflowResume? Resumed { get; init; }
+
+    /// <summary>The wait this step opened when it parked, set with <see cref="Resumed"/>. Null otherwise.</summary>
+    public Models.WorkflowWait? Wait { get; init; }
+
+    /// <summary>
+    /// The one-time callback address the runner minted for this send, on the first call of a Request step
+    /// that resumes on a callback. Null for every other call.
+    /// </summary>
+    internal CallbackHandoff? Callback { get; init; }
 
     /// <summary>
     /// What earlier actions of this run produced and the workflow captured, by the action's
@@ -55,4 +84,26 @@ public sealed class WorkflowContext
 
     private static readonly IReadOnlyDictionary<int, IReadOnlyList<Guid>> NoFiles =
         new Dictionary<int, IReadOnlyList<Guid>>();
+}
+
+/// <summary>
+/// The callback address minted for one send. It holds the id itself, so it lives for the one call that
+/// sends the request and is never stored, logged or returned.
+/// </summary>
+internal sealed class CallbackHandoff(string id, string hash, DateTimeOffset expiresAt, string url)
+{
+    /// <summary>The id as the outside service is given it. Secret.</summary>
+    public string Id { get; } = id;
+
+    /// <summary>The SHA-256 of <see cref="Id"/> in lower case hex, which is all that is stored.</summary>
+    public string Hash { get; } = hash;
+
+    /// <summary>When the address stops working.</summary>
+    public DateTimeOffset ExpiresAt { get; } = expiresAt;
+
+    /// <summary>The whole address, holding <see cref="Id"/>. Secret.</summary>
+    public string Url { get; } = url;
+
+    /// <summary>Never the id: a log line or an exception message that names this object stays safe.</summary>
+    public override string ToString() => nameof(CallbackHandoff);
 }

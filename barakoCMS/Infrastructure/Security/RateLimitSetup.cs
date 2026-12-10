@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
 namespace barakoCMS.Infrastructure.Security;
@@ -29,6 +30,7 @@ internal sealed record NamedRateLimit(string Name, RateLimitWindow Window, RateL
 
 /// <summary>The rate limits read from the <c>RateLimiting</c> section, validated.</summary>
 /// <param name="RendererKey">Null when no renderer key is configured, which means no renderer partition.</param>
+/// <param name="AuthRenderer">Null when the shared sign-in ceiling is off, which is the default.</param>
 /// <param name="Delivery">Null when not configured, which leaves public delivery on the global limit alone.</param>
 /// <param name="ApiKey">Null when not configured, which means an API key has no quota of its own.</param>
 internal sealed record RateLimitSettings(
@@ -44,13 +46,16 @@ internal sealed record RateLimitSettings(
     IReadOnlyList<NamedRateLimit> Policies,
     RateLimitWindow Lookup,
     RateLimitWindow LookupReference,
-    RateLimitWindow Refresh)
+    RateLimitWindow Refresh,
+    RateLimitWindow? AuthRenderer,
+    RateLimitWindow RegistrationRenderer)
 {
     public override string ToString() =>
         $"RateLimitSettings {{ Global = {Global}, Auth = {Auth}, Batch = {Batch}, "
       + $"Registration = {Registration}, RendererKey = {(RendererKey is null ? "unset" : "set")}, Renderer = {Renderer}, SiteShare = {SiteShare}, "
       + $"Delivery = {Delivery?.ToString() ?? "unset"}, ApiKey = {ApiKey?.ToString() ?? "unset"}, Policies = [{string.Join(", ", Policies)}], "
-      + $"Lookup = {Lookup}, LookupReference = {LookupReference} }}";
+      + $"Lookup = {Lookup}, LookupReference = {LookupReference}, AuthRenderer = {AuthRenderer?.ToString() ?? "off"}, "
+      + $"RegistrationRenderer = {RegistrationRenderer} }}";
 }
 
 /// <summary>
@@ -67,8 +72,18 @@ internal sealed record RateLimitSettings(
 /// The renderer partition exists because one barakoPress container renders every site it serves
 /// from one IP, so all of those sites shared one global bucket. A request carrying the configured
 /// key in <see cref="RendererHeader"/> is counted in its own bucket instead. The global limiter
-/// honours it, and the delivery limit leaves such a request to that bucket. The auth, telemetry and
-/// registration policies stay per IP, since a leaked renderer key must not buy extra password guesses.
+/// honours it, and the delivery limit leaves such a request to that bucket. The telemetry and
+/// registration policies stay per IP, since a leaked renderer key must not buy extra guesses or accounts.
+/// Registration is counted by <see cref="SubmissionRateLimit"/> once the tenant is known, and a tenant's
+/// submission policy can count it per visitor behind a renderer, under <c>Registration:Renderer</c>.
+/// </para>
+/// <para>
+/// The auth policy is the exception. A renderer signs viewers in from its own address, so counting by
+/// socket IP put every viewer of its sites in one bucket. A request with the renderer key and one valid
+/// <see cref="VisitorIpHeader"/> is counted per visitor instead, on that visitor's own bucket, as a
+/// direct sign-in is counted by its address. Without the key, or without a valid visitor, it is the
+/// socket IP. An operator who wants to bound a leaked key can set <c>Auth:Renderer</c>, a ceiling all
+/// of a renderer's visitors are counted against together. It is off until its <c>PermitLimit</c> is set.
 /// </para>
 /// <para>
 /// The site share policy is per tenant and per visitor. barakoPress redeems share links server side,
@@ -106,6 +121,11 @@ internal static class RateLimitSetup
 
     /// <summary>The by-host lookup. Not configurable, like <c>tls-ask</c>.</summary>
     public const string ByHostPolicy = "by-host";
+
+    /// <summary>
+    /// The anonymous callback route a Request step hands its work to. Not configurable, like <c>by-host</c>.
+    /// </summary>
+    public const string WorkflowCallbackPolicy = "workflow-callback";
     public const string LookupPolicy = "public-lookup";
 
     public const int MaxPolicyNameLength = 64;
@@ -134,12 +154,21 @@ internal static class RateLimitSetup
         [EmailPreviewPolicy] = null,
         [DomainVerifyPolicy] = null,
         [ByHostPolicy] = null,
+        [WorkflowCallbackPolicy] = null,
     };
 
     private static readonly RateLimitWindow OptInDefaults = new(0, 60, 0);
 
     public static readonly RateLimitWindow DefaultGlobal = new(100, 60, 10);
     public static readonly RateLimitWindow DefaultAuth = new(5, 15 * 60, 0);
+
+    /// <summary>
+    /// The window of the opt-in sign-in ceiling, which counts every attempt a renderer makes for its
+    /// visitors together. The per-visitor bucket is <c>Auth</c>; the ceiling bounds what a holder of the
+    /// renderer key can try across visitor addresses it makes up. A <c>PermitLimit</c> of 0 is off.
+    /// </summary>
+    public static readonly RateLimitWindow DefaultAuthRenderer = new(0, 15 * 60, 0);
+
     /// <summary>
     /// A refresh cannot be used to guess a password, and the console refreshes silently on every page
     /// load, so it is counted apart from login. A request with no refresh cookie is still counted.
@@ -147,6 +176,13 @@ internal static class RateLimitSetup
     public static readonly RateLimitWindow DefaultRefresh = new(60, 15 * 60, 0);
     public static readonly RateLimitWindow DefaultBatch = new(20, 60, 0);
     public static readonly RateLimitWindow DefaultRegistration = new(5, 60 * 60, 0);
+
+    /// <summary>
+    /// The registrations a renderer may make for one tenant's visitors, together, when that tenant's
+    /// submission policy counts per visitor. It bounds a holder of the renderer key over made-up
+    /// addresses, as the <c>Auth:Renderer</c> ceiling can for sign-in.
+    /// </summary>
+    public static readonly RateLimitWindow DefaultRegistrationRenderer = new(100, 60 * 60, 0);
     public static readonly RateLimitWindow DefaultRenderer = new(1000, 60, 10);
     public static readonly RateLimitWindow DefaultSiteShare = new(10, 60, 0);
 
@@ -191,6 +227,17 @@ internal static class RateLimitSetup
     /// </summary>
     public static readonly RateLimitWindow ByHost = new(60, 60, 0);
 
+    /// <summary>
+    /// Fixed: 120 a minute for each client address and bucket. There are <see cref="WorkflowCallbackBuckets"/>
+    /// tenant buckets plus one bucket for a value that is not shaped like a tenant, so 65 keys per address
+    /// in a multi-tenant deployment (one in a single-tenant one). A caller that varies the tenant segment
+    /// gets at most 65 times 120 a minute. The id in the address is 32 random
+    /// bytes, so this bounds load and wasted lookups, not guessing. An outside service reports each
+    /// finished piece of work with one post, and one that finishes more than this in a minute from one
+    /// address is told to slow down and retries.
+    /// </summary>
+    public static readonly RateLimitWindow WorkflowCallback = new(120, 60, 0);
+
     /// <summary>How many buckets the asked names are spread over, which bounds the limiter's partitions.</summary>
     public const int TlsAskBuckets = 4096;
 
@@ -228,7 +275,9 @@ internal static class RateLimitSetup
             Policies(section),
             Window(section, "Lookup", DefaultLookup),
             Window(section, "LookupReference", DefaultLookupReference),
-            Window(section, "Refresh", DefaultRefresh));
+            Window(section, "Refresh", DefaultRefresh),
+            CeilingWindow(section, "Auth:Renderer", DefaultAuthRenderer),
+            Window(section, "Registration:Renderer", DefaultRegistrationRenderer));
     }
 
     /// <summary>
@@ -260,8 +309,7 @@ internal static class RateLimitSetup
             return RateLimitPartition.GetFixedWindowLimiter(partition, _ => Options(window));
         });
 
-        options.AddPolicy(AuthPolicy, context =>
-            RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(settings.Auth)));
+        AddAuthPolicy(options, settings, rendererKeyHash);
 
         options.AddPolicy(RefreshPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter($"refresh-{ClientIp(context)}", _ => Options(settings.Refresh)));
@@ -279,6 +327,7 @@ internal static class RateLimitSetup
         options.AddPolicy(DomainVerifyPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter($"domain-verify|{ClientIp(context)}", _ => Options(DomainVerify)));
 
+        AddWorkflowCallbackPolicy(options);
         options.AddPolicy(TlsAskPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter(TlsAskPartitionKey(context), _ => Options(TlsAsk)));
 
@@ -314,10 +363,25 @@ internal static class RateLimitSetup
         };
     }
 
+    private static void AddAuthPolicy(RateLimiterOptions options, RateLimitSettings settings, byte[]? rendererKeyHash)
+    {
+        if (rendererKeyHash is null)
+        {
+            options.AddPolicy(AuthPolicy, context => AuthIpPartition(context, settings.Auth));
+            return;
+        }
+
+        // The optional ceiling is one limiter for the whole renderer, shared by every visitor bucket it
+        // counts. Only a host with a renderer key can send a request that reaches it.
+        RateLimiter? ceiling = settings.AuthRenderer is { } window ? new FixedWindowRateLimiter(Options(window)) : null;
+        options.AddPolicy(AuthPolicy, context => AuthPartition(context, settings.Auth, rendererKeyHash, ceiling));
+    }
+
     private static void AddRegistrationPolicies(RateLimiterOptions options, RateLimitSettings settings)
     {
-        options.AddPolicy(RegistrationPolicy, context =>
-            RateLimitPartition.GetFixedWindowLimiter($"registration-{ClientIp(context)}", _ => Options(settings.Registration)));
+        // Counted by SubmissionRateLimit once the tenant is resolved, because the tenant's submission
+        // policy decides the limit and this limiter runs before the tenant is known.
+        options.AddPolicy(RegistrationPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
 
         // Confirming a registration has the same window as asking for one, counted on its own so a
         // mistyped password there does not use up the registration allowance.
@@ -516,6 +580,65 @@ internal static class RateLimitSetup
     }
 
     /// <summary>
+    /// Sign-in attempts by the visitor a renderer names, and by socket IP for everyone else. When the
+    /// operator set a renderer ceiling, a visitor's attempts are also counted against it.
+    /// </summary>
+    /// <remarks>
+    /// The visitor is counted by its /64 when it is IPv6, as a socket address is, since one subscriber
+    /// holds a whole /64. A visitor's own bucket is spent before the ceiling is, so one visitor's
+    /// retries never use up the ceiling for the rest. With no ceiling the visitor has its own bucket
+    /// and nothing else.
+    /// </remarks>
+    internal static RateLimitPartition<string> AuthPartition(
+        HttpContext context, RateLimitWindow window, byte[] rendererKeyHash, RateLimiter? rendererCeiling)
+    {
+        if (TrustedVisitorIp(context, rendererKeyHash) is { } visitor)
+        {
+            var key = $"auth|visitor|{ClientKey(System.Net.IPAddress.Parse(visitor))}";
+            if (rendererCeiling is null)
+                return RateLimitPartition.GetFixedWindowLimiter(key, _ => Options(window));
+
+            return RateLimitPartition.Get(key, _ => new UnderCeilingLimiter(
+                new FixedWindowRateLimiter(PartitionerReplenished(window)), rendererCeiling));
+        }
+
+        return AuthIpPartition(context, window);
+    }
+
+    private static RateLimitPartition<string> AuthIpPartition(HttpContext context, RateLimitWindow window) =>
+        RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
+
+    private static void AddWorkflowCallbackPolicy(RateLimiterOptions options) =>
+        options.AddPolicy(WorkflowCallbackPolicy, context =>
+            RateLimitPartition.GetFixedWindowLimiter(WorkflowCallbackPartitionKey(context), _ => Options(WorkflowCallback)));
+
+    /// <summary>The number of buckets the tenants of the callback route are spread over.</summary>
+    internal const int WorkflowCallbackBuckets = 64;
+
+    /// <summary>
+    /// The bucket of a callback: the tenant it names, folded into a fixed number of buckets, and the caller.
+    /// </summary>
+    /// <remarks>
+    /// The route is anonymous and the tenant is whatever the caller wrote, so a key per slug would give a
+    /// caller as many limiters as it can invent slugs, and varying the slug would dodge the limit. A value
+    /// that is not shaped like a tenant goes to one bucket of its own, a single-tenant deployment has one
+    /// key, and a made-up slug lands in one of <see cref="WorkflowCallbackBuckets"/> buckets, so the
+    /// limiters one caller can make are bounded. The string hash is seeded per process, so which tenants
+    /// share a bucket cannot be worked out in advance.
+    /// </remarks>
+    internal static string WorkflowCallbackPartitionKey(HttpContext context)
+    {
+        var tenant = context.Request.RouteValues.TryGetValue("tenant", out var named) ? named?.ToString() : null;
+        var multi = context.RequestServices?.GetService<barakoCMS.Infrastructure.Multitenancy.TenancyOptions>()?.IsMulti == true;
+
+        var bucket = !multi ? "single"
+            : !barakoCMS.Features.Workflows.Callbacks.CallbackIds.LooksLikeTenant(tenant) ? "not-a-tenant"
+            : ((uint)tenant!.ToLowerInvariant().GetHashCode(StringComparison.Ordinal) % WorkflowCallbackBuckets).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return $"workflow-callback|{bucket}|{ClientIp(context)}";
+    }
+
+    /// <summary>
     /// The bucket of the name a TLS ask is about, not of the caller: a flood of made-up names then
     /// spreads over <see cref="TlsAskBuckets"/> buckets and leaves a real name's bucket nearly empty.
     /// </summary>
@@ -565,7 +688,11 @@ internal static class RateLimitSetup
     internal static string? TrustedVisitorIp(HttpContext context, byte[]? rendererKeyHash) =>
         HasRendererKey(context, rendererKeyHash) ? VisitorIp(context) : null;
 
-    private static bool HasRendererKey(HttpContext context, byte[]? rendererKeyHash) =>
+    /// <summary>
+    /// Whether the request carries the configured renderer key, compared in constant time. It says
+    /// the caller is the renderer, and nothing about whether it named a visitor.
+    /// </summary>
+    internal static bool HasRendererKey(HttpContext context, byte[]? rendererKeyHash) =>
         rendererKeyHash is not null
         && context.Request.Headers.TryGetValue(RendererHeader, out var presented)
         && presented.Count == 1
@@ -629,6 +756,17 @@ internal static class RateLimitSetup
         return new System.Net.IPAddress(bytes) + "/64";
     }
 
+    /// <summary>
+    /// The window of a limiter the partitioned limiter holds itself: it replenishes it with the rest
+    /// and, when the limiter is idle, drops it, so no partition keeps a timer of its own.
+    /// </summary>
+    private static FixedWindowRateLimiterOptions PartitionerReplenished(RateLimitWindow window)
+    {
+        var options = Options(window);
+        options.AutoReplenishment = false;
+        return options;
+    }
+
     internal static FixedWindowRateLimiterOptions Options(RateLimitWindow window) => new()
     {
         PermitLimit = window.PermitLimit,
@@ -637,14 +775,27 @@ internal static class RateLimitSetup
         QueueLimit = window.QueueLimit,
     };
 
-    private static RateLimitWindow Window(IConfigurationSection section, string name, RateLimitWindow defaults)
+    /// <summary>
+    /// A limit that is off until its <c>PermitLimit</c> is set above zero. Null when off. The window and
+    /// the queue are checked either way, so a typo there stops the host as it does for any other limit.
+    /// </summary>
+    private static RateLimitWindow? CeilingWindow(IConfigurationSection section, string name, RateLimitWindow defaults)
+    {
+        var limit = Window(section, name, defaults, zeroMeansOff: true);
+        return limit.PermitLimit == 0 ? null : limit;
+    }
+
+    private static RateLimitWindow Window(
+        IConfigurationSection section, string name, RateLimitWindow defaults, bool zeroMeansOff = false)
     {
         var limit = new RateLimitWindow(
             Integer(section, name, nameof(RateLimitWindow.PermitLimit), defaults.PermitLimit),
             Integer(section, name, nameof(RateLimitWindow.WindowSeconds), defaults.WindowSeconds),
             Integer(section, name, nameof(RateLimitWindow.QueueLimit), defaults.QueueLimit));
 
-        if (limit.PermitLimit <= 0)
+        if (zeroMeansOff && limit.PermitLimit < 0)
+            throw Invalid(name, nameof(RateLimitWindow.PermitLimit), limit.PermitLimit, "cannot be negative. Zero turns the limit off");
+        if (!zeroMeansOff && limit.PermitLimit <= 0)
             throw Invalid(name, nameof(RateLimitWindow.PermitLimit), limit.PermitLimit, "must be greater than zero. A limit cannot be turned off by setting it to zero");
         if (limit.WindowSeconds <= 0)
             throw Invalid(name, nameof(RateLimitWindow.WindowSeconds), limit.WindowSeconds, "must be greater than zero");

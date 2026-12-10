@@ -20,7 +20,9 @@ namespace barakoCMS.Features.Tenants.Import;
 /// caller as its administrator, as <c>POST /api/tenants</c> does, and the bundle's configuration
 /// and entries are applied to it through the config engine as one transaction. The handle is claimed first
 /// as a Suspended tenant, which nothing serves, so two imports of one handle cannot both proceed. It
-/// becomes Active, with its administrator, only after the apply committed. A refused import returns
+/// becomes Active, with its administrator, only after the apply committed. The handle's erase lock is
+/// held from before the claim until then, so an erase of the handle is refused with 409 while the import runs, and an
+/// import of a handle whose erase holds the lock answers 409. A refused import returns
 /// the plan that explains it and no tenant, and leaves no tenant or membership.
 /// </para>
 /// <para>
@@ -32,11 +34,15 @@ namespace barakoCMS.Features.Tenants.Import;
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal sealed class Endpoint(
     IDocumentSession session,
+    IDocumentStore store,
     IServiceProvider services,
     IConfiguration configuration,
     ITenantDomainSource domains) : Endpoint<Request, Response>
 {
     internal const int NameMaxLength = 200;
+
+    /// <summary>Tests only: runs after the claim is stored and before the bundle is applied, with the handle.</summary>
+    internal static Func<string, CancellationToken, Task>? AfterClaim { get; set; }
 
     public override void Configure()
     {
@@ -55,6 +61,16 @@ internal sealed class Endpoint(
             return;
         }
 
+        // The erase lock of the handle is held from before the claim until the tenant is active or the
+        // claim is taken back, so an erase cannot start while the bundle is applied (it would leave the
+        // import's rows behind), and an import cannot start while an erase holds it.
+        await using var guard = await Erase.TenantWriteGuard.TakeForNewAsync(store, handle, ct);
+        if (guard.Refusal is not null)
+        {
+            ThrowError($"The tenant '{handle}' is being erased. Try again when the erase has finished.", 409);
+            return;
+        }
+
         var tenant = await ClaimAsync(handle, req, ct);
 
         // The claim holds the handle in a state nothing serves, so the unique index on the handle
@@ -66,6 +82,11 @@ internal sealed class Endpoint(
         int? refused;
         try
         {
+            if (AfterClaim is { } hook)
+            {
+                await hook(handle, ct);
+            }
+
             (result, refused) = await RunAsync(config, handle, ct);
             if (refused is null)
             {
@@ -91,18 +112,32 @@ internal sealed class Endpoint(
         await Send.OkAsync(new Response { Tenant = TenantResponse.From(tenant, facts: facts), Config = result.Response }, ct);
     }
 
-    /// <summary>Stores the tenant row under the handle as Suspended, which nothing serves, or answers 409 when the handle is taken.</summary>
+    /// <summary>The tombstone of an erased tenant this import replaced, so a refused import can put it back.</summary>
+    private Tenant? _replaced;
+
+    /// <summary>
+    /// Stores the tenant row under the handle as Suspended, which nothing serves, or answers 409 when the handle is taken.
+    /// The tombstone of an erased tenant is replaced, the way creating a tenant does, and the row's id is kept so the save
+    /// writes over it. A tenant whose erase is still under way is a 409 that says so.
+    /// </summary>
     private async Task<Tenant> ClaimAsync(string handle, Request req, CancellationToken ct)
     {
         var taken = $"A tenant with the handle '{handle}' already exists. An import only creates a new tenant.";
-        if (await session.Query<Tenant>().AnyAsync(t => t.Slug == handle, ct))
+        var existing = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == handle, ct);
+        if (existing is { Erasure: not null } && (existing.Status != TenantStatus.Erased || existing.Erasure.CompletedAt is null))
+        {
+            ThrowError($"The tenant '{handle}' is being erased. Finish the erase with POST /api/tenants/{{handle}}/erase first.", 409);
+        }
+
+        if (existing is not null && existing.Status != TenantStatus.Erased)
         {
             ThrowError(taken, 409);
         }
 
+        _replaced = existing;
         var tenant = new Tenant
         {
-            Id = Guid.NewGuid(),
+            Id = existing?.Id ?? Guid.NewGuid(),
             Slug = handle,
             Name = string.IsNullOrWhiteSpace(req.Name) ? BundleName(req.Bundle) ?? handle : req.Name.Trim(),
             Status = TenantStatus.Suspended,
@@ -143,13 +178,21 @@ internal sealed class Endpoint(
 
     /// <summary>
     /// Takes the claim back, even when the request was cancelled, so the handle can be imported again
-    /// (no route deletes a tenant). Only the tenant row goes: audit entries the engine recorded under
+    /// (no route deletes a tenant). Only the tenant row goes, or a tombstone it replaced comes back: audit entries the engine recorded under
     /// the handle stay, and so does anything an apply committed before the activation failed.
     /// </summary>
     private async Task ReleaseAsync(Tenant tenant)
     {
         session.EjectAllPendingChanges();
-        session.Delete(tenant);
+        if (_replaced is null)
+        {
+            session.Delete(tenant);
+        }
+        else
+        {
+            session.Store(_replaced);
+        }
+
         await session.SaveChangesAsync(CancellationToken.None);
         domains.Invalidate();
     }

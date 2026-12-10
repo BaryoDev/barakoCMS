@@ -691,11 +691,24 @@ roles cannot be deleted so they cannot reach any of this.
 **Rolling back.** A release before this one does not know the deleted marker, so it lists, reads and
 assigns a deleted role or group as if it were live. Erase what should stay gone before rolling back.
 
-There is no automatic purge window yet. That waits for the retention primitive in #622.
+**Purge window.** A timed sweep erases what has been deleted longer than `Retention:DeletedObjectDays`
+(30 by default). It covers roles, user groups, saved queries, connectors and request definitions, and
+it erases through the same code the erase route runs: the same lock, and the audit row `role.erased`,
+`usergroup.erased`, `query.erased`, `connector.erased` or `request.erased` with the reason
+`retention window` and the actor `retention`. An object restored before the sweep reaches it is live
+and is never touched, whatever its old delete date. A restore and the sweep of one object run one after
+another, so one of them wins and the other finds what it left. The sweep erases a deleted role whatever
+its owner. That includes a platform role, which the route refuses to a caller without `manage_platform_roles`.
+The sweep audits a role's erase under the role's owner tenant, and under the default tenant for a
+platform role, where the route audits it under the tenant of the caller who erased it. `0` or less
+turns the sweep off and keeps every deleted object until someone erases it. See
+[configuration.md](configuration.md#deleted-objects).
 
-Saved queries and connectors delete the same way, with a deleted list, a restore and an erase under
-the capability that deletes them. A connector keeps its encrypted secrets through the window, and
-nothing reads them while it is deleted ([connectors.md](connectors.md#deleting-a-connector)).
+Saved queries, connectors and request definitions delete the same way, with a deleted list, a
+restore and an erase under the capability that deletes them. A connector keeps its encrypted secrets
+through the window, and nothing reads them while it is deleted
+([connectors.md](connectors.md#deleting-a-connector)). Request definitions are in
+[connectors.md](connectors.md#deleting-a-request-definition).
 
 ## Tested (2026-07-16): the bug this replaced
 
@@ -769,8 +782,8 @@ as its owner, so it can never do more than the owner's own roles and capabilitie
 | `content:read` | `GET` under `/api/contents`, and `GET /api/pages/tree` and `GET /api/blocks/schema` |
 | `content:write` | `POST`, `PUT`, `PATCH` and `DELETE` under `/api/contents`, except erase and rollback, and `POST /api/collections/{type}/push` |
 | `content:destructive` | `DELETE /api/contents/{id}/erase` and `POST /api/contents/{id}/rollback/{versionId}` |
-| `contenttype:read` | `GET` under `/api/content-types` and `/api/schemas` |
-| `contenttype:write` | `POST`, `PUT`, `PATCH` and `DELETE` under `/api/content-types` and `/api/schemas` |
+| `contenttype:read` | `GET` under `/api/content-types` |
+| `contenttype:write` | `POST`, `PUT`, `PATCH` and `DELETE` under `/api/content-types` |
 | `files:read` | `GET` under `/api/files` (list, metadata, download, usage) |
 | `files:write` | `POST`, `PUT`, `PATCH` and `DELETE` under `/api/files` (upload, change, delete) |
 | `monitor:read` | `GET /api/contents/counts`, `GET /api/monitoring/health` and `GET /api/overview`, nothing else. Counts also accept `content:read`. The health read gives a key name, status and duration per check, without description, data or tags; the owner still needs the `ViewMonitoring` capability |
@@ -1010,7 +1023,7 @@ says.
 | `Features/Roles/*` | `manage_roles` | `/api/roles` | SuperAdmin |
 | `Features/Tenants/*` | `manage_tenants` | `/api/tenants` | SuperAdmin |
 | `Features/Tenants/Members/*` | `manage_tenant_members` | `/api/tenants/members` | SuperAdmin, Admin |
-| `Features/Users/*` | `manage_users` | `GET /api/users`, `POST /api/users/{id}/password` | SuperAdmin |
+| `Features/Users/*` | `manage_users` | `GET /api/users`, `POST /api/users/{id}/password`, `GET /api/users/{id}/passkeys`, `DELETE /api/users/{id}/passkeys`, `DELETE /api/users/{id}/passkeys/{passkeyId}` | SuperAdmin |
 | `Features/Users/*` | `manage_user_membership` | `/api/users/{id}/roles`, `/api/users/{id}/groups` | SuperAdmin, Admin |
 | `Features/UserGroups/*` | `manage_user_groups` | `/api/user-groups` and everything under it | SuperAdmin, Admin |
 | `Features/ApiKeys/*` | `manage_api_keys` | `/api/api-keys` | SuperAdmin, Admin |
@@ -1018,20 +1031,20 @@ says.
 | `Features/Activity/*` | `view_audit_log` | `GET /api/activity` | SuperAdmin, Admin |
 | `Features/Settings/*` | `manage_settings` | `/api/settings`, `GET /api/settings/email` | SuperAdmin, Admin |
 | `Features/Settings/Email/*` | `manage_email_settings` | `PUT /api/settings/email`, `POST /api/settings/email/test` | SuperAdmin |
-| `Features/ContentType/*` | `manage_content_types` | `/api/content-types` (and its `/api/schemas` alias), `POST /api/content-types/{name}/rebuild`, `POST /api/content-types/{name}/seo-fields`, `PUT /api/content-types/{name}/fields/{field}/presentation`, `PUT /api/content-types/{name}/route-template`, `PUT /api/content-types/{name}/icon` | SuperAdmin, Admin |
+| `Features/ContentType/*` | `manage_content_types` | `/api/content-types`, `POST /api/content-types/{name}/rebuild`, `POST /api/content-types/{name}/seo-fields`, `PUT /api/content-types/{name}/fields/{field}/presentation`, `PUT /api/content-types/{name}/route-template`, `PUT /api/content-types/{name}/icon` | SuperAdmin, Admin |
 | `Features/Modules/*` | `view_modules` | `GET /api/modules` | SuperAdmin, Admin |
 | `Features/Modules/Configuration/*` | `view_module_configuration` | `GET /api/modules/{name}/configuration` | SuperAdmin |
 | `Features/ContentType/*` | `manage_public_delivery` | `PUT /api/content-types/{name}/public-delivery`, `PUT /api/content-types/{name}/fields/{field}/sensitivity` | SuperAdmin, Admin |
 | `Features/Monitoring/*` | `view_monitoring` | `GET /api/monitoring/health`, `/metrics` (`/k8s` is the Kubernetes module's, below) | SuperAdmin, Admin |
 | `Features/Redirects/*` | `manage_redirects` | `/api/redirects`, `DELETE /api/redirects/{id}`, `POST /api/redirects/import` | SuperAdmin, Admin |
 | `Features/Queries/*` | `manage_queries` | `/api/queries`, `/api/queries/{slug}`, `POST /api/queries/{slug}/preview` (optional `parameters` body), `POST /api/queries/{slug}/run` | SuperAdmin, Admin |
-| `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}` | SuperAdmin, Admin |
+| `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}`, `POST /api/requests/{slug}/restore`, `DELETE /api/requests/{slug}/erase`. `GET /api/requests?deleted=true` needs the same capability | SuperAdmin, Admin |
 | `Features/Connectors/*` | `view_connectors` | `GET /api/connectors`, `GET /api/connectors/{slug}`. `GET /api/connectors?deleted=true` also needs `manage_connectors` | SuperAdmin, Admin |
 | `Features/Connectors/*` | `manage_connectors` | `POST /api/connectors`, `PUT` and `DELETE /api/connectors/{slug}`, `POST /api/connectors/{slug}/test`, `POST /api/connectors/{slug}/restore`, `DELETE /api/connectors/{slug}/erase` | SuperAdmin, Admin |
 | `Features/Workflows/*` | `manage_workflows` | `/api/workflows`, `/api/workflows/actions`, `/variables`, `/validate`, `/dry-run`, `PUT /api/workflows/{id}`, `PUT /api/workflows/{id}/enabled`, `DELETE /api/workflows/{id}`, `POST /api/workflow-runs/{id}/cancel` | SuperAdmin, Admin |
 | `Features/EmailTemplates/*` | `manage_workflows` | `POST /api/email-templates/{id}/preview`, which also needs read on the template and the entry ([email-templates.md](email-templates.md#preview)) | SuperAdmin, Admin |
 | `Features/WorkflowRuns/*` | `view_workflow_runs` | `GET /api/workflow-runs`, `GET /api/workflow-runs/{id}`, `GET /api/workflows/health`, `GET /api/workflows/{id}/debug`, `GET /api/webhook-deliveries`, `GET /api/connector-deliveries` | SuperAdmin, Admin |
-| `Features/Workflows/RunWorkflow` | `run_workflows` | `POST /api/workflows/{id}/run`. Also needs read on the entry. Given once to a role of your own that holds `manage_workflows`, and not again after you remove it. The seeded Admin and SuperAdmin get it back on every start, like their other defaults | SuperAdmin, Admin |
+| `Features/Workflows/RunWorkflow` | `run_workflows` | `POST /api/workflows/{id}/run`, and saving a workflow with a `ForEach` step, which stages runs of another workflow. Also needs read on the entry. Given once to a role of your own that holds `manage_workflows`, and not again after you remove it. The seeded Admin and SuperAdmin get it back on every start, like their other defaults | SuperAdmin, Admin |
 | `Features/WorkflowRuns/*` | `retry_workflow_actions` | `POST /api/workflow-runs/{id}/actions/{ordinal}/retry` | SuperAdmin, Admin |
 | `Features/WebhookDeliveries/*`, `Features/ConnectorDeliveries/*` | `view_webhook_response_bodies` | The `responseBody` field on `GET /api/webhook-deliveries`, and the `responseBody` and `requestHeaders` fields on `GET /api/connector-deliveries`, nothing else on the row | SuperAdmin |
 | `Features/Content/History/*` | `rollback_content` | `POST /api/contents/{id}/rollback/{versionId}` | SuperAdmin, Admin |
@@ -1058,6 +1071,13 @@ it, on either surface, or removes it from a user's global roles; `/api/tenants/m
 it out for anyone else. A tenant admin editing a member who already holds one may keep it or drop
 it, but not add another. Each refusal is
 a 403 with a message saying why.
+
+`POST /api/tenants/{handle}/erase` removes a tenant and everything it holds, so it asks for more than
+the gate on the other `/api/tenants` routes. The caller's `manage_tenants` has to come from one of their
+own global roles (or SuperAdmin), the way the deployment's mail settings do. A SuperAdmin membership in
+the tenant being erased, or an account manager's reach, is a 403. The body repeats the handle in
+`confirm` exactly as it is in the route, the default tenant is refused, and the tenant has to be Suspended or Archived first.
+It takes no idempotency replay. See `docs/tenant-export-import.md`.
 
 API keys and the audit log are two capabilities for the opposite reason: their old gates were
 *identical*, so one name would have covered both and no seeded role would have noticed. They are
@@ -1245,6 +1265,32 @@ SuperAdmin or any role carrying a platform capability.
 - The row is `auth.mfa.reset`, with the acting admin, the target user (`targetType` `User`) and the
   reason in `metadata`.
 
+## Removing a user's passkeys
+
+For someone who lost a device. The caller needs `manage_users` (or SuperAdmin) from one of their global
+roles, with the same refusals as the MFA reset above: a `manage_users` held only through a tenant
+membership answers 403, a caller who is not a SuperAdmin gets 403 when the target holds SuperAdmin or a
+platform role, an unknown user or one with no active membership in the request's tenant answers 404,
+and removing your own passkeys here answers 400 (use `DELETE /api/auth/passkeys/{id}`).
+
+- `GET /api/users/{userId}/passkeys` lists the user's passkeys in every tenant, paged, newest first:
+  `id`, `name`, `tenant`, `createdAt`, `lastUsedAt`, `transports`. Never the credential id or the key.
+- `DELETE /api/users/{userId}/passkeys/{passkeyId}` removes one and answers 204. A passkey that is not
+  this user's answers 404.
+- `DELETE /api/users/{userId}/passkeys` removes all of them and answers 200 with `{ "removed": n }`.
+  A user with none still gets 200, so the call can be repeated.
+- Both deletes take `{ "reason": "..." }` in the body: required, not blank, at most 500 characters.
+- Removing any passkey signs the user out everywhere, as the MFA reset does: refresh tokens are revoked and
+  an access token issued before the removal is refused after it. A remove-all that finds no passkey revokes
+  nothing.
+- Each removed passkey writes `auth.passkey.removed_by_admin` in the log of the tenant the passkey was
+  registered in (so that tenant's administrators see it), with the acting admin, the user (`targetType`
+  `User`) and `reason`, `passkeyId`, `name` and `tenant` in `metadata`. A remove-all that finds none writes
+  one row in the request's tenant with `reason` and `removed` 0.
+- The owner is mailed once, listing the removed passkeys by name and never the reason.
+- As for the MFA reset, the default tenant and a slug with no registered tenant skip the membership check,
+  since they have no membership model.
+
 ## What the audit log records about grants
 
 The requests in the table below each write one row to `GET /api/audit`. For those requests the row is
@@ -1260,14 +1306,16 @@ display prefix.
 | Role changed | `role.updated` | `name`, `nameBefore`, `capabilitiesBefore`, `capabilitiesAfter`, `permissionsBefore`, `permissionsAfter`, `conditionsChanged`; `capabilitiesAdded` and `capabilitiesRemoved` when the lists differ; `conditionsChangedIn` when a condition changed |
 | Role deleted | `role.deleted` | `name`, `capabilities`, `permissions` |
 | Role restored | `role.restored` | `name`, `capabilities`, `permissions` |
-| Role erased | `role.erased` | `name`, `capabilities`, `permissions`; `name`, `reason` when a new role took the name |
+| Role erased | `role.erased` | `name`, `capabilities`, `permissions`; `name`, `reason` when a new role took the name; the same as the route with `reason` `retention window` when the sweep erased it |
 | Global role given to a user | `user.role.assigned` | `roleId`, `roleName` |
 | Global role taken from a user | `user.role.removed` | `roleId`, `roleName` |
 | A user's MFA reset by an administrator | `auth.mfa.reset` | `reason` |
+| A user's passkey removed by an administrator | `auth.passkey.removed_by_admin` | `reason`, `passkeyId`, `name`, `tenant`; `reason`, `removed` (0) when none was found |
 | Tenant created | `tenant.member.added` in the new tenant's log | `invited` (false), `roleIds`, `roleNames`, `tenantCreated` |
 | Tenant status changed | `tenant.deactivated`, `tenant.activated` in that tenant's log | `from`, `to` |
 | Tenant sign-up policy changed | `tenant.signup_changed` in that tenant's log | `from`, `to`, `roleId` |
 | Tenant sign-in policy changed | `tenant.signin_changed` in that tenant's log | `requireMfa`, `mfaRoleIds`, `methods`, `sessionMinutes` |
+| Tenant submission policy changed | `tenant.submission_changed` in that tenant's log | `rateLimit`, `partition` |
 | Member added, or added again | `tenant.member.added` | `invited`, `roleIds`, `roleNames`; `previousStatus`, `previousRoleIds`, `previousRoleNames` when the membership already existed |
 | Member's roles or status changed (suspending is this) | `tenant.member.updated` | `status`, `roleIds`, `roleNames`, `previousStatus`, `previousRoleIds`, `previousRoleNames` |
 | Member removed | `tenant.member.removed` | `previousStatus`, `previousRoleIds`, `previousRoleNames` |

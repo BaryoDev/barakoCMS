@@ -198,7 +198,10 @@ internal static class SeedFile
     private static async Task ApplyTenantAsync(
         IServiceProvider services, IDocumentSession session, string slug, SeedTenant declared, JsonObject root, CancellationToken ct)
     {
-        await UpsertTenantAsync(services, session, slug, declared, ct);
+        if (!await UpsertTenantAsync(services, session, slug, declared, ct))
+        {
+            return;
+        }
 
         if (declared.Config is { ValueKind: JsonValueKind.Object } config)
         {
@@ -215,8 +218,12 @@ internal static class SeedFile
         await session.SaveChangesAsync(ct);
     }
 
-    /// <summary>Creates the tenant, or brings its name, state and domains to what the file says.</summary>
-    private static async Task UpsertTenantAsync(
+    /// <summary>
+    /// Creates the tenant, or brings its name, state and domains to what the file says. False when the tenant
+    /// is being erased or was, which the file does not bring back: its config and members are skipped too, and a
+    /// warning names it.
+    /// </summary>
+    private static async Task<bool> UpsertTenantAsync(
         IServiceProvider services, IDocumentSession session, string slug, SeedTenant declared, CancellationToken ct)
     {
         if (!TenantHandles.IsValidHandle(slug))
@@ -238,6 +245,12 @@ internal static class SeedFile
 
         var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug, ct)
                      ?? new Tenant { Id = Guid.NewGuid(), Slug = slug, CreatedAt = DateTime.UtcNow };
+        if (TenantPartitions.IsLeftAlone(tenant))
+        {
+            Console.WriteLine($"[DataSeeder] {Key}: tenant '{slug}' is being erased or was erased, so the file leaves it alone.");
+            return false;
+        }
+
         var name = string.IsNullOrWhiteSpace(declared.Name) ? slug : declared.Name.Trim();
 
         // isActive false suspends an active tenant and leaves an archived one archived.
@@ -258,6 +271,8 @@ internal static class SeedFile
             await session.SaveChangesAsync(ct);
             services.GetRequiredService<ITenantDomainSource>().Invalidate();
         }
+
+        return true;
     }
 
     /// <summary>

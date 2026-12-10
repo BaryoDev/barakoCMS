@@ -1337,3 +1337,127 @@ wrong role. That is why handover tells the client which role reviews and which p
 
 **What would make it wrong.** A client who needs to review a model change with real visitors on the
 old model still running. That wants a second environment, and would be a new decision.
+
+## D39. Behind a renderer, sign-in is limited and device-checked per visitor
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #1542.
+
+A renderer such as barakoPress signs viewers in from its own address. Counted by socket address, all
+the viewers of its sites shared one sign-in bucket, and the device gate saw one device for all of
+them. A request that carries the renderer key (`RateLimiting:Renderer:Key`) and one valid
+`X-Barako-Visitor-IP` is now counted per visitor against `RateLimiting:Auth`, and the device gate judges and
+records the visitor's address in place of the renderer's. With the key and no valid visitor, nothing
+is recorded and the device checked matches nothing stored. Without the key the request is direct.
+
+The shared ceiling for all of a renderer's visitors (`RateLimiting:Auth:Renderer`) is off by default.
+The owner chose per-visitor limits for sign-in, and a ceiling of 100 in 900 seconds turned real
+viewers of a busy site away with 429. It stays as an opt-in for an operator who wants to bound a
+holder of a leaked key spreading guesses over made-up addresses. The account lockout applies either way.
+
+**Why a default changes.** Section 3 says a default keeps today's behaviour, and this one does not
+for a deployment that already sets the renderer key: its sign-in is counted per visitor, and its
+device checks use the visitor. Leaving it off until opted in would keep the shared bucket and the
+shared device for the deployments that have the problem, and the key is already the opt-in: it is set
+only where a renderer exists. A deployment with no key sees no change.
+
+**Rejected.** Counting the renderer's visitors by the socket address with a larger limit (a leaked
+key or one noisy viewer still spends everyone's budget). Trusting the renderer's address as a device
+(one visitor's sign-in would vouch for every visitor of that renderer). Reading `X-Forwarded-For`
+(a caller chooses it).
+
+**What would make it wrong.** A renderer that cannot name its visitor's address. Then every request is
+the key with no visitor: it is counted by socket address as before, and no device is ever remembered,
+so each password sign-in on a deployment that enforces device approval asks for approval.
+
+## D40. Registration is counted by the tenant's own submission policy, after the tenant is known
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #925.
+
+A tenant can name a rate limit under `RateLimiting:Policies` and what it counts by (`Address` or
+`Tenant`) in its `submission` setting. Registration reads it instead of its fixed limit. The built-in
+limiter runs before the tenant is resolved and a route names its policy once, so the `registration`
+policy no longer counts there. `SubmissionRateLimit` counts it after resolution, from the tenant held
+in the cached tenant map, so a request costs no database read.
+
+The policy applies only to a registration that joins the tenant: the tenant has Open sign-up, the
+`Join` outcome of `SignUpPolicy`. A caller can name any Active tenant in `X-Tenant`, and an account
+made under a tenant that is not Open does not join it, so counting that registration by the tenant's
+policy would let a caller pick a laxer limit than the one that applies to them. Every other
+registration is counted in the default per-address bucket, with the numbers and the key it always had.
+
+Only a caller who manages every account may set or change `submission` (403 otherwise). The named
+limit is the operator's, and a tenant owner must not be able to loosen the limit on its own sign-ups.
+Sending the stored value back is allowed. A name is checked against configuration only when it changes,
+so a tenant whose policy was removed from configuration can still be edited.
+
+Counting per visitor behind a renderer reuses the sign-in check (`TrustedVisitorIp`), and holds all of
+one tenant's visitors under `RateLimiting:Registration:Renderer` (100 in 3600 seconds). A registration
+with no applicable policy is not counted per visitor, so a leaked renderer key buys nothing there.
+
+**What changed for the request.** Counting moved from before tenant resolution to after it. A
+registration that resolution or a token check ends first no longer spends the caller's registration
+allowance: the 403 for a verified-domain host with a different `X-Tenant`, the 404 for an unknown host
+with `RefuseUnknownHosts`, and a 401 or 403 from the token checks for a caller with a bearer token.
+`RateLimiting:Global` still caps those requests. `/api/auth` is a tenantless route, so the `Multi` mode
+404 does not apply to registration, and the 403 for a tenant that is not Active comes from the endpoint,
+after this check, so that one is still counted.
+
+**Rejected.** A bot check or a honeypot field (not in 6.0). Counting in the early limiter from the
+request's host or `X-Tenant` header (it names a tenant by a different rule than resolution does, and
+a caller could pick a laxer tenant's limit). A new table for the policy (it is two fields on the tenant
+document, so there is nothing to migrate). A public create route for content types (its own issue).
+
+**What would make it wrong.** A policy that has to differ per route of one tenant. It is one policy per
+tenant today, and Forms is its next reader.
+
+## D41. A scheduled workflow runs as the user who last saved it, judged again at every run
+
+**Decided:** 9 Dec 2026. **Status:** accepted. Tracked in #835.
+
+A run on a clock has no entry and no author, so it read as nobody: a visitor, who sees only Public
+fields. A definition now records its last saver (`LastSavedBy`, with the tenant it was saved in),
+the clock copies it onto the run (`RunAsUserId`), and before every attempt the run loads that user,
+their membership and their roles from the database and judges the run's steps with the same rules a
+save uses (`WorkflowSaveRights`), through the permission resolver that has no cache. If the user is
+gone, blocked, outside an active tenant, or lacks a right, the attempt fails permanently with the
+reason and nothing is written. Steps then read and write as the user. The save-time refusal of a
+clocked `ForEach` over data a visitor cannot read is lifted only when the saver may read it.
+
+What the run carries and judges, as built:
+
+- The children of a Conditional get the same context as a top-level step, so a Transition or a
+  create in a branch acts and is refused as it would at the top.
+- An UpdateField asks, for each target entry, for branch reach, the update right on that entry (rule
+  conditions included), the field in the update field set, and the field sensitivity check a request
+  to update the entry makes. A CreateTask step puts what it copies through the create check. A write to Status is refused on a type with a
+  lifecycle, as a request to change status is, and a Transition step is the step that moves it.
+- A create (CreateContent, CreateEntry, CreateTask) judges field sensitivity and field sets as the user, through the user's stored roles.
+- A run staged by a `ForEach` carries the parent's user, so each staged run is judged against its
+  own steps.
+- The membership rule is the token issuer's: Multi mode first (the default partition and an
+  unregistered slug are refused), then an active tenant and an active membership. It calls
+  `TenancyOptions.RefusesAsync` and does not share a helper with the issuer, which keeps the
+  issuer unchanged.
+- The run copies every content type the workflow fired on, and the judge reads those and not the
+  stored definition, so an edit after queueing changes nothing.
+- Switching a workflow on is a save by the one who switches it on: judged with the same rights check
+  (403 when missing) and recorded as the saver. Switching it off changes nothing.
+- A run failure says "The user this workflow runs as can no longer ...", not the save check's
+  second person text.
+
+**Why a default changes.** None does for an existing definition. A definition with no recorded saver,
+or recorded in another tenant than it sits in, keeps reading as nobody, and so does one saved by a
+service principal key, from the host's file or by a module, since those are not users and hold no
+membership. A definition gets an identity only when a person saves it, which is the change the owner
+asked for. The enable toggle keeps the saver, so switching a workflow on does not make the person
+who switched it the author of steps they did not write.
+
+**Rejected.** Running as a system identity with its own rights (a workflow would then do what no
+person approved). Caching the saver's rights for a run or between runs (a role removed a minute ago
+would still count). Taking the saver from the request (a caller could name someone else). Judging
+once, when the run is queued (a right lost between two steps would not stop the second).
+
+**What would make it wrong.** A team that saves every workflow through one shared account would find
+every scheduled run tied to that account's rights and fail together when it is removed. The run's
+error names the cause. A date-schedule run (a real entry, queued by the content sweep) is not part of
+this and keeps its entry's author.

@@ -7,10 +7,11 @@ start, then use the headings as a checklist.
 ## Which version you can upgrade from
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
-Four files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
-state table and an index on `createdAt` for rollup windows, which are core's, and the Import
-module's table of kept sheets. `db-migrate` applies them in the upgrade below. A host that does not
-run the Import module skips the last one. 5.10.0 ships no file, so a 5.10.0 database has the same
+Six files follow it, all under `migrations/6.0.0/`: the rollup marks table, the rollup sweep
+state table, an index on `createdAt` for rollup windows and the workflow execution log table, which
+are core's, and the Import module's
+table of kept sheets and its table of background import jobs. `db-migrate` applies them in the upgrade below. A host that does not
+run the Import module skips the last two. 5.10.0 ships no file, so a 5.10.0 database has the same
 schema as a 5.9.0 one. CI does not start from 5.10.0 or any other 5.x release. For any other 5.x
 release, run `FROM_VERSION=<yours> scripts/upgrade-check.sh --list` from a checkout of the 6.0
 release first. A list of only the 6.0.0 files means the schema is the one 5.9.0 has. A file from an
@@ -119,7 +120,7 @@ or similar value that ends with a line feed is refused now, where it used to be 
 query or request definition with such a slug can no longer be opened by that slug: rename or
 remove it before upgrading. An entry whose slug or email field holds such a value keeps it on an
 edit that sends it back unchanged. The API contract moves from 16 to 17, ExternalAuth's from 1 to
-2 and Files' from 2 to 3. barakoBrew 1.14.0 accepts 17, so deploy it before or with 6.0.
+2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 18 before or with 6.0.
 
 **Send a timestamp with a plain HMAC inbound webhook
 ([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** 5.8.0 deprecated an `Hmac` inbound
@@ -219,8 +220,17 @@ private to the user and the tenant, and answers with `sheetId` and `sheetExpires
 preview, so the import can name the file instead of receiving it again. Nothing about sending the
 file changes. A host that does not want the file stored sets `Import:KeepSheets=false`, and analyze
 answers with no `sheetId`. The kept files are bounded by `Import:MaxStoredSheets` (10 per user and
-tenant) and `Import:MaxStoredSheetsPerTenant` (100). See
+tenant) and `Import:MaxStoredSheetsPerTenant` (100), and by size: `Import:MaxStoredSheetBytesPerTenant`
+(200 MiB) and `Import:MaxStoredSheetBytes` (1 GiB across tenants). A sheet that would pass either is
+previewed with no `sheetId`. See
 [spreadsheet-import.md](spreadsheet-import.md#importing-by-id).
+
+**A kept sheet over 500 rows imports in the background.** `POST /api/import/spreadsheet` with a
+`sheetId`, no file and no `dryRun` answers 202 with a `jobId` once the sheet holds more than 500 data
+rows (`Import:InlineRows`), and `GET /api/import/jobs/{id}` reports the job. Analyze now refuses a
+sheet that uses more than 50,000 rows (`Import:MaxSheetRows`), which it used to preview, so the
+Import module's `HttpContractVersion` moves from 1 to 2. Sending the file works as before. See
+[spreadsheet-import.md](spreadsheet-import.md#importing-in-the-background).
 
 **Two metrics appear sooner ([#1414](https://github.com/BaryoDev/barakoCMS/pull/1414)).**
 `barakocms_api_key_refusals_total` shows at 0 from the first request and
@@ -253,6 +263,60 @@ refuses an entry whose content type has no definition
 `TemplateHoles.Names` and `TemplateHoles.FirstNonPublic` in `BarakoCMS.Abstractions` throw
 `TemplateScanException` for a template over the scan cap or when the scan times out. A module that
 calls them catches it.
+
+**Deleted roles, user groups, saved queries, connectors and request definitions are erased after 30 days
+([#625](https://github.com/BaryoDev/barakoCMS/issues/625)).** On 5.x a delete of these only marked the
+object, and nothing ever removed it. A timed sweep now erases each one that has been deleted longer
+than `Retention:DeletedObjectDays` (30 by default), with its secrets for a connector, and writes
+`<type>.erased` to the audit log with the reason `retention window`. On an upgraded site nothing is
+erased in the first 30 days: the first start with the sweep on stores the date in a system setting
+(`Retention:DeletedObjectsEnabledAt`), and an object goes only when the later of its delete date and
+that date is a full window old. The log at start says how many objects of each type are already past
+the window and when the first erase happens. To keep every deleted object until someone erases it,
+set `Retention__DeletedObjectDays=0` before you start. Turning it to `0` later removes the stored
+date, so turning it back on starts a full window again. To see what would go, list
+`GET /api/roles/deleted`, `GET /api/user-groups/deleted` and the `?deleted=true` lists for queries,
+connectors and requests, and restore what you want to keep.
+
+**Sign-in behind a renderer is limited and device-checked per visitor ([#1542](https://github.com/BaryoDev/barakoCMS/pull/1542)).**
+This changes behaviour with no setting change on a deployment that already sets
+`RateLimiting:Renderer:Key`. A request that carries the key and one valid `X-Barako-Visitor-IP` is
+counted per visitor against `RateLimiting:Auth` (5 in 900 seconds), on that visitor's own bucket,
+with no shared ceiling. To bound a leaked renderer key, set `RateLimiting__Auth__Renderer__PermitLimit`
+and all of the renderer's visitors are also held to that limit together. The device gate judges and
+records such a visitor by the visitor's address, so a device recorded on 5.x for the renderer's address no longer
+matches. A request with the key and no valid visitor records no device. When the key is set the host
+refuses to start if an `IDeviceGate` registered after `AddBarakoCMS` replaces the wrapped one. A host
+with no renderer key sees none of this. See `docs/deploy-in-production.md`.
+
+**A workflow on a clock runs as the user who last saved it ([#835](https://github.com/BaryoDev/barakoCMS/issues/835)).**
+A workflow saved before 6.0 has no recorded saver, so its scheduled runs read as nobody, as before,
+and nothing about them changes. Once a person saves it again (a `POST`, a `PUT`, a configuration apply, or switching it on),
+the definition records that person, and from the next run it acts as them: a step is refused, and
+the run fails with the reason, if they no longer have the rights the steps need, are blocked or have
+left the tenant. Check who last saved each scheduled workflow (`lastSavedBy` on
+`GET /api/workflows`) before you rely on it. A workflow a person saved with a `ForEach` over data a
+visitor cannot read was refused before and now saves when that person may read it. Switching a
+workflow that runs on a clock on is now judged like a save and answers 403 with the missing rights,
+including for a service principal key, since a key has no user to hold the step rights. See
+`docs/workflow-runs.md`.
+
+**Registration is counted once its tenant is known ([#925](https://github.com/BaryoDev/barakoCMS/issues/925)).**
+`POST /api/auth/register` is held to `RateLimiting:Registration` per client address as before, with
+the same limit and the same bucket, unless the tenant has Open sign-up and sets a `submission` policy
+(`docs/multi-tenancy.md`). The count now runs after tenant resolution and authentication. A request
+that those steps end first no longer spends the allowance: the 403 for a verified-domain host with a
+different `X-Tenant`, the 404 for an unknown host when `Multitenancy:RefuseUnknownHosts` is on, and a
+401 or 403 from the token checks for a caller with a bearer token. `RateLimiting:Global` still caps
+them. `RateLimiting:Registration:Renderer` is new and counts only for a tenant that counts per visitor
+behind a renderer.
+
+**A new workflow action has no `OnFailure` until it is saved ([#1203](https://github.com/BaryoDev/barakoCMS/issues/1203)).**
+`WorkflowAction.OnFailure` was `Continue` on a `WorkflowAction` a module built, and is null now. Saving
+the workflow writes the policy for the action's type: `Halt` for a `Wait` step, `Continue` for every
+other action. Code that compares it on an action it built and has not saved, such as
+`action.OnFailure == WorkflowFailurePolicy.Continue`, still compiles and now reads false. Read the policy
+after the save, or treat null as the default for the action's type. Stored workflows are unchanged.
 
 ## Exporting and importing content
 
@@ -310,7 +374,7 @@ docker compose -f docker-compose.prod.yml run --rm --no-deps app db-assert
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-From 5.9.0 `--status` lists the four 6.0.0 files. `db-migrate` applies them, records them and
+From 5.9.0 `--status` lists the six 6.0.0 files. `db-migrate` applies them, records them and
 creates any table the 6.0 modules declare that is missing. The index file builds `CONCURRENTLY`,
 outside a transaction, and waits for every transaction older than itself, which with 5.9 stopped is
 none. A build that is interrupted leaves an invalid index and `db-migrate` exits 1;
@@ -335,17 +399,17 @@ the release the database is on:
 FROM_VERSION=5.8.0 scripts/upgrade-check.sh --list
 ```
 
-From 5.9.0 the list is the four 6.0.0 files and their rollback files, and so it is from 5.10.0.
+From 5.9.0 the list is the six 6.0.0 files and their rollback files, and so it is from 5.10.0.
 `--list` builds nothing and starts nothing.
 
 ## Going back to 5.9
 
-With 6.0 stopped, run the four 6.0.0 rollback files newest first, in the order `--list` prints
+With 6.0 stopped, run the six 6.0.0 rollback files newest first, in the order `--list` prints
 them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
-where the owner is `core` for the first three and `Import` for the Import module's file
-([migrations.md](migrations.md#rolling-back)). The two rollup files leave their tables in place,
-since 5.9 never reads them, the index file drops the `createdAt` index, and the Import file drops
-the table of kept sheets and the files in it. CI proves that 5.9.0
+where the owner is `core` for the first four and `Import` for the Import module's two files
+([migrations.md](migrations.md#rolling-back)). The two rollup files and the workflow log file leave their tables in place,
+since 5.9 never reads them, the index file drops the `createdAt` index, and the Import files drop
+the table of kept sheets and the files in it, and the table of background import jobs. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
 used, connecting as the database owner on both sides. It does not prove the way back after the app role job has run,
 because the job changes object ownership and the check does not run it. After that job, the sure
@@ -433,7 +497,8 @@ gone with it. Declare the defaults once and grant from the seed context:
 + await CapabilityDefaults.For(ReadNotes).GrantedTo(SystemRoles.Admin).GrantAsync(context, ct);
 ```
 
-A role is found by its seeded id first, so a renamed role keeps its defaults.
+A role is found by its seeded id first, so a renamed role keeps its defaults. To test a seed's
+grants, see the note on `InMemoryModuleSeedContext` below.
 
 **`IContentLifecycleHook.OnBeforeSaveAsync` and `ContentLifecycleContext.Session`.** Removed.
 `BeforeSaveAsync(IContentHookContext, CancellationToken)` is the one hook member and has no default
@@ -488,8 +553,9 @@ errors.Should().ContainSingle();
 `LockAsync` records its key in `Locks` and does not wait, and `Store` and `LoadAsync` keep documents
 in memory. `InMemoryModuleSeedContext` is the same for `SeedAsync`: it keeps the content types, roles
 and content the seed adds, and answers false from `EnsureContentTypeAsync` and `EnsureRoleAsync`
-when the seed runs a second time, so idempotence is one assertion. Neither takes a database or a
-container. A write that has to be serialised against another one, or a seed that has to commit, is
+when the seed runs a second time, so idempotence is one assertion. `CapabilityDefaults.GrantAsync`
+needs the host's seed context and throws `NotSupportedException` on `InMemoryModuleSeedContext`, so
+test a seed's grants with `BarakoTestHost`. Neither takes a database or a container. A write that has to be serialised against another one, or a seed that has to commit, is
 still a test for `BarakoTestHost`.
 
 ### Events, content and workflows (#1384)
@@ -556,8 +622,7 @@ load.
 
 Removed in the code now: `SystemRoles.HRRoleId`, `DataSeeder.HRRoleId`, `PerformanceMiddleware`,
 `DeliveryCache.PurgeTags`, the portability routes (#1501), `Tenant.IsActive`, the `LegacyRoles`
-fields, `ImageSharpResizer` and the old `ImageVariants` constructor. Not in the code yet: the
-`/api/schemas` alias. It lands with the rest of #1384.
+fields, `ImageSharpResizer` and the old `ImageVariants` constructor.
 
 - `Tenant.IsActive` (removed): read and set `Tenant.Status`. A tenant stored by 4.x has the flag and
   no `Status`. When such a document is loaded, a flag of false makes the tenant Suspended, so a
@@ -594,8 +659,8 @@ fields, `ImageSharpResizer` and the old `ImageVariants` constructor. Not in the 
   uses it.
 - `DeliveryCache.PurgeTags` (removed): remove the call. Purge on publish computes its tags with
   `DeliveryTagSet.ForCommitAsync`.
-- The `/api/schemas` alias of `GET /api/content-types` was deprecated until 6.0. Call
-  `/api/content-types`.
+- The `/api/schemas` alias of `GET /api/content-types` (removed): the alias is removed in 6.0 and
+  `GET /api/schemas` answers 404. Call `/api/content-types`.
 
 ### Constructors removed from core services
 

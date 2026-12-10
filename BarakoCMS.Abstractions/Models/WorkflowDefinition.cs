@@ -86,6 +86,24 @@ public class WorkflowDefinition
     /// </remarks>
     public string? OwnerModule { get; set; }
 
+    /// <summary>
+    /// The person who last saved this definition. Set by the server on every save through the API or
+    /// a configuration document a person applied, and never read from a request.
+    /// </summary>
+    /// <remarks>
+    /// A run of a workflow on the Schedule trigger acts as this user, judged against their rights as
+    /// they are when the run's steps start. Null for a definition saved before this was kept, by a
+    /// service principal, by the host's own configuration file, or seeded by a module. A run of such a
+    /// definition acts as nobody, as it always did.
+    /// </remarks>
+    public Guid? LastSavedBy { get; set; }
+
+    /// <summary>
+    /// The tenant <see cref="LastSavedBy"/> saved this in. A copy of the definition in another tenant
+    /// names a user who may not belong there, so its scheduled runs act as nobody.
+    /// </summary>
+    public string? LastSavedInTenant { get; set; }
+
     /// <summary>The role told when a run of this workflow fails, or null for nobody.</summary>
     public string? NotifyRoleOnFailure { get; set; }
 
@@ -135,10 +153,12 @@ public class WorkflowAction
     /// An action stored before this existed has no such field and reads as
     /// <see cref="WorkflowFailurePolicy.Continue"/>, which is what every run did before it.
     ///
-    /// Nullable so a request that sends its optional fields as null is not refused. Null means
-    /// Continue, the same as leaving it out.
+    /// Nullable so a request that sends its optional fields as null is not refused. Null, or left
+    /// out, means Continue for every action but a <c>Wait</c> step, which means Halt: a step that
+    /// timed out or could not wait has not got what the steps after it were waiting for. Setting
+    /// it says what is meant, for a Wait too.
     /// </remarks>
-    public WorkflowFailurePolicy? OnFailure { get; set; } = WorkflowFailurePolicy.Continue;
+    public WorkflowFailurePolicy? OnFailure { get; set; }
 
     /// <summary>
     /// The outputs of this action that are kept on the run, by name. Nothing is kept when it is

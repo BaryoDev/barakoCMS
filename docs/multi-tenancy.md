@@ -70,6 +70,7 @@ granting in every tenant and only `manage_platform_roles` changes it.
 **Auth artifacts are global.** A refresh token, an OTP code, an MFA secret, an API key and a trusted
 device all belong to the global identity, not to the tenant whose subdomain happened to be in the URL
 when they were created. A device trusted once stays trusted; a revoked token is revoked everywhere.
+An OTP code is stored with the global rows but records the tenant it was issued in, and is spent only there.
 
 Changing `Events.TenancyStyle` on an existing store is not a live migration. The comment at the
 configuration site says so, and it is the reason this is settled rather than adjustable.
@@ -271,7 +272,7 @@ failed request and not the 404.
 
 **These routes answer without a tenant**, and nothing else does. The list is in
 `Infrastructure/Multitenancy/TenantlessRoutes.cs`, so a new route is refused until it is added.
-Apart from `/api/auth/*`, each is allowed for `GET` and `HEAD` only:
+Apart from `/api/auth/*` and the workflow callback, each is allowed for `GET` and `HEAD` only:
 
 | Route | Why |
 | --- | --- |
@@ -281,10 +282,11 @@ Apart from `/api/auth/*`, each is allowed for `GET` and `HEAD` only:
 | `GET /api/tenants/by-host/{host}` | how a renderer learns the tenant |
 | `GET /api/tenants/{handle}/public` | how a sign-in page learns the tenant. It reads the registry on the `default` slug, then that tenant's published site entry |
 | `GET /api/tenants/tls-ask` | how a reverse proxy asks whether to get a certificate for a host |
+| `POST /api/workflow-callbacks/{tenant}/{id}` | an outside service answers a workflow step and names no tenant header. The tenant is the one in the address, found registered and active before a session is opened for it, and any other tenant's id answers the same 404 |
 | `/api/auth/*` | identity is stored once for the deployment, and a provider redirects a social sign-in to one fixed address |
 
 They run on the `default` slug whatever the request named, so a slug nobody registered never
-reaches a session or an audit row through them. The public profile route opens one more session,
+reaches a session or an audit row through them. The public profile route and the workflow callback open one more session,
 for the tenant the registry returned, and only after finding it registered and active. A CORS preflight (`OPTIONS` with `Origin` and
 `Access-Control-Request-Method`) is let through as well, since a browser sends it without
 `X-Tenant`; the CORS middleware answers it and no endpoint runs.
@@ -421,6 +423,63 @@ request and returns 403 on a mismatch. It exempts `/api/me/*` (a user has to be 
 switch tenants from anywhere) and routes ending `/public`. A token with no `tenant` claim passes
 through, which is what keeps tokens issued before the claim existed working.
 
+## Setting another tenant's site mode and mail sender
+
+A session is for one tenant, and the API refuses a request whose tenant header differs from the
+token's. A console that edits several tenants from one session cannot write a tenant's site entry or
+its mail override that way, so these routes name the tenant in the path instead. They are gated as
+`PUT /api/tenants/{handle}` is: `manage_tenants` (SuperAdmin by default), or a manager of the
+tenant's account, and a tenant of an account the caller does not manage answers 404.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/tenants/{handle}/site-mode` | the `Mode` the tenant's published `site` entry stores, the entry's id, and its ETag in the `ETag` header. A tenant with no published site entry answers 200 with a null `mode`. The read runs under the route's policy alone and makes no per-type read check on the entry |
+| `PUT /api/tenants/{handle}/site-mode` | body `{ "mode": "Live" }`, one of `Live`, `Holding`, `Private`. Writes that entry with the checks listed below, and nothing else on it changes. The new ETag is in the `ETag` header |
+| `GET /api/tenants/{handle}/email` | the tenant's mail override, as `GET /api/tenant-settings/email` answers it. The API key is never returned, only `apiKeySet` |
+| `PUT /api/tenants/{handle}/email` | the body and rules of `PUT /api/tenant-settings/email`. The change is recorded in that tenant's audit log |
+
+What the site mode write runs, in order, in a session opened for the tenant named in the path:
+
+1. The write rule for fields. A field the caller may not see keeps its stored value, and if that leaves
+   a mode other than the one asked for the write answers 403.
+2. The `site` type's save rules. A refusal answers 422, as on `PUT /api/contents/{id}`.
+3. The entry's schema checks against the tenant's own `site` type, so a tenant that declared more
+   required fields or another set of options holds the write to them. A refusal answers 400.
+4. The type's before-save hooks, then the totals held to its lines. A refusal answers 400.
+
+What it does not run is the per-role Update permission on the entry. The caller is a platform admin or
+an account manager and holds no role in the tenant, so the route's policy authorises the write in its
+place. Before 1, the value is checked as one of the three, and a refusal there answers 400.
+
+The write is held to the entry's version. Send the ETag from `GET` as `If-Match`: a stale one answers
+412 and a value that is not an ETag answers 400. With no header the write is bound to the version read
+before the entry was, so a writer that commits in between is refused with 412 and never overwritten,
+and `Content:Concurrency:Require` turns a missing header into 428. An event-sourced `site` type takes
+`version` in the body instead.
+
+Three more answers. A tenant with no published `site` entry answers `PUT` with 404 and a message
+saying so. A tenant with more than one published `site` entry answers `PUT` with 409, because
+delivery reads `Private` from any of them, so no one entry's mode is the tenant's. `GET` reports that
+with `multiplePublished: true`, answers the `Private` entry if there is one and otherwise the oldest,
+and sends no ETag. And a `PUT` of the mode the entry already stores answers 200 with the current ETag
+and writes nothing, so its version, webhooks, CDN purge and audit log stay as they were.
+
+The default tenant has no registry row. `email` answers 400 for it with the pointer to
+`/api/settings/email`, as the route for the caller's own tenant does, and `site-mode` answers 400 with
+a pointer to its own site entry under `/api/contents`. A handle no tenant can have answers 400.
+
+Both `PUT` routes hold the tenant's erase lock for as long as they write, as `PUT /api/tenants/{handle}`
+does, so a write cannot land in a tenant after an erase has passed the table it writes. While an erase
+of the tenant runs, or when one has started and not finished, they answer 409 and write nothing. An
+erased tenant answers 404, as every route does. `POST /api/tenants/import` takes the same lock for the
+handle it creates, from before the claim until the tenant is active or the claim is removed.
+
+The mail row is one document per tenant and its write loads the row, changes it and stores it. Every
+write of the row, through either route or the host's `PUT /api/settings/email`, takes a lock on that
+row before it reads and holds it until it commits, so two saves of the same row run one after the
+other. A field one of them did not send is kept as the other left it, and both saves answer 200.
+The secret re-wrap at startup takes the same lock for each row it moves to the current key.
+
 ## Who may join a tenant
 
 A tenant's `signUp` policy decides what registration (`POST /api/auth/register`), social sign-in
@@ -448,6 +507,46 @@ A registration that has to be verified records the tenant on the pending row, an
 reads the policy again: a tenant that stopped taking sign-ups in between spends the token and
 creates nothing.
 
+## How often people may sign up
+
+A tenant's `submission` policy sets the rate limit its registrations are held to, and what they are
+counted by. Set it whole with `PUT /api/tenants/{handle}`, or when the tenant is created:
+
+```json
+{ "name": "Shop", "signUp": "Open", "signUpRoleId": "<role id>", "submission": { "rateLimit": "shop-signups", "partition": "Address" } }
+```
+
+- Only a caller who manages every account (a platform manager) may change it. A manager of some
+  accounts gets 403 for a value that differs from the stored one, and may send the stored value back,
+  so a read then write round trip works. The named limit is the operator's to choose.
+- `rateLimit` is the name of a policy the operator defines under `RateLimiting:Policies` (see
+  `docs/configuration.md`). It has to match exactly, case included, and it has to count by `Ip`, since
+  a sign-up has no user or API key. A name that is not defined, or counts by user or API key, is a 400
+  and nothing is stored. It is checked only when the name changes, so a tenant whose policy was removed
+  from configuration can still be edited. Null or blank clears it. A save that leaves `submission` out
+  leaves it as it is.
+- `partition` is `Address` (the default) or `Tenant`. `Address` counts each client address on its own.
+  Behind a renderer that sends the renderer key (`RateLimiting:Renderer:Key`) and one valid
+  `X-Barako-Visitor-IP`, it counts each visitor on its own, as sign-in does, and holds all of one
+  tenant's visitors under `RateLimiting:Registration:Renderer` (100 in 3600 seconds), so a leaked key
+  cannot spread registrations over made-up addresses. Without the key the header is ignored.
+  `Tenant` counts every registration to the tenant together, whoever sends it. Anyone who can name the
+  tenant can use up that whole allowance, so nobody else can register until the window passes. Use it
+  only where that is acceptable. It does nothing while no `rateLimit` is named.
+
+The policy applies only to a registration that joins the tenant, which means the tenant's `signUp` is
+`Open`. A caller can name any Active tenant in `X-Tenant`, and a registration under a tenant that is
+not `Open` does not join it, so it is counted like any other: `RateLimiting:Registration` per client
+address, as it was before the policy existed. The same holds for the default tenant, which has no
+tenant document, for a tenant that is not Active, and for a tenant whose policy no longer names a
+usable limit. The count is kept per tenant and policy name, so two tenants that name one policy do not
+share a bucket, and it is made once the request is resolved to its tenant.
+
+If a policy named by a tenant is later removed from configuration, or changed to count by user or API
+key, registration for that tenant falls back to the `RateLimiting:Registration` limit and the host logs
+a warning once. It never answers an error for it. A change is recorded as `tenant.submission_changed`
+in the tenant's log.
+
 ## How members sign in
 
 A tenant's `signIn` rules, set whole with `PUT /api/tenants/{handle}`, are read when a token for
@@ -463,16 +562,41 @@ the strictest applies, and leaving them unset is what a tenant did before they e
   already gives (`mfaEnrollmentRequired` on the sign-in answer). A role whose own `RequireMfa` is set
   requires MFA in every tenant; this is how one tenant requires it of a role another does not.
 - `methods` names the ways a sign-in may start: `password` (`POST /api/auth/login`), `otp`
-  (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both, since a code records no
-  tenant and one requested elsewhere could otherwise be spent here), `social` and `magic-link`
-  (`POST /api/auth/magic-link/request` and both confirm routes, where the page answers 200 with a refusal line). Empty allows all four. A list that
+  (`POST /api/auth/otp/request` and `POST /api/auth/otp/verify`, both), `social`, `magic-link`
+  (`POST /api/auth/magic-link/request` and both confirm routes, where the page answers 200 with a refusal line)
+  and `passkey` (the four `/api/auth/passkeys/register/*` and `/api/auth/passkeys/sign-in/*` routes and the two
+  `/api/auth/mfa/passkey/*` routes, see `docs/passkeys.md`). Empty allows the first four and not `passkey`, which is allowed only where it is named. A list that
+  names `passkey` and nothing else is refused at save with 400, since nobody could sign in to add one. A list that
   names `otp` and not `magic-link` still allows links, so a list stored before the id existed keeps
   working. A method the tenant does not allow answers 403 before any account is read, and social
   sign-in is refused. The code a password
-  sign-in emails to approve a new device is not a sign-in method, but it is spent at
-  `POST /api/auth/otp/verify`, which needs `otp`. Device approval is off unless a device-trust
-  module is installed. Where one is, a tenant that allows `password` and names methods without
-  `otp` mails the code and then refuses it with 403, so a new device cannot be approved there.
+  sign-in emails to approve a new device is not a sign-in method, and it is spent at
+  `POST /api/auth/otp/verify` without `otp`. Device approval is off unless a device-trust module
+  is installed. Where one is, a tenant that allows `password` and names methods without `otp`
+  mails the code and accepts it there, so a new device can be approved.
+  Every code is stored with its purpose (`sign-in` or `device-approval`) and the tenant it was
+  issued in, and an approval code also with the account it was issued to and a hash of a
+  challenge. A sign-in code is spent only where the tenant allows `otp`. An approval code is spent
+  only where the tenant allows `password`, only by that account, and where the tenant omits `otp`
+  only with its challenge: the `approvalChallenge` that `POST /api/auth/login` returns with
+  `requiresDeviceApproval`, sent back as `approvalChallenge` to `POST /api/auth/otp/verify`. Where the
+  tenant allows `otp` the field is optional, and one that is sent has to match. A code that is not
+  for this tenant, purpose or challenge is refused like a wrong code and does not use up an
+  attempt, except one for another account, which is spent. Issuing a sign-in code replaces the
+  unspent sign-in codes for the address in every tenant. Issuing an approval code replaces the
+  unspent approval codes for the address in that tenant. A request that sends `approvalChallenge`
+  looks only at the approval code it matches, so a sign-in code requested for the same address
+  does not stand in its way. A request that sends none takes the newest code, and a code at its
+  attempt cap stays the target instead of handing the caller an older one. The challenge is trimmed
+  like `code`, and an empty one counts as none. Where the tenant omits `otp`, every refusal at
+  `POST /api/auth/otp/verify` answers 403, a wrong approval code and one past its attempts
+  included, so the status does not say whether a code is pending for an address. No route trusts a
+  device for an account the tenant would refuse a token: login mails no approval code to one, and
+  the code, sign-in link, MFA and social sign-in routes trust none. The exception is a role grant
+  from a provider that makes the account a member in the same step. Attempt limits, expiry and
+  rate limits are the same for both purposes.
+  A code stored before purposes were recorded has neither a purpose nor a tenant, and is read as
+  a sign-in code that any tenant allowing `otp` accepts, as before.
   A module can add a method of its own by registering an `ISignInMethod`
   (`services.AddSingleton<ISignInMethod>(new MyMethod())`). A tenant can then name it in `methods`,
   and a write that names a method nobody registered is refused. Unlike the four above, a module
@@ -515,6 +639,9 @@ deployment with no memberships at all behaves exactly as it did before multi-ten
 - `/api/tenants` creates, lists and updates tenants, gated on `SuperAdmin`. A tenant here is its
   handle, name, domains and status.
 - `GET /api/tenants/{handle}/public` is the anonymous lookup a sign-in page needs.
+- `POST /api/tenants/{handle}/erase` removes a switched-off tenant and all its data, for a platform
+  administrator, and keeps the tenant's row as a tombstone (status `Erased`) so the slug stays refused.
+  See `docs/tenant-export-import.md`.
 
 ## The tenant profile
 

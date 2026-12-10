@@ -22,16 +22,15 @@ public sealed class TokenIssuer(
         CancellationToken ct = default) =>
         IssueAccessTokenAsync(user, tenantSlug, extraClaims, notAfter: null, ct);
 
-    public async Task<TokenIssueResult> IssueAccessTokenAsync(
-        User user,
-        string tenantSlug,
-        IEnumerable<Claim>? extraClaims,
-        DateTime? notAfter,
-        CancellationToken ct = default)
+    public Task<string?> TokenDenialAsync(User user, string tenantSlug, CancellationToken ct = default) =>
+        DenialAsync(user, tenantSlug, ct);
+
+    /// <summary>The reason the user may not hold a token for the tenant, logged, or null when they may.</summary>
+    private async Task<string?> DenialAsync(User user, string tenantSlug, CancellationToken ct)
     {
         var slug = (tenantSlug ?? string.Empty).Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(slug))
-            return TokenIssueResult.Denied("no tenant supplied");
+            return "no tenant supplied";
 
         var denial = await CheckBlockedAsync(user, ct) ?? await CheckTenantAccessAsync(user, slug, ct);
         if (denial is not null)
@@ -41,8 +40,21 @@ public sealed class TokenIssuer(
             logger.LogWarning(
                 "Refused to issue a token for tenant {Tenant} to user {UserId} ({Username}): {Reason}",
                 LogSafe.Value(slug), user.Id, LogSafe.Value(user.Username), denial);
-            return TokenIssueResult.Denied(denial);
         }
+
+        return denial;
+    }
+
+    public async Task<TokenIssueResult> IssueAccessTokenAsync(
+        User user,
+        string tenantSlug,
+        IEnumerable<Claim>? extraClaims,
+        DateTime? notAfter,
+        CancellationToken ct = default)
+    {
+        var slug = (tenantSlug ?? string.Empty).Trim().ToLowerInvariant();
+        if (await DenialAsync(user, tenantSlug, ct) is { } denial)
+            return TokenIssueResult.Denied(denial);
 
         var roleIds = await MembershipRoles.EffectiveRoleIdsAsync(session, user, slug, ct);
         var roleDocs = await session.Query<Role>()

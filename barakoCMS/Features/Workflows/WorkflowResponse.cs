@@ -52,6 +52,14 @@ internal sealed class WorkflowResponse
     public string? NotifyRoleOnFailure { get; init; }
 
     /// <summary>
+    /// The person who last saved the workflow, which is whom its runs on a schedule act as. Left out
+    /// when none is recorded: a workflow saved before this was kept, by a service principal, or from
+    /// the host's own configuration file.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? LastSavedBy { get; init; }
+
+    /// <summary>
     /// The placeholder warnings, on the response to a save: an array, empty when there are none.
     /// </summary>
     /// <remarks>
@@ -85,6 +93,7 @@ internal sealed class WorkflowResponse
         ScheduleTimeZone = w.Schedule is null ? null : w.ScheduleTimeZone ?? WorkflowSchedule.TenantZone,
         ScheduleCatchUp = w.Schedule is null ? null : w.ScheduleCatchUp ?? WorkflowSchedule.CatchUpOnce,
         NotifyRoleOnFailure = w.NotifyRoleOnFailure,
+        LastSavedBy = w.LastSavedBy,
     };
 }
 
@@ -109,7 +118,7 @@ internal sealed class WorkflowActionResponse
     /// <summary>A short name for the step, or null when it has none.</summary>
     public string? Label { get; init; }
 
-    /// <summary>Continue or Halt. Continue for an action saved without the setting, or with null.</summary>
+    /// <summary>Continue or Halt. Continue for an action saved without the setting, or with null, and Halt for a Wait step saved so.</summary>
     public WorkflowFailurePolicy OnFailure { get; init; }
 
     /// <summary>
@@ -135,7 +144,7 @@ internal sealed class WorkflowActionResponse
             Parameters = parameters,
             SecretSet = WebhookSigning.HasSecret(a.Parameters),
             Label = a.Label,
-            OnFailure = a.OnFailure ?? WorkflowFailurePolicy.Continue,
+            OnFailure = Actions.WaitAction.PolicyOf(a),
             UnreadableBranches = unreadableBranches,
             Capture = a.Capture ?? [],
             Compensate = a.Compensate is { } undo

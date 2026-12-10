@@ -7,6 +7,7 @@ using Prometheus;
 using Marten.Events.Projections;
 using Marten.Events.Daemon;
 using Weasel.Core;
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Models;
 using barakoCMS.Modules;
@@ -64,12 +65,11 @@ public static class ServiceCollectionExtensions
 
         AddHstsAndCors(services, configuration);
         AddPermissionResolution(services);
-        
         AddSecurityServices(services);
-        
         AddCaches(services);
 
         AddMartenStore(services, configuration, modules);
+        TenantDocumentServices.Add(services, configuration);
 
         AddOutboundHttp(services, configuration);
 
@@ -248,7 +248,8 @@ public static class ServiceCollectionExtensions
 
         // Every module seen and whether it runs, for GET /api/modules. The IBarakoModule singletons
         // below hold only the ones that run, so "off" and "not installed" would otherwise look alike.
-        services.AddSingleton(ModuleCatalogue.Of(seen, enabled, message => Log.Warning("{Message}", message)));
+        services.AddSingleton(ModuleCatalogue.Of(
+            seen, enabled, message => Log.Warning("{Message}", message), barakoCMS.Core.Validation.FieldTypeRegistry.CanonicalName));
 
         // Filled by the schema preflight at boot; empty until then, which the endpoint reports as
         // unknown rather than guessing.
@@ -266,9 +267,10 @@ public static class ServiceCollectionExtensions
         ModuleContractCheck.Enforce(modules);
 
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
+        var waitRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry();
         foreach (var module in modules)
         {
-            RegisterModule(services, configuration, module, actionRegistry);
+            RegisterModule(services, configuration, module, actionRegistry, waitRegistry);
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
@@ -279,7 +281,8 @@ public static class ServiceCollectionExtensions
         IServiceCollection services,
         IConfiguration configuration,
         IBarakoModule module,
-        barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry)
+        barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry,
+        barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry waitRegistry)
     {
         // Keep the instance discoverable at runtime (used by the seed runner).
         services.AddSingleton<IBarakoModule>(module);
@@ -287,6 +290,22 @@ public static class ServiceCollectionExtensions
         module.ConfigureServices(services, ModuleConfiguration(configuration, module));
         SealedCoreServices.WarnAbout(module, services, before);
         AddWorkflowActions(module, actionRegistry.For(services, module));
+        AddWorkflowWaits(module, waitRegistry.For(services, module));
+    }
+
+    private static void AddWorkflowWaits(IBarakoModule module, IModuleWorkflowWaits waits)
+    {
+        try
+        {
+            module.ConfigureWorkflowWaits(waits);
+        }
+        catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)
+        {
+            throw new InvalidOperationException(
+                $"Module '{module.Name}' cannot be registered: a workflow wait trigger type cannot load. {ex.Message} "
+                + "Update the package to a version built for this barakoCMS.",
+                ex);
+        }
     }
 
     // An action type in another assembly than the module's, a shared library for one, does not
@@ -406,6 +425,7 @@ public static class ServiceCollectionExtensions
         // Discovery loaded the unmarked ones to look at them, so auto discovery would find them in
         // the AppDomain and map endpoints whose module registered none of its services.
         var skippedByDiscovery = unloadable.Select(u => u.Assembly).Concat(unmarked).ToHashSet();
+        TenantDocumentServices.AddSkipped(services, unloadable, unmarked);
 
         services.AddFastEndpoints(o =>
         {
@@ -853,6 +873,22 @@ public static class ServiceCollectionExtensions
         services.AddAuthorization();
     }
 
+    // Named once so the two branches below cannot drift apart, which is the other way this
+    // fails silently: a deployment with CORS:AllowedOrigins set behaves differently from one
+    // without, and only one of them is what anybody runs in production.
+    private static readonly string[] BrowserReadableHeaders =
+    [
+        "ETag",
+        barakoCMS.Features.Monitoring.Meta.ApiContract.HeaderName,
+        barakoCMS.Features.Monitoring.Meta.ApiContract.DeliveryHeaderName,
+        Microsoft.Net.Http.Headers.HeaderNames.RetryAfter,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.ClassHeader,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.SurrogateKeyHeader,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.CacheTagHeader,
+        barakoCMS.Infrastructure.Caching.DeliveryCache.TagsDroppedHeader,
+        barakoCMS.Infrastructure.Auth.Mfa.StepUp.RequiredHeader,
+    ];
+
     private static void AddHstsAndCors(IServiceCollection services, IConfiguration configuration)
     {
         var developmentHost = barakoCMS.Infrastructure.Security.DevelopmentHost.Of(services);
@@ -860,21 +896,6 @@ public static class ServiceCollectionExtensions
         // Strict-Transport-Security. Registered here, applied by UseHsts outside Development.
         services.AddHsts(options =>
             barakoCMS.Infrastructure.Security.HstsPolicy.Configure(options, configuration));
-
-        // Named once so the two branches below cannot drift apart, which is the other way this
-        // fails silently: a deployment with CORS:AllowedOrigins set behaves differently from one
-        // without, and only one of them is what anybody runs in production.
-        string[] BrowserReadableHeaders =
-        [
-            "ETag",
-            barakoCMS.Features.Monitoring.Meta.ApiContract.HeaderName,
-            barakoCMS.Features.Monitoring.Meta.ApiContract.DeliveryHeaderName,
-            Microsoft.Net.Http.Headers.HeaderNames.RetryAfter,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.ClassHeader,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.SurrogateKeyHeader,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.CacheTagHeader,
-            barakoCMS.Infrastructure.Caching.DeliveryCache.TagsDroppedHeader,
-        ];
 
         services.AddCors(options =>
         {
@@ -900,6 +921,9 @@ public static class ServiceCollectionExtensions
             //                            How long a delivery read may be kept and what it was built
             //                            from (#973), for a renderer that reads delivery in a browser.
             //                            Last-Modified needs no entry: it is safelisted.
+            //
+            //   X-Step-Up-Required       Set on the 403 that asks for a step-up proof. A browser client
+            //                            reads it to know it should ask for a code and retry.
             options.AddPolicy(barakoCMS.Infrastructure.Security.TenantDomainCorsPolicyProvider.PolicyName, builder =>
             {
                 // CORS__AllowedOrigins as an environment variable, CORS:AllowedOrigins in
@@ -952,6 +976,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<barakoCMS.Infrastructure.Auth.AuthMailQueue>();
         services.AddHostedService(sp => sp.GetRequiredService<barakoCMS.Infrastructure.Auth.AuthMailQueue>());
         services.AddSingleton<barakoCMS.Infrastructure.Auth.AccountLockout>();
+        services.AddSingleton<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyRelyingParty>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Passkeys.PasskeyProof>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Mfa.MfaSignIn>();
+        services.AddScoped<barakoCMS.Infrastructure.Auth.Mfa.MfaFactors>();
+        services.AddHostedService<barakoCMS.Infrastructure.Auth.Passkeys.PasskeySettingsCheck>();
         services.AddHostedService<barakoCMS.Infrastructure.Auth.RefreshRetryWindowCheck>();
         services.AddScoped<ITokenRevocationService, TokenRevocationService>();
         services.AddScoped<ISessionEpochService, SessionEpochService>();
@@ -1215,14 +1244,7 @@ public static class ServiceCollectionExtensions
                 idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
             });
 
-        options.Schema.For<WorkflowRun>()
-            .MultiTenanted()
-            .DocumentAlias("workflow_runs")
-            // The claim is a read, a check and a write with nothing between them, and two nodes
-            // must not both take the same attempt. This is what refuses the second one.
-            .UseOptimisticConcurrency(true)
-            .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at").WithRunCountIndexes();
-        options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
+        MapWorkflowRunDocument(options);
 
         options.Schema.For<barakoCMS.Features.Workflows.ScheduleClaim>()
             .MultiTenanted()
@@ -1269,6 +1291,38 @@ public static class ServiceCollectionExtensions
             .Index(x => x.QueueID)
             .Index(x => x.State)
             .Index(x => x.ExecuteAfter);
+    }
+
+    private static void MapWorkflowRunDocument(StoreOptions options)
+    {
+        options.Schema.For<WorkflowRun>()
+            .MultiTenanted()
+            .DocumentAlias("workflow_runs")
+            // The claim is a read, a check and a write with nothing between them, and two nodes
+            // must not both take the same attempt. This is what refuses the second one.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.Status).Index(x => x.CreatedAt).Index(WorkflowRunUpdatedAtThenId, idx => idx.Name = WorkflowRunUpdatedAtThenIdIndex).Index(x => new { x.WorkflowDefinitionId, x.UpdatedAt, x.Id }, idx => idx.Name = "mt_doc_workflow_runs_idx_workflow_updated_at")
+            // Waking the runs parked on one entry reads by this key. migrations/6.0.0/workflow-run-parked-key-index.sql
+            // creates the index in an existing database.
+            // Partial: only the runs that are parked have a key, and a table of finished runs
+            // would otherwise carry an entry for each.
+            .Index(x => x.ParkedKey, idx =>
+            {
+                idx.Name = "mt_doc_workflow_runs_idx_parked_key";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'ParkedKey') is not null";
+            })
+            // A repeat of a callback that already resumed a run is found by this key.
+            // migrations/6.0.0/workflow-run-used-callback-key-index.sql creates the index in an existing
+            // database. Partial, so only the runs that had a callback step carry an entry.
+            .Index(x => x.UsedCallbackKey, idx =>
+            {
+                idx.Name = "mt_doc_workflow_runs_idx_used_callback_key";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'UsedCallbackKey') is not null";
+            })
+            .WithRunCountIndexes();
+        options.Listeners.Add(new barakoCMS.Infrastructure.Workflows.WorkflowRunStampListener());
     }
 
     private static void MapIdempotencyRecords(StoreOptions options)
@@ -1433,6 +1487,25 @@ public static class ServiceCollectionExtensions
             });
     }
 
+    private static void MapPasskeys(StoreOptions options)
+    {
+        options.Schema.For<PasskeyChallenge>()
+            .SingleTenanted() // looked up by the hash of the challenge; the tenant it started in is kept as data
+            .DocumentAlias("passkey_challenges")
+            // Same reason MagicLinkToken has it. Two finishes naming one challenge must not both run.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.ExpiresAt);
+
+        options.Schema.For<PasskeyCredential>()
+            .SingleTenanted() // sign-in finds the credential by its id before the user is known
+            .DocumentAlias("passkey_credentials")
+            // Two sign-ins that move the signature counter must not overwrite each other.
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.CredentialId, idx => idx.IsUnique = true)
+            .Index(x => x.UserId)
+            .Index(x => x.TenantSlug);
+    }
+
     private static void MapAccounts(StoreOptions options)
     {
         options.Schema.For<Models.TenantAccount>()
@@ -1461,6 +1534,7 @@ public static class ServiceCollectionExtensions
     private static void MapApiKeysAndAccounts(StoreOptions options)
     {
         MapAccounts(options);
+        MapPasskeys(options);
         MapApiKeyDocument(options);
         // A machine identity that API keys can act as. migrations/5.5.0/906-service-principals.sql
         // adds the table to an existing database.
@@ -1592,7 +1666,7 @@ public static class ServiceCollectionExtensions
             // types it ships.
             foreach (var module in modules)
             {
-                module.ConfigureSchema(new ModuleSchema(options, module));
+                module.ConfigureSchema(new ModuleSchema(options, module, sp.GetRequiredService<TenantDocumentCatalog>()));
             }
 
             AddCounterTables(options);
@@ -1836,6 +1910,8 @@ public static class ServiceCollectionExtensions
         options.Schema.For<BlockSchema>().MultiTenanted();
         options.Schema.For<UserGroup>().MultiTenanted();
         options.Schema.For<WorkflowDefinition>().MultiTenanted();
+        // Stored by the workflow debugger with no registration, so it was in no list of the stored types.
+        options.Schema.For<WorkflowExecutionLog>().MultiTenanted();
     }
 
     private static void MapPendingCdnPurges(StoreOptions options) =>
@@ -1874,6 +1950,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<barakoCMS.Features.Workflows.Outbox.OutboxSender>();
         services.AddHostedService<barakoCMS.Infrastructure.Jobs.JobDeadLetterRetentionService>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.IdempotencyRetentionService>();
+        services.AddHostedService<barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService>();
     }
 
     private static void AddMfaAndDeviceTrust(IServiceCollection services)
@@ -1882,6 +1959,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<barakoCMS.Infrastructure.Security.IPublicBaseUrl, barakoCMS.Infrastructure.Security.CanonicalPublicBaseUrl>();
         // Device trust is opt-in: the default gate does nothing. The DeviceTrust module overrides it.
         services.TryAddScoped<barakoCMS.Core.Interfaces.IDeviceGate, barakoCMS.Core.Interfaces.NoopDeviceGate>();
+        // Modules have registered by now. A sign-in a renderer completes is judged as its visitor's device.
+        barakoCMS.Infrastructure.Security.RendererAwareDeviceGate.Add(services);
     }
 
     private static void AddTenancyAndConfiguration(IServiceCollection services, IConfiguration configuration)
@@ -1926,7 +2005,13 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.TransitionAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.RequestAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.QueryAction>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ForEachAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.ConditionalAction>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.WaitAction>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryStateWaitTrigger>();
+        services.AddScoped<barakoCMS.Features.Workflows.WorkflowWaits>();
+        services.AddScoped<barakoCMS.Features.Workflows.Callbacks.Receive.CallbackReceiver>();
+        services.AddScoped<barakoCMS.Core.Interfaces.IWorkflowWaits>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowWaits>());
         services.AddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowActionRegistrations(services, sp));
 
         // The actions a scope can build, with one that throws left out (#1111). The registry takes
@@ -1944,7 +2029,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<Marten.IQuerySession>(),
             sp.GetService<IConfiguration>(),
             sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowTriggerRegistry>(),
-            sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowExecutors>()));
+            sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowExecutors>(),
+            sp.GetServices<barakoCMS.Features.Workflows.IWorkflowWaitTrigger>()));
         services.AddScoped<barakoCMS.Infrastructure.Services.ActionLinkTokenIssuer>();
         services.AddScoped<ITemplateVariableExtractor>(sp => new TemplateVariableExtractor(
             sp.GetRequiredService<Marten.IDocumentSession>(),
@@ -2326,6 +2412,9 @@ public static class ServiceCollectionExtensions
         UseRequestMetrics(app);
 
         app.UseMiddleware<barakoCMS.Infrastructure.Security.RateLimitAfterAuthentication>();
+
+        // Registration is counted here, not in the limiter above, because the limit is the tenant's own.
+        app.UseMiddleware<barakoCMS.Infrastructure.Security.SubmissionRateLimit>();
 
         ModuleAppPipeline.Use(app, app.ApplicationServices.GetServices<IBarakoModule>());
 

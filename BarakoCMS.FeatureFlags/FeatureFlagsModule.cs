@@ -27,9 +27,14 @@ public sealed class FeatureFlagsModule : IBarakoModule
 
     public string? Glyph => "flag";
 
+    public string? ConsoleRoutePrefix => FeatureFlagScreens.RoutePrefix;
+
+    public IReadOnlyList<ModuleScreen> ConsoleScreens => FeatureFlagScreens.All;
+
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<FeatureFlagService>();
+        services.AddScoped<ITenantEraseCleanup, FeatureFlagTenantEraseCleanup>();
     }
 
     public void ConfigureSchema(IModuleSchema schema)
@@ -38,6 +43,8 @@ public sealed class FeatureFlagsModule : IBarakoModule
             .SingleTenanted()
             .DocumentAlias("feature_flags")
             .Index(x => x.Key, i => i.IsUnique = true);
+
+        schema.NotTenantOwned<FeatureFlag>("one definition for the whole deployment; its tenant list says who it applies to, not who owns it (an erase takes the slug out of that list)");
     }
 
     /// <summary>

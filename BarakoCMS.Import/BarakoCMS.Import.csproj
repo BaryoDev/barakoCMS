@@ -27,8 +27,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The table of kept sheets, for db-migrate (docs/migrations.md). -->
+    <!-- The tables of kept sheets and of background import jobs, for db-migrate (docs/migrations.md). -->
     <EmbeddedResource Include="..\migrations\6.0.0\import-stored-sheets.sql" LogicalName="barako-migrations/6.0.0/import-stored-sheets.sql" />
+    <EmbeddedResource Include="..\migrations\6.0.0\import-jobs.sql" LogicalName="barako-migrations/6.0.0/import-jobs.sql" />
   </ItemGroup>
 
   <ItemGroup>

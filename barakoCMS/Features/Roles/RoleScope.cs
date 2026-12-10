@@ -108,24 +108,44 @@ internal static class RoleScope
     /// stores the new or renamed role and saves once, so the erase and the take commit together.
     /// Relies on Marten keeping queue order, so call this before storing the role.
     /// </summary>
-    public static async Task ReleaseDeletedNameAsync(
+    /// <remarks>
+    /// Each match is locked with the lock a restore, an erase and the retention sweep take, lowest id
+    /// first, and read again under it. A role restored since the list was read is live and is not
+    /// erased, and the answer is false: it holds the name now, and the caller refuses with the same
+    /// 409 a live name gets. The locks are held to the end of the caller's save.
+    /// </remarks>
+    /// <returns>False when a matching role was restored meanwhile and the name is taken.</returns>
+    public static async Task<bool> ReleaseDeletedNameAsync(
         IDocumentSession session, string name, string? ownerSlug, string tenantSlug,
         Guid? actorId, string? actorName, CancellationToken ct)
     {
         var deleted = (await session.Query<Role>().Where(r => r.Name == name && r.DeletedAt != null).ToListAsync(ct))
             .Where(r => OwnerOf(r) == ownerSlug)
+            .OrderBy(r => r.Id)
             .ToList();
-        if (deleted.Count == 0)
-        {
-            return;
-        }
 
-        foreach (var role in deleted)
+        foreach (var listed in deleted)
         {
+            await barakoCMS.Infrastructure.Retention.DeletedObjectLock.TakeAsync(
+                session, barakoCMS.Infrastructure.Retention.DeletedObjectLock.RoleKey(listed.Id), ct);
+
+            var role = await session.LoadAsync<Role>(listed.Id, ct);
+            if (role is null)
+            {
+                continue;
+            }
+
+            if (role.DeletedAt is null)
+            {
+                return false;
+            }
+
             session.Delete(role);
             await barakoCMS.Infrastructure.Audit.AuditLog.RecordAsync(session, tenantSlug, "role.erased", actorId, actorName,
                 targetType: "Role", targetId: role.Id.ToString(),
                 metadata: new Dictionary<string, object> { ["name"] = role.Name, ["reason"] = "name reused" }, ct: ct);
         }
+
+        return true;
     }
 }

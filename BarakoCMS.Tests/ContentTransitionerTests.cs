@@ -941,7 +941,7 @@ public class ContentTransitionerTests
             typeof(ContentTransitionResult),
             BindingFlags.Instance | BindingFlags.NonPublic,
             binder: null,
-            args: new object?[] { outcome, Array.Empty<string>(), null, null, null },
+            args: new object?[] { outcome, Array.Empty<string>(), null, null, null, false },
             culture: null)!;
 
     private sealed class RecordingTransitioner(IContentTransitioner inner) : IContentTransitioner

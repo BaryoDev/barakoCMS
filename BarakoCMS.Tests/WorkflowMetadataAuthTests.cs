@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests;
 /// /api/workflows/variables read a real stored document of the requested content type and returned
 /// its field names together with their stored values, applying no sensitivity masking. That was an
 /// anonymous read of content the caller had no right to, and a bypass of the role restriction that
-/// /api/schemas exists to enforce.
+/// /api/content-types exists to enforce.
 /// </summary>
 [Collection("Integration1")]
 public class WorkflowMetadataAuthTests

@@ -1,0 +1,299 @@
+using System.Linq.Expressions;
+using barakoCMS.Infrastructure.Multitenancy;
+using JasperFx;
+using Marten;
+
+namespace barakoCMS.Features.Tenants.TenantDocuments;
+
+/// <summary>How a source tells one tenant's rows from another's.</summary>
+internal enum TenantKey
+{
+    /// <summary>The tenant id column of a conjoined table. Read through a session opened for the tenant.</summary>
+    Conjoined,
+
+    /// <summary>A value in the row, such as <c>TenantSlug</c>, or the row's id. The table is shared.</summary>
+    Slug,
+}
+
+/// <summary>
+/// One place a tenant's data lives, and how to count it. Export, erase and archive read the same
+/// list, so a place missed here is missed by all of them.
+/// </summary>
+internal abstract class TenantRowSource
+{
+    protected TenantRowSource(string name, Type? documentType, TenantKey key, string keyedBy)
+    {
+        Name = name;
+        DocumentType = documentType;
+        Key = key;
+        KeyedBy = keyedBy;
+    }
+
+    /// <summary>The document type's name, or the name of the table or stream store.</summary>
+    public string Name { get; }
+
+    /// <summary>The document type, or null for a source that is not one (the event store, a counter table).</summary>
+    public Type? DocumentType { get; }
+
+    public TenantKey Key { get; }
+
+    /// <summary>What tells the tenant's rows apart: <c>tenant id</c>, or the members the filter reads.</summary>
+    public string KeyedBy { get; }
+
+    /// <summary>How many rows the tenant has here. Another tenant's rows are never counted.</summary>
+    public abstract Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="batchSize"/> of the tenant's rows and returns how many it removed,
+    /// so a caller loops until it returns zero. One call is one transaction, and rows another tenant
+    /// holds are never touched. Safe to call again after a failure: what it did not reach is still there.
+    /// </summary>
+    public abstract Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="limit"/> rows of a table whose <paramref name="column"/> holds
+    /// <paramref name="tenantId"/>, and says how many the delete statement removed. Through the session
+    /// and not a bare connection, so a database that enforces tenancy sees the partition the session
+    /// was opened for. The statement runs in the session's own transaction, and a queued no-op makes the
+    /// save commit it: a session commits only work it has queued, and a transaction it never saved is
+    /// rolled back when the session ends.
+    /// </summary>
+    internal static async Task<int> DeleteLimitedAsync(
+        IDocumentSession session, string table, string column, string tenantId, int limit, CancellationToken ct)
+    {
+        await session.BeginTransactionAsync(ct);
+        var removed = await session.QueryAsync<int>(
+            $"with gone as (delete from {table} where ctid in (select ctid from {table} where {column} = ? limit ?) returning 1) "
+            + "select count(*)::int from gone",
+            ct, tenantId, limit);
+        var rows = removed.Single();
+        session.QueueSqlCommand("select 1");
+        await session.SaveChangesAsync(ct);
+        return rows;
+    }
+
+    /// <summary>A session that sees one partition of a conjoined table, named by the id Marten stores.</summary>
+    internal static IQuerySession OpenPartition(IDocumentStore store, string partition) => store.QuerySession(partition);
+
+    /// <summary>The same partition, on a session that can write.</summary>
+    internal static IDocumentSession OpenWritePartition(IDocumentStore store, string partition) => store.LightweightSession(partition);
+
+    /// <summary>
+    /// The partitions that hold a tenant's conjoined rows. The default tenant is Marten's default
+    /// partition, the way <c>TenantSessionFactory</c> opens it, and also the one literally named
+    /// <c>default</c>, which a session opened with the slug and not the Marten id writes to: the
+    /// workflow log redaction pass reads both for the same reason.
+    /// </summary>
+    internal static IReadOnlyList<string> PartitionsOf(string tenantSlug) =>
+        tenantSlug == Models.Tenant.DefaultSlug
+            ? [TenantScopes.TenantIdFor(tenantSlug), Models.Tenant.DefaultSlug]
+            : [TenantScopes.TenantIdFor(tenantSlug)];
+
+    /// <summary>Adds up a count over each partition of the tenant.</summary>
+    protected static async Task<long> SumAsync(string tenantSlug, Func<string, Task<long>> countPartition)
+    {
+        long total = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            total += await countPartition(partition);
+        }
+
+        return total;
+    }
+}
+
+/// <summary>A conjoined document: the tenant is the partition, so a tenant's session already selects its rows.</summary>
+internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
+    typeof(T).FullName!, typeof(T), TenantKey.Conjoined, "tenant id") where T : class
+{
+    /// <summary>The tenant's rows, on a session opened for that tenant.</summary>
+    public IQueryable<T> Rows(IQuerySession tenantSession) => tenantSession.Query<T>();
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        return await SumAsync(tenantSlug, async partition =>
+        {
+            await using var session = OpenPartition(store, partition);
+            return await Rows(session).LongCountAsync(ct);
+        });
+    }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var removed = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = store.LightweightSession(partition);
+            var rows = await Rows(session).Take(batchSize - removed).ToListAsync(ct);
+            foreach (var row in rows)
+            {
+                session.Delete(row);
+            }
+
+            await session.SaveChangesAsync(ct);
+            removed += rows.Count;
+        }
+
+        return removed;
+    }
+}
+
+/// <summary>A single tenanted document that holds a tenant's rows beside other tenants', told apart by a filter.</summary>
+internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T, bool>>> rowsOf)
+    : TenantRowSource(typeof(T).FullName!, typeof(T), TenantKey.Slug, KeyMembers(rowsOf)) where T : class
+{
+    /// <summary>The tenant's rows. Any session works, since the table is not partitioned.</summary>
+    public IQueryable<T> Rows(IQuerySession session, string tenantSlug) =>
+        session.Query<T>().Where(rowsOf(tenantSlug));
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        return await Rows(session, tenantSlug).LongCountAsync(ct);
+    }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        var rows = await Rows(session, tenantSlug).Take(batchSize).ToListAsync(ct);
+        foreach (var row in rows)
+        {
+            session.Delete(row);
+        }
+
+        await session.SaveChangesAsync(ct);
+        return rows.Count;
+    }
+
+    /// <summary>The members of the document the filter reads, so the registry can say what keys it.</summary>
+    private static string KeyMembers(Func<string, Expression<Func<T, bool>>> rowsOf)
+    {
+        var members = new MemberCollector();
+        members.Visit(rowsOf("tenant").Body);
+        return string.Join(", ", members.Names);
+    }
+
+    private sealed class MemberCollector : ExpressionVisitor
+    {
+        public List<string> Names { get; } = [];
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.Expression is ParameterExpression && !Names.Contains(node.Member.Name))
+            {
+                Names.Add(node.Member.Name);
+            }
+
+            return base.VisitMember(node);
+        }
+    }
+}
+
+/// <summary>The event store, which is conjoined: a tenant's streams and events carry its tenant id.</summary>
+internal sealed class EventStoreSource() : TenantRowSource("events", null, TenantKey.Conjoined, "tenant id")
+{
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        return await SumAsync(tenantSlug, async partition =>
+        {
+            await using var session = OpenPartition(store, partition);
+            return await session.Events.QueryAllRawEvents().LongCountAsync(ct);
+        });
+    }
+
+    /// <summary>
+    /// Removes events, archived ones included. The streams that held them are removed by
+    /// <see cref="EventStreamsErase"/> once the events are gone, because an event names its stream.
+    /// </summary>
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = OpenWritePartition(store, partition);
+            removed += await DeleteLimitedAsync(session, $"{schema}.mt_events", "tenant_id", partition, batchSize - removed, ct);
+        }
+
+        return removed;
+    }
+}
+
+/// <summary>
+/// The streams of a tenant whose events are gone. Not a counted source: a stream is a row of the event
+/// store with no content of its own, and the events count already says the tenant has data there.
+/// </summary>
+internal static class EventStreamsErase
+{
+    public static async Task<int> BatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var partition in TenantRowSource.PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = TenantRowSource.OpenWritePartition(store, partition);
+            removed += await TenantRowSource.DeleteLimitedAsync(session, $"{schema}.mt_streams", "tenant_id", partition, batchSize - removed, ct);
+        }
+
+        return removed;
+    }
+}
+
+/// <summary>A table that is not a document and holds a tenant id column of its own.</summary>
+internal sealed class TenantColumnTableSource : TenantRowSource
+{
+    private readonly string _table;
+    private readonly string _column;
+
+    public TenantColumnTableSource(string table, string column)
+        : base(table, null, TenantKey.Conjoined, column)
+    {
+        _table = table;
+        _column = column;
+    }
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        return await SumAsync(tenantSlug, async partition =>
+        {
+            await using var session = OpenPartition(store, partition);
+            var counted = await session.QueryAsync<long>(
+                $"select count(*) from {schema}.{_table} where {_column} = ?", ct, partition);
+            return counted.Single();
+        });
+    }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var partition in PartitionsOf(tenantSlug))
+        {
+            if (removed >= batchSize)
+            {
+                break;
+            }
+
+            await using var session = OpenWritePartition(store, partition);
+            removed += await DeleteLimitedAsync(session, $"{schema}.{_table}", _column, partition, batchSize - removed, ct);
+        }
+
+        return removed;
+    }
+}

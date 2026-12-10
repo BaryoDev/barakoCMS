@@ -585,6 +585,38 @@ touch_module "after the release" "$testing"; commit "Testing change after 5.9.0"
 run "$work/no-such-directory"; check "(e) NuGet unreachable, Testing measured and enforced" fail \
   "BarakoCMS.Testing is at 5.9.0 but has 1 commit(s)" "since v5.9.0" "NuGet could not be asked"
 
+echo "== BarakoCMS.Templates changes between core releases follow the core =="
+# The template pack is pinned to the core by check-pinned-versions.sh, so it takes the same rule as
+# Testing. Its equality with the core is not checked here.
+templates=BarakoCMS.Templates
+templates_tree() { # $1 = core and Templates version, $2 = tag to declare it
+  new_repo
+  set_version "$1" barakoCMS
+  set_version "$1" "$templates"
+  set_version 4.0.0; touch_module "first"; touch_module "first" "$templates"
+  commit "core $1, Templates $1"; tag "$2"
+}
+templates_tree 5.9.0 v5.9.0
+touch_module "after the release" "$templates"; commit "Templates change after 5.9.0"
+on_nuget 4.0.0
+on_nuget_as barakocms.templates 5.9.0
+on_nuget_as barakocms 5.9.0
+run; check "(f) Templates changed after its release, core version published" pass
+
+# The core never published: a release is coming, so Templates is measured and the change fails.
+templates_tree 5.9.0 v5.9.0
+touch_module "after the release" "$templates"; commit "Templates change after 5.9.0"
+on_nuget 4.0.0
+on_nuget_as barakocms.templates 5.9.0
+run; check "(g) no core entry on NuGet, Templates measured, a bump is asked for" fail \
+  "BarakoCMS.Templates is at 5.9.0 but has 1 commit(s)" "since v5.9.0" "Bump <Version>"
+
+# NuGet cannot be reached, so the core's answer is unknown and Templates is measured.
+templates_tree 5.9.0 v5.9.0
+touch_module "after the release" "$templates"; commit "Templates change after 5.9.0"
+run "$work/no-such-directory"; check "(h) NuGet unreachable, Templates measured and enforced" fail \
+  "BarakoCMS.Templates is at 5.9.0 but has 1 commit(s)" "since v5.9.0" "NuGet could not be asked"
+
 echo "== git variables inherited from a hook =="
 # The whole script again, the way a hook would start it, with a bystander repository named by
 # GIT_DIR. It must come through with nothing moved, added or tagged.

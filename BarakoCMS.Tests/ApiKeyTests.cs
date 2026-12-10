@@ -12,7 +12,7 @@ using Xunit;
 namespace BarakoCMS.Tests;
 
 /// <summary>Where an API key was last used from (#1365).</summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ApiKeyTests
 {
     private readonly IntegrationTestFixture _fixture;

@@ -41,6 +41,8 @@ public class MembershipWriterTests
             "reads memberships to refuse deleting a held role, and stores the role it soft deletes",
         ["BarakoCMS.ExternalAuth/UserEraser.cs"] =
             "reads memberships to refuse erasing a last administrator, and stores the user and groups it edits",
+        ["barakoCMS/Features/Tenants/Erase/TenantEraser.cs"] =
+            "reads memberships to count the people an erase keeps, and stores the tenant row it keeps its progress on",
     };
 
     private static readonly Regex Constructs = new(

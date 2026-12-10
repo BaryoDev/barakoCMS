@@ -45,6 +45,8 @@ Where the app answers and how it names itself.
 | `Tenancy:DeploymentHost` | `Tenancy__DeploymentHost` | the host in App:BaseUrl | A host name. | Unset or blank falls back to the host of App:BaseUrl. |
 | `Tenancy:DatabaseEnforcement` | `Tenancy__DatabaseEnforcement` | false | true or false. | Blank or malformed throws at start. When true, start is refused if the database role can bypass row level security. |
 | `Tenants:MaxImportEntries` | `Tenants__MaxImportEntries` | 5000 | Greater than 0. | Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
+| `Tenants:Erase:BatchSize` | `Tenants__Erase__BatchSize` | 500 | Greater than 0. | Rows an erase removes in one transaction. A value below 1 counts as 1. Malformed throws on the erase request. |
+| `Tenants:Erase:MaxRowsPerCall` | `Tenants__Erase__MaxRowsPerCall` | 50000 | Greater than 0. | Rows one erase call removes before it answers 202 with what is left. A value below 1 counts as 1. Malformed throws on the erase request. |
 | `Metrics:TenantLabel` | `Metrics__TenantLabel` | true | true or false. | Blank or malformed throws on the request or job that reads it. When false, metrics carry the label all instead of the tenant. |
 | `Multitenancy:RefuseUnknownHosts` | `Multitenancy__RefuseUnknownHosts` | false | true or false. | Blank or malformed throws at start. |
 | `Multitenancy:CacheDuration` | `Multitenancy__CacheDuration` | 00:05:00 | A time span, hh:mm:ss. | Blank or malformed throws at start. |
@@ -80,7 +82,7 @@ Every limit has a default. A value of 0 or less is refused for the keys below, s
 
 ### Rate limiting
 
-Every window below has a safe default, and a value of 0 or less is refused at start rather than switching the limit off. A queue of 0 is allowed and means no queue. Delivery, ApiKey and each policy are opt-in: they are off until PermitLimit is set, and WindowSeconds and QueueLimit then default to 60 and 0.
+Every window below has a safe default, and a value of 0 or less is refused at start rather than switching the limit off. A queue of 0 is allowed and means no queue. Delivery, ApiKey and each policy are opt-in: they are off until PermitLimit is set, and WindowSeconds and QueueLimit then default to 60 and 0. `Auth:Renderer` is opt-in too, and its PermitLimit of 0 is the one zero that is accepted: it means off.
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|
@@ -90,6 +92,9 @@ Every window below has a safe default, and a value of 0 or less is refused at st
 | `RateLimiting:Auth:PermitLimit` | `RateLimiting__Auth__PermitLimit` | 5 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Auth:WindowSeconds` | `RateLimiting__Auth__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Auth:QueueLimit` | `RateLimiting__Auth__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:PermitLimit` | `RateLimiting__Auth__Renderer__PermitLimit` | none (the ceiling is off until this is set) | 0 or more. 0 means off. | An optional ceiling on the sign-in attempts a renderer holding the renderer key makes for all its visitors together. Each visitor is counted on their own bucket either way. Counted only when `RateLimiting:Renderer:Key` is set. Blank or 0 is off. Less than 0 throws at start. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:WindowSeconds` | `RateLimiting__Auth__Renderer__WindowSeconds` | 900 | Greater than 0. | Used when the ceiling is on. Blank keeps the default. 0 or less throws at start, whether the ceiling is on or not. Malformed throws at start. |
+| `RateLimiting:Auth:Renderer:QueueLimit` | `RateLimiting__Auth__Renderer__QueueLimit` | 0 | 0 or more. 0 means no queue. | Used when the ceiling is on. Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
 | `RateLimiting:Refresh:PermitLimit` | `RateLimiting__Refresh__PermitLimit` | 60 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Refresh:WindowSeconds` | `RateLimiting__Refresh__WindowSeconds` | 900 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Refresh:QueueLimit` | `RateLimiting__Refresh__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
@@ -99,6 +104,9 @@ Every window below has a safe default, and a value of 0 or less is refused at st
 | `RateLimiting:Registration:PermitLimit` | `RateLimiting__Registration__PermitLimit` | 5 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Registration:WindowSeconds` | `RateLimiting__Registration__WindowSeconds` | 3600 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Registration:QueueLimit` | `RateLimiting__Registration__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
+| `RateLimiting:Registration:Renderer:PermitLimit` | `RateLimiting__Registration__Renderer__PermitLimit` | 100 | Greater than 0. | Registrations a renderer holding the renderer key may make for one tenant's visitors together, when that tenant's submission policy counts per visitor. Always validated, and counted only when `RateLimiting:Renderer:Key` is set. Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
+| `RateLimiting:Registration:Renderer:WindowSeconds` | `RateLimiting__Registration__Renderer__WindowSeconds` | 3600 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
+| `RateLimiting:Registration:Renderer:QueueLimit` | `RateLimiting__Registration__Renderer__QueueLimit` | 0 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
 | `RateLimiting:Renderer:PermitLimit` | `RateLimiting__Renderer__PermitLimit` | 1000 | Greater than 0. | Blank keeps the default. 0 or less throws at start, so a limit cannot be turned off. Malformed throws at start. |
 | `RateLimiting:Renderer:WindowSeconds` | `RateLimiting__Renderer__WindowSeconds` | 60 | Greater than 0. | Blank keeps the default. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Renderer:QueueLimit` | `RateLimiting__Renderer__QueueLimit` | 10 | 0 or more. 0 means no queue. | Blank keeps the default. Less than 0 throws at start. 0 is allowed and means no queue. Malformed throws at start. |
@@ -118,7 +126,7 @@ Every window below has a safe default, and a value of 0 or less is refused at st
 | `RateLimiting:ApiKey:WindowSeconds` | `RateLimiting__ApiKey__WindowSeconds` | 60, once PermitLimit is set | Greater than 0. | Blank keeps 60. Set without PermitLimit throws at start. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:ApiKey:QueueLimit` | `RateLimiting__ApiKey__QueueLimit` | 0, once PermitLimit is set | 0 or more. 0 means no queue. | Blank keeps 0. Set without PermitLimit throws at start. Less than 0 throws at start. Malformed throws at start. |
 | `RateLimiting:Renderer:Key` | `RateLimiting__Renderer__Key` | none | At least 32 characters. | Secret. Set it from a secret file or the environment, never a file in git. Unset: no renderer partition. Set but shorter than 32 characters throws at start. |
-| `RateLimiting:Policies:{name}:PermitLimit` | `RateLimiting__Policies__{name}__PermitLimit` | none | Greater than 0. A name is up to 64 letters, digits, dashes, underscores and dots, and cannot be a built-in policy name. | A policy a route names. Without PermitLimit the policy throws at start. 0 or less throws at start. Malformed throws at start. |
+| `RateLimiting:Policies:{name}:PermitLimit` | `RateLimiting__Policies__{name}__PermitLimit` | none | Greater than 0. A name is up to 64 letters, digits, dashes, underscores and dots, and cannot be a built-in policy name. | A policy a route names, or a tenant's submission policy names (`submission.rateLimit` on `PUT /api/tenants/{handle}`, which needs one that counts by Ip). Without PermitLimit the policy throws at start. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Policies:{name}:WindowSeconds` | `RateLimiting__Policies__{name}__WindowSeconds` | 60, once PermitLimit is set | Greater than 0. | Blank keeps 60. 0 or less throws at start. Malformed throws at start. |
 | `RateLimiting:Policies:{name}:QueueLimit` | `RateLimiting__Policies__{name}__QueueLimit` | 0, once PermitLimit is set | 0 or more. 0 means no queue. | Blank keeps 0. Less than 0 throws at start. Malformed throws at start. |
 | `RateLimiting:Policies:{name}:Partition` | `RateLimiting__Policies__{name}__Partition` | Ip | Ip, User or ApiKey, not case sensitive. | Blank keeps Ip. Any other value throws at start. |
@@ -149,6 +157,10 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | `Auth:RefreshRetryWindowSeconds` | `Auth__RefreshRetryWindowSeconds` | 30 | 0 to 300. Above 300 becomes 300. Below 0 turns the retry off. | Blank keeps 30. Malformed keeps 30 and logs a note at start. |
 | `Auth:RegisterMailCooldownMinutes` | `Auth__RegisterMailCooldownMinutes` | 5 | Whole minutes. 0 or less turns the cooldown off. | Blank or malformed throws on the registration request. |
 | `Auth:StepUp:Seconds` | `Auth__StepUp__Seconds` | 300 | 30 to 3600. Values outside are cut to the range. | Blank or malformed keeps 300. |
+| `Passkeys:Enabled` | `Passkeys__Enabled` | false | true or false. | Unset, blank or malformed: off. Turns passkeys on for the default tenant, which has no sign-in policy to name `passkey` in. Any other tenant turns them on by naming `passkey` in its `signIn.methods`, whatever this says. |
+| `Passkeys:RpId` | `Passkeys__RpId` | the host of App:BaseUrl | A host name, no scheme, port or path. Used lower case, and an internationalised name as punycode. | Unset or blank: the host of App:BaseUrl. Not a host name: logged at start with this key's name, and passkeys are off. A passkey is bound to this id, so changing it after people registered strands them. |
+| `Passkeys:Origins` | `Passkeys__Origins` | the scheme, host and port of App:BaseUrl | A list of https origins (scheme and host, no path), one indexed entry each (`Passkeys__Origins__0`, `Passkeys__Origins__1`). http is accepted for `localhost` only. Each host is the RpId or a subdomain of it. | Unset: App:BaseUrl. The request's Host header is never used. Set it when the console is served from a host other than App:BaseUrl. A bad entry is logged at start with this key's name, and passkeys are off. With no App:BaseUrl and no RpId, passkeys are off. An App:BaseUrl that is plain http on a host other than localhost is logged with its name, and passkeys are off. |
+| `Passkeys:RpName` | `Passkeys__RpName` | the value of Branding:AppName, else BarakoCMS | Any text. | Unset or blank: the default. It is the name an authenticator may show beside the passkey. |
 | `Roles:RefuseUnknownCapabilities` | `Roles__RefuseUnknownCapabilities` | false | true or false. | Blank or malformed throws on the request or job that reads it. |
 
 ### Modules and startup
@@ -201,6 +213,7 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | `Workflows:RunnerEnabled` | `Workflows__RunnerEnabled` | true | true or false. | Blank or malformed throws on the request or job that reads it. |
 | `Workflows:RunnerConcurrency` | `Workflows__RunnerConcurrency` | 1 | 1 to 20. | Blank or malformed throws on the request or job that reads it. Outside the range refuses start. |
 | `Workflows:BacklogIntervalSeconds` | `Workflows__BacklogIntervalSeconds` | 30 | 0 to 3600. 0 turns the due run count off. | Blank or malformed throws on the request or job that reads it. Outside the range refuses start. |
+| `Workflows:MaxWaitingRuns` | `Workflows__MaxWaitingRuns` | 1000 | 1 to 100000. The most runs one tenant may have parked on a Wait step or a Request step that resumes on a callback. The bound is soft: count and save are not atomic, so runs parking at the same moment can pass it a little. | Blank, 0 or less, or above 100000 keeps the default. Malformed throws on the request or job that reads it. |
 | `Workflows:ScheduleGraceDays` | `Workflows__ScheduleGraceDays` | 7 | Greater than 0 and at most 3650. | Blank, 0 or less, or above 3650 keeps the default. Malformed throws on the request or job that reads it. |
 | `Workflows:SchedulePageSize` | `Workflows__SchedulePageSize` | 200 | 1 or more. | Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
 | `Workflows:RunsListLimit` | `Workflows__RunsListLimit` | 100 | 1 or more. | Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
@@ -233,6 +246,30 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | `Webhooks:AllowedHosts` | `Webhooks__AllowedHosts` | none | A list of host names, one indexed entry each, for example Webhooks__AllowedHosts__0. | Unset: no host is on the allow list. A single value logs a warning when the guard is first built and allows nothing. |
 | `Webhooks:DeliveryLogRetentionDays` | `Webhooks__DeliveryLogRetentionDays` | 30 | Days. 0 or less keeps the log forever. | Blank or malformed throws on the request or job that reads it. |
 | `Webhooks:ResponseBodyRetentionHours` | `Webhooks__ResponseBodyRetentionHours` | 24 | Hours. 0 or less keeps the bodies forever. | Blank or malformed throws on the request or job that reads it. |
+
+### Deleted objects
+
+A deleted role, user group, saved query, connector or request definition is kept until someone erases
+it or this window passes. The sweep runs once an hour and erases each object through the same code its
+erase route runs, so a connector's secrets go with it and the audit row is `<type>.erased` with the
+reason `retention window`. It takes at most 500 objects of each type per tenant per pass, oldest first,
+and the rest wait for the next pass. It reads the window as days since the object was deleted. An
+object restored before the sweep reaches it is live and is not touched.
+
+| Key | Environment variable | Default | Allowed | Blank or malformed |
+|---|---|---|---|---|
+| `Retention:DeletedObjectDays` | `Retention__DeletedObjectDays` | 30 | Days. 0 or less turns the sweep off and keeps deleted objects until someone erases them. | Blank or malformed throws on the request or job that reads it. |
+
+Zero means off, not erase now, as it does for the other retention windows here: keeping is the mistake
+that can be recovered from. The largest window used is 36500 days.
+
+**On an upgrade nothing goes for a full window.** Deleted objects from before the upgrade have had no
+window, so the first start with the sweep on stores that date in the system setting
+`Retention:DeletedObjectsEnabledAt`, and an object is erased only when the later of its delete date and
+that date is a full window old. With the default, the first erase is 30 days after the first start,
+and the log at start counts the objects of each type already past the window. To keep every deleted
+object, set `Retention__DeletedObjectDays=0` before you start. Setting it to 0 removes the stored
+date, so turning the sweep back on starts a full window again, not from the old date.
 
 ### Delivery and caching
 
@@ -430,6 +467,12 @@ Limits for spreadsheet and CSV import. These keys sit at the root. Every limit h
 | `Import:KeepSheets` | `Import__KeepSheets` | true | true or false. | False keeps no analyzed sheet, and analyze answers with no `sheetId`. Blank keeps true. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheets` | `Import__MaxStoredSheets` | 10 | Greater than 0. | Analyzed sheets one user keeps in one tenant; the oldest go first. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
 | `Import:MaxStoredSheetsPerTenant` | `Import__MaxStoredSheetsPerTenant` | 100 | Greater than 0. | Unexpired analyzed sheets one tenant holds; past it analyze keeps nothing. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
+| `Import:MaxStoredSheetBytesPerTenant` | `Import__MaxStoredSheetBytesPerTenant` | 209715200 (200 MiB) | Greater than 0. | Bytes of unexpired analyzed sheets one tenant holds; a sheet that would pass it is previewed and kept nowhere, as at `Import:MaxStoredSheetsPerTenant`. Counted by the file's own bytes; the stored row is larger, as the file is base64 inside the document. Blank or 0 or less keeps the default. Malformed is caught by analyze, which answers the preview with no `sheetId`. |
+| `Import:MaxStoredSheetBytes` | `Import__MaxStoredSheetBytes` | 1073741824 (1 GiB) | Greater than 0. | Bytes of unexpired analyzed sheets all tenants hold together; past it analyze keeps nothing. With `Tenancy:DatabaseEnforcement` on, only registered tenants are summed, two commands each in one batch, and a tenant with no registry entry keeps nothing. Counted by the file's own bytes; the stored row is larger, as the file is base64 inside the document. Blank or 0 or less keeps the default. Malformed is caught by analyze, which answers the preview with no `sheetId`. |
+| `Import:MaxSheetRows` | `Import__MaxSheetRows` | 50000 | Greater than 0. | Most rows an analyzed sheet may use, the header included, and so the most a background import creates. Analyze answers 400 above it. Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
+| `Import:InlineRows` | `Import__InlineRows` | 500 | Greater than 0. | Data rows up to which an import by sheet id runs inside the request. Above it, and above `Import:MaxRecords` when that is lower, it runs in the background. Blank or 0 or less keeps the default. Malformed throws on the request that reads it. |
+| `Import:MaxReportedErrors` | `Import__MaxReportedErrors` | 500 | Greater than 0. | Refused rows one background import lists on its status. The count of failed rows is never cut. Blank or 0 or less keeps the default. Malformed throws on the job that reads it. |
+| `Import:JobRetentionDays` | `Import__JobRetentionDays` | 7 | Greater than 0. | How long a finished background import stays readable. Blank or 0 or less keeps the default. Malformed throws on the sweep that reads it. |
 
 ## Module: Kubernetes
 

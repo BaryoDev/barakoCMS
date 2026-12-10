@@ -35,7 +35,7 @@ should not be settled by a default. Keeping is the direction a mistake can be re
 
 ## What is never removed
 
-A run that is `Pending` or `Running` is never removed, whatever its age. That is a rule rather than a
+A run that is `Pending`, `Running` or `Parked` (waiting on a `Wait` step) is never removed, whatever its age. That is a rule rather than a
 consequence of the windows: a run whose provider has been unreachable for a fortnight is still an
 email somebody is waiting for, and a window would otherwise delete the work rather than the record of
 it.
@@ -97,12 +97,14 @@ is taken again, by any node, when the lease ends five minutes after it was claim
 
 A takeover counts as an attempt, so an action that keeps stopping its node ends at the attempt
 limit of five, recorded as `Unknown`. Only an action that passes the idempotency key on, or derives
-its own ids from it, is run again: Request, Webhook, CreateEntry, CreateContent, UpdateField,
-Publish and BuildHook. That does not make the repeat harmless: a receiver that ignores the key, or a
-build provider, may still act twice. Email, SMS, CreateTask, Conditional and Transition do not pass
-it on, so a takeover of one ends it as `Unknown` without a second call, and a person can run it
-again by hand. A custom action is treated the same way unless it returns true from
-`HonoursIdempotencyKey`.
+its own ids from it, is run again: Request, Webhook, CreateEntry, CreateContent, CreateTask,
+UpdateField, Publish, BuildHook and ForEach. That does not make the repeat harmless: a receiver that
+ignores the key, or a build provider, may still act twice. CreateTask takes its entry's id from the
+key, so a rerun after the first try committed finds that task and reports success, and makes no
+second one. A task that was erased is not found, so a rerun or a manual retry after the erasure makes
+it again under the same id. Email, SMS, Conditional and Transition do not pass it on, so a takeover
+of one ends it as `Unknown` without a second call, and a person can run it again by hand. A custom
+action is treated the same way unless it returns true from `HonoursIdempotencyKey`.
 
 The attempt number an action is given does not move on a takeover, so UpdateField still finds the
 marker its lost try wrote and applies the change once. A run ended this way halts the actions
@@ -420,6 +422,122 @@ nothing and records nothing.
 A cancel and the runner claiming the same run cannot both be saved. If the runner got there first the
 cancel answers 409 and can be sent again for what is left.
 
+## Waiting for an entry
+
+A `Wait` step parks the run until an entry reaches a lifecycle state, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
+
+```json
+{ "Type": "Wait", "Parameters": {
+    "Until": "EntryState", "State": "Approved", "Timeout": "48h",
+    "OnTimeout": "[{\"Type\":\"Email\",\"Parameters\":{\"To\":\"admin@example.com\",\"Subject\":\"Still waiting\",\"Body\":\"No decision yet.\"}}]" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `Timeout` | Required. A whole number and `m`, `h` or `d`: `30m`, `48h`, `7d`. At least 1 minute and at most 30 days. A save naming more is refused with a 400, and so is one with no unit. |
+| `Until` | Required. The trigger. Core ships one, `EntryState`. `GET /api/workflows/actions` lists the step with these parameters. |
+| `State` | Required for `EntryState`. A state the entry's content type declares. |
+| `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. Saving a workflow that names another entry needs the read right on that `ContentType`, and a run that acts as a person is held to that person's read right. A target that is missing, of another type, in another branch or unreadable gets one answer, so the step tells its author nothing about an entry they cannot read. A workflow started only by a schedule has no entry, so it has to name a `Target`, and a save without one is refused. |
+| `OnTimeout` | Optional. A list of child actions as a `Conditional` branch holds, run when the deadline passes first. Without it the step fails when the deadline passes. |
+
+What the step does:
+
+- If the entry is already in the state, the step succeeds at once and the run does not park.
+- Otherwise the attempt becomes `Parked` and the run `Parked`. A parked step holds no lease and no slot, and nothing after it is offered. It is stored with the run, so a restart loses nothing.
+- When the entry reaches the state, the step is called again and succeeds with the output `result` set to `ConditionMet`. The steps after it run as usual. Like any output, `result` is kept on the run, and readable as `{{actions.N.result}}`, only when the step lists it in `capture`.
+- When the deadline passes first, the runner claims the step the way it claims any step. The `OnTimeout` steps run, and the step succeeds with `result` set to `TimedOut` if they all do. Without `OnTimeout` the step fails, for good, with a message that says it timed out. Before it takes the timeout the step asks the trigger whether the wait was met after all, since a signal can fail to arrive, and if it was, it succeeds with `ConditionMet`.
+- A `Wait` step with no `onFailure` set halts the run when it fails: the steps after it do not run, because "wait for the approval, then send" must not send without it. Set `onFailure` to `Continue` on the step to let them run. The saved and served `onFailure` of such a step reads `Halt`.
+- Retrying a failed `Wait` (`POST /api/workflow-runs/{id}/actions/{ordinal}/retry`) makes it wait again, with a deadline from the retry.
+- The condition and the deadline can arrive together. Each is one write of the run, and a run is saved with its version, so one write lands and the other finds the step no longer parked. The step is resumed once.
+
+An entry is found as the transition happens. The projection that observes `ContentTransitioned` signals the runs waiting on that entry, by an indexed read on the entry's id, so an entry nothing waits on costs one query. For `EntryState` a signal only says look again: the entry is read once for each state the runs on it wait for, and a run resumes when the entry is in the state now, which does not depend on the clocks of the node that wrote the transition and the node that parked the run, and a late or replayed signal does no harm. One signal resumes at most 50 runs itself. The rest, and any run it could not resume, are marked due in one statement, and the runner reads the entry for each, resumes the ones whose state holds and puts the others back to their deadline, so the projection's work stays bounded however many runs wait on one entry and none is skipped. A run that cannot be read or written is logged with its id and does not stop the others. The check made when the step first runs and again once the park is stored covers a transition that landed in between. A signal the projection could not deliver at all is logged, and a run another writer saves at the moment it is marked keeps its own due time: either way the wait ends at its deadline, where the step reads the entry again before it takes the timeout. A transition through the state and out again before anything reads it is not seen.
+
+A run that acts as nobody, which is every run an event starts, is held to the read right only when its workflow is saved, and only on `ContentType`, as a `Transition` step that names another entry is. An author who may read the type but not every entry of it can learn from `resumedBy`, `resumedAt` and the step's outcome whether an entry they cannot read reached a state.
+
+Two bounds, both with a reason in the answer:
+
+| Bound | Where | What happens |
+| --- | --- | --- |
+| Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
+| Most waiting runs per tenant, `Workflows:MaxWaitingRuns`, default 1000 (1 to 100000) | When the step would park | The step fails with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff, since a place frees up when a run stops waiting. Once its tries are used the run halts, as above. Runs that park at the same moment can pass the bound by as many as the runners work on at once, and no further. |
+
+A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-runs/{id}` with the status `Parked`, and `status=Parked` filters to them. `statusCounts` has a `Parked` count. The run, and the action that is parked, carry `wait`: `kind`, a `description` of what it waits for, the `expect`ed value, the `deadline` and `parkedAt`, and once it ended `resumedBy` (`ConditionMet` or `TimedOut`) and `resumedAt`. The key a signal finds the wait by is not served. A parked run can be cancelled like any run. Deleting its workflow cancels it, and switching the workflow off cancels it when the runner next reaches it, which for a waiting run is its deadline. Its action cannot be retried while it waits.
+
+A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch runs inside one attempt and cannot park it. Both are refused at save. Put the `Wait` among the workflow's own steps. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
+
+### Writing a trigger in a module
+
+`EntryState` is one `IWorkflowWaitTrigger`. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
+
+```csharp
+public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
+    waits.Add<PaymentSettledTrigger>("Payments.Settled");
+```
+
+The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed. A trigger whose `ChecksCurrentState` is true is asked once per expected value for one signal, and the call resumes at most 50 runs and hands the rest to the runner as above, so it is safe to call from a projection. A trigger trusted on the value cannot be asked later, so the call resumes every run that matches, a page at a time, in the caller's time.
+
+## Hand off and resume
+
+A `Request` step can hand its work to another service and wait for the answer. The step sends its request, parks the run, and the run goes on when that service posts to a one-time address minted for that send. It is how a workflow starts a render, a review or a payment at a provider that answers later, without a step that polls.
+
+```json
+{ "Type": "Request", "Capture": ["receipt"], "Parameters": {
+    "Request": "start-render", "ResumeOn": "callback", "Timeout": "24h" } }
+```
+
+The request definition puts the address where the provider will read it, in the body or a header:
+
+```json
+{ "BodyTemplate": "{\"job\":\"{{Title}}\",\"notify\":\"{{callback.url}}\"}",
+  "Outputs": { "receipt": "$.receipt" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `ResumeOn` | `callback`. Without it the step is a plain `Request`, exactly as before. Any other value is refused at save. |
+| `Timeout` | Required with `ResumeOn`. A whole number and `m`, `h` or `d`, at least 1 minute and at most 30 days, as a `Wait` has. It is also when the address stops working. Refused at save without `ResumeOn`. |
+| `OnTimeout` | Optional. A list of child actions run when the deadline passes first, as a `Wait` has. Without it the step fails for good with the timeout as the reason. |
+
+`{{callback.url}}` is the whole address and `{{callback.id}}` is the id in it. They are filled in only in the body and in a header, never in the path, where a URL is logged, and only for a step with `ResumeOn`. The address is `POST {App:BaseUrl}/api/workflow-callbacks/{tenant}/{id}`, so the deployment needs `App:BaseUrl` set to its public `https` URL (`http` is accepted only in Development, since the id travels in clear text), and a step without it fails before it sends.
+
+`GET /api/workflows/variables` lists both with that scope in their description. To see a request as such a step sends it, `POST /api/requests/{slug}/dry-run/{contentId}?resumeOn=callback` fills them with stand-ins, `https://{App:BaseUrl}/api/workflow-callbacks/{tenant}/{callback-id}` and `{callback-id}`. Nothing is minted or stored, so the preview never holds a real id. The stand-in address is fixed text: it shows neither the configured `App:BaseUrl` nor the caller's tenant. The preview does check `App:BaseUrl` the way a real send does, and when it is not an https URL (http is allowed in Development) the response's `note` says a real send would refuse. Without `resumeOn` the holes are shown as written, as a plain `Request` sends them, and any other value is a 400. The workflow dry run (`POST /api/workflows/dry-run`) resolves a step's own parameters and does not compose its request, so it shows neither.
+
+What the step does:
+
+- Before it sends, the step mints the id (32 random bytes, 43 characters) and saves its SHA-256 and its deadline on the attempt. The id itself is never stored. A callback that arrives before the send has finished recording its answer finds the wait and is kept.
+- When the provider answers 2xx, the attempt becomes `Parked` and the run `Parked`, through the same park a `Wait` uses, holding no lease and surviving a restart. If the send fails, the wait is dropped, which voids the address, and the retry mints a new one.
+- The callback is the signal. It resumes the run with one write of the run, the same write the deadline claim and a `Wait`'s signal use, so a callback and the deadline racing, two callbacks at once, and two nodes resume the run once. The step then finishes without sending again and succeeds with the outputs read from the callback body. Retrying a step that is waiting is refused, as for a `Wait`.
+- A request with no `ResumeOn` and collection sync do not change.
+
+The route is anonymous. The id is the credential. It is checked like this:
+
+| What was posted | Answer |
+| --- | --- |
+| The first valid post | 200 `{"received":true}`. The run resumes. |
+| A repeat of it, while the run still holds the wait | 200, nothing changes. A sender retrying after a lost answer stops. |
+| An id that was never minted, belongs to another tenant, has expired, was voided by a retry, or belongs to a cancelled run. An id with a path separator, a non-base64 id and one over 43 characters too | 404, the same empty body for all of them. The id is hashed and the hash is looked up in the tenant's own partition whatever its shape, so the work done does not say which case it was. |
+| A body over 64 KB | 413. The run keeps waiting. |
+| A body that is not JSON, when the step reads outputs | 400. The run keeps waiting. |
+| An output that is missing, longer than 2000 characters, or holds the id, or a step that keeps more than 20 outputs | 422 naming the output. The run keeps waiting, and the service can post again. |
+| The run was being changed by something else and kept changing | 503 with `Retry-After`. Nothing changed. |
+
+Outputs are read from the JSON body by the paths the request definition declares, in the form a `Request` step's response outputs use, at most 20 outputs of 2000 characters each. They are readable by the next step as `{{actions.N.receipt}}` when the step lists them in `Capture`. Nothing else of the body is stored. The repeat-200 answer is found by the hash of the address, kept on the run (`UsedCallbackKey`, in its own index from `migrations/6.0.0/workflow-run-used-callback-key-index.sql`) and removed with the run, so only the latest used address of a run answers a repeat with 200. A workflow with two callback steps answers a repeat of the first step's address with 404 once the second step's callback has ended.
+
+The address is a secret and is redacted wherever the request leaves a copy. The application's own request log writes the path of a callback with the id as `{id}`. A reverse proxy's access log still holds the whole path, so treat that log like any other secret in a URL, or drop the query and path of this route from it. A log enricher also rewrites the `RequestPath` property ASP.NET Core attaches to every event logged during a request, and a `Path` property that holds a callback address, so the host's own lines (such as `Request starting`, which is logged only if an operator raises the `Microsoft` level from its default of `Warning` to `Information`) carry `{id}` too. The built-in console and file sinks write the message only, with no properties; a JSON or other structured sink an operator adds writes the rewritten values. The delivery row (`GET /api/connector-deliveries`), the execution log and the run view hold the hash or nothing, and the row's URL, headers and response body are scrubbed of the id even when the service echoes it back. The run view gives the wait's `kind`, `description` and `deadline`, never its key.
+
+`Request` has `onFailure` `Continue` by default, so a deadline with no `OnTimeout` lets the steps after it run. Set `onFailure` to `Halt` on the step to stop the run instead.
+
+Bounds:
+
+| Bound | Where | What happens |
+| --- | --- | --- |
+| Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
+| `Workflows:MaxWaitingRuns`, default 1000 per tenant, shared with `Wait` | Before the send | The step fails without sending, with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff. The bound is soft: the count and the save are not one atomic step, and a step that has sent but not yet parked is not counted, so runs that start at the same moment can pass it by as many as the runners work on at once. |
+| 120 callbacks a minute for each caller address and bucket (`workflow-callback`, fixed) | The route | 429. The tenant in the address falls into one of 64 buckets, and a value that is not shaped like a tenant into a 65th of its own (a single-tenant deployment has one key). A caller that varies the slug gets at most 65 times the limit, not an unbounded number. |
+| Body 64 KB, 20 outputs of 2000 characters | The route | As in the table above. |
+
+A `Request` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
+
 ## Watching the runner
 
 The queue and the runner publish to `/metrics`, the Prometheus endpoint, which needs
@@ -665,6 +783,50 @@ Send an `Idempotency-Key` header to make a retry safe. The run id is derived fro
 
 The action is recorded in the audit log as `workflow.run.manual`, with the actor and the run id.
 
+### Who a scheduled run acts as
+
+A run on the Schedule trigger has no entry and so no author. It acts as the person who last saved the workflow, and asks again at every step whether that person may still do what the step does.
+
+- Every save by a person (`POST /api/workflows`, `PUT /api/workflows/{id}`, and a configuration apply that a person runs) records the saver on the definition: `lastSavedBy` (the user id) is served on the workflow's response, and the tenant it was saved in is kept with it. A request cannot set either. Switching a workflow that runs on a clock on is a save by the person who switches it on: they are judged with the same rights check (403 with the missing rights when they fall short) and become the saver. Switching it off changes nothing. A save by a service principal key, a definition from the host's configuration file, and a definition a module seeded record no saver. A definition saved before this release has none until a person saves it again.
+- When the clock queues a run, the run copies the saver's id (`runAsUserId` on the run) and every content type the workflow fires on. A step then reads and writes as that user: a `Query` or `ForEach` reads what the user may read, an `Email` reference or template dataset is read as the user, and the entries a step creates or updates, and the transitions it makes, are recorded as the user's. A step inside a `Conditional` acts exactly as the same step at the top level.
+- A `Transition` is judged against the transition right of the user's role. A create is judged for field sensitivity and field sets as the user's stored roles say, so a field the user may not write is dropped as it is for a request. An `UpdateField` is asked for each target entry, as a request to update the entry is: the entry must be in a branch the user holds, the user needs the update right on it (a rule's conditions are read against it), the field must be in the update field set for it, and the user must be allowed to see the field, so a Sensitive field is refused without `view_sensitive`. A `CreateTask` step is asked the same of what it copies: a field outside the user's create field set refuses the step, and a field the user may not see is dropped. A write to `Status` is refused on a type that declares a lifecycle, as a request to change status is, since that type moves by a named `Transition`.
+- A `ForEach` hands the user to each run it stages, so each staged run is judged against its own steps and fails, with the reason, if the user lost the right to them.
+- Before each step starts, the user is loaded again, with their membership and roles, from the database and not from the permission cache. The run fails, with the reason in the step's error and nothing written, when the user no longer exists, is blocked, is in a tenant the deployment refuses (in `Tenancy:Mode` Multi, the default partition and a slug that is not a registered, active tenant), belongs to a tenant that is not active or has no active membership in it (in Single mode the default tenant and an unregistered slug need none), or no longer holds what the steps need (the rights a save asks: create, update and transition on each type the steps write, on every type the workflow fires on, the capabilities they name, read of what a query or template reads). The error is worded for the run: "The user this workflow runs as can no longer create 'X' entries." The failure is permanent: a retry a moment later asks the same user. The next scheduled run asks again, so giving the right back lets that run through. An edit to the workflow after a run was queued changes nothing for that run's own steps (the workflow a `ForEach` starts is read fresh when the step runs).
+- A definition with no saver, or one whose recorded tenant is not the tenant it sits in, has no identity: its runs read as nobody, as they did before. The save-time refusal of a `ForEach` over data a visitor cannot read still applies to such a definition. For a definition a person saves, the check is whether that person may read the data.
+- The audit entry `workflow.fan-out` names the user in `actorUserId`. Runs started by an event, by hand, or by a `ForEach` step are not affected.
+
+## Running a workflow for each entry a query finds
+
+A `ForEach` step takes a saved query and the name of another workflow, and stages one run of that workflow for each entry the query finds. The definitions stay flat: the parent has one step, the target is an ordinary workflow, and each entry's run is executed, retried and failed on its own.
+
+```json
+{ "type": "ForEach", "parameters": { "Query": "open-time-entries", "Workflow": "close-time-entry", "Cap": "500" },
+  "capture": ["matched", "staged", "existing", "skipped"] }
+```
+
+- `Query` is a saved query's slug and `Workflow` is the target's name. Neither is filled in from entry data. The query is read as the user behind the event, as a Query step reads it, with the same checks on fields and entries. A parent on the Schedule trigger has no entry author, so it reads as the user who last saved the workflow (see "Who a scheduled run acts as"). A definition with no recorded saver reads as a visitor, who sees only the fields a type marks Public. Saving judges it the same way, and refuses a query the saver may not read, naming the field.
+- `Cap` is the most runs the step stages. It defaults to 1000 and is at most 1000, the most rows a saved query returns. The saved query's own `limit` is not used.
+- Each run is started as `POST /api/workflows/{id}/run` starts one: trigger `Manual`, no event of its own, for one entry. The target's conditions are checked per entry, and an entry that fails them, or is gone, is skipped and counted. The runs are staged in the tenant of the parent run, and the query reads only that tenant.
+- A run's id is made from the parent run, the target workflow and the entry. A retry of the step, a takeover after its node stopped, or a run again by hand stages nothing for an entry that already has its run, and the output says how many it found. A second parent run is a second sweep and stages its own runs. Each staged run has the trigger key `fan-out:` plus the parent run's id without dashes, so the runs one step made can be found together. The repeat holds until retention removes the runs.
+- The outputs are `matched`, `staged`, `existing` and `skipped`, as numbers, for a later step to read when the step captures them. `GET /api/workflow-runs` serves `staged` and `existing` only, as it serves nothing of a Query step: `matched` and `skipped` say how many entries the query's reader could see. The attempt's note holds the staged and existing counts and no entry id.
+- Each time the step runs it writes one audit entry, `workflow.fan-out`, on the target workflow, with the target's name, the parent run's id and the four counts. No entry id is in it.
+- The step holds the target workflow's definition lock from before it reads the target until the runs are saved, as a delete of that workflow does. A delete that got there first leaves no target to find, so nothing is staged. One that arrives later waits, and then cancels the runs the step staged.
+- **Over the cap, the step fails for good and stages nothing.** The step asks the query for one row more than the cap to see whether there are more, and may read 1001 rows for that, so a `Cap` of 1000 stages up to 1000 entries and refuses 1001. Staging the first part instead would leave a sweep that looks done, with no list of what was left, and a retry could pick a different part when the order has ties. After a failure raise `Cap` for the next run, or narrow the query and retry the step. A retry keeps the `Cap` the run was given, and reads the query as it is saved then, so narrowing the query is what a retry picks up.
+
+Saving refuses a workflow when:
+
+- the target does not exist in the tenant, or two workflows have its name. A configuration document that holds both the parent and its target saves them together, and applies the targets first;
+- the target has a `ForEach` of its own, anywhere in its steps. A workflow a `ForEach` starts cannot start another, so one step can never cause more than `Cap` runs. The same check stops a workflow that is already a target from being saved with a `ForEach`, and from being changed so it runs on a clock or reads a transition;
+- the target runs on a clock (the Schedule trigger), or its steps read `transition.` or `schedule.` placeholders, since a run started for an entry has neither;
+- the target does not run on the content type the query finds;
+- the parent fires on any event but a manual start or a clock (Created, Updated, Published, Unpublished, Deleted or a transition) of a type the target writes (UpdateField, Transition, CreateEntry, CreateContent or CreateTask). Nothing in the engine stops a workflow's own write from firing the workflows that listen for it, so each fan-out would start the next. The same check runs when the target is saved, and again when the step runs, against the parent as it is stored then;
+- the `ForEach` is inside a Conditional or a compensation. It is a step of the workflow;
+- the saver does not hold `run_workflows`, or may not read everything the query reads;
+- the saver could not have written the target's own steps: it is asked for the rights those steps need (create, update and transition on their types, the capability each step names, the queries and templates they read), as if the saver had put them in the parent;
+- `Cap` is not a whole number from 1 to 1000.
+
+A workflow that a `ForEach` starts cannot be deleted or renamed. `DELETE /api/workflows/{id}` and a `PUT` that changes the name answer 409 and name the workflows whose step starts it. Switching it off is allowed, and the step then fails for good until it is switched on. The target, its conditions and its steps are checked again when the step runs, since any of them can change after the parent is saved.
+
 `GET /api/workflows/health` (needs `view_workflow_runs`) is paged by workflow. Each item has the last 10 finished runs, `successRate`, `finishedRuns` and `averageActionDurationMs`. The rate is succeeded over succeeded, failed and partially failed in the window. Pending, running and cancelled runs are left out, and a workflow with no finished run has a null rate. `windowDays` defaults to 7 and is clamped to what retention keeps (at most 90); the response says the window it used. The average skips actions with no recorded duration and looks at the newest 200 runs in the window.
 
 The `lastOutcomes` list includes cancelled and abandoned runs. Workflows are ordered by name, then id.
@@ -680,11 +842,23 @@ The same response also carries the tenant's last 24 hours, whatever the page or 
 | `summary` | One line saying the same. |
 | `workflows` | The rate and verdict per workflow that ran in the last 24 hours, by name, at most 100. |
 
-`outcome` is `ok` for Succeeded, `warn` for PartiallyFailed and `bad` for Failed. Pending, running and cancelled runs are listed with their own `status`, have a null `outcome`, and are left out of the rate. The verdict is `ok` at 90 percent and up, `warn` at 70 percent and up, otherwise `bad`. A tenant with no finished run in the last 24 hours is `ok`. The thresholds are `WorkflowHealthRules.OkAtOrAbovePercent` and `WarnAtOrAbovePercent`, and nothing else in the code states them. The reads group on the indexed `CreatedAt` and `Status`, so no run is loaded to count it.
+`outcome` is `ok` for Succeeded, `warn` for PartiallyFailed and `bad` for Failed. Pending, running, parked and cancelled runs are listed with their own `status`, have a null `outcome`, and are left out of the rate. The verdict is `ok` at 90 percent and up, `warn` at 70 percent and up, otherwise `bad`. A tenant with no finished run in the last 24 hours is `ok`. The thresholds are `WorkflowHealthRules.OkAtOrAbovePercent` and `WarnAtOrAbovePercent`, and nothing else in the code states them. The reads group on the indexed `CreatedAt` and `Status`, so no run is loaded to count it.
 
 `GET /api/workflow-runs` also takes `range` (`24h`, `7d` or `30d`), or `from` and `to`, and `series` (`hour` or `day`), the same as `GET /api/contents/counts`. `statusCounts` then counts the runs created in that window under the same `contentId` and `workflowId` filters, and the response adds `window`, `previousStatusCounts` (the window of the same length before it, for a delta) and, with `series`, `series`: one entry per bucket with `start`, `total` and `counts` by status. The runs listed are not narrowed by the window. A window is at most 90 days and a series at most 200 buckets, 400 past either. `from` and `to` are ISO 8601, read as UTC when they have no zone. With `changedSince` the window is ignored, not even checked, and no counts are returned, as before.
 
 `GET /api/workflow-runs` takes `workflowId`. `statusCounts` follow it. When you page with a `changedSince` cursor, send the same filters (`workflowId`, `contentId`, `status`) on every page: the cursor does not remember them.
+
+### Running a sweep twice: a uniqueness rule and the steps that write entries
+
+A sweep that records one entry per day, such as an absence, is run again by a catch-up or a retry, and the type's uniqueness rule (for example one absence per Teacher and Date) refuses the second entry. A `CreateEntry` step treats that refusal as final: the step fails at once, is not retried, and the attempt keeps the rule's own words, the ones `POST /api/contents` answers 409 with. It names the rule and the type, and not the entry that holds the values, since the person reading the run may have no right to read it. A refusal because another write of the same values has not finished is the one that may pass later, so that one is still retried.
+
+A write to a type with a field change running is not a uniqueness refusal and is not final: the field change finishes and the same write then passes. `CreateEntry` and `CreateContent` fail that attempt as retryable with a text that says the type is busy, whether the checks or the writer found it so, and it is retried with the normal backoff. After five tries the step stops with the busy text, and the run can then be retried by hand once the change is done. When a missing branch or any other refusal comes with it, the step fails once, since that refusal does not pass by waiting.
+
+Every step that writes an entry treats a uniqueness refusal the same way: `CreateContent`, `CreateTask`, `UpdateField` (a value another entry already holds) and `Transition` (a move into a state where another entry holds the values). Each fails at once and is not retried. `CreateContent`, `CreateTask` and `UpdateField` record `The <type> entry was refused: ` and then the rule's words, and `Transition` records the rule's words alone. A numbering refusal, such as a number that does not fit the series or one already issued, is permanent in `CreateEntry` and `CreateContent` too. `CreateEntry` records it as `The <type> entry was refused: ` and then the reason, and `CreateContent` records the reason alone. Only `CreateEntry` takes `SkipIfExists`.
+
+Set `SkipIfExists` to `true` on the step to count the refusal as done. The step then succeeds with the output `skipped` set to `true` and writes nothing, as a `Transition` of an entry already in its end state does. No id is returned, because the refusal does not say which entry holds the values. `SkipIfExists` covers a uniqueness rule only: a missing field or any other refused value still fails the step. It takes `true` or `false` (false is the default), or a value that is wholly one placeholder, resolved when the step runs. A placeholder that resolves to blank counts as false, and saving refuses any other text.
+
+When `skipped` is `true` the step has no `Id` output, so a later step that reads `{{actions.N.Id}}` fails and is retried until its attempts run out. Guard such a step with a Conditional on `skipped`.
 
 ## Tracing a run and what it created
 

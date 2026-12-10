@@ -20,6 +20,13 @@ internal class MagicLinkConfirmResponse
     /// </summary>
     public bool RequiresMfa { get; set; }
     public string? MfaChallengeToken { get; set; }
+
+    /// <summary>
+    /// The second factors that can answer <see cref="MfaChallengeToken"/>: <c>totp</c> (a code from the authenticator
+    /// app, or a recovery code, at /api/auth/mfa/verify) and, when the tenant allows passkeys and the user has one
+    /// here, <c>passkey</c> (at /api/auth/mfa/passkey/start and /finish). Set with <see cref="RequiresMfa"/>.
+    /// </summary>
+    public string[]? MfaMethods { get; set; }
 }
 
 internal class MagicLinkConfirmRequestValidator : FastEndpoints.Validator<MagicLinkConfirmRequest>

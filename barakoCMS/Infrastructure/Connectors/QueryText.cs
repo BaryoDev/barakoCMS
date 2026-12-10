@@ -76,15 +76,12 @@ internal static class QueryText
 
         var text = new StringBuilder("from ").Append(Name(definition.ContentType));
 
-        var filters = definition.Filters ?? [];
-        for (var i = 0; i < filters.Count; i++)
+        AppendFilters(text, definition.Filters ?? []);
+
+        if (definition.Without is { } without)
         {
-            var filter = filters[i];
-            text.Append(i == 0 ? " where " : " and ")
-                .Append(Name(filter.Field)).Append(' ')
-                .Append(OpSymbols.TryGetValue(filter.Op ?? "", out var symbol) ? symbol : filter.Op)
-                .Append(' ')
-                .Append(filter.Param is { Length: > 0 } param ? "@" + param : Literal(filter.Value));
+            text.Append(" without ").Append(Name(without.ContentType + "." + without.Field));
+            AppendFilters(text, without.Filters ?? []);
         }
 
         if (definition.Range is { } range && !string.IsNullOrEmpty(range.Field))
@@ -132,6 +129,19 @@ internal static class QueryText
         }
 
         return text.ToString();
+    }
+
+    private static void AppendFilters(StringBuilder text, List<QueryFilter> filters)
+    {
+        for (var i = 0; i < filters.Count; i++)
+        {
+            var filter = filters[i];
+            text.Append(i == 0 ? " where " : " and ")
+                .Append(Name(filter.Field)).Append(' ')
+                .Append(OpSymbols.TryGetValue(filter.Op ?? "", out var symbol) ? symbol : filter.Op)
+                .Append(' ')
+                .Append(filter.Param is { Length: > 0 } param ? "@" + param : Literal(filter.Value));
+        }
     }
 
     /// <summary>
@@ -360,19 +370,20 @@ internal static class QueryText
             var limitSeen = false;
             while (Peek is { } t)
             {
-                if (t.Kind != Kind.Word || t.Quoted) throw Bad(t, "A clause was expected: where, in, group by, order by, select or limit");
+                if (t.Kind != Kind.Word || t.Quoted) throw Bad(t, ClauseExpected);
 
                 var word = t.Text.ToLowerInvariant();
                 var isMeasure = Functions.Contains(word);
                 var clause = isMeasure ? "measures" : word;
-                if (clause is not ("where" or "in" or "group" or "measures" or "order" or "select" or "limit"))
-                    throw Bad(t, "A clause was expected: where, in, group by, order by, select or limit");
+                if (clause is not ("where" or "without" or "in" or "group" or "measures" or "order" or "select" or "limit"))
+                    throw Bad(t, ClauseExpected);
                 if (!seen.Add(clause)) throw Bad(t, $"'{(isMeasure ? "measures" : word)}' is written twice");
 
                 if (!isMeasure) _i++;
                 switch (clause)
                 {
-                    case "where": Where(definition); break;
+                    case "where": definition.Filters = Filters(); break;
+                    case "without": Without(definition); break;
                     case "in": In(definition); break;
                     case "group": Group(definition); break;
                     case "measures": Measures(definition); break;
@@ -404,12 +415,32 @@ internal static class QueryText
             return t.Text;
         }
 
-        private void Where(QueryDefinition definition)
+        private const string ClauseExpected = "A clause was expected: where, without, in, group by, order by, select or limit";
+
+        /// <summary>
+        /// <c>without Type.Field</c>, then optional <c>where</c> filters on that type. The <c>where</c>
+        /// after it belongs to it, so the query's own filters are written before.
+        /// </summary>
+        private void Without(QueryDefinition definition)
         {
-            definition.Filters = [];
+            var target = Field("a content type and the reference field that points back, written Type.Field", allowDot: true);
+            var dot = target.IndexOf('.');
+            if (dot <= 0 || dot == target.Length - 1)
+                throw new QueryTextException("'without' is followed by a content type and its reference field, written Type.Field.");
+
+            definition.Without = new QueryWithout { ContentType = target[..dot], Field = target[(dot + 1)..] };
+            if (!PeekWord("where")) return;
+
+            _i++;
+            definition.Without.Filters = Filters();
+        }
+
+        private List<QueryFilter> Filters()
+        {
+            var filters = new List<QueryFilter>();
             while (true)
             {
-                if (definition.Filters.Count >= MaxFilters) throw new QueryTextException($"Too many filters. At most {MaxFilters} are allowed.");
+                if (filters.Count >= MaxFilters) throw new QueryTextException($"Too many filters. At most {MaxFilters} are allowed.");
 
                 var field = Field("a field", allowDot: false);
                 var op = Next("an operator");
@@ -439,9 +470,9 @@ internal static class QueryText
                         throw Bad(value, "Expected a value");
                 }
 
-                definition.Filters.Add(filter);
+                filters.Add(filter);
 
-                if (!PeekWord("and")) return;
+                if (!PeekWord("and")) return filters;
                 _i++;
             }
         }

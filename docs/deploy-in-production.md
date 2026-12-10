@@ -167,7 +167,7 @@ digest and verify that same digest against `ghcr.io/baryodev/<image>@<digest>`.
 
 ```bash
 docker compose -f docker-compose.prod.yml ps
-curl -o /dev/null -w '%{http_code}\n' https://$DOMAIN_API/api/schemas   # 401, the endpoint is role gated
+curl -o /dev/null -w '%{http_code}\n' https://$DOMAIN_API/api/content-types   # 401, the endpoint is role gated
 ```
 
 A 401 means routing and TLS work and the endpoint still checks its role. A 404 means Caddy is not
@@ -480,9 +480,9 @@ off by default, and without it the policies do not exist. A superuser is never b
 [Tenancy at the database](tenancy-at-the-database.md).
 
 Before the API starts, the `postgres-extensions` job runs `scripts/db-app-role.sql` as the owner. It
-creates the app role or updates it, sets its password, installs `pg_stat_statements` and gives the
-role ownership of the tables. The API waits for the job to finish, and does not start if the job
-fails: `docker compose logs postgres-extensions` says why. The quickstart does the same with
+creates the app role or updates it, sets its password, installs `pg_stat_statements` and `vector`
+(see [Postgres image](#postgres-image)) and gives the role ownership of the tables. The API waits
+for the job to finish, and does not start if the job fails: `docker compose logs postgres-extensions` says why. The quickstart does the same with
 `quickstart/scripts/db-app-role.sql`, and so does `docker-compose.hub.yml`. `docker-compose.yml` is
 for development and stays on the owner role with no job.
 
@@ -548,8 +548,20 @@ the extensions in the empty database first, the restore stream drops the `CREATE
 
 The database service runs `pgvector/pgvector:pg16` in `docker-compose.yml`, `docker-compose.prod.yml`,
 `docker-compose.hub.yml` and `k8s/03-postgres.yaml`. It is stock Postgres 16 with the pgvector
-extension available, which a later release uses to rank semantic search in the database. Nothing
-creates the extension yet, so the swap changes no behaviour.
+extension available, which a later release uses to rank semantic search in the database.
+
+The `postgres-extensions` job installs `vector` as the owner, so the extension exists after the first
+start. It goes in schema `extensions`, which the job creates and owns, not in `public`: from the first
+run `public` belongs to the app role, and an install script run by the owner should not resolve names
+in a schema the app role can write to. The app role gets `USAGE` on `extensions` and no `CREATE`, and
+its `search_path` is unchanged, so the type is `extensions.vector`, which is how slice 2 of #621 refers
+to it. A `vector` someone already installed by hand, in `public` or anywhere else, stays where it is,
+and the job prints a notice saying so. A schema called `extensions` owned by another role is not used.
+On a plain `postgres` image the job prints a notice that vector search in the database is unavailable
+and completes. The AI module reads `pg_extension` once at start and logs which case it is, at
+information level, and names `pgvector/pgvector:pg16` when it is missing. Semantic search keeps its
+current path and does not use the extension yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the
+dump and relies on this job to create `vector`, so run the job before the restore (`scripts/restore-db.sh` does).
 
 The data directory and the Postgres major version are the same, so an existing volume starts as
 before. The image is Debian based where the old one was Alpine, and the `postgres` user is uid 999
@@ -559,8 +571,8 @@ container so the swap is one restart.
 ## Connection poolers and advisory locks
 
 Startup and the background sweeps take Postgres session advisory locks: one to apply the schema, one
-each for the scheduled-content sweep, the workflow run retention sweep and the webhook delivery
-retention sweep. A session lock lives on
+each for the scheduled-content sweep, the workflow run retention sweep, the webhook delivery
+retention sweep and the deleted object sweep (two, one for tenant documents and one for roles). A session lock lives on
 one server connection. Connect barakoCMS to Postgres directly or through a pooler in session mode.
 A pooler in transaction mode hands each statement to whichever server connection is free, so the
 lock can be taken on one and released on another, and a lock can be left held with no owner.
@@ -569,7 +581,7 @@ The schema lock does not wait forever. A host that cannot get it within five min
 error naming the lock key (`8242026003`) and the Postgres pid holding it. Set
 `Schema__ApplyLockTimeoutSeconds` to change the wait. The sweeps skip a tick when they cannot
 get their lock, and their writes check state again before they act, so a second instance taking over
-mid-sweep does not repeat a transition. Each sweep (scheduled content, workflow run retention, webhook delivery retention) also asks Postgres whether it still owns its
+mid-sweep does not repeat a transition. Each sweep (scheduled content, workflow run retention, webhook delivery retention, deleted objects) also asks Postgres whether it still owns its
 lock before every tenant, and stops if it does not.
 
 barakoCMS detects a transaction-mode pooler by running two statements on the lock connection and
@@ -669,10 +681,12 @@ changes nothing until you set one. Each has `PermitLimit` (requests), `WindowSec
 | Section | Default | Applies to |
 | --- | --- | --- |
 | `RateLimiting:Global` | 100 in 60 seconds, queue 10 | every request, per client IP |
-| `RateLimiting:Auth` | 5 in 900 seconds, queue 0 | login, OTP and MFA, per client IP |
+| `RateLimiting:Auth` | 5 in 900 seconds, queue 0 | login, OTP and MFA, per client IP, or per visitor behind a renderer (see below) |
+| `RateLimiting:Auth:Renderer` | off | an optional ceiling on the same sign-in routes, for every visitor of one renderer together. Set `PermitLimit` to turn it on, with `WindowSeconds` 900 and queue 0 unless you set them. Counted only when the renderer key is set |
 | `RateLimiting:Refresh` | 60 in 900 seconds, queue 0 | token refresh, per client IP |
 | `RateLimiting:Batch` | 20 in 60 seconds, queue 0 | anonymous telemetry batches, per client IP |
-| `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP |
+| `RateLimiting:Registration` | 5 in 3600 seconds, queue 0 | registration and its verification, each counted separately, per client IP. A tenant's submission policy replaces the registration count for that tenant (see `docs/multi-tenancy.md`) |
+| `RateLimiting:Registration:Renderer` | 100 in 3600 seconds, queue 0 | registrations a renderer makes for one tenant's visitors together, when that tenant counts them per visitor. Counted only when the renderer key is set |
 | `RateLimiting:SiteShare` | 10 in 60 seconds, queue 0 | anonymous share link redemption, per tenant and visitor |
 | `RateLimiting:Lookup` | 10 in 60 seconds, queue 0 | anonymous lookups (`POST /api/public/{type}/lookup`), per tenant and visitor |
 | `RateLimiting:LookupReference` | 5 in 900 seconds | anonymous lookups of one reference, from any address |
@@ -707,8 +721,7 @@ share one global bucket. Give it a key instead:
 A request with the header `X-Barako-Renderer-Key` equal to the key is counted in one renderer bucket
 instead of its IP's bucket. A missing or wrong key is an ordinary request, counted against its IP. The
 key moves a request to the renderer bucket of the global limit, and such a request is not counted by
-the delivery limit below when one is set. `Auth`, `Batch` and `Registration` stay per IP with or
-without it.
+the delivery limit below when one is set. `Batch` and `Registration` stay per IP with or without it.
 The key is compared in constant time and never logged. Keep it in `.env` like the JWT key, and set the
 same value in barakoPress (`CMS_RENDERER_KEY`).
 
@@ -726,11 +739,51 @@ The social sign-in code exchange (`POST /api/auth/social/exchange`) follows the 
 visitor: with the renderer key and a valid `X-Barako-Visitor-IP` it is counted per visitor, and
 otherwise per socket address. See `docs/social-sign-in.md`.
 
+The routes that use the `Auth` limit are login, OTP request and verify, magic link request and
+confirm (the page and the endpoint), MFA verify, MFA step-up and MFA disable. They follow the same
+rule for the visitor. A request with the renderer key and a valid `X-Barako-Visitor-IP` is counted
+per visitor against `RateLimiting:Auth`, on that visitor's own bucket, the way a direct sign in from
+their own address is counted. One viewer's retries do not block sign in for the other viewers of a
+site, and there is no shared ceiling by default, so a busy renderer does not turn real viewers away.
+Without the key, with no visitor header, or with one that is not a single IP literal, the request is
+counted against its socket IP as before. The lockout on the account itself applies either way.
+
+Set `RateLimiting__Auth__Renderer__PermitLimit` to add a ceiling for all visitors of the renderer
+together. It bounds a holder of the key who spreads guesses over made-up addresses to its limit in
+each window, and it is off until you set it. `WindowSeconds` then defaults to 900 and `QueueLimit` to
+0. A fixed window lets a burst through at the boundary of two windows, so up to twice the limit can
+be tried in a short span across one boundary. A visitor's own bucket is spent first, and a request
+the ceiling refuses takes nothing from the visitor's bucket, so refused retries do not use up the
+ceiling and a refusal by the ceiling costs the visitor nothing. If you set it, size it to the
+sign-in attempts your busiest renderer makes in 15 minutes, since viewers get 429 once it is spent.
+A `PermitLimit` of 0 leaves it off.
+
+The sign-in routes count an IPv6 visitor by its /64, as they count a socket address. The other
+renderer-aware limits (site share, lookup, by-host) count the exact address the renderer names.
+
+Device trust follows the same key. The address the CMS sees on a request from a renderer is the
+renderer's own, so the device gate never sees it for a request that carries the renderer key:
+
+- With the key and one valid `X-Barako-Visitor-IP`, MFA, OTP, magic link and social sign-in record
+  the device with the visitor's address in place of the renderer's, and the password check looks the
+  device up the same way. A device recorded for the renderer's address never matches a visitor. The
+  user agent and `X-Device-Id` are the ones on the request the CMS receives, so a renderer that wants
+  a visitor's own to count has to forward them.
+- With the key and no valid visitor header (none, two, or one that is not an IP literal), no device
+  is recorded, and the password check sees a device that matches nothing stored.
+- Without the key, whatever other headers the request carries, it is a direct request and is
+  checked and recorded as the connection it came from.
+
+When `RateLimiting:Renderer:Key` is set, the host refuses to start if the `IDeviceGate` a sign-in
+resolves is not the one barakoCMS wraps for this. A gate registered after `AddBarakoCMS` replaces it,
+so register your own before `AddBarakoCMS` or in a module.
+
 A renderer behind a proxy should use the key rather than rely on `X-Forwarded-For`. Trusting another
 proxy's forwarded header widens who can choose the client IP; the key is a secret only the renderer
 holds.
 
-`RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket and a wrong key.
+`RateLimitSetupTests` covers the defaults, the startup failures, the renderer bucket, the per-visitor
+sign in buckets with and without the optional ceiling, a wrong key, and the device a sign-in is judged as.
 
 ### Limits that are off until you set them
 
@@ -782,7 +835,7 @@ environment variable from a POSIX shell, so keep to letters, digits and undersco
 you set it.
 
 The core's own names are reserved: `auth`, `telemetry`, `registration`, `registration-verify`, `site-share`, `logout`,
-`tls-ask`, `delivery`, `domain-verify` (10 domain checks a minute per address, fixed), `by-host` (60 lookups a minute per address, fixed) and `email-preview` (30 email template previews a minute per signed-in user,
+`tls-ask`, `delivery`, `domain-verify` (10 domain checks a minute per address, fixed), `by-host` (60 lookups a minute per address, fixed), `workflow-callback` (120 callbacks a minute per address and bucket, fixed: 64 tenant buckets plus one for a value that is not a tenant) and `email-preview` (30 email template previews a minute per signed-in user,
 fixed). They cannot be defined under `Policies`; the sections above set
 them. A host or a module that registers its own policy named `delivery` in code stops at startup
 with a message saying to rename it. A name under `Policies` that a module already registers in code

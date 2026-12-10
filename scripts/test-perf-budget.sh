@@ -21,7 +21,7 @@ expect() { # <description> <pass|fail> <results> [text the output must contain].
     status=$?
     if { [ "$want" = pass ] && [ "$status" -eq 0 ]; } || { [ "$want" = fail ] && [ "$status" -ne 0 ]; }; then
         for needle in "$@"; do
-            if ! printf '%s\n' "$out" | grep -qF -- "$needle"; then
+            if ! printf '%s\n' "$out" | grep -F -- "$needle" >/dev/null; then
                 echo "  FAIL  $what: $want as expected, but the output does not say '$needle'"
                 printf '%s\n' "$out" | sed 's/^/        /'
                 fail=$((fail + 1)); return

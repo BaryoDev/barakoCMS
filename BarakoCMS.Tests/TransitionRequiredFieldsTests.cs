@@ -973,8 +973,8 @@ public class TransitionRequiredFieldsTests
             var found = await session.Query<Content>().Where(c => c.ContentType == probeContentType).ToListAsync();
             if (found.Count > 0)
             {
-                // The daemon could still be producing a second one, so give it room and count again.
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                // The daemon could still be producing a second one, so wait for it and the runs, then count again.
+                await WorkflowProjectionProgress.WaitForProbeRunsAsync(_factory.Services, probeContentType);
                 return (await session.Query<Content>().Where(c => c.ContentType == probeContentType).ToListAsync()).ToList();
             }
 

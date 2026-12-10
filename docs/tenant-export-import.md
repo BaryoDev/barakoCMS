@@ -30,14 +30,18 @@ written. Generated token fields are left out of entries.
 `POST /api/tenants/import` with `{ "handle": "new-handle", "name": "optional", "bundle": { ... } }`.
 
 - The handle must be new. A handle that exists answers 409 and nothing is written.
+- The import holds the handle's erase lock from before the claim until the tenant is Active or the
+  claim is removed. An erase of that handle while it runs is a 409, and an import of a handle whose
+  erase holds the lock is a 409 too (see Erase a tenant).
 - The handle is claimed first as a Suspended tenant, which nothing serves, so two imports of one
   handle cannot both go on. The bundle is then applied through the config engine in one transaction,
   so the caller needs the capability each section asks for, as with `POST /api/config/apply`. Only
   after it committed is the tenant made Active, with the caller as its administrator.
 - If the plan, the apply or the activation is refused or fails, the claim is removed, no tenant is
   returned and the plan that explains the refusal is. If the process is killed mid-import the claim
-  stays as a Suspended tenant. No route deletes a tenant, so that handle stays taken (409): import
-  under another handle, and `PUT` the stale one to Archived so it is not mistaken for a live tenant.
+  stays as a Suspended tenant, and that handle stays taken (409) until `POST /api/tenants/{handle}/erase`
+  removes it (see Erase a tenant). Or import under another handle, and `PUT` the stale one to Archived
+  so it is not mistaken for a live tenant.
   A retry after a failed activation may be refused (409) because the earlier apply's data is still there.
 - Entries need the Portability module (the `contents` section). Without it the bundle is refused.
 - At most `Tenants:MaxImportEntries` entries (default 5000) per import.
@@ -53,8 +57,153 @@ stored lines name, is refused, and so is one that gives a stored line type lines
 save introduces is refused, so a tenant whose stored lines already have one can still apply its own export.
 A document that names one type twice ("Order" and "order") is refused.
 
+## Where a tenant's data lives
+
+One internal list says which tables hold a tenant's rows, how each is told apart from the others, and
+how to count it. Export, erase and archive are meant to read it, so none of them has its own idea of
+what a tenant owns. `TenantDocumentWalker.CountAsync(slug)` returns the tenant's row count in each
+place and is called from code. The one route that reads it is the tenant erase, below.
+
+Three kinds of place are listed:
+
+- Documents stored per tenant (conjoined). The store knows them, so a new one is listed without anyone
+  adding it. Counted through a session opened for the tenant.
+- Documents in a table shared by every tenant, with the tenant in the row: `ApiKey.TenantSlug`,
+  `AuditEvent.TenantSlug`, roles, memberships, stations, service principals, domains, sign-in tokens,
+  pending registrations, per tenant mail, settings and CDN purge rows, idempotency keys (the key opens
+  with the slug), failed projection events (`DeadLetterEvent.TenantId`), the `tenants` row itself, and a
+  module's own such as `ClientError.Tenant`. Each is declared with the filter that selects the tenant's
+  rows. A document keyed by the slug as its id, such as the external sign-in role map, is declared the
+  same way.
+- Tables that are not documents: the event store, and `barako_number_counters`.
+
+A shared document that holds no tenant's rows (users, tokens, accounts, deployment settings) is
+declared as such, with a reason. A mapped document with neither declaration is returned in
+`Unregistered` by the walker, and `TenantDocumentInventoryTests` fails until it is declared, so a
+type added later cannot be forgotten. A module declares its own through `IModuleSchema.TenantKeyed`
+and `IModuleSchema.NotTenantOwned` (see `MODULES.md`). Counting reads the tenant's rows only:
+platform rows with no tenant, such as a platform role or the host's default mail row, belong to no
+tenant and are in no count.
+
+What the list cannot speak for is returned beside the counts, and a caller that deletes or moves data
+has to act on each:
+
+- `Unregistered`: mapped documents nobody declared. Refuse while it is not empty.
+- `DisabledModules`: modules that are installed and switched off with `BarakoCMS:Modules:Enabled`. A
+  switched-off module registers no schema, so its tables are in no count and not in `Unregistered`,
+  and its rows come back when the module is switched on. Refuse while it is not empty, or switch the
+  module on first.
+- `SkippedLibraries`: libraries discovery left out, either because a type in them could not be loaded
+  or because they hold a module but are not marked `[assembly: BarakoModuleAssembly]`. Their modules
+  are not registered, so the walker cannot see their tables. Treat it like `DisabledModules`.
+- `NotCounted`: stores that can hold a tenant's data and are not counted, each with why: the Wolverine
+  envelope and dead-letter tables when `Jobs:Wolverine:Enabled` is on (queued payloads, no tenant
+  column), `mt_event_projection_floors` (a sequence number per projection and tenant, no content),
+  and the bytes of stored files kept outside Postgres.
+
+`NoUnknownTables` is true when `Unregistered`, `DisabledModules` and `SkippedLibraries` are all empty.
+It says nothing about `NotCounted`, which is never empty and is judged separately, so it is not a
+go-ahead to erase.
+
+"Not owned by a tenant" is a statement about the table, not about the people in it. `users`, refresh
+tokens, one-time codes, second factors and external identities can hold personal data of members who
+belonged only to the tenant being erased, and the count does not include them. Removing that data is a
+decision for the erase work, and the erase leaves them (see Erase a tenant). A feature flag keeps a tenant's slug in its tenant list, so the
+feature flags module removes it when the tenant is erased (see Erase a tenant).
+
+`CountAsync` refuses a slug that is not the default tenant or a valid handle (3 to 40 lower case letters,
+digits and hyphens), since rows are stored under the exact string and `Acme` would count zero for a tenant
+that has rows under `acme`. The tenant does not have to be registered: a partition written under a slug
+with no registry row is counted. The default tenant is counted from Marten's default partition and from
+a partition literally named `default`, which the workflow log redaction pass reads for the same reason.
+
+## Erase a tenant
+
+`POST /api/tenants/{handle}/erase` with `{ "confirm": "<handle>" }` removes a tenant and every row that
+carries its id or slug, in the places the list above names, plus four it handles by name: the bytes of
+stored files (through `IFileStore.EraseAllAsync`, bytes first and then the record, so a failed delete
+leaves the record that names them), the event streams, the `mt_event_projection_floors` rows, and what a
+module keeps on rows that are not the tenant's (`ITenantEraseCleanup`, see MODULES.md). Nothing of the
+tenant is left to find with `TenantDocumentWalker.CountAsync` except the tenant's own row, kept as a
+tombstone (below), and another tenant's counts do not change.
+
+Who and when:
+
+- The caller needs `manage_tenants` from one of their own global roles (or SuperAdmin). A SuperAdmin
+  membership inside the tenant is not enough. See `docs/access-control.md`.
+- `confirm` has to be the handle exactly as it is in the route. The route has to be the handle in lower
+  case with no spaces around it. A missing or different value, or a padded or upper case route, is a 400.
+- The default tenant is a 400. A tenant that does not exist is a 404.
+- A deployment running `Erasure:Mode=None` has no erasure path, so it refuses a tenant erase with a 409 too.
+- The tenant has to be switched off first: `PUT /api/tenants/{handle}` with status `Suspended` or
+  `Archived`. An Active tenant is a 409. A save and an erase of one tenant take the same lock, so a `PUT`
+  while an erase runs is a 409, and so is one after it has started. An import of the handle takes the
+  same lock, so an erase cannot start while the import runs. If a write still switched a tenant back
+  on after its erase began (a seed file, say), the next call switches it off again before removing anything.
+- The erase refuses with a 409 that names each reason while the list reports `Unregistered`,
+  `DisabledModules` or `SkippedLibraries`, or a `NotCounted` store the erase does not handle, or while
+  the file store in use does not implement `EraseAllAsync`. Nothing has been deleted when it refuses.
+  Today the uncounted case is the Wolverine envelope and dead-letter tables, which have no tenant column,
+  so an erase with `Jobs:Wolverine:Enabled` on is refused until work is run on the default job runner. It
+  never guesses.
+
+How it runs:
+
+- Rows go in batches of `Tenants:Erase:BatchSize` (default 500), one transaction per batch, and the count
+  of a batch is what its delete statement removed.
+- A lock per tenant (a Postgres advisory lock) stops two erases of one tenant at once. The second gets
+  409. A host behind a transaction-mode pooler, where the lock cannot hold, is refused. The lock is checked
+  before every batch and right before the last commit, and a lost lock is a 409 that says so, with nothing
+  written for the commit.
+- One call removes at most `Tenants:Erase:MaxRowsPerCall` rows (default 50000). It then answers 202 with
+  `complete: false`, the counts so far and `remaining`, the tables not yet confirmed empty. Call again to go on.
+- A stored file whose bytes cannot be removed stays, with its record. The others in the batch are
+  removed, the call goes on, and the answer is 202 with the ids in `failedFiles`. Calling again tries
+  those files again. The erase is not complete while one is left, and the tables a file store leaves
+  (`StoredFile`, `FileBlob`) are only swept after every file went.
+- The record of how far it got is the `Erasure` member of the tenant's own row. A call that crashed or
+  was cancelled is finished by calling again: every step removes what is there. The call only finishes
+  once it counts the tenant at zero everywhere, so a row written meanwhile is found and removed, or the
+  answer is 202.
+- No background pass (the workflow runner, the outbox sender, the build hook and retention sweeps, the job
+  storage, the async projection) lists a tenant whose erase has started. A run one of them claimed before
+  that finds its rows gone and writes nothing.
+- Before its settings go, the CDN is asked once to purge everything of the tenant (the tenant tag, one
+  call). If the provider refuses or cannot be reached, the erase goes on and `warnings` says so: the
+  tenant's cached copies then stay on the CDN until they expire. A tenant with no purge setup sends nothing. Purging is then switched off for the tenant, because the erase's own deletes would otherwise each queue a pending purge row.
+- The last commit writes the tombstone and one `tenant.erased` audit row together. It is in the
+  platform's audit (the default tenant's), not the erased tenant's, with the handle as its target and
+  rows removed per table in `metadata.counts`, under an id made from the handle and the start time, so a
+  call that finishes twice writes one row. It holds counts only, no entry data. The tenant domain map,
+  the private site cache and the permission cache are cleared. The tenant is counted once more after the
+  commit, and a row found then reopens the erase (202).
+
+The tombstone:
+
+- The tenant's row is the one row an erase keeps. It holds the slug, the status `Erased` and the counts
+  of the erase, and nothing else (the name, domains, sign-in policy and account link are cleared).
+- It is kept so that every request to the slug is refused by the tenant status check that already
+  runs in every tenancy mode, with no new code on the request path, and so that a late write cannot make
+  the slug look free. Without it a write racing the erase would leave rows under a slug nobody serves and
+  that a later tenant of the same handle would inherit.
+- A tombstone is not a tenant any more, so it is left out of `GET /api/tenants` and every count over tenants, and `PUT /api/tenants/{handle}`, the domain verify route and the export answer 404 for it. `Erased` cannot be sent as a status. Only the erase route, `POST /api/tenants` (which replaces it) and the request refusal see it. A later
+  `POST /api/tenants/{handle}/erase` on it sweeps again, with a new record and a new audit row.
+  `POST /api/tenants` and `POST /api/tenants/import` with the handle replace the tombstone with a new tenant (the row's id is kept, and a refused import puts the tombstone back). While an erase is still under way, both answer 409 and say so.
+- A seed file (`Seed:File`) leaves a tenant that is being erased or was erased alone, with a warning.
+
+What it leaves:
+
+- `users`, refresh tokens, one-time codes, second factors and external identities. They are kept per
+  person, not per tenant, and a person may belong to other tenants. Removing a person is a decision
+  about that person and is not made here. People whose only membership was this tenant keep their email
+  and password hash: the response counts them in `peopleKept` (counted before the memberships go, and kept
+  on the tombstone), so an operator can see how many and decide.
+- Rows in a partition that has no tenant row. The erase starts from the registry row, so it answers 404
+  for a handle nobody registered.
+- Copies on a CDN, when the purge above failed or the tenant had no purge setup.
+- Backups. Rows are gone from the database and not from a backup taken before.
+
 ## Still to do under #897
 
-Move, archive and erase; members, API keys by reference, redirects and stored files in the bundle;
-a chunked import for tenants over the entry limit; the shared walker over every tenant-keyed
-document that erase needs.
+Move and archive; members, API keys by reference, redirects and stored files in the bundle;
+a chunked import for tenants over the entry limit. Archive reads the list above.

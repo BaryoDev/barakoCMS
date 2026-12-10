@@ -31,6 +31,7 @@
     "Features/Site/PrivateSiteModeTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "Features/Tenants/TlsAskTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "HostOwnedTokenTests.cs": "disposes a host that FastEndpoints' static service resolver points at, with the repair turned off",
+    "ImportBackgroundTests.cs": "queues import job commands through the process-wide JobQueues static, which every host start overwrites",
     "Infrastructure/JobWorkerSchemaOrderTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "Jobs/JobQueueHygieneTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "Jobs/JobRetryJitterTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",

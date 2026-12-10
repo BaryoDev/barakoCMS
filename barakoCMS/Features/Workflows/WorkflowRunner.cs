@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using JasperFx;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -543,7 +544,12 @@ internal sealed class WorkflowRunner(
     internal const string PartitionsWithWorkSql =
         "select distinct tenant_id from public.mt_doc_workflow_runs where " + UnfinishedFilter;
 
-    internal const string UnfinishedFilter = "(data ->> 'Status')::integer in (0, 1)";
+    // 0 Pending, 1 Running, 6 Parked. A parked run is work only once its deadline has passed
+    // (NextDueAt is the deadline), so a tenant whose runs are all waiting far ahead is not listed on
+    // every pass. A condition that resumes a run puts it back to Pending, which is listed.
+    internal const string UnfinishedFilter =
+        "((data ->> 'Status')::integer in (0, 1) "
+        + "or ((data ->> 'Status')::integer = 6 and (data ->> 'NextDueAt')::timestamptz <= now()))";
 
     /// <summary>Claims the next due attempt of one run, or cancels what a stopped run has left.</summary>
     /// <returns>Null when nothing was written, which leaves the slot for the next run.</returns>
@@ -563,7 +569,7 @@ internal sealed class WorkflowRunner(
                 return await CancelRemainingAsync(session, run, ct) ? new Claim(run, null) : null;
             }
 
-            var claimed = NextDue(run);
+            var claimed = NextDue(run) ?? await WokenAsync(session, run, tenantId, ct);
             if (claimed is null && run.NextCompensation(DateTimeOffset.UtcNow) is { Compensation: not null } undoing)
             {
                 return await ClaimUndoAsync(session, run, undoing, tenantId, ct);
@@ -577,6 +583,14 @@ internal sealed class WorkflowRunner(
 
             if (claimed.Status == AttemptStatus.Running
                 && await TakeOverAsync(session, run, claimed, tenantId, ct) is { } ended) return ended ? new Claim(run, null, Notify: true) : null;
+
+            // A parked step whose deadline has passed. Resuming it and claiming it are one write, so
+            // a condition that resumes the run at the same moment, or another node, is the second
+            // writer and is refused below, and the step runs once.
+            if (claimed.Status == AttemptStatus.Parked)
+            {
+                run.Resume(claimed, WorkflowResume.TimedOut, DateTimeOffset.UtcNow);
+            }
 
             claimed.Status = AttemptStatus.Running;
             claimed.LeasedBy = _node;
@@ -596,6 +610,68 @@ internal sealed class WorkflowRunner(
             }
 
             return new Claim(run, claimed);
+        }
+    }
+
+    /// <summary>
+    /// A run a signal marked due before the deadline of its parked step (<c>WorkflowWaits</c> hands the
+    /// runs past its batch, and the ones it failed on, to the runner that way). The trigger is asked, and
+    /// a wait that is met is resumed in the claim's own write.
+    /// </summary>
+    /// <remarks>
+    /// When a step ahead of the resumed one holds it back, the resume is saved alone and the step is
+    /// claimed when its turn comes. A wait that is not met, or a trigger that cannot answer, returns
+    /// null, and the claim writes the deadline back as the run's next due time.
+    /// </remarks>
+    /// <returns>The attempt to claim, or null.</returns>
+    private async Task<WorkflowActionAttempt?> WokenAsync(IDocumentSession session, WorkflowRun run, string tenantId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!MarkedBySignal(run, now)) return null;
+
+        var parked = run.Actions.First(a => a.Status == AttemptStatus.Parked);
+        if (!await IsMetAsync(parked.Wait!, run.Id, tenantId, ct) || !run.Resume(parked, WorkflowResume.ConditionMet, now)) return null;
+
+        if (NextDue(run) is { } next) return next;
+
+        session.Update(run);
+
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ConcurrencyConflict.Is(ex))
+        {
+            // Another writer got there first. The wait is still the deadline's to end.
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether a signal marked this run due: its stored next due time has passed and the deadline of its
+    /// parked step has not. Nothing else gives a parked step a due time before its deadline.
+    /// </summary>
+    internal static bool MarkedBySignal(WorkflowRun run, DateTimeOffset now) =>
+        run.NextDueAt <= now
+        && run.Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait is { ResumedBy: null } wait
+        && wait.Deadline > now;
+
+    /// <summary>Asks the wait's trigger whether it is met. False when there is no trigger or it fails, which is logged.</summary>
+    private async Task<bool> IsMetAsync(WorkflowWait wait, Guid runId, string tenantId, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = services.CreateScopeForTenant(tenantId);
+            var trigger = scope.ServiceProvider.GetServices<IWorkflowWaitTrigger>()
+                .FirstOrDefault(t => string.Equals(t.Kind, wait.Kind, StringComparison.Ordinal));
+
+            return trigger is not null && await trigger.IsMetAsync(wait, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not check the wait of run {RunId}, which a signal marked due. It waits for its deadline", runId);
+            return false;
         }
     }
 
@@ -816,6 +892,7 @@ internal sealed class WorkflowRunner(
                 return true;
             }
 
+            outcome = await WithinWaitBoundAsync(session, outcome, ct);
             ApplyToRun(latest, attempt, outcome);
             session.Update(latest);
             await StoreOutboxAsync(session, outcome, ct);
@@ -834,9 +911,52 @@ internal sealed class WorkflowRunner(
 
             if (WorkflowMetrics.HaltedTheRun(latest, attempt)) Metrics.Halted(tenantId);
             await NotifyOnFailureAsync(session, latest, tenantId, ct);
+
+            if (attempt.Status == AttemptStatus.Parked) await RecheckParkedAsync(runId, tenantId, ct);
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Refuses a park that would take the tenant past <see cref="WorkflowWaitLimits.MaxWaitingRunsKey"/>,
+    /// recording the step as failed with the reason in place of the wait. The failure is retryable, so
+    /// the step is tried again with the usual backoff, when another run may have stopped waiting.
+    /// </summary>
+    /// <remarks>
+    /// Counted when the park is stored. Runs parking at the same moment can each see one place left,
+    /// so the bound can be passed by as many runs as the runners work on at once, and no further.
+    /// </remarks>
+    private async Task<Outcome> WithinWaitBoundAsync(IQuerySession session, Outcome outcome, CancellationToken ct)
+    {
+        // A callback wait was counted before its request went out, which is when it could still be refused.
+        if (outcome.Status != AttemptStatus.Parked || outcome.Wait?.Kind == WorkflowWait.CallbackKind) return outcome;
+
+        var limit = WorkflowWaitLimits.MaxWaitingRuns(config);
+        var waiting = await session.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked, ct);
+
+        return waiting < limit
+            ? outcome
+            : new Outcome(AttemptStatus.Failed,
+                $"This tenant already has {limit} runs waiting, the most it may have, so this step did not wait.",
+                outcome.ElapsedMs, Retryable: true);
+    }
+
+    /// <summary>
+    /// Asks the trigger of a run just parked whether its wait is already met, so what happened between
+    /// the step's own check and the park being stored is not left to the deadline. Never throws.
+    /// </summary>
+    private async Task RecheckParkedAsync(Guid runId, string tenantId, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = services.CreateScopeForTenant(tenantId);
+            await scope.ServiceProvider.GetRequiredService<WorkflowWaits>().ResumeIfMetAsync(runId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not check whether the wait of run {RunId} is already met", runId);
+        }
     }
 
     /// <summary>
@@ -887,6 +1007,13 @@ internal sealed class WorkflowRunner(
             attempt.Status = AttemptStatus.Failed;
             attempt.Retryable = true;
             attempt.NextAttemptAt = null;
+            attempt.CompletedAt = DateTimeOffset.UtcNow;
+        }
+
+        // Stopped while the step was deciding to wait: it holds nothing to wait for any more.
+        if (latest.CancelledAt is not null && attempt.Status == AttemptStatus.Parked)
+        {
+            attempt.Status = AttemptStatus.Cancelled;
             attempt.CompletedAt = DateTimeOffset.UtcNow;
         }
 
@@ -1035,15 +1162,17 @@ internal sealed class WorkflowRunner(
 
     /// <summary>Whether a pass would take a slot for this run now: an attempt or an undo to claim, or a stop to apply.</summary>
     /// <remarks>
-    /// The same three tests as <see cref="TryClaimAsync"/>, in the same order. A due run that fails
-    /// all of them is offered and passed over, never claimed. Two things only the claim can learn:
+    /// The same tests as <see cref="TryClaimAsync"/>, in the same order. A due run that fails
+    /// all of them is offered and passed over, never claimed. Three things only the claim can learn:
     /// a stopped run counts here even when nothing of it is left to cancel, where the claim writes
-    /// nothing, and a workflow switched off needs the database, so a run of one counts only when it
-    /// has an attempt or an undo due.
+    /// nothing, a workflow switched off needs the database, so a run of one counts only when it
+    /// has an attempt or an undo due, and a run a signal marked counts whether or not its wait turns
+    /// out to be met, since the claim writes either way.
     /// </remarks>
     internal static bool CanClaim(WorkflowRun run) =>
         run.CancelledAt is not null
         || NextDue(run) is not null
+        || MarkedBySignal(run, DateTimeOffset.UtcNow)
         || run.NextCompensation(DateTimeOffset.UtcNow) is { Compensation: not null };
 
     /// <summary>
@@ -1074,6 +1203,13 @@ internal sealed class WorkflowRunner(
             {
                 if (attempt.LeaseExpiresAt > now) return null;
                 return attempt;
+            }
+
+            // Parked holds no lease. Nothing after it is offered while it waits, and once its deadline
+            // has passed it is the attempt to claim, with the deadline as the reason.
+            if (attempt.Status == AttemptStatus.Parked)
+            {
+                return attempt.Wait is { } wait && wait.Deadline > now ? null : attempt;
             }
 
             if (attempt.Status != AttemptStatus.Pending) continue;
@@ -1128,6 +1264,11 @@ internal sealed class WorkflowRunner(
             return NoHandler(handlers, actionType);
         }
 
+        if (await RefusedAsRunAsAsync(scope.ServiceProvider, run, ct) is { } refused)
+        {
+            return refused;
+        }
+
         // Resolved from the scope, not a separately opened store.LightweightSession(tenantId), and
         // not disposed here: an IWorkflowAction is constructed from this same scope (the handler
         // lookup above already built one, for every registered action type that could be built) and receives this exact
@@ -1158,6 +1299,7 @@ internal sealed class WorkflowRunner(
         try
         {
             var variables = scope.ServiceProvider.GetRequiredService<ITemplateVariableExtractor>();
+            ScheduledRunIdentity.Act(variables, run.RunAsUserId);
             var (parameters, credentialError) = barakoCMS.Features.Workflows.Actions.WebhookSigning.UnprotectCredentials(
                 stored, scope.ServiceProvider.GetRequiredService<barakoCMS.Infrastructure.Security.ISecretProtector>());
 
@@ -1183,23 +1325,13 @@ internal sealed class WorkflowRunner(
 
             Stamp(resolved, run, idempotencyKey, attemptsSoFar, undo ? attempt.Ordinal : null);
 
-            var result = await handler.RunAsync(new WorkflowContext
-            {
-                Parameters = resolved,
-                Content = content,
-                TriggerEvent = run.TriggerEvent, EventSequence = run.TriggeringEventSequence,
-                TenantId = TenantScopes.SlugFor(tenantId),
-                Outputs = outputs, ProducedFiles = ActionOutputs.KeptFiles(run), Ordinal = attempt.Ordinal, Undoing = undo,
-            }, ct);
+            var minted = await MintCallbackAsync(scope.ServiceProvider, run, attempt, undo, tenantId, resolved, ct);
+            if (minted is { Handoff: null }) return NotSent(timer, minted);
+
+            var result = await handler.RunAsync(ContextOf(run, attempt, undo, tenantId, resolved, content, outputs, minted?.Handoff), ct);
             timer.Stop();
 
-            if (result.Succeeded)
-            {
-                var succeeded = Succeeded(result, undo ? null : attempt.Capture, variables.Notes, timer.ElapsedMilliseconds);
-                return staging is { Messages.Count: > 0 } ? succeeded with { Outbox = [.. staging.Messages] } : succeeded;
-            }
-
-            return new Outcome(AttemptStatus.Failed, result.Error, timer.ElapsedMilliseconds, result.Retryable, ResponseStatus: result.ResponseStatus);
+            return OutcomeOf(result, undo, attempt, variables.Notes, staging, timer.ElapsedMilliseconds);
         }
         catch (Exception ex) when (UnknownOutcome(ex, ct) is { } unknown)
         {
@@ -1211,6 +1343,122 @@ internal sealed class WorkflowRunner(
             timer.Stop();
             return Crashed(ex, actionType, run, timer.ElapsedMilliseconds);
         }
+    }
+
+    /// <summary>
+    /// For a Request step that waits for a callback and has not yet been called back, mints the address and
+    /// commits its hash before the request goes out. Null for every other step, and for the second half of
+    /// one that has been called back.
+    /// </summary>
+    private async Task<CallbackAttempts.Minted?> MintCallbackAsync(
+        IServiceProvider scope, WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId,
+        Dictionary<string, string> resolved, CancellationToken ct) =>
+        undo || !CallbackAttempts.WantsCallback(attempt.ActionType, resolved) || CallbackAttempts.IsResumed(attempt)
+            ? null
+            : await CallbackAttempts.MintAsync(
+                scope.GetRequiredService<IDocumentStore>(), config, tenantId, run.Id, attempt.Ordinal, _node, resolved, ct,
+                allowPlainHttp: scope.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.IsDevelopment() == true);
+
+    /// <summary>The failure of a step that refused to send, because its callback address could not be minted.</summary>
+    private static Outcome NotSent(Stopwatch timer, CallbackAttempts.Minted minted)
+    {
+        timer.Stop();
+        return new Outcome(AttemptStatus.Failed, minted.Refusal, timer.ElapsedMilliseconds, Retryable: minted.Retryable);
+    }
+
+    private static Outcome OutcomeOf(
+        WorkflowActionResult result, bool undo, WorkflowActionAttempt attempt, IReadOnlyList<string> notes,
+        Outbox.OutboxStaging? staging, long elapsedMs)
+    {
+        if (result.Parked)
+        {
+            return ParkedOutcome(result.Wait!, undo, attempt, elapsedMs);
+        }
+
+        if (result.Succeeded)
+        {
+            var succeeded = Succeeded(result, undo ? null : attempt.Capture, notes, elapsedMs);
+            return staging is { Messages.Count: > 0 } ? succeeded with { Outbox = [.. staging.Messages] } : succeeded;
+        }
+
+        return new Outcome(AttemptStatus.Failed, result.Error, elapsedMs, result.Retryable, ResponseStatus: result.ResponseStatus);
+    }
+
+    private static WorkflowContext ContextOf(
+        WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId, Dictionary<string, string> resolved,
+        barakoCMS.Models.Content content, IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> outputs,
+        CallbackHandoff? handoff = null) => new()
+    {
+        Parameters = resolved,
+        Content = content,
+        TriggerEvent = run.TriggerEvent, EventSequence = run.TriggeringEventSequence,
+        TenantId = TenantScopes.SlugFor(tenantId),
+        Outputs = outputs, ProducedFiles = ActionOutputs.KeptFiles(run), Ordinal = attempt.Ordinal, Undoing = undo,
+        RunAs = run.RunAsUserId,
+        Resumed = undo ? null : attempt.Wait?.ResumedBy,
+        Wait = undo || attempt.Wait?.ResumedBy is null ? null : attempt.Wait,
+        Callback = handoff,
+    };
+
+    /// <summary>
+    /// The failure to record instead of running an attempt of a scheduled run whose user may no longer
+    /// do what its steps do, or null when the run may go on. Asked of every attempt, undo included.
+    /// </summary>
+    /// <remarks>
+    /// Permanent: the same user holds the same rights on a retry a moment later. The next scheduled
+    /// run asks again, so a right given back lets that run go through. Nothing the steps would write
+    /// has been written, since this comes before the action is built from its parameters.
+    /// </remarks>
+    private static async Task<Outcome?> RefusedAsRunAsAsync(IServiceProvider services, WorkflowRun run, CancellationToken ct)
+    {
+        if (run.RunAsUserId is not { } user) return null;
+
+        return await ScheduledRunIdentity.RefusalAsync(services, run, user, ct) is { } reason
+            ? new Outcome(AttemptStatus.Failed, reason, 0, Retryable: false)
+            : null;
+    }
+
+    /// <summary>
+    /// A step that asked to park the run, checked before anything of it is stored: only a first call of a
+    /// step of the run may park, and what it names has to be something a signal can find and a deadline
+    /// the runner can wake for.
+    /// </summary>
+    /// <remarks>
+    /// Permanent when refused: the same step asks for the same thing on a retry. The wait is stored and
+    /// served over the API, so the description is redacted and cut, and the kind and key are kept as
+    /// given because signals match them exactly.
+    /// </remarks>
+    private static Outcome ParkedOutcome(WorkflowWait asked, bool undo, WorkflowActionAttempt attempt, long elapsedMs)
+    {
+        Outcome Refused(string reason) => new(AttemptStatus.Failed, reason, elapsedMs, Retryable: false);
+
+        if (undo) return Refused("A step that undoes another cannot wait.");
+        if (attempt.Wait?.ResumedBy is not null) return Refused("A step that was resumed cannot wait again.");
+
+        if (string.IsNullOrWhiteSpace(asked.Kind) || string.IsNullOrWhiteSpace(asked.Key)
+            || asked.Kind.Length > WorkflowWait.MaxTextLength || asked.Key.Length > WorkflowWait.MaxTextLength
+            || asked.Expect?.Length > WorkflowWait.MaxTextLength)
+        {
+            return Refused($"A wait needs a kind and a key of at most {WorkflowWait.MaxTextLength} characters each.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (asked.Deadline <= now || asked.Deadline > now + WorkflowWaitLimits.MaxTimeout + TimeSpan.FromMinutes(5))
+        {
+            return Refused($"A wait ends after now and within {WorkflowWaitLimits.MaxTimeout.TotalDays:0} days.");
+        }
+
+        var description = barakoCMS.Core.CredentialRedaction.Redact(asked.Description ?? string.Empty) ?? string.Empty;
+        if (description.Length > WorkflowWait.MaxDescriptionLength) description = description[..WorkflowWait.MaxDescriptionLength] + "...";
+
+        return new Outcome(AttemptStatus.Parked, null, elapsedMs, Wait: new WorkflowWait
+        {
+            Kind = asked.Kind,
+            Key = asked.Key,
+            Expect = asked.Expect,
+            Description = description,
+            Deadline = asked.Deadline,
+        });
     }
 
     /// <summary>The outcome of an action that threw.</summary>
@@ -1332,6 +1580,32 @@ internal sealed class WorkflowRunner(
             DurationMs = outcome.ElapsedMs,
         });
 
+        if (outcome.Status == AttemptStatus.Parked && CallbackAttempts.ResumedBeforeParking(attempt, outcome.Wait!))
+        {
+            // The callback came in while the request was still being recorded. The wait is over, so the
+            // step is called again for its second half and the run does not park.
+            attempt.Status = AttemptStatus.Pending;
+            attempt.Retryable = null;
+            attempt.NextAttemptAt = null;
+            attempt.CompletedAt = null;
+            return;
+        }
+
+        if (outcome.Status == AttemptStatus.Parked)
+        {
+            // The wait began when the step started, so a signal that came in while the step was
+            // deciding to wait is not read as older than it.
+            outcome.Wait!.ParkedAt = finishedAt.AddMilliseconds(-outcome.ElapsedMs);
+            attempt.Status = AttemptStatus.Parked;
+            attempt.Wait = outcome.Wait;
+            attempt.Retryable = null;
+            attempt.NextAttemptAt = null;
+            attempt.CompletedAt = null;
+            return;
+        }
+
+        CallbackAttempts.Settle(attempt, outcome.Status);
+
         if (outcome.Status == AttemptStatus.Failed
             && outcome.Retryable
             && attempt.Attempts < WorkflowRetryPolicy.MaxAttempts)
@@ -1399,8 +1673,9 @@ internal sealed class WorkflowRunner(
     /// <param name="Outbox">On a success, the messages the action queued, stored in the save that records the outcome.</param>
     /// <param name="Created">On a success, the entries the action reported it created.</param>
     /// <param name="Registered">Whether a handler was found for the action type. Only then is the type used as a metric label.</param>
+    /// <param name="Wait">For a Parked status, what the step waits for.</param>
     private readonly record struct Outcome(
         AttemptStatus Status, string? Error, long ElapsedMs, bool Retryable = true, bool Registered = true,
         Dictionary<string, string>? Outputs = null, int? ResponseStatus = null, IReadOnlyList<OutboxMessage>? Outbox = null,
-        List<Guid>? ProducedFiles = null, List<barakoCMS.Models.CreatedRef>? Created = null);
+        List<Guid>? ProducedFiles = null, List<barakoCMS.Models.CreatedRef>? Created = null, WorkflowWait? Wait = null);
 }

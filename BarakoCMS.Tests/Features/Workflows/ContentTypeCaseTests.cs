@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// mixed case (stored straight through the session, as a module seeds it) and named lowercase.
 /// A difference of more than case stays a different type, and is the control for each.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ContentTypeCaseTests
 {
     private static readonly TimeSpan PollTimeout = TimeSpan.FromSeconds(30);
@@ -108,9 +108,11 @@ public class ContentTypeCaseTests
         var probe = NewName("probe");
         await StoreWorkflowAsync(Mixed(type), WorkflowEvents.Created, probe);
 
-        await CreateContentAsync(other);
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        var otherId = await CreateContentAsync(other);
+        await WorkflowProjectionProgress.WaitAsync(_factory.Services);
 
+        (await WorkflowProjectionProgress.RunsForContentAsync(_factory.Services, otherId)).Should().Be(0,
+            "a type that differs by more than case is another type, so the projection queued no run");
         (await CountAsync(probe)).Should().Be(0);
 
         await CreateContentAsync(type);
@@ -328,7 +330,7 @@ public class ContentTypeCaseTests
         {
             if (await CountAsync(probeContentType) >= 1)
             {
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                await WorkflowProjectionProgress.WaitForProbeRunsAsync(_factory.Services, probeContentType);
                 return await CountAsync(probeContentType);
             }
 
@@ -380,7 +382,7 @@ public class ContentTypeCaseTests
 /// Two stored types that differ only by case (legacy data: a module-seeded "PurchaseOrder" beside a
 /// config "purchaseorder"). A name that is neither exact is a guess, and a guess is refused.
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ContentTypeAmbiguousCaseTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _factory;

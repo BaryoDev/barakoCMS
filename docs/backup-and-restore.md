@@ -156,8 +156,16 @@ role, in this order:
    extensions in the empty database.
 4. Restore as the app role: the stream drops the `CREATE EXTENSION` and `COMMENT ON EXTENSION` lines
    (the job has done both), and `PGOPTIONS='-c role=<app role>'` makes every statement run as the
-   app role. The filter also covers archives made before this change. Comments on other objects stay.
+   app role. The filter also drops the dump's lines for schema `extensions` (`CREATE SCHEMA`,
+   `ALTER SCHEMA`, `COMMENT ON SCHEMA`, `GRANT` and `REVOKE`), because the job owns that schema and
+   created it, and it covers archives made before this change. Comments on other objects stay.
 5. `docker compose up -d`, which starts the API.
+
+A dump of a database where someone installed `vector` in `public` by hand does not restore a column
+typed `public.vector(n)`: the stream drops the `CREATE EXTENSION` line, and the owner job installs the
+extension in schema `extensions`. `scripts/restore-db.sh` and `scripts/restore-check.sh` print a
+warning when the dump's header has `vector` in `public`. Before taking the backup, run
+`ALTER EXTENSION vector SET SCHEMA extensions;` on the source, after the owner job has run there so the schema exists.
 
 The blocks below use `${DB_APP_USER:-barako_app}` and `${DB_USER:-postgres}`, which the shell reads,
 not `.env`. Export them first (`export DB_APP_USER=...`) if you changed them, or read them from `.env`
@@ -209,10 +217,10 @@ docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
 # The owner job creates the app role and the extensions. Only this job, not the API.
 docker compose -f docker-compose.prod.yml run --rm --no-deps postgres-extensions
 
-# Restore as the app role. The awk drops CREATE EXTENSION and COMMENT ON EXTENSION lines and
-# leaves the data blocks alone.
+# Restore as the app role. The awk drops CREATE EXTENSION and COMMENT ON EXTENSION lines, and the
+# lines about schema extensions, and leaves the data blocks alone.
 docker compose -f docker-compose.prod.yml exec -T db-backup sh -c "gunzip -c $F" \
-  | awk 'c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } { print }' \
+  | awk 'c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } /^(CREATE SCHEMA|ALTER SCHEMA|COMMENT ON SCHEMA) extensions[ ;]/ { next } /^(GRANT|REVOKE) .* ON SCHEMA extensions[ ;]/ { next } { print }' \
   | docker compose -f docker-compose.prod.yml exec -T -e PGOPTIONS="-c role=${DB_APP_USER:-barako_app}" postgres \
       psql -U "${DB_USER:-postgres}" -d "${DB_NAME:-barako_cms}" -v ON_ERROR_STOP=1
 
@@ -243,7 +251,7 @@ docker compose exec -T postgres sh -c \
 docker compose run --rm --no-deps postgres-extensions
 
 docker compose exec -T db-backup sh -c "gunzip -c $F" \
-  | awk 'c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } { print }' \
+  | awk 'c { print; if ($0 == "\\.") c = 0; next } /^COPY .* FROM stdin;$/ { c = 1 } /^(CREATE|COMMENT ON) EXTENSION / { next } /^(CREATE SCHEMA|ALTER SCHEMA|COMMENT ON SCHEMA) extensions[ ;]/ { next } /^(GRANT|REVOKE) .* ON SCHEMA extensions[ ;]/ { next } { print }' \
   | docker compose exec -T -e PGOPTIONS="-c role=${DB_APP_USER:-barako_app}" postgres \
       psql -U "${DB_USER:-postgres}" -d "${DB_NAME:-barakocms}" -v ON_ERROR_STOP=1
 

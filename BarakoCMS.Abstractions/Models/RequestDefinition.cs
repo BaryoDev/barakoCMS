@@ -80,6 +80,14 @@ public class RequestDefinition
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// When the request was deleted, or null while it is live. A deleted request is invisible to
+    /// every reader but the restore, erase and deleted-list routes, is run by nothing, and still
+    /// holds its slug until it is erased. A request stored before this existed reads as null, which
+    /// is live.
+    /// </summary>
+    public DateTime? DeletedAt { get; set; }
 }
 
 /// <summary>How to decide whether a call did what it was configured to do.</summary>

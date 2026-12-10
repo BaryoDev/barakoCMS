@@ -192,7 +192,7 @@ public sealed class ApiKeyScopeProcessor : IGlobalPreProcessor
         }
         if (PushedType(path) is not null)
             return ApiKeyScopes.ContentWrite;
-        if (Match(path, "/api/content-types") || Match(path, "/api/schemas"))
+        if (Match(path, "/api/content-types"))
             return isWrite ? ApiKeyScopes.ContentTypeWrite : ApiKeyScopes.ContentTypeRead;
         if (Match(path, "/api/files"))
             return isWrite ? ApiKeyScopes.FilesWrite : ApiKeyScopes.FilesRead;

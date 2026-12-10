@@ -59,7 +59,7 @@ public class WorkflowToolsApiTests : IAsyncLifetime
         // fixture it genuinely is registered, and naming it keeps the assertion exact: removing a
         // real action still fails this test.
         actions!.Select(a => a.Type).Should().BeEquivalentTo(
-            ["Email", "SMS", "Webhook", "CreateTask", "UpdateField", "CreateEntry", "CreateContent", "Transition", "Conditional", "Request", "Query", "BuildHook", "Publish", "ThrowingRunner", "CredentialEcho", "SelfResolving", "DeletedEcho", "CountingRunner", "HookedRunner", "SlowRunner", "MeteredRunner", "OutputRunner", "RecordingRunner", "FileRunner", "UndeclaredFileRunner", "ManyFilesRunner", "SavedFileRunner", "NullFilesRunner", "AttemptHistoryRunner", "CreatingRunner", "SendOnceRunner"],
+            ["Email", "SMS", "Webhook", "CreateTask", "UpdateField", "CreateEntry", "CreateContent", "Transition", "Conditional", "Request", "Query", "ForEach", "Wait", "BuildHook", "Publish", "ThrowingRunner", "CredentialEcho", "SelfResolving", "DeletedEcho", "CountingRunner", "HookedRunner", "SlowRunner", "MeteredRunner", "OutputRunner", "RecordingRunner", "FileRunner", "UndeclaredFileRunner", "ManyFilesRunner", "SavedFileRunner", "NullFilesRunner", "AttemptHistoryRunner", "CreatingRunner", "SendOnceRunner"],
             "every registered action is offered to the workflow builder, and adding one is a line here");
     }
 
@@ -98,7 +98,7 @@ public class WorkflowToolsApiTests : IAsyncLifetime
         var actions = await response.Content.ReadFromJsonAsync<List<WorkflowActionMetadata>>(TestContext.Current.CancellationToken);
         actions.Should().NotBeNull();
         var byType = actions!.ToDictionary(a => a.Type);
-        byType.Should().HaveCount(31);
+        byType.Should().HaveCount(33);
 
         byType["Webhook"].RequiredParameters.Should().Equal("Url");
         byType["Webhook"].OptionalParameters.Should().Equal("Secret", "Connector");
@@ -112,7 +112,12 @@ public class WorkflowToolsApiTests : IAsyncLifetime
 
         byType["Query"].RequiredParameters.Should().Equal("Query");
 
-        foreach (var type in new[] { "SMS", "Request", "Query" })
+        byType["ForEach"].RequiredParameters.Should().Equal("Query", "Workflow");
+        byType["ForEach"].OptionalParameters.Should().Equal("Cap");
+
+        byType["Request"].OptionalParameters.Should().Equal("ResumeOn", "Timeout", "OnTimeout");
+
+        foreach (var type in new[] { "SMS", "Query" })
         {
             byType[type].OptionalParameters.Should().BeEmpty(type);
         }
@@ -139,7 +144,7 @@ public class WorkflowToolsApiTests : IAsyncLifetime
         var byType = doc.RootElement.EnumerateArray().ToDictionary(
             a => a.GetProperty("type").GetString()!,
             a => a.TryGetProperty("group", out var g) ? g : default);
-        byType.Should().HaveCount(31);
+        byType.Should().HaveCount(33);
 
         var expected = new Dictionary<string, string>
         {
@@ -156,6 +161,8 @@ public class WorkflowToolsApiTests : IAsyncLifetime
             ["Transition"] = "Content",
             ["Conditional"] = "Flow",
             ["Query"] = "Data",
+            ["ForEach"] = "Flow",
+            ["Wait"] = "Flow",
         };
         foreach (var (type, group) in expected)
         {
@@ -376,7 +383,7 @@ public class WorkflowToolsApiTests : IAsyncLifetime
         response.IsSuccessStatusCode.Should().BeTrue();
         var result = await response.Content.ReadFromJsonAsync<TemplateVariableCollection>();
         result.Should().NotBeNull();
-        result!.SystemVariables.Should().HaveCount(18);
+        result!.SystemVariables.Should().HaveCount(20);
         result.SystemVariables.Should().Contain(v => v.Name == "{{id}}");
         result.SystemVariables.Should().Contain(v => v.Name == "{{links.public}}");
         result.SystemVariables.Should().Contain(v => v.Name == "{{contentType}}");

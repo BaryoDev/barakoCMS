@@ -48,11 +48,11 @@ internal class ConditionalAction : IWorkflowAction
     /// runner does not resend what the earlier child already sent.
     /// </remarks>
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        RunBranchAsync(parameters, content, NoOutputs, ct);
+        RunBranchAsync(parameters, content, NoOutputs, null, ct);
 
     /// <summary>The runner's entry, so the condition can read what the steps before it kept as <c>actions.N.name</c>.</summary>
     public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct) =>
-        RunBranchAsync(context.Parameters, context.Content, context.Outputs, ct);
+        RunBranchAsync(context.Parameters, context.Content, context.Outputs, context, ct);
 
     private static readonly IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> NoOutputs =
         new Dictionary<int, IReadOnlyDictionary<string, string>>();
@@ -61,6 +61,7 @@ internal class ConditionalAction : IWorkflowAction
         Dictionary<string, string> parameters,
         barakoCMS.Models.Content content,
         IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> outputs,
+        WorkflowContext? parent,
         CancellationToken ct)
     {
         var condition = parameters.GetValueOrDefault("Condition");
@@ -80,25 +81,41 @@ internal class ConditionalAction : IWorkflowAction
 
         var verdict = await EvaluateConditionAsync(condition, content, outputs, ct);
         var result = await RunSelectedAsync(
-            parameters, content, verdict.Result, verdict.Result ? thenActionsJson : elseActionsJson, ct);
+            parameters, content, verdict.Result ? ThenBranch : ElseBranch, verdict.Result ? thenActionsJson : elseActionsJson, parent, ct);
 
         // The note says why a condition that could not be evaluated is false. It holds no value.
         return verdict.Note is null ? result : result with { Note = verdict.Note };
     }
 
+    /// <summary>A branch of child actions: what it is called in messages and which parameter holds it.</summary>
+    internal sealed record Branch(string Label, string Parameter);
+
+    internal static readonly Branch ThenBranch = new("then", "ThenActions");
+    internal static readonly Branch ElseBranch = new("else", "ElseActions");
+
+    /// <summary>The branch a Wait step takes when its deadline passes first.</summary>
+    internal static readonly Branch TimeoutBranch = new("timeout", "OnTimeout");
+
+    /// <summary>Runs one branch of children inline, as a Conditional does for the one it selected.</summary>
+    internal Task<WorkflowActionResult> RunBranchAsync(
+        Dictionary<string, string> parameters, barakoCMS.Models.Content content, Branch branch, string? actions,
+        WorkflowContext? parent, CancellationToken ct) =>
+        RunSelectedAsync(parameters, content, branch, actions, parent, ct);
+
     private async Task<WorkflowActionResult> RunSelectedAsync(
         Dictionary<string, string> parameters,
         barakoCMS.Models.Content content,
-        bool conditionResult,
+        Branch branch,
         string? actionsToExecute,
+        WorkflowContext? parent,
         CancellationToken ct)
     {
 
         if (string.IsNullOrEmpty(actionsToExecute))
         {
             _logger.LogInformation(
-                "Conditional evaluated to {Result} but no actions defined for that branch",
-                conditionResult);
+                "Conditional took the {Branch} branch but no actions are defined for it",
+                branch.Label);
             return WorkflowActionResult.Success();
         }
 
@@ -112,7 +129,7 @@ internal class ConditionalAction : IWorkflowAction
             // A malformed action list is a configuration problem, not a transient one: the JSON does
             // not become valid on the next attempt.
             return WorkflowActionResult.PermanentFailure(
-                $"The '{(conditionResult ? "Then" : "Else")}Actions' parameter is not valid JSON.");
+                $"The '{branch.Parameter}' parameter is not valid JSON.");
         }
 
         // Saving and reading skip a branch they cannot read the same way this does, so its
@@ -121,7 +138,7 @@ internal class ConditionalAction : IWorkflowAction
         if (!WebhookSigning.IsReadableBranch(actionsToExecute))
         {
             return WorkflowActionResult.PermanentFailure(
-                WebhookSigning.UnreadableBranchReason(conditionResult ? "ThenActions" : "ElseActions"));
+                WebhookSigning.UnreadableBranchReason(branch.Parameter));
         }
 
         if (actions == null || actions.Count == 0)
@@ -138,14 +155,14 @@ internal class ConditionalAction : IWorkflowAction
         var tally = new Tally();
         foreach (var childAction in actions)
         {
-            await RunChildAsync(childAction, availableActions, parameters, content, tally, ct);
+            await RunChildAsync(childAction, availableActions, parameters, content, parent, tally, ct);
         }
 
         _logger.LogInformation(
             "Conditional action executed {Branch} branch with {Count} actions, {Failed} failed",
-            conditionResult ? "then" : "else", actions.Count, tally.FailedTypes.Count);
+            branch.Label, actions.Count, tally.FailedTypes.Count);
 
-        return Summarise(tally, conditionResult ? "then" : "else", actions.Count);
+        return Summarise(tally, branch.Label, actions.Count);
     }
 
     /// <summary>What the children of one branch did so far.</summary>
@@ -162,6 +179,7 @@ internal class ConditionalAction : IWorkflowAction
         WorkflowActionSet availableActions,
         Dictionary<string, string> parameters,
         barakoCMS.Models.Content content,
+        WorkflowContext? parent,
         Tally tally,
         CancellationToken ct)
     {
@@ -196,9 +214,10 @@ internal class ConditionalAction : IWorkflowAction
         WorkflowActionResult childResult;
         try
         {
-            childResult = await plugin.RunAsync(
-                ActionParameters.WithTriggerOf(parameters, ResolveChild(extractor, childAction.Type, childParameters, content)),
-                content, ct);
+            var resolved = ActionParameters.WithTriggerOf(parameters, ResolveChild(extractor, childAction.Type, childParameters, content));
+            childResult = parent?.RunAs is null
+                ? await plugin.RunAsync(resolved, content, ct)
+                : await plugin.RunAsync(ChildContext(parent, resolved, content), ct);
         }
         catch (Exception ex) when (ex is SendOutcomeUnknownException || (ex is OperationCanceledException && ct.IsCancellationRequested))
         {
@@ -217,6 +236,26 @@ internal class ConditionalAction : IWorkflowAction
 
         Record(childResult, childAction.Type, tally);
     }
+
+    /// <summary>
+    /// What a child of a run that acts as a user is given: the parent's own context with the child's
+    /// parameters, so the child acts as that user exactly as the same step would at the top level.
+    /// A run that acts as nobody keeps the plain call every child has always had.
+    /// </summary>
+    private static WorkflowContext ChildContext(
+        WorkflowContext parent, Dictionary<string, string> parameters, barakoCMS.Models.Content content) => new()
+    {
+        Parameters = parameters,
+        Content = content,
+        TriggerEvent = parent.TriggerEvent,
+        EventSequence = parent.EventSequence,
+        TenantId = parent.TenantId,
+        Outputs = parent.Outputs,
+        ProducedFiles = parent.ProducedFiles,
+        Ordinal = parent.Ordinal,
+        Undoing = parent.Undoing,
+        RunAs = parent.RunAs,
+    };
 
     private void Record(WorkflowActionResult childResult, string type, Tally tally)
     {

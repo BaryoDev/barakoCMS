@@ -13,7 +13,7 @@ namespace BarakoCMS.Tests;
 /// <summary>
 /// SearchText has to carry the words of a list or object value, not the CLR type name or raw JSON.
 /// </summary>
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class SearchTextFlatteningTests
 {
     private readonly IntegrationTestFixture _factory;

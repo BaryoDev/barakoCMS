@@ -23,7 +23,8 @@ exactly what it is today, so a deployment that sets no override changes nothing.
 `manage_settings` (held by a tenant's Admin through its membership). Null leaves a field alone, an
 empty string clears it so the host default applies again. The default tenant has no override and
 gets a 400 pointing at `/api/settings/email`. The existing `/api/settings/email` routes are
-unchanged. `GET` and `PUT /api/tenant-settings/cdn-purge` hold a tenant's CDN purge provider and token (see
+unchanged. A platform admin sets another tenant's override with `GET` and `PUT /api/tenants/{handle}/email`,
+which take the same body (see [multi-tenancy.md](multi-tenancy.md)). `GET` and `PUT /api/tenant-settings/cdn-purge` hold a tenant's CDN purge provider and token (see
 `cdn-purge.md`).
 
 ## Module-declared sections

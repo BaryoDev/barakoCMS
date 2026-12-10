@@ -17,7 +17,7 @@ namespace BarakoCMS.Tests.Features.Connectors;
 /// Grants in config as code: the plan and the apply judge them, an export carries them only to a
 /// manager, a seed file applies them as the host, and two tenants keep their own (#1423).
 /// </summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class ConnectorGrantConfigTests(IntegrationTestFixture fixture)
 {
     private const string Home = "https://crm.example.com/v1";

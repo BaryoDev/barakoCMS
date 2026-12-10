@@ -10,7 +10,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests;
 
-[Collection("Integration1")]
+[Collection("Integration2")]
 public class ArrayHasPredicateAgreementTests
 {
     private readonly IntegrationTestFixture _fixture;

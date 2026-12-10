@@ -187,6 +187,32 @@ public class AccountScopedTenantTests
     }
 
     [Fact]
+    public async Task A_scoped_manager_cannot_change_a_tenants_submission_policy_but_can_send_the_stored_one_back()
+    {
+        var mine = await StoreAccountAsync();
+        var own = await StoreTenantAsync(mine.Id, t => t.Submission = new TenantSubmissionPolicy { RateLimit = "since-removed" });
+        var (client, _) = await ManagerOfAsync(mine.Id);
+
+        var sameValue = await client.PutAsJsonAsync($"/api/tenants/{own.Slug}",
+            new { name = "Renamed", submission = new { rateLimit = "since-removed", partition = "Address" } }, Ct);
+        sameValue.StatusCode.Should().Be(HttpStatusCode.OK,
+            "a read then write round trip sends the stored value back, even one the configuration no longer defines: " + await sameValue.Content.ReadAsStringAsync(Ct));
+
+        (await client.PutAsJsonAsync($"/api/tenants/{own.Slug}", new { name = "Renamed", submission = new { rateLimit = "other" } }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden, "the named limit is the operator's to choose");
+        (await client.PutAsJsonAsync($"/api/tenants/{own.Slug}", new { name = "Renamed", submission = new { rateLimit = "since-removed", partition = "Tenant" } }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden, "what it counts by is part of the policy");
+        (await client.PutAsJsonAsync($"/api/tenants/{own.Slug}", new { name = "Renamed", submission = new { rateLimit = (string?)null } }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden, "clearing it loosens the limit too");
+
+        (await ReadTenantAsync(own.Slug)).Submission.RateLimit.Should().Be("since-removed");
+
+        var created = await client.PostAsJsonAsync("/api/tenants",
+            new { handle = Unique("nw"), name = "Mine", submission = new { rateLimit = "roomy" } }, Ct);
+        created.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a new tenant is held to the same rule");
+    }
+
+    [Fact]
     public async Task A_caller_with_no_capability_and_no_account_grant_is_refused()
     {
         var client = await ManagerOfAsync();

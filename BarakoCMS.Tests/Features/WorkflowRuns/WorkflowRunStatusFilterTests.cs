@@ -7,10 +7,10 @@ using FluentAssertions;
 namespace BarakoCMS.Tests.Features.WorkflowRuns;
 
 /// <summary>GET /api/workflow-runs takes one status or a comma list, and the counts and ETag follow.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class WorkflowRunStatusFilterTests
 {
-    private const string Message = "Status must be one of: Pending, Running, Succeeded, Failed, PartiallyFailed, Cancelled.";
+    private const string Message = "Status must be one of: Pending, Running, Succeeded, Failed, PartiallyFailed, Cancelled, Parked.";
 
     private readonly WorkflowStopHarness _harness;
 
@@ -57,6 +57,64 @@ public class WorkflowRunStatusFilterTests
 
         res.StatusCode.Should().Be(HttpStatusCode.OK, body);
         Ids(body).Should().Equal(seeded.Running);
+    }
+
+    /// <summary>
+    /// A waiting run lists under its own status and says what it waits for and until when, on the run
+    /// and on the action. The key a signal finds it by is not served.
+    /// </summary>
+    [Fact]
+    public async Task A_parked_run_lists_under_parked_with_what_it_waits_for_and_its_deadline()
+    {
+        var workflow = Guid.NewGuid();
+        var content = await _harness.StoreContentAsync();
+        var deadline = DateTimeOffset.UtcNow.AddHours(3);
+        var parked = await _harness.SeedRunAsync(workflow, content,
+        [
+            new WorkflowActionAttempt
+            {
+                ActionType = "Wait",
+                Status = AttemptStatus.Parked,
+                Attempts = 1,
+                Wait = new WorkflowWait
+                {
+                    Kind = "EntryState",
+                    Key = Guid.NewGuid().ToString("N"),
+                    Expect = "Approved",
+                    Description = "an entry of type 'ticket' to reach the state 'Approved'",
+                    Deadline = deadline,
+                    ParkedAt = DateTimeOffset.UtcNow,
+                },
+            },
+        ]);
+        var other = await _harness.SeedRunAsync(workflow, content, [WorkflowStopHarness.Waiting()]);
+
+        parked.Status.Should().Be(RunStatus.Parked);
+
+        var (res, body) = await GetAsync($"contentId={content}&status=Parked");
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        Ids(body).Should().Equal(parked.Id);
+        Ids(body).Should().NotContain(other.Id);
+
+        using var doc = JsonDocument.Parse(body);
+        var item = doc.RootElement.GetProperty("items")[0];
+        item.GetProperty("status").GetString().Should().Be("Parked");
+
+        var wait = item.GetProperty("wait");
+        wait.GetProperty("kind").GetString().Should().Be("EntryState");
+        wait.GetProperty("expect").GetString().Should().Be("Approved");
+        wait.GetProperty("description").GetString().Should().Contain("reach the state 'Approved'");
+        wait.GetProperty("deadline").GetDateTimeOffset().Should().BeCloseTo(deadline, TimeSpan.FromSeconds(1));
+        wait.TryGetProperty("key", out _).Should().BeFalse("what a signal finds the wait by is not part of the answer");
+        (!wait.TryGetProperty("resumedBy", out var resumedBy) || resumedBy.ValueKind == JsonValueKind.Null)
+            .Should().BeTrue("the wait is still open");
+
+        var action = item.GetProperty("actions")[0];
+        action.GetProperty("status").GetString().Should().Be("Parked");
+        action.GetProperty("wait").GetProperty("deadline").GetDateTimeOffset().Should().BeCloseTo(deadline, TimeSpan.FromSeconds(1));
+
+        doc.RootElement.GetProperty("statusCounts").GetProperty("Parked").GetInt32().Should().Be(1);
     }
 
     [Fact]

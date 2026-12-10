@@ -11,6 +11,8 @@ using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -613,6 +615,78 @@ public class UpdateFieldActionTests
             context.Data["Stamp"] = "stamped by hook";
             return Task.FromResult<IReadOnlyList<string>>([]);
         }
+    }
+
+    [Fact]
+    public async Task A_value_a_uniqueness_rule_refuses_fails_the_step_once_and_the_run_keeps_the_rules_words()
+    {
+        var held = new UniquenessRefusalRun(_fixture);
+        await held.StoreTypeAsync();
+        await held.StoreEntryAsync("B-1");
+        var other = await held.StoreEntryAsync("B-2");
+
+        var attempt = await held.RunStepAsync(
+            "UpdateField", new() { ["Field"] = "data.Badge", ["Value"] = "B-1" }, other);
+
+        held.ShouldBeRefusedOnce(attempt);
+        await using var check = _fixture.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        AsString((await check.LoadAsync<Content>(other, TestContext.Current.CancellationToken))!.Data["Badge"])
+            .Should().Be("B-2", "the refused value is not written");
+    }
+
+    [Fact]
+    public async Task A_value_a_uniqueness_rule_refuses_is_permanent_for_content_with_no_event_stream_too()
+    {
+        const string tenant = "update-field-no-stream-unique";
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        const string type = "update-field-badge";
+        var (held, other) = (Guid.NewGuid(), Guid.NewGuid());
+
+        await using (var seed = store.LightweightSession(tenant))
+        {
+            seed.Store(new ContentTypeDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = type,
+                DisplayName = type,
+                Fields = [new FieldDefinition { Name = "Badge", DisplayName = "Badge", Type = "string" }],
+                Uniqueness = [new UniquenessRule { Name = UniquenessRefusalRun.Rule, Fields = ["Badge"] }],
+            });
+            seed.Store(new Content { Id = held, ContentType = type, Status = ContentStatus.Draft, Data = new() { ["Badge"] = "B-1" } });
+            seed.Store(new Content { Id = other, ContentType = type, Status = ContentStatus.Draft, Data = new() { ["Badge"] = "B-2" } });
+            await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var result = await RunAndGetResultAsync(
+            store, tenant, other, new() { ["Field"] = "data.Badge", ["Value"] = "B-1" });
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse("the same value is refused the same way on a retry");
+        result.Error.Should().Contain($"The {type} entry was refused")
+            .And.Contain(UniquenessRefusalRun.Rule).And.Contain("another entry already holds this one");
+        AsString((await LoadAsync(store, tenant, other)).Data["Badge"]).Should().Be("B-2");
+    }
+
+    [Fact]
+    public async Task A_write_another_write_of_the_values_has_not_finished_is_still_retried()
+    {
+        const string tenant = "update-field-unique-in-progress";
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var contentId = Guid.NewGuid();
+        await SeedAsync(store, tenant, contentId, "update-field-badge", ContentStatus.Draft, new() { ["Badge"] = "B-2" });
+
+        await using var session = store.LightweightSession(tenant);
+        var writer = Substitute.For<IContentWriter>();
+        writer.AppendOptimisticAsync(default!, default!, default)
+            .ThrowsAsyncForAnyArgs(ContentUniquenessException.InProgress("update-field-badge", UniquenessRefusalRun.Rule, null));
+        var action = new UpdateFieldAction(session, writer, new ContentLifecycleRunner([], session), NullLogger<UpdateFieldAction>.Instance);
+
+        var result = await action.RunAsync(
+            new() { ["Field"] = "data.Badge", ["Value"] = "B-1" },
+            new Content { Id = contentId, LastModifiedBy = Guid.NewGuid() }, TestContext.Current.CancellationToken);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeTrue("another write of the same values may finish and leave them free");
     }
 
     /// <summary>

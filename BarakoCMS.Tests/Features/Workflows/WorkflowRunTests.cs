@@ -320,9 +320,10 @@ public class WorkflowRunTests
         var action = doc.RootElement.GetProperty("actions")[0];
 
         action.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            ["ordinal", "actionType", "label", "status", "attempts", "nextAttemptAt", "responseStatus", "error", "retryable", "completedAt", "durationMs", "history", "droppedAttempts", "onFailure", "haltedBy", "outputs", "compensation"],
+            ["ordinal", "actionType", "label", "status", "attempts", "nextAttemptAt", "responseStatus", "error", "retryable", "completedAt", "durationMs", "history", "droppedAttempts", "onFailure", "haltedBy", "outputs", "compensation", "wait"],
             "anything else here is a place a credential could arrive in. outputs holds only what the workflow's capture names (WorkflowOutputTests). "
-            + "label is plain text the workflow's author wrote, checked on save for length and markup, and cannot carry a parameter");
+            + "label is plain text the workflow's author wrote, checked on save for length and markup, and cannot carry a parameter. "
+            + "wait holds the step's description, deadline and how it resumed, never the key it waits on (WorkflowWaitTests)");
 
         var history = action.GetProperty("history");
         history.GetArrayLength().Should().BeGreaterThan(0);

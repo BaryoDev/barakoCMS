@@ -1,6 +1,7 @@
 using barakoCMS.Features.EmailTemplates;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
@@ -32,6 +33,18 @@ public interface IWorkflowSchemaValidator
     /// </remarks>
     Task<WorkflowValidationResult> ValidateAsync(WorkflowDefinition workflow, CancellationToken ct = default)
         => Task.FromResult(Validate(workflow, ct));
+
+    /// <summary>
+    /// The same, for a workflow saved together with others, as a configuration document does. The
+    /// workflows a ForEach step starts are looked for among <paramref name="whole"/>, every workflow
+    /// the tenant will hold once the document is applied, and not only among the stored ones.
+    /// </summary>
+    /// <remarks>
+    /// The default ignores <paramref name="whole"/>, so an existing implementor still compiles.
+    /// </remarks>
+    Task<WorkflowValidationResult> ValidateAsync(
+        WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct = default)
+        => ValidateAsync(workflow, ct);
 }
 
 /// <summary>
@@ -44,12 +57,15 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private readonly bool _allowInsecureSignedUrls;
     private readonly WorkflowTriggerRegistry _triggers;
     private readonly WorkflowExecutors _executors;
+    private readonly IReadOnlyList<IWorkflowWaitTrigger> _waitTriggers;
 
     /// <summary>The validator the host builds, which also accepts the triggers modules registered.</summary>
+    /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the one core ships.</param>
     internal WorkflowSchemaValidator(
         IWorkflowPluginRegistry pluginRegistry, IQuerySession session, IConfiguration? configuration, WorkflowTriggerRegistry triggers,
-        WorkflowExecutors executors)
+        WorkflowExecutors executors, IEnumerable<IWorkflowWaitTrigger>? waitTriggers = null)
     {
+        _waitTriggers = waitTriggers?.ToList() ?? [new EntryStateWaitTrigger(session)];
         _executors = executors;
         _pluginRegistry = pluginRegistry;
         _session = session;
@@ -151,6 +167,13 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         ValidateExecutor(workflow, result);
         ValidateSchedule(workflow, result);
 
+        ValidateActionList(workflow, result);
+
+        return result;
+    }
+
+    private void ValidateActionList(WorkflowDefinition workflow, WorkflowValidationResult result)
+    {
         // Validate actions
         if (workflow.Actions == null || workflow.Actions.Count == 0)
         {
@@ -163,15 +186,18 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
         else
         {
+            var branchTypes = new BranchTypeBudget();
             for (int i = 0; i < workflow.Actions.Count; i++)
             {
                 ValidateActionAt(workflow.Actions[i], i, result);
+                RefuseWaitChildren(workflow.Actions[i], $"actions[{i}]", result);
+                RefuseUnknownBranchTypes(workflow.Actions[i]?.Type, workflow.Actions[i]?.Parameters, $"actions[{i}]", result, branchTypes);
             }
+
+            RefuseWaitWithoutEntry(workflow, result);
 
             AddWarnings(workflow, result);
         }
-
-        return result;
     }
 
     /// <summary>
@@ -315,8 +341,22 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static bool IsBranch(string? actionType, string name) =>
-        actionType == "Conditional"
-        && (name.Equals("ThenActions", StringComparison.OrdinalIgnoreCase) || name.Equals("ElseActions", StringComparison.OrdinalIgnoreCase));
+        (actionType == "Conditional"
+            && (name.Equals("ThenActions", StringComparison.OrdinalIgnoreCase) || name.Equals("ElseActions", StringComparison.OrdinalIgnoreCase)))
+        || (CarriesTimeoutBranch(actionType) && name.Equals("OnTimeout", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether an action takes an <c>OnTimeout</c> branch of child actions: a Wait, and a Request that
+    /// resumes on a callback.
+    /// </summary>
+    private static bool CarriesTimeoutBranch(string? actionType) =>
+        actionType is "Wait" or "Request";
+
+    /// <summary>Whether an action carries branches of child actions at all.</summary>
+    private static bool CarriesBranches(string? actionType) =>
+        string.Equals(actionType, "Conditional", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(actionType, "Wait", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A branch's text with the attachments of its child emails left out. A step output named there
@@ -473,12 +513,17 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     /// spelling is handed back in <see cref="WorkflowValidationResult.NormalisedTriggerEvent"/> for
     /// the caller to store.
     /// </remarks>
-    public async Task<WorkflowValidationResult> ValidateAsync(WorkflowDefinition workflow, CancellationToken ct = default)
+    public Task<WorkflowValidationResult> ValidateAsync(WorkflowDefinition workflow, CancellationToken ct = default) =>
+        ValidateAsync(workflow, null, ct);
+
+    public async Task<WorkflowValidationResult> ValidateAsync(
+        WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, CancellationToken ct = default)
     {
         var result = Validate(workflow, ct);
         await AddTemplateWarningsAsync(workflow, result, ct);
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
+        await AddForEachErrorsAsync(workflow, whole, result, ct);
 
         var events = WorkflowTriggers.Events(workflow);
         if (!events.Any(e => WorkflowEvents.TransitionName(e) is { Length: > 0 }))
@@ -525,6 +570,22 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Refuses a ForEach step whose target workflow does not exist in this tenant, has a ForEach of
+    /// its own, cannot be started for an entry, or does not run on the type its query finds.
+    /// </summary>
+    private async Task AddForEachErrorsAsync(
+        WorkflowDefinition workflow, IReadOnlyList<WorkflowDefinition>? whole, WorkflowValidationResult result, CancellationToken ct)
+    {
+        if (workflow.Actions is null) return;
+
+        foreach (var (field, message) in await ForEachTargets.RefusalsAsync(_session, workflow, whole, ct))
+        {
+            result.Errors.Add(new ValidationError { Field = field, Message = message });
+            result.IsValid = false;
+        }
     }
 
     /// <summary>
@@ -821,7 +882,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         return (transitionValid, spelling);
     }
 
-    private static readonly string[] ConditionalBranches = ["ThenActions", "ElseActions"];
+    private static readonly string[] ConditionalBranches = ["ThenActions", "ElseActions", "OnTimeout"];
 
     /// <summary>
     /// Refuses an onFailure on a child of a Conditional, in either branch.
@@ -837,7 +898,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseChildPolicies(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action.Parameters is null) return;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)) return;
+        if (!CarriesBranches(action.Type)) return;
 
         foreach (var (name, json) in action.Parameters)
         {
@@ -853,7 +914,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 foreach (var element in branch.RootElement.EnumerateArray())
                 {
                     if (element.ValueKind == System.Text.Json.JsonValueKind.Object
-                        && element.EnumerateObject().Any(p => string.Equals(p.Name, "onFailure", StringComparison.OrdinalIgnoreCase)))
+                        && element.EnumerateObject().Any(p => string.Equals(NameOf(p), "onFailure", StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Errors.Add(new ValidationError
                         {
@@ -869,6 +930,282 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             catch (System.Text.Json.JsonException)
             {
                 // Not JSON, so there is no child to look at. The action refuses the branch when it runs.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Refuses a Wait inside a branch of a Conditional or the OnTimeout of a Wait, at any depth. A
+    /// branch runs inside one attempt and cannot park it, so the step would save and then fail when
+    /// the branch ran.
+    /// </summary>
+    /// <remarks>
+    /// Not cut at <see cref="MaxWarningDepth"/> as the warnings are, since a refusal that stops looking
+    /// lets the step through. The walk still ends: each branch is JSON text inside the JSON text of its
+    /// parent, so its quotes are escaped once more per level and the text at least doubles, and the
+    /// request size bounds the depth to a few dozen levels.
+    /// </remarks>
+    private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (action?.Parameters is null) return;
+        if (!CarriesBranches(action.Type)) return;
+
+        foreach (var (name, json) in action.Parameters)
+        {
+            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+
+            try
+            {
+                using var branch = System.Text.Json.JsonDocument.Parse(json);
+                if (branch.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+
+                var child = 0;
+                foreach (var element in branch.RootElement.EnumerateArray())
+                {
+                    if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        var type = element.EnumerateObject()
+                            .FirstOrDefault(p => string.Equals(NameOf(p), "type", StringComparison.OrdinalIgnoreCase)).Value;
+                        var field = $"{fieldPrefix}.parameters.{name}[{child}]";
+
+                        if (string.Equals(TextOf(type), "Wait", StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Errors.Add(new ValidationError
+                            {
+                                Field = $"{field}.type",
+                                Message = "A Wait cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the Wait among the workflow's own actions"
+                            });
+                            result.IsValid = false;
+                        }
+                        else if (ResumesOnCallback(element))
+                        {
+                            result.Errors.Add(new ValidationError
+                            {
+                                Field = $"{field}.parameters",
+                                Message = "A Request that resumes on a callback cannot be inside a branch, since a branch runs inside one action and cannot wait. Put the Request among the workflow's own actions"
+                            });
+                            result.IsValid = false;
+                        }
+                        else if (ChildActions($"[{element.GetRawText()}]") is [var nested])
+                        {
+                            RefuseWaitChildren(nested, field, result);
+                        }
+                    }
+
+                    child++;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not JSON: the branch is reported as unreadable elsewhere and never runs.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Refuses a missing or unregistered action type, wherever the step sits.
+    /// </summary>
+    /// <returns>True when the type is registered.</returns>
+    private bool RefuseUnregisteredType(string? type, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (string.IsNullOrWhiteSpace(type))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.type",
+                Message = "Action type is required"
+            });
+            result.IsValid = false;
+            return false;
+        }
+
+        if (!_pluginRegistry.IsActionRegistered(type))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.type",
+                Message = $"Unknown action type '{type}'. Available types: {string.Join(", ", _pluginRegistry.GetAllActions().Select(a => a.Type))}"
+            });
+            result.IsValid = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>How many unknown or missing types one validation lists from inside branches.</summary>
+    internal const int MaxBranchTypeErrors = 50;
+
+    /// <summary>The errors the branch walk has listed so far, shared by every step of one workflow.</summary>
+    private sealed class BranchTypeBudget
+    {
+        public int Listed;
+        public bool Spent;
+    }
+
+    /// <summary>
+    /// Refuses a step with a missing or unregistered type inside a branch of child actions (a
+    /// Conditional's ThenActions and ElseActions, the OnTimeout of a Wait or a Request), at any depth,
+    /// named by the same field path a top-level step gets.
+    /// </summary>
+    /// <remarks>
+    /// A branch is JSON text in a parameter, so nothing else reads it until the run. Left unchecked
+    /// the step saves and the run fails when the branch is taken. A branch that is not a JSON list is
+    /// left to the checks that read branches. Like <see cref="RefuseWaitChildren"/> it is not cut at a
+    /// depth, since a refusal that stops looking lets the step through. It is cut at
+    /// <see cref="MaxBranchTypeErrors"/> errors and says so, since each one lists the registered types.
+    ///
+    /// A child's type is read by its exact name, <c>Type</c>, as the runner reads it: a child written
+    /// <c>type</c> runs as a step with no type, so it is refused as one.
+    /// </remarks>
+    private void RefuseUnknownBranchTypes(
+        string? type, Dictionary<string, string>? parameters, string fieldPrefix, WorkflowValidationResult result, BranchTypeBudget budget)
+    {
+        if (parameters is null || !CarriesBranches(type)) return;
+
+        foreach (var (name, json) in parameters)
+        {
+            if (budget.Spent) return;
+            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+
+            try
+            {
+                using var branch = System.Text.Json.JsonDocument.Parse(json);
+                if (branch.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+
+                var child = 0;
+                foreach (var element in branch.RootElement.EnumerateArray())
+                {
+                    if (budget.Spent) break;
+
+                    if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        RefuseUnknownBranchChild(element, $"{fieldPrefix}.parameters.{name}[{child}]", result, budget);
+                    }
+
+                    child++;
+                }
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+            {
+                // Not JSON, or text that holds half of a surrogate pair, which parses and throws when
+                // read. The branch is reported as unreadable elsewhere and never runs.
+            }
+        }
+    }
+
+    private void RefuseUnknownBranchChild(
+        System.Text.Json.JsonElement element, string field, WorkflowValidationResult result, BranchTypeBudget budget)
+    {
+        var type = TextOf(element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Type").Value);
+
+        if (string.IsNullOrWhiteSpace(type) || !_pluginRegistry.IsActionRegistered(type))
+        {
+            if (budget.Listed == MaxBranchTypeErrors)
+            {
+                budget.Spent = true;
+                result.Errors.Add(new ValidationError
+                {
+                    Field = "actions",
+                    Message = $"More than {MaxBranchTypeErrors} actions inside branches have a missing or unknown type. Only the first {MaxBranchTypeErrors} are listed"
+                });
+                result.IsValid = false;
+                return;
+            }
+
+            budget.Listed++;
+            RefuseUnregisteredType(type, field, result);
+            return;
+        }
+
+        if (!CarriesBranches(type)) return;
+
+        var parametersValue = element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Parameters").Value;
+        if (parametersValue.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+
+        // Only the branches are read: any other parameter may hold text that cannot be read as a string.
+        var nested = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in parametersValue.EnumerateObject())
+        {
+            var key = NameOf(property);
+            if (key is not null && ConditionalBranches.Contains(key, StringComparer.OrdinalIgnoreCase) && TextOf(property.Value) is { } text)
+            {
+                nested[key] = text;
+            }
+        }
+
+        RefuseUnknownBranchTypes(type, nested, field, result, budget);
+    }
+
+    /// <summary>Whether a child action in a branch is a Request that names a <c>ResumeOn</c>, in any casing.</summary>
+    private static bool ResumesOnCallback(System.Text.Json.JsonElement child)
+    {
+        var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(NameOf(p), "type", StringComparison.OrdinalIgnoreCase)).Value;
+        if (!string.Equals(TextOf(type), "Request", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(NameOf(p), "parameters", StringComparison.OrdinalIgnoreCase)).Value;
+        return parameters.ValueKind == System.Text.Json.JsonValueKind.Object
+            && parameters.EnumerateObject().Any(p => string.Equals(NameOf(p), "ResumeOn", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(TextOf(p.Value)));
+    }
+
+    /// <summary>
+    /// A property's name, or null when it holds half of a surrogate pair. Such text parses, and
+    /// reading it as a string throws.
+    /// </summary>
+    private static string? NameOf(System.Text.Json.JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A string value's text, or null when it is not a string or holds half of a surrogate pair.</summary>
+    private static string? TextOf(System.Text.Json.JsonElement value)
+    {
+        if (value.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A workflow started only by a clock has no entry. A Wait on EntryState with no Target would
+    /// park on nothing and wait to its deadline, so it is refused here. A workflow with another event
+    /// as well is left to the run, which refuses it for a run that has no entry.
+    /// </summary>
+    private static void RefuseWaitWithoutEntry(WorkflowDefinition workflow, WorkflowValidationResult result)
+    {
+        var events = WorkflowTriggers.Events(workflow);
+        if (events.Count == 0 || !events.All(e => string.Equals(e, WorkflowEvents.Schedule, StringComparison.Ordinal))) return;
+
+        for (var i = 0; i < workflow.Actions.Count; i++)
+        {
+            var action = workflow.Actions[i];
+            if (action?.Type != "Wait" || action.Parameters is null) continue;
+
+            var target = action.Parameters.GetValueOrDefault("Target");
+            var until = action.Parameters.GetValueOrDefault("Until")?.Trim();
+            if (until == EntryStateWaitTrigger.KindName
+                && (string.IsNullOrWhiteSpace(target) || string.Equals(target.Trim(), "subject", StringComparison.OrdinalIgnoreCase)))
+            {
+                result.Errors.Add(new ValidationError
+                {
+                    Field = $"actions[{i}].parameters.Target",
+                    Message = "A workflow on a schedule has no entry, so a Wait on EntryState has to name one in Target"
+                });
+                result.IsValid = false;
             }
         }
     }
@@ -973,6 +1310,28 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         var undoPrefix = $"{fieldPrefix}.compensate";
+        if (string.Equals(undo.Type, "Wait", StringComparison.Ordinal))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{undoPrefix}.type",
+                Message = "A compensation runs once and cannot wait, so it cannot be a Wait"
+            });
+            result.IsValid = false;
+            return;
+        }
+
+        if (CallbackAttempts.NamesResumeOn(undo.Type, undo.Parameters))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{undoPrefix}.parameters.{CallbackAttempts.ResumeOnParameter}",
+                Message = "A compensation runs once and cannot wait, so it cannot resume on a callback"
+            });
+            result.IsValid = false;
+            return;
+        }
+
         if (string.Equals(undo.Type, "Conditional", StringComparison.Ordinal))
         {
             result.Errors.Add(new ValidationError
@@ -991,26 +1350,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
     private void ValidateAction(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
-        // Check if action type is registered
-        if (string.IsNullOrWhiteSpace(action.Type))
+        if (!RefuseUnregisteredType(action.Type, fieldPrefix, result))
         {
-            result.Errors.Add(new ValidationError
-            {
-                Field = $"{fieldPrefix}.type",
-                Message = "Action type is required"
-            });
-            result.IsValid = false;
-            return;
-        }
-
-        if (!_pluginRegistry.IsActionRegistered(action.Type))
-        {
-            result.Errors.Add(new ValidationError
-            {
-                Field = $"{fieldPrefix}.type",
-                Message = $"Unknown action type '{action.Type}'. Available types: {string.Join(", ", _pluginRegistry.GetAllActions().Select(a => a.Type))}"
-            });
-            result.IsValid = false;
             return;
         }
 
@@ -1094,7 +1435,101 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             }
         }
 
+        ValidateActionParameters(action, fieldPrefix, result);
+    }
+
+    private void ValidateActionParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
         ValidateWebhookParameters(action, fieldPrefix, result);
+        ValidateCreateEntryParameters(action, fieldPrefix, result);
+        ValidateWaitParameters(action, fieldPrefix, result);
+        ValidateCallbackParameters(action, fieldPrefix, result);
+    }
+
+    /// <summary>
+    /// A Request that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c> within the
+    /// bound a Wait's is. <c>Timeout</c> and <c>OnTimeout</c> mean nothing without it, so they are refused.
+    /// </summary>
+    private static void ValidateCallbackParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (!string.Equals(action.Type, "Request", StringComparison.Ordinal)) return;
+
+        var parameters = action.Parameters ?? [];
+        var resumeOn = CallbackAttempts.Option(parameters, CallbackAttempts.ResumeOnParameter);
+
+        if (string.IsNullOrWhiteSpace(resumeOn))
+        {
+            foreach (var name in new[] { CallbackAttempts.TimeoutParameter, CallbackAttempts.OnTimeoutParameter })
+            {
+                if (string.IsNullOrWhiteSpace(CallbackAttempts.Option(parameters, name))) continue;
+
+                result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{name}", Message = $"{name} applies only to a Request with ResumeOn set to callback" });
+                result.IsValid = false;
+            }
+
+            return;
+        }
+
+        if (!CallbackAttempts.WantsCallback("Request", parameters))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{CallbackAttempts.ResumeOnParameter}", Message = $"ResumeOn must be '{CallbackAttempts.CallbackValue}'" });
+            result.IsValid = false;
+            return;
+        }
+
+        if (!WorkflowWaitLimits.TryParseTimeout(CallbackAttempts.Option(parameters, CallbackAttempts.TimeoutParameter), out _, out var problem))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{CallbackAttempts.TimeoutParameter}", Message = problem! });
+            result.IsValid = false;
+        }
+    }
+
+    /// <summary>
+    /// A Wait's timeout is a whole number and m, h or d within the bound, <c>Until</c> names a trigger
+    /// that is registered, and the trigger refuses what it cannot wait on. Missing parameters are
+    /// reported with the required ones.
+    /// </summary>
+    private void ValidateWaitParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (action.Type != "Wait") return;
+
+        var parameters = action.Parameters ?? [];
+
+        if (parameters.GetValueOrDefault(barakoCMS.Features.Workflows.Actions.WaitAction.TimeoutParameter) is { } timeout
+            && !string.IsNullOrWhiteSpace(timeout)
+            && !WorkflowWaitLimits.TryParseTimeout(timeout, out _, out var problem))
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{barakoCMS.Features.Workflows.Actions.WaitAction.TimeoutParameter}", Message = problem! });
+            result.IsValid = false;
+        }
+
+        if (parameters.GetValueOrDefault(barakoCMS.Features.Workflows.Actions.WaitAction.UntilParameter) is not { } until || string.IsNullOrWhiteSpace(until)) return;
+
+        var trigger = _waitTriggers.FirstOrDefault(t => string.Equals(t.Kind, until.Trim(), StringComparison.Ordinal));
+        var errors = trigger is null
+            ? [$"Until must be one of: {string.Join(", ", _waitTriggers.Select(t => t.Kind).Order(StringComparer.Ordinal))}"]
+            : trigger.Validate(parameters);
+
+        foreach (var message in errors)
+        {
+            result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.parameters.{barakoCMS.Features.Workflows.Actions.WaitAction.UntilParameter}", Message = message });
+            result.IsValid = false;
+        }
+    }
+
+    private static void ValidateCreateEntryParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (action.Type != "CreateEntry") return;
+
+        if (!CreateEntryAction.IsSkipIfExistsValue(action.Parameters.GetValueOrDefault(CreateEntryAction.SkipIfExistsParameter)))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.parameters.{CreateEntryAction.SkipIfExistsParameter}",
+                Message = $"{CreateEntryAction.SkipIfExistsParameter} must be true or false"
+            });
+            result.IsValid = false;
+        }
     }
 
     private void ValidateWebhookParameters(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)

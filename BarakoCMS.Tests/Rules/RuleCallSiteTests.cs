@@ -12,7 +12,7 @@ using static BarakoCMS.Tests.Rules.RuleKit;
 namespace BarakoCMS.Tests.Rules;
 
 /// <summary>Where the engine is called: every lifecycle transition, by a user or by a module.</summary>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class RuleCallSiteTests(IntegrationTestFixture host)
 {
     private const string Refusal = "A order is required.";
@@ -167,7 +167,7 @@ public class RuleCallSiteTests(IntegrationTestFixture host)
             before = (await scope.ServiceProvider.GetRequiredService<IQuerySession>().Events.FetchStreamAsync(id)).Count;
 
         (await MoveAsync(admin, id, "Issue")).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        await WorkflowProjectionProgress.WaitAsync(host.Services);
 
         (await LoadAsync(id)).LifecycleState.Should().Be("Draft");
         using var check = host.Services.CreateScope();

@@ -13,7 +13,10 @@ public static class ModuleNameCapabilities
     /// <summary>List the module's notes.</summary>
     public const string ReadNotes = "read_modulename_notes";
 
-    internal static readonly string[] All = [ReadNotes];
+    /// <summary>Create a note.</summary>
+    public const string WriteNotes = "write_modulename_notes";
+
+    internal static readonly string[] All = [ReadNotes, WriteNotes];
 
     /// <summary>
     /// Who starts with these, said once: the seeded Admin role, found by its id so a rename does

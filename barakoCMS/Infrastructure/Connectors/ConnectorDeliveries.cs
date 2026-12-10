@@ -16,6 +16,12 @@ internal sealed record ConnectorDeliveryContext(
     public ResponseCapture? Capture { get; init; }
 
     /// <summary>
+    /// Values the row must never hold, whatever they are found in, such as the id of a callback address.
+    /// A header, the URL, the answer's body and the error are all scrubbed of them. Null for none.
+    /// </summary>
+    public IReadOnlyCollection<string>? Secrets { get; init; }
+
+    /// <summary>
     /// Read from the parameters the runner puts on every action, the same ones
     /// <c>WebhookAction</c> reads. An action invoked some other way leaves them out, and the row is
     /// still written with what is known.
@@ -75,9 +81,23 @@ internal sealed class ConnectorDeliveryLog(IDocumentStore store) : IConnectorDel
 }
 
 /// <summary>What one send has shown so far of the row it will leave behind.</summary>
-internal sealed class ConnectorDeliveryDraft(ComposedRequest composed)
+internal sealed class ConnectorDeliveryDraft
 {
-    private readonly HashSet<string> _secrets = ConnectorDeliveryRedaction.RequestSecrets(composed);
+    private readonly ComposedRequest composed;
+    private readonly HashSet<string> _secrets;
+    private readonly IReadOnlyCollection<string> _known;
+
+    /// <param name="composed">The request this send is for.</param>
+    /// <param name="known">
+    /// Values the caller knows must not be stored, which are secrets whatever name they travel under.
+    /// </param>
+    public ConnectorDeliveryDraft(ComposedRequest composed, IReadOnlyCollection<string>? known = null)
+    {
+        this.composed = composed;
+        _known = known?.Where(value => !string.IsNullOrWhiteSpace(value)).ToList() ?? [];
+        _secrets = ConnectorDeliveryRedaction.RequestSecrets(composed);
+        _secrets.UnionWith(_known);
+    }
 
     public Dictionary<string, string> RequestHeaders { get; private set; } = new();
 
@@ -123,6 +143,9 @@ internal sealed class ConnectorDeliveryDraft(ComposedRequest composed)
         }
     }
 
+    private string WithoutKnown(string url) =>
+        _known.Count == 0 ? url : ConnectorDeliveryRedaction.Scrub(url, _known, url.Length);
+
     public WebhookDelivery ToRow(Connector connector, ConnectorDeliveryContext context, ConnectorCallResult result) => new()
     {
         Id = Guid.NewGuid(),
@@ -134,7 +157,7 @@ internal sealed class ConnectorDeliveryDraft(ComposedRequest composed)
         ConnectorSlug = connector.Slug,
         RequestSlug = context.RequestSlug,
         Method = composed.Ok ? composed.Method : null,
-        Url = WebhookAction.Redact(composed.Ok ? composed.Url : connector.BaseUrl),
+        Url = WithoutKnown(WebhookAction.Redact(composed.Ok ? composed.Url : connector.BaseUrl)),
         RequestHeaders = RequestHeaders,
         RequestsSent = RequestsSent,
         ResponseStatus = result.StatusCode,

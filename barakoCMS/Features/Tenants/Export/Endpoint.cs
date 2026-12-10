@@ -47,7 +47,7 @@ internal sealed class Endpoint(
             ThrowError("handle is not a valid tenant handle.", 400);
         }
 
-        if (await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == handle, ct) is not { } tenant)
+        if (await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == handle, ct) is not { Status: not TenantStatus.Erased } tenant)
         {
             await Send.NotFoundAsync(ct);
             return;
