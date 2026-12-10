@@ -208,6 +208,9 @@ PublishScripts/
 **/[Pp]ackages/*
 # except build/, which is used as an MSBuild target.
 !**/[Pp]ackages/build/
+# except the solution package sources and their tests, which are code and not NuGet output.
+!barakoCMS/Features/Config/Packages/**
+!BarakoCMS.Tests/Features/Config/Packages/**
 # Uncomment if necessary however generally it will be regenerated when needed
 #!**/[Pp]ackages/repositories.config
 # NuGet v3's project.json files produces more ignorable files

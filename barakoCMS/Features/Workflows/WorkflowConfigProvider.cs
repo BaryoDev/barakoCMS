@@ -451,6 +451,7 @@ internal sealed class WorkflowConfigProvider(
             {
                 Key = name, Kind = ConfigChangeKind.Create, Desired = document,
                 Summary = $"create workflow '{name}' with {workflow.Actions.Count} actions",
+                Details = Targets(workflow),
             };
         }
 
@@ -467,6 +468,11 @@ internal sealed class WorkflowConfigProvider(
         AddIfChanged(details, "dateSchedule", held.DateSchedule, desired.DateSchedule);
         AddIfChanged(details, "schedule", (held.Schedule, held.ScheduleTimeZone, held.ScheduleCatchUp), (desired.Schedule, desired.ScheduleTimeZone, desired.ScheduleCatchUp));
         AddIfChanged(details, "actions", held.Actions, desired.Actions);
+        if (!ConfigJson.Same(held.Actions, desired.Actions))
+        {
+            details.AddRange(Targets(workflow));
+        }
+
         AddIfChanged(details, "the role notified on failure", held.NotifyRoleOnFailure, desired.NotifyRoleOnFailure);
         AddIfChanged(details, held.Enabled ? "is switched off" : "is switched on", held.Enabled, desired.Enabled);
         details.AddRange(lost.Select(i => $"action {i} changes, so the credential its stored copy held is dropped and has to be set again"));
@@ -477,6 +483,36 @@ internal sealed class WorkflowConfigProvider(
             Desired = document, Summary = $"change workflow '{name}'", Details = details,
         };
     }
+
+    /// <summary>
+    /// The address each action of the workflow sends to, so a plan names where a document would point it.
+    /// An action nested in a branch (a Conditional's then and else, an OnTimeout, a Decision's options)
+    /// and an action's compensation run too, so they are read the way the save checks read them.
+    /// </summary>
+    internal static List<string> Targets(WorkflowDefinition workflow)
+    {
+        var lines = new List<string>();
+        for (var i = 0; i < workflow.Actions.Count; i++)
+        {
+            var action = workflow.Actions[i];
+            AddTargets(lines, $"action {i}", WorkflowSaveRights.Expand(action));
+            if (action.Compensate is { } undo)
+            {
+                AddTargets(lines, $"action {i} compensation",
+                    WorkflowSaveRights.Expand(new WorkflowAction { Type = undo.Type, Parameters = undo.Parameters }));
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>The first action of <paramref name="expanded"/> is the step itself, the rest sit in its branches.</summary>
+    private static void AddTargets(List<string> lines, string label, IEnumerable<WorkflowAction> expanded) =>
+        lines.AddRange(expanded
+            .Select((action, n) => (Label: n == 0 ? label : $"{label}, in a branch", action.Type,
+                Url: action.Parameters.FirstOrDefault(p => string.Equals(p.Key, "Url", StringComparison.OrdinalIgnoreCase)).Value))
+            .Where(a => !string.IsNullOrWhiteSpace(a.Url))
+            .Select(a => $"{a.Label} ({a.Type}) sends to {a.Url}"));
 
     private static void AddIfChanged<T>(List<string> details, string what, T before, T after)
     {

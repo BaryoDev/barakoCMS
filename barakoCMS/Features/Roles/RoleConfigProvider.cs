@@ -202,6 +202,7 @@ internal sealed class RoleConfigProvider(
             {
                 Key = name, Kind = ConfigChangeKind.Create, Desired = document,
                 Summary = $"create role '{name}' with {desired.SystemCapabilities!.Count} capabilities",
+                Details = [.. desired.SystemCapabilities.Select(c => $"grants '{c}'")],
             };
         }
 
