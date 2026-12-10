@@ -3,6 +3,10 @@
 Every new site used to start from an empty schema, and the first hour was retyping the same content
 types. A blueprint is a named set of content type definitions that one call creates in a tenant.
 
+A blueprint creates content types and keeps no record. To set up roles, rules, workflows and
+connectors with the types, and to record which version a tenant runs, use a
+[solution package](solution-packages.md).
+
 ## Listing and applying
 
 ```
