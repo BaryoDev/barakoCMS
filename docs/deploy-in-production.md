@@ -548,20 +548,64 @@ the extensions in the empty database first, the restore stream drops the `CREATE
 
 The database service runs `pgvector/pgvector:pg16` in `docker-compose.yml`, `docker-compose.prod.yml`,
 `docker-compose.hub.yml` and `k8s/03-postgres.yaml`. It is stock Postgres 16 with the pgvector
-extension available, which a later release uses to rank semantic search in the database.
+extension available, which the AI module uses to rank semantic search in the database.
 
 The `postgres-extensions` job installs `vector` as the owner, so the extension exists after the first
 start. It goes in schema `extensions`, which the job creates and owns, not in `public`: from the first
 run `public` belongs to the app role, and an install script run by the owner should not resolve names
 in a schema the app role can write to. The app role gets `USAGE` on `extensions` and no `CREATE`, and
-its `search_path` is unchanged, so the type is `extensions.vector`, which is how slice 2 of #621 refers
-to it. A `vector` someone already installed by hand, in `public` or anywhere else, stays where it is,
+its `search_path` is unchanged, so the type is `extensions.vector`, and the AI module names it with its
+schema in every statement. A `vector` someone already installed by hand, in `public` or anywhere else, stays where it is,
 and the job prints a notice saying so. A schema called `extensions` owned by another role is not used.
 On a plain `postgres` image the job prints a notice that vector search in the database is unavailable
 and completes. The AI module reads `pg_extension` once at start and logs which case it is, at
-information level, and names `pgvector/pgvector:pg16` when it is missing. Semantic search keeps its
-current path and does not use the extension yet, so nothing else changes. A restore drops the `CREATE EXTENSION` lines from the
+information level, and names `pgvector/pgvector:pg16` when it is missing. A restore drops the `CREATE EXTENSION` lines from the
 dump and relies on this job to create `vector`, so run the job before the restore (`scripts/restore-db.sh` does).
+
+### Semantic search in the database
+
+With `vector` 0.8.0 or later installed and `Modules:AI:Enabled` on, the AI module prepares the database
+in the background after the host is up. The host answers `/health` before it starts and is never held
+up by it. Each step is safe to run again, and a node that starts while another one is preparing waits
+for it (a session advisory lock). The waiting node ranks in the application until the first has
+finished.
+
+1. It reads `pg_extension`. With no `vector`, or one older than 0.8.0, it logs why at information
+   level, creates nothing, and semantic search ranks in the application as before. It never runs
+   `CREATE EXTENSION`. The owner job does not run `ALTER EXTENSION vector UPDATE` either, so a database
+   that already had an older `vector` keeps it after the image moves: run that statement as the owner
+   once, then restart.
+2. It creates `barako_ai_embedding_vectors_<N>` in the content schema, where `<N>` is
+   `Modules:AI:EmbeddingDimensions` (default 768), with a primary key on tenant and entry, an index on
+   tenant and type, and on a database that enforces tenancy the same `marten_tenant_isolation` policy
+   as the document tables. There is one table per dimension and it is never altered. A table of that
+   name whose column has another length is left alone, logged, and search stays in the application.
+3. It copies the stored embeddings of that length into the table, a tenant and a batch at a time.
+   Embeddings of another length are counted and logged, not copied. A row that is already there is
+   replaced only when the stored document is newer than it.
+4. From then on search ranks in one statement: the tenant, the type, the model, the cosine distance
+   (at most 0.6, which is a similarity of 0.4), the check that the entry is still Published and Public,
+   and the limit, with entries at the same distance in id order. The ranking is exact: every visible
+   entry of the tenant and type is a candidate, so a type that is a small part of a large table gets the
+   same answer it would get alone. The cost of a search grows with the number of embeddings the tenant
+   has for that type. No approximate index is built in this release.
+
+`POST /api/ai/index/{type}` still writes the `ContentEmbedding` document and also writes the row, in
+the same save, so a host without the extension loses nothing. A vector whose length is not
+`EmbeddingDimensions` is stored as a document only, and the log says so once per request.
+
+A host whose model makes vectors of another length than the setting (the default is 768) keeps working
+as it did before: a search with a query of that length is ranked in the application from the stored
+documents, and indexing stores them. It does not use the table until you set
+`Modules:AI:EmbeddingDimensions` to the model's length and restart. That is enough: the copy in step 3
+takes the stored documents of that length, so nothing is indexed again. Index a type again only when the
+embedding model changed, because the stored vectors are the old model's. A search of a type whose
+vectors are of another model, with the same length, answers 409 and says to reindex.
+
+The table has a vector column, and `pg_dump` and the restore carry it.
+`scripts/restore-check.sh` restores a database with one. The `db-assert` and `db-migrate` commands do
+not know the table: they work from the tables the host declares, and the module makes this one itself
+when it starts, so a clean `db-assert` says nothing about it and `--status` never lists it.
 
 The data directory and the Postgres major version are the same, so an existing volume starts as
 before. The image is Debian based where the old one was Alpine, and the `postgres` user is uid 999

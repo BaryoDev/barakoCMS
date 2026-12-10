@@ -6,7 +6,7 @@ using Xunit;
 namespace BarakoCMS.Tests;
 
 /// <summary>
-/// The AI module's start check (issue #621) says whether pgvector is installed. The query result is
+/// The AI module's start check (issue #621) logs whether pgvector is installed. The query result is
 /// faked here; <c>DbAppRoleScriptTests</c> runs the real query against a database with and without the extension.
 /// </summary>
 public class AiVectorExtensionCheckTests
@@ -44,7 +44,7 @@ public class AiVectorExtensionCheckTests
 
         result.Should().BeFalse();
         var entry = logger.Entries.Should().ContainSingle().Subject;
-        entry.Level.Should().Be(LogLevel.Information, "search does not use the extension yet");
+        entry.Level.Should().Be(LogLevel.Information, "search falls back to ranking in the application without it");
         entry.Message.Should().Contain("unavailable").And.Contain("pgvector/pgvector:pg16").And.Contain("Semantic search keeps its current path");
     }
 

@@ -17733,7 +17733,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/ai/index/{type} \u2014 (re)build the vector index for a content type in the current tenant.\nEmbeds each Published, document-Public entry from its Public fields only. Admin-only, since it drives\nthe embedding backend. Returns how many were indexed vs skipped (skips mean the backend was\nunreachable for that item).",
+        "summary": "POST /api/ai/index/{type} \u2014 (re)build the vector index for a content type in the current tenant.\nEmbeds each Published, document-Public entry from its Public fields only. Admin-only, since it drives\nthe embedding backend. Returns how many were indexed vs skipped (skips mean the backend was\nunreachable for that item).\nEach vector is written as a ContentEmbedding document and, when the database has pgvector, as\na row of the vectors table in the same save.",
         "tags": [
           "AI"
         ]
@@ -26480,7 +26480,7 @@
             "description": "Success"
           }
         },
-        "summary": "GET /api/public/{type}/semantic?q=\u2026&limit=\u2026 \u2014 vector search over a type's index. Embeds the query,\nranks stored vectors by cosine similarity, then re-verifies each candidate is STILL Published and\ndocument-Public before returning it \u2014 so an entry unpublished or hidden since indexing never leaks.\nAnonymous and cacheable; the literal \"semantic\" segment wins over the {slug} route. Takes the\ndelivery list's filter[field][op]=value parameters, applied before ranking.",
+        "summary": "GET /api/public/{type}/semantic?q=\u2026&limit=\u2026 \u2014 vector search over a type's index. Embeds the query,\nranks stored vectors by cosine similarity, then re-verifies each candidate is STILL Published and\ndocument-Public before returning it \u2014 so an entry unpublished or hidden since indexing never leaks.\nWith pgvector the ranking, the tenant filter and that check are one statement in the database\n(VectorSql), and only when VectorSearch is ready. Otherwise the stored\nvectors are read, a bounded number, and ranked in memory as before.\nAnonymous and cacheable; the literal \"semantic\" segment wins over the {slug} route. Takes the\ndelivery list's filter[field][op]=value parameters, applied before ranking.",
         "tags": [
           "AI"
         ]
