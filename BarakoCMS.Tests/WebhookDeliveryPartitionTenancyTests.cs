@@ -116,25 +116,34 @@ public class WebhookDeliveryPartitionTenancyTests(IntegrationTestFixture fixture
 
     /// <summary>
     /// A statement that names a partition as the application role is filtered by that partition's own
-    /// policy: nothing with no tenant set, and only the set tenant's rows with one.
+    /// policy, like any other tenant table: with no tenant set it is refused (the policy reads
+    /// <c>app.tenant_id</c>, as <c>TenantPartitionsTests</c> asserts for an ordinary table), and with a
+    /// tenant set it shows that tenant's rows and no other's.
     /// </summary>
     private static async Task AssertDirectPartitionReadsAreFilteredAsync(NpgsqlConnection connection)
     {
         var today = WebhookDeliveryPartitioning.WindowName(DeliveryTable, DateOnly.FromDateTime(DateTime.UtcNow));
-        var sql = $"select count(*) from public.{today}";
+        var tenants = $"select string_agg(distinct tenant_id, ',') from public.{today}";
 
-        await using (var none = new NpgsqlCommand(sql, connection))
+        var bare = async () =>
         {
-            (await none.ExecuteScalarAsync(Ct)).Should().Be(0L, "no tenant is set, so the partition shows nothing");
-        }
+            await using var command = new NpgsqlCommand(tenants, connection);
+            await command.ExecuteScalarAsync(Ct);
+        };
+        (await bare.Should().ThrowAsync<PostgresException>("the partition's policy reads app.tenant_id, and nothing set it"))
+            .Which.SqlState.Should().Be(PostgresErrorCodes.UndefinedObject);
 
-        await using (var set = new NpgsqlCommand($"select set_config('app.tenant_id', '{TenantA}', false)", connection))
+        foreach (var tenant in new[] { TenantA, TenantB })
         {
-            await set.ExecuteScalarAsync(Ct);
-        }
+            await using (var set = new NpgsqlCommand("select set_config('app.tenant_id', @tenant, false)", connection))
+            {
+                set.Parameters.AddWithValue("tenant", tenant);
+                await set.ExecuteScalarAsync(Ct);
+            }
 
-        await using var own = new NpgsqlCommand(sql, connection);
-        (await own.ExecuteScalarAsync(Ct)).Should().Be(1L, "tenant A has one row today, and tenant B's is not shown");
+            await using var read = new NpgsqlCommand(tenants, connection);
+            (await read.ExecuteScalarAsync(Ct)).Should().Be(tenant, "only the set tenant's row is shown, and not the other tenant's");
+        }
     }
 
     [Fact]
