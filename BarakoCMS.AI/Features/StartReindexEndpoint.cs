@@ -40,7 +40,15 @@ internal sealed class StartReindexEndpoint(IDocumentSession session, IEmbeddingC
             return;
         }
 
-        var type = string.IsNullOrWhiteSpace(req.Type) ? null : req.Type.Trim();
+        if (req.Type is not null && string.IsNullOrWhiteSpace(req.Type))
+        {
+            // A type that is there and blank is most likely an empty variable. Leaving it out is how to ask for every type.
+            AddError(r => r.Type, "The type is empty. Leave it out to reindex every content type.");
+            await Send.ErrorsAsync(400, ct);
+            return;
+        }
+
+        var type = req.Type?.Trim();
         if (type is { Length: > MaxTypeLength })
         {
             AddError(r => r.Type, $"The type is at most {MaxTypeLength} characters.");

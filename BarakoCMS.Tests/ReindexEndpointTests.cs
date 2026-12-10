@@ -320,10 +320,14 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         var unknown = await admin.PostAsync("/api/ai/reindex", Json(new { type = NewType("missing") }), Ct);
         var tooLong = await admin.PostAsync("/api/ai/reindex", Json(new { type = new string('t', 101) }), Ct);
         var broken = await admin.PostAsync("/api/ai/reindex", new StringContent("{", Encoding.UTF8, "application/json"), Ct);
+        var empty = await admin.PostAsync("/api/ai/reindex", Json(new { type = "" }), Ct);
+        var blank = await admin.PostAsync("/api/ai/reindex", Json(new { type = "   " }), Ct);
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
         tooLong.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         broken.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        empty.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a type that is there and empty is not a request for every type");
+        blank.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         await using (var session = store.QuerySession())
         {
             (await session.Query<ReindexJob>().CountAsync(Ct)).Should().Be(0);
