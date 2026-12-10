@@ -248,15 +248,34 @@ internal sealed class TenantExportService(
             TenantExportRunner.TryDeleteDirectory(paths.WorkDirectory(slug, job.Id));
         }
 
-        job.State = TenantExportState.Expired;
-        job.Message = message;
-        job.ExpiresAt = null;
-        job.FinishedAt ??= clock.GetUtcNow();
-        job.UpdatedAt = clock.GetUtcNow();
-        await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
-        session.Store(job);
-        await session.SaveChangesAsync(ct);
-        return job;
+        // The job mapping is optimistic, so a write has to name the version it read. The cancel always wins over a runner:
+        // it reads the stored job again and writes with that version, and does so again if the runner wrote in between.
+        for (var attempt = 0; ; attempt++)
+        {
+            await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
+            var stored = await session.LoadAsync<TenantExportJob>(job.Id, ct);
+            if (stored is null)
+            {
+                return job;
+            }
+
+            var now = clock.GetUtcNow();
+            stored.State = TenantExportState.Expired;
+            stored.Message = message;
+            stored.ExpiresAt = null;
+            stored.FinishedAt ??= now;
+            stored.UpdatedAt = now;
+            session.UpdateExpectedVersion(stored, (await session.MetadataForAsync(stored, ct)).CurrentVersion);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return stored;
+            }
+            catch (Exception e) when (ConcurrencyConflict.Is(e) && attempt < 4)
+            {
+                // The runner saved after this read. Read again and write over it.
+            }
+        }
     }
 
     /// <summary>Opens the archive of a completed job for reading, or null when the file is gone.</summary>

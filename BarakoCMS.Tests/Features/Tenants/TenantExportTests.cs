@@ -141,6 +141,16 @@ public class TenantExportTests : IAsyncLifetime
         return job;
     }
 
+    /// <summary>Moves a job's expiry. The job mapping is optimistic, so the write reads the job first and names the version it read.</summary>
+    private async Task SetExpiryAsync(string slug, Guid jobId, DateTimeOffset expiresAt)
+    {
+        await using var write = Store.LightweightSession(slug);
+        var stored = (await write.LoadAsync<TenantExportJob>(jobId, Ct))!;
+        stored.ExpiresAt = expiresAt;
+        write.UpdateExpectedVersion(stored, (await write.MetadataForAsync(stored, Ct)).CurrentVersion);
+        await write.SaveChangesAsync(Ct);
+    }
+
     private string ArchivePath(string slug, TenantExportJob job) => new TenantExportPaths(_directory).Archive(slug, job.Id);
 
     private static Dictionary<string, byte[]> Unzip(string path)
@@ -779,12 +789,7 @@ public class TenantExportTests : IAsyncLifetime
             (await query.Query<AuditEvent>().AnyAsync(a => a.TenantSlug == slug && a.Action == TenantExportRunner.DownloadedAction, Ct)).Should().BeTrue();
         }
 
-        await using (var write = Store.LightweightSession(slug))
-        {
-            job.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
-            write.Store(job);
-            await write.SaveChangesAsync(Ct);
-        }
+        await SetExpiryAsync(slug, job.Id, DateTimeOffset.UtcNow.AddMinutes(-1));
 
         (await platform.GetAsync($"{routes}/{id}/download", Ct)).StatusCode.Should().Be(HttpStatusCode.Gone);
         File.Exists(ArchivePath(slug, job)).Should().BeFalse("an expired archive is removed");
@@ -799,12 +804,7 @@ public class TenantExportTests : IAsyncLifetime
         var job = await RunToEndAsync(slug);
         File.Exists(ArchivePath(slug, job)).Should().BeTrue();
 
-        await using (var write = Store.LightweightSession(slug))
-        {
-            job.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
-            write.Store(job);
-            await write.SaveChangesAsync(Ct);
-        }
+        await SetExpiryAsync(slug, job.Id, DateTimeOffset.UtcNow.AddMinutes(-5));
 
         var sweep = ActivatorUtilities.CreateInstance<TenantExportSweepService>(Host.Services);
         (await sweep.SweepAsync(Ct)).Should().BeGreaterThan(0);
