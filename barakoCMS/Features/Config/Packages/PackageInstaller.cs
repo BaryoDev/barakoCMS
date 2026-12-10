@@ -51,14 +51,14 @@ internal sealed class PackageInstaller(
         var prepared = await PrepareAsync(document, ct);
         if (prepared.Refusal is not null)
         {
-            return prepared.Refusal;
+            return await RecordRefusalAsync(prepared.Refusal, caller, ct);
         }
 
         var identity = prepared.Identity!;
         if (!string.Equals(expectHash, identity.Hash, StringComparison.OrdinalIgnoreCase))
         {
-            return Refuse(409, identity,
-                $"expectHash does not match this file, whose hash is {identity.Hash}. Nothing was applied. Plan it again, review the plan, then install with the hash the plan returned.");
+            return await RecordRefusalAsync(Refuse(409, identity,
+                $"expectHash does not match this file, whose hash is {identity.Hash}. Nothing was applied. Plan it again, review the plan, then install with the hash the plan returned."), caller, ct);
         }
 
         if (identity.State == PackageStates.Same)
@@ -68,7 +68,7 @@ internal sealed class PackageInstaller(
 
         if (identity.State != PackageStates.None)
         {
-            return Refuse(409, identity, StateMessage(identity.State, prepared.Stored!, prepared.Manifest!));
+            return await RecordRefusalAsync(Refuse(409, identity, StateMessage(identity.State, prepared.Stored!, prepared.Manifest!)), caller, ct);
         }
 
         return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
@@ -80,7 +80,7 @@ internal sealed class PackageInstaller(
     {
         if (await CheckRequirementsAsync(prepared, ct) is { } refused)
         {
-            return refused;
+            return apply ? await RecordRefusalAsync(refused, caller, ct) : refused;
         }
 
         var result = await engine.RunAsync(prepared.Body, caller, apply, allowDestructive: false, ct, beforeCommit);
@@ -127,13 +127,7 @@ internal sealed class PackageInstaller(
 
     private async Task<Prepared> PrepareAsync(JsonElement document, CancellationToken ct)
     {
-        var sections = providers.ToDictionary(p => p.Section, p => p.ExportsByDefault, StringComparer.Ordinal);
-        var (manifest, errors) = PackageManifest.Parse(document, sections);
-        if (manifest is null)
-        {
-            return Prepared.Refused(Refuse(400, null, [.. errors]));
-        }
-
+        // First: text that is not valid Unicode (half of a surrogate pair) throws when the header is read.
         if (!PackageHash.TryCanonical(document, out var canonical))
         {
             return Prepared.Refused(Refuse(400, null, "The file holds text that is not valid Unicode."));
@@ -143,6 +137,13 @@ internal sealed class PackageInstaller(
         if (size > MaxBytes)
         {
             return Prepared.Refused(Refuse(400, null, $"A solution package is at most {MaxBytes / (1024 * 1024)} MiB as compact JSON, and this one is {size} bytes."));
+        }
+
+        var sections = providers.ToDictionary(p => p.Section, p => p.ExportsByDefault, StringComparer.Ordinal);
+        var (manifest, errors) = PackageManifest.Parse(document, sections);
+        if (manifest is null)
+        {
+            return Prepared.Refused(Refuse(400, null, [.. errors]));
         }
 
         var body = WithoutHeader(document);
@@ -212,6 +213,27 @@ internal sealed class PackageInstaller(
                 ["version"] = manifest.Version,
                 ["hash"] = prepared.Identity.Hash,
             }, ct: ct);
+    }
+
+    /// <summary>
+    /// An install refused before the engine ran is recorded the way the engine records a refused apply,
+    /// with the same fields: its status and how many errors it holds, and no value from the file.
+    /// </summary>
+    private async Task<PackageRunResult> RecordRefusalAsync(PackageRunResult result, ConfigCaller caller, CancellationToken ct)
+    {
+        var userId = Guid.TryParse(caller.Principal?.FindFirst("UserId")?.Value, out var id) ? id : (Guid?)null;
+        await AuditLog.RecordAsync(session, tenant.Slug, "config.refused", userId, caller.Principal?.FindFirst("Username")?.Value,
+            metadata: new Dictionary<string, object>
+            {
+                ["status"] = result.StatusCode,
+                ["sections"] = string.Empty,
+                ["errors"] = result.Body.Plan.Errors.Count,
+                ["refusals"] = 0,
+                ["conflicts"] = 0,
+                ["destructive"] = 0,
+            }, ct: ct);
+        await session.SaveChangesAsync(ct);
+        return result;
     }
 
     private static string StateMessage(string state, TenantPackage stored, PackageManifest manifest) => state switch
