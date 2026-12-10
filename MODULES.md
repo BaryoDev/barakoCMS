@@ -304,6 +304,11 @@ does not show that another screen exists. A field `Type` is returned in the fiel
 spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xField`, `series` and
 `totalsFields` on every screen: null and empty lists for a kind that does not use them. Adding the
 members, the kinds and the chart and table parameters does not move `ModuleContract.Version`.
+Each module in the answer also has `consoleRoutePrefix`, the `ConsoleRoutePrefix` the module declared
+(`/api/feature-flags` for Feature Flags), so a console can scope a screen's actions to the module's own
+routes instead of guessing from the first path. It is null when the module declares none, when the
+prefix broke the rules above, when the module is not enabled, and when the caller sees none of the
+module's screens. It is an added response field, so the HTTP contract numbers do not move.
 
 ```csharp
 public string? ConsoleRoutePrefix => "/api/reports";
