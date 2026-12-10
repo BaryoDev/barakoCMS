@@ -98,15 +98,34 @@ public class TestCaseRulesTests
     }
 
     [Fact]
-    public void A_request_that_the_tenant_does_not_have_is_refused_in_given_and_in_expect()
+    public void A_request_has_to_be_named_by_a_slug_in_given_and_in_expect()
     {
         var given = Valid();
-        given.Given!.Responses = new() { ["no-such-request"] = new TestCaseResponse { Status = 200 } };
+        given.Given!.Responses = new() { ["Not A Slug"] = new TestCaseResponse { Status = 200 } };
         var expected = Valid();
-        expected.Expect!.Requests![0]!.Request = "no-such-request";
+        expected.Expect!.Requests![0]!.Request = "Not A Slug";
+        var missing = Valid();
+        missing.Expect!.Requests![0]!.Request = null;
 
-        Refused(Check(given), "given.responses.no-such-request", "no request");
-        Refused(Check(expected), "expect.requests[0].request", "'no-such-request'");
+        Refused(Check(given), "given.responses.Not A Slug", "slug");
+        Refused(Check(expected), "expect.requests[0].request", "slug");
+        Refused(Check(missing), "expect.requests[0].request", "slug");
+    }
+
+    [Fact]
+    public void A_request_the_tenant_does_not_have_is_no_error_and_is_noted_with_the_case_and_the_request()
+    {
+        var body = Valid();
+        body.Given!.Responses = new() { ["gone-request"] = new TestCaseResponse { Status = 200 } };
+        body.Expect!.Requests = [new ExpectedRequest { Request = "other-gone" }, new ExpectedRequest { Request = "gone-request" }, new ExpectedRequest { Request = "notify-erp" }];
+
+        Check(body).Should().BeEmpty("a request is not part of a config document, so the run of the case fails it");
+        var notes = TestCaseRules.MissingRequestNotes(Key, body, Lookups());
+
+        notes.Should().HaveCount(2, "each missing request once, and the one the tenant has not at all");
+        notes[0].Should().StartWith($"'{Key}': ").And.Contain("'gone-request'").And.Contain("fails when it is run");
+        notes[1].Should().Contain("'other-gone'");
+        TestCaseRules.MissingRequestNotes(Key, Valid(), Lookups()).Should().BeEmpty();
     }
 
     [Fact]

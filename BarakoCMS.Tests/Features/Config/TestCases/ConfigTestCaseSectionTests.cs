@@ -64,10 +64,14 @@ public class ConfigTestCaseSectionTests
         ["tests"] = cases.ToDictionary(c => c.Key, c => c.Body),
     };
 
-    private static string[] SectionErrors(JsonElement plan, string section = "tests") =>
+    private static string[] SectionErrors(JsonElement plan, string section = "tests") => SectionLines(plan, "errors", section);
+
+    private static string[] SectionNotes(JsonElement plan, string section = "tests") => SectionLines(plan, "notes", section);
+
+    private static string[] SectionLines(JsonElement plan, string kind, string section) =>
         plan.GetProperty("sections").EnumerateArray()
             .Where(s => s.GetProperty("section").GetString() == section)
-            .SelectMany(s => s.GetProperty("errors").EnumerateArray())
+            .SelectMany(s => s.GetProperty(kind).EnumerateArray())
             .Select(e => e.GetString()!)
             .ToArray();
 
@@ -171,7 +175,7 @@ public class ConfigTestCaseSectionTests
     [Theory]
     [InlineData("{" + GhostGiven + "," + When + "," + Expect + "}", "given.entries[0].type", "'ghost'")]
     [InlineData("{" + Given + "," + When + "," + """ "expect": { "runs": [ { "workflow": "no-such-flow" } ] } """ + "}", "expect.runs[0].workflow", "'no-such-flow'")]
-    [InlineData("{" + Given + "," + When + "," + """ "expect": { "requests": [ { "request": "no-such-request" } ] } """ + "}", "expect.requests[0].request", "'no-such-request'")]
+    [InlineData("{" + Given + "," + When + "," + """ "expect": { "requests": [ { "request": "Not A Slug" } ] } """ + "}", "expect.requests[0].request", "slug")]
     [InlineData("{" + Given + "," + """ "when": { "event": "teleport", "entry": "t1" } """ + "," + Expect + "}", "when.event", "Known events: save")]
     [InlineData("{" + Given + "," + When + "," + Expect + "," + """ "bogus": 1 """ + "}", "bogus", "no such field")]
     [InlineData("{" + Given + "," + When + "," + Expect + "," + """ "asUser": "ana" """ + "}", "asUser", "no such field")]
@@ -197,8 +201,8 @@ public class ConfigTestCaseSectionTests
           "expect": { "runs": [ { "workflow": "ticket-flow", "status": "Succeeded" } ], "requests": [ { "request": "notify-erp", "method": "POST" } ] } }
         """;
 
-    private Task SeedWorkflowAndRequestAsync(string tenant) => _callers.StoreInTenantAsync(tenant,
-        new WorkflowDefinition { Id = Guid.NewGuid(), Name = "ticket-flow", TriggerContentType = Ticket, TriggerEvent = "Created" },
+    private Task SeedWorkflowAndRequestAsync(string tenant, Guid? workflowId = null) => _callers.StoreInTenantAsync(tenant,
+        new WorkflowDefinition { Id = workflowId ?? Guid.NewGuid(), Name = "ticket-flow", TriggerContentType = Ticket, TriggerEvent = "Created" },
         new RequestDefinition { Id = Guid.NewGuid(), Name = "Notify", Slug = "notify-erp", ConnectorSlug = "crm" });
 
     [Fact]
@@ -206,28 +210,93 @@ public class ConfigTestCaseSectionTests
     {
         var (tenant, client) = await NewTenantAsync();
         await SeedWorkflowAndRequestAsync(tenant);
+        var document = Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone()));
 
-        var (response, body) = await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone())));
+        var (_, plan) = await PlanAsync(client, document);
+        SectionNotes(plan).Should().BeEmpty("the tenant has the request, so there is nothing to note");
+        var (response, body) = await ApplyAsync(client, document);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
         (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be(CaseKey);
     }
 
     [Fact]
-    public async Task A_workflow_and_a_request_of_another_tenant_do_not_count()
+    public async Task A_workflow_of_another_tenant_does_not_count_and_a_request_of_another_tenant_is_only_noted()
     {
         var (other, _) = await NewTenantAsync();
         await SeedWorkflowAndRequestAsync(other);
         var (tenant, client) = await NewTenantAsync();
+        var document = Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone()));
 
-        var (response, body) = await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone())));
+        var (response, body) = await ApplyAsync(client, document);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
-        var errors = SectionErrors(body);
-        errors.Should().Contain(e => e.Contains("given.responses.notify-erp"));
-        errors.Should().Contain(e => e.Contains("expect.runs[0].workflow"));
-        errors.Should().Contain(e => e.Contains("expect.requests[0].request"));
+        SectionErrors(body).Should().ContainSingle().Which.Should().StartWith($"'{CaseKey}': expect.runs[0].workflow: ").And.Contain("'ticket-flow'");
         (await StoredAsync(tenant)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_case_naming_a_request_the_tenant_does_not_have_plans_and_applies_and_the_plan_notes_it()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        await _callers.StoreInTenantAsync(tenant, new WorkflowDefinition { Id = Guid.NewGuid(), Name = "ticket-flow", TriggerContentType = Ticket, TriggerEvent = "Created" });
+        var (other, _) = await NewTenantAsync();
+        await _callers.StoreInTenantAsync(other, new RequestDefinition { Id = Guid.NewGuid(), Name = "Notify", Slug = "notify-erp", ConnectorSlug = "crm" });
+        var document = Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone()));
+
+        var (planned, plan) = await PlanAsync(client, document);
+
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        SectionErrors(plan).Should().BeEmpty();
+        Changes(plan).Should().Equal($"tests/{CaseKey} create");
+        SectionNotes(plan).Should().ContainSingle().Which.Should().StartWith($"'{CaseKey}': ").And.Contain("'notify-erp'").And.Contain("fails when it is run");
+        var (applied, body) = await ApplyAsync(client, document);
+        applied.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be(CaseKey);
+    }
+
+    [Fact]
+    public async Task A_request_that_was_deleted_is_noted_as_missing_and_one_that_is_live_is_not()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        await _callers.StoreInTenantAsync(tenant,
+            new RequestDefinition { Id = Guid.NewGuid(), Name = "Old", Slug = "old-request", ConnectorSlug = "crm", DeletedAt = DateTime.UtcNow },
+            new RequestDefinition { Id = Guid.NewGuid(), Name = "Live", Slug = "live-request", ConnectorSlug = "crm" });
+        var json = """
+            { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ], "responses": { "old-request": { "status": 200 } } },
+              "when": { "event": "save", "entry": "t1" },
+              "expect": { "requests": [ { "request": "old-request" }, { "request": "live-request" } ] } }
+            """;
+
+        var (planned, plan) = await PlanAsync(client, Tests((CaseKey, JsonDocument.Parse(json).RootElement.Clone())));
+
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        SectionErrors(plan).Should().BeEmpty();
+        SectionNotes(plan).Should().ContainSingle().Which.Should().Contain("'old-request'").And.Contain("deleted");
+    }
+
+    [Fact]
+    public async Task A_tenant_export_holding_a_case_that_names_a_request_applies_in_an_empty_tenant()
+    {
+        var (source, sourceClient) = await NewTenantAsync();
+        await _callers.StoreInTenantAsync(source, new RequestDefinition { Id = Guid.NewGuid(), Name = "Notify", Slug = "notify-erp", ConnectorSlug = "crm" });
+        var json = """
+            { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ], "responses": { "notify-erp": { "status": 200 } } },
+              "when": { "event": "save", "entry": "t1" },
+              "expect": { "requests": [ { "request": "notify-erp", "method": "POST" } ] } }
+            """;
+        (await ApplyAsync(sourceClient, Tests((CaseKey, JsonDocument.Parse(json).RootElement.Clone())))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var (_, exported) = await ExportAsync(sourceClient, "contentTypes,tests");
+        var (target, targetClient) = await NewTenantAsync(withTicket: false);
+
+        var (planned, plan) = await PlanAsync(targetClient, exported);
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        SectionErrors(plan).Should().BeEmpty("the empty tenant has no request, and a request is not part of a config document");
+        SectionNotes(plan).Should().ContainSingle().Which.Should().Contain("'notify-erp'");
+
+        var (applied, body) = await ApplyAsync(targetClient, exported);
+        applied.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        (await StoredAsync(target)).Should().ContainSingle().Which.Key.Should().Be(CaseKey);
     }
 
     [Fact]
@@ -375,7 +444,7 @@ public class ConfigTestCaseSectionTests
     }
 
     [Fact]
-    public async Task A_solution_package_may_carry_cases_and_install_stores_them()
+    public async Task A_solution_package_may_carry_a_case_that_names_a_request_the_tenant_lacks_and_install_stores_it()
     {
         var (tenant, client) = await NewTenantAsync(withTicket: false);
         var type = TestNames.Compact("package");
@@ -387,7 +456,7 @@ public class ConfigTestCaseSectionTests
                 {
                     given = new { entries = new[] { new { @ref = "p1", type } } },
                     when = new { @event = "save", entry = "p1" },
-                    expect = new { none = new[] { "sms" } },
+                    expect = new { requests = new[] { new { request = "notify-erp" } } },
                 },
             }));
 
@@ -458,23 +527,23 @@ public class ConfigTestCaseSectionTests
     public async Task Removing_what_a_stored_case_names_leaves_the_case_and_the_tenants_own_export_is_then_refused_naming_both()
     {
         var (tenant, client) = await NewTenantAsync();
-        await SeedWorkflowAndRequestAsync(tenant);
+        var workflowId = Guid.NewGuid();
+        await SeedWorkflowAndRequestAsync(tenant, workflowId);
         (await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone())))).Response
             .StatusCode.Should().Be(HttpStatusCode.OK);
         var (_, whole) = await ExportAsync(client, "tests");
         (await PlanAsync(client, whole)).Response.StatusCode.Should().Be(HttpStatusCode.OK, "the control: before the removal the export applies");
 
-        var removed = await client.DeleteAsync("/api/requests/notify-erp", Ct);
-        removed.StatusCode.Should().Be(HttpStatusCode.NoContent, await removed.Content.ReadAsStringAsync(Ct));
+        var removed = await client.DeleteAsync($"/api/workflows/{workflowId}", Ct);
+        removed.IsSuccessStatusCode.Should().BeTrue(await removed.Content.ReadAsStringAsync(Ct));
 
-        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be(CaseKey, "removing the request does not touch the case");
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be(CaseKey, "removing the workflow does not touch the case");
         var (_, export) = await ExportAsync(client, "tests");
         export.GetProperty("tests").TryGetProperty(CaseKey, out _).Should().BeTrue();
         var (planned, plan) = await PlanAsync(client, export);
         planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
-        var errors = SectionErrors(plan);
-        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': given.responses.notify-erp: ") && e.Contains("no request"));
-        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': expect.requests[0].request: ") && e.Contains("'notify-erp'"));
+        SectionErrors(plan).Should().ContainSingle().Which.Should()
+            .StartWith($"'{CaseKey}': expect.runs[0].workflow: ").And.Contain("'ticket-flow'").And.Contain("no workflow");
         (await ApplyAsync(client, export)).Response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var (_, withoutCase) = await PlanAsync(client, new { version = 1, tests = new Dictionary<string, object>() });
@@ -527,6 +596,28 @@ public class ConfigTestCaseSectionTests
         wide.Errors.Should().ContainSingle().Which.Should().Contain("given.entries").And.Contain("at most 1");
         fine.Errors.Should().BeEmpty();
         fine.Changes.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task The_notes_for_missing_requests_are_cut_at_fifty_and_the_last_one_counts_the_rest()
+    {
+        var (tenant, _) = await NewTenantAsync();
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(tenant);
+        var provider = new TestCaseConfigProvider(session, new ConfigurationBuilder().Build());
+        var desired = Enumerable.Range(0, 55).ToDictionary(
+            i => $"case-{i:00}",
+            i => JsonDocument.Parse($$"""
+                { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ] }, "when": { "event": "save", "entry": "t1" },
+                  "expect": { "requests": [ { "request": "gone-{{i}}" } ] } }
+                """).RootElement.Clone());
+
+        var plan = await provider.PlanAsync(desired, ConfigCaller.System, Ct);
+
+        plan.Errors.Should().BeEmpty();
+        plan.Notes.Should().HaveCount(51);
+        plan.Notes[0].Should().StartWith("'case-00': ");
+        plan.Notes[50].Should().Be("5 more missing requests are not listed.");
     }
 
     [Fact]
