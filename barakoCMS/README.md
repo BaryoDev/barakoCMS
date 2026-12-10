@@ -59,6 +59,7 @@ For module authors:
 | `BarakoCMS.Abstractions` | The module contract, models, events and service interfaces, without the core |
 | `BarakoCMS.Testing` | A test host: the core over a Testcontainers PostgreSQL with your module registered |
 | `BarakoCMS.Templates` | `dotnet new barakocms-module`, a module and its test project |
+| `BarakoCMS.Service.Conformance` | A conformance pack for a service that receives `Publish` messages, with no barakoCMS dependency |
 
 ## Documentation
 
