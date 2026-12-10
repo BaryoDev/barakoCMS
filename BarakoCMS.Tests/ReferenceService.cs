@@ -90,7 +90,10 @@ internal sealed class ReferenceService : IAsyncDisposable
         };
 
         ReferenceService? service = null;
-        app.MapPost("/messages", async (HttpContext context) => Results.StatusCode(await service!.HandleAsync(context)));
+        app.MapPost("/messages", async (HttpContext context) =>
+        {
+            context.Response.StatusCode = await service!.HandleAsync(context);
+        });
         await app.StartAsync();
 
         service = new ReferenceService(app, defect, sinkClient, new HttpClient { BaseAddress = new Uri(app.Urls.First()) });
