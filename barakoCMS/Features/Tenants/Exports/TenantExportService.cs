@@ -269,7 +269,15 @@ internal sealed class TenantExportService(
         }
 
         var path = new TenantExportPaths(options.Directory!).Archive(slug, job.Id);
-        return File.Exists(path) ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true) : null;
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Removed by a DELETE or the sweep after the job was read, which is the same answer as a file that is gone.
+            return null;
+        }
     }
 
     /// <summary>Records a download in the exported tenant's audit.</summary>
