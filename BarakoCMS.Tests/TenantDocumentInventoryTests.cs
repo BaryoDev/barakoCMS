@@ -178,6 +178,20 @@ public class TenantDocumentInventoryTests
             "a policy for a name the walker does not count is a typo, and would leave the real source with none");
     }
 
+    [Fact]
+    public void A_source_with_no_export_policy_is_listed_so_the_test_above_would_fail()
+    {
+        var inventory = Built.Value.Inventory;
+        var first = inventory.Sources.First(s => inventory.ExportPolicyOf(s) is not null);
+        var without = inventory with
+        {
+            ExportPolicies = inventory.ExportPolicies!.Where(p => p.Key != first.Name).ToDictionary(p => p.Key, p => p.Value),
+        };
+
+        inventory.SourcesWithoutExportPolicy.Should().NotContain(first.Name);
+        without.SourcesWithoutExportPolicy.Should().Equal(first.Name, "a source whose policy is missing is what the export refuses on");
+    }
+
     /// <summary>
     /// Property names that look like a secret, a hash of one or key material. Matched on the declared name only, so the test is a
     /// tripwire for a new property and not a proof: values inside a dictionary, a free text body or a branch kept in a string

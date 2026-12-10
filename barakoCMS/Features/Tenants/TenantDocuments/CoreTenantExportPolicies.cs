@@ -84,6 +84,8 @@ internal static class CoreTenantExportPolicies
     private static void DeclareAccess(TenantDocumentCatalog catalog)
     {
         Include<Role>(catalog);
+        // Name, description, member and role ids and the parent. Nothing a credential, and the ids are the tenant's own.
+        Include<UserGroup>(catalog);
         Include<Tenant>(catalog);
         Include<TenantDomain>(catalog, nameof(TenantDomain.Token));
         Include<ServicePrincipal>(catalog);
