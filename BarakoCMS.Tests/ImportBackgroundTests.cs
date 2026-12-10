@@ -702,20 +702,27 @@ public class ImportBackgroundTests
         var handler = HandlerFor(FaultHost().Services, ("Jobs:MaxAttempts", attempts.ToString()));
         var command = new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id };
 
-        for (var attempt = 1; attempt <= attempts; attempt++)
+        try
         {
-            var run = async () => await handler.ExecuteAsync(command, Ct);
-            await run.Should().ThrowAsync<System.Data.Common.DbException>();
-
-            var current = await LoadJobAsync(job.Id);
-            current.Created.Should().Be(attempt * batch, "each run committed one batch before it failed");
-            if (attempt < attempts)
+            for (var attempt = 1; attempt <= attempts; attempt++)
             {
-                current.FailedRuns.Should().Be(attempt, "a committed batch does not clear the count the queue is also keeping");
-            }
+                var run = async () => await handler.ExecuteAsync(command, Ct);
+                await run.Should().ThrowAsync<System.Data.Common.DbException>();
 
-            current.State.Should().Be(
-                attempt < attempts ? ImportJobState.Running : ImportJobState.Failed, "the queue gives up on the last failure");
+                var current = await LoadJobAsync(job.Id);
+                current.Created.Should().Be(attempt * batch, "each run committed one batch before it failed");
+                if (attempt < attempts)
+                {
+                    current.FailedRuns.Should().Be(attempt, "a committed batch does not clear the count the queue is also keeping");
+                }
+
+                current.State.Should().Be(
+                    attempt < attempts ? ImportJobState.Running : ImportJobState.Failed, "the queue gives up on the last failure");
+            }
+        }
+        finally
+        {
+            ArmFlaky([]);
         }
 
         var failed = await LoadJobAsync(job.Id);
@@ -792,15 +799,51 @@ public class ImportBackgroundTests
         ArmLease(lease);
         var handler = HandlerFor(FaultHost().Services);
 
-        var run = async () => await handler.ExecuteAsync(
-            new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
+        try
+        {
+            var run = async () => await handler.ExecuteAsync(
+                new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
 
-        await run.Should().ThrowAsync<OperationCanceledException>("the queue counts a cancelled run as a failed attempt");
+            await run.Should().ThrowAsync<OperationCanceledException>("the queue counts a cancelled run as a failed attempt");
+        }
+        finally
+        {
+            ArmLease(null);
+        }
+
         var noted = await LoadJobAsync(job.Id);
         noted.FailedRuns.Should().Be(1, "the job counts the attempt the queue counted");
         noted.Message.Should().Be(ImportRunner.TimeoutMessage);
         noted.State.Should().NotBe(ImportJobState.Failed, "the queue has attempts left");
         noted.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_run_that_fails_with_another_exception_after_the_lease_ran_out_is_still_noted_with_the_retry_message()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 3, csv: "Name,Text\nleasefault,a\ntitle 2,b\ntitle 3,c\n");
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        ArmLease(lease);
+        var handler = HandlerFor(FaultHost().Services);
+
+        try
+        {
+            var run = async () => await handler.ExecuteAsync(
+                new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
+
+            await run.Should().ThrowAsync<System.Data.Common.DbException>("the queue gets the run's own exception");
+        }
+        finally
+        {
+            ArmLease(null);
+        }
+
+        lease.IsCancellationRequested.Should().BeTrue("the lease ran out before the fault");
+        var noted = await LoadJobAsync(job.Id);
+        noted.FailedRuns.Should().Be(1, "the queue counts every failure, whatever the exception, so the job does too");
+        noted.Message.Should().Be(ImportRunner.RetryMessage, "this was not a run past its time limit");
+        noted.State.Should().NotBe(ImportJobState.Failed);
     }
 
     [Fact]
@@ -1192,6 +1235,11 @@ public class ImportBackgroundTests
                 await CancelLeaseAsync(ct);
             }
 
+            if (title == "leasefault")
+            {
+                await CancelLeaseAsync(CancellationToken.None, then: new BatchFault());
+            }
+
             if (title.StartsWith("slow", StringComparison.Ordinal))
             {
                 await Task.Delay(8, ct);
@@ -1229,8 +1277,11 @@ public class ImportBackgroundTests
         }
     }
 
-    /// <summary>The row titled "lease" cancels this token and then waits on its own, as a run past its lease does.</summary>
-    private static void ArmLease(CancellationTokenSource lease)
+    /// <summary>
+    /// The row titled "lease" cancels this token and then waits on its own, as a run past its lease does. The row
+    /// titled "leasefault" cancels it and then throws <see cref="BatchFault"/>, as a database that fails at the lease does.
+    /// </summary>
+    private static void ArmLease(CancellationTokenSource? lease)
     {
         lock (FlakyGate)
         {
@@ -1238,7 +1289,7 @@ public class ImportBackgroundTests
         }
     }
 
-    private static async Task CancelLeaseAsync(CancellationToken ct)
+    private static async Task CancelLeaseAsync(CancellationToken ct, Exception? then = null)
     {
         CancellationTokenSource? lease;
         lock (FlakyGate)
@@ -1249,6 +1300,11 @@ public class ImportBackgroundTests
         if (lease is not null)
         {
             await lease.CancelAsync();
+        }
+
+        if (then is not null)
+        {
+            throw then;
         }
 
         await Task.Delay(Timeout.Infinite, ct);
@@ -1263,10 +1319,15 @@ public class ImportBackgroundTests
     private ImportJobCommandHandler HandlerFor(
         IServiceScopeFactory scopes, IConfiguration host, (string Key, string Value)[] settings)
     {
-        var config = new ConfigurationBuilder()
-            .AddConfiguration(host)
-            .AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value))
-            .Build();
+        // The test host's lease is five seconds, so a slice is two and a slow batch would end a run early and queue its
+        // successor. The handler is called directly here, so the lease it reads only sets the slice.
+        var values = new Dictionary<string, string?> { ["Jobs:LeaseSeconds"] = "600" };
+        foreach (var (key, value) in settings)
+        {
+            values[key] = value;
+        }
+
+        var config = new ConfigurationBuilder().AddConfiguration(host).AddInMemoryCollection(values).Build();
         return new ImportJobCommandHandler(scopes, Store, config, NullLogger<ImportJobCommandHandler>.Instance);
     }
 
