@@ -403,21 +403,29 @@ public class TenantExportTests : IAsyncLifetime
         Discrepancies(manifest, counts, audit, jobs).Should().BeEmpty(
             "every source the walker counts is either written with its row count or named under notExported with it");
 
-        // The same count taken from the bytes of the zip and not from the numbers the manifest states.
+        // The same count taken from the bytes of the zip and not from the numbers the manifest states: for each source,
+        // the lines of the entries the manifest names for it, which for the members is members.ndjson and not a data folder.
         var entries = Unzip(ArchivePath(slug, job));
+        var written = manifest.GetProperty("sources").EnumerateArray().Where(s => s.GetProperty("parts").GetArrayLength() > 0).ToList();
         List<string> LineGaps(Dictionary<string, byte[]> zip) =>
         [
-            .. manifest.GetProperty("sources").EnumerateArray()
-                .Where(s => s.GetProperty("parts").GetArrayLength() > 0)
-                .Select(s => s.GetProperty("name").GetString()!)
-                .Select(name => (Name: name, Actual: zip.Where(e => e.Key.StartsWith($"data/{TenantExportPaths.SourceFolder(name)}/")).Sum(e => (long)Lines(e.Value).Count()),
-                    Expected: counts.Counts.Single(c => c.Name == name).Rows
-                        - (name == typeof(AuditEvent).FullName ? audit : 0) - (name == typeof(TenantExportJob).FullName ? jobs : 0)))
+            .. written
+                .Select(s => (Name: s.GetProperty("name").GetString()!, Paths: s.GetProperty("parts").EnumerateArray().Select(p => p.GetProperty("path").GetString()!).ToList()))
+                .Select(x => (x.Name, x.Paths, Actual: x.Paths.Sum(path => zip.TryGetValue(path, out var bytes) ? (long)Lines(bytes).Count() : 0),
+                    Expected: counts.Counts.Single(c => c.Name == x.Name).Rows
+                        - (x.Name == typeof(AuditEvent).FullName ? audit : 0) - (x.Name == typeof(TenantExportJob).FullName ? jobs : 0)))
                 .Where(x => x.Actual != x.Expected)
                 .Select(x => $"{x.Name}: {x.Actual} lines in the zip, {x.Expected} rows counted"),
         ];
 
         LineGaps(entries).Should().BeEmpty("every row the walker counts is a line in the zip");
+        var members = written.Single(s => s.GetProperty("name").GetString() == typeof(Membership).FullName);
+        members.GetProperty("parts")[0].GetProperty("path").GetString().Should().Be("members.ndjson");
+        Lines(entries["members.ndjson"]).Should().HaveCount(3, "the tenant holds three memberships and each is one line");
+
+        // Nothing is written where the check above does not look: every entry but the manifest and the file bytes is named by a source.
+        var named = written.SelectMany(s => s.GetProperty("parts").EnumerateArray()).Select(p => p.GetProperty("path").GetString()!).ToHashSet();
+        entries.Keys.Where(k => k != "manifest.json" && !k.StartsWith("files/")).Should().BeSubsetOf(named, "an entry no source names is a row nobody counted");
 
         // Red: the same check on a zip that lost one part names the source.
         var lost = entries.Keys.First(k => k.StartsWith($"data/{TenantExportPaths.SourceFolder(typeof(Content).FullName!)}/"));
