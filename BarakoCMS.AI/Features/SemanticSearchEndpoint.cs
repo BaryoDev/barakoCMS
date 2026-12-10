@@ -211,7 +211,7 @@ public class SemanticSearchEndpoint(
 
             return new Reads(ReadStatus.Done, matched, Scanned: await ReadEmbeddingsAsync(limited, search.Type, matched, scanLimit, ct));
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested && RanOutOfTime(ex))
+        catch (Exception ex) when (RanOutOfTime(ex, ct))
         {
             // Neither the exception nor its message is logged: Marten puts the statement and its values in it.
             Logger.LogWarning(
@@ -255,11 +255,18 @@ public class SemanticSearchEndpoint(
     /// on Npgsql 9: the server ended the statement (<c>57014</c>, not under a cancellation), or Npgsql gave up
     /// waiting for the reply (<c>Exception while reading from stream</c> around <c>Timeout during reading
     /// attempt</c>, which Marten wraps). A full connection pool, a failed connect and a cancelled request carry
-    /// a <see cref="TimeoutException"/> or a 57014 too and are not this. The caller checks first that the client
-    /// has not gone.
+    /// a <see cref="TimeoutException"/> or a 57014 too and are not this. A server that accepts the connection and
+    /// never answers its startup gives the second shape, so it counts. Never true once <paramref name="ct"/> is
+    /// cancelled: a client that left while a connection was starting up gets the second shape too, with no
+    /// cancellation anywhere in the chain.
     /// </summary>
-    internal static bool RanOutOfTime(Exception exception)
+    internal static bool RanOutOfTime(Exception exception, CancellationToken ct)
     {
+        if (ct.IsCancellationRequested)
+        {
+            return false;
+        }
+
         for (var e = exception; e is not null; e = e.InnerException)
         {
             switch (e)

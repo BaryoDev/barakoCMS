@@ -97,6 +97,12 @@ internal sealed class SemanticRankingGate : IDisposable
     /// </summary>
     public async Task<Place?> TryEnterAsync(string tenant, CancellationToken ct)
     {
+        // Both limits off: nothing to wait for, so no timer and no linked token.
+        if (_tenants is null && _processLimiter is null)
+        {
+            return new Place(null, null);
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (_wait > TimeSpan.Zero)
         {
@@ -131,6 +137,11 @@ internal sealed class SemanticRankingGate : IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            return null;
+        }
+        catch (ObjectDisposedException)
+        {
+            // The host is stopping and the limiters are gone: answered like a search with no place, not a 500.
             return null;
         }
         finally
