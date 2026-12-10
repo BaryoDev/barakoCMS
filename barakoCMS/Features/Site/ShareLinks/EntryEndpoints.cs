@@ -93,7 +93,7 @@ internal sealed class CreateEntryShareLinkValidator : Validator<CreateEntryShare
 
         RuleFor(x => x.Path)
             .Must(EntryShareLinks.IsSitePath)
-            .WithMessage($"path must start with / and hold no empty, . or .. segment and no whitespace, backslash, ?, # or %, in at most {EntryShareLinks.MaxPathLength} characters.")
+            .WithMessage($"path must start with / and hold no empty, . or .. segment and no whitespace, control or invisible (format) character, backslash, ?, # or %, in at most {EntryShareLinks.MaxPathLength} characters.")
             .When(x => x.Path is not null);
     }
 }
