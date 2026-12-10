@@ -1,1 +1,1 @@
-Microsoft.Bcl.Cryptography, which core and its modules get through Microsoft.IdentityModel.Tokens, is pinned to 10.0.16 for GHSA-jhxf-6qff-p2jg (High, denial of service). The package asked for 10.0.2.
+- **Microsoft.Bcl.Cryptography 10.0.2 carried GHSA-jhxf-6qff-p2jg (High, denial of service).** Core and its modules get it through Microsoft.IdentityModel.Tokens; it is now pinned to 10.0.16, the fixed version.
