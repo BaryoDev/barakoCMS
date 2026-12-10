@@ -183,14 +183,16 @@ entries of a type or of the tenant in the background and keeps its jobs in `mt_d
 (`migrations/6.0.0/ai-reindex-jobs.sql`, made by `db-migrate`). See
 [Semantic search in the database](deploy-in-production.md#semantic-search-in-the-database).
 
-**Semantic search has a time limit and a limit on how many run at once.** The database ranking stops
-after `Modules:AI:SemanticSearchTimeoutSeconds` (default 5, where the connection string allowed 30), and
-a search past it answers 503 with `Retry-After`. At most 2 searches of one tenant and 8 in the process
-(`SemanticSearchMaxConcurrentPerTenant`, `SemanticSearchMaxConcurrent`) may run at once, and the next
-answers 429 with `Retry-After` before any model call. What a search that runs returns does not change.
-The AI module's HTTP contract moves from 3 to 4 for the two new answers. If a type takes more than 5
-seconds to rank, raise the time setting. See
-[Limits on semantic search](deploy-in-production.md#limits-on-semantic-search).
+**A semantic search that reaches the command timeout answers 503, and the route has opt-in limits.** A
+database read of a search that reaches the connection string's command timeout (30 seconds unless it
+says otherwise) now answers 503 with `Retry-After` where it answered 500. Four settings are new and change
+nothing until set: `Modules:AI:SemanticSearchTimeoutSeconds` shortens that timeout for these reads, and
+`SemanticSearchMaxConcurrentPerTenant` and `SemanticSearchMaxConcurrent` (0 is off) limit how many searches
+read the database at once. With a limit on, a search waits up to `SemanticSearchQueueSeconds` for a place and then answers
+429 with `Retry-After`. The AI module's HTTP contract moves from 3 to 4. What a search that runs returns does
+not change. A site that treats a refused search as no results should retry after `Retry-After`. For a
+public site the advised values are 4 per tenant, 8 for the process and a time limit of 5 seconds for a large
+type. See [Limits on semantic search](deploy-in-production.md#limits-on-semantic-search).
 
 **A step that resumes on a callback needs an https URL
 ([#1268](https://github.com/BaryoDev/barakoCMS/issues/1268)).** No 5.x release runs `ResumeOn` on a

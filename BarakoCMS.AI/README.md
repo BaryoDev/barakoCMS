@@ -107,13 +107,26 @@ repository.
   a lot of indexed content. The address is the real client only when `ForwardedHeaders:Enabled` is on and
   the proxy is named. Behind a proxy with it off, every visitor shares one address and so one bucket of 60
   a minute for the whole site.
-- **Time.** `SemanticSearchTimeoutSeconds`, default 5, is the most one ranking statement may run. A search
-  past it is cancelled in the database and answers 503 with `Retry-After: 30`. Nothing is cached.
-- **Concurrency.** `SemanticSearchMaxConcurrentPerTenant` (default 2) and `SemanticSearchMaxConcurrent`
-  (default 8) are how many searches may be embedding or ranking in the database at once, for one tenant and
-  for the process. Another search answers 429 with `Retry-After: 1` at once, with no queue and before the
-  embedding call. The numbers are per process, not per cluster. A host ranking in the application takes no
-  place, since that path reads a bounded number of rows.
+- **Time.** `SemanticSearchTimeoutSeconds` is not set by default, so the database reads of a search run
+  with the connection string's command timeout (30 seconds unless it says otherwise). Set it, 1 to 300,
+  to shorten that for these reads only. A read that reaches the command timeout, set or not, is cancelled
+  in the database and the search answers 503 with `Retry-After: 30`. Nothing is cached. A full connection
+  pool or a failed connect is not a timeout of this kind and answers 500, as before.
+- **Concurrency.** `SemanticSearchMaxConcurrentPerTenant` and `SemanticSearchMaxConcurrent` are how many
+  searches may read the database at once, for one tenant and for the process. Both are 0 by default, which
+  is off. A search holds a place only while it reads the database after its embedding call (the filter
+  read, the ranking and the check for a stale index, or on a host without pgvector the read of the stored
+  vectors). It waits for a place up to `SemanticSearchQueueSeconds` (default 2, 0 to 30, 0 refuses at
+  once), oldest first, with room for four times the number of places. A full queue or an ended wait
+  answers 429 with `Retry-After: 1`. Before the embedding call a search is refused at once when no place is
+  free and the queue is full. That check is advisory and can race, so a search that passes it can still
+  be refused afterwards, having made its call. Otherwise the limits do not bound embedding calls, which
+  only the per-address rate above limits, as before. The numbers are per process, not per cluster. A
+  per-tenant number above the process number acts as the process number, and a tenant at its number
+  refuses its own visitors' searches until one finishes.
+
+For a public site, 4 per tenant and 8 for the process, with a time limit of 5 for a large type, are the
+advised values (see `docs/deploy-in-production.md`).
 
 The cost of one search grows with the number of indexed entries of the type, so a large type is where
 these settings matter. The rate limiter also answers 429, with its own text.

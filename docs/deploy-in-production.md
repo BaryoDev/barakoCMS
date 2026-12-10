@@ -624,21 +624,36 @@ entry of the tenant and type. Three limits bound what one search and many search
   counted separately. The address is the real client only when `ForwardedHeaders:Enabled` is true and the
   proxy is named (see "Client IPs behind Caddy"). Behind a proxy with it off, every visitor has the
   proxy's address and the whole site shares 60 searches a minute.
-- **Time.** `Modules:AI:SemanticSearchTimeoutSeconds`, default 5, is the most one ranking statement may
-  run. It is set on that statement only, in place of the connection string's `Command Timeout` (30
-  seconds by default). Past it the statement is cancelled in the database, the connection goes back to the
-  pool, and the search answers 503 with `Retry-After: 30` and a fixed message. The host logs one warning
-  with the tenant and the type. Nothing is cached. A client that disconnects first cancels the statement
-  the same way and is not counted as a timeout.
-- **Concurrency.** `Modules:AI:SemanticSearchMaxConcurrentPerTenant` (default 2) and
-  `Modules:AI:SemanticSearchMaxConcurrent` (default 8) are how many searches may be embedding or ranking
-  in the database at once, for one tenant and for the host process. The next search answers 429 with
-  `Retry-After: 1` at once, before the embedding call and without a queue. The numbers count per process,
-  so each instance has its own. A host that ranks in the application takes no place.
+- **Time.** `Modules:AI:SemanticSearchTimeoutSeconds` is not set by default, so the database reads of a
+  search (the filter read, the ranking and the check for a stale index) run with the connection string's
+  `Command Timeout`, 30 seconds by default. Set it, 1 to 300, to shorten that for these reads only. A read
+  that reaches the command timeout, set or not, is cancelled in the database, the connection goes back to
+  the pool, and the search answers 503 with `Retry-After: 30` and a fixed message. Before 6.0 that was a
+  500. The host logs one warning with the tenant and the type. Nothing is cached. A client that
+  disconnects first cancels the statement the same way and is not counted as a timeout. A full pool or a
+  failed connect is not reported this way and still answers 500.
+- **Concurrency.** `Modules:AI:SemanticSearchMaxConcurrentPerTenant` and `Modules:AI:SemanticSearchMaxConcurrent`
+  are how many searches may read the database at once, for one tenant and for the host process. Both are
+  0 by default, which is off, so a host that sets nothing behaves as it did. A search holds a place only
+  while it reads the database after its embedding call, not during the call and not while the response is
+  written. A host without pgvector takes a place for its reads too. A search waits for a place up to
+  `Modules:AI:SemanticSearchQueueSeconds` (default 2, 0 to 30, 0 refuses at once), oldest first, with room
+  for four times the number of places. A full queue or an ended wait answers 429 with `Retry-After: 1`.
+  The numbers count per process, so each instance has its own. A per-tenant number above the process
+  number acts as the process number. A tenant at its number refuses its own visitors' searches until one
+  finishes.
 
-The cost of a search grows with the number of indexed entries of the type, and the time limit is what
-stops one that has grown too slow. If searches start answering 503, the type has outgrown the limit:
-raise the setting only after checking how long the ranking takes on your database.
+A search that finds no place free and the queue full is refused before its embedding call. That check is
+advisory and can race, so a search that passes it can still be refused afterwards, having made its call.
+Embedding calls are otherwise limited only by the per-address rate, as before.
+
+For a public site the advised values are 4 per tenant, 8 for the process, and a time limit of 5 seconds
+for a large type. Searches that wait at the embedding server hold no place, so a slow embedder does not
+use them up.
+
+The cost of a search grows with the number of indexed entries of the type, and the time limit bounds one
+that has grown too slow. If searches answer 503, check how long the ranking takes on your database before
+changing a setting.
 
 The table has a vector column, and `pg_dump` and the restore carry it.
 `scripts/restore-check.sh` restores a database with one. The `db-assert` and `db-migrate` commands do
