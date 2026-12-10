@@ -154,7 +154,8 @@ internal static class VectorTestSupport
     }
 
     /// <summary>A stored embedding document for an entry, as the index endpoint wrote it before this table existed.</summary>
-    public static async Task StoreEmbeddingDocumentAsync(IDocumentStore store, string tenant, Content entry, float[]? vector = null)
+    public static async Task StoreEmbeddingDocumentAsync(
+        IDocumentStore store, string tenant, Content entry, float[]? vector = null, DateTime? updatedAt = null)
     {
         vector ??= (await new FakeEmbeddingClient().EmbedAsync(entry.Data["Body"].ToString()!, Ct))!;
         await using var session = store.LightweightSession(tenant);
@@ -165,7 +166,7 @@ internal static class VectorTestSupport
             Slug = entry.Data["Slug"].ToString(),
             Title = entry.Data["Title"].ToString(),
             Vector = vector,
-            UpdatedAt = DateTime.UtcNow,
+            UpdatedAt = updatedAt ?? DateTime.UtcNow,
         });
         await session.SaveChangesAsync(Ct);
     }

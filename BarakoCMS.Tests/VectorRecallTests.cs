@@ -86,7 +86,21 @@ public class VectorRecallTests(IntegrationTestFixture factory)
 
             await using var session = store.LightweightSession(StorageConstants.DefaultTenantId);
             await session.BeginTransactionAsync(Ct);
-            await session.QueryAsync<int>("select count(*)::int from (select set_config('enable_seqscan', 'off', true), set_config('enable_bitmapscan', 'off', true)) s", Ct);
+            // THIS FORCES THE PLAN. Left to itself the planner serves this statement exactly (the btree and the
+            // primary keys, then a sort), at every size measured up to 200000 rows, and the index is not read.
+            // With sorting off as well only the ordered HNSW scan is left, which is the path the page limit and
+            // the iterative scan setting are for. The plan is read back below, so the test cannot pass without the index.
+            await session.QueryAsync<int>(
+                "select count(*)::int from (select set_config('enable_seqscan', 'off', true), set_config('enable_bitmapscan', 'off', true), "
+                + "set_config('enable_sort', 'off', true)) s", Ct);
+            if (q == 0)
+            {
+                var plan = await session.AdvancedSql.QueryAsync<string>(
+                    "EXPLAIN " + sql.Search(false), Ct, VectorQuery.SearchArguments(session.TenantId, type, model, query, Limit, null));
+                var text = string.Join('\n', plan);
+                text.Should().Contain(sql.HnswIndexName, "the forced plan reads the HNSW index, or this test says nothing about it");
+            }
+
             var hits = await VectorQuery.RankAsync(session, sql, type, model, query, Limit, null, Ct);
 
             hits.Should().HaveCount(Limit, "the type has far more than ten entries and the index scan goes on until the limit is filled");

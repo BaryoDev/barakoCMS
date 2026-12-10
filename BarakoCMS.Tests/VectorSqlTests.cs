@@ -131,6 +131,26 @@ public class VectorSqlTests
     }
 
     [Fact]
+    public void The_copy_replaces_a_row_only_when_the_document_is_newer_and_takes_the_time_from_the_document()
+    {
+        var copy = Sql().BackfillBatch;
+
+        copy.Should().Contain("ON CONFLICT (tenant_id, id) DO UPDATE");
+        copy.Should().Contain("WHERE barako_ai_embedding_vectors_768.updated_at < EXCLUDED.updated_at");
+        copy.Should().Contain("u.data ->> 'UpdatedAt'", "the time is the document's, not the time of the copy");
+        copy.Should().NotContain("now()");
+    }
+
+    [Fact]
+    public void The_tenant_policy_block_alters_the_table_only_when_the_catalog_says_it_has_to()
+    {
+        var policy = Sql().SyncTenantPolicy;
+
+        policy.Should().Contain("IF NOT is_on THEN").And.Contain("IF forced AND NOT is_forced THEN");
+        policy.Should().Contain("IF is_forced THEN").And.Contain("IF is_on THEN");
+    }
+
+    [Fact]
     public void The_index_is_built_without_blocking_writes_and_only_if_it_is_not_there()
     {
         Sql().CreateHnswIndex.Should().Be(

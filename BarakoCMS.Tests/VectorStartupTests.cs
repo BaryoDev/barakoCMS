@@ -353,6 +353,28 @@ public class VectorStartupTests(IntegrationTestFixture factory)
     }
 
     [Fact]
+    public async Task A_row_older_than_its_document_is_replaced_by_the_copy()
+    {
+        await FreshAsync(Connection);
+        var host = Host(factory);
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = "vr-" + Guid.NewGuid().ToString("n")[..8];
+        var entries = await SeedAsync(store, tenant, NewType(), ("solar", Words));
+        await StoreEmbeddingDocumentAsync(store, tenant, entries[0], updatedAt: DateTime.UtcNow.AddMinutes(-10));
+        await StartAsync(host.Services);
+        var changed = new float[Dimensions];
+        changed[0] = 7;
+
+        // Indexed again on a node that was not writing rows: only the document changed.
+        await StoreEmbeddingDocumentAsync(store, tenant, entries[0], changed, DateTime.UtcNow);
+        var search = await StartAsync(host.Services);
+
+        search.Backfill.Converted.Should().BeGreaterThanOrEqualTo(1);
+        (await ScalarAsync<float>(Connection, $"select (embedding::real[])[1] from {Table} where tenant_id = '{tenant}'")).Should().Be(7f,
+            "the document is newer than the row, so the row takes its vector");
+    }
+
+    [Fact]
     public async Task A_row_written_by_indexing_is_not_overwritten_by_a_later_copy_of_the_old_document()
     {
         await FreshAsync(Connection);

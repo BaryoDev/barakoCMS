@@ -245,24 +245,28 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task A_query_vector_of_another_length_than_the_table_is_refused_with_409()
+    public async Task A_query_vector_of_another_length_than_the_table_is_ranked_in_the_application_as_before()
     {
         await FreshAsync(factory.ConnectionString);
-        var host = Host(factory, null, o => o.EmbeddingDimensions = 64);
+        var logger = new CapturingMartenLogger();
+        var host = Host(factory, logger, o => o.EmbeddingDimensions = 64);
         var search = await StartAsync(host.Services);
         search.State.Should().Be(VectorSearchState.Ready);
         var type = NewType();
         await SeedAsync(host.Services.GetRequiredService<IDocumentStore>(), StorageConstants.DefaultTenantId, type, Entries);
+        await IndexAsync(await AdminClientAsync(host, factory), type);
+        var client = host.CreateClient();
+        (await client.GetAsync("/api/public/gate-warmup", Ct)).Dispose();
+        logger.RawCommands.Clear();
 
-        var response = await host.CreateClient().GetAsync(
-            $"/api/public/{type}/semantic?q={Uri.EscapeDataString(Words)}", Ct);
+        var result = await SearchAsync(client, type);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, "the embedder makes 128 values and the table holds 64");
-        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("dimension mismatch");
+        result.Hits.Select(h => h.Slug).Should().Equal(["solar", "wind"], "the embedder makes 128 values, the table holds 64, so the stored documents answer");
+        logger.RawCommands.Should().NotContain(c => c.Sql.Contains("barako_ai_embedding_vectors_64"), "the table is not read for a vector it cannot hold");
     }
 
     [Fact]
-    public async Task A_vector_of_another_length_than_the_table_is_not_stored_and_is_counted_as_skipped()
+    public async Task A_vector_of_another_length_than_the_table_is_stored_as_a_document_and_not_as_a_row()
     {
         await FreshAsync(factory.ConnectionString);
         var host = Host(factory, null, o => o.EmbeddingDimensions = 64);
@@ -275,11 +279,73 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        body.GetProperty("indexed").GetInt32().Should().Be(0);
-        body.GetProperty("skipped").GetInt32().Should().Be(Entries.Length);
+        body.GetProperty("indexed").GetInt32().Should().Be(Entries.Length);
+        body.GetProperty("skipped").GetInt32().Should().Be(0);
         await using var session = host.Services.GetRequiredService<IDocumentStore>().QuerySession();
-        (await session.Query<ContentEmbedding>().CountAsync(e => e.ContentType == type, Ct)).Should().Be(0,
-            "the document is not written either, so the two stay the same");
+        (await session.Query<ContentEmbedding>().CountAsync(e => e.ContentType == type, Ct)).Should().Be(Entries.Length,
+            "the document is stored as it was before the table existed");
+        (await ScalarAsync<long>(factory.ConnectionString,
+            $"select count(*) from public.barako_ai_embedding_vectors_64 where content_type = '{type}'")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_host_on_the_default_dimension_whose_model_makes_another_length_answers_and_indexes_as_before()
+    {
+        // The upgrade case: the default is 768, the model makes 128. Nothing the operator did changed, so nothing may break.
+        await FreshAsync(factory.ConnectionString);
+        var upgraded = Host(factory, null, o => o.EmbeddingDimensions = 768);
+        var before = Host(factory);
+        var search = await StartAsync(upgraded.Services);
+        search.State.Should().Be(VectorSearchState.Ready, "the empty 768 table is made, and it holds nothing of this model");
+        var type = NewType();
+        await SeedAsync(upgraded.Services.GetRequiredService<IDocumentStore>(), StorageConstants.DefaultTenantId, type, Entries);
+
+        (await SearchAsync(upgraded.CreateClient(), type)).Hits.Should().BeEmpty("a type nobody indexed answers 200 and empty, as before");
+        await IndexAsync(await AdminClientAsync(upgraded, factory), type);
+
+        var after = await SearchAsync(upgraded.CreateClient(), type);
+        var expected = await SearchAsync(before.CreateClient(), type);
+        after.Hits.Should().NotBeEmpty();
+        after.Hits.Select(h => h.Slug).Should().Equal(expected.Hits.Select(h => h.Slug), "the same answer a host that never had the table gives");
+        await using var session = upgraded.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        (await session.Query<ContentEmbedding>().CountAsync(e => e.ContentType == type, Ct)).Should().Be(Entries.Length);
+    }
+
+    [Fact]
+    public async Task A_search_holds_one_connection_at_a_time_the_ranking_transaction_is_over_before_the_reads()
+    {
+        var logger = new CapturingMartenLogger();
+        var (host, admin, _) = await ReadyHostAsync();
+        var probed = Host(factory, logger);
+        await StartAsync(probed.Services);
+        var type = NewType();
+        await SeedAsync(host.Services.GetRequiredService<IDocumentStore>(), StorageConstants.DefaultTenantId, type, Entries);
+        await IndexAsync(admin, type);
+        var client = probed.CreateClient();
+        (await client.GetAsync("/api/public/gate-warmup", Ct)).Dispose();
+
+        // When the entries are read for the answer, no connection may still sit open in the ranking's transaction.
+        var open = new List<long>();
+        var reads = 0;
+        logger.BeforeExecute = text =>
+        {
+            if (!text.Contains("mt_doc_contents") || text.Contains("barako_ai_embedding_vectors"))
+            {
+                return;
+            }
+
+            reads++;
+            using var connection = new NpgsqlConnection(factory.ConnectionString);
+            connection.Open();
+            using var command = new NpgsqlCommand(
+                "select count(*) from pg_stat_activity where state like 'idle in transaction%' and query like '%barako_ai_embedding_vectors%'", connection);
+            open.Add((long)command.ExecuteScalar()!);
+        };
+
+        await SearchAsync(client, type);
+
+        reads.Should().BeGreaterThan(0, "the entries are read after the ranking, which is the moment looked at");
+        open.Should().OnlyContain(n => n == 0, "the ranking session was disposed, so its connection was returned before this read");
     }
 
     [Fact]
