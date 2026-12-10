@@ -66,12 +66,12 @@
             "type": "integer"
           },
           "otherModel": {
-            "description": "Entries whose vector was made with another model than the configured one. Search of the type answers 409 until\nthey are indexed again. Always 0 when the host stores no model.",
+            "description": "Entries whose vector was made with another model than the configured one. Search leaves them out, and answers 409\nonly while no entry of the type has a vector of the configured model. Always 0 when the host stores no model.",
             "format": "int32",
             "type": "integer"
           },
           "ranking": {
-            "description": "database when search ranks in Postgres, application when it ranks the stored documents in memory.",
+            "description": "database when search ranks in Postgres. application when it ranks the stored documents in memory:\nthe table is not ready, or the newest stored vectors are of another length than the table holds. Read from stored\ndata, so it reflects the last index run and not a live probe of the model.",
             "type": "string"
           },
           "type": {
@@ -152,7 +152,7 @@
             "type": "string"
           },
           "skipped": {
-            "description": "Entries not stored: the backend gave no vector, or the entry stopped being visible first.",
+            "description": "Entries not stored: the entry has no public text, the backend gave no vector, or the entry stopped being visible first.",
             "format": "int32",
             "type": "integer"
           },
@@ -165,7 +165,7 @@
             "type": "string"
           },
           "total": {
-            "description": "Published, Public entries the job was going to read when it started. A guide: entries made since are read too.",
+            "description": "Published, Public entries the job was going to read when it started. A guide: entries made since are read only when their id is after the job's cursor.",
             "format": "int32",
             "type": "integer"
           },
@@ -17872,7 +17872,7 @@
     },
     "/api/ai/index/{type}": {
       "get": {
-        "description": "Counts only entries that are Published and Public now, since those are the ones search can return. It reads the\ncaller's tenant and nothing else. With the vectors table it counts rows and says the model of each. Without it\nthe host ranks the stored documents, which carry no model, so it counts those and leaves the model null.",
+        "description": "Counts only entries that are Published and Public now, since those are the ones search can return. It reads the\ncaller's tenant and nothing else, and it never calls the embedding backend. It says where search ranks: in the database\nwhen the table is ready and the vectors last stored are as long as the table's, otherwise in the application. That\nreflects the last index run, not a live probe of the model. Ranked in the database it counts the table's rows and\nsays the model of each. Ranked in the application it counts the stored documents, which carry no model, and leaves\nthe model null.",
         "operationId": "BarakoCMSAIFeaturesIndexStatusEndpoint",
         "parameters": [
           {
@@ -17941,7 +17941,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/ai/index/{type} \u2014 (re)build the vector index for a content type in the current tenant.\nEmbeds each Published, document-Public entry from its Public fields only, the first 500 by id. Admin-only,\nsince it drives the embedding backend. Returns how many were indexed vs skipped (skips mean the backend was\nunreachable for that item), and whether the type has more entries than that: POST /api/ai/reindex is\nthe route that walks every entry.\nEach vector is written as a ContentEmbedding document and, when the database has pgvector, as\na row of the vectors table in the same save.",
+        "summary": "POST /api/ai/index/{type} \u2014 (re)build the vector index for a content type in the current tenant.\nEmbeds each Published, document-Public entry from its Public fields only, the first 500 by id. Admin-only,\nsince it drives the embedding backend. Returns how many were indexed vs skipped (skips mean the backend gave\nno vector for that item, or it has no public text), and whether the type has more entries than that: POST /api/ai/reindex is\nthe route that walks them all.\nEach vector is written as a ContentEmbedding document and, when the database has pgvector, as\na row of the vectors table in the same save.",
         "tags": [
           "AI"
         ]
@@ -17949,7 +17949,7 @@
     },
     "/api/ai/reindex": {
       "post": {
-        "description": "Answers 202 with the job and a link to read it. The job walks entries by id in batches that each commit with their\ncursor, so it misses none and indexes none twice, and a stopped job goes on from where it stopped. One reindex runs\nper tenant: a request for what the running job already does is answered with that job (200, joined), and a\nrequest for anything else is refused with 409. It writes the same vectors as POST /api/ai/index/{type}, which\nstays as the quick form for the first 500 entries of a type.",
+        "description": "Answers 202 with the job and a link to read it. The job walks entries by id in batches that each commit with their\ncursor, so it indexes none twice, and a stopped job goes on from where it stopped. An entry created or published at an id\nthe job has already passed is not read. One reindex runs\nper tenant: a request for what the running job already does is answered with that job (200, joined), and a\nrequest for anything else is refused with 409. It writes the same vectors as POST /api/ai/index/{type}, which\nstays as the quick form for the first 500 entries of a type.",
         "operationId": "BarakoCMSAIFeaturesStartReindexEndpoint",
         "requestBody": {
           "content": {
