@@ -365,6 +365,58 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
             .Should().BeGreaterThan(0, "the successor was queued in the same save");
     }
 
+    [Fact]
+    public async Task A_start_with_no_embedding_backend_answers_503_and_says_why()
+    {
+        var (host, store, _) = await ReadyHostAsync();
+        var bare = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IEmbeddingClient>(new NoBackend())));
+        var admin = await AdminClientAsync(bare, factory);
+
+        var response = await admin.PostAsync("/api/ai/reindex", Json(new { }), Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("No embedding backend is configured");
+        await using var session = store.QuerySession();
+        (await session.Query<ReindexJob>().CountAsync(Ct)).Should().Be(0, "nothing was started");
+    }
+
+    private sealed class NoBackend : IEmbeddingClient
+    {
+        public bool IsConfigured => false;
+
+        public Task<float[]?> EmbedAsync(string text, CancellationToken ct) => Task.FromResult<float[]?>(null);
+    }
+
+    [Fact]
+    public async Task A_type_name_that_matches_two_stored_types_neither_exactly_answers_400_on_the_start_and_the_status()
+    {
+        var (_, store, admin) = await ReadyHostAsync();
+        var lower = NewType("amb");
+        var upper = lower.ToUpperInvariant();
+        var mixed = char.ToUpperInvariant(lower[0]) + lower[1..];
+        await using var legacy = await LegacyNameIndex.DropAsync(store, async () =>
+        {
+            await using var cleanup = store.LightweightSession();
+            cleanup.DeleteWhere<ContentTypeDefinition>(d => d.Name.ToLower() == lower);
+            await cleanup.SaveChangesAsync(CancellationToken.None);
+        }, Ct);
+        await using (var seed = store.LightweightSession())
+        {
+            seed.Store(Definition(lower), Definition(upper));
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        var start = await admin.PostAsync("/api/ai/reindex", Json(new { type = mixed }), Ct);
+        var status = await admin.GetAsync($"/api/ai/index/{mixed}", Ct);
+        var exact = await admin.GetAsync($"/api/ai/index/{lower}", Ct);
+
+        start.StatusCode.Should().Be(HttpStatusCode.BadRequest, "neither spelling is the one asked for, so it is not a guess");
+        status.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        exact.StatusCode.Should().Be(HttpStatusCode.OK, "the exact spelling is stored");
+        await using var session = store.QuerySession();
+        (await session.Query<ReindexJob>().CountAsync(Ct)).Should().Be(0);
+    }
+
     // ---- status ------------------------------------------------------------------------------
 
     private static bool IsNull(JsonElement element, string name) =>
@@ -384,13 +436,25 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         var tenant = StorageConstants.DefaultTenantId;
         var type = NewType();
         var entries = await SeedAsync(store, tenant, type, ("a", Words), ("b", Words), ("c", Words), ("d", Words));
+        await using (var back = store.LightweightSession(tenant))
+        {
+            // An hour back and an hour ahead, so the answer does not depend on how far the database clock is from this one.
+            foreach (var entry in entries)
+            {
+                entry.UpdatedAt = DateTime.UtcNow.AddHours(-1);
+                back.Store(entry);
+            }
+
+            await back.SaveChangesAsync(Ct);
+        }
+
         (await admin.PostAsync($"/api/ai/index/{type}", null, Ct)).EnsureSuccessStatusCode();
         await using (var session = store.LightweightSession(tenant))
         {
             var hidden = (await session.LoadAsync<Content>(entries[0].Id, Ct))!;
             hidden.Status = ContentStatus.Draft;
             var edited = (await session.LoadAsync<Content>(entries[1].Id, Ct))!;
-            edited.UpdatedAt = DateTime.UtcNow.AddSeconds(5);
+            edited.UpdatedAt = DateTime.UtcNow.AddHours(1);
             session.Store(hidden, edited);
             session.Store(Entry(type, "fresh", Words));
             await session.SaveChangesAsync(Ct);

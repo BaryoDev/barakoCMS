@@ -37,7 +37,8 @@ internal sealed class StartReindexEndpoint(IDocumentSession session, IEmbeddingC
     {
         if (!embed.IsConfigured)
         {
-            await Send.ResponseAsync(new ReindexJobResponse(), 503, ct);
+            AddError("No embedding backend is configured, so nothing can be indexed.");
+            await Send.ErrorsAsync(503, ct);
             return;
         }
 

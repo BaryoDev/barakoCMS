@@ -161,6 +161,21 @@ public class ReindexJobTests(IntegrationTestFixture factory)
     }
 
     [Fact]
+    public async Task The_quick_route_does_not_say_more_for_a_type_of_exactly_500_entries()
+    {
+        var (host, _) = await ReadyAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var type = NewType();
+        await SeedAsync(store, StorageConstants.DefaultTenantId, type, Entries(500));
+
+        var quick = await (await AdminClientAsync(host, factory)).PostAsync($"/api/ai/index/{type}", null, Ct);
+
+        var body = await quick.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        body.GetProperty("indexed").GetInt32().Should().Be(500);
+        body.GetProperty("more").GetBoolean().Should().BeFalse("nothing is left after the 500th entry");
+    }
+
+    [Fact]
     public async Task A_type_of_more_than_500_entries_is_walked_to_its_end_and_the_quick_route_says_it_left_some()
     {
         var (host, search) = await ReadyAsync();
