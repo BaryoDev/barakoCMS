@@ -24,9 +24,11 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
     private static List<string> ActionNames(JsonElement screen) =>
         screen.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("name").GetString()!).ToList();
 
-    private async Task UpdateAsync<T>(Guid id, Action<T> change) where T : class
+    /// <summary>Loads and stores a document. A content type lives in its tenant, so it needs the tenant's session.</summary>
+    private async Task UpdateAsync<T>(Guid id, Action<T> change, string? tenant = null) where T : class
     {
-        await using var session = fixture.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        var store = fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = tenant is null ? store.LightweightSession() : store.LightweightSession(tenant);
         var stored = await session.LoadAsync<T>(id, Ct);
         change(stored!);
         session.Store(stored!);
@@ -69,7 +71,7 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
         (await SaveAsync(manager, Screen(slug, type.Name, ["Title", "Notes"], [role.Name]))).StatusCode.Should().Be(HttpStatusCode.OK);
         FieldNames(await BodyAsync(await clerk.GetAsync($"/api/screens/{slug}", Ct))).Should().Equal("Title", "Notes");
 
-        await UpdateAsync<ContentTypeDefinition>(type.Id, t => t.Fields.Single(f => f.Name == "Notes").Sensitivity = SensitivityLevel.Sensitive);
+        await UpdateAsync<ContentTypeDefinition>(type.Id, t => t.Fields.Single(f => f.Name == "Notes").Sensitivity = SensitivityLevel.Sensitive, tenant);
 
         FieldNames(await BodyAsync(await clerk.GetAsync($"/api/screens/{slug}", Ct))).Should().Equal("Title");
         var asManager = await BodyAsync(await manager.GetAsync("/api/screens?all=true", Ct));
@@ -102,7 +104,7 @@ public class ScreenReadTests(IntegrationTestFixture fixture)
         {
             t.Fields.RemoveAll(f => f.Name == "Notes");
             t.Lifecycle!.Transitions.Clear();
-        });
+        }, tenant);
         var after = await BodyAsync(await clerk.GetAsync($"/api/screens/{slug}", Ct));
 
         FieldNames(after).Should().Equal("Title");

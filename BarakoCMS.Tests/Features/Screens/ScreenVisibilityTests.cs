@@ -131,7 +131,7 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
         var roles = everything.GetProperty("items").EnumerateArray()
             .ToDictionary(i => i.GetProperty("slug").GetString()!, i => i.GetProperty("roles").EnumerateArray().Select(r => r.GetString()!).ToList());
         roles[first].Should().Equal(s.Clerk.Name);
-        roles[second].Should().Equal(s.Other.Name, s.Clerk.Name, "a role given by id is answered by name");
+        roles[second].Should().Equal([s.Other.Name, s.Clerk.Name], "a role given by id is answered by name");
     }
 
     [Fact]
@@ -211,7 +211,7 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
         everything.GetProperty("items")[0].GetProperty("roles")[0].GetString().Should().Be(renamed);
 
         var stored = await _kit.ReadAsync(s.Tenant, q => q.Query<ScreenDefinition>().SingleAsync(x => x.Slug == slug, Ct));
-        stored!.RoleIds.Should().Equal(s.Clerk.Id.ToString(), "the role is kept by id and never by its name");
+        stored!.RoleIds.Should().Equal([s.Clerk.Id.ToString()], "the role is kept by id and never by its name");
     }
 
     [Fact]
