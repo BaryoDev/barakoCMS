@@ -795,6 +795,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.Numbering.NumberingRuleTests",
         "BarakoCMS.Tests.OwnerHiddenSurfaceTests",
         "BarakoCMS.Tests.ReferenceSystemTests",
+        "BarakoCMS.Tests.ReindexEndpointTests",
         "BarakoCMS.Tests.RollupBackfillTests",
         "BarakoCMS.Tests.RollupDefinitionTests",
         "BarakoCMS.Tests.RollupReadTests",

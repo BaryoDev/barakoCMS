@@ -19,7 +19,7 @@ namespace BarakoCMS.Tests;
 /// The reindex routes: who may call them, how a start answers while another job runs, and what the status route
 /// tells a tenant (#621). A queue worker may pick up a job these tests start, so none of them waits on one.
 /// </summary>
-[Collection("Integration2")]
+[Collection("IntegrationSerial")]
 public class ReindexEndpointTests(IntegrationTestFixture factory)
 {
     private static readonly string Model = new AiOptions().EmbeddingModel;
