@@ -185,6 +185,84 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
         VectorStatements(logger, out _).Should().HaveCount(1, "the check ran in the ranking statement and the table was used");
     }
 
+    private static readonly (string Slug, string Body)[] ByDistance =
+    [
+        ("nearest", Words),
+        ("second", Words + " panels"),
+        ("third", "renewable wind turbine energy generation blades"),
+    ];
+
+    /// <summary>Makes the entry no longer visible without indexing it again, so its vector row stays where it was.</summary>
+    private static async Task HideAsync(IDocumentStore store, Guid id, string change)
+    {
+        await using var session = store.LightweightSession();
+        var entry = await session.LoadAsync<Content>(id, Ct);
+        if (change == "unpublished")
+        {
+            entry!.Status = ContentStatus.Draft;
+        }
+        else
+        {
+            entry!.Sensitivity = SensitivityLevel.Sensitive;
+        }
+
+        session.Store(entry);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    [Theory]
+    [InlineData("unpublished")]
+    [InlineData("hidden")]
+    public async Task An_entry_that_is_no_longer_visible_does_not_take_a_place_in_the_page(string change)
+    {
+        var (host, admin, _) = await ReadyHostAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var type = NewType();
+        var entries = await SeedAsync(store, StorageConstants.DefaultTenantId, type, ByDistance);
+        await IndexAsync(admin, type);
+
+        var control = await SearchAsync(host.CreateClient(), type, extra: "limit=1");
+        control.Hits.Select(h => h.Slug).Should().Equal(["nearest"], "before the change the nearest entry is the one hit");
+
+        await HideAsync(store, entries[0].Id, change);
+
+        var client = host.CreateClient();
+        var result = await SearchAsync(client, type, extra: "limit=1");
+
+        result.Hits.Select(h => h.Slug).Should().Equal(
+            ["second"], $"the nearest entry is {change}, so the page of one is the next nearest, not an empty page");
+    }
+
+    [Theory]
+    [InlineData("unpublished")]
+    [InlineData("hidden")]
+    public async Task The_ranking_never_returns_an_entry_that_is_not_visible_and_fills_the_page_without_it(string change)
+    {
+        var (host, admin, _) = await ReadyHostAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var type = NewType();
+        var entries = await SeedAsync(store, StorageConstants.DefaultTenantId, type, ByDistance);
+        await IndexAsync(admin, type);
+        var vector = (await new FakeEmbeddingClient().EmbedAsync(Words, Ct))!;
+        var sql = host.Services.GetRequiredService<VectorSearch>().ReadySql!;
+        var model = new AiOptions().EmbeddingModel;
+
+        await using (var before = store.LightweightSession(StorageConstants.DefaultTenantId))
+        {
+            var control = await VectorQuery.RankAsync(before, sql, type, model, vector, 1, null, Ct);
+            control.Select(h => h.Id).Should().Equal([entries[0].Id], "before the change the nearest entry is the one ranked");
+        }
+
+        await HideAsync(store, entries[0].Id, change);
+
+        await using var session = store.LightweightSession(StorageConstants.DefaultTenantId);
+        var one = await VectorQuery.RankAsync(session, sql, type, model, vector, 1, null, Ct);
+        var all = await VectorQuery.RankAsync(session, sql, type, model, vector, 10, null, Ct);
+
+        one.Select(h => h.Id).Should().Equal([entries[1].Id], "the entry that is not visible takes no place in the page");
+        all.Select(h => h.Id).Should().Equal([entries[1].Id, entries[2].Id], "it is not ranked at all, and the others keep their order");
+    }
+
     [Fact]
     public async Task A_tenant_is_ranked_its_own_entries_and_never_another_tenants()
     {
