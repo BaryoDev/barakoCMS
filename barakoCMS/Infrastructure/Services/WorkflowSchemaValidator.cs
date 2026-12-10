@@ -5,6 +5,7 @@ using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Features.Workflows.Decisions;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
+using barakoCMS.Modules;
 using Marten;
 using Microsoft.Extensions.Configuration;
 
@@ -1324,7 +1325,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         {
             problem = $"A label is at most {MaxLabelLength} characters";
         }
-        else if (label.AsSpan().IndexOfAny('<', '>') >= 0 || label.Any(IsHiddenCharacter))
+        else if (label.AsSpan().IndexOfAny('<', '>') >= 0 || PlainText.HasUnsafe(label))
         {
             problem = "A label is plain text, with no markup, control, format or separator characters";
         }
@@ -1337,10 +1338,6 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         result.Errors.Add(new ValidationError { Field = $"{fieldPrefix}.label", Message = problem });
         result.IsValid = false;
     }
-
-    private static bool IsHiddenCharacter(char c) =>
-        char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
-            or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator;
 
     private static void ValidateCapture(List<string>? capture, string fieldPrefix, WorkflowValidationResult result)
     {

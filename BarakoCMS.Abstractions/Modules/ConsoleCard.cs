@@ -9,7 +9,12 @@ namespace barakoCMS.Modules;
 /// Lowercase letters, digits and hyphens, 1 to 40 characters, starting with a letter or digit.
 /// Unique within the module.
 /// </param>
-/// <param name="Title">1 to 60 characters after trimming, no control or format characters.</param>
+/// <param name="Title">
+/// 1 to 60 characters after trimming, no control or format characters. Text is judged by code point, so
+/// a format character outside the basic plane (a tag character, for one) and text that is not well
+/// formed UTF-16 (a lone surrogate) are refused too. A card with such a title is dropped at start with a
+/// log line. Lengths count UTF-16 units.
+/// </param>
 /// <param name="Route">
 /// A path on this host the console calls with the caller's own credentials: <c>/api/</c> followed
 /// by segments of letters, digits, hyphens and underscores, at most 200 characters. No query, no
@@ -18,7 +23,8 @@ namespace barakoCMS.Modules;
 /// </param>
 /// <param name="RefreshLabel">
 /// Null means no button. Otherwise 1 to 24 characters after trimming, no control, format,
-/// line separator or paragraph separator characters (the same rule as <paramref name="Title"/>). When set, the console shows a button with
+/// line separator or paragraph separator characters, judged by code point (the same rule as <paramref name="Title"/>,
+/// so a label with one is dropped with its card). When set, the console shows a button with
 /// this label. Clicking it sends POST to <paramref name="Route"/> with no body. The route answers like
 /// its GET (a <see cref="ConsoleCardContent"/>), or 429 with Retry-After. A route that declares a
 /// label must accept POST and enforce the same permission on it. The POST may do work the GET avoids,

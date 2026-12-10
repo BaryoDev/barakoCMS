@@ -1,4 +1,5 @@
 using System.Text.Json;
+using barakoCMS.Modules;
 
 namespace barakoCMS.Features.Workflows.Decisions;
 
@@ -44,17 +45,13 @@ internal static class DecisionOptions
         if (string.IsNullOrWhiteSpace(label)) return "An option label is required.";
         if (label.Length > MaxLabelLength) return $"An option label is at most {MaxLabelLength} characters.";
 
-        return label.AsSpan().IndexOfAny('<', '>') >= 0 || label.Contains("{{", StringComparison.Ordinal) || label.Any(IsHidden)
+        return label.AsSpan().IndexOfAny('<', '>') >= 0 || label.Contains("{{", StringComparison.Ordinal) || PlainText.HasUnsafe(label)
             ? "An option label is plain text, with no markup, placeholder, control or format characters."
             : null;
     }
 
     /// <summary>The text with control, format (bidi marks among them) and separator characters taken out, then trimmed.</summary>
-    public static string Clean(string? text) => new string((text ?? string.Empty).Where(c => !IsHidden(c)).ToArray()).Trim();
-
-    private static bool IsHidden(char c) =>
-        char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
-            or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator;
+    public static string Clean(string? text) => PlainText.Strip(text ?? string.Empty).Trim();
 
     /// <summary>
     /// Reads the <c>Options</c> text: a JSON list of objects with a string <c>id</c> and a string
