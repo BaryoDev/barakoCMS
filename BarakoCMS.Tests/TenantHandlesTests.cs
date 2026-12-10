@@ -17,6 +17,8 @@ public class TenantHandlesTests
     [InlineData("login", false)]     // reserved
     [InlineData("api", false)]       // reserved
     [InlineData("admin", false)]     // reserved
+    [InlineData("cfgtest-club", false)] // reserved for scratch tenants
+    [InlineData("acme-cfgtest-club", true)]
     [InlineData("", false)]
     public void IsValidHandle(string handle, bool expected) =>
         TenantHandles.IsValidHandle(handle).Should().Be(expected);

@@ -378,6 +378,9 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
                 // minute for ninety minutes, running whichever sync a test had just configured at a
                 // moment the test did not choose.
                 { "CollectionSyncs:Enabled", "false" },
+                // The host's own scratch janitor does its one pass at start and then sleeps a day, so the tests
+                // that drive a janitor over rows they made are not raced by it.
+                { "Config:Tests:JanitorSeconds", "86400" },
                 // The hosted outbox sender is removed below, so this is a second line of defence for
                 // a test that builds a sender from the host's configuration. PublishActionTests
                 // drives delivery itself.
