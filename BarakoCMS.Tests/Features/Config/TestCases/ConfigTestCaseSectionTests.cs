@@ -1,0 +1,395 @@
+using System.Net;
+using System.Text.Json;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config.TestCases;
+using barakoCMS.Models;
+using BarakoCMS.Tests.Features.Config.Packages;
+using FluentAssertions;
+using Marten;
+using Microsoft.Extensions.DependencyInjection;
+using static BarakoCMS.Tests.Features.Config.ConfigCallers;
+
+namespace BarakoCMS.Tests.Features.Config.TestCases;
+
+/// <summary>
+/// The <c>tests</c> section of a config document (#1205): cases are checked on plan and apply,
+/// stored per tenant, exported back in key order, and a document without the section behaves as it
+/// did before the section existed.
+/// </summary>
+[Collection("Integration1")]
+public class ConfigTestCaseSectionTests
+{
+    private const string Ticket = "ticket";
+    private const string CaseKey = "broken-case";
+
+    private const string GhostGiven = """ "given": { "entries": [ { "ref": "t1", "type": "ghost" } ] } """;
+    private const string Given = """ "given": { "entries": [ { "ref": "t1", "type": "ticket" } ] } """;
+    private const string When = """ "when": { "event": "save", "entry": "t1" } """;
+    private const string Expect = """ "expect": { "none": [ "sms" ] } """;
+
+    private readonly IntegrationTestFixture _fixture;
+    private readonly ConfigCallers _callers;
+
+    public ConfigTestCaseSectionTests(IntegrationTestFixture fixture)
+    {
+        _fixture = fixture;
+        _callers = new ConfigCallers(fixture);
+    }
+
+    private async Task<(string Tenant, HttpClient Client)> NewTenantAsync(bool withTicket = true)
+    {
+        var tenant = await _callers.TenantAsync();
+        if (withTicket)
+        {
+            await _callers.StoreInTenantAsync(tenant, Type(Ticket, ("Title", "string")));
+        }
+
+        return (tenant, await _callers.SuperAdminAsync(tenant));
+    }
+
+    /// <summary>A case that breaks no rule in a tenant that has a <c>ticket</c> type. Saving the entry leaves it published.</summary>
+    private static object ValidCase(string description = "Saving a ticket keeps it published") => new
+    {
+        description,
+        given = new { entries = new[] { new { @ref = "t1", type = Ticket, status = "Published", data = new { Title = "A", total = 120, nested = new { list = new[] { 1, 2 } } } } } },
+        when = new { @event = "save", entry = "t1", data = new { Title = "B" } },
+        expect = new { entries = new[] { new { @ref = "t1", status = "Published" } }, none = new[] { "emails" } },
+    };
+
+    private static Dictionary<string, object> Tests(params (string Key, object Body)[] cases) => new()
+    {
+        ["version"] = 1,
+        ["tests"] = cases.ToDictionary(c => c.Key, c => c.Body),
+    };
+
+    private static string[] SectionErrors(JsonElement plan, string section = "tests") =>
+        plan.GetProperty("sections").EnumerateArray()
+            .Where(s => s.GetProperty("section").GetString() == section)
+            .SelectMany(s => s.GetProperty("errors").EnumerateArray())
+            .Select(e => e.GetString()!)
+            .ToArray();
+
+    private async Task<List<ConfigTestCase>> StoredAsync(string tenant) =>
+        (await _callers.InTenantAsync(tenant, s => s.Query<ConfigTestCase>().ToListAsync(Ct)))!.ToList();
+
+    private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    [Fact]
+    public async Task A_document_without_tests_plans_applies_and_exports_as_it_did_before_the_section_existed()
+    {
+        var (tenant, client) = await NewTenantAsync(withTicket: false);
+        var type = TestNames.Compact("plain");
+        var document = new { version = 1, contentTypes = new Dictionary<string, object> { [type] = Type(type, ("Title", "string")) } };
+
+        var (planned, plan) = await PlanAsync(client, document);
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        plan.GetProperty("sections").EnumerateArray().Select(s => s.GetProperty("section").GetString())
+            .Should().Equal("contentTypes");
+
+        var (applied, body) = await ApplyAsync(client, document);
+        applied.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("applied").GetBoolean().Should().BeTrue();
+
+        var (_, export) = await ExportAsync(client);
+        export.GetProperty("contentTypes").EnumerateObject().Should().NotBeEmpty("the control: the export holds what was applied");
+        export.TryGetProperty("tests", out _).Should().BeFalse("a tenant with no cases exports without the key, byte for byte as before");
+        var (_, named) = await ExportAsync(client, "tests");
+        named.TryGetProperty("tests", out _).Should().BeFalse("asking for the section by name does not make an empty one");
+        (await StoredAsync(tenant)).Should().BeEmpty();
+
+        var (_, second) = await PlanAsync(client, document);
+        second.GetProperty("isEmpty").GetBoolean().Should().BeTrue(second.ToString());
+    }
+
+    [Fact]
+    public async Task A_plan_names_the_case_it_would_create_and_stores_nothing()
+    {
+        var (tenant, client) = await NewTenantAsync();
+
+        var (response, plan) = await PlanAsync(client, Tests(("ticket-saved", ValidCase())));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        Changes(plan).Should().Equal("tests/ticket-saved create");
+        plan.GetProperty("applied").GetBoolean().Should().BeFalse();
+        (await StoredAsync(tenant)).Should().BeEmpty("a plan runs the apply in a transaction it rolls back");
+    }
+
+    [Fact]
+    public async Task Cases_round_trip_through_export_and_apply_and_a_second_plan_is_empty()
+    {
+        var (source, sourceClient) = await NewTenantAsync();
+        var target = await _callers.TenantAsync();
+        var sent = ValidCase();
+        (await ApplyAsync(sourceClient, Tests(("ticket-saved", sent), ("ticket-again", ValidCase("Saving again"))))).Response
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var (_, exported) = await ExportAsync(sourceClient, "contentTypes,tests");
+        exported.GetProperty("tests").EnumerateObject().Select(p => p.Name).Should().Equal("ticket-again", "ticket-saved");
+        JsonElement.DeepEquals(exported.GetProperty("tests").GetProperty("ticket-saved"), Json(sent))
+            .Should().BeTrue("the export carries the case as it was sent, data included: " + exported);
+
+        var targetClient = await _callers.SuperAdminAsync(target);
+        var (applied, plan) = await ApplyAsync(targetClient, exported);
+        applied.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        Changes(plan).Should().Contain(new[] { "contentTypes/ticket create", "tests/ticket-again create", "tests/ticket-saved create" });
+        (await StoredAsync(target)).Select(c => c.Key).Should().BeEquivalentTo("ticket-again", "ticket-saved");
+        (await StoredAsync(source)).Should().HaveCount(2);
+
+        var (_, second) = await PlanAsync(targetClient, exported);
+        second.GetProperty("isEmpty").GetBoolean().Should().BeTrue(second.ToString());
+    }
+
+    [Fact]
+    public async Task A_description_is_stored_trimmed_and_a_second_plan_of_the_same_document_is_empty()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var document = Tests(("ticket-saved", ValidCase("  padded  ")));
+
+        (await ApplyAsync(client, document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Body.Description.Should().Be("padded");
+        var (_, second) = await PlanAsync(client, document);
+        second.GetProperty("isEmpty").GetBoolean().Should().BeTrue(second.ToString());
+    }
+
+    [Fact]
+    public async Task An_export_writes_the_cases_in_key_order_whatever_order_they_were_stored_in()
+    {
+        var (_, client) = await NewTenantAsync();
+        (await ApplyAsync(client, Tests(("mid-case", ValidCase()), ("zeta-case", ValidCase()), ("alpha-case", ValidCase())))).Response
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var (_, export) = await ExportAsync(client, "tests");
+
+        export.GetProperty("tests").EnumerateObject().Select(p => p.Name).Should().Equal("alpha-case", "mid-case", "zeta-case");
+    }
+
+    [Theory]
+    [InlineData("{" + GhostGiven + "," + When + "," + Expect + "}", "given.entries[0].type", "'ghost'")]
+    [InlineData("{" + Given + "," + When + "," + """ "expect": { "runs": [ { "workflow": "no-such-flow" } ] } """ + "}", "expect.runs[0].workflow", "'no-such-flow'")]
+    [InlineData("{" + Given + "," + When + "," + """ "expect": { "requests": [ { "request": "no-such-request" } ] } """ + "}", "expect.requests[0].request", "'no-such-request'")]
+    [InlineData("{" + Given + "," + """ "when": { "event": "teleport", "entry": "t1" } """ + "," + Expect + "}", "when.event", "Known events: save")]
+    [InlineData("{" + Given + "," + When + "," + Expect + "," + """ "bogus": 1 """ + "}", "bogus", "no such field")]
+    [InlineData("{" + Given + "," + When + "," + Expect + "," + """ "asUser": "ana" """ + "}", "asUser", "no such field")]
+    public async Task A_case_that_is_refused_is_refused_on_plan_and_apply_naming_the_case_and_the_field(string json, string field, string reason)
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var document = Tests((CaseKey, JsonDocument.Parse(json).RootElement.Clone()));
+
+        var (planned, plan) = await PlanAsync(client, document);
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        var errors = SectionErrors(plan);
+        errors.Should().ContainSingle(plan.ToString());
+        errors[0].Should().StartWith($"'{CaseKey}': {field}: ").And.Contain(reason);
+
+        var (applied, body) = await ApplyAsync(client, document);
+        applied.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        (await StoredAsync(tenant)).Should().BeEmpty("a refused apply stores nothing");
+    }
+
+    private const string NamingTenantThings = """
+        { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ], "responses": { "notify-erp": { "status": 200 } } },
+          "when": { "event": "save", "entry": "t1" },
+          "expect": { "runs": [ { "workflow": "ticket-flow", "status": "Succeeded" } ], "requests": [ { "request": "notify-erp", "method": "POST" } ] } }
+        """;
+
+    private Task SeedWorkflowAndRequestAsync(string tenant) => _callers.StoreInTenantAsync(tenant,
+        new WorkflowDefinition { Id = Guid.NewGuid(), Name = "ticket-flow", TriggerContentType = Ticket, TriggerEvent = "Created" },
+        new RequestDefinition { Id = Guid.NewGuid(), Name = "Notify", Slug = "notify-erp", ConnectorSlug = "crm" });
+
+    [Fact]
+    public async Task A_case_naming_what_the_tenant_already_has_is_accepted()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        await SeedWorkflowAndRequestAsync(tenant);
+
+        var (response, body) = await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone())));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be(CaseKey);
+    }
+
+    [Fact]
+    public async Task A_workflow_and_a_request_of_another_tenant_do_not_count()
+    {
+        var (other, _) = await NewTenantAsync();
+        await SeedWorkflowAndRequestAsync(other);
+        var (tenant, client) = await NewTenantAsync();
+
+        var (response, body) = await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone())));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        var errors = SectionErrors(body);
+        errors.Should().Contain(e => e.Contains("given.responses.notify-erp"));
+        errors.Should().Contain(e => e.Contains("expect.runs[0].workflow"));
+        errors.Should().Contain(e => e.Contains("expect.requests[0].request"));
+        (await StoredAsync(tenant)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_case_may_name_a_type_and_a_workflow_the_same_document_creates()
+    {
+        var (tenant, client) = await NewTenantAsync(withTicket: false);
+        var type = TestNames.Compact("order");
+        var workflow = TestNames.Compact("order-flow-");
+        var document = new Dictionary<string, object>
+        {
+            ["version"] = 1,
+            ["contentTypes"] = new Dictionary<string, object> { [type] = Type(type, ("Title", "string")) },
+            ["workflows"] = new Dictionary<string, object>
+            {
+                [workflow] = new
+                {
+                    triggerContentTypes = new[] { type }, triggerEvents = new[] { "Created" },
+                    actions = new[] { new { type = "Webhook", parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/order" } } },
+                },
+            },
+            ["tests"] = new Dictionary<string, object>
+            {
+                ["order-saved"] = new
+                {
+                    given = new { entries = new[] { new { @ref = "o1", type } } },
+                    when = new { @event = "save", entry = "o1" },
+                    expect = new { runs = new[] { new { workflow, status = "Succeeded" } } },
+                },
+            },
+        };
+
+        var (response, body) = await ApplyAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        Changes(body).Should().Contain(new[] { $"contentTypes/{type} create", $"workflows/{workflow} create", "tests/order-saved create" });
+        (await StoredAsync(tenant)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void The_tests_section_runs_after_every_other_section()
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var providers = scope.ServiceProvider.GetServices<IConfigProvider>().ToList();
+
+        var tests = providers.Single(p => p.Section == "tests");
+        var others = providers.Where(p => p.Section != "tests").ToList();
+        others.Should().NotBeEmpty();
+        tests.Order.Should().BeGreaterThan(others.Max(p => p.Order), "a case is checked against what the sections before it staged");
+    }
+
+    [Fact]
+    public async Task A_document_with_more_cases_than_the_bound_is_refused_and_one_at_the_bound_is_not()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var at = Tests(Enumerable.Range(0, 200).Select(i => ($"case-{i:000}", ValidCase())).ToArray());
+        var over = Tests(Enumerable.Range(0, 201).Select(i => ($"case-{i:000}", ValidCase())).ToArray());
+
+        var (atResponse, atPlan) = await PlanAsync(client, at);
+        atResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        SectionErrors(atPlan).Should().BeEmpty();
+        Changes(atPlan).Should().HaveCount(200);
+
+        var (overResponse, overPlan) = await PlanAsync(client, over);
+        overResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        SectionErrors(overPlan).Should().ContainSingle().Which.Should().Contain("holds 201 cases").And.Contain("at most 200");
+        Changes(overPlan).Should().BeEmpty("a document over the bound is not partly applied");
+        (await ApplyAsync(client, over)).Response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await StoredAsync(tenant)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_case_left_out_of_the_section_is_a_destructive_change_that_needs_the_flag()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        (await ApplyAsync(client, Tests(("keep-case", ValidCase()), ("drop-case", ValidCase())))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var smaller = Tests(("keep-case", ValidCase()));
+
+        var (_, plan) = await PlanAsync(client, smaller);
+        Changes(plan).Should().Equal("tests/drop-case destructive");
+
+        var (refused, refusedBody) = await ApplyAsync(client, smaller);
+        refused.StatusCode.Should().Be(HttpStatusCode.Conflict, refusedBody.ToString());
+        (await StoredAsync(tenant)).Should().HaveCount(2);
+
+        var (allowed, allowedBody) = await ApplyAsync(client, smaller, allowDestructive: true);
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK, allowedBody.ToString());
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be("keep-case");
+    }
+
+    [Fact]
+    public async Task A_document_that_leaves_the_section_out_keeps_the_stored_cases()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        (await ApplyAsync(client, Tests(("keep-case", ValidCase())))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var type = TestNames.Compact("other");
+        var elsewhere = new { version = 1, contentTypes = new Dictionary<string, object> { [type] = Type(type, ("Title", "string")) } };
+
+        var (response, body) = await ApplyAsync(client, elsewhere, allowDestructive: true);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be("keep-case");
+    }
+
+    [Fact]
+    public async Task A_changed_case_is_planned_as_a_change_naming_the_part_and_updates_the_same_row()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        (await ApplyAsync(client, Tests(("ticket-saved", ValidCase())))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var before = (await StoredAsync(tenant)).Single();
+        var changed = Tests(("ticket-saved", new
+        {
+            description = "Saving a ticket keeps it published",
+            given = new { entries = new[] { new { @ref = "t1", type = Ticket, status = "Published" } } },
+            when = new { @event = "save", entry = "t1" },
+            expect = new { none = new[] { "sms" } },
+        }));
+
+        var (_, plan) = await PlanAsync(client, changed);
+        Changes(plan).Should().Equal("tests/ticket-saved change");
+        plan.ToString().Should().Contain("expect changes").And.Contain("given changes");
+
+        (await ApplyAsync(client, changed)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var after = (await StoredAsync(tenant)).Should().ContainSingle().Which;
+        after.Id.Should().Be(before.Id, "a change updates the row and does not add one");
+        after.Body.Expect!.None.Should().Equal("sms");
+    }
+
+    [Fact]
+    public async Task Cases_are_per_tenant_and_the_same_key_may_be_used_by_two_tenants()
+    {
+        var (first, firstClient) = await NewTenantAsync();
+        var (second, secondClient) = await NewTenantAsync();
+        (await ApplyAsync(firstClient, Tests(("shared-key", ValidCase("The first tenant's case"))))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var (_, plan) = await PlanAsync(secondClient, Tests(("shared-key", ValidCase("The second tenant's case"))));
+        Changes(plan).Should().Equal("tests/shared-key create");
+        var (_, export) = await ExportAsync(secondClient, "tests");
+        export.TryGetProperty("tests", out _).Should().BeFalse("the other tenant's case is not this tenant's");
+
+        (await ApplyAsync(secondClient, Tests(("shared-key", ValidCase("The second tenant's case"))))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ApplyAsync(secondClient, Tests(("another-key", ValidCase())), allowDestructive: true)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await StoredAsync(first)).Should().ContainSingle().Which.Body.Description.Should().Be("The first tenant's case");
+        (await StoredAsync(second)).Select(c => c.Key).Should().BeEquivalentTo("another-key");
+    }
+
+    [Fact]
+    public async Task A_solution_package_may_carry_cases_and_install_stores_them()
+    {
+        var (tenant, client) = await NewTenantAsync(withTicket: false);
+        var type = TestNames.Compact("package");
+        var document = PackageCalls.Manifest("tests-starter", "1.0.0", null,
+            PackageCalls.TypesSection(Type(type, ("Title", "string"))),
+            ("tests", new Dictionary<string, object>
+            {
+                ["package-saved"] = new
+                {
+                    given = new { entries = new[] { new { @ref = "p1", type } } },
+                    when = new { @event = "save", entry = "p1" },
+                    expect = new { none = new[] { "sms" } },
+                },
+            }));
+
+        var (response, body) = await PackageCalls.PlanThenInstallAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be("package-saved");
+    }
+}
