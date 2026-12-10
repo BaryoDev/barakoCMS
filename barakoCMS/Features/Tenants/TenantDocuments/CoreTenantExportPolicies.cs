@@ -40,6 +40,11 @@ internal static class CoreTenantExportPolicies
     private static void Include<T>(TenantDocumentCatalog catalog, params string[] dropFields) where T : class =>
         catalog.Export<T>(Core, TenantExportMode.Include, null, dropFields);
 
+    private static void IncludeRedacted<T>(
+        TenantDocumentCatalog catalog, Func<System.Text.Json.Nodes.JsonObject, IReadOnlyCollection<string>> redactor, params string[] dropFields)
+        where T : class =>
+        catalog.ExportRedacted<T>(Core, redactor, dropFields);
+
     private static void Exclude<T>(TenantDocumentCatalog catalog, string reason) where T : class =>
         catalog.Export<T>(Core, TenantExportMode.Exclude, reason, []);
 
@@ -59,18 +64,20 @@ internal static class CoreTenantExportPolicies
         Include<ScreenDefinition>(catalog);
         Include<CollectionSync>(catalog);
         Include<QueryDefinition>(catalog);
-        Include<RequestDefinition>(catalog);
+        IncludeRedacted<RequestDefinition>(catalog, TenantExportRedactors.RequestDefinition);
         Include<TenantPackage>(catalog);
     }
 
     private static void DeclareAutomation(TenantDocumentCatalog catalog)
     {
-        Include<WorkflowDefinition>(catalog);
-        Include<WorkflowRun>(catalog);
-        Include<WorkflowExecutionLog>(catalog);
+        // A step's credentials are stored protected, in its parameters, in its branches and in its compensation. Runs and
+        // logs keep what a step was called with and captured. None of that is written, protected or not: see TenantExportRedactors.
+        IncludeRedacted<WorkflowDefinition>(catalog, TenantExportRedactors.WorkflowDefinition);
+        IncludeRedacted<WorkflowRun>(catalog, TenantExportRedactors.WorkflowRun);
+        IncludeRedacted<WorkflowExecutionLog>(catalog, TenantExportRedactors.WorkflowExecutionLog);
 
         // The connector's SecretKeys are names, so the target knows what to enter again. The values are ConnectorSecret rows.
-        Include<Connector>(catalog);
+        IncludeRedacted<Connector>(catalog, TenantExportRedactors.Connector);
         Exclude<ConnectorSecret>(catalog, "the protected values of connectors. A secret is never written to an archive, and the connector's SecretKeys name what to enter again");
     }
 
@@ -91,7 +98,7 @@ internal static class CoreTenantExportPolicies
 
     private static void DeclareSettings(TenantDocumentCatalog catalog)
     {
-        Include<TenantSettings>(catalog, nameof(TenantSettings.ProtectedValues));
+        IncludeRedacted<TenantSettings>(catalog, TenantExportRedactors.TenantSettings, nameof(TenantSettings.ProtectedValues));
         Include<EmailSettings>(catalog, nameof(EmailSettings.ProtectedApiKey));
         Include<CdnPurgeSettings>(catalog, nameof(CdnPurgeSettings.ProtectedToken));
 

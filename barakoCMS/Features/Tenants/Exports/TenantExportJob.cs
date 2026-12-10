@@ -58,6 +58,9 @@ internal sealed class TenantExportSourceProgress
     /// <summary>The key of the last row in the last closed part, or null before the first. The next part starts after it.</summary>
     public string? Cursor { get; set; }
 
+    /// <summary>True when the rows are written as a projection (the members), not as stored.</summary>
+    public bool Projected { get; set; }
+
     public bool Finished { get; set; }
 
     public List<TenantExportPart> Parts { get; set; } = [];
@@ -112,6 +115,12 @@ internal sealed class TenantExportJob
 
     /// <summary>Contributors whose entries are all written.</summary>
     public List<string> FinishedContributors { get; set; } = [];
+
+    /// <summary>Entries a contributor could not write (a file whose bytes are gone), up to a thousand. The manifest names them.</summary>
+    public List<string> Missing { get; set; } = [];
+
+    /// <summary>How many entries were missing, which can be more than <see cref="Missing"/> lists.</summary>
+    public int MissingCount { get; set; }
 
     public string? ArchiveSha256 { get; set; }
 

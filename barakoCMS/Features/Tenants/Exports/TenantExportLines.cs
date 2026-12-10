@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using barakoCMS.Features.Tenants.TenantDocuments;
 
 namespace barakoCMS.Features.Tenants.Exports;
 
@@ -15,8 +17,15 @@ internal static class TenantExportLines
     /// returned as it is, byte for byte. One that has either is written again, compact, with every other
     /// property copied as it was. Each dropped field that was present is counted once in <paramref name="redacted"/>.
     /// </summary>
-    public static byte[] Prepare(byte[] document, IReadOnlyList<string> dropFields, Dictionary<string, long> redacted)
+    public static byte[] Prepare(
+        byte[] document, IReadOnlyList<string> dropFields, Dictionary<string, long> redacted,
+        Func<JsonObject, IReadOnlyCollection<string>>? redactor = null)
     {
+        if (redactor is not null)
+        {
+            document = Redact(document, redactor, redacted);
+        }
+
         var hasBreak = Array.IndexOf(document, (byte)'\n') >= 0 || Array.IndexOf(document, (byte)'\r') >= 0;
         if (dropFields.Count == 0 && !hasBreak)
         {
@@ -57,6 +66,30 @@ internal static class TenantExportLines
 
         return buffer.ToArray();
     }
+
+    /// <summary>Runs the redactor over the parsed document and returns the document unchanged when it took nothing out.</summary>
+    private static byte[] Redact(byte[] document, Func<JsonObject, IReadOnlyCollection<string>> redactor, Dictionary<string, long> redacted)
+    {
+        if (JsonNode.Parse(document, TenantExportRedactors.CaseInsensitive) is not JsonObject node)
+        {
+            throw new InvalidOperationException("A stored row is not a JSON object.");
+        }
+
+        var labels = redactor(node);
+        if (labels.Count == 0)
+        {
+            return document;
+        }
+
+        foreach (var label in labels)
+        {
+            redacted[label] = redacted.GetValueOrDefault(label) + 1;
+        }
+
+        return Encoding.UTF8.GetBytes(node.ToJsonString(Compact));
+    }
+
+    private static readonly JsonSerializerOptions Compact = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The SHA-256 of the bytes as lower case hex.</summary>
     public static string Sha256Hex(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -141,5 +174,10 @@ internal static class TenantExportMessages
 
 /// <summary>An export that cannot go on and should not be tried again, with the fixed text its status shows.</summary>
 internal sealed class TenantExportStopException(string message) : Exception(message)
+{
+}
+
+/// <summary>The export was cancelled while it ran, so the run ends without writing over the cancel.</summary>
+internal sealed class TenantExportCancelledException : Exception
 {
 }

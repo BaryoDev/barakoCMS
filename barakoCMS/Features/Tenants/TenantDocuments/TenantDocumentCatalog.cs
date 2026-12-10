@@ -52,6 +52,14 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     public void Export<T>(string owner, TenantExportMode mode, string? reason, IReadOnlyList<string> dropFields) where T : class =>
         SetExport(typeof(T).FullName!, TenantExportPolicy.Validated(typeof(T), mode, reason, dropFields));
 
+    /// <summary>A document written as stored with a redactor applied to every row, and the named properties left out.</summary>
+    public void ExportRedacted<T>(
+        string owner, Func<System.Text.Json.Nodes.JsonObject, IReadOnlyCollection<string>> redactor, IReadOnlyList<string> dropFields) where T : class
+    {
+        var checkedDrops = TenantExportPolicy.Validated(typeof(T), TenantExportMode.Include, null, dropFields);
+        SetExport(typeof(T).FullName!, checkedDrops with { Redactor = redactor });
+    }
+
     /// <summary>A document whose rows are written only when the export request asks for them, such as the audit log.</summary>
     public void ExportOnRequest<T>(string owner, string reason) where T : class =>
         SetExport(typeof(T).FullName!, TenantExportPolicy.IncludeOnRequest(reason));
