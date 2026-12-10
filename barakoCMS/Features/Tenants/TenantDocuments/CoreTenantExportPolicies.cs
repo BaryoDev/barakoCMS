@@ -137,5 +137,7 @@ internal static class CoreTenantExportPolicies
         catalog.ExportSource("events", TenantExportMode.Exclude,
             "the event history (content versions). The documents hold the current state, and an import starts the history fresh");
         catalog.ExportSource(NumberCounterTable.Name, TenantExportMode.Include);
+        catalog.ExportSource(CoreTenantDocuments.AiVectorTablePrefix + "*", TenantExportMode.Exclude,
+            "embeddings computed from the tenant's content, in tables the AI module makes at run time. Indexing again rebuilds them");
     }
 }

@@ -274,6 +274,10 @@ What is not in it, each counted in `notExported` or `redactedFields` with its re
   guards of links. Platform roles, tenant accounts, users and host settings belong to no tenant's rows.
 - The event history (content versions). The documents hold the current state, and an import starts the
   history fresh. The manifest counts the streams under `notExported`.
+- The AI module's `barako_ai_embedding_vectors_<N>` tables. Each row is an embedding computed from an entry's
+  text, so the entry in the archive already holds what the vector came from, and indexing again on the
+  target makes them. The manifest counts them under `notExported` as one source named
+  `barako_ai_embedding_vectors_*`, over every dimension, and a host without the module counts none.
 - The audit log, unless the request says `includeAudit`. It holds other people's addresses and actions, and
   its hash chain cannot be replayed on import. The export's own audit rows (`tenant.export.requested`,
   `.completed` or `.failed`, `.downloaded`) are always written, in the exported tenant's audit, with job id,

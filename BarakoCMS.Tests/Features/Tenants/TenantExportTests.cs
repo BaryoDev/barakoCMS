@@ -442,6 +442,58 @@ public class TenantExportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_tenant_with_rows_in_a_vectors_table_exports_without_them_and_the_manifest_counts_them_as_not_exported()
+    {
+        // The module's table is made at run time and only where pgvector is installed, so the test makes a table with the
+        // module's name and a tenant id column and no vector type: the walker reads the name and the column, nothing else.
+        var table = $"{CoreTenantDocuments.AiVectorTablePrefix}7";
+        var schema = Store.Options.DatabaseSchemaName;
+        var other = NewHandle();
+        var slug = await SeedAsync(2, Own, handle: $"{other}-a");
+        var foreign = await SeedAsync(2, Foreign, handle: other);
+        await using var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync(Ct);
+        async Task RunSqlAsync(string sql)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        await RunSqlAsync($"create table if not exists {schema}.{table} (tenant_id varchar not null, id uuid not null, embedding text not null, primary key (tenant_id, id))");
+        try
+        {
+            foreach (var (tenant, count) in new[] { (slug, 4), (foreign, 3) })
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    await RunSqlAsync($"insert into {schema}.{table} values ('{TenantScopes.TenantIdFor(tenant)}', gen_random_uuid(), 'VECTOR_SENTINEL_{tenant}')");
+                }
+            }
+
+            (await Walker.CountAsync(slug, Ct)).Counts.Single(c => c.Name == CoreTenantDocuments.AiVectorTablePrefix + "*").Rows
+                .Should().Be(4, "the walker counts this tenant's rows in the table and nobody else's");
+
+            var job = await RunToEndAsync(slug);
+            var entries = Unzip(ArchivePath(slug, job));
+            var manifest = ManifestOf(entries);
+
+            var left = manifest.GetProperty("notExported").EnumerateArray()
+                .Single(e => e.GetProperty("source").GetString() == CoreTenantDocuments.AiVectorTablePrefix + "*");
+            left.GetProperty("rows").GetInt64().Should().Be(4);
+            left.GetProperty("reason").GetString().Should().Contain("Indexing again rebuilds them");
+            manifest.GetProperty("sources").EnumerateArray()
+                .Should().NotContain(s => s.GetProperty("name").GetString() == CoreTenantDocuments.AiVectorTablePrefix + "*");
+            entries.Values.Select(Text).Should().NotContain(t => t.Contains("VECTOR_SENTINEL"), "no row of the table is in any entry");
+            Discrepancies(manifest, await Walker.CountAsync(slug, Ct), 0, 0)
+                .Where(d => d.StartsWith(CoreTenantDocuments.AiVectorTablePrefix)).Should().BeEmpty();
+        }
+        finally
+        {
+            await RunSqlAsync($"drop table if exists {schema}.{table}");
+        }
+    }
+
+    [Fact]
     public async Task Nothing_of_another_tenant_is_in_the_archive()
     {
         var other = NewHandle();
