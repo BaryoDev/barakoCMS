@@ -103,8 +103,8 @@ updates:
     # updates, and the barako-cms tag in the k8s manifests, still come through.
     ignore:
       # Dependabot names these images without the registry (dotnet/sdk, dotnet/aspnet), so the
-      # pattern has to as well: with the registry in it the rule matched nothing and a pull
-      # request moved the build image to the next major.
+      # pattern has to as well: with the registry in it the rule matched nothing, and dependabot
+      # kept proposing the next major for the build image.
       - dependency-name: "dotnet/*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "postgres"
