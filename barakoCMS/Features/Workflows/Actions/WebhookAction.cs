@@ -161,13 +161,13 @@ internal class WebhookAction : IWorkflowAction
         // Permanent, like a refused address: the scheme is in the workflow and a retry sends the same
         // one. The create endpoint refuses this first, so reaching it here means a definition saved
         // before the rule, or with the opt-in since turned off.
-        if (WebhookSigning.IsInsecureSignedUrl(url, parameters, _allowInsecureSignedUrls))
+        if (WebhookSigning.IsInsecureSignedUrl(url, parameters, _allowInsecureSignedUrls, handoff is not null))
         {
-            _logger.LogWarning("Webhook URL {Url} is http and the action holds a secret. Skipping webhook action.", Redact(url));
-            delivery.Error = WebhookSigning.InsecureSignedUrlReason;
+            var reason = WebhookSigning.InsecureReason(handoff is not null);
+            _logger.LogWarning("Webhook URL {Url} is http and the action holds a secret or a callback address. Skipping webhook action.", Redact(url));
+            delivery.Error = reason;
             await RecordAsync(delivery, ct);
-            return WorkflowActionResult.PermanentFailure(
-                $"Webhook to {Redact(url)} was not sent. {WebhookSigning.InsecureSignedUrlReason}");
+            return WorkflowActionResult.PermanentFailure($"Webhook to {Redact(url)} was not sent. {reason}");
         }
 
         var (secret, secretRefusal) = await UnprotectSecretAsync(parameters, url, delivery, ct);

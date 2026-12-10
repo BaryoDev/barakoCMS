@@ -14,6 +14,10 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// timestamps, and <c>data.Field</c>. Anything else a template can reach (the author, the transition's
 /// actor, links, a followed reference, a loop) is a person's data or a second entry's, and is refused
 /// when the workflow is saved.
+///
+/// A step that resumes on a callback may also name <c>{{callback.url}}</c> and <c>{{callback.id}}</c>, as
+/// they are written, with no format. Any other name under <c>callback.</c>, and a format on either, is
+/// refused like any other placeholder outside the allowlist.
 /// </remarks>
 internal static class PublishPayload
 {
@@ -23,6 +27,13 @@ internal static class PublishPayload
     {
         "id", "contentType", "status", "createdAt", "updatedAt",
     };
+
+    public const string CallbackUrlName = "callback.url";
+
+    public const string CallbackIdName = "callback.id";
+
+    /// <summary>The names a step that resumes on a callback may add to the allowlist.</summary>
+    public static readonly IReadOnlyList<string> CallbackNames = [CallbackUrlName, CallbackIdName];
 
     private static readonly Regex DataName = new(@"\Adata\.(?<field>[A-Za-z0-9_]+)\z", RegexOptions.Compiled);
 
@@ -57,8 +68,16 @@ internal static class PublishPayload
         }
     }
 
-    /// <summary>The placeholders in a value that the allowlist does not cover, and the data fields it does name.</summary>
-    public static (List<string> Refused, List<string> Fields) Placeholders(IEnumerable<string> values)
+    /// <summary>Whether the name is one of <see cref="CallbackNames"/>, in any casing.</summary>
+    public static bool IsCallbackName(string name) =>
+        CallbackNames.Any(callback => string.Equals(callback, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The placeholders in a value that the allowlist does not cover, and the data fields it does name.
+    /// </summary>
+    /// <param name="values">The values of the payload's properties.</param>
+    /// <param name="allowCallback">Whether the step resumes on a callback, which adds <see cref="CallbackNames"/>.</param>
+    public static (List<string> Refused, List<string> Fields) Placeholders(IEnumerable<string> values, bool allowCallback = false)
     {
         var refused = new List<string>();
         var fields = new List<string>();
@@ -90,6 +109,12 @@ internal static class PublishPayload
 
                 if (EntryNames.Contains(name)) continue;
 
+                // Only as written: a format would be applied to the stand-in and not to the address.
+                if (allowCallback && hole.Form == HoleForm.Plain && IsCallbackName(name))
+                {
+                    continue;
+                }
+
                 if (DataName.Match(name) is { Success: true } data)
                 {
                     fields.Add(data.Groups["field"].Value);
@@ -117,17 +142,20 @@ internal static class PublishPayload
             .ToList();
 
     /// <summary>Every problem with a payload, against the types the workflow fires for. Empty when it can be saved.</summary>
-    public static List<string> Problems(string? json, IEnumerable<ContentTypeDefinition> definitions)
+    /// <param name="json">The payload as the workflow stores it.</param>
+    /// <param name="definitions">The types the workflow fires for.</param>
+    /// <param name="allowCallback">Whether the step resumes on a callback, which adds <see cref="CallbackNames"/>.</param>
+    public static List<string> Problems(string? json, IEnumerable<ContentTypeDefinition> definitions, bool allowCallback)
     {
         var (properties, error) = Parse(json);
         if (properties is null) return [error!];
 
         var problems = new List<string>();
-        var (refused, fields) = Placeholders(properties.Values);
+        var (refused, fields) = Placeholders(properties.Values, allowCallback);
 
         foreach (var placeholder in refused.Distinct())
         {
-            problems.Add($"{placeholder} cannot be published. Use id, contentType, status, createdAt, updatedAt or data.<Field>");
+            problems.Add(Refusal(placeholder, allowCallback));
         }
 
         foreach (var definition in definitions)
@@ -139,5 +167,18 @@ internal static class PublishPayload
         }
 
         return problems;
+    }
+
+    private static string Refusal(string placeholder, bool allowCallback)
+    {
+        var allowed = "id, contentType, status, createdAt, updatedAt or data.<Field>";
+        if (allowCallback)
+        {
+            return $"{placeholder} cannot be published. Use id, contentType, status, createdAt, updatedAt, data.<Field>, {{{{callback.url}}}} or {{{{callback.id}}}}, written as is with no format";
+        }
+
+        return placeholder.Contains("callback.", StringComparison.OrdinalIgnoreCase)
+            ? $"{placeholder} cannot be published. The callback address exists only on a Publish step that has ResumeOn set to callback. Otherwise use {allowed}"
+            : $"{placeholder} cannot be published. Use {allowed}";
     }
 }

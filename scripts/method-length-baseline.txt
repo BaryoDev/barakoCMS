@@ -58,7 +58,6 @@
 75 barakoCMS/Features/Users/RemoveRole/Endpoint.cs::Endpoint.HandleAsync
 123 barakoCMS/Features/WorkflowRuns/Endpoints.cs::RetryAttemptEndpoint.HandleAsync
 109 barakoCMS/Features/Workflows/Actions/EmailAction.cs::EmailAction.RunAsync
-86 barakoCMS/Features/Workflows/Actions/PublishAction.cs::PublishAction.RunAsync
 275 barakoCMS/Features/Workflows/Actions/UpdateFieldAction.cs::UpdateFieldAction.RunAsync
 150 barakoCMS/Features/Workflows/Actions/WebhookAction.cs::WebhookAction.SendAsync
 82 barakoCMS/Features/Workflows/DryRunWorkflow/Endpoint.cs::Endpoint.HandleAsync

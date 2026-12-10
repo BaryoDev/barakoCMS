@@ -3,6 +3,7 @@ using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Features.Workflows.Decisions;
+using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
@@ -342,13 +343,14 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Whether an action carries branches of child actions at all. A Webhook does only when it names a
-    /// <c>ResumeOn</c>, so a Webhook that never had branches is not read for them now. The secret and
-    /// rights walks read a Webhook's branches either way, so nothing in one is left unchecked there.
+    /// Whether an action carries branches of child actions at all. A Webhook or a Publish does only when it
+    /// names a <c>ResumeOn</c>, so one that never had branches is not read for them now. The secret and
+    /// rights walks read their branches either way, so nothing in one is left unchecked there.
     /// </summary>
     private static bool CarriesBranches(string? actionType, IReadOnlyDictionary<string, string>? parameters) =>
         BranchParameters.Carries(actionType)
-        && (!string.Equals(actionType, "Webhook", StringComparison.OrdinalIgnoreCase)
+        && (!(string.Equals(actionType, "Webhook", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(actionType, "Publish", StringComparison.OrdinalIgnoreCase))
             || CallbackAttempts.NamesResumeOn(actionType, parameters));
 
     /// <summary>
@@ -516,6 +518,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         await AddTemplateWarningsAsync(workflow, result, ct);
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
+        await AddRequestSchemeErrorsAsync(workflow, result, ct);
         await AddForEachErrorsAsync(workflow, whole, result, ct);
         await AddDecisionRoleErrorsAsync(workflow, result, ct);
 
@@ -639,7 +642,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 }
             }
 
-            foreach (var problem in PublishPayload.Problems(payload, definitions))
+            foreach (var problem in PublishPayload.Problems(payload, definitions, CallbackAttempts.WantsCallback(action.Type, action.Parameters)))
             {
                 result.Errors.Add(new ValidationError
                 {
@@ -648,6 +651,58 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 });
                 result.IsValid = false;
             }
+        }
+    }
+
+    /// <summary>
+    /// A Request that resumes on a callback is refused when its connector's base URL is http, unless the
+    /// deployment opted in, since the one-time address goes in what it sends.
+    /// </summary>
+    /// <remarks>
+    /// A Request has no Url of its own: the address is the connector's base URL, read here through the
+    /// request definition the step names. Only the workflow's own steps are read, and a step whose request
+    /// or connector is not stored yet passes, since the action checks the address it composes when it runs.
+    /// </remarks>
+    private async Task AddRequestSchemeErrorsAsync(WorkflowDefinition workflow, WorkflowValidationResult result, CancellationToken ct)
+    {
+        if (workflow.Actions is null || _allowInsecureSignedUrls)
+        {
+            return;
+        }
+
+        for (var i = 0; i < workflow.Actions.Count; i++)
+        {
+            var action = workflow.Actions[i];
+            if (action is null || !string.Equals(action.Type, "Request", StringComparison.Ordinal)
+                || !CallbackAttempts.WantsCallback(action.Type, action.Parameters))
+            {
+                continue;
+            }
+
+            var slug = action.Parameters?.GetValueOrDefault("Request");
+            if (string.IsNullOrWhiteSpace(slug))
+            {
+                continue;
+            }
+
+            var definition = await _session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
+            if (definition is null)
+            {
+                continue;
+            }
+
+            var connector = await _session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == definition.ConnectorSlug, ct);
+            if (connector is null || !WebhookSigning.IsInsecureSignedUrl(connector.BaseUrl, action.Parameters!, false, carriesCallback: true))
+            {
+                continue;
+            }
+
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"actions[{i}].parameters.Request",
+                Message = WebhookSigning.InsecureCallbackUrlReason,
+            });
+            result.IsValid = false;
         }
     }
 
@@ -1500,7 +1555,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// A Request or Webhook that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c>
+    /// A Request, Webhook or Publish that resumes on a callback names <c>ResumeOn: callback</c> and a <c>Timeout</c>
     /// within the bound a Wait's is. <c>Timeout</c> and <c>OnTimeout</c> mean nothing without it, so they
     /// are refused.
     /// </summary>
@@ -1605,12 +1660,13 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             return;
         }
 
-        if (WebhookSigning.IsInsecureSignedUrl(action.Parameters.GetValueOrDefault("Url"), action.Parameters, _allowInsecureSignedUrls))
+        var carriesCallback = CallbackAttempts.WantsCallback(action.Type, action.Parameters);
+        if (WebhookSigning.IsInsecureSignedUrl(action.Parameters.GetValueOrDefault("Url"), action.Parameters, _allowInsecureSignedUrls, carriesCallback))
         {
             result.Errors.Add(new ValidationError
             {
                 Field = $"{fieldPrefix}.parameters.Url",
-                Message = WebhookSigning.InsecureSignedUrlReason
+                Message = WebhookSigning.InsecureReason(carriesCallback)
             });
             result.IsValid = false;
         }
