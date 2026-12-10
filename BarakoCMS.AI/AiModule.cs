@@ -83,6 +83,9 @@ public sealed class AiModule : IBarakoModule
         schema.For<ContentEmbedding>()
             .DocumentAlias("content_embeddings")
             .Index(x => x.ContentType);
+
+        schema.TenantExport<ContentEmbedding>(TenantExportMode.Exclude,
+            "vectors computed from the content. They are rebuilt on the target and are large");
     }
 
     /// <summary>

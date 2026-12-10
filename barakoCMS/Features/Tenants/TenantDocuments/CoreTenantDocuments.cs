@@ -35,6 +35,7 @@ internal static class CoreTenantDocuments
 
         catalog.IncludeEventStore();
         catalog.IncludeTenantColumnTable(NumberCounterTable.Name, "tenant_id");
+        CoreTenantExportPolicies.Declare(catalog);
     }
 
     /// <summary>

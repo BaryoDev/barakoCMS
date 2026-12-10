@@ -21,6 +21,7 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     private readonly Dictionary<Type, Declaration> _declared = [];
     private readonly List<TenantRowSource> _extra = [];
     private readonly List<TenantUncountedStore> _uncounted = [];
+    private readonly Dictionary<string, TenantExportPolicy> _exports = new(StringComparer.Ordinal);
 
     /// <summary>Why a document holds no tenant's rows, or the filter that selects them.</summary>
     private sealed record Declaration(string Owner, TenantRowSource? Source, string? Reason);
@@ -45,6 +46,26 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         Set<T>(owner, source: null, reason);
+    }
+
+    /// <summary>Says what a tenant export does with the rows of a document, whether it is stored per tenant or keyed by a slug.</summary>
+    public void Export<T>(string owner, TenantExportMode mode, string? reason, IReadOnlyList<string> dropFields) where T : class =>
+        SetExport(typeof(T).FullName!, TenantExportPolicy.Validated(typeof(T), mode, reason, dropFields));
+
+    /// <summary>A document whose rows are written only when the export request asks for them, such as the audit log.</summary>
+    public void ExportOnRequest<T>(string owner, string reason) where T : class =>
+        SetExport(typeof(T).FullName!, TenantExportPolicy.IncludeOnRequest(reason));
+
+    /// <summary>Says what a tenant export does with a source that is not a document, named as the walker names it.</summary>
+    public void ExportSource(string sourceName, TenantExportMode mode, string? reason = null) =>
+        SetExport(sourceName, TenantExportPolicy.Validated(null, mode, reason, []));
+
+    private void SetExport(string sourceName, TenantExportPolicy policy)
+    {
+        lock (_gate)
+        {
+            _exports[sourceName] = policy;
+        }
     }
 
     /// <summary>The event store is conjoined, so a tenant's streams are part of its data.</summary>
@@ -97,8 +118,10 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
         Dictionary<Type, Declaration> declared;
         TenantRowSource[] extra;
         TenantUncountedStore[] uncounted;
+        Dictionary<string, TenantExportPolicy> exports;
         lock (_gate)
         {
+            exports = new Dictionary<string, TenantExportPolicy>(_exports, StringComparer.Ordinal);
             declared = new Dictionary<Type, Declaration>(_declared);
             extra = [.. _extra];
             uncounted = [.. _uncounted];
@@ -136,7 +159,7 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
             .Select(d => new TenantDeclaration(d.Key, d.Value.Owner, d.Value.Source is not null, d.Value.Reason))
             .OrderBy(d => d.DocumentType.FullName, StringComparer.Ordinal)
             .ToList();
-        return new TenantDocumentInventory(sources, unregistered, declarations, uncounted, modules.Disabled, modules.Skipped);
+        return new TenantDocumentInventory(sources, unregistered, declarations, uncounted, modules.Disabled, modules.Skipped, exports);
     }
 
     private static TenantRowSource Conjoined(Type type) =>
@@ -180,14 +203,24 @@ internal sealed record TenantModuleState(IReadOnlyList<string> Disabled, IReadOn
 /// <param name="SkippedLibraries">
 /// Libraries discovery left out. A module in one is not registered, so the walker cannot see its tables.
 /// </param>
+/// <param name="ExportPolicies">What a tenant export does with each source, by the source's name.</param>
 internal sealed record TenantDocumentInventory(
     IReadOnlyList<TenantRowSource> Sources,
     IReadOnlyList<Type> Unregistered,
     IReadOnlyList<TenantDeclaration> Declarations,
     IReadOnlyList<TenantUncountedStore> NotCounted,
     IReadOnlyList<string> DisabledModules,
-    IReadOnlyList<string> SkippedLibraries)
+    IReadOnlyList<string> SkippedLibraries,
+    IReadOnlyDictionary<string, TenantExportPolicy>? ExportPolicies = null)
 {
+    /// <summary>The export policy of a source, or null when nobody declared one.</summary>
+    public TenantExportPolicy? ExportPolicyOf(TenantRowSource source) =>
+        ExportPolicies is not null && ExportPolicies.TryGetValue(source.Name, out var policy) ? policy : null;
+
+    /// <summary>Sources with no export policy. An export refuses while any is listed, because it cannot tell a secret from data.</summary>
+    public IReadOnlyList<string> SourcesWithoutExportPolicy =>
+        [.. Sources.Where(s => ExportPolicyOf(s) is null).Select(s => s.Name)];
+
     /// <summary>
     /// True when no table is unknown: nothing is undeclared, no module is switched off and no library
     /// was skipped. It says nothing about <see cref="NotCounted"/>, which is never empty and is

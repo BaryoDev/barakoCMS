@@ -98,6 +98,13 @@ public sealed class FilesModule : IBarakoModule
         // One per tenant: where its new uploads go.
         schema.For<BarakoCMS.Files.Storage.StorageSettings>()
             .DocumentAlias("storage_settings");
+
+        // A tenant export writes the file rows as stored and the bytes through the contributor below.
+        schema.TenantExport<StoredFile>(TenantExportMode.Include);
+        schema.TenantExport<FileBlob>(TenantExportMode.Exclude,
+            "the bytes of a file stored in Postgres. They are written as files/ entries by the files contributor, not as rows");
+        schema.TenantExport<BarakoCMS.Files.Storage.StorageSettings>(TenantExportMode.Include, null,
+            nameof(BarakoCMS.Files.Storage.StorageSettings.S3));
     }
 
     /// <summary>

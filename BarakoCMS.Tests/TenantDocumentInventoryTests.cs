@@ -164,6 +164,21 @@ public class TenantDocumentInventoryTests
     }
 
     [Fact]
+    public void Every_source_has_an_export_policy_and_every_policy_belongs_to_a_source()
+    {
+        var inventory = Built.Value.Inventory;
+
+        inventory.Sources.Should().NotBeEmpty();
+        inventory.SourcesWithoutExportPolicy.Should().BeEmpty(
+            "a tenant export cannot tell a secret from data, so it refuses a source nobody declared a policy for. Declare it in "
+            + "CoreTenantExportPolicies or, for a module, with IModuleSchema.TenantExport in its ConfigureSchema: Include, "
+            + "Include with the secret fields dropped, or Exclude with the reason");
+        inventory.ExportPolicies.Should().NotBeNull();
+        inventory.ExportPolicies!.Keys.Except(inventory.Sources.Select(s => s.Name)).Should().BeEmpty(
+            "a policy for a name the walker does not count is a typo, and would leave the real source with none");
+    }
+
+    [Fact]
     public void Every_module_project_is_in_the_scan_and_its_documents_are_in_the_store()
     {
         var scan = Built.Value;
