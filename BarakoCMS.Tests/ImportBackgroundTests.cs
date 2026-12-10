@@ -698,12 +698,12 @@ public class ImportBackgroundTests
 
         // Run n commits batch n and fails on the first row of batch n + 1, the way the queue sees a run that
         // gets somewhere and then breaks: one record, retried in place, with its attempt count going up.
-        ArmFlaky(Enumerable.Range(1, attempts).Select(n => $"flaky {n * batch + 1}"));
         var handler = HandlerFor(FaultHost().Services, ("Jobs:MaxAttempts", attempts.ToString()));
         var command = new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id };
 
         try
         {
+            ArmFlaky(Enumerable.Range(1, attempts).Select(n => $"flaky {n * batch + 1}"));
             for (var attempt = 1; attempt <= attempts; attempt++)
             {
                 var run = async () => await handler.ExecuteAsync(command, Ct);
@@ -750,14 +750,23 @@ public class ImportBackgroundTests
         committed.Created.Should().Be(ImportLimits.BackgroundBatchRows);
         committed.FailedRuns.Should().Be(1, "the record the queue is counting for is the same one after a committed batch");
 
-        // Far enough ahead that no worker of this host picks the queued run up.
-        await ImportRunner.QueueAsync(Store, DefaultTenant, job.Id, delay: TimeSpan.FromHours(1), Ct);
+        try
+        {
+            // Far enough ahead that no worker of this host picks the queued run up.
+            await ImportRunner.QueueAsync(Store, DefaultTenant, job.Id, delay: TimeSpan.FromHours(1), Ct);
 
-        var queued = await LoadJobAsync(job.Id);
-        queued.FailedRuns.Should().Be(0, "the successor is a new queue record with a count of its own");
-        queued.NextRow.Should().Be(committed.NextRow);
-        queued.Created.Should().Be(committed.Created);
-        queued.State.Should().Be(ImportJobState.Running);
+            var queued = await LoadJobAsync(job.Id);
+            queued.FailedRuns.Should().Be(0, "the successor is a new queue record with a count of its own");
+            queued.NextRow.Should().Be(committed.NextRow);
+            queued.Created.Should().Be(committed.Created);
+            queued.State.Should().Be(ImportJobState.Running);
+        }
+        finally
+        {
+            await using var session = Store.LightweightSession();
+            session.DeleteWhere<JobRecord>(r => r.CommandType.Contains("ImportJobCommand") && r.CommandJson.Contains(job.Id.ToString()));
+            await session.SaveChangesAsync(Ct);
+        }
     }
 
     [Fact]
@@ -796,11 +805,11 @@ public class ImportBackgroundTests
         var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
         var job = await SeedJobAsync(owner, rows: 3, csv: "Name,Text\nlease,a\ntitle 2,b\ntitle 3,c\n");
         using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        ArmLease(lease);
         var handler = HandlerFor(FaultHost().Services);
 
         try
         {
+            ArmLease(lease);
             var run = async () => await handler.ExecuteAsync(
                 new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
 
@@ -824,11 +833,11 @@ public class ImportBackgroundTests
         var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
         var job = await SeedJobAsync(owner, rows: 3, csv: "Name,Text\nleasefault,a\ntitle 2,b\ntitle 3,c\n");
         using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        ArmLease(lease);
         var handler = HandlerFor(FaultHost().Services);
 
         try
         {
+            ArmLease(lease);
             var run = async () => await handler.ExecuteAsync(
                 new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
 
