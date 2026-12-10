@@ -99,6 +99,8 @@ public sealed class AiModule : IBarakoModule
 
         schema.TenantExport<ContentEmbedding>(TenantExportMode.Exclude,
             "vectors computed from the content. They are rebuilt on the target and are large");
+        schema.TenantExport<ReindexJob>(TenantExportMode.Exclude,
+            "a record of one indexing run over derived data. Indexing again on the target makes a new one");
     }
 
     /// <summary>
