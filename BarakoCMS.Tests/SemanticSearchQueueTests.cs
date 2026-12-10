@@ -109,13 +109,14 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task A_search_past_the_whole_process_number_answers_429_though_its_tenant_holds_nothing()
+    public async Task A_search_past_the_whole_process_number_waits_then_answers_429_and_gives_back_the_tenant_place_it_took()
     {
-        var (host, gate) = await _kit.ReadyAsync(new CountingEmbedder(), configure: o =>
+        var embedder = new CountingEmbedder();
+        var (host, gate) = await _kit.ReadyAsync(embedder, configure: o =>
         {
             o.SemanticSearchMaxConcurrentPerTenant = 2;
             o.SemanticSearchMaxConcurrent = 2;
-            o.SemanticSearchQueueSeconds = 0;
+            o.SemanticSearchQueueSeconds = 1;
         });
         var store = host.Services.GetRequiredService<IDocumentStore>();
         var first = await TenantAsync(store);
@@ -134,10 +135,18 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             await UntilAsync(() => gate.Held == 2, "two searches to hold the two places of the process");
             gate.HeldBy(third).Should().Be(0, "the third tenant holds nothing, so only the process number can refuse it");
 
-            using var refused = await SearchAsync(host, type, Words, third);
+            // Its queue has room, so it passes the check before the embedding call, takes a tenant place and
+            // waits for a process place, and the gate itself refuses it when the wait ends.
+            var calls = embedder.Calls;
+            var waiting = SearchAsync(host, type, Words, third);
+            await UntilAsync(() => gate.HeldBy(third) == 1, "the third search to hold its tenant place while it waits for the process");
+            embedder.Calls.Should().Be(calls + 1, "the search made its embedding call before it met the gate");
+
+            using var refused = await waiting;
 
             refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await refused.Content.ReadAsStringAsync(Ct));
             gate.HeldBy(third).Should().Be(0, "the tenant place of the refused search was given back");
+            gate.QueuedBy(third).Should().Be(0);
         }
 
         foreach (var search in await Task.WhenAll(holding))
@@ -250,13 +259,15 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             o.SemanticSearchQueueSeconds = 30;
         });
         var type = await _kit.IndexedTypeAsync(host);
+        var indexing = embedder.Calls;
+        indexing.Should().Be(Entries.Length, "indexing embeds each entry once, and those calls are not the searches' own");
 
         var served = new List<Task<HttpResponseMessage>>();
         await using (var locked = await _kit.HoldTableLockAsync())
         {
             served.Add(SearchAsync(host, type, Words));
             await UntilAsync(() => gate.HeldBy(Default) == 1, "the first search to hold the place");
-            embedder.Calls.Should().Be(1, "with a place free the embedder is called once");
+            embedder.Calls.Should().Be(indexing + 1, "with a place free the embedder is called once");
             for (var queued = 1; queued <= 4; queued++)
             {
                 served.Add(SearchAsync(host, type, Words));
@@ -264,13 +275,13 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
                 await UntilAsync(() => gate.QueuedBy(Default) == expected, $"{expected} searches to wait");
             }
 
-            embedder.Calls.Should().Be(5);
+            embedder.Calls.Should().Be(indexing + 5);
             var clock = Stopwatch.StartNew();
             using var refused = await SearchAsync(host, type, Words);
 
             refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "four times the one place is four waiting, and a fifth finds the queue full");
             clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "a full queue refuses without waiting out the 30 seconds");
-            embedder.Calls.Should().Be(5, "the refused search made no embedding call");
+            embedder.Calls.Should().Be(indexing + 5, "the refused search made no embedding call");
         }
 
         foreach (var search in await Task.WhenAll(served))
@@ -292,24 +303,25 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             o.SemanticSearchQueueSeconds = 0;
         });
         var type = await _kit.IndexedTypeAsync(host);
+        var indexing = embedder.Calls;
 
         Task<HttpResponseMessage> first;
         await using (var locked = await _kit.HoldTableLockAsync())
         {
             first = SearchAsync(host, type, Words);
             await UntilAsync(() => gate.Held == 1, "the first search to hold the only place");
-            embedder.Calls.Should().Be(1);
+            embedder.Calls.Should().Be(indexing + 1);
 
             using var refused = await SearchAsync(host, type, Words);
 
             refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
-            embedder.Calls.Should().Be(1, "every place is taken and there is no queue, so the search never reached the embedder");
+            embedder.Calls.Should().Be(indexing + 1, "every place is taken and there is no queue, so the search never reached the embedder");
         }
 
         using var one = await first;
         (await HitsAsync(one)).Should().BeGreaterThan(0);
         using var free = await SearchAsync(host, type, Words);
         (await HitsAsync(free)).Should().BeGreaterThan(0, "with the place free the search is served");
-        embedder.Calls.Should().Be(2);
+        embedder.Calls.Should().Be(indexing + 2);
     }
 }

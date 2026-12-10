@@ -414,6 +414,28 @@ public class SemanticRankingGateTests
     }
 
     [Fact]
+    public async Task A_gate_that_was_disposed_refuses_a_search_instead_of_throwing()
+    {
+        var gate = Gate(perTenant: 1, total: 1, queueSeconds: 1);
+        gate.Dispose();
+
+        var place = await EnterAsync(gate, "a");
+
+        place.Should().BeNull("the host is stopping, which answers like a search with no place");
+    }
+
+    [Fact]
+    public void A_blank_time_limit_is_read_as_not_set_and_a_malformed_one_is_refused()
+    {
+        using var blank = ServicesWith(new() { ["SemanticSearchTimeoutSeconds"] = string.Empty });
+        blank.GetRequiredService<IOptions<AiOptions>>().Value.SemanticSearchTimeoutSeconds.Should().BeNull();
+
+        using var text = ServicesWith(new() { ["SemanticSearchTimeoutSeconds"] = "soon" });
+        var read = () => text.GetRequiredService<IOptions<AiOptions>>().Value;
+        read.Should().Throw<Exception>("malformed text is not a number");
+    }
+
+    [Fact]
     public void The_check_is_false_when_both_limits_are_off()
     {
         using var gate = Gate(perTenant: 0, total: 0);
@@ -445,15 +467,28 @@ public class SemanticRankingGateTests
     {
         var timeout = Npgsql("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"));
 
-        SemanticSearchEndpoint.RanOutOfTime(timeout).Should().BeTrue();
-        SemanticSearchEndpoint.RanOutOfTime(new InvalidOperationException("Marten", timeout)).Should().BeTrue("Marten wraps what Npgsql throws");
+        SemanticSearchEndpoint.RanOutOfTime(timeout, CancellationToken.None).Should().BeTrue();
+        SemanticSearchEndpoint.RanOutOfTime(new InvalidOperationException("Marten", timeout), CancellationToken.None).Should().BeTrue("Marten wraps what Npgsql throws");
+    }
+
+    [Fact]
+    public void A_client_that_left_is_never_a_timeout_even_when_the_exception_has_the_shape_of_one()
+    {
+        // A client that leaves while a new connection is starting up gets this shape with no cancellation in the chain.
+        var shape = Npgsql("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"));
+        using var left = new CancellationTokenSource();
+        left.Cancel();
+
+        SemanticSearchEndpoint.RanOutOfTime(shape, left.Token).Should().BeFalse("the token is cancelled, so nobody is waiting for an answer");
+        SemanticSearchEndpoint.RanOutOfTime(shape, CancellationToken.None).Should().BeTrue("the same exception with a live request is a timeout");
+        SemanticSearchEndpoint.RanOutOfTime(Postgres("57014"), left.Token).Should().BeFalse();
     }
 
     [Fact]
     public void A_statement_timeout_of_the_server_counts_as_running_out_of_time()
     {
-        SemanticSearchEndpoint.RanOutOfTime(Postgres("57014")).Should().BeTrue();
-        SemanticSearchEndpoint.RanOutOfTime(new InvalidOperationException("Marten", Postgres("57014"))).Should().BeTrue();
+        SemanticSearchEndpoint.RanOutOfTime(Postgres("57014"), CancellationToken.None).Should().BeTrue();
+        SemanticSearchEndpoint.RanOutOfTime(new InvalidOperationException("Marten", Postgres("57014")), CancellationToken.None).Should().BeTrue();
     }
 
     [Fact]
@@ -479,7 +514,7 @@ public class SemanticRankingGateTests
 
         foreach (var (name, exception) in cases)
         {
-            SemanticSearchEndpoint.RanOutOfTime(exception).Should().BeFalse(name);
+            SemanticSearchEndpoint.RanOutOfTime(exception, CancellationToken.None).Should().BeFalse(name);
         }
     }
 }

@@ -42,6 +42,26 @@ internal sealed class SemanticBounds(IntegrationTestFixture factory)
 
     public IntegrationTestFixture Factory => factory;
 
+    /// <summary>
+    /// The application name of every connection the hosts of this test open, so a count of statements in the
+    /// database names this test's own and never one a host left over from another class is still running.
+    /// </summary>
+    public string AppName { get; } = "bnd-" + Guid.NewGuid().ToString("n")[..10];
+
+    private string OwnConnection(string? baseString = null) => (baseString ?? factory.ConnectionString) + ";Application Name=" + AppName;
+
+    /// <summary>A host with the module's start step left to the test, its connections named for this test.</summary>
+    public WebApplicationFactory<Program> NotStartedHost(Action<AiOptions>? configure = null) =>
+        factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("DATABASE_URL", OwnConnection());
+            builder.ConfigureServices(services => services.PostConfigure<AiOptions>(o =>
+            {
+                o.EmbeddingDimensions = Dimensions;
+                configure?.Invoke(o);
+            }));
+        });
+
     /// <summary>The fake embedder, counting its calls, and holding or failing the ones a test names.</summary>
     public sealed class CountingEmbedder : IEmbeddingClient
     {
@@ -123,10 +143,7 @@ internal sealed class SemanticBounds(IntegrationTestFixture factory)
         await FreshAsync(factory.ConnectionString);
         var host = factory.WithWebHostBuilder(builder =>
         {
-            if (connectionString is not null)
-            {
-                builder.UseSetting("DATABASE_URL", connectionString);
-            }
+            builder.UseSetting("DATABASE_URL", OwnConnection(connectionString));
 
             builder.ConfigureServices(services =>
             {
@@ -237,8 +254,8 @@ internal sealed class SemanticBounds(IntegrationTestFixture factory)
     public async Task<long> StatementsAsync(string table, bool waitingOnLock) =>
         await ScalarAsync<long>(factory.ConnectionString,
             "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() "
-            + $"and state = 'active' and query like '%{table[(table.IndexOf('.') + 1)..]}%' and query like '%ORDER BY%' "
-            + "and query not like '%pg_stat_activity%' and query not like 'LOCK TABLE%'"
+            + $"and application_name = '{AppName}' and state = 'active' "
+            + $"and query ilike '%{table[(table.IndexOf('.') + 1)..]}%' and query ilike '%order by%'"
             + (waitingOnLock ? " and wait_event_type = 'Lock'" : string.Empty));
 
     public Task<long> RankingStatementsAsync(bool waitingOnLock) => StatementsAsync("barako_ai_embedding_vectors_128", waitingOnLock);

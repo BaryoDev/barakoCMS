@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using BarakoCMS.AI;
 using BarakoCMS.AI.Features;
@@ -40,10 +41,14 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
 
         await using (var held = await _kit.HoldTableLockAsync())
         {
+            var clock = Stopwatch.StartNew();
             using var response = await SearchAsync(host, type, Words);
+            clock.Stop();
             var body = await response.Content.ReadAsStringAsync(Ct);
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, body);
+            clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10),
+                "the limit is 1 second, so the answer does not wait for the 30 second command timeout of the connection string");
             response.Headers.RetryAfter.Should().NotBeNull();
             response.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(SemanticSearchEndpoint.TimeoutRetryAfterSeconds));
             response.Headers.CacheControl.Should().NotBeNull();
@@ -118,9 +123,12 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             await UntilAsync(async () => await _kit.StatementsAsync(ContentTable, waitingOnLock: true) == 1, "the filter read to wait on the lock");
             gate.HeldBy(StorageConstants.DefaultTenantId).Should().Be(1, "the filter read holds a place while it waits");
 
+            var clock = Stopwatch.StartNew();
             using var response = await search;
+            clock.Stop();
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "the filter read is under the same limit, not the 30 seconds of the request session");
+            clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the limit is 2 seconds, so the answer does not wait for the command timeout");
             response.Headers.RetryAfter.Should().NotBeNull();
         }
 
@@ -132,7 +140,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
     public async Task A_host_without_vectors_counts_a_place_while_its_filter_read_waits()
     {
         await FreshAsync(factory.ConnectionString);
-        var host = Host(factory, null, o => o.SemanticSearchMaxConcurrentPerTenant = 1);
+        var host = _kit.NotStartedHost(o => o.SemanticSearchMaxConcurrentPerTenant = 1);
         var store = host.Services.GetRequiredService<IDocumentStore>();
         var tenant = await TenantAsync(store);
         var type = NewType("bnd");
@@ -159,13 +167,13 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task A_host_that_ranks_in_the_application_takes_a_place_for_its_reads_and_is_refused_without_one()
+    public async Task A_host_that_ranks_in_the_application_takes_a_place_for_its_reads_and_is_refused_after_its_wait_without_one()
     {
         await FreshAsync(factory.ConnectionString);
-        var host = Host(factory, null, o =>
+        var host = _kit.NotStartedHost(o =>
         {
             o.SemanticSearchMaxConcurrentPerTenant = 1;
-            o.SemanticSearchQueueSeconds = 0;
+            o.SemanticSearchQueueSeconds = 1;
         });
         var store = host.Services.GetRequiredService<IDocumentStore>();
         var tenant = await TenantAsync(store);
@@ -187,6 +195,8 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
         using var refused = await SearchAsync(host, type, Words, tenant);
 
         refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the in-application path reads the database too, so it needs a place");
+        gate.HeldBy(tenant).Should().Be(1, "the refused search took nothing, and the place the test holds is the only one");
+        gate.QueuedBy(tenant).Should().Be(0, "the refused search left the queue after its wait");
     }
 
     [Fact]
@@ -284,9 +294,11 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
 
                     break;
                 case "timeout":
+                    var clock = Stopwatch.StartNew();
                     using (var slow = await SearchAsync(host, type, Words))
                     {
                         slow.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+                        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the limit is 1 second, not the command timeout");
                     }
 
                     break;
@@ -374,20 +386,26 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task A_full_connection_pool_answers_500_as_it_did_and_the_endpoint_logs_no_timeout()
+    public async Task A_full_connection_pool_met_by_the_limited_session_answers_500_as_it_did_and_the_endpoint_logs_no_timeout()
     {
         var logs = new WarningSink();
+        var embedder = new CountingEmbedder { HoldText = HoldQuery };
         var pooled = factory.ConnectionString.Replace(";Pooling=false", ";Pooling=true;Maximum Pool Size=3;Timeout=1", StringComparison.Ordinal);
         pooled.Should().Contain("Maximum Pool Size=3", "the fixture's connection string ends in the pooling setting this replaces");
-        var (host, _) = await _kit.ReadyAsync(new CountingEmbedder(), logs, connectionString: pooled);
+        var (host, gate) = await _kit.ReadyAsync(embedder, logs, o => o.SemanticSearchMaxConcurrentPerTenant = 2, connectionString: pooled);
         var type = await _kit.IndexedTypeAsync(host);
         using (var control = await SearchAsync(host, type, Words))
         {
             (await HitsAsync(control)).Should().BeGreaterThan(0, "the control: with a free pool the search ranks");
         }
 
+        // The search is held at the embedder, after the type lookup on the request session. The pool is taken
+        // while it waits, so the first read that fails is the limited session's, inside the catch.
+        var search = SearchAsync(host, type, HoldQuery);
+        await embedder.WaitHeldAsync(1);
         var database = host.Services.GetRequiredService<IDocumentStore>().Storage.Database;
         var taken = new List<NpgsqlConnection>();
+        HttpResponseMessage response;
         try
         {
             await UntilAsync(async () =>
@@ -406,18 +424,24 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
                 return taken.Count == 3;
             }, "the three connections of the pool");
 
-            using var response = await SearchAsync(host, type, Words);
-
-            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "a full pool is not a slow ranking, and master answered 500");
+            embedder.Release();
+            response = await search;
         }
         finally
         {
+            embedder.Release();
             foreach (var connection in taken)
             {
                 await connection.DisposeAsync();
             }
         }
 
-        logs.FromEndpoint().Should().BeEmpty("a full pool is not reported as a ranking timeout");
+        using (response)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "a full pool is not a slow ranking, and master answered 500");
+        }
+
+        logs.FromEndpoint().Should().BeEmpty("a full pool met by the limited session is not reported as a ranking timeout");
+        gate.HeldBy(StorageConstants.DefaultTenantId).Should().Be(0, "the place was given back on the way out");
     }
 }
