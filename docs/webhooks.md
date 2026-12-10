@@ -111,7 +111,16 @@ in cleartext, and whoever reads them can replay the delivery inside the receiver
 Creating or validating a workflow with a `Secret` and an `http://` URL fails with an error on
 `actions[n].parameters.Url` that names this rule. A delivery that reaches the action anyway (a
 definition saved before the rule) is recorded as a permanent failure with the same reason and
-nothing is sent. Webhooks without a secret are unaffected.
+nothing is sent. Webhooks without a secret are unaffected, unless the step resumes on a callback.
+
+A step that resumes on a callback (`ResumeOn: callback`) sends a one-time address that anyone who reads
+it can use, so it needs an `https` URL whether or not it has a `Secret`. This holds for `Webhook`,
+`Publish` and `Request`. Saving one with an `http://` URL fails on `actions[n].parameters.Url` (for a
+`Request`, on `actions[n].parameters.Request`, since its address is its connector's base URL, and the
+check reads that connector when it is stored). A `Publish` is checked again when the sender sends it,
+and a `Webhook` or `Request` when the step runs, so a templated URL and a workflow saved before the
+rule are refused with no request made. The refused message is dead-lettered, or the step fails for
+good, with a reason that names no address.
 
 ```json
 {
@@ -121,8 +130,8 @@ nothing is sent. Webhooks without a secret are unaffected.
 }
 ```
 
-`Webhooks:AllowInsecureSignedUrls` (default `false`) turns the check off at create and at delivery,
-for a lab talking to a loopback receiver. `WebhookDeliveryTests` verifies the signing recipe over a
+`Webhooks:AllowInsecureSignedUrls` (default `false`) turns both checks off at create and at delivery,
+the signed one and the callback one, for a lab talking to a loopback receiver. `WebhookDeliveryTests` verifies the signing recipe over a
 loopback `http` listener, which is the case the setting exists for.
 
 ## Reaching a receiver on the same network
