@@ -1300,6 +1300,21 @@ public static class ServiceCollectionExtensions
             .MultiTenanted()
             .DocumentAlias("tenant_packages");
         MapTenantExportJobs(options);
+        MapConfigTestCases(options);
+    }
+
+    // migrations/6.0.0/config-test-cases.sql creates the table in an existing database. The key is unique per
+    // tenant, so one tenant naming a case "invoice-approved" does not stop another using the key.
+    private static void MapConfigTestCases(StoreOptions options)
+    {
+        options.Schema.For<barakoCMS.Features.Config.TestCases.ConfigTestCase>()
+            .MultiTenanted()
+            .DocumentAlias("config_test_cases")
+            .Index(x => x.Key, idx =>
+            {
+                idx.IsUnique = true;
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+            });
     }
 
     // migrations/6.0.0/tenant-export-jobs.sql creates the table in an existing database. Conjoined, so a job lives in
@@ -2103,6 +2118,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Core.Interfaces.IConfigProvider, barakoCMS.Features.Workflows.WorkflowConfigProvider>();
         services.AddScoped<barakoCMS.Core.Interfaces.IConfigProvider, barakoCMS.Features.Connectors.ConnectorConfigProvider>();
         services.AddScoped<barakoCMS.Core.Interfaces.IConfigProvider, barakoCMS.Features.Site.SiteSettingsConfigProvider>();
+        services.AddScoped<barakoCMS.Core.Interfaces.IConfigProvider, barakoCMS.Features.Config.TestCases.TestCaseConfigProvider>();
+        services.AddHostedService<barakoCMS.Features.Config.TestCases.ConfigTestOptionsCheck>();
     }
 
     private static void AddValidationAndMonitoring(IServiceCollection services)
