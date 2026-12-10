@@ -79,12 +79,13 @@ public static class SecurityHeaders
     /// proxy keeps them (#654), whatever the status, a 429 from the rate limiter included.
     /// </summary>
     /// <remarks>
-    /// <c>/api/meta/describe</c> is here for the last of those reasons: its body differs by what the
-    /// caller holds, and a grant can be taken away. <c>/api/meta</c> itself is not matched by it.
+    /// <c>/api/meta/describe</c> and <c>/api/modules/screens</c> are here for the last of those
+    /// reasons: their bodies differ by what the caller holds, and a grant can be taken away.
+    /// <c>/api/meta</c> and <c>/api/modules</c> themselves are not matched by them.
     /// </remarks>
     private static readonly string[] NoStorePrefixes =
     [
-        "/api/auth", "/api/me", "/api/api-keys", "/api/preview", "/api/meta/describe",
+        "/api/auth", "/api/me", "/api/api-keys", "/api/preview", "/api/meta/describe", "/api/modules/screens",
         "/api/public/site/share-links", "/api/viewer-tokens",
     ];
 

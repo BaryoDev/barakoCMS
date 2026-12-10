@@ -54,6 +54,8 @@ public sealed class AiModule : IBarakoModule
             .Bind(configuration)
             .Validate(o => o.SemanticSearchPermitLimit >= 1 && o.SemanticSearchWindowSeconds >= 1,
                 "Modules:AI semantic search rate limit values must be at least 1.")
+            .Validate(o => o.EmbeddingDimensions is >= 1 and <= AiOptions.MaxEmbeddingDimensions,
+                $"Modules:AI:EmbeddingDimensions must be 1 to {AiOptions.MaxEmbeddingDimensions}.")
             .Validate(o => o.Completion.TimeoutSeconds >= 1 && o.Completion.MaxInputChars >= 1 && o.Completion.MaxOutputChars >= 1,
                 "Modules:AI:Completion timeout and size caps must be at least 1.")
             .Validate(o => o.Completion.TimeoutSeconds <= CompletionOptions.MaxTimeoutSeconds,
@@ -71,6 +73,10 @@ public sealed class AiModule : IBarakoModule
                 barakoCMS.Infrastructure.Security.RateLimitSetup.RendererAwarePartition(
                     context, AiOptions.SemanticSearchRateLimitPolicy, window, rendererKeyHash));
         });
+        // The start step runs in the background once the host is up, and only when the module is on.
+        services.AddSingleton<VectorSearch>();
+        services.AddSingleton<VectorStartup>();
+        services.AddHostedService<VectorStartService>();
         services.AddHttpClient<IEmbeddingClient, OllamaEmbeddingClient>(OllamaEmbeddingClient.Configure);
         // Nothing calls this yet. It is an extension point, off until Modules:AI:Completion:Enabled is true.
         services.AddHttpClient<ICompletionClient, CompletionClient>(c => c.MaxResponseContentBufferSize = 1_000_000);

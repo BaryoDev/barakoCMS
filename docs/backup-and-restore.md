@@ -175,6 +175,14 @@ extension in schema `extensions`. `scripts/restore-db.sh` and `scripts/restore-c
 warning when the dump's header has `vector` in `public`. Before taking the backup, run
 `ALTER EXTENSION vector SET SCHEMA extensions;` on the source, after the owner job has run there so the schema exists.
 
+With the AI module on a pgvector database, the dump holds `barako_ai_embedding_vectors_<N>`: its
+`extensions.vector(N)` column, its tenant and type index and its tenant policy. They restore the same way, as long
+as the owner job installed `vector` before the restore. `scripts/restore-check.sh` runs on the pgvector
+image and proves it with a row, the index and the policy. Without the owner job's `vector` the restore
+fails on that table, which is the failure to fix by running the job, not by editing the dump. The
+restore runs with `ON_ERROR_STOP`, so a restore onto a database without pgvector stops at that table.
+Restore on the pgvector image, or take the table out of the dump first.
+
 The blocks below use `${DB_APP_USER:-barako_app}` and `${DB_USER:-postgres}`, which the shell reads,
 not `.env`. Export them first (`export DB_APP_USER=...`) if you changed them, or read them from `.env`
 the way `scripts/restore-db.sh` does.

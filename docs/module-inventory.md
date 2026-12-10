@@ -55,7 +55,7 @@ It is an optional addition to the item, not a breaking change, so the admin API 
 not move. A console draws each card from its route and hides it on 401, 403, 404, 503 or any error.
 
 `screens` lists the console screens the module declared and core accepted, and only those whose
-`capability` the calling user holds, ordered by `order`. Each has `kind` (`list`, `form` or `detail`),
+`capability` the calling user holds, ordered by `order`. Each has `kind` (`list`, `form`, `detail`, `chart` or `table`),
 `slug`, `title`, `contentType` or `route` (the other is null), `fields` (`name`, `type`, `label`),
 `actions` (`name`, `label`, `method`, `path`) and `order`. A field `type` is the field type registry's
 canonical spelling, not necessarily what the module wrote. The array is sorted by the declared order,
@@ -103,6 +103,37 @@ so two calls and two deployments of the same set agree on the order.
 A host running no modules gets `items: []` and a 200. "None" is an answer, and a 404 would be
 indistinguishable from a route that never shipped, which is exactly what a client library asking this
 question is trying to tell apart.
+
+## Screens for any signed-in caller
+
+`GET /api/modules/screens` lists the module screens the caller may see, to any signed-in caller. It
+needs no capability and no role, so a role that may use a module's screens and may not list modules
+(`view_modules`) can still learn they exist. The gate on `GET /api/modules` does not change.
+
+The answer is the paginated envelope, sorted by module name (ordinal), and the page size defaults to
+the largest, as for the module list. Each item has exactly four members:
+
+| Member | Is |
+| --- | --- |
+| `name` | the module's name, verbatim |
+| `glyph` | the icon name, or null |
+| `consoleRoutePrefix` | the path prefix its screens' routes and actions sit under, or null |
+| `screens` | the same list `GET /api/modules` gives this caller for the module |
+
+`screens` has the same filter, the same order and the same renumbering 0 to n-1 as in the module
+list, because one class decides both (`ModuleScreenAccess`). Nothing else about the module is in the
+answer: no contract version, package, category, description, schema state or cards. A module the
+caller sees no screen of, a module that is not enabled and a module that declares no screen are not
+in the list, so the route does not show that a module the caller cannot use exists. A caller who sees
+none gets 200 with `items: []`.
+
+Every response on the route, whatever its status, is sent `Cache-Control: no-store`, since the
+answer differs by caller and a grant can be taken away. An API key is refused with 403 ("API keys are limited to the content API"), a read-only key
+included, because the route has no capability a key scope could grant. A screen needs its
+capability in the current tenant. A deployment wide screen, such as the Feature Flags ones, also
+needs it through a global role, as in the module list. Screens an admin stored are not in this answer. They are at
+`GET /api/screens` ([screens.md](screens.md)). Being a new route, it does not move the admin contract
+number.
 
 ## What it does not report
 

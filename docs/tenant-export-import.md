@@ -75,7 +75,10 @@ Three kinds of place are listed:
   module's own such as `ClientError.Tenant`. Each is declared with the filter that selects the tenant's
   rows. A document keyed by the slug as its id, such as the external sign-in role map, is declared the
   same way.
-- Tables that are not documents: the event store, and `barako_number_counters`.
+- Tables that are not documents: the event store, `barako_number_counters`, and the AI module's
+  `barako_ai_embedding_vectors_<N>` tables (one per embedding dimension, made when the module starts).
+  The last is listed by name prefix, so a dimension made after the list was read is counted and erased
+  too, and a host without the module has none to count.
 
 A shared document that holds no tenant's rows (users, tokens, accounts, deployment settings) is
 declared as such, with a reason. A mapped document with neither declaration is returned in

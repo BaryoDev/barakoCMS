@@ -171,6 +171,35 @@ start with a message naming the key. The caps are per process, so behind Caddy t
 proxy's connections, not users. The AI embedding client now has a 30 second timeout and a 1 MB
 response cap, and a webhook response body read has a deadline.
 
+**Semantic search ranks in the database when pgvector is there
+([#621](https://github.com/BaryoDev/barakoCMS/issues/621)).** A host on the pgvector image with the AI
+module on makes `barako_ai_embedding_vectors_768` after start and copies the stored embeddings into
+it. Nothing about the routes or responses changes, and a host without the extension keeps ranking in
+the application. The ranking is exact and no approximate index is built in this release. If your embedding model does not make 768 values, nothing breaks: search and indexing
+keep using the stored documents, as before, until you set `Modules:AI:EmbeddingDimensions` to the
+model's length and restart. That is enough, because the copy at start takes the stored documents of
+that length. Index a type again only if you changed the model. See
+[Semantic search in the database](deploy-in-production.md#semantic-search-in-the-database).
+
+**A step that resumes on a callback needs an https URL
+([#1268](https://github.com/BaryoDev/barakoCMS/issues/1268)).** No 5.x release runs `ResumeOn` on a
+`Request`, `Webhook` or `Publish` step: 5.10.1 does not have it on `Request`, and an older build runs
+a step that names `ResumeOn` as a plain one. So this reaches only a stored step that carries
+`ResumeOn: callback` as a stray parameter and now starts to use it. In 6.0 such a step sends a
+one-time address that anyone who reads it can use, so it is refused an `http` URL, with or without a
+`Secret`. Saving it fails on `actions[n].parameters.Url` for a `Webhook` and a `Publish`, and on
+`actions[n].parameters.Request` for a `Request`, whose address is its connector's base URL (read at
+save when the request and the connector are stored). A step stored before the rule is refused when
+it is sent, whatever its URL template resolves to, with no request made. A `Webhook` or a `Request`
+step fails for good and its delivery row records the reason. A `Publish` message is dead-lettered in
+the outbox with the same reason, and its run stays parked until its deadline. The reason reads "A
+step that resumes on a callback sends a one-time address, so it must use an https URL. Set
+`Webhooks:AllowInsecureSignedUrls` to true to allow http." Change the URL (or the connector's base
+URL) to `https`, or set `Webhooks:AllowInsecureSignedUrls` to `true`. That setting is deployment
+wide: it also lets a `Webhook` or `Publish` with a `Secret` post a signed body over `http`, and it
+leaves the callback address and the body readable by anyone on the network path, so use it only for
+a lab with a loopback receiver. See [webhooks.md](webhooks.md#signed-deliveries-need-https).
+
 **The shipped compose files run read-only and non-root
 ([#1442](https://github.com/BaryoDev/barakoCMS/pull/1442)).** All four compose files set a
 read-only root file system, drop every Linux capability (Caddy adds `NET_BIND_SERVICE`, Postgres

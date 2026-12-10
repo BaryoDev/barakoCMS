@@ -398,6 +398,16 @@ public class TenantDocumentInventoryTests
             "a table with a tenant id column holds a tenant's rows and is not a document the store lists");
     }
 
+    [Fact]
+    public void The_tables_the_ai_module_makes_at_run_time_are_in_the_list_by_their_name_prefix()
+    {
+        var source = Built.Value.Inventory.Sources.Single(s => s.Name == CoreTenantDocuments.AiVectorTablePrefix + "*");
+
+        source.Key.Should().Be(TenantKey.Conjoined);
+        source.KeyedBy.Should().Be("tenant_id");
+        source.DocumentType.Should().BeNull("the tables are not documents, and one per dimension is made when the module starts");
+    }
+
     private static bool NamedForATenant(Type type) =>
         type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(p => TenantNamed.IsMatch(p.Name));
 

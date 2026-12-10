@@ -1785,6 +1785,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Core.Interfaces.ISensitivityService, barakoCMS.Infrastructure.Services.SensitivityService>();
         services.AddScoped<barakoCMS.Features.Screens.ScreenRules>();
         services.AddScoped<barakoCMS.Features.Screens.ScreenReader>();
+        services.AddScoped<barakoCMS.Features.Modules.ModuleScreenAccess>();
         services.AddScoped<barakoCMS.Core.Interfaces.IContentSourcingPolicy, barakoCMS.Infrastructure.Services.ContentSourcingPolicyService>();
         // The public projection, so a module serving its own anonymous route does not hold a second
         // copy of the published/sensitivity/opt-in/field-allowlist checks.

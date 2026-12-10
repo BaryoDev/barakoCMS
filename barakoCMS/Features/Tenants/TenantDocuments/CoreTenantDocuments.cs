@@ -26,6 +26,12 @@ internal static class CoreTenantDocuments
     /// <summary>The uncounted store an erase handles through the file store.</summary>
     internal const string FileBytesStore = "stored file bytes outside Postgres";
 
+    /// <summary>
+    /// The start of the names of the tables the AI module makes, one for each embedding dimension, when
+    /// the database has the pgvector extension. The module holds the same text, and a test holds them equal.
+    /// </summary>
+    internal const string AiVectorTablePrefix = "barako_ai_embedding_vectors_";
+
     /// <param name="jobsOnWolverine">Whether durable work runs on Wolverine, which keeps queued payloads in its own tables.</param>
     public static void Declare(TenantDocumentCatalog catalog, bool jobsOnWolverine)
     {
@@ -35,6 +41,10 @@ internal static class CoreTenantDocuments
 
         catalog.IncludeEventStore();
         catalog.IncludeTenantColumnTable(NumberCounterTable.Name, "tenant_id");
+
+        // Made by the AI module at run time, so the store does not map them. Core lists them by name so
+        // a tenant's count and erase reach vectors derived from its content, whether or not the module is on.
+        catalog.IncludeTenantColumnTableSet(AiVectorTablePrefix, "tenant_id");
         CoreTenantExportPolicies.Declare(catalog);
     }
 

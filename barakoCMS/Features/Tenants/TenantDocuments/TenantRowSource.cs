@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.RegularExpressions;
 using barakoCMS.Infrastructure.Multitenancy;
 using System.Text.Json;
 using JasperFx;
@@ -432,6 +433,79 @@ internal sealed class TenantColumnTableSource : TenantRowSource
 
             await using var session = OpenWritePartition(store, partition);
             removed += await DeleteLimitedAsync(session, $"{schema}.{_table}", _column, partition, batchSize - removed, ct);
+        }
+
+        return removed;
+    }
+}
+
+/// <summary>
+/// A family of tables that are not documents, share a name prefix and end in a number, and each hold a
+/// tenant id column. Tables of the family that do not exist are not an error: the family may have none.
+/// </summary>
+/// <remarks>
+/// The AI module makes one table per embedding dimension at run time, only on a database that has the
+/// pgvector extension, so the table names are not known when the store is built and the mappings cannot
+/// list them. The name read from the catalog is matched against <c>prefix</c> and digits before it is
+/// put in a statement, so nothing else reaches the SQL text.
+/// </remarks>
+internal sealed class TenantColumnTableSetSource : TenantRowSource
+{
+    private readonly string _prefix;
+    private readonly string _column;
+    private readonly Regex _name;
+
+    public TenantColumnTableSetSource(string prefix, string column)
+        : base(prefix + "*", null, TenantKey.Conjoined, column)
+    {
+        _prefix = prefix;
+        _column = column;
+        _name = new Regex($"^{Regex.Escape(prefix)}[0-9]+\\z", RegexOptions.CultureInvariant);
+    }
+
+    private async Task<IReadOnlyList<string>> TablesAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        var found = await session.QueryAsync<string>(
+            "select tablename::text from pg_tables where schemaname = ? and tablename like ? order by tablename",
+            ct, store.Options.DatabaseSchemaName, _prefix + "%");
+        return found.Where(n => _name.IsMatch(n)).ToList();
+    }
+
+    public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        long total = 0;
+        foreach (var table in await TablesAsync(store, ct))
+        {
+            total += await SumAsync(tenantSlug, async partition =>
+            {
+                await using var session = OpenPartition(store, partition);
+                var counted = await session.QueryAsync<long>(
+                    $"select count(*) from {schema}.{table} where {_column} = ?", ct, partition);
+                return counted.Single();
+            });
+        }
+
+        return total;
+    }
+
+    public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        var removed = 0;
+        foreach (var table in await TablesAsync(store, ct))
+        {
+            foreach (var partition in PartitionsOf(tenantSlug))
+            {
+                if (removed >= batchSize)
+                {
+                    return removed;
+                }
+
+                await using var session = OpenWritePartition(store, partition);
+                removed += await DeleteLimitedAsync(session, $"{schema}.{table}", _column, partition, batchSize - removed, ct);
+            }
         }
 
         return removed;

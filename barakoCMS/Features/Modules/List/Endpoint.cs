@@ -1,9 +1,7 @@
-using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using barakoCMS.Modules;
 using FastEndpoints;
-using Marten;
 
 namespace barakoCMS.Features.Modules.List;
 
@@ -26,9 +24,7 @@ namespace barakoCMS.Features.Modules.List;
 internal sealed class Endpoint(
     ModuleCatalogue catalogue,
     ModuleSchemaReport schema,
-    ICallerCapabilities capabilities,
-    IQuerySession session,
-    IConfiguration configuration) : Endpoint<ListModulesRequest, PaginatedResponse<ModuleSummary>>
+    ModuleScreenAccess screens) : Endpoint<ListModulesRequest, PaginatedResponse<ModuleSummary>>
 {
     public override void Configure()
     {
@@ -40,11 +36,10 @@ internal sealed class Endpoint(
     {
         // Ordered by name so two calls, and two deployments of the same set, agree. Registration
         // order is meaningful to the host (it decides who configures first) and meaningless here.
-        var held = new Dictionary<string, bool>(StringComparer.Ordinal);
         var summaries = new List<ModuleSummary>();
         foreach (var entry in catalogue.Entries)
         {
-            summaries.Add(Summarise(entry, await VisibleScreensAsync(entry, held, ct)));
+            summaries.Add(Summarise(entry, await screens.VisibleAsync(User, entry, ct)));
         }
 
         IReadOnlyList<ModuleSummary> modules = summaries
@@ -59,7 +54,7 @@ internal sealed class Endpoint(
     /// off, or the module is not enabled and so registered no schema for it to look at. The route
     /// prefix goes only with screens the caller sees, so it is not shown to one who sees none.
     /// </summary>
-    private ModuleSummary Summarise(ModuleCatalogueEntry entry, IReadOnlyList<ModuleScreenSummary> screens)
+    private ModuleSummary Summarise(ModuleCatalogueEntry entry, IReadOnlyList<ModuleScreenSummary> visible)
     {
         var finding = entry.Enabled ? schema.For(entry.Name) : null;
         return new ModuleSummary(
@@ -74,55 +69,7 @@ internal sealed class Endpoint(
             entry.Description,
             entry.Glyph,
             entry.Enabled ? entry.Cards.Select(c => new ModuleCardSummary(c.Id, c.Title, c.Route, c.RefreshLabel)).ToArray() : [],
-            screens,
-            screens.Count > 0 ? entry.ConsoleRoutePrefix : null);
-    }
-
-    /// <summary>
-    /// The screens of an enabled module whose capability the caller holds. The answer for a name is
-    /// asked once per request, since several modules may name the same capability. Sorted by the
-    /// declared order, then renumbered 0 to n-1 among what the caller sees, so a gap in the numbers
-    /// does not show that a screen was left out.
-    /// </summary>
-    private async Task<IReadOnlyList<ModuleScreenSummary>> VisibleScreensAsync(
-        ModuleCatalogueEntry entry, Dictionary<string, bool> held, CancellationToken ct)
-    {
-        var visible = new List<ModuleScreenSummary>();
-        if (!entry.Enabled)
-        {
-            return visible;
-        }
-
-        foreach (var screen in entry.Screens.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s))
-        {
-            var allowed = await HoldsAsync(held, screen.Capability, deploymentWide: false, ct)
-                && (!screen.DeploymentWide || await HoldsAsync(held, screen.Capability, deploymentWide: true, ct));
-
-            if (allowed)
-            {
-                visible.Add(ModuleScreenSummary.From(screen, visible.Count));
-            }
-        }
-
-        return visible;
-    }
-
-    /// <summary>
-    /// Whether the caller holds the capability, in the current tenant or, for a deployment-wide
-    /// screen, through a global role: the check such a module's routes make with the same
-    /// legacy role names as the seeded Admin role. Asked once per capability and kind of check.
-    /// </summary>
-    private async Task<bool> HoldsAsync(Dictionary<string, bool> held, string capability, bool deploymentWide, CancellationToken ct)
-    {
-        var key = deploymentWide ? "global:" + capability : capability;
-        if (!held.TryGetValue(key, out var answer))
-        {
-            answer = deploymentWide
-                ? await PlatformScope.HoldsGloballyAsync(session, User, configuration, capability, SystemRoles.LegacyNames(SystemRoles.Admin), ct)
-                : await capabilities.HoldsAsync(User, capability, ct);
-            held[key] = answer;
-        }
-
-        return answer;
+            visible,
+            visible.Count > 0 ? entry.ConsoleRoutePrefix : null);
     }
 }

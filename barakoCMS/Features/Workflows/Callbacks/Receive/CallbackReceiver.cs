@@ -183,10 +183,15 @@ internal sealed class CallbackReceiver(
             : (null, new CallbackAnswer(CallbackStatus.OutputRefused, problem));
     }
 
-    /// <summary>What the step keeps from the body: the request's declared outputs the step captures, within the bounds.</summary>
+    /// <summary>What a Request step keeps from the body: the request's declared outputs the step captures, within the bounds.</summary>
     private async Task<ResponseCapture?> CaptureAsync(string tenantId, WorkflowActionAttempt attempt, CancellationToken ct)
     {
-        if (attempt.Capture.Count == 0) return null;
+        // Only a Request declares outputs to read. A Webhook or a Publish step that carries capture
+        // parameters resumes with none, and its body is not read.
+        if (attempt.ActionType != "Request" || attempt.Capture.Count == 0)
+        {
+            return null;
+        }
 
         var slug = CallbackAttempts.Option(attempt.Parameters, "Request");
         if (string.IsNullOrWhiteSpace(slug)) return null;

@@ -150,7 +150,9 @@ When deploying BarakoCMS:
   and connector sends until they restart. With one instance both steps can be one restart. The
   startup log says how many values were re-wrapped and how many no configured key decrypts; remove
   an old key only after a start that reports zero of both, since a request in flight during the
-  pass can write a value back under the older key. A ring entry that is empty, or a `CurrentKey`
+  pass can write a value back under the older key. That count covers stored secrets only: a pending
+  workflow callback message is derived from the key that minted it, so keep the old key in the ring
+  until the longest callback `Timeout` in use has passed. A ring entry that is empty, or a `CurrentKey`
   with no keys under it, stops startup.
   A value written before the ring still reads under `{Section}:Key` (or the JWT key it fell back to),
   which writes nothing new once a ring is configured. A ring key must be at least 32 characters and

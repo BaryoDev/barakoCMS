@@ -32,7 +32,8 @@ public class AiVectorExtensionCheckDatabaseTests(IntegrationTestFixture factory)
     [Fact]
     public async Task The_query_reads_the_extension_through_a_real_session_absent_and_present()
     {
-        await ExecuteAsync("DROP EXTENSION IF EXISTS vector");
+        // The vectors tables depend on the extension, so a drop fails while one is there.
+        await VectorTestSupport.DropExtensionAsync(factory.ConnectionString);
         try
         {
             var absent = await RunAsync();
@@ -47,7 +48,7 @@ public class AiVectorExtensionCheckDatabaseTests(IntegrationTestFixture factory)
         }
         finally
         {
-            await ExecuteAsync("DROP EXTENSION IF EXISTS vector");
+            await VectorTestSupport.DropExtensionAsync(factory.ConnectionString);
         }
     }
 

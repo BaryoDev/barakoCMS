@@ -51,9 +51,18 @@ internal sealed class CapturingMartenLogger : IMartenLogger, IMartenSessionLogge
 
     public void RecordSavedChanges(IDocumentSession session, IChangeSet commit) { }
 
-    public void OnBeforeExecute(NpgsqlCommand command) { }
+    /// <summary>Called with the text of each statement just before it is sent, for a test that has to look at the database at that moment.</summary>
+    public Action<string>? BeforeExecute { get; set; }
 
-    public void OnBeforeExecute(NpgsqlBatch batch) { }
+    public void OnBeforeExecute(NpgsqlCommand command) => BeforeExecute?.Invoke(command.CommandText);
+
+    public void OnBeforeExecute(NpgsqlBatch batch)
+    {
+        foreach (var command in batch.BatchCommands)
+        {
+            BeforeExecute?.Invoke(command.CommandText);
+        }
+    }
 
     private void Record(NpgsqlCommand command)
     {

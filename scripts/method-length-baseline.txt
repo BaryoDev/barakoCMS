@@ -1,7 +1,6 @@
 # Methods over 70 lines in production code, with their length in lines (#969).
 # Written by scripts/check-method-length.py --update. A number here may only go down;
 # raising one, or adding a line, is a reviewed decision the pull request explains.
-99 BarakoCMS.AI/Features/SemanticSearchEndpoint.cs::SemanticSearchEndpoint.HandleAsync
 82 BarakoCMS.ExternalAuth/GitHubAuthEndpoints.cs::GitHubCallbackEndpoint.HandleAsync
 104 BarakoCMS.ExternalAuth/OidcAuthEndpoints.cs::OidcCallback.CompleteAsync
 150 BarakoCMS.ExternalAuth/OidcIdToken.cs::OidcIdToken.ValidateAsync
@@ -58,7 +57,6 @@
 75 barakoCMS/Features/Users/RemoveRole/Endpoint.cs::Endpoint.HandleAsync
 123 barakoCMS/Features/WorkflowRuns/Endpoints.cs::RetryAttemptEndpoint.HandleAsync
 109 barakoCMS/Features/Workflows/Actions/EmailAction.cs::EmailAction.RunAsync
-86 barakoCMS/Features/Workflows/Actions/PublishAction.cs::PublishAction.RunAsync
 275 barakoCMS/Features/Workflows/Actions/UpdateFieldAction.cs::UpdateFieldAction.RunAsync
 150 barakoCMS/Features/Workflows/Actions/WebhookAction.cs::WebhookAction.SendAsync
 82 barakoCMS/Features/Workflows/DryRunWorkflow/Endpoint.cs::Endpoint.HandleAsync

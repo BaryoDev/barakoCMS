@@ -84,6 +84,13 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
         AddExtra(new TenantColumnTableSource(table, column));
 
     /// <summary>
+    /// Tables that are not documents, share <paramref name="prefix"/> and end in a number, each with a tenant
+    /// id column. The family may be empty, since a module makes its tables at run time.
+    /// </summary>
+    public void IncludeTenantColumnTableSet(string prefix, string column) =>
+        AddExtra(new TenantColumnTableSetSource(prefix, column));
+
+    /// <summary>
     /// A place a tenant's data can sit that the walker does not count, with why. Listed on the
     /// inventory so an erase handles it by name.
     /// </summary>

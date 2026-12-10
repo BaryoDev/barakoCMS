@@ -17,12 +17,26 @@ public sealed class AiOptions
     /// <summary>Embedding model name, e.g. nomic-embed-text.</summary>
     public string EmbeddingModel { get; set; } = "nomic-embed-text";
 
+    public const int DefaultEmbeddingDimensions = 768;
+
+    /// <summary>The most dimensions an HNSW index holds for the pgvector <c>vector</c> type. It stays the limit so an index can be added later without a new table.</summary>
+    public const int MaxEmbeddingDimensions = 2000;
+
+    /// <summary>
+    /// Length of the vectors the embedding model returns, 768 for the default model. When the database has
+    /// pgvector, search ranks in a table made for this length, so it has to match the model. Set for the whole
+    /// host, 1 to 2000. Changing it starts an empty table for the new length and leaves the old one as it is.
+    /// </summary>
+    public int EmbeddingDimensions { get; set; } = DefaultEmbeddingDimensions;
+
     public const int DefaultSemanticSearchScanLimit = 1000;
 
     /// <summary>
     /// Most embeddings one semantic search reads for a type. The endpoint is anonymous, so this is what
     /// bounds the memory a caller can make one request cost. When a type holds more, the search ranks
     /// only this many and the response sets <c>truncated</c>, since a better match may sit outside them.
+    /// It bounds the in-memory path only: with pgvector the database ranks and there is no scan to bound,
+    /// and it still caps how many entries a <c>filter[...]</c> may match.
     /// The default is twice the 500 entries one index run writes, so a type indexed that way is still
     /// searched whole, and at 768 dimensions a full scan stays near 8 MB.
     /// </summary>

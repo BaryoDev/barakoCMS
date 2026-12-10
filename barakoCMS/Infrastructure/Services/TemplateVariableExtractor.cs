@@ -950,8 +950,9 @@ public class TemplateVariableExtractor(
     private const string CallbackIdVariable = "{{callback.id}}";
 
     /// <summary>
-    /// The listed variables that resolve only in the request a Request step with <c>ResumeOn</c> callback
-    /// sends, and not in a plain template.
+    /// The listed variables that resolve only in a step that has <c>ResumeOn</c> callback: the request a
+    /// Request step sends and the payload a Publish step sends, and not in a plain template. A Webhook step
+    /// with it carries the same two values in a <c>callback</c> field of its body.
     /// </summary>
     internal static readonly IReadOnlyList<string> CallbackVariables = [CallbackUrlVariable, CallbackIdVariable];
 
@@ -960,14 +961,14 @@ public class TemplateVariableExtractor(
         new()
         {
             Name = CallbackUrlVariable,
-            Description = "The one-time address the outside service posts to. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
+            Description = "The one-time address the outside service posts to. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback, and in the Payload of a Publish step that has it. A Webhook step that has it adds the address to its body as a callback field instead",
             Example = "https://cms.example.com/api/workflow-callbacks/default/{callback-id}",
             Type = "string"
         },
         new()
         {
             Name = CallbackIdVariable,
-            Description = "The id inside that address. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback",
+            Description = "The id inside that address. Exists only in the body or a header of a request used by a Request step that has ResumeOn callback, and in the Payload of a Publish step that has it. A Webhook step that has it adds the id to its body as a callback field instead",
             Example = "{callback-id}",
             Type = "string"
         },
