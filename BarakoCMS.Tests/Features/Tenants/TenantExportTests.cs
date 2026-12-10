@@ -764,6 +764,7 @@ public class TenantExportTests : IAsyncLifetime
         try
         {
             await Exports.QueueAsync(slug, jobId, TimeSpan.FromHours(1), Ct);
+            (await QueuedRunsAsync(slug, jobId)).Should().Be(0, "the refused write held the queued run too, and the cancelled job is not queued again");
         }
         finally
         {
