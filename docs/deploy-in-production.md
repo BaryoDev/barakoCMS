@@ -630,8 +630,9 @@ entry of the tenant and type. Three limits bound what one search and many search
   that reaches the command timeout, set or not, is cancelled in the database, the connection goes back to
   the pool, and the search answers 503 with `Retry-After: 30` and a fixed message. Before 6.0 that was a
   500. The host logs one warning with the tenant and the type. Nothing is cached. A client that
-  disconnects first cancels the statement the same way and is not counted as a timeout. A full pool or a
-  failed connect is not reported this way and still answers 500.
+  disconnects first cancels the statement the same way and is not counted as a timeout. A full pool or an
+  unreachable server answers 500. A server that accepts the connection and then never answers looks like
+  a read timeout and answers 503 with the warning.
 - **Concurrency.** `Modules:AI:SemanticSearchMaxConcurrentPerTenant` and `Modules:AI:SemanticSearchMaxConcurrent`
   are how many searches may read the database at once, for one tenant and for the host process. Both are
   0 by default, which is off, so a host that sets nothing behaves as it did. A search holds a place only
@@ -647,9 +648,24 @@ A search that finds no place free and the queue full is refused before its embed
 advisory and can race, so a search that passes it can still be refused afterwards, having made its call.
 Embedding calls are otherwise limited only by the per-address rate, as before.
 
-For a public site the advised values are 4 per tenant, 8 for the process, and a time limit of 5 seconds
-for a large type. Searches that wait at the embedding server hold no place, so a slow embedder does not
-use them up.
+For a public site the advised values are 4 per tenant, 8 for the process, the default wait of 2 seconds,
+and a time limit of 5 seconds for a large type. Searches that wait at the embedding server hold no place,
+so a slow embedder does not use them up. What those values do under load, measured with the gate alone
+and one tenant sending 20 searches at once:
+
+- A ranking of about 0.1 second: all 20 are served.
+- About 0.5 second: 16 are served and 4 are refused with 429.
+- About 1 second: 10 are served and 10 are refused.
+- As a rough guide, the number of places times the wait divided by the ranking time is how many of a burst
+  are served. A burst larger than the places plus the queue (4 plus 16 for one tenant) is refused beyond
+  that at once.
+- Two tenants with slow rankings can hold every process place between them. A third tenant then waits the
+  full 2 seconds and is refused.
+
+To size from that: a host with one tenant sets the per-tenant number equal to the process number, since
+the process number never binds below it. A large type, where a ranking takes half a second or more, needs
+larger numbers or a longer wait for a site that renders many pages at once. A client that renders pages
+should retry a 429 after `Retry-After` and not treat it as an empty result.
 
 The cost of a search grows with the number of indexed entries of the type, and the time limit bounds one
 that has grown too slow. If searches answer 503, check how long the ranking takes on your database before

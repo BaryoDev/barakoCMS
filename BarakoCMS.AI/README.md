@@ -111,7 +111,8 @@ repository.
   with the connection string's command timeout (30 seconds unless it says otherwise). Set it, 1 to 300,
   to shorten that for these reads only. A read that reaches the command timeout, set or not, is cancelled
   in the database and the search answers 503 with `Retry-After: 30`. Nothing is cached. A full connection
-  pool or a failed connect is not a timeout of this kind and answers 500, as before.
+  pool or an unreachable server answers 500, as before. A server that accepts the connection and then
+  never answers looks like a read timeout and answers 503.
 - **Concurrency.** `SemanticSearchMaxConcurrentPerTenant` and `SemanticSearchMaxConcurrent` are how many
   searches may read the database at once, for one tenant and for the process. Both are 0 by default, which
   is off. A search holds a place only while it reads the database after its embedding call (the filter
