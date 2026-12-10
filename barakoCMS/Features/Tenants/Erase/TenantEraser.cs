@@ -145,6 +145,20 @@ internal sealed class TenantEraser(
                 "The tenant is not erased, because a place that can hold its rows is unknown here: " + string.Join("; ", unknown) + ".", unknown);
     }
 
+    /// <summary>
+    /// A tenant with an export queued or running is not erased, because the export would read rows that are going.
+    /// The export refuses a tenant whose erase has started, so one of the two is first.
+    /// </summary>
+    private async Task<TenantEraseOutcome?> ActiveExportRefusalAsync(string slug, CancellationToken ct)
+    {
+        await using var session = store.QuerySession(TenantScopes.TenantIdFor(slug));
+        return await session.Query<Exports.TenantExportJob>()
+            .AnyAsync(j => j.State == Exports.TenantExportState.Queued || j.State == Exports.TenantExportState.Running, ct)
+            ? TenantEraseOutcome.Refuse(
+                "An export of this tenant is queued or running. Let it finish, or cancel it with DELETE /api/tenants/{handle}/exports/{id}, then erase.")
+            : null;
+    }
+
     /// <summary>A file store that cannot erase a tenant's files, named, so the refusal comes before anything is deleted.</summary>
     private string? FilesRefusal(string slug)
     {
@@ -175,6 +189,11 @@ internal sealed class TenantEraser(
             return refused;
         }
 
+        if (await ActiveExportRefusalAsync(slug, ct) is { } exporting)
+        {
+            return exporting;
+        }
+
         await using var lease = await AdvisoryLease.AcquireAsync(store, LockKey(slug), ct);
         if (lease is null)
         {
@@ -195,6 +214,12 @@ internal sealed class TenantEraser(
         if (RefusalFor(tenant) is { } nowRefused)
         {
             return nowRefused;
+        }
+
+        // Read again under the lock too: an export that was started while this call waited for it.
+        if (await ActiveExportRefusalAsync(slug, ct) is { } nowExporting)
+        {
+            return nowExporting;
         }
 
         try

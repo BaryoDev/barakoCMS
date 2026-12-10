@@ -89,6 +89,13 @@ internal sealed class ModuleSchema : IModuleSchema
         _tenantDocuments.NotTenantOwned<T>(_module.Name, reason);
     }
 
+    public void TenantExport<T>(TenantExportMode mode, string? reason = null, params string[] dropFields) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(dropFields);
+        Own(typeof(T), "declare the export of", "declare tenant export policies");
+        _tenantDocuments.Export<T>(_module.Name, mode, reason, dropFields);
+    }
+
     public void EnableEventHeaders() => _options.Events.MetadataConfig.HeadersEnabled = true;
 
     private void Own(Type type, string attempt, string rule)
@@ -164,6 +171,9 @@ internal sealed class ModuleSchema : IModuleSchema
             throw Refused(owner, typeof(T));
 
         public void NotTenantOwned<T>(string owner, string reason) where T : class =>
+            throw Refused(owner, typeof(T));
+
+        public void Export<T>(string owner, TenantExportMode mode, string? reason, IReadOnlyList<string> dropFields) where T : class =>
             throw Refused(owner, typeof(T));
 
         private static InvalidOperationException Refused(string owner, Type type) => new(

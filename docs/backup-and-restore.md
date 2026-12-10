@@ -31,6 +31,14 @@ Defaults: 02:00 daily, 14 days retained in production and 7 elsewhere. Override 
 why the restore section below is split by deployment rather than given once: a restore command
 copied from the wrong row silently targets the wrong database.
 
+## A backup is not a tenant export
+
+The nightly backup is the whole database, for restoring the deployment. It is not how one tenant leaves.
+`POST /api/tenants/{handle}/exports` writes one tenant's rows and file bytes into a zip archive, with a
+manifest of what is and is not in it, for moving or handing over that tenant (see
+`docs/tenant-export-import.md`). The archive is not a backup of the deployment: it leaves out secrets, the
+event history and other tenants, and it expires after `Tenants:Export:RetentionHours`.
+
 ## Copying each backup off the host
 
 `/backups` lives on the same host as Postgres, so losing the host, its disk or the volume takes the

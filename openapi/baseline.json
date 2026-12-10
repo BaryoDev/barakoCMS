@@ -9840,6 +9840,135 @@
         "additionalProperties": false,
         "type": "object"
       },
+      "BarakoCMSFeaturesTenantsExportsDeleteRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsDownloadRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsGetRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "includeAudit": {
+            "description": "Write the audit log too. Off by default: it holds other people's addresses and actions, and it cannot be replayed on import.",
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsTenantExportResponse": {
+        "additionalProperties": false,
+        "description": "A job as the routes answer it. Counts and names only: nothing of a row, and no path on disk.",
+        "properties": {
+          "archiveBytes": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "archiveSha256": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bytesWritten": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "consistent": {
+            "description": "True when the tenant was Suspended or Archived for the whole run. False means rows may have changed while it was read.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "estimatedBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "includeAudit": {
+            "type": "boolean"
+          },
+          "message": {
+            "description": "A fixed sentence about a failure or a retry. Never an exception's text.",
+            "nullable": true,
+            "type": "string"
+          },
+          "missingFiles": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "rowsDone": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rowsTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportSourceStatus"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsTenantExportSourceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "written": {
+            "description": "False for a source the export does not write. Reason says why, and Total still counts its rows.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesTenantsImportRequest": {
         "additionalProperties": false,
         "properties": {
@@ -30506,6 +30635,249 @@
           }
         ],
         "summary": "GET /api/tenants/{handle}/export: one tenant's configuration and entries as a single bundle\n(platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/exports": {
+      "post": {
+        "description": "Answers 202 with the job. 404 for an unknown or erased handle, 400 for the default tenant, 409 when\nthe export is not configured, when an export of the tenant or too many are queued or running, when\nthe list of where the tenant's data lives names a table it cannot speak for, when an erase has started, or\nwhen the estimate is over the cap or the free space. The request is recorded in the tenant's audit before\nany work starts.",
+        "operationId": "barakoCMSFeaturesTenantsExportsStartEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant to export.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/tenants/{handle}/exports: starts a job that writes every row the tenant's data list counts, and\nits file bytes, into one archive (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/exports/{id}": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesTenantsExportsDeleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/tenants/{handle}/exports/{id}: removes the archive and marks the export Expired. On an export that is\nstill queued or running it cancels it (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "get": {
+        "description": "The job is read from the tenant named in the route, so the id of another tenant's export answers 404.",
+        "operationId": "barakoCMSFeaturesTenantsExportsGetEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/exports/{id}: the state of one export: rows done and total per source, bytes, when the\narchive expires, its SHA-256 and, on a failure, a fixed message (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/exports/{id}/download": {
+      "get": {
+        "description": "Authorised again on every call. 404 for a job of another tenant or none, 409 until the export has finished,\n410 once it is expired or its file is gone. The file is sent as it is on disk, with a fixed content type and a\nfile name built from the validated handle, and with no Range support. Each download is recorded in the\ntenant's audit before the body starts.",
+        "operationId": "barakoCMSFeaturesTenantsExportsDownloadEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/exports/{id}/download: streams the finished archive (platform admin).",
         "tags": [
           "Tenants"
         ]

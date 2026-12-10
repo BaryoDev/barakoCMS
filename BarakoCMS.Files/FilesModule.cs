@@ -48,6 +48,7 @@ public sealed class FilesModule : IBarakoModule
         services.TryAddSingleton<BarakoCMS.Files.Storage.IStorageEnvironment, BarakoCMS.Files.Storage.NoStorageEnvironment>();
         services.TryAddScoped<BarakoCMS.Files.Storage.FileStorageResolver>();
         services.AddScoped<barakoCMS.Modules.ITenantEraseCleanup, StorageSettingsEraseCleanup>();
+        services.AddScoped<barakoCMS.Modules.ITenantExportContributor, FilesExportContributor>();
 
         // Replaces the core's default, which refuses. Added rather than TryAdded so it wins whether
         // the core registered its default before this module or after.
@@ -98,6 +99,13 @@ public sealed class FilesModule : IBarakoModule
         // One per tenant: where its new uploads go.
         schema.For<BarakoCMS.Files.Storage.StorageSettings>()
             .DocumentAlias("storage_settings");
+
+        // A tenant export writes the file rows as stored and the bytes through the contributor below.
+        schema.TenantExport<StoredFile>(TenantExportMode.Include);
+        schema.TenantExport<FileBlob>(TenantExportMode.Exclude,
+            "the bytes of a file stored in Postgres. They are written as files/ entries by the files contributor, not as rows");
+        schema.TenantExport<BarakoCMS.Files.Storage.StorageSettings>(TenantExportMode.Include, null,
+            nameof(BarakoCMS.Files.Storage.StorageSettings.S3));
     }
 
     /// <summary>

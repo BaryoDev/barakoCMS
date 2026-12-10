@@ -1,8 +1,10 @@
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 using barakoCMS.Infrastructure.Multitenancy;
+using System.Text.Json;
 using JasperFx;
 using Marten;
+using Marten.Linq.MatchesSql;
 
 namespace barakoCMS.Features.Tenants.TenantDocuments;
 
@@ -43,6 +45,23 @@ internal abstract class TenantRowSource
 
     /// <summary>How many rows the tenant has here. Another tenant's rows are never counted.</summary>
     public abstract Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct);
+
+    /// <summary>
+    /// Up to <paramref name="batchSize"/> of the tenant's rows after the key <paramref name="after"/> (null for the
+    /// first page), in key order, as the JSON the store holds, one array element per row. Another tenant's
+    /// rows are never in a page. The default tenant is refused: the export does not cover it.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The source is not one a row by row export reads.</exception>
+    public virtual Task<TenantRawPage> ReadRawPageAsync(
+        IDocumentStore store, string tenantSlug, string? after, int batchSize, CancellationToken ct) =>
+        throw new NotSupportedException($"{Name} is not read as rows.");
+
+    /// <summary>A guess of the bytes the tenant's rows take once written, for the size cap at the request.</summary>
+    public virtual async Task<long> EstimateBytesAsync(IDocumentStore store, string tenantSlug, CancellationToken ct) =>
+        await CountAsync(store, tenantSlug, ct) * AssumedRowBytes;
+
+    /// <summary>What a row is taken to weigh when nothing better is known.</summary>
+    protected const long AssumedRowBytes = 1024;
 
     /// <summary>
     /// Removes up to <paramref name="batchSize"/> of the tenant's rows and returns how many it removed,
@@ -90,6 +109,15 @@ internal abstract class TenantRowSource
             ? [TenantScopes.TenantIdFor(tenantSlug), Models.Tenant.DefaultSlug]
             : [TenantScopes.TenantIdFor(tenantSlug)];
 
+    /// <summary>
+    /// The one partition of a tenant a row by row read covers. The default tenant is two partitions and
+    /// is not exported, so asking for it is a mistake and not an empty answer.
+    /// </summary>
+    internal static string SinglePartition(string tenantSlug) =>
+        tenantSlug == Models.Tenant.DefaultSlug
+            ? throw new ArgumentException("The default tenant is not read row by row.", nameof(tenantSlug))
+            : TenantScopes.TenantIdFor(tenantSlug);
+
     /// <summary>Adds up a count over each partition of the tenant.</summary>
     protected static async Task<long> SumAsync(string tenantSlug, Func<string, Task<long>> countPartition)
     {
@@ -101,7 +129,78 @@ internal abstract class TenantRowSource
 
         return total;
     }
+
+    /// <summary>
+    /// One page of a document query as raw stored JSON, ordered by the document's key and starting after
+    /// <paramref name="after"/>. The elements are cut out of the array Marten writes without being read into
+    /// objects, so a row is the bytes the store holds.
+    /// </summary>
+    internal static async Task<TenantRawPage> RawPageAsync<T>(
+        IDocumentStore store, IQueryable<T> rows, string? after, int batchSize, CancellationToken ct) where T : class
+    {
+        var mapping = MappingOf(store, typeof(T));
+        var idName = mapping.IdMember.Name;
+        var query = rows;
+        if (after is not null)
+        {
+            var id = ParseKey(after, mapping.IdType);
+            query = query.Where(x => x.MatchesSql("d.id > ?", id));
+        }
+
+        await using var buffer = new MemoryStream();
+        await query.OrderBySql("d.id").Take(batchSize).StreamJsonArray(buffer, ct);
+        var lines = SplitArray(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        return new TenantRawPage(lines, lines.Count == 0 ? null : KeyOf(lines[^1], idName));
+    }
+
+    internal static Marten.Schema.DocumentMapping MappingOf(IDocumentStore store, Type type) =>
+        store.Options.AllKnownDocumentTypes().OfType<Marten.Schema.DocumentMapping>().Single(m => m.DocumentType == type);
+
+    private static object ParseKey(string key, Type idType) => idType switch
+    {
+        _ when idType == typeof(Guid) => Guid.Parse(key),
+        _ when idType == typeof(int) => int.Parse(key, System.Globalization.CultureInfo.InvariantCulture),
+        _ when idType == typeof(long) => long.Parse(key, System.Globalization.CultureInfo.InvariantCulture),
+        _ => key,
+    };
+
+    private static string KeyOf(byte[] line, string idName)
+    {
+        using var document = JsonDocument.Parse(line);
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            if (string.Equals(property.Name, idName, StringComparison.OrdinalIgnoreCase))
+            {
+                return property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString()! : property.Value.GetRawText();
+            }
+        }
+
+        throw new InvalidOperationException($"A stored row has no {idName}, so the next page cannot start after it.");
+    }
+
+    /// <summary>The elements of a JSON array, each as the bytes it has in the array and no others.</summary>
+    internal static List<byte[]> SplitArray(ReadOnlySpan<byte> array)
+    {
+        var lines = new List<byte[]>();
+        var reader = new Utf8JsonReader(array);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
+        {
+            return lines;
+        }
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            var start = (int)reader.TokenStartIndex;
+            reader.Skip();
+            lines.Add(array[start..(int)reader.BytesConsumed].ToArray());
+        }
+
+        return lines;
+    }
 }
+
+/// <summary>A page of a source's rows, each as the JSON the store holds, and the key of the last one.</summary>
+internal sealed record TenantRawPage(IReadOnlyList<byte[]> Lines, string? LastKey);
 
 /// <summary>A conjoined document: the tenant is the partition, so a tenant's session already selects its rows.</summary>
 internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
@@ -117,6 +216,22 @@ internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
             await using var session = OpenPartition(store, partition);
             return await Rows(session).LongCountAsync(ct);
         });
+    }
+
+    public override async Task<TenantRawPage> ReadRawPageAsync(
+        IDocumentStore store, string tenantSlug, string? after, int batchSize, CancellationToken ct)
+    {
+        await using var session = OpenPartition(store, SinglePartition(tenantSlug));
+        return await RawPageAsync(store, Rows(session), after, batchSize, ct);
+    }
+
+    /// <summary>The sum of the stored size of the tenant's rows, which Postgres adds up without reading them out.</summary>
+    public override async Task<long> EstimateBytesAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
+    {
+        await using var session = OpenPartition(store, SinglePartition(tenantSlug));
+        var table = MappingOf(store, typeof(T)).TableName.QualifiedName;
+        var summed = await session.QueryAsync<long>($"select coalesce(sum(pg_column_size(data)), 0)::bigint from {table} where tenant_id = ?", ct, session.TenantId);
+        return summed.Single();
     }
 
     public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
@@ -156,6 +271,14 @@ internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T,
     {
         await using var session = store.QuerySession();
         return await Rows(session, tenantSlug).LongCountAsync(ct);
+    }
+
+    public override async Task<TenantRawPage> ReadRawPageAsync(
+        IDocumentStore store, string tenantSlug, string? after, int batchSize, CancellationToken ct)
+    {
+        SinglePartition(tenantSlug);
+        await using var session = store.QuerySession();
+        return await RawPageAsync(store, Rows(session, tenantSlug), after, batchSize, ct);
     }
 
     public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)
@@ -278,6 +401,23 @@ internal sealed class TenantColumnTableSource : TenantRowSource
                 $"select count(*) from {schema}.{_table} where {_column} = ?", ct, partition);
             return counted.Single();
         });
+    }
+
+    /// <summary>
+    /// The rows as JSON objects keyed by the whole row's text, which is unique because the table's key is
+    /// part of it. The table is a few rows a series, so ordering a tenant's rows by their text costs nothing.
+    /// </summary>
+    public override async Task<TenantRawPage> ReadRawPageAsync(
+        IDocumentStore store, string tenantSlug, string? after, int batchSize, CancellationToken ct)
+    {
+        var schema = store.Options.DatabaseSchemaName;
+        await using var session = OpenPartition(store, SinglePartition(tenantSlug));
+        var from = $"from {schema}.{_table} t where {_column} = ?";
+        var rows = after is null
+            ? await session.QueryAsync<string>($"select to_jsonb(t)::text {from} order by 1 limit ?", ct, session.TenantId, batchSize)
+            : await session.QueryAsync<string>($"select to_jsonb(t)::text {from} and to_jsonb(t)::text > ? order by 1 limit ?", ct, session.TenantId, after, batchSize);
+        var lines = rows.Select(System.Text.Encoding.UTF8.GetBytes).ToList();
+        return new TenantRawPage(lines, lines.Count == 0 ? null : rows[^1]);
     }
 
     public override async Task<int> EraseBatchAsync(IDocumentStore store, string tenantSlug, int batchSize, CancellationToken ct)

@@ -11,4 +11,6 @@ internal interface ITenantDocumentSink
     void TenantKeyed<T>(string owner, Func<string, Expression<Func<T, bool>>> rowsOf) where T : class;
 
     void NotTenantOwned<T>(string owner, string reason) where T : class;
+
+    void Export<T>(string owner, TenantExportMode mode, string? reason, IReadOnlyList<string> dropFields) where T : class;
 }
