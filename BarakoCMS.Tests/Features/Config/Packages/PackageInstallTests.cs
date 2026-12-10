@@ -251,21 +251,70 @@ public class PackageInstallTests
     }
 
     [Fact]
-    public async Task A_destructive_plan_answers_409_with_the_plan_and_allowDestructive_is_not_accepted()
+    public async Task A_role_that_loses_a_capability_is_a_destructive_plan_answered_409_and_allowDestructive_is_not_accepted()
     {
         var (tenant, client) = await NewTenantAsync();
-        var kept = TestNames.Compact("kept");
-        await _callers.StoreInTenantAsync(tenant, Type(kept, ("Title", "string")));
-        var (document, type, _) = Sample();
+        var (document, type, role) = Sample();
+        await _callers.StoreInTenantAsync(null, new Role
+        {
+            Id = Guid.NewGuid(), Name = role, TenantSlug = tenant, SystemCapabilities = ["view_audit_log", "view_jobs"],
+        });
 
         var (response, body) = await PackageInstallAsync(client, document, HashOf(document), allowDestructive: true);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
-        Changes(body.GetProperty("plan")).Should().Contain($"contentTypes/{kept} destructive", "the type the package leaves out would go");
+        body.GetProperty("plan").GetProperty("hasDestructiveChanges").GetBoolean().Should().BeTrue();
+        Changes(body.GetProperty("plan")).Should().Contain($"roles/{role} destructive", "the file grants the role less than it holds");
         body.GetProperty("plan").GetProperty("applied").GetBoolean().Should().BeFalse();
-        (await HasTypeAsync(tenant, kept)).Should().BeTrue("nothing was removed");
+        var stored = await _callers.InTenantAsync(null, s => s.Query<Role>().SingleAsync(r => r.Name == role && r.TenantSlug == tenant, Ct));
+        stored!.SystemCapabilities.Should().BeEquivalentTo(["view_audit_log", "view_jobs"], "nothing was changed");
         (await HasTypeAsync(tenant, type)).Should().BeFalse("nothing was applied");
         (await InstalledAsync(client)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_workflow_the_file_leaves_out_is_a_destructive_plan_answered_409()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var stored = TestNames.Compact("old-flow-");
+        var watched = TestNames.Compact("watched");
+        await _callers.StoreInTenantAsync(tenant, Type(watched, ("Title", "string")));
+        var created = await client.PostAsJsonAsync("/api/workflows", new
+        {
+            name = stored,
+            triggerContentType = watched,
+            triggerEvent = "Created",
+            actions = new[] { new { type = "Webhook", parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/old" } } },
+        }, Ct);
+        created.IsSuccessStatusCode.Should().BeTrue(await created.Content.ReadAsStringAsync(Ct));
+        var (document, _, _) = Sample();
+        document["workflows"] = new Dictionary<string, object>();
+
+        var (response, body) = await PackageInstallAsync(client, document, HashOf(document));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        Changes(body.GetProperty("plan")).Should().Contain($"workflows/{stored} destructive");
+        (await _callers.InTenantAsync(tenant, s => s.Query<WorkflowDefinition>().AnyAsync(w => w.Name == stored, Ct))).Should().BeTrue("nothing was removed");
+        (await InstalledAsync(client)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_content_type_or_role_the_file_leaves_out_is_kept_and_the_install_is_not_destructive()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var keptType = TestNames.Compact("kept");
+        var keptRole = TestNames.Compact("Kept ");
+        await _callers.StoreInTenantAsync(tenant, Type(keptType, ("Title", "string")));
+        await _callers.StoreInTenantAsync(null, new Role { Id = Guid.NewGuid(), Name = keptRole, TenantSlug = tenant, SystemCapabilities = ["view_audit_log"] });
+        var (document, type, _) = Sample();
+
+        var (response, body) = await PlanThenInstallAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("plan").GetProperty("hasDestructiveChanges").GetBoolean().Should().BeFalse();
+        (await HasTypeAsync(tenant, keptType)).Should().BeTrue("the content type sections only add and change");
+        (await HasTypeAsync(tenant, type)).Should().BeTrue();
+        (await _callers.InTenantAsync(null, s => s.Query<Role>().AnyAsync(r => r.Name == keptRole && r.TenantSlug == tenant, Ct))).Should().BeTrue("the roles section keeps a role the file leaves out");
     }
 
     [Fact]
@@ -319,9 +368,10 @@ public class PackageInstallTests
 
         var (other, otherType, _) = Sample(name: "shop-starter");
         var (response, body) = await PlanThenInstallAsync(client, other);
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, "the destructive plan, since the first package's type is not in this one: " + body);
-        Changes(body.GetProperty("plan")).Should().Contain($"contentTypes/{type} destructive");
-        (await HasTypeAsync(tenant, otherType)).Should().BeFalse();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "with no record, another package installs: " + body);
+        (await InstalledAsync(client))!.Value.GetProperty("name").GetString().Should().Be("shop-starter");
+        (await HasTypeAsync(tenant, otherType)).Should().BeTrue();
+        (await HasTypeAsync(tenant, type)).Should().BeTrue("the first package's content type is kept, as the second file leaves it out");
     }
 
     [Fact]
@@ -492,6 +542,86 @@ public class PackageInstallTests
         details.Should().Contain("grants 'view_audit_log'");
         details.Should().Contain("sends to https://out.example.com");
         details.Should().Contain(d => d.Contains("sends to https://hooks.example.com/in"));
+    }
+
+    [Theory]
+    [InlineData("{\"name\":\"blog\",\"version\":\"1.0.0\",\"\\ud800\":1}")]
+    [InlineData("{\"name\":\"blog\",\"version\":\"1.0.0\",\"requires\":{\"\\ud800\":1}}")]
+    [InlineData("{\"name\":\"blog\",\"version\":\"1.0.0\",\"requires\":{\"modules\":{\"\\ud800\":\"\"}}}")]
+    [InlineData("{\"name\":\"blog\",\"version\":\"1.0.0\",\"requires\":{\"core\":\"\\ud800\"}}")]
+    [InlineData("{\"name\":\"blog\",\"version\":\"1.0.0\",\"requires\":{\"modules\":{\"Import\":\"\\ud800\"}}}")]
+    public async Task Half_of_a_surrogate_pair_in_the_header_is_a_400_and_not_a_500(string header)
+    {
+        var (_, client) = await NewTenantAsync();
+        var body = "{\"document\":{\"version\":1,\"package\":" + header + "},\"expectHash\":\"" + new string('a', 64) + "\"}";
+
+        foreach (var route in new[] { "/api/config/packages/plan", "/api/config/packages/install" })
+        {
+            var response = await client.PostAsync(route, new StringContent(body, System.Text.Encoding.UTF8, "application/json"), Ct);
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{route}: {await response.Content.ReadAsStringAsync(Ct)}");
+        }
+    }
+
+    [Fact]
+    public async Task An_install_refused_for_a_wrong_hash_is_audited_like_a_refused_apply()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+
+        var (response, _) = await PackageInstallAsync(client, document, new string('a', 64));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        await AssertRefusalAuditedAsync(tenant, 409);
+    }
+
+    [Fact]
+    public async Task An_install_refused_because_another_package_runs_is_audited()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        (await PlanThenInstallAsync(client, Sample(name: "blog-starter").Document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AuditAsync(tenant, "config.refused")).Should().BeEmpty("the control: the first install was not refused");
+
+        var (response, _) = await PlanThenInstallAsync(client, Sample(name: "shop-starter").Document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        await AssertRefusalAuditedAsync(tenant, 409);
+    }
+
+    [Fact]
+    public async Task An_install_refused_for_an_unmet_requirement_is_audited()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        ((Dictionary<string, object>)document["package"])["requires"] = new { core = ">=999.0.0" };
+
+        var (response, _) = await PackageInstallAsync(client, document, HashOf(document));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await AssertRefusalAuditedAsync(tenant, 400);
+    }
+
+    [Fact]
+    public async Task A_plan_that_is_refused_writes_no_audit_entry()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var (document, _, _) = Sample();
+        ((Dictionary<string, object>)document["package"])["requires"] = new { core = ">=999.0.0" };
+
+        var (response, _) = await PackagePlanAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await AuditAsync(tenant, "config.refused")).Should().BeEmpty("a plan writes nothing, as a refused plan of the config route does");
+    }
+
+    /// <summary>One entry in the shape the engine writes for a refused apply, holding counts and no value from the file.</summary>
+    private async Task AssertRefusalAuditedAsync(string tenant, int status)
+    {
+        var audit = await AuditAsync(tenant, "config.refused");
+        audit.Should().ContainSingle();
+        audit[0].Metadata!["status"].ToString().Should().Be(status.ToString());
+        audit[0].Metadata!.Keys.Should().BeEquivalentTo(["status", "sections", "errors", "refusals", "conflicts", "destructive"]);
+        audit[0].ActorUsername.Should().StartWith("cfg-");
     }
 
     [Fact]

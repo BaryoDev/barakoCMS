@@ -113,10 +113,13 @@ public class PackageAtomicityTests
             services.GetRequiredService<ModuleCatalogue>());
         var caller = await CallerAsync(tenant, services);
 
-        var result = await installer.InstallAsync(JsonSerializer.SerializeToElement(document), HashOf(document), caller, Ct);
+        // The file as the request binder reads it (web defaults), which is also how HashOf writes it.
+        var file = JsonSerializer.SerializeToElement(document, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var result = await installer.InstallAsync(file, HashOf(document), caller, Ct);
 
         result.StatusCode.Should().Be(409, JsonSerializer.Serialize(result.Body));
-        result.Body.Plan.Errors.Should().ContainSingle().Which.Should().Contain("Plan again");
+        result.Body.Plan.Errors.Should().ContainSingle().Which.Should().Contain("Plan again")
+            .And.NotContain("expectHash", "the install got past the hash and lost at the commit");
         (await HasTypeAsync(tenant, type)).Should().BeFalse("the content type was applied in the same transaction as the record that failed");
         (await HasRoleAsync(tenant, role)).Should().BeFalse();
         var stored = await _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct));

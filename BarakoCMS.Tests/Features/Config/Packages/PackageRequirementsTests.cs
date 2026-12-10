@@ -57,6 +57,15 @@ public class PackageRequirementsTests
     }
 
     [Fact]
+    public void A_range_that_ends_below_zero_of_the_next_major_keeps_its_prereleases_out()
+    {
+        PackageRequirements.Check(Needs(">=6.0.0 <7.0.0"), "7.0.0-rc.1", []).Should().BeEmpty("the control: plain precedence puts 7.0.0-rc.1 below 7.0.0");
+        PackageRequirements.Check(Needs(">=6.0.0 <7.0.0-0"), "7.0.0-rc.1", []).Should().ContainSingle();
+        PackageRequirements.Check(Needs(">=6.0.0 <7.0.0-0"), "7.0.0", []).Should().ContainSingle();
+        PackageRequirements.Check(Needs(">=6.0.0 <7.0.0-0"), "6.5.0", []).Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_build_commit_on_the_core_version_is_ignored()
     {
         PackageRequirements.Check(Needs(">=6.0.0"), "6.0.1+abc123", []).Should().BeEmpty();
