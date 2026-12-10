@@ -88,11 +88,13 @@ updates:
         patterns: ["*"]
 
   # The base images are pinned by digest in Dockerfile and Dockerfile.suite, and a digest never
-  # moves by itself. "/" covers both files. The k8s manifests carry image references too.
+  # moves by itself. "/" covers both files. The k8s manifests carry image references too, and so
+  # does the service template, whose digests are copied into every service generated from it.
   - package-ecosystem: "docker"
     directories:
       - "/"
       - "/k8s"
+      - "/BarakoCMS.Templates/templates/barakocms-service"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
@@ -114,6 +116,7 @@ updates:
     directories:
       - "/"
       - "/quickstart"
+      - "/BarakoCMS.Templates/templates/barakocms-service"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

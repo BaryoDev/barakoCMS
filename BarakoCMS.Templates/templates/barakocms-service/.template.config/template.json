@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "BaryoDev",
+  "classifications": [ "barakoCMS", "Service", "Web" ],
+  "identity": "BarakoCMS.Templates.Service",
+  "name": "barakoCMS service",
+  "shortName": "barakocms-service",
+  "description": "A small ASP.NET Core service that receives a signed message from a barakoCMS Publish step, verifies it, drops a repeated message id and writes a result back with the message id as the Idempotency-Key.",
+  "tags": {
+    "language": "C#",
+    "type": "solution"
+  },
+  "sourceName": "MyBarakoService",
+  "preferNameDirectory": true,
+  "symbols": {
+    "BarakoCMSVersion": {
+      "type": "parameter",
+      "datatype": "string",
+      "defaultValue": "5.9.0",
+      "replaces": "BARAKOCMS_VERSION",
+      "description": "The barakoCMS release the generated compose.yml runs. It follows the core version this template shipped beside."
+    }
+  },
+  "sources": [
+    {
+      "modifiers": [
+        { "exclude": [ "**/bin/**", "**/obj/**" ] }
+      ]
+    }
+  ],
+  "primaryOutputs": [
+    { "path": "MyBarakoService.slnx" },
+    { "path": "src/MyBarakoService/MyBarakoService.csproj" },
+    { "path": "tests/MyBarakoService.Tests/MyBarakoService.Tests.csproj" }
+  ]
+}
