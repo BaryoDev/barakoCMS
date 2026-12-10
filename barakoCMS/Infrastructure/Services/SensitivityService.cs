@@ -1,6 +1,7 @@
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Core.Validation;
+using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using Marten;
 using Microsoft.AspNetCore.Http;
@@ -89,12 +90,13 @@ public class SensitivityService : ISensitivityService
     /// "HR" and "SuperAdmin" used to decide who saw a Sensitive or Hidden value, and a claim is as
     /// old as its token, so a capability taken off a role would keep working until the token
     /// expired. A caller with no <c>UserId</c> claim, or one naming no stored user, holds no role
-    /// and sees only Public values.
+    /// and sees only Public values. A service principal key is such a caller here: its roles feed
+    /// the permission rules (<see cref="StoredUserAsync"/>), not what sensitivity shows it.
     /// </remarks>
     private async ValueTask<System.Security.Claims.ClaimsPrincipal> StoredCallerAsync(
         System.Security.Claims.ClaimsPrincipal user, CancellationToken ct)
     {
-        var userId = user.FindFirst("UserId")?.Value ?? string.Empty;
+        var userId = ActingCaller.IdOf(user)?.ToString() ?? string.Empty;
         if (_storedCaller is not null && string.Equals(_storedCallerFor, userId, StringComparison.Ordinal))
             return _storedCaller;
 
@@ -103,7 +105,7 @@ public class SensitivityService : ISensitivityService
         {
             roles = PinnedRoles;
         }
-        else if (await StoredUserAsync(user, ct) is { } stored)
+        else if (ActingCaller.PrincipalIdOf(user) is null && await StoredUserAsync(user, ct) is { } stored)
         {
             var roleIds = await barakoCMS.Infrastructure.Multitenancy.MembershipRoles
                 .EffectiveRoleIdsAsync(_session, stored, _tenant.Slug, ct);
@@ -131,14 +133,18 @@ public class SensitivityService : ISensitivityService
         return _storedCaller;
     }
 
-    /// <summary>The caller's stored user, or null when the principal names none. Read once per request.</summary>
+    /// <summary>
+    /// The user the permission rules run for: the stored user, or the transient view of a service
+    /// principal for a principal key. Null when the caller names neither. Read once per request, and
+    /// keyed on the person's or principal's id so the two never share an entry.
+    /// </summary>
     private async ValueTask<User?> StoredUserAsync(System.Security.Claims.ClaimsPrincipal user, CancellationToken ct)
     {
-        var userId = user.FindFirst("UserId")?.Value ?? string.Empty;
+        var userId = ActingCaller.IdOf(user)?.ToString() ?? string.Empty;
         if (_storedUserFor is not null && string.Equals(_storedUserFor, userId, StringComparison.Ordinal))
             return _storedUser;
 
-        _storedUser = Guid.TryParse(userId, out var id) ? await _session.LoadAsync<User>(id, ct) : null;
+        _storedUser = await ActingCaller.LoadAsync(_session, user, ct);
         _storedUserFor = userId;
         return _storedUser;
     }

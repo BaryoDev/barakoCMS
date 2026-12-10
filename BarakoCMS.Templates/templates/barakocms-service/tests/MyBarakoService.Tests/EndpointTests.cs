@@ -1,7 +1,9 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using MyBarakoService;
 using Xunit;
 
@@ -87,20 +89,16 @@ public class EndpointTests
     }
 
     [Fact]
-    public void The_service_does_not_start_without_a_secret()
+    public async Task The_service_does_not_start_without_a_secret()
     {
-        using var factory = new Factory(new RecordingWriter(), secret: null);
-
-        AssertStartFailsNaming("BarakoService:Secret", () => factory.CreateClient());
+        await AssertStartFailsNaming("BarakoService:Secret", secret: null, tenant: "default");
     }
 
     [Fact]
-    public void The_service_does_not_start_without_a_tenant()
+    public async Task The_service_does_not_start_without_a_tenant()
     {
         // Unset, a holder of the secret could post a body naming any tenant and be believed.
-        using var factory = new Factory(new RecordingWriter(), tenant: null);
-
-        AssertStartFailsNaming("BarakoService:Tenant", () => factory.CreateClient());
+        await AssertStartFailsNaming("BarakoService:Tenant", secret: Rig.Secret, tenant: null);
     }
 
     [Fact]
@@ -147,15 +145,34 @@ public class EndpointTests
         Assert.Equal(HttpStatusCode.OK, (await first).StatusCode);
     }
 
-    private static void AssertStartFailsNaming(string setting, Action start)
+    // Not through WebApplicationFactory: when the host fails to start there, the entry point disposes
+    // the provider while the factory is still reading from it, so the exception that reaches the test
+    // is sometimes an ObjectDisposedException and not the start failure. The same options registration
+    // Program uses is started on a plain host here, so the failure arrives as thrown.
+    private static async Task AssertStartFailsNaming(string setting, string? secret, string? tenant)
     {
-        var error = Record.Exception(start);
+        var values = new Dictionary<string, string?>
+        {
+            ["BarakoService:Secret"] = secret,
+            ["BarakoService:Tenant"] = tenant,
+            ["BarakoService:ApiKey"] = Rig.ApiKey,
+            ["BarakoService:BarakoUrl"] = "http://barako.invalid",
+        };
+        var builder = new HostApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration.AddInMemoryCollection(values);
+        builder.Services.AddServiceOptions(builder.Configuration);
+        using var host = builder.Build();
+
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
 
         Assert.NotNull(error);
-        for (var e = error; ; e = e.InnerException)
-        {
-            if (e is null) Assert.Fail($"No exception in the chain names {setting}: {error}");
-            if (e.Message.Contains(setting)) break;
-        }
+        Assert.True(Names(error, setting), $"No exception in the chain names {setting}: {error}");
     }
+
+    private static bool Names(Exception? error, string setting) => error switch
+    {
+        null => false,
+        AggregateException all => all.Message.Contains(setting) || all.InnerExceptions.Any(e => Names(e, setting)),
+        _ => error.Message.Contains(setting) || Names(error.InnerException, setting),
+    };
 }

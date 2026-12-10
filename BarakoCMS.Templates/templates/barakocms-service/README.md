@@ -37,6 +37,9 @@ Two values are never in a file you commit.
 - **`BarakoService__ApiKey`** is an API key (it starts `bcms_`) that may create the result content
   type and nothing else. Create it in barakoCMS (see `docs/api-key-service-principals.md`) once the
   API is running, and give it to the service as `BARAKO_SERVICE_API_KEY`.
+  If the key is bound to a service principal and its role's Create rule has `writableFields`, the
+  list needs the fields the service writes: `EntryId`, `Gross` and `OvertimeHours` (from
+  `PayComputeHandler`, sent by `BarakoResultWriter`). A field outside the list answers 403.
 
 Outside compose, set them as environment variables named `BarakoService__Secret` and
 `BarakoService__ApiKey`, or in your platform's secret store. Do not put either in

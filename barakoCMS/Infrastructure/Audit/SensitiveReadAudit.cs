@@ -1,4 +1,5 @@
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using Marten;
@@ -119,7 +120,7 @@ internal static class SensitiveReadAudit
         var services = http.RequestServices;
         var session = services.GetRequiredService<IDocumentSession>();
         var tenant = services.GetRequiredService<TenantContext>();
-        Guid? actor = Guid.TryParse(http.User.FindFirst("UserId")?.Value, out var id) ? id : null;
+        Guid? actor = ActingCaller.IdOf(http.User);
 
         var metadata = new Dictionary<string, object>
         {

@@ -301,6 +301,14 @@ workflow that runs on a clock on is now judged like a save and answers 403 with 
 including for a service principal key, since a key has no user to hold the step rights. See
 `docs/workflow-runs.md`.
 
+**An API key bound to a service principal now follows the field lists on its roles' rules.** Before, such a key skipped the `readableFields` on a Read rule and the `writableFields` on a Create or Update rule, and saw and set every field the rule covers. Now a key whose role lists `readableFields` reads only those fields, and a write to a field outside `writableFields` answers 403. A key owned by a person is unchanged, and so is a role with no field lists. What the key sees of Sensitive and Hidden fields is unchanged: Public only. Before you upgrade, find the keys this reaches, once per tenant, as a caller who holds `manage_api_keys` and `manage_roles` (a SuperAdmin does):
+
+1. `GET /api/api-keys?pageSize=100`, then `page` until `totalPages`. Keep the items whose `servicePrincipalId` is not null and whose `revoked` is false. Go by `servicePrincipalId`, whatever `kind` says: a read-only key bound to a principal answers `kind: "readOnly"` and still acts as the principal.
+2. `GET /api/service-principals?pageSize=100`. Match each key's `servicePrincipalId` to `id`, skip a principal with `disabled: true`, and take its `roleIds`.
+3. `GET /api/roles?pageSize=100`. For each role in those `roleIds`, look at `permissions`. A role is flagged when an entry has `read.enabled` with a non-empty `read.readableFields`, or `create.enabled` or `update.enabled` with a non-empty `writableFields`. The entry's `contentTypeSlug` is the type that loses fields.
+
+A key that comes out of all three needs its role's lists checked against what the integration reads and writes. Add the fields it needs to the list, or clear the list, before you upgrade. See `docs/api-key-service-principals.md`.
+
 **Registration is counted once its tenant is known ([#925](https://github.com/BaryoDev/barakoCMS/issues/925)).**
 `POST /api/auth/register` is held to `RateLimiting:Registration` per client address as before, with
 the same limit and the same bucket, unless the tenant has Open sign-up and sets a `submission` policy
