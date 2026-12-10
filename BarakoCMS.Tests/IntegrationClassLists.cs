@@ -675,6 +675,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.SemanticSearchBoundsTests"] = "SemanticSearchBoundsTests.cs",
         ["BarakoCMS.Tests.SemanticSearchDimensionTests"] = "VectorDimensionTests.cs",
         ["BarakoCMS.Tests.SemanticSearchFilterTests"] = "SemanticSearchFilterTests.cs",
+        ["BarakoCMS.Tests.SemanticSearchQueueTests"] = "SemanticSearchQueueTests.cs",
         ["BarakoCMS.Tests.SemanticSearchScanBoundTests"] = "SemanticSearchScanBoundTests.cs",
         ["BarakoCMS.Tests.SensitivityByCapabilityMigrationTests"] = "SensitivityByCapabilityMigrationTests.cs",
         ["BarakoCMS.Tests.SensitivityByCapabilityTests"] = "SensitivityByCapabilityTests.cs",
