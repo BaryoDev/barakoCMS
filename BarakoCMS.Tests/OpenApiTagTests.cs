@@ -158,6 +158,18 @@ public class OpenApiTagTests
     }
 
     [Fact]
+    public async Task The_module_screens_route_is_tagged_Modules_and_is_in_the_openapi_document()
+    {
+        using var doc = await FetchDocumentAsync(_factory);
+
+        var route = Operations(doc).Where(o => o.Path == "/api/modules/screens").ToList();
+
+        route.Should().ContainSingle("the document describes the route once, as a GET");
+        route[0].Method.Should().Be("get");
+        route[0].Tags.Should().Equal("Modules");
+    }
+
+    [Fact]
     public async Task Monitoring_keeps_the_tag_it_sets_for_itself()
     {
         using var doc = await FetchDocumentAsync(_factory);
