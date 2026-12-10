@@ -147,7 +147,7 @@ internal sealed class DecisionAction(
             return (null, string.Empty, $"Name exactly one of {AssigneeUserParameter} and {AssigneeRoleParameter}.");
         }
 
-        if ((userText ?? roleText)!.Contains("{{", StringComparison.Ordinal))
+        if ((string.IsNullOrEmpty(userText) ? roleText : userText)!.Contains("{{", StringComparison.Ordinal))
         {
             return (null, string.Empty, "The assignee is written out, never a placeholder, so whoever wrote the entry cannot name who decides.");
         }

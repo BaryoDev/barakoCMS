@@ -13,6 +13,7 @@ using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -288,9 +289,9 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
-    /// A blocked user's token is refused by the session epoch check once it is known, so the route's own
-    /// check is reached while the epoch is still cached: the token is used once (a list, which changes nothing),
-    /// the user is blocked, and the answer is refused by the route.
+    /// A blocked user's token is refused by the session epoch check once the epoch is read, so the route's own
+    /// check is reached with the epoch cached as unrevoked: it is seeded, the user is blocked, and the answer is
+    /// refused by the route.
     /// </summary>
     [Fact]
     public async Task A_user_blocked_after_the_decision_parked_is_refused_with_403()
@@ -302,7 +303,10 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
             parked = await ParkAsync(p => p["AssigneeRole"] = RoleName(role));
-            (await ListAsync(holder.Client)).Should().ContainSingle(i => i.GetProperty("taskId").GetGuid() == parked.TaskId);
+            // The epoch is cached as "nothing has revoked this user", set here for good so the test does not
+            // depend on the 30 second cache outlasting it. The key is the one SessionEpochService reads.
+            fixture.Services.GetRequiredService<IMemoryCache>().Set<DateTime?>(
+                $"session-epoch:{holder.Id}", null, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1), Size = 1 });
 
             await using (var session = _harness.Store.LightweightSession())
             {
@@ -463,13 +467,14 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task A_role_name_that_two_roles_this_tenant_reaches_share_fails_the_step_and_is_refused_at_save()
+    public async Task A_role_name_that_a_tenant_role_and_a_platform_role_share_fails_the_step_and_is_refused_at_save()
     {
         var (first, name) = await StoreRoleAsync();
         var second = Guid.NewGuid();
         await using (var session = _harness.Store.LightweightSession())
         {
-            session.Store(new Role { Id = second, Name = name, TenantSlug = Tenant.DefaultSlug });
+            // A tenant role and a platform role may share a name: the stored name is unique only within a tenant.
+            session.Store(new Role { Id = second, Name = name, IsPlatform = true });
             await session.SaveChangesAsync(Ct);
         }
 
@@ -518,6 +523,100 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
 
             (await AnswerAsync(foreignHolder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await AnswerAsync(holder.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
+        });
+    }
+
+    [Theory]
+    [InlineData("AssigneeUser")]
+    [InlineData("AssigneeRole")]
+    public async Task A_placeholder_assignee_in_a_definition_that_skipped_the_save_check_fails_the_step(string parameter)
+    {
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p =>
+            {
+                p.Remove("AssigneeUser");
+                p.Remove("AssigneeRole");
+                p[parameter] = "{{data.Owner}}";
+            }, expectParked: false);
+        });
+
+        var run = await _harness.LoadRunAsync(parked.Run.Id);
+        run.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        run.Actions[0].Retryable.Should().BeFalse();
+        run.Actions[0].Error.Should().Contain("never a placeholder");
+        run.Actions[0].Wait.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_role_deleted_after_the_park_closes_the_door_for_everyone_and_the_run_times_out()
+    {
+        var (role, _) = await StoreRoleAsync();
+        var member = await CallerAsync(role);
+        var address = Address();
+        Parked parked = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p =>
+            {
+                p["AssigneeRole"] = RoleName(role);
+                p["OnTimeout"] = EmailBranch(address);
+            });
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var stored = (await session.LoadAsync<Role>(role, Ct))!;
+                stored.DeletedAt = DateTime.UtcNow;
+                session.Store(stored);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            (await AnswerAsync(member.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await ListAsync(member.Client)).Should().BeEmpty();
+
+            await ExpireAsync(parked.Run.Id);
+            await _harness.DrainAsync(parked.Run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(parked.Run.Id);
+        done.Actions[0].Outputs.Should().Contain("result", "TimedOut");
+        fixture.Email.Messages.Count(m => m.To == address).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_role_held_through_a_group_may_answer()
+    {
+        var role = Guid.NewGuid();
+        var group = Guid.NewGuid();
+        var name = RoleName(role);
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            session.Store(new Role { Id = role, Name = name, IsPlatform = true });
+            session.Store(new UserGroup { Id = group, Name = "dec-group-" + group.ToString("n")[..8], RoleIds = [role] });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var member = await CallerAsync();
+        var outsider = await CallerAsync();
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            var user = (await session.LoadAsync<User>(member.Id, Ct))!;
+            user.GroupIds = [group];
+            session.Store(user);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        Parked parked = null!;
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            parked = await ParkAsync(p => p["AssigneeRole"] = name);
+
+            (await AnswerAsync(outsider.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await ListAsync(member.Client)).Should().Contain(i => i.GetProperty("taskId").GetGuid() == parked.TaskId);
+            (await AnswerAsync(member.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
         });
     }
 
@@ -1125,7 +1224,9 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
         step.Parameters = parameters;
         step.Capture = ["option", "result"];
 
-        return await _harness.SeedRunAsync(Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)]);
+        // A stored, enabled workflow: the answer route refuses a run whose workflow is gone or switched off.
+        var workflowId = await _harness.StoreWorkflowAsync(w => w.TriggerContentType = "article");
+        return await _harness.SeedRunAsync(workflowId, entry, [step, WorkflowStopHarness.Waiting(due: true)]);
     }
 
     private async Task<WorkflowRun> QueueAsync(Guid entry, Dictionary<string, string> parameters)
@@ -1187,6 +1288,15 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
 
         await using var session = _harness.Store.LightweightSession(martenTenant);
         session.Store(run);
+        session.Store(new WorkflowDefinition
+        {
+            Id = run.WorkflowDefinitionId,
+            Name = "Hand built " + run.Id.ToString("N"),
+            TriggerContentType = "article",
+            TriggerEvent = WorkflowEvents.Published,
+            Actions = [new WorkflowAction { Type = WorkflowStopHarness.Counting }],
+        });
+        session.Store(new Content { Id = run.ContentId, ContentType = "article", Status = ContentStatus.Published, Data = new Dictionary<string, object>() });
         session.Store(new Content
         {
             Id = taskId,
