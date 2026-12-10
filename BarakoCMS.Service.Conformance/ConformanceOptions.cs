@@ -17,7 +17,7 @@ public sealed class ConformanceOptions
 
     /// <summary>
     /// A payload the service's handler accepts and writes a result for. Text values only, as a Publish
-    /// step sends them. It needs at least one value with a letter or a digit in it.
+    /// step sends them.
     /// </summary>
     public Dictionary<string, string> Payload { get; init; } = new();
 

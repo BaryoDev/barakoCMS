@@ -14,7 +14,7 @@ internal static class Envelope
     /// <summary>Compact JSON in web casing, which is how a Publish step writes it.</summary>
     public static byte[] Compact(Guid id, DateTimeOffset createdAt, string messageType, string tenant, IReadOnlyDictionary<string, string> payload) =>
         JsonSerializer.SerializeToUtf8Bytes(
-            new { messageId = id, topic = Topic, messageType, tenant, createdAt = createdAt.UtcDateTime, payload }, Web);
+            new { messageId = id, topic = Topic, messageType, tenant, createdAt, payload }, Web);
 
     /// <summary>
     /// The same message indented, with CRLF line ends and a <c>\u00e9</c> escape. A receiver that parses
@@ -29,7 +29,7 @@ internal static class Envelope
             "  \"topic\": \"caf\\u00e9\",",
             $"  \"messageType\": {Quote(messageType)},",
             $"  \"tenant\": {Quote(tenant)},",
-            $"  \"createdAt\": {Quote(createdAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture))},",
+            $"  \"createdAt\": {Quote(createdAt.ToString("O", CultureInfo.InvariantCulture))},",
             "  \"payload\": {",
             string.Join(",\r\n", payload.Select(p => $"    {Quote(p.Key)}: {Quote(p.Value)}")),
             "  }",
@@ -38,31 +38,41 @@ internal static class Envelope
         return Encoding.UTF8.GetBytes(string.Join("\r\n", lines));
     }
 
-    /// <summary>A valid message padded, inside the payload, to exactly <paramref name="size"/> bytes (or its own size if that is larger).</summary>
+    /// <summary>
+    /// A valid message padded with spaces before its closing brace, so the message is the same and the
+    /// body is exactly <paramref name="size"/> bytes (or its own size if that is larger).
+    /// </summary>
     public static byte[] Oversized(Guid id, DateTimeOffset createdAt, string messageType, string tenant, IReadOnlyDictionary<string, string> payload, int size)
     {
-        var padded = new Dictionary<string, string>(payload) { ["padding"] = "" };
-        var bare = Compact(id, createdAt, messageType, tenant, padded).Length;
-        padded["padding"] = new string('a', Math.Max(0, size - bare));
-        return Compact(id, createdAt, messageType, tenant, padded);
+        var bare = Compact(id, createdAt, messageType, tenant, payload);
+        var padding = Math.Max(0, size - bare.Length);
+        var padded = new byte[bare.Length + padding];
+        bare.AsSpan(0, bare.Length - 1).CopyTo(padded);
+        padded.AsSpan(bare.Length - 1, padding).Fill((byte)' ');
+        padded[^1] = bare[^1];
+        return padded;
     }
 
     /// <summary>
-    /// The payload with one letter or digit changed to another of its kind, so the result is as valid
-    /// as the original and only the signature can tell them apart. Null when it has none to change.
+    /// The body with the last digit of <c>createdAt</c> changed, so it is as valid as the original (no
+    /// handler checks that value) and only the signature can tell them apart. Null when there is none.
     /// </summary>
-    public static Dictionary<string, string>? Tampered(IReadOnlyDictionary<string, string> payload)
+    public static byte[]? Tampered(byte[] body)
     {
-        foreach (var (key, value) in payload.Reverse())
+        const string key = "\"createdAt\":\"";
+        var text = Encoding.UTF8.GetString(body);
+        var start = text.IndexOf(key, StringComparison.Ordinal);
+        if (start < 0)
         {
-            for (var at = value.Length - 1; at >= 0; at--)
-            {
-                if (!char.IsAsciiLetterOrDigit(value[at]))
-                {
-                    continue;
-                }
+            return null;
+        }
 
-                return new Dictionary<string, string>(payload) { [key] = value[..at] + Next(value[at]) + value[(at + 1)..] };
+        start += key.Length;
+        for (var at = text.IndexOf('"', start) - 1; at >= start; at--)
+        {
+            if (char.IsAsciiDigit(text[at]))
+            {
+                return Encoding.UTF8.GetBytes(text[..at] + Next(text[at]) + text[(at + 1)..]);
             }
         }
 

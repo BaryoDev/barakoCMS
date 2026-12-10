@@ -66,7 +66,7 @@ internal sealed class WriteCarriesIdempotencyKey : Check
     }
 }
 
-/// <summary>A body past the cap is refused before it is read into memory. The refusal is permanent, since sending it again changes nothing.</summary>
+/// <summary>A body past the cap is refused before it is parsed. The refusal is permanent, since sending it again changes nothing.</summary>
 internal sealed class OversizedBodyRefused : Check
 {
     public override string Id => "oversized-body-refused";

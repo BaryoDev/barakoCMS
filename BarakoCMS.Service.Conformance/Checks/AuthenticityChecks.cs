@@ -44,14 +44,14 @@ internal sealed class TamperedBodyRefused : Check
     public override async Task<string?> RunAsync(Run run)
     {
         var id = Guid.NewGuid();
-        var signed = run.Valid(id, "a delivery whose body was changed by one character after it was signed");
-        var changed = Envelope.Tampered(run.Options.Payload);
+        var signed = run.Valid(id, "a delivery whose body was changed by one digit of createdAt after it was signed");
+        var changed = Envelope.Tampered(signed.Body);
         if (changed is null)
         {
-            return "ConformanceOptions.Payload has no letter or digit to change, so this check cannot alter the body. Give it a payload with one.";
+            return "The body the pack built has no createdAt digit to change, so this check cannot alter it. This is a fault in the pack, please report it.";
         }
 
-        var tampered = run.Valid(id, signed.What, payload: changed) with { Timestamp = signed.Timestamp, Signature = signed.Signature };
+        var tampered = signed with { Body = changed };
         var reply = await run.SendAsync(tampered);
         return run.Refused(reply, "The body is not the one the signature covers, so it was altered on the way.");
     }
