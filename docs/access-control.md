@@ -1160,7 +1160,7 @@ it on the routing table, which is where `GET /api/capabilities` and the role wri
 
 | Module | Capability | Routes |
 | --- | --- | --- |
-| AI | `manage_search_index` | `POST /api/ai/index/{type}` |
+| AI | `manage_search_index` | `POST /api/ai/index/{type}`, `GET /api/ai/index/{type}`, `POST /api/ai/reindex`, `GET /api/ai/reindex/{id}` |
 | Diagnostics | `manage_client_errors` | `GET /api/client-errors`, `POST /api/client-errors/{id}/resolve` |
 | Feature flags | `manage_feature_flags` | everything under `/api/feature-flags/admin` |
 | Files | `upload_files` | `POST /api/files`, `GET /api/files`, `GET /api/files/{id}/meta`, `PATCH /api/files/{id}`, `GET /api/files/{id}/usage`, `DELETE /api/files/{id}` |

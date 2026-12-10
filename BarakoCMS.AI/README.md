@@ -53,7 +53,10 @@ The boundaries are deliberate, because a search index is an easy place to leak s
 | Method & path | Purpose | Access |
 |---|---|---|
 | `GET  /api/public/{type}/semantic?q=` | Semantic search within a content type | Anonymous |
-| `POST /api/ai/index/{type}` | Build or rebuild the index for a type | `Admin` / `SuperAdmin` |
+| `POST /api/ai/index/{type}` | Index the first 500 entries of a type, in id order, and say whether there are more | `Admin` / `SuperAdmin` |
+| `POST /api/ai/reindex` | Index every entry of a type, or of every type, in the background | `Admin` / `SuperAdmin` |
+| `GET  /api/ai/reindex/{id}` | How far a reindex got | `Admin` / `SuperAdmin` |
+| `GET  /api/ai/index/{type}` | What is indexed for a type, under which model, and how old it is | `Admin` / `SuperAdmin` |
 
 ## Configuration
 
@@ -90,6 +93,30 @@ length gets a table of its own and the old one is left as it is. A model that ma
 keeps working as before, ranking the stored documents in the application, until the setting is changed
 to its length and the host restarted. The copy at start takes the stored documents of that length, so
 nothing is indexed again unless the model changed.
+
+## Reindexing
+
+`POST /api/ai/index/{type}` indexes at most 500 entries of a type, the first by id, and answers
+`"more": true` when the type has others. `POST /api/ai/reindex` indexes them all. Send `{ "type": "article" }`
+for one type, or `{}` for every content type of the tenant. It answers 202 with a job and a `Location` to read
+it at. The job reads 50 entries after its cursor, embeds them, and writes their vectors with the moved cursor in
+one transaction, so every entry is indexed once and none twice, and a job that stopped, a restart included,
+goes on from where it stopped. A batch for which the embedding backend gives no vector at all fails the run,
+and the queue tries it again with backoff. Entries that stopped being Published and Public while the job ran
+are not stored.
+
+One reindex runs per tenant. Asking for what the running job already does answers 200 with that job and
+`"joined": true`. Asking for anything else answers 409. A job that has not moved for 30 minutes is marked failed
+and no longer holds the place.
+
+`GET /api/ai/index/{type}` counts the entries of the type that are Published and Public: how many have a vector
+under each model, how many were edited after their vector was written, how many have none, and how many carry a
+model other than the configured one. Search answers 409 for that last group until the type is indexed again.
+On a host without pgvector it counts the stored documents, which carry no model. All three routes need the
+`manage_search_index` capability, and they read the caller's tenant only.
+
+Jobs are kept in `mt_doc_ai_reindex_jobs` (`migrations/6.0.0/ai-reindex-jobs.sql`). A job holds its type names,
+cursor and counts, and no entry text and no vector.
 
 ## Completion client
 
