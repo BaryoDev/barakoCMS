@@ -733,6 +733,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.WebhookDeliveryMoveTests"] = "WebhookDeliveryMoveTests.cs",
         ["BarakoCMS.Tests.WebhookDeliveryPartitionTenancyTests"] = "WebhookDeliveryPartitionTenancyTests.cs",
         ["BarakoCMS.Tests.WebhookDeliveryPartitioningTests"] = "WebhookDeliveryPartitioningTests.cs",
+        ["BarakoCMS.Tests.WebhookDeliveryRollbackTests"] = "WebhookDeliveryRollbackTests.cs",
         ["BarakoCMS.Tests.WorkflowMetadataAuthTests"] = "WorkflowMetadataAuthTests.cs",
         ["BarakoCMS.Tests.WorkflowRunParkedKeyIndexTests"] = "WorkflowRunParkedKeyIndexTests.cs",
         ["BarakoCMS.Tests.WorkflowRunRetentionTests"] = "WorkflowRunRetentionTests.cs",

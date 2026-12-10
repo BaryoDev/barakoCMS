@@ -60,7 +60,9 @@ public class WebhookDeliveryPartitionTenancyTests(IntegrationTestFixture fixture
                  where i.inhparent = 'public.{DeliveryTable}'::regclass and not c.relrowsecurity),
               (select count(*) from pg_inherits i
                  where i.inhparent = 'public.{DeliveryTable}'::regclass
-                   and not exists (select 1 from pg_policy p where p.polrelid = i.inhrelid and p.polname = 'marten_tenant_isolation'))
+                   and not exists (select 1 from pg_policy p where p.polrelid = i.inhrelid and p.polname = 'marten_tenant_isolation')),
+              (select count(*) from pg_inherits i join pg_class c on c.oid = i.inhrelid
+                 where i.inhparent = 'public.{DeliveryTable}'::regclass and not c.relforcerowsecurity)
             """, connection);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         await reader.ReadAsync(Ct);
@@ -69,6 +71,7 @@ public class WebhookDeliveryPartitionTenancyTests(IntegrationTestFixture fixture
         reader.GetInt64(2).Should().BeGreaterThan(1, "the DEFAULT partition and the days");
         reader.GetInt64(3).Should().Be(0, "every partition has row level security enabled");
         reader.GetInt64(4).Should().Be(0, "every partition has the tenant policy");
+        reader.GetInt64(5).Should().Be(0, "every partition is forced as the parent is, so the application role is bound too");
     }
 
     private static async Task AssertIsolationAsync(IDocumentStore store)
@@ -103,11 +106,35 @@ public class WebhookDeliveryPartitionTenancyTests(IntegrationTestFixture fixture
             await connection.OpenAsync(Ct);
             await AssertPolicyEverywhereAsync(connection);
             await AssertIsolationAsync(store);
+            await AssertDirectPartitionReadsAreFilteredAsync(connection);
         }
         finally
         {
             await app.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// A statement that names a partition as the application role is filtered by that partition's own
+    /// policy: nothing with no tenant set, and only the set tenant's rows with one.
+    /// </summary>
+    private static async Task AssertDirectPartitionReadsAreFilteredAsync(NpgsqlConnection connection)
+    {
+        var today = WebhookDeliveryPartitioning.WindowName(DeliveryTable, DateOnly.FromDateTime(DateTime.UtcNow));
+        var sql = $"select count(*) from public.{today}";
+
+        await using (var none = new NpgsqlCommand(sql, connection))
+        {
+            (await none.ExecuteScalarAsync(Ct)).Should().Be(0L, "no tenant is set, so the partition shows nothing");
+        }
+
+        await using (var set = new NpgsqlCommand($"select set_config('app.tenant_id', '{TenantA}', false)", connection))
+        {
+            await set.ExecuteScalarAsync(Ct);
+        }
+
+        await using var own = new NpgsqlCommand(sql, connection);
+        (await own.ExecuteScalarAsync(Ct)).Should().Be(1L, "tenant A has one row today, and tenant B's is not shown");
     }
 
     [Fact]
@@ -134,6 +161,7 @@ public class WebhookDeliveryPartitionTenancyTests(IntegrationTestFixture fixture
             await connection.OpenAsync(Ct);
             await AssertPolicyEverywhereAsync(connection);
             await AssertIsolationAsync(moved);
+            await AssertDirectPartitionReadsAreFilteredAsync(connection);
         }
         finally
         {

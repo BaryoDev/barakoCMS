@@ -1,3 +1,4 @@
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Partitioning;
 using barakoCMS.Models;
 using FluentAssertions;
@@ -66,6 +67,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
         var seeded = await SeedOldTableAsync(database.ConnectionString);
         var before = await RowsAsync(database.ConnectionString, DeliveryTable);
+        before.Should().NotBeEmpty("a comparison of two empty tables proves nothing");
         var output = new StringWriter();
 
         var exit = await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct);
@@ -80,6 +82,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         (await PartitionOfAsync(database.ConnectionString, seeded.Ids[6])).Should().EndWith(
             WebhookDeliveryPartitioning.DefaultPartitionName, "a row older than the cap sits in DEFAULT");
         await AssertNoHelpersLeftAsync(database.ConnectionString);
+        await AssertIndexNamesMatchAFreshTableAsync(database.ConnectionString);
     }
 
     [Fact]
@@ -113,6 +116,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         (await MoveOn(database.ConnectionString, first, Fast()).RunAsync(MoveMode.Move, Ct)).Should().Be(0, first.ToString());
         var oid = await ScalarAsync<uint>(database.ConnectionString, $"select to_regclass('public.{DeliveryTable}')::oid");
         var rows = await RowsAsync(database.ConnectionString, DeliveryTable);
+        rows.Should().NotBeEmpty();
 
         var output = new StringWriter();
         var exit = await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct);
@@ -143,6 +147,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         }
 
         var expected = await RowsAsync(database.ConnectionString, DeliveryTable);
+        expected.Should().NotBeEmpty();
         var output = new StringWriter();
         (await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct)).Should().Be(0, output.ToString());
 
@@ -158,6 +163,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
         await SeedOldTableAsync(database.ConnectionString);
         var before = await RowsAsync(database.ConnectionString, DeliveryTable);
+        before.Should().NotBeEmpty();
         var stopped = new StringWriter();
 
         var firstExit = await MoveOn(
@@ -184,6 +190,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
         var seeded = await SeedOldTableAsync(database.ConnectionString);
         var before = await RowsAsync(database.ConnectionString, DeliveryTable);
+        before.Should().NotBeEmpty();
         var prepared = new StringWriter();
         (await MoveOn(database.ConnectionString, prepared, Fast()).RunAsync(MoveMode.Prepare, Ct)).Should().Be(0, prepared.ToString());
         await ExecuteAsync(database.ConnectionString, $"delete from public.{Stage} where id = '{seeded.Ids[0]}'");
@@ -244,6 +251,7 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
         await SeedOldTableAsync(database.ConnectionString);
         var before = await RowsAsync(database.ConnectionString, DeliveryTable);
+        before.Should().NotBeEmpty();
         var store = StoreFor(database.ConnectionString, partitioned: true, AutoCreate.CreateOnly);
         var off = new ConfigurationBuilder().Build();
         var on = new ConfigurationBuilder()
@@ -265,6 +273,175 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         (await KindAsync(database.ConnectionString, DeliveryTable)).Should().Be("r");
         (await RowsAsync(database.ConnectionString, DeliveryTable)).Should().Equal(before);
         await AssertNoHelpersLeftAsync(database.ConnectionString);
+    }
+
+    [Fact]
+    public async Task A_prepare_left_for_longer_than_the_windows_reach_is_repaired_and_the_swap_goes_through()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        var seeded = await SeedOldTableAsync(database.ConnectionString);
+        var early = Fast() with { Clock = () => Now.AddDays(-10) };
+        var prepared = new StringWriter();
+        (await MoveOn(database.ConnectionString, prepared, early).RunAsync(MoveMode.Prepare, Ct)).Should().Be(0, prepared.ToString());
+        var today = new WebhookDelivery
+        {
+            Id = Guid.NewGuid(), WorkflowId = Guid.NewGuid(), Url = "https://partition.test/today", Event = "Published", CreatedAt = Now,
+        };
+        await using (var session = seeded.Old.LightweightSession(Tenants[1]))
+        {
+            session.Store(today);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await ScalarAsync<long>(
+            database.ConnectionString,
+            $"select count(*) from public.{Stage}_default where id = '{today.Id}'")).Should().Be(1,
+                "the copy has no partition for today yet, so the trigger put the row in its DEFAULT partition");
+        var expected = await RowsAsync(database.ConnectionString, DeliveryTable);
+        expected.Should().NotBeEmpty();
+        var output = new StringWriter();
+
+        var exit = await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct);
+
+        exit.Should().Be(0, output.ToString());
+        output.ToString().Should().Contain("repaired");
+        (await RowsAsync(database.ConnectionString, DeliveryTable)).Should().Equal(expected);
+        (await PartitionOfAsync(database.ConnectionString, today.Id)).Should().EndWith(
+            WebhookDeliveryPartitioning.WindowName(DeliveryTable, DateOnly.FromDateTime(Now.UtcDateTime)));
+    }
+
+    [Fact]
+    public async Task A_delivery_dated_in_the_year_one_stops_the_command_with_a_fixed_message_and_abort_cleans_up()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        var seeded = await SeedOldTableAsync(database.ConnectionString);
+        await SeedAsync(seeded.Old, Tenants[1], default);
+        var output = new StringWriter();
+
+        var exit = await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Prepare, Ct);
+
+        exit.Should().Be(1);
+        output.ToString().Should().Contain("failed").And.Contain("--abort").And.NotContain("0001", "a row's value is not echoed");
+        (await TriggersOnAsync(database.ConnectionString, DeliveryTable)).Should().Be(1, "the trigger made before the failure stays, and the message says so");
+
+        var aborted = new StringWriter();
+        (await MoveOn(database.ConnectionString, aborted, Fast()).RunAsync(MoveMode.Abort, Ct)).Should().Be(0, aborted.ToString());
+
+        (await TriggersOnAsync(database.ConnectionString, DeliveryTable)).Should().Be(0);
+        (await KindAsync(database.ConnectionString, Stage)).Should().BeNull();
+        (await KindAsync(database.ConnectionString, DeliveryTable)).Should().Be("r");
+    }
+
+    private static Task<long> TriggersOnAsync(string connectionString, string table) =>
+        ScalarAsync<long>(
+            connectionString,
+            $"select count(*) from pg_trigger where not tgisinternal and tgrelid = 'public.{table}'::regclass");
+
+    [Fact]
+    public async Task A_row_deleted_while_prepared_is_not_brought_back_by_a_stale_copy_of_it()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        var seeded = await SeedOldTableAsync(database.ConnectionString);
+        var prepared = new StringWriter();
+        (await MoveOn(database.ConnectionString, prepared, Fast()).RunAsync(MoveMode.Prepare, Ct)).Should().Be(0, prepared.ToString());
+        var doomed = seeded.Ids[3];
+        await ExecuteAsync(database.ConnectionString, $"create table public.pt_stale as select * from public.{DeliveryTable} where id = '{doomed}'");
+        await using (var session = seeded.Old.LightweightSession(Tenants[0]))
+        {
+            session.Delete<WebhookDelivery>(doomed);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await CountAsync(database.ConnectionString, "mt_webhook_deliveries_move_deletes")).Should().Be(1, "the delete is noted");
+        await ExecuteAsync(
+            database.ConnectionString,
+            $"insert into public.{Stage} (tenant_id, id, data, mt_last_modified, mt_version, mt_dotnet_type, created_at) "
+          + "select tenant_id, id, data, mt_last_modified, mt_version, mt_dotnet_type, date_trunc('microseconds', (data ->> 'CreatedAt')::timestamptz) from public.pt_stale");
+        var expected = await RowsAsync(database.ConnectionString, DeliveryTable);
+        expected.Should().NotBeEmpty();
+        var output = new StringWriter();
+
+        var exit = await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct);
+
+        exit.Should().Be(0, output.ToString());
+        var moved = await RowsAsync(database.ConnectionString, DeliveryTable);
+        moved.Should().Equal(expected);
+        moved.Should().NotContain(r => r.Contains(doomed.ToString()), "the swap applied the noted delete to the stale row");
+    }
+
+    [Fact]
+    public async Task A_row_deleted_and_stored_again_while_prepared_is_in_the_moved_table()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        var seeded = await SeedOldTableAsync(database.ConnectionString);
+        var prepared = new StringWriter();
+        (await MoveOn(database.ConnectionString, prepared, Fast()).RunAsync(MoveMode.Prepare, Ct)).Should().Be(0, prepared.ToString());
+        var id = seeded.Ids[4];
+        await using (var session = seeded.Old.LightweightSession(Tenants[1]))
+        {
+            session.Delete<WebhookDelivery>(id);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using (var session = seeded.Old.LightweightSession(Tenants[1]))
+        {
+            session.Store(new WebhookDelivery { Id = id, WorkflowId = Guid.NewGuid(), Url = "https://partition.test/back", Event = "Published", CreatedAt = Now });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await CountAsync(database.ConnectionString, "mt_webhook_deliveries_move_deletes")).Should().Be(0, "storing the id again clears the note");
+        var output = new StringWriter();
+        (await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct)).Should().Be(0, output.ToString());
+
+        (await RowsAsync(database.ConnectionString, DeliveryTable)).Should().Contain(r => r.Contains(id.ToString()) && r.Contains("partition.test/back"));
+    }
+
+    [Fact]
+    public async Task A_tenant_erase_after_the_move_reaches_the_kept_table()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        await SeedOldTableAsync(database.ConnectionString);
+        var output = new StringWriter();
+        (await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct)).Should().Be(0, output.ToString());
+        (await ScalarAsync<long>(database.ConnectionString, $"select count(*) from public.{Kept} where tenant_id = '{Tenants[1]}'"))
+            .Should().BeGreaterThan(0, "the tenant has rows in the kept table before the erase");
+        await using var store = StoreFor(database.ConnectionString, partitioned: true, AutoCreate.CreateOnly);
+        var catalog = new TenantDocumentCatalog();
+        CoreTenantDocuments.Declare(catalog, jobsOnWolverine: false);
+        var source = catalog.InventoryOf(store.Options, TenantModuleState.None).Sources
+            .Single(x => x.Name == CoreTenantDocuments.KeptDeliveriesTablePrefix + "*");
+
+        (await source.CountAsync(store, Tenants[1], Ct)).Should().BeGreaterThan(0);
+        while (await source.EraseBatchAsync(store, Tenants[1], 100, Ct) > 0)
+        {
+        }
+
+        (await ScalarAsync<long>(database.ConnectionString, $"select count(*) from public.{Kept} where tenant_id = '{Tenants[1]}'")).Should().Be(0);
+        (await ScalarAsync<long>(database.ConnectionString, $"select count(*) from public.{Kept} where tenant_id = '{Tenants[2]}'"))
+            .Should().BeGreaterThan(0, "another tenant's rows stay");
+    }
+
+    [Fact]
+    public void The_prefix_the_tenant_walker_uses_for_the_kept_table_is_the_start_of_its_name()
+    {
+        Kept.Should().StartWith(CoreTenantDocuments.KeptDeliveriesTablePrefix);
+        Kept[CoreTenantDocuments.KeptDeliveriesTablePrefix.Length..].Should().MatchRegex("^[0-9]+$");
+    }
+
+    private async Task AssertIndexNamesMatchAFreshTableAsync(string moved)
+    {
+        await using var fresh = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        await using var store = await AppliedStoreAsync(fresh.ConnectionString, partitioned: true);
+        const string defaultIndexes =
+            "select string_agg(c.relname, ',' order by c.relname) from pg_index x join pg_class c on c.oid = x.indexrelid "
+          + "where x.indrelid = 'public.mt_doc_webhook_deliveries_default'::regclass";
+        const string mismatched =
+            "select count(*) from pg_inherits i join pg_index x on x.indrelid = i.inhrelid "
+          + "join pg_class c on c.oid = x.indexrelid join pg_class p on p.oid = i.inhrelid "
+          + "where i.inhparent = 'public.mt_doc_webhook_deliveries'::regclass and left(c.relname, length(p.relname) + 1) <> p.relname || '_'";
+
+        (await ScalarAsync<string>(moved, defaultIndexes)).Should().Be(await ScalarAsync<string>(fresh.ConnectionString, defaultIndexes));
+        (await ScalarAsync<long>(moved, mismatched)).Should().Be(0, "every partition index is named from its partition, as on a fresh table");
     }
 
     private static async Task AssertNoHelpersLeftAsync(string connectionString)
