@@ -37,8 +37,8 @@ public sealed class AiOptions
     /// <see cref="EmbeddingDimensions"/>. When a type holds more, it ranks only this many and the response sets
     /// <c>truncated</c>, since a better match may sit outside them.
     /// With pgvector the database ranks every entry of the tenant and type, whatever this is set to, and the cost
-    /// of a search grows with how many there are; <see cref="SemanticSearchTimeoutSeconds"/> and the two
-    /// concurrency settings below bound that instead. On either path this still caps how many entries a
+    /// of a search grows with how many there are; <see cref="SemanticSearchTimeoutSeconds"/> and the concurrency
+    /// settings below can bound that. On either path this still caps how many entries a
     /// <c>filter[...]</c> may match.
     /// The default is twice the 500 entries one index run writes, so a type indexed that way is still
     /// searched whole, and at 768 dimensions a full in-application scan stays near 8 MB.
@@ -52,34 +52,46 @@ public sealed class AiOptions
 
     public int SemanticSearchWindowSeconds { get; set; } = 60;
 
-    public const int DefaultSemanticSearchTimeoutSeconds = 5;
-
-    /// <summary>The most seconds one database ranking statement may run, 1 to 300. Set on that statement only.</summary>
+    /// <summary>
+    /// The most seconds the database reads of one semantic search may take each, 1 to 300. Not set by default: the
+    /// reads then run with the command timeout the connection string gives, 30 seconds unless it says otherwise.
+    /// </summary>
     /// <remarks>
-    /// A search that runs past it is cancelled in the database and answers 503. The host's connection
-    /// string allows a command 30 seconds unless it says otherwise, which is too long to hold a connection
-    /// for one anonymous search. The in-application path is not covered.
+    /// It is the command timeout of the one session a search opens for the reads that follow its embedding call (the
+    /// filter id read, the ranking and the check for a stale index), and of nothing else. A read that reaches the
+    /// command timeout, this or the connection string's, is cancelled in the database and the search answers 503.
     /// </remarks>
-    public int SemanticSearchTimeoutSeconds { get; set; } = DefaultSemanticSearchTimeoutSeconds;
+    public int? SemanticSearchTimeoutSeconds { get; set; }
 
     public const int MaxSemanticSearchTimeoutSeconds = 300;
 
-    public const int DefaultSemanticSearchMaxConcurrentPerTenant = 2;
+    public const int DefaultSemanticSearchMaxConcurrentPerTenant = 0;
 
-    public const int DefaultSemanticSearchMaxConcurrent = 8;
+    public const int DefaultSemanticSearchMaxConcurrent = 0;
+
+    public const int DefaultSemanticSearchQueueSeconds = 2;
+
+    public const int MaxSemanticSearchQueueSeconds = 30;
 
     /// <summary>
-    /// Most searches of one tenant that may be embedding or ranking in the database at once. The next one
-    /// answers 429 at once, before any model call. Counted per host process, not across instances.
+    /// Most searches of one tenant that may read the database at once after their embedding call, 0 for no limit,
+    /// which is the default. Counted per host process. A number above <see cref="SemanticSearchMaxConcurrent"/> acts
+    /// as that number.
     /// </summary>
     public int SemanticSearchMaxConcurrentPerTenant { get; set; } = DefaultSemanticSearchMaxConcurrentPerTenant;
 
     /// <summary>
-    /// Most searches of every tenant together that may be embedding or ranking in the database at once, per host
-    /// process. The database pool a process draws from holds 100 connections unless the connection string
-    /// says otherwise, and every other request shares it.
+    /// The same for every tenant together, per host process, 0 for no limit, which is the default. A deployment
+    /// draws on a database pool of 100 connections unless its connection string says otherwise, and every other
+    /// request shares it.
     /// </summary>
     public int SemanticSearchMaxConcurrent { get; set; } = DefaultSemanticSearchMaxConcurrent;
+
+    /// <summary>
+    /// Seconds a search waits for a place when one of the two numbers above is reached, 0 to 30. 0 refuses at once.
+    /// The queue holds four times the number of places, oldest first, and a full queue refuses at once.
+    /// </summary>
+    public int SemanticSearchQueueSeconds { get; set; } = DefaultSemanticSearchQueueSeconds;
 
     public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(EmbeddingBaseUrl);
 

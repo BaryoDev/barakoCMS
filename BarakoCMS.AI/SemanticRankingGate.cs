@@ -1,92 +1,155 @@
+using System.Threading.RateLimiting;
 using Microsoft.Extensions.Options;
 
 namespace BarakoCMS.AI;
 
 /// <summary>
-/// Bounds how many semantic searches may be embedding or ranking in the database at once: a number per
-/// tenant and a number for the whole process. A search that finds no place is refused at once. There is
-/// no queue, so a refused search holds nothing, and the caller learns that before any model call is made.
+/// Bounds how many semantic searches read the database at once after their embedding call: a number per
+/// tenant and a number for the whole process, each off at 0. A search that finds no place waits for one, oldest
+/// first, for at most <see cref="AiOptions.SemanticSearchQueueSeconds"/>, and is refused when the wait ends or the
+/// queue is full.
 /// </summary>
 /// <remarks>
-/// One per host process, so the numbers are per instance. The search rate limit already bounds how often
-/// one client address may search, and this bounds how much work many addresses can stack on one tenant or
-/// on the database pool. Tenants are kept apart by name, so one tenant at its number does not refuse another.
+/// One per host process, so the numbers are per instance. A place is held only around the database reads of a
+/// search, never across the embedding call, so a slow embedding server does not use places. The tenant permit
+/// is taken first and the process permit second, under one deadline, so a tenant cannot fill the process queue
+/// beyond its own number. The queue is four times the permits, and with a wait of 0 there is none. The key is
+/// the tenant the host resolved, never text from the caller, so the partitions are bounded by the tenants that
+/// exist, and an idle one is dropped by the platform after ten seconds.
 /// </remarks>
-internal sealed class SemanticRankingGate(IOptions<AiOptions> options)
+internal sealed class SemanticRankingGate : IDisposable
 {
-    private readonly int _perTenant = Math.Max(1, options.Value.SemanticSearchMaxConcurrentPerTenant);
-    private readonly int _total = Math.Max(1, options.Value.SemanticSearchMaxConcurrent);
-    private readonly object _sync = new();
-    private readonly Dictionary<string, int> _byTenant = new(StringComparer.Ordinal);
-    private int _held;
+    private const int QueueFactor = 4;
 
-    /// <summary>Places held now, for the whole process.</summary>
-    public int Held
+    private readonly int _perTenant;
+    private readonly int _process;
+    private readonly TimeSpan _wait;
+    private readonly PartitionedRateLimiter<string>? _tenants;
+    private readonly ConcurrencyLimiter? _processLimiter;
+
+    public SemanticRankingGate(IOptions<AiOptions> options)
     {
-        get
+        var o = options.Value;
+        _perTenant = Math.Max(0, o.SemanticSearchMaxConcurrentPerTenant);
+        _process = Math.Max(0, o.SemanticSearchMaxConcurrent);
+        _wait = TimeSpan.FromSeconds(Math.Max(0, o.SemanticSearchQueueSeconds));
+
+        if (_perTenant > 0)
         {
-            lock (_sync)
+            _tenants = PartitionedRateLimiter.Create<string, string>(tenant =>
+                RateLimitPartition.GetConcurrencyLimiter(tenant, _ => Limits(_perTenant)));
+        }
+
+        if (_process > 0)
+        {
+            _processLimiter = new ConcurrencyLimiter(Limits(_process));
+        }
+    }
+
+    private ConcurrencyLimiterOptions Limits(int permits) => new()
+    {
+        PermitLimit = permits,
+        QueueLimit = _wait > TimeSpan.Zero ? (int)Math.Min(int.MaxValue, (long)permits * QueueFactor) : 0,
+        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+    };
+
+    /// <summary>Places held now by one tenant, or 0 when the per tenant number is off.</summary>
+    public int HeldBy(string tenant) =>
+        _tenants?.GetStatistics(tenant) is { } s ? _perTenant - (int)s.CurrentAvailablePermits : 0;
+
+    /// <summary>Places held now for the whole process, or 0 when the process number is off.</summary>
+    public int Held => _processLimiter?.GetStatistics() is { } s ? _process - (int)s.CurrentAvailablePermits : 0;
+
+    /// <summary>Searches waiting for a place of the tenant now.</summary>
+    public int QueuedBy(string tenant) => _tenants?.GetStatistics(tenant) is { } s ? (int)s.CurrentQueuedCount : 0;
+
+    /// <summary>Searches waiting for a process place now.</summary>
+    public int Queued => _processLimiter?.GetStatistics() is { } s ? (int)s.CurrentQueuedCount : 0;
+
+    /// <summary>
+    /// A place for one search of <paramref name="tenant"/>, or null when the queue is full or the wait ended. A
+    /// client that leaves while it waits throws <see cref="OperationCanceledException"/>, which is not a refusal.
+    /// </summary>
+    public async Task<Place?> TryEnterAsync(string tenant, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (_wait > TimeSpan.Zero)
+        {
+            deadline.CancelAfter(_wait);
+        }
+
+        RateLimitLease? first = null;
+        RateLimitLease? second = null;
+        var done = false;
+        try
+        {
+            if (_tenants is not null)
             {
-                return _held;
+                first = await AcquireTenantAsync(tenant, deadline.Token);
+                if (!first.IsAcquired)
+                {
+                    return null;
+                }
+            }
+
+            if (_processLimiter is not null)
+            {
+                second = await _processLimiter.AcquireAsync(1, deadline.Token);
+                if (!second.IsAcquired)
+                {
+                    return null;
+                }
+            }
+
+            done = true;
+            return new Place(first, second);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            if (!done)
+            {
+                second?.Dispose();
+                first?.Dispose();
             }
         }
     }
 
-    /// <summary>Places held now by one tenant.</summary>
-    public int HeldBy(string tenant)
+    // A partition the platform removed as idle between the fetch and the acquire is disposed, and the
+    // acquire on it throws. One more try finds or makes the partition again.
+    private async Task<RateLimitLease> AcquireTenantAsync(string tenant, CancellationToken token)
     {
-        lock (_sync)
+        try
         {
-            return _byTenant.GetValueOrDefault(tenant);
+            return await _tenants!.AcquireAsync(tenant, 1, token);
+        }
+        catch (ObjectDisposedException)
+        {
+            return await _tenants!.AcquireAsync(tenant, 1, token);
         }
     }
 
-    /// <summary>A place for one search of <paramref name="tenant"/>, or null when the tenant or the process is at its number.</summary>
-    public Place? TryEnter(string tenant)
+    public void Dispose()
     {
-        lock (_sync)
-        {
-            var mine = _byTenant.GetValueOrDefault(tenant);
-            if (_held >= _total || mine >= _perTenant)
-            {
-                return null;
-            }
-
-            _held++;
-            _byTenant[tenant] = mine + 1;
-        }
-
-        return new Place(this, tenant);
+        _tenants?.Dispose();
+        _processLimiter?.Dispose();
     }
 
-    private void Release(string tenant)
+    /// <summary>One search's place, the two leases it holds. Disposing it gives both back, once, however often it is called.</summary>
+    internal sealed class Place(RateLimitLease? tenant, RateLimitLease? process) : IDisposable
     {
-        lock (_sync)
+        private int _released;
+
+        public void Dispose()
         {
-            _held--;
-            if (_byTenant.TryGetValue(tenant, out var mine) && mine > 1)
+            if (Interlocked.Exchange(ref _released, 1) == 0)
             {
-                _byTenant[tenant] = mine - 1;
-            }
-            else
-            {
-                _byTenant.Remove(tenant);
+                process?.Dispose();
+                tenant?.Dispose();
             }
         }
-    }
-
-    /// <summary>One search's place. Disposing it gives the place back, once, however often it is called.</summary>
-    internal sealed class Place : IDisposable
-    {
-        private SemanticRankingGate? _gate;
-        private readonly string _tenant;
-
-        internal Place(SemanticRankingGate gate, string tenant)
-        {
-            _gate = gate;
-            _tenant = tenant;
-        }
-
-        public void Dispose() => Interlocked.Exchange(ref _gate, null)?.Release(_tenant);
     }
 }
