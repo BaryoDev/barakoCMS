@@ -236,12 +236,14 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         logger.RawCommands.Clear();
 
         await ReindexRunner.RunAsync(Context(store, search, new CountingEmbedder()), a, jobId, null, TimeSpan.FromMinutes(5), Ct);
+        // What the run issued, taken before the checks below: they read as the other tenant on the same store and logger.
+        var issued = logger.RawCommands.ToList();
 
         (await RowsAsync(factory.ConnectionString, a, type)).Should().Be(60);
         (await RowsAsync(factory.ConnectionString, b, type)).Should().Be(0, "the other tenant's entries have the same type name and are not read");
         (await DocumentsAsync(store, b, type)).Should().Be(0);
         string[] tables = ["barako_ai_embedding_vectors_", "mt_doc_content_embeddings", "mt_doc_contents", "mt_doc_ai_reindex_jobs", "mt_doc_contenttypedefinition"];
-        var touching = logger.RawCommands.Where(c => tables.Any(t => c.Sql.Contains(t, StringComparison.Ordinal))).ToList();
+        var touching = issued.Where(c => tables.Any(t => c.Sql.Contains(t, StringComparison.Ordinal))).ToList();
         touching.Should().NotBeEmpty("the job read and wrote those tables");
         touching.Should().OnlyContain(c => c.Parameters.Any(p => Equals(p.Value, a)), "every statement names the job's tenant as a parameter");
         touching.Should().NotContain(c => c.Parameters.Any(p => Equals(p.Value, b)));
