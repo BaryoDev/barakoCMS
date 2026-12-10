@@ -276,12 +276,15 @@ public class TenantExportTests : IAsyncLifetime
         session.Store(workflow);
         session.Store(new WorkflowRun
         {
+            // Finished, so the host's own workflow worker leaves it alone. A pending run is picked up and rewritten under the test.
+            Status = RunStatus.Succeeded,
             Id = Guid.NewGuid(), WorkflowDefinitionId = workflow.Id, WorkflowName = workflow.Name, ContentType = "export_0", TriggerEvent = "Created",
             ParkedKey = "SENT_PARKED",
             Actions =
             [
                 new WorkflowActionAttempt
                 {
+                    Status = AttemptStatus.Succeeded,
                     ActionType = "Webhook",
                     Parameters = new() { ["Url"] = "https://example.invalid/run", ["Secret"] = "SENT_RUN_PARAM", ["Event"] = "run-kept" },
                     Outputs = new() { ["access_token"] = "SENT_RUN_OUT", ["orderId"] = "run-order-42" },
@@ -293,6 +296,7 @@ public class TenantExportTests : IAsyncLifetime
                 },
                 new WorkflowActionAttempt
                 {
+                    Status = AttemptStatus.Succeeded,
                     ActionType = "Conditional",
                     Parameters = new() { ["ThenActions"] = """[{"Type":"Webhook","Parameters":{"Secret":"SENT_RUN_BRANCH","Url":"u"}}]""" },
                 },
