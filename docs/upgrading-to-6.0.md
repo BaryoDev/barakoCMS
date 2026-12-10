@@ -123,6 +123,15 @@ remove it before upgrading. An entry whose slug or email field holds such a valu
 edit that sends it back unchanged. The API contract moves from 16 to 17, ExternalAuth's from 1 to
 2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 17 before or with 6.0.
 
+**Check workflow action labels and share link paths for invisible characters.** A share link `path`
+and a workflow action `label` that hold a format character outside the basic plane (a tag character,
+for one) or text that is not well formed UTF-16 are refused now, where the same kind of character
+inside the basic plane already was. `POST /api/contents/{id}/share-links` answers 400 for such a
+path. `POST /api/workflows`, `PUT /api/workflows/{id}`, `POST /api/workflows/validate` and
+`POST /api/config/apply` refuse such a label. A stored link keeps opening and a stored workflow keeps
+running, but a workflow whose label holds one is refused the next time it is saved or applied, so
+change the label first. This is part of the move to 17: the number does not move again.
+
 **Send a timestamp with a plain HMAC inbound webhook
 ([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** 5.8.0 deprecated an `Hmac` inbound
 webhook with no `TimestampHeader`, and 6.0 refuses it. The verifier answers `BadSignature`, so the
