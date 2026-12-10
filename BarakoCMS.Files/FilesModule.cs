@@ -48,6 +48,7 @@ public sealed class FilesModule : IBarakoModule
         services.TryAddSingleton<BarakoCMS.Files.Storage.IStorageEnvironment, BarakoCMS.Files.Storage.NoStorageEnvironment>();
         services.TryAddScoped<BarakoCMS.Files.Storage.FileStorageResolver>();
         services.AddScoped<barakoCMS.Modules.ITenantEraseCleanup, StorageSettingsEraseCleanup>();
+        services.AddScoped<barakoCMS.Modules.ITenantExportContributor, FilesExportContributor>();
 
         // Replaces the core's default, which refuses. Added rather than TryAdded so it wins whether
         // the core registered its default before this module or after.

@@ -658,6 +658,33 @@ batch size, until it answers zero, so it removes what is there and answers zero 
 and the erase takes the erased slug out of its tenant list. A flag that listed only that slug is
 switched off and not left with an empty list, which means every tenant.
 
+#### What a tenant export does with a module's documents
+
+A full tenant export (`docs/tenant-export-import.md`) writes each document type of a tenant as it is stored, so
+it needs to know which ones hold a secret. Say so in `ConfigureSchema`, for every document the module owns:
+
+```csharp
+schema.TenantExport<Ticket>(TenantExportMode.Include);
+schema.TenantExport<Gateway>(TenantExportMode.Include, null, nameof(Gateway.ApiSecret));   // dropped by name, counted
+schema.TenantExport<Cache>(TenantExportMode.Exclude, "rebuilt from the tickets, and large");
+```
+
+`Include` writes the rows as stored. The fields named after it are left out of every row, and each is counted
+under `redactedFields` in the manifest. `Exclude` needs a reason, and the rows are counted under `notExported`.
+A document the module owns with no declaration makes the export refuse, and the host's inventory test fails for
+it, so a type added later cannot reach an archive by accident. Never `Include` a document that holds a secret
+without dropping it: a protected value is not safe to write either, since it is key material under the host's
+key ring. A host older than this release throws `NotSupportedException` from `TenantExport`.
+
+Bytes the module keeps outside the database go through `ITenantExportContributor`, registered in `ConfigureServices`
+with `services.AddScoped<ITenantExportContributor, YourContributor>()`. There is no default registration. The
+host calls each one in a scope opened for the tenant. `WriteAsync(writer, slug, ct)` writes named entries with
+`writer.WriteAsync("files/{id}", ...)`, asks `writer.Has(name)` first so an entry written by an earlier run is not
+written again, stops at an entry boundary and answers false when `writer.ShouldPause` is true (the host calls it
+again), and names what it could not write with `writer.NoteMissing(name)`. `EstimateBytesAsync` is optional and
+lets the request be refused before work starts when the archive would pass the size limit. The Files module
+implements it for the bytes of stored files.
+
 #### Realtime topics
 
 A module names the groups of its own events a client may follow, and the capability needed to read each:

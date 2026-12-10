@@ -522,9 +522,15 @@ internal sealed class TenantExportRunner(
 
         public void NoteMissing(string entryName)
         {
-            run.Job.MissingCount++;
+            // Noted again when a paused run goes back over the same file, which is not a second missing file.
             var name = entryName.Length > 200 ? entryName[..200] : entryName;
-            if (run.Job.Missing.Count < 1000 && !run.Job.Missing.Contains(name))
+            if (run.Job.Missing.Contains(name))
+            {
+                return;
+            }
+
+            run.Job.MissingCount++;
+            if (run.Job.Missing.Count < 1000)
             {
                 run.Job.Missing.Add(name);
             }
