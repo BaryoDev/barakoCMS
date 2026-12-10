@@ -4,8 +4,8 @@ A conformance pack for a service that receives messages from a barakoCMS `Publis
 It sends the service signed, stale, altered, repeated and oversized deliveries, reads the replies the
 way barakoCMS does, and says which rule the service broke and what it answered.
 
-It has no test framework and no barakoCMS package. It works against any HTTP service, in-process or
-deployed.
+It has no test framework and no barakoCMS package. It works against a service on the same machine or
+in the same process, since the fake barakoCMS it writes to listens on 127.0.0.1.
 
 ```sh
 dotnet add package BarakoCMS.Service.Conformance

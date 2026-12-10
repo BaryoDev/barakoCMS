@@ -113,18 +113,18 @@ names the rule and says what was sent and what the service answered. The checks 
 | `valid-delivery-accepted` | answer a correctly signed delivery 2xx and write once |
 | `raw-body-is-verified` | check the signature over the bytes received, not over a body parsed and written back out |
 | `bad-signature-refused` | refuse a body signed with another secret |
-| `tampered-body-refused` | refuse a body changed after it was signed |
+| `tampered-body-refused` | refuse a body changed after it was signed (one digit of `createdAt`) |
 | `missing-header-refused` | refuse a delivery with no signature, or no timestamp |
 | `stale-timestamp-refused` | refuse a timestamp far in the past, or one that is not a number |
 | `future-timestamp-refused` | refuse a timestamp far ahead |
 | `inside-window-accepted` | accept a timestamp inside the window |
 | `wrong-tenant-refused` | refuse a signed body that names another tenant |
 | `duplicate-handled-once` | answer a repeated message id 2xx and write nothing more |
-| `concurrent-copy-not-lost` | answer a copy that arrives while the first is being written with a retryable status |
-| `retry-after-failure-handled` | answer a failed write with a retryable status, and handle the retry |
+| `concurrent-copy-not-lost` | answer a copy that arrives while the first is being written with a retryable status, not a 409 |
+| `retry-after-failure-handled` | answer a failed write with a retryable status, and handle the identical resend that follows, with the same write body |
 | `slow-write-answers-in-time` | answer a write that never finishes with a retryable status before barakoCMS gives up on the attempt |
 | `write-carries-idempotency-key` | send the message id as the `Idempotency-Key` of the write, with a bearer token |
-| `oversized-body-refused` | refuse a body over 64 KB without reading it into memory |
+| `oversized-body-refused` | refuse a body over 64 KB before it is parsed |
 
 A second test sets `BarakoService:RememberHours` to 0, which makes the service forget a handled id at
 once, and shows that only `duplicate-handled-once` fails. If you replace `SeenMessages` with a durable

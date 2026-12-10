@@ -5,9 +5,10 @@ step. It sends the service signed, stale, altered, repeated and oversized delive
 reply the way barakoCMS does, and counts what the service wrote back. A failed check names the rule,
 the request that was sent and the status that came back.
 
-It is a developer tool, not a module. It needs no barakoCMS package and no test framework, and it
-works against any HTTP service, so a service written in another language can be checked from a .NET
-test project. The service from `dotnet new barakocms-service` runs it in its own tests. Until a
+It is a developer tool, not a module. It needs no barakoCMS package and no test framework. It works
+against a service on the same machine, in the same process or another process, so a service
+written in another language can be checked from a .NET test project. The fake barakoCMS the service
+writes to listens on 127.0.0.1, so a service on another host or in a container cannot reach it. The service from `dotnet new barakocms-service` runs it in its own tests. Until a
 client library exists, that service's code is what "a handler written for barakoCMS" means here.
 
 ## What a reply means
@@ -19,7 +20,8 @@ barakoCMS reads the reply to a delivery in one of three ways (see [webhooks.md](
 - **Refused**: a 4xx other than 408, 425 and 429. The message is wrong, and it is not sent again.
   The pack also requires that a refused delivery wrote nothing.
 - **Retryable**: a 5xx, 408, 425 or 429, a timeout, or a dropped connection. The message is sent
-  again with the same message id and a fresh timestamp and signature.
+  again with the same message id. Inside one attempt barakoCMS resends the same request, timestamp
+  and signature included. A later attempt, from the outbox, has a fresh timestamp and signature.
 
 ## The checks
 
@@ -31,18 +33,18 @@ checks one after another. A check passes when the service does what the last col
 | `valid-delivery-accepted` | a correctly signed delivery | Accepted, and one write to barakoCMS |
 | `raw-body-is-verified` | a signed body that is indented, has CRLF line ends and a `\u00e9` escape | Accepted. A service that parses the body and writes it back out before it checks the signature fails here |
 | `bad-signature-refused` | a body signed with another secret | Refused |
-| `tampered-body-refused` | a signed body with one letter or digit of the payload changed afterwards | Refused |
+| `tampered-body-refused` | a signed body with the last digit of `createdAt` changed afterwards | Refused |
 | `missing-header-refused` | one delivery with no `X-Barako-Signature`, one with no `X-Barako-Timestamp` | both Refused |
 | `stale-timestamp-refused` | a correctly signed delivery stamped two tolerances in the past, and one stamped `abc` | both Refused |
 | `future-timestamp-refused` | a correctly signed delivery stamped two tolerances ahead | Refused |
 | `inside-window-accepted` | a correctly signed delivery stamped half a tolerance in the past | Accepted |
 | `wrong-tenant-refused` | a correctly signed delivery whose body names the tenant `other-tenant-x` | Refused |
 | `duplicate-handled-once` | the same message id twice, with a fresh timestamp and signature each time | both Accepted, and one write in all |
-| `concurrent-copy-not-lost` | a copy of a message while the first copy's write is held open, then the first copy's write fails | the copy is not Accepted, and the message ends with one successful write after a retry |
-| `retry-after-failure-handled` | a delivery whose write to barakoCMS fails with 503, then the same id again | the first is Retryable, the second Accepted with one successful write |
+| `concurrent-copy-not-lost` | a copy of a message while the first copy's write is held open, then the first copy's write fails | the copy gets a retryable status (a refusal such as 409 is permanent and fails), and the message ends with one successful write after a retry |
+| `retry-after-failure-handled` | a delivery whose write to barakoCMS fails with 503, then the identical request again (same timestamp and signature) | the first is Retryable, the second Accepted with one successful write, and both writes carry the same body |
 | `slow-write-answers-in-time` | a delivery whose write to barakoCMS never answers | Retryable before `AttemptTimeout`, and the same id sent again is Accepted with one successful write |
 | `write-carries-idempotency-key` | a correctly signed delivery | every write to `POST /api/contents` has `Idempotency-Key` equal to the message id and a bearer token |
-| `oversized-body-refused` | a correctly signed, valid body of `OversizeBytes` | Refused before `AttemptTimeout`, and no write |
+| `oversized-body-refused` | a correctly signed, valid body of `OversizeBytes`, padded with spaces before the closing brace so the message is unchanged | Refused (any permanent refusal, not only 413) before `AttemptTimeout`, and no write |
 
 One write per message id is strict. A service that writes twice under one `Idempotency-Key` and
 relies on barakoCMS to fold them fails `duplicate-handled-once`, because the fake barakoCMS does
@@ -88,7 +90,7 @@ public async Task The_service_keeps_the_rule(string id)
 | `Secret` | required | The secret the service verifies with. Use a test value. |
 | `Tenant` | `default` | The tenant the service answers for. |
 | `MessageType` | required | The message type the service handles. |
-| `Payload` | required | A payload the service's handler accepts. It needs a letter or a digit in a value, which `tampered-body-refused` changes. |
+| `Payload` | required | A payload the service's handler accepts. |
 | `Sink` | required | The `FakeBarako` the service writes to. |
 | `Tolerance` | 300 seconds | The timestamp window the service accepts, either way. |
 | `AttemptTimeout` | 10 seconds | How long barakoCMS waits for one attempt (`Workflows:Outbound:AttemptTimeoutSeconds`). |
@@ -100,24 +102,32 @@ An id in `Skip` or `only` that is not a check is an error, so a typo cannot skip
 
 ## The fake barakoCMS
 
-`FakeBarako` listens on a loopback port and records every request. It answers `POST /api/contents`
-with 201. `FailNext(status)` answers the next write with a status, `HoldNext()` keeps the next write
+`FakeBarako` listens on a loopback port (127.0.0.1) and records every request. It answers
+`POST /api/contents` with 201 and every other request with 404. `FailNext(status)` answers the next write with a status, `HoldNext()` keeps the next write
 open until `Release()` or until the service gives up on it, and `Reset()` clears everything. The pack
 resets it before each check. It does not replay a write for a repeated `Idempotency-Key`.
 
 ## What it cannot see
 
 - Work that does not go through a write to barakoCMS: a service that sends an email or writes to its
-  own database cannot be counted by the fake. Its writes to barakoCMS are all the pack sees.
+  own database cannot be counted by the fake. Its `POST /api/contents` writes are all the pack sees.
+- A service that reads from barakoCMS before it writes, or writes with another route or verb. The fake
+  answers 404 to everything except `POST /api/contents`, so such a service fails
+  `valid-delivery-accepted` for a reason it cannot change here.
 - A second instance, or a restart. An in-memory store of message ids passes here and still repeats work
   after a restart or across two instances.
-- The content of the write. The pack checks that it happens, how often, and its key and bearer, not what
-  is in it.
+- The content of the write. The pack checks that it happens, how often, its key and bearer, and that the
+  retried write has the same body as the failed one (barakoCMS answers 422 to a different body under the
+  same key). It does not look at anything else in it.
 - The reply to a waiting run (`{{callback.url}}`). The template does not implement it yet, so there is
   no check for it.
 - Timing is real time. `slow-write-answers-in-time` waits as long as the service's write timeout, which
   has to be shorter than `AttemptTimeout`, and `concurrent-copy-not-lost` has to send its copy before
-  that timeout ends.
+  that timeout ends. Leave a few seconds between the two, as the template's tests do (a 3 second write
+  timeout under an 8 second `AttemptTimeout`).
+- A skipped check proves nothing. A run in which no check passed, because every check was skipped or
+  none was asked for, is not a pass and `AssertPassed` throws. In a per-check test, take a skipped id
+  out of the test data instead of skipping it.
 
 ## Keeping it in step with barakoCMS
 
