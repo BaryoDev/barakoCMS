@@ -1,4 +1,5 @@
 using barakoCMS.Infrastructure.Migrations;
+using barakoCMS.Infrastructure.Partitioning;
 using barakoCMS.Modules;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +31,14 @@ public static class BarakoCommandExtensions
             return 0;
         }
 
+        if (PartitionCommand.IsNamed(args))
+        {
+            var partitionStore = host.Services.GetRequiredService<IDocumentStore>();
+            var partitionConfiguration = host.Services.GetRequiredService<IConfiguration>();
+            return await RunInterruptibleAsync(token => PartitionCommand.RunAsync(
+                partitionStore, partitionConfiguration, args[1..], Console.Out, token));
+        }
+
         if (!MigrationCommand.IsNamed(args))
         {
             // db-apply creates the schema on an empty database just as a start does, so it owes that
@@ -45,10 +54,21 @@ public static class BarakoCommandExtensions
 
         var store = host.Services.GetRequiredService<IDocumentStore>();
         var shipped = ShippedMigrations.Discover(EnabledModules(host.Services));
+        var configuration = host.Services.GetService<IConfiguration>();
+        return await RunInterruptibleAsync(token => MigrationCommand.RunAsync(
+            LedgerFor(store, configuration), shipped, args[1..], Console.Out, token, store, configuration));
+    }
 
-        // The host is never started for a command, so nothing else is listening for these. Without
-        // a token, Ctrl+C or `docker stop` ends this process and leaves the server working through
-        // the file it was already sent, holding its locks and the migration lock.
+    /// <summary>
+    /// Runs a command with a token that Ctrl+C and the SIGTERM that <c>docker stop</c> sends cancel.
+    /// </summary>
+    /// <remarks>
+    /// The host is never started for a command, so nothing else is listening for these. Without a
+    /// token, Ctrl+C or <c>docker stop</c> ends this process and leaves the server working through
+    /// the statement it was already sent, holding its locks.
+    /// </remarks>
+    private static async Task<int> RunInterruptibleAsync(Func<CancellationToken, Task<int>> run)
+    {
         using var stop = new CancellationTokenSource();
         void Stop()
         {
@@ -76,9 +96,7 @@ public static class BarakoCommandExtensions
 
         try
         {
-            var configuration = host.Services.GetService<IConfiguration>();
-            return await MigrationCommand.RunAsync(
-                LedgerFor(store, configuration), shipped, args[1..], Console.Out, stop.Token, store, configuration);
+            return await run(stop.Token);
         }
         finally
         {

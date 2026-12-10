@@ -1166,7 +1166,7 @@ public static class ServiceCollectionExtensions
         idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
     };
 
-    private static void MapTenantScopedDocuments(StoreOptions options)
+    private static void MapTenantScopedDocuments(StoreOptions options, IConfiguration configuration)
     {
         options.Schema.For<LocaleSettings>()
             .MultiTenanted()
@@ -1254,11 +1254,8 @@ public static class ServiceCollectionExtensions
             .DocumentAlias("workflow_schedule_claims")
             .Index(x => x.WorkflowId);
 
-        options.Schema.For<WebhookDelivery>()
-            .MultiTenanted()
-            .DocumentAlias("webhook_deliveries")
-            .Index(x => x.WorkflowId)
-            .Index(x => x.CreatedAt);
+        barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.MapDocument(
+            options, barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(configuration));
 
         options.Schema.For<OutboxMessage>()
             .MultiTenanted()
@@ -1672,7 +1669,7 @@ public static class ServiceCollectionExtensions
 
             MapContentDocuments(options);
             MapIdentityAndSettingsDocuments(options);
-            MapTenantScopedDocuments(options);
+            MapTenantScopedDocuments(options, configuration);
             MapMissedWorkflowTriggers(options);
             options.Schema.For<barakoCMS.Data.SeedMarker>().SingleTenanted().DocumentAlias("seed_markers");
 
@@ -1975,6 +1972,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<barakoCMS.Infrastructure.Services.StoredKubernetesSettingNotice>();
         services.AddHostedService<barakoCMS.Features.Workflows.WorkflowExecutionLogRedactionService>();
         services.AddHostedService<barakoCMS.Features.WebhookDeliveries.WebhookDeliveryRetentionService>();
+        services.AddHostedService<barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitionService>();
         services.AddHostedService<barakoCMS.Features.Workflows.Outbox.OutboxSender>();
         services.AddHostedService<barakoCMS.Infrastructure.Jobs.JobDeadLetterRetentionService>();
         services.AddHostedService<barakoCMS.Infrastructure.Services.IdempotencyRetentionService>();
@@ -3033,11 +3031,24 @@ public static class ServiceCollectionExtensions
             // MigrationLedger.BaselineIfFreshAsync for why that order survives a crash.
             var pendingMigrations = await host.Services.ReconcileMigrationLedgerAsync(store);
 
+            // Refuses a start the declaration cannot serve, with the command that fixes it, in place
+            // of the schema refusal Marten would give a line later. Reads nothing when the setting is off.
+            await barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.AssertReadyAsync(
+                applyLockConfiguration, store);
+
             // Before the apply, so a module that wants a change CreateOnly will not make is refused by
             // name here rather than by Marten a line later.
             await host.Services.PreflightModuleSchemaAsync(pendingMigrations: pendingMigrations);
 
             await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+
+            // After the table exists, so a fresh database has day partitions before the first write.
+            if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))
+            {
+                await barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.MaintainAsync(
+                    store, DateTimeOffset.UtcNow,
+                    host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Database"), CancellationToken.None);
+            }
 
             // Inside the lock, so two hosts starting together do not both rewrite every account.
             await barakoCMS.Infrastructure.Services.UserIdentityBackfill.RunAsync(store);
