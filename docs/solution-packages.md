@@ -119,8 +119,9 @@ with a destructive change answers 409 and nothing is applied.
 | `workflows` | A workflow the tenant has is deleted (a module's own workflow is not). | The deletion, and a change that drops a stored credential. |
 | `connectors` | A connector the tenant has is deleted. | The deletion, and a change that clears its secrets. |
 | `siteSettings` | The entry is never removed. | A field the file clears. |
+| `tests` | A test case the tenant has is deleted. | The deletion. |
 
-So a package converges a tenant to "exactly these" for workflows, connectors and permission rules.
+So a package converges a tenant to "exactly these" for workflows, connectors, test cases and permission rules.
 For content types, numbering rules and roles it only adds and changes.
 
 Install is all or nothing. The configuration, the record and the audit entry commit together, and a

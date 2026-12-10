@@ -9,7 +9,8 @@ start, then use the headings as a checklist.
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
 The files under `migrations/6.0.0/` follow it, among them the rollup marks table, the rollup sweep
 state table, an index on `createdAt` for rollup windows, the workflow execution log table and the
-table of each tenant's installed solution package ([solution-packages.md](solution-packages.md)),
+table of each tenant's installed solution package ([solution-packages.md](solution-packages.md))
+and the table of stored test cases (`tests` in [delivering-a-client-project.md](delivering-a-client-project.md)),
 which are core's, and the Import module's
 table of kept sheets and its table of background import jobs. `db-migrate` applies them in the upgrade below. A host that does not
 run the Import module skips the last two. 5.10.0 ships no file, so a 5.10.0 database has the same

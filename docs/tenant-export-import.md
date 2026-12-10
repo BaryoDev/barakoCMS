@@ -9,7 +9,7 @@ One tenant out as a single JSON file, and a new tenant made from it. Part of #89
 The file holds:
 
 - `config`: what `GET /api/config/export` writes for that tenant (content types, roles, permission
-  rules, workflows, connectors, site settings, forms), so there is one description of each section.
+  rules, workflows, connectors, site settings, test cases, forms), so there is one description of each section.
 - `contents`: every entry except the `site` entry (that is `siteSettings`), written a page of 200 at
   a time straight to the response. The request does not hold the tenant in memory.
 - `contentsWithheld`, `contentsRedacted` and `complete`: entries the caller may not read are left out
