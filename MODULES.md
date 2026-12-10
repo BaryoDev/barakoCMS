@@ -147,6 +147,11 @@ path your module serves, and the console calls it with the caller's own credenti
 - `RefreshLabel`: optional, null by default. When set, 1 to 24 characters after trimming, no control,
   format, line separator or paragraph separator characters. The console shows a button with this label.
 
+The text of a title and a refresh label is judged by code point. A control, format, line separator or
+paragraph separator character is refused wherever it falls in Unicode, tag characters outside the basic
+plane included, and so is text that is not well formed UTF-16 (a lone surrogate). A card whose title or refresh label holds such a
+character was kept in 5.10 and is dropped at start now, with one log line. Lengths count UTF-16 units.
+
 A card that breaks a rule is dropped and a warning names the module and the card id. The module
 still runs. Core lists the cards of an enabled module in `GET /api/modules` and nothing more.
 
