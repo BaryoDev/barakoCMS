@@ -313,6 +313,16 @@ routes instead of guessing from the first path. It is null when the module decla
 prefix broke the rules above, when the module is not enabled, and when the caller sees none of the
 module's screens. It is an added response field, so the HTTP contract numbers do not move.
 
+`GET /api/modules` needs `view_modules`, so a role that may use a module's screens and may not list
+modules reads `GET /api/modules/screens` instead. It needs no capability, only a sign-in, and an API key
+is refused. It answers the paginated list, sorted by module name, with one item for each enabled module
+of which the caller sees at least one screen. An item has `name`, `glyph`, `consoleRoutePrefix` and
+`screens`, and nothing else about the module. `screens` is what `GET /api/modules` gives the same
+caller for that module: the same filter, the same order and the same renumbering. A module with no
+visible screen, a module that is not enabled and a module with no screens are not in the answer. The
+answer is sent `Cache-Control: no-store`. Stored screens are not in it, they are at `GET /api/screens`.
+It is a new route, so the HTTP contract numbers do not move.
+
 ```csharp
 public string? ConsoleRoutePrefix => "/api/reports";
 
