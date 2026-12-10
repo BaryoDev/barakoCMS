@@ -53,8 +53,10 @@ Each wait is then shortened by a random share of up to a quarter, so jobs that f
 all retry at the same moment. A wait is never longer than `BackoffMaxSeconds`.
 After `MaxAttempts` failures the job is dead-lettered and nothing picks it up again. `MaxAttempts` is
 copied onto the record when the job is queued, so changing it does not move the goalposts on a job
-already in flight. A retry the queue planned pushes the job's expiry past the next attempt, so a
-long backoff cannot expire the job before it runs.
+already in flight. The import, reindex and tenant export jobs keep a count of failed runs of their
+own and read `MaxAttempts` again when a run fails, so change it while none of them is running.
+A retry the queue planned pushes the job's expiry past the next attempt, so a long backoff cannot
+expire the job before it runs.
 
 `StorageProbeSeconds` is how often a worker re-reads storage for jobs it was not told about: a retry
 that came due, or a job another instance queued. A committed enqueue wakes the worker on its own, so

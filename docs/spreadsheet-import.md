@@ -140,6 +140,11 @@ attempt the job is finished as `Failed`, with a message that says the batch fail
 its sheet is deleted. The sweep still fails a job whose runs never came back at all, such as one
 whose queue entry expired. See [background-jobs.md](background-jobs.md).
 
+A run starts no new batch after half of `Jobs:LeaseSeconds`, but a batch started just before that can
+take `Import:MaxSeconds` more, so keep `Import:MaxSeconds` below half of the lease. A run the queue
+cancels at the lease counts as a failed attempt, as a restart does. The count starts again when a run
+queues the next one.
+
 The largest import the test suite runs is 1,200 rows. Nothing has measured a 50,000 row import, so
 `Import:MaxSheetRows` is a bound on what one sheet may ask of the database and not a throughput
 figure.
