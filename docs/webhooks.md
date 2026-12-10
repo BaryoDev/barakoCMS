@@ -288,3 +288,5 @@ already holds deliveries is moved by `db-partition webhook-deliveries`, which co
 serves and swaps in one transaction. [migrations.md](migrations.md#partitioning-the-webhook-delivery-table)
 has the steps, what is kept (the old table, as `mt_doc_webhook_deliveries_pre622`, for one release) and
 how to go back. Retention still deletes expired rows in this release. It does not yet drop a partition.
+While the kept table exists it is outside retention and the body clear, so response bodies and expired rows
+stay in it until you drop it. A tenant erase deletes that tenant's rows from it.
