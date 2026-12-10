@@ -14,7 +14,8 @@ namespace barakoCMS.Features.Workflows.Callbacks;
 /// A step that leaves the sending to the outbox cannot hold the id until it is sent, so its id is
 /// derived instead of drawn: an HMAC-SHA256, under a key made from the deployment's secret key ring, of
 /// the tenant, the run, the step and a random nonce. The nonce is stored with the message and opens
-/// nothing without the key. It is 32 bytes too, so it is shaped like any other id.
+/// nothing without the key. The nonce is 16 random bytes and the id it leads to is 32 bytes, so the id
+/// is shaped like any other id.
 /// </remarks>
 internal static class CallbackIds
 {

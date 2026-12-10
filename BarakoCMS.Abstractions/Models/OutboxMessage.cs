@@ -17,8 +17,8 @@ public enum OutboxStatus
 /// A message a workflow's Publish action left for an outside service, kept until it is delivered.
 /// </summary>
 /// <remarks>
-/// Written in the same transaction that records the action as succeeded, so the run says "published"
-/// only when this row exists, and a run that is rolled back leaves no message behind. A sender sends
+/// Written in the same transaction that records the action as succeeded, or as parked for a callback, so
+/// the run says "published" only when this row exists, and a run that is rolled back leaves no message behind. A sender sends
 /// it afterwards and retries with backoff, so an outage on the receiving side delays the message and
 /// does not lose it. <see cref="Id"/> is sent as the message id and is stable across retries, which
 /// is what lets a receiver drop a duplicate.

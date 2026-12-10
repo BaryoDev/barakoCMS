@@ -56,8 +56,8 @@ public sealed class WorkflowContext
     public Models.WorkflowWait? Wait { get; init; }
 
     /// <summary>
-    /// The one-time callback address the runner minted for this send, on the first call of a Request step
-    /// that resumes on a callback. Null for every other call.
+    /// The one-time callback address the runner minted for this send, on the first call of a Request,
+    /// Webhook or Publish step that resumes on a callback. Null for every other call.
     /// </summary>
     internal CallbackHandoff? Callback { get; init; }
 
