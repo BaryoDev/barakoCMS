@@ -865,6 +865,39 @@ public class TenantExportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_tenant_with_old_job_rows_counts_its_active_job_once_toward_the_limit()
+    {
+        var busy = await SeedAsync(1, Own, secrets: false);
+        var other = await SeedAsync(1, Own, secrets: false);
+        var queued = await Exports.StartAsync(busy, false, Guid.NewGuid(), null, Ct);
+        queued.Kind.Should().Be(TenantExportKind.Ok);
+        await using (var session = Store.LightweightSession(busy))
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                session.Store(new TenantExportJob { Id = Guid.NewGuid(), State = TenantExportState.Expired, FinishedAt = DateTimeOffset.UtcNow });
+            }
+
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var config = Host.Services.GetRequiredService<IConfiguration>();
+        config["Tenants:Export:MaxRunning"] = "2";
+        try
+        {
+            // One active job is one export running, however many finished rows the tenant holds. Counted per row it was three.
+            var second = await Exports.StartAsync(other, false, Guid.NewGuid(), null, Ct);
+            second.Kind.Should().Be(TenantExportKind.Ok, second.Message);
+            await Exports.ExpireAsync(other, second.Job!, "test", Ct);
+        }
+        finally
+        {
+            config["Tenants:Export:MaxRunning"] = null;
+            await Exports.ExpireAsync(busy, queued.Job!, "test", Ct);
+        }
+    }
+
+    [Fact]
     public async Task A_run_that_passes_the_cap_fails_with_a_fixed_message_and_keeps_no_file()
     {
         var slug = await SeedAsync(3, Own, secrets: false);

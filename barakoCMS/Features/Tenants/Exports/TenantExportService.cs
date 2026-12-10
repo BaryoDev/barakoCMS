@@ -194,7 +194,7 @@ internal sealed class TenantExportService(
         var options = TenantExportOptions.From(configuration);
         var active = 0;
         foreach (var tenantId in await TenantPartitions.ListAsync(
-                     store, configuration, "select tenant_id from public.mt_doc_tenant_export_jobs", ct))
+                     store, configuration, "select distinct tenant_id from public.mt_doc_tenant_export_jobs", ct))
         {
             await using var session = store.QuerySession(tenantId);
             var here = await session.Query<TenantExportJob>()

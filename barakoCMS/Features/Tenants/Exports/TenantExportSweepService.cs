@@ -65,7 +65,7 @@ internal sealed class TenantExportSweepService(
         var now = clock.GetUtcNow();
         var changed = 0;
         foreach (var tenantId in await TenantPartitions.ListAsync(
-                     store, configuration, "select tenant_id from public.mt_doc_tenant_export_jobs", ct))
+                     store, configuration, "select distinct tenant_id from public.mt_doc_tenant_export_jobs", ct))
         {
             try
             {
