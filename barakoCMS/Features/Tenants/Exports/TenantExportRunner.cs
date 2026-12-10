@@ -154,6 +154,11 @@ internal sealed class TenantExportRunner(
             var policy = inventory.ExportPolicyOf(source);
             var dropFields = policy?.DropFields ?? [];
             var redactor = policy?.Redactor;
+            if (source.DocumentType == typeof(barakoCMS.Models.Content))
+            {
+                redactor = await TenantExportContentTokens.BuildAsync(store, run.Slug, ct);
+            }
+
             while (!progress.Finished)
             {
                 if (run.Clock.Elapsed >= run.Budget)

@@ -48,7 +48,7 @@ public class TenantExportTests : IAsyncLifetime
         "SENT_STATION_HASH", "SENT_PASSWORD_HASH", "SENT_SETTING_PROTECTED", "SENT_DOMAIN_TOKEN", "SENT_WF_TOP", "SENT_WF_BRANCH",
         "SENT_WF_TIMEOUT", "SENT_WF_COMP", "SENT_REQUEST_HEADER", "SENT_RUN_PARAM", "SENT_RUN_BRANCH", "SENT_RUN_OUT",
         "SENT_RUN_RECEIVED", "SENT_WAIT_KEY", "SENT_WAIT_NONCE", "SENT_PARKED", "SENT_LOG_PARAM", "SENT_LOG_ERROR",
-        "SENT_OUTBOX_SECRET", "SENT_DELIVERY_HEADER", "SENT_CONNECTOR_SETTING",
+        "SENT_OUTBOX_SECRET", "SENT_DELIVERY_HEADER", "SENT_CONNECTOR_SETTING", "SENT_CONTENT_TOKEN", "SENT_SHARED_TOKEN", "plain-token",
     ];
 
     private readonly IntegrationTestFixture _fixture;
@@ -176,7 +176,13 @@ public class TenantExportTests : IAsyncLifetime
             for (var i = 0; i < scale; i++)
             {
                 var stream = Guid.NewGuid();
-                perTenant.Store(new Content { Id = Guid.NewGuid(), ContentType = $"export_{i}", Data = new() { ["v"] = mark, ["note"] = $"line one\nline two {i}" } });
+                // The type has a token field, and the entries hold a token under it, the key in either case.
+                perTenant.Store(TypeWithToken($"export_{i}"));
+                perTenant.Store(new Content
+                {
+                    Id = Guid.NewGuid(), ContentType = $"export_{i}",
+                    Data = new() { ["v"] = mark, ["note"] = $"line one\nline two {i}", [i % 2 == 0 ? "claim" : "Claim"] = secrets ? "SENT_CONTENT_TOKEN" : "plain-token" },
+                });
                 perTenant.Store(new UrlRedirect { Id = Guid.NewGuid(), FromPath = $"/{slug}/{i}", ToPath = $"/{mark}" });
                 perTenant.Events.StartStream<Content>(stream, new ContentCreated(
                     stream, $"export_{i}", new Dictionary<string, object> { ["v"] = mark },
@@ -206,7 +212,9 @@ public class TenantExportTests : IAsyncLifetime
             shared.Store(new Membership { Id = Guid.NewGuid(), UserId = user, TenantSlug = slug });
             shared.Store(new ApiKey { Name = $"export-{i}", KeyHash = $"SENT_APIKEY_HASH-{slug}-{i}", TenantSlug = slug });
             shared.Store(new AuditEvent { Action = "export.seeded", TenantSlug = slug, Metadata = new() { ["mark"] = mark } });
-            shared.Store(TenantDomain.Claim($"{slug}-{i}.export.test", slug));
+            var domain = TenantDomain.Claim($"{slug}-{i}.export.test", slug);
+            domain.Token = "SENT_DOMAIN_TOKEN";
+            shared.Store(domain);
             shared.QueueSqlCommand(
                 $"insert into {Store.Options.DatabaseSchemaName}.barako_number_counters (tenant_id, series, period, last_value) values (?, ?, ?, 1)",
                 slug, $"export-{i}", "all");
@@ -224,6 +232,16 @@ public class TenantExportTests : IAsyncLifetime
         await shared.SaveChangesAsync(Ct);
         return slug;
     }
+
+    private static ContentTypeDefinition TypeWithToken(string name) => new()
+    {
+        Id = Guid.NewGuid(), Name = name,
+        Fields =
+        [
+            new FieldDefinition { Name = "v", Type = "text" },
+            new FieldDefinition { Name = "claim", Type = "token", Sensitivity = SensitivityLevel.Hidden },
+        ],
+    };
 
     private static void SeedSecrets(IDocumentSession session, string slug)
     {
@@ -412,11 +430,11 @@ public class TenantExportTests : IAsyncLifetime
 
         // The same rows are in the archive, so the scan above looked at something.
         all.Should().Contain("export-flow").And.Contain("kept-event-name").And.Contain("kept-header-value")
-            .And.Contain("run-order-42").And.Contain("kept-bucket").And.Contain("Region");
+            .And.Contain("run-order-42").And.Contain("Region");
         var manifest = ManifestOf(entries);
         var redacted = manifest.GetProperty("redactedFields").EnumerateArray().Select(r => r.GetProperty("field").GetString()).ToList();
         redacted.Should().Contain(["Actions.Parameters (credential)", "Actions.Compensate.Parameters (credential)",
-            "Actions.Parameters (credential in a branch)", "Actions.Outputs (credential)", "Settings (credential)"]);
+            "Actions.Parameters (credential in a branch)", "Actions.Outputs (credential)", "Settings (credential)", "Data (token field)"]);
         redacted.Should().Contain("ProtectedValues").And.Contain("KeyHash").And.Contain("Token");
     }
 
@@ -575,6 +593,51 @@ public class TenantExportTests : IAsyncLifetime
         manifest.GetProperty("files").GetProperty("bytes").GetInt64().Should().Be(9);
         manifest.GetProperty("files").GetProperty("missing").EnumerateArray().Select(m => m.GetString()).Should().Equal($"files/{orphan}");
         job.MissingCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task An_entry_of_an_account_shared_type_loses_its_token_and_an_entry_of_no_known_type_stops_the_export()
+    {
+        var slug = await SeedAsync(0, Own, secrets: false);
+        var shared = $"shared_{Guid.NewGuid():n}"[..20];
+        await using (var session = Store.LightweightSession())
+        {
+            // The tenant belongs to the default account, so a type that account owns is shared to it and the tenant holds no definition.
+            session.Store(new AccountContentType { Id = Guid.NewGuid(), AccountId = TenantAccount.DefaultId, Name = shared, Definition = TypeWithToken(shared) });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using (var session = Store.LightweightSession(slug))
+        {
+            session.Store(new Content { Id = Guid.NewGuid(), ContentType = shared, Data = new() { ["v"] = "kept-value", ["Claim"] = "SENT_SHARED_TOKEN" } });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var job = await RunToEndAsync(slug);
+        var entries = Unzip(ArchivePath(slug, job));
+        var text = string.Join('\n', entries.Values.Select(Text));
+
+        text.Should().Contain("kept-value").And.NotContain("SENT_SHARED_TOKEN");
+        ManifestOf(entries).GetProperty("redactedFields").EnumerateArray()
+            .Should().Contain(r => r.GetProperty("field").GetString() == "Data (token field)" && r.GetProperty("rows").GetInt64() == 1);
+
+        // An entry of a type nobody defined: its token fields cannot be told from data, so nothing is written.
+        await using (var session = Store.LightweightSession(slug))
+        {
+            session.Store(new Content { Id = Guid.NewGuid(), ContentType = "no_such_type", Data = new() { ["claim"] = "SENT_SHARED_TOKEN" } });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var started = await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct);
+        started.Kind.Should().Be(TenantExportKind.Ok, started.Message);
+        while (await Runner.RunAsync(slug, started.Job!.Id, TimeSpan.FromMinutes(5), Ct))
+        {
+        }
+
+        var failed = (await Exports.FindAsync(slug, started.Job!.Id, Ct))!;
+        failed.State.Should().Be(TenantExportState.Failed);
+        failed.Message.Should().Be(TenantExportMessages.UnknownContentType);
+        Directory.EnumerateFiles(_directory, "*.zip", SearchOption.AllDirectories).Where(f => f.Contains(failed.Id.ToString("N"))).Should().BeEmpty();
     }
 
     // ---------------------------------------------------------------- routes

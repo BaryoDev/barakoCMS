@@ -164,6 +164,7 @@ internal static class TenantExportMessages
     public const string Retrying = "A run failed. The export will be tried again from the last part it finished.";
     public const string Failed = "The export failed and was stopped. Start a new one.";
     public const string OverCap = "The archive would be larger than the limit this deployment allows (Tenants:Export:MaxBytes), so it was stopped.";
+    public const string UnknownContentType = "An entry has a content type with no definition, so its token fields cannot be left out and the export was stopped.";
     public const string TenantGone = "The tenant was erased, so the export was stopped.";
     public const string NoDisk = "There is not enough free space for the archive, so the export was stopped.";
     public const string NotConfigured = "Tenant export is not configured on this deployment. Set Tenants:Export:Directory to a folder on a volume.";
