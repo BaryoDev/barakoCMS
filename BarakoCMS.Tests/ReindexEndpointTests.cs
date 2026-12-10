@@ -380,6 +380,22 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         (await session.Query<ReindexJob>().CountAsync(Ct)).Should().Be(0, "nothing was started");
     }
 
+    private sealed class CallCounter : IEmbeddingClient
+    {
+        private readonly FakeEmbeddingClient _inner = new();
+        private int _calls;
+
+        public bool IsConfigured => true;
+
+        public int Calls => _calls;
+
+        public Task<float[]?> EmbedAsync(string text, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _calls);
+            return _inner.EmbedAsync(text, ct);
+        }
+    }
+
     private sealed class NoBackend : IEmbeddingClient
     {
         public bool IsConfigured => false;
@@ -523,7 +539,9 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
     {
         const int tableLength = 64;
         await FreshAsync(factory.ConnectionString);
-        var host = Host(factory, null, o => o.EmbeddingDimensions = tableLength);
+        var embedder = new CallCounter();
+        var host = Host(factory, null, o => o.EmbeddingDimensions = tableLength)
+            .WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IEmbeddingClient>(embedder)));
         var search = await StartAsync(host.Services);
         search.State.Should().Be(VectorSearchState.Ready);
         var admin = await AdminClientAsync(host, factory);
@@ -531,9 +549,13 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         var type = NewType();
         await SeedAsync(store, StorageConstants.DefaultTenantId, type, ("a", Words), ("b", Words), ("c", Words));
         (await admin.PostAsync($"/api/ai/index/{type}", null, Ct)).EnsureSuccessStatusCode();
+        var callsToIndex = embedder.Calls;
+        callsToIndex.Should().BeGreaterThan(0, "indexing is what calls the backend");
 
         var status = await StatusAsync(admin, type);
+        await StatusAsync(admin, type);
 
+        embedder.Calls.Should().Be(callsToIndex, "the status route makes no call to the embedding backend");
         status.GetProperty("dimensions").GetInt32().Should().Be(tableLength);
         status.GetProperty("ranking").GetString().Should().Be("application", "the fake model makes 128 long vectors and the table holds 64, so search ranks the documents");
         status.GetProperty("entries").GetInt32().Should().Be(3);

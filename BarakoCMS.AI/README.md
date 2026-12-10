@@ -116,9 +116,10 @@ queued. A `type` that is there and empty answers 400, and leaving it out means e
 under each model, how many were edited after their vector was written, how many have none, and how many carry a
 model other than the configured one. Search answers 409 for a type only while none of its entries has a vector
 under the configured model. Once some do, entries that still carry another model are left out of the results until
-they are indexed again. It also says where search ranks, `database` or `application`, by the rule the search route
-uses, so it asks the backend for one short vector to learn its length. Ranked in the application, and on a host
-without pgvector, it counts the stored documents, which carry no model. All three routes need the
+they are indexed again. It also says where search ranks, `database` or `application`. That comes from the table's state and the length of
+the newest stored vectors, with no call to the embedding backend, so it reflects the last index run and not a live
+probe of the model. Ranked in the application, and on a host without pgvector, it counts the stored documents,
+which carry no model. All three routes need the
 `manage_search_index` capability, and they read the caller's tenant only.
 
 Jobs are kept in `mt_doc_ai_reindex_jobs` (`migrations/6.0.0/ai-reindex-jobs.sql`). A job holds its type names,

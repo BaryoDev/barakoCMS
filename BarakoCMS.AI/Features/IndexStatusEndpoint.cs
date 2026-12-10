@@ -18,18 +18,15 @@ internal sealed class IndexStatusRequest
 /// </summary>
 /// <remarks>
 /// Counts only entries that are Published and Public now, since those are the ones search can return. It reads the
-/// caller's tenant and nothing else. It says where search ranks by the rule the search route uses: in the database when
-/// the table is ready and a vector of the configured model is as long as the table's, so it asks the backend for one
-/// short vector. Ranked in the database it counts the table's rows and says the model of each. Ranked in the
-/// application it counts the stored documents, which carry no model, and leaves the model null.
+/// caller's tenant and nothing else, and it never calls the embedding backend. It says where search ranks: in the database
+/// when the table is ready and the vectors last stored are as long as the table's, otherwise in the application. That
+/// reflects the last index run, not a live probe of the model. Ranked in the database it counts the table's rows and
+/// says the model of each. Ranked in the application it counts the stored documents, which carry no model, and leaves
+/// the model null.
 /// </remarks>
-internal sealed class IndexStatusEndpoint(
-    IQuerySession session, IDocumentStore store, VectorSearch search, IOptions<AiOptions> options, IEmbeddingClient embed)
+internal sealed class IndexStatusEndpoint(IQuerySession session, IDocumentStore store, VectorSearch search, IOptions<AiOptions> options)
     : Endpoint<IndexStatusRequest, IndexStatusResponse>
 {
-    /// <summary>How long the probe for the model's vector length may take. The route does not wait on a slow backend.</summary>
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
-
     public override void Configure()
     {
         Get("/api/ai/index/{type}");
@@ -79,9 +76,11 @@ internal sealed class IndexStatusEndpoint(
     }
 
     /// <summary>
-    /// The search route ranks in the database only for a ready table and a query vector as long as the table's. A model
-    /// that makes vectors of another length is ranked from the stored documents, so the status says application. When
-    /// the backend gives no vector, search answers no results either way, and the state of the table decides.
+    /// Where search ranks, from what the host already knows and with no call to the backend: the table's state and
+    /// length, and the length of the vectors the model last produced, read from the newest stored embedding document of
+    /// the tenant. The search route ranks in the database only for a ready table and a vector as long as the table's, so
+    /// a stored length that differs says application. With nothing stored the table's own state decides. It reflects the
+    /// last index run, not a live probe of the model.
     /// </summary>
     private async Task<string> RankingAsync(CancellationToken ct)
     {
@@ -90,24 +89,8 @@ internal sealed class IndexStatusEndpoint(
             return "application";
         }
 
-        if (!embed.IsConfigured)
-        {
-            return "database";
-        }
-
-        using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        probe.CancelAfter(ProbeTimeout);
-        float[]? vector;
-        try
-        {
-            vector = await embed.EmbedAsync("index status", probe.Token);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            vector = null;
-        }
-
-        return vector is null || (vector.Length == sql.Dimensions && VectorQuery.IsUsable(vector)) ? "database" : "application";
+        var newest = (await session.Query<ContentEmbedding>().OrderByDescending(e => e.UpdatedAt).Take(1).ToListAsync(ct)).FirstOrDefault();
+        return newest is null || newest.Vector.Length == sql.Dimensions ? "database" : "application";
     }
 
     private async Task<List<IndexedModel>> ReadIndexedAsync(string type, bool inDatabase, CancellationToken ct)

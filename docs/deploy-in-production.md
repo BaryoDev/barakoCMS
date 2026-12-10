@@ -600,7 +600,7 @@ answers 202 with a job, reads 50 entries at a time after a cursor, commits each 
 from the cursor after a failure or a restart. It indexes each Published, Public entry it reaches once and none twice. An entry created or published at an id the job has already passed is not read, so start another reindex for it. An entry with no public text is skipped and counted. One reindex runs per tenant. A request for what the running job does
 answers 200 with that job, and any other request answers 409. A job that has not moved for 30 minutes no longer holds the place: the next start marks it failed and begins a new one, and until a start does, its state still reads running or queued. `GET /api/ai/reindex/{id}` shows the job and
 `GET /api/ai/index/{type}` shows, per model, how many entries of the type have a vector, how many were edited
-since, and how many have none, and whether search ranks in the database or in the application. All three need `manage_search_index`. The jobs are rows of `mt_doc_ai_reindex_jobs`,
+since, and how many have none, and whether search ranks in the database or in the application. The last comes from the table's state and the length of the newest stored vectors, with no call to the embedding backend, so it reflects the last index run and not a live probe. All three need `manage_search_index`. The jobs are rows of `mt_doc_ai_reindex_jobs`,
 which `db-migrate` makes from `migrations/6.0.0/ai-reindex-jobs.sql`, and `rollback-ai-reindex-jobs.sql` drops it
 and loses only the status of reindexes still kept. The `ContentEmbedding` document is still written next to the row.
 

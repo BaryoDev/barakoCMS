@@ -88,7 +88,8 @@ internal sealed class IndexStatusResponse
 
     /// <summary>
     /// <c>database</c> when search ranks in Postgres. <c>application</c> when it ranks the stored documents in memory:
-    /// the table is not ready, or the configured model makes vectors of another length than the table holds.
+    /// the table is not ready, or the newest stored vectors are of another length than the table holds. Read from stored
+    /// data, so it reflects the last index run and not a live probe of the model.
     /// </summary>
     public string Ranking { get; set; } = string.Empty;
 
