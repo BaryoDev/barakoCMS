@@ -55,6 +55,7 @@ public class TenantExportTests : IAsyncLifetime
     private readonly List<string> _seeded = [];
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"barako-export-{Guid.NewGuid():N}");
     private WebApplicationFactory<Program>? _host;
+    private string? _extraTable;
 
     public TenantExportTests(IntegrationTestFixture fixture) => _fixture = fixture;
 
@@ -116,6 +117,15 @@ public class TenantExportTests : IAsyncLifetime
         if (Directory.Exists(_directory))
         {
             Directory.Delete(_directory, recursive: true);
+        }
+
+        if (_extraTable is not null)
+        {
+            // Dropped after the erase above, which still counts it: the host's list holds the source until the host goes.
+            await using var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+            await connection.OpenAsync();
+            await using var drop = new Npgsql.NpgsqlCommand($"drop table if exists {_extraTable}", connection);
+            await drop.ExecuteNonQueryAsync();
         }
 
         refused.Should().BeEmpty("a test must end with no export queued or running");
@@ -948,7 +958,9 @@ public class TenantExportTests : IAsyncLifetime
 
         var job = (await Exports.FindAsync(slug, jobId, Ct))!;
         job.State.Should().Be(TenantExportState.Expired, "the cancel is not written over");
-        Directory.Exists(new TenantExportPaths(_directory).WorkDirectory(slug, jobId)).Should().BeFalse();
+        Directory.Exists(new TenantExportPaths(_directory).WorkDirectory(slug, jobId)).Should().BeFalse(
+            "the part written after the cancel made its folder again, and the runner that sees the cancel removes it");
+        FilesUnderDirectory().Should().NotContain(e => e.Contains(jobId.ToString("N")), "no work folder, temporary archive or archive of the cancelled job is left");
     }
 
     [Fact]
@@ -979,6 +991,70 @@ public class TenantExportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_start_is_refused_with_409_and_names_the_source_when_a_registered_source_has_no_export_policy()
+    {
+        var slug = await SeedAsync(1, Own, secrets: false);
+        var table = "barako_export_unlisted_test";
+        _extraTable = $"{Store.Options.DatabaseSchemaName}.{table}";
+        await using (var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var create = new Npgsql.NpgsqlCommand($"create table if not exists {_extraTable} (tenant_id varchar not null, id uuid not null)", connection);
+            await create.ExecuteNonQueryAsync(Ct);
+        }
+
+        var platform = await PlatformAsync();
+        var routes = $"/api/tenants/{slug}/exports";
+        var control = await Exports.StartAsync(slug, false, Guid.NewGuid(), null, Ct);
+        control.Kind.Should().Be(TenantExportKind.Ok, "with every source declared the start is accepted, so the refusal below is the missing policy");
+        await Exports.ExpireAsync(slug, control.Job!, "test", Ct);
+        var before = await OwnRowsAsync(slug);
+        var filesBefore = FilesUnderDirectory();
+
+        // A table that holds tenant rows, listed in the host's own list with no export policy, as a module that forgot one would be.
+        Host.Services.GetRequiredService<TenantDocumentCatalog>().IncludeTenantColumnTable(table, "tenant_id");
+        Host.Services.GetRequiredService<TenantDocumentWalker>().Inventory().SourcesWithoutExportPolicy.Should().Equal(table);
+
+        var refused = await platform.PostAsJsonAsync(routes, new { }, Ct);
+        refused.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain($"no export policy for {table}");
+        var direct = await Exports.StartAsync(slug, false, Guid.NewGuid(), null, Ct);
+        direct.Kind.Should().Be(TenantExportKind.Refused);
+        direct.Names.Should().Equal($"no export policy for {table}");
+
+        var after = await OwnRowsAsync(slug);
+        after.Jobs.Should().Be(before.Jobs, "no job row is made for a refused export");
+        after.Audit.Should().Be(before.Audit, "nothing is audited for a refused export");
+        FilesUnderDirectory().Should().Equal(filesBefore, "no file or folder is made");
+    }
+
+    /// <summary>Every file and folder under the export directory, or none while it does not exist yet.</summary>
+    private List<string> FilesUnderDirectory() =>
+        Directory.Exists(_directory) ? [.. Directory.EnumerateFileSystemEntries(_directory, "*", SearchOption.AllDirectories).Order()] : [];
+
+    [Fact]
+    public async Task A_finished_export_past_its_expiry_answers_410_and_its_archive_still_on_disk_is_not_served_and_is_removed()
+    {
+        var slug = await SeedAsync(1, Own, secrets: false);
+        var job = await RunToEndAsync(slug);
+        var platform = await PlatformAsync();
+        var route = $"/api/tenants/{slug}/exports/{job.Id}";
+        var archive = ArchivePath(slug, job);
+        File.Exists(archive).Should().BeTrue();
+
+        (await platform.GetAsync($"{route}/download", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "before its expiry the archive is served");
+
+        await SetExpiryAsync(slug, job.Id, DateTimeOffset.UtcNow.AddMinutes(-1));
+        File.Exists(archive).Should().BeTrue("the file is still on disk, so a 410 can only come from the expiry and not from a missing file");
+
+        var late = await platform.GetAsync($"{route}/download", Ct);
+        late.StatusCode.Should().Be(HttpStatusCode.Gone);
+        late.Content.Headers.ContentType?.MediaType.Should().NotBe("application/zip");
+        File.Exists(archive).Should().BeFalse("an expired archive is removed");
+        (await Exports.FindAsync(slug, job.Id, Ct))!.State.Should().Be(TenantExportState.Expired);
+    }
+
+    [Fact]
     public async Task A_second_export_is_refused_while_the_deployment_is_at_its_limit_and_the_cap_refuses_before_any_file()
     {
         var first = await SeedAsync(1, Own, secrets: false);
@@ -990,24 +1066,34 @@ public class TenantExportTests : IAsyncLifetime
         busy.Kind.Should().Be(TenantExportKind.Refused);
         busy.Message.Should().Contain("MaxRunning");
 
+        // The job is still Queued, and a queued job refuses every later start and the erase of its tenant.
+        await Exports.ExpireAsync(first, queued.Job!, "test", Ct);
+    }
+
+    [Fact]
+    public async Task The_byte_cap_refuses_a_start_at_request_time_and_names_the_setting_and_no_job_or_file_is_made()
+    {
+        var slug = await SeedAsync(1, Own, secrets: false);
         var config = Host.Services.GetRequiredService<IConfiguration>();
-        config["Tenants:Export:MaxRunning"] = "10";
         config["Tenants:Export:MaxBytes"] = "10";
         try
         {
-            var over = await Exports.StartAsync(second, false, Guid.NewGuid(), null, Ct);
+            var over = await Exports.StartAsync(slug, false, Guid.NewGuid(), null, Ct);
+
             over.Kind.Should().Be(TenantExportKind.Refused);
             over.Message.Should().Contain("MaxBytes");
-            Directory.EnumerateFiles(_directory, "*.zip*", SearchOption.AllDirectories).Should().BeEmpty("no file is made for a refused export");
+            over.Job.Should().BeNull();
+            FilesUnderDirectory().Should().BeEmpty("no file or folder is made for a refused export");
+            (await OwnRowsAsync(slug)).Jobs.Should().Be(0, "no job row is made for a refused export");
         }
         finally
         {
-            config["Tenants:Export:MaxRunning"] = null;
             config["Tenants:Export:MaxBytes"] = null;
-
-            // The job is still Queued, and a queued job refuses every later start and the erase of its tenant.
-            await Exports.ExpireAsync(first, queued.Job!, "test", Ct);
         }
+
+        var allowed = await Exports.StartAsync(slug, false, Guid.NewGuid(), null, Ct);
+        allowed.Kind.Should().Be(TenantExportKind.Ok, "the same tenant starts when the cap is not in the way, so the refusal above was the cap");
+        await Exports.ExpireAsync(slug, allowed.Job!, "test", Ct);
     }
 
     [Fact]
