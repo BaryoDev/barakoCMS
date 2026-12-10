@@ -24,6 +24,9 @@ public sealed record SemanticResponse(IReadOnlyList<SemanticHit> Results, int Co
 /// GET /api/public/{type}/semantic?q=…&amp;limit=… — vector search over a type's index. Embeds the query,
 /// ranks stored vectors by cosine similarity, then re-verifies each candidate is STILL Published and
 /// document-Public before returning it — so an entry unpublished or hidden since indexing never leaks.
+/// With pgvector the ranking, the tenant filter and that check are one statement in the database
+/// (<see cref="VectorSql"/>), and only when <see cref="VectorSearch"/> is ready. Otherwise the stored
+/// vectors are read, a bounded number, and ranked in memory as before.
 /// Anonymous and cacheable; the literal "semantic" segment wins over the {slug} route. Takes the
 /// delivery list's <c>filter[field][op]=value</c> parameters, applied before ranking.
 /// </summary>
@@ -79,37 +82,93 @@ public class SemanticSearchEndpoint(
         var queryVector = await embed.EmbedAsync(q, ct);
         if (queryVector is null) { await Send.OkAsync(empty, ct); return; }
 
+        var scanLimit = Math.Clamp(Resolve<IOptions<AiOptions>>().Value.SemanticSearchScanLimit, 1, int.MaxValue - 1);
+        var matched = await MatchingIdsAsync(type, filter, scanLimit, ct);
+        if (matched.Ids is { Length: 0 })
+        {
+            SetCache(type, []);
+            await Send.OkAsync(empty, ct);
+            return;
+        }
+
+        if (Resolve<VectorSearch>().ReadySql is { } sql)
+        {
+            await RankInDatabaseAsync(sql, new Search(type, q, def, limit, queryVector), matched, ct);
+        }
+        else
+        {
+            // The in-memory path stays for a host with no pgvector, one older than 0.8.0, and the time before
+            // the table is ready. It reads a bounded number of rows, as #620 made it.
+            await RankInMemoryAsync(new Search(type, q, def, limit, queryVector), matched, scanLimit, ct);
+        }
+    }
+
+    private sealed record Search(string Type, string Query, ContentTypeDefinition Def, int Limit, float[] Vector);
+
+    /// <summary>The entries a <c>filter[...]</c> matches, at most <c>scanLimit</c> of them, or null ids when there is no filter.</summary>
+    private sealed record Matched(Guid[]? Ids, bool Truncated);
+
+    /// <summary>
+    /// An embedding holds no field values, so a filter is answered by the entries. Their ids are read under
+    /// the same cap and in the same order as the in-memory scan, and only those are ranked. Past the cap the
+    /// response says truncated, whichever path ranks.
+    /// </summary>
+    private async Task<Matched> MatchingIdsAsync(
+        string type, IPublicContentFilter filter, int scanLimit, CancellationToken ct)
+    {
+        if (filter.IsEmpty)
+        {
+            return new Matched(null, false);
+        }
+
+        var matching = await filter.Apply(session.Query<Content>()
+                .Where(c => c.ContentType == type
+                            && c.Status == ContentStatus.Published
+                            && c.Sensitivity == SensitivityLevel.Public))
+            .OrderBy(c => c.Id)
+            .Select(c => c.Id)
+            .Take(scanLimit + 1)
+            .ToListAsync(ct);
+
+        return new Matched([.. matching.Take(scanLimit)], matching.Count > scanLimit);
+    }
+
+    private async Task RankInDatabaseAsync(VectorSql sql, Search search, Matched matched, CancellationToken ct)
+    {
+        var options = Resolve<IOptions<AiOptions>>().Value;
+        if (search.Vector.Length != sql.Dimensions || !VectorQuery.IsUsable(search.Vector))
+        {
+            AddError(
+                $"Embedding dimension mismatch: the query vector has {search.Vector.Length} dimensions, the search uses {sql.Dimensions}. "
+                + "The index was built with a different embedding model, so reindex it.");
+            await Send.ErrorsAsync(409, ct);
+            return;
+        }
+
+        var hits = await VectorQuery.RankAsync(
+            Resolve<IDocumentSession>(), sql, search.Type, options.EmbeddingModel, search.Vector, search.Limit, matched.Ids, ct);
+
+        if (hits.Count == 0 && await VectorQuery.NeedsReindexAsync(session, sql, search.Type, options.EmbeddingModel, ct))
+        {
+            AddError(
+                $"The index holds no vectors of {sql.Dimensions} dimensions for model {options.EmbeddingModel} in this type. "
+                + "It was built with a different embedding model, so reindex it.");
+            await Send.ErrorsAsync(409, ct);
+            return;
+        }
+
+        await RespondAsync(search, hits.Select(h => (h.Id, h.Score)).ToList(), matched.Truncated, ct);
+    }
+
+    private async Task RankInMemoryAsync(Search search, Matched matched, int scanLimit, CancellationToken ct)
+    {
         // Ranking happens in memory, so the read is capped rather than trusting the type to be small.
         // One row past the cap tells a type that holds exactly the cap from one that holds more.
         // Ordered by id so the same subset is ranked on every request, which keeps a cached answer
-        // and a fresh one in agreement. Database-side ranking, which needs no cap, is #621.
-        var scanLimit = Math.Clamp(Resolve<IOptions<AiOptions>>().Value.SemanticSearchScanLimit, 1, int.MaxValue - 1);
-        var embeddings = session.Query<ContentEmbedding>().Where(e => e.ContentType == type);
-
-        // An embedding holds no field values, so a filter is answered by the entries. Their ids are
-        // read under the same cap and in the same order as the scan, and only those embeddings are
-        // ranked. Past the cap the response says truncated, the same as an unfiltered scan.
-        var filterTruncated = false;
-        if (!filter.IsEmpty)
+        // and a fresh one in agreement.
+        var embeddings = session.Query<ContentEmbedding>().Where(e => e.ContentType == search.Type);
+        if (matched.Ids is { } ids)
         {
-            var matching = await filter.Apply(session.Query<Content>()
-                    .Where(c => c.ContentType == type
-                                && c.Status == ContentStatus.Published
-                                && c.Sensitivity == SensitivityLevel.Public))
-                .OrderBy(c => c.Id)
-                .Select(c => c.Id)
-                .Take(scanLimit + 1)
-                .ToListAsync(ct);
-
-            if (matching.Count == 0)
-            {
-                SetCache(type, []);
-                await Send.OkAsync(empty, ct);
-                return;
-            }
-
-            filterTruncated = matching.Count > scanLimit;
-            var ids = matching.Take(scanLimit).ToArray();
             embeddings = embeddings.Where(e => e.Id.In(ids));
         }
 
@@ -117,17 +176,17 @@ public class SemanticSearchEndpoint(
             .OrderBy(e => e.Id)
             .Take(scanLimit + 1)
             .ToListAsync(ct);
-        var truncated = filterTruncated || scanned.Count > scanLimit;
+        var truncated = matched.Truncated || scanned.Count > scanLimit;
 
-        List<(ContentEmbedding e, double score)> ranked;
+        List<(Guid Id, double Score)> ranked;
         try
         {
             ranked = scanned
                 .Take(scanLimit)
-                .Select(e => (e, score: Vectors.Cosine(queryVector, e.Vector)))
+                .Select(e => (e.Id, score: Vectors.Cosine(search.Vector, e.Vector)))
                 .Where(x => x.score >= Floor)
                 .OrderByDescending(x => x.score)
-                .Take(limit * 3) // buffer for the freshness filter below
+                .Take(search.Limit * 3) // buffer for the freshness filter below
                 .ToList();
         }
         catch (VectorDimensionMismatchException ex)
@@ -137,25 +196,31 @@ public class SemanticSearchEndpoint(
             return;
         }
 
-        var (results, hitIds) = await VisibleHitsAsync(ranked, type, def, limit, ct);
+        await RespondAsync(search, ranked, truncated, ct);
+    }
 
-        SetCache(type, hitIds);
-        await Send.OkAsync(new SemanticResponse(results, results.Count, q) { Truncated = truncated }, ct);
+    private async Task RespondAsync(Search search, List<(Guid Id, double Score)> ranked, bool truncated, CancellationToken ct)
+    {
+        var (results, hitIds) = await VisibleHitsAsync(ranked, search.Type, search.Def, search.Limit, ct);
+
+        SetCache(search.Type, hitIds);
+        await Send.OkAsync(new SemanticResponse(results, results.Count, search.Query) { Truncated = truncated }, ct);
     }
 
     private async Task<(List<SemanticHit> Results, List<Guid> HitIds)> VisibleHitsAsync(
-        List<(ContentEmbedding e, double score)> ranked, string type, ContentTypeDefinition def, int limit, CancellationToken ct)
+        List<(Guid Id, double Score)> ranked, string type, ContentTypeDefinition def, int limit, CancellationToken ct)
     {
-        // The vector is only a hint; the current content is the source of truth on visibility.
+        // The vector is only a hint; the current content is the source of truth on visibility. The database
+        // path already joined on it, and this read gives the slug and title, as they are now.
         var current = ranked.Count == 0
             ? new Dictionary<Guid, Content>()
-            : (await session.LoadManyAsync<Content>(ct, ranked.Select(x => x.e.Id).ToArray())).ToDictionary(c => c.Id);
+            : (await session.LoadManyAsync<Content>(ct, ranked.Select(x => x.Id).ToArray())).ToDictionary(c => c.Id);
 
         var results = new List<SemanticHit>();
         var hitIds = new List<Guid>();
-        foreach (var (e, score) in ranked)
+        foreach (var (id, score) in ranked)
         {
-            if (!current.TryGetValue(e.Id, out var c)
+            if (!current.TryGetValue(id, out var c)
                 || c.Status != ContentStatus.Published
                 || c.Sensitivity != SensitivityLevel.Public) continue;
             // Slug and title are read off the entry as it is now, under the type's current rules,

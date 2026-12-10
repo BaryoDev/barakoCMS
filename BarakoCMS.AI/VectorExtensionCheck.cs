@@ -5,7 +5,7 @@ namespace BarakoCMS.AI;
 
 /// <summary>
 /// Reads <c>pg_extension</c> once at start and says whether pgvector is installed in the database.
-/// Nothing changes with the answer: search does not use the extension yet.
+/// It only logs. <see cref="VectorStartup"/> is what acts on the answer.
 /// </summary>
 /// <remarks>
 /// The owner job (<c>scripts/db-app-role.sql</c>) creates the extension. The API's role may not, so
@@ -36,8 +36,8 @@ internal static class VectorExtensionCheck
             }
             else
             {
-                // Information, not a warning: semantic search keeps ranking in the application and does
-                // not use the extension yet, so a missing one costs nothing today.
+                // Information, not a warning: with no extension semantic search keeps ranking in the
+                // application, so a missing one costs nothing but the speed on a large type.
                 logger.LogInformation(
                     "Vector search in the database is unavailable: the pgvector extension is not installed. "
                     + "Semantic search keeps its current path and is not affected. "
