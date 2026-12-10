@@ -205,12 +205,11 @@ public class SemanticSearchEndpoint(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && RanOutOfTime(ex))
         {
-            place?.Dispose();
-
             // Neither the exception nor its message is logged: Marten puts the statement and its values in it.
             Logger.LogWarning(
                 "A semantic search ranking ran past {Seconds} seconds for tenant {Tenant}, type {Type}.",
                 options.SemanticSearchTimeoutSeconds, session.TenantId, search.Type);
+            place?.Dispose();
             await RefuseAsync(StatusCodes.Status503ServiceUnavailable, TimeoutRetryAfterSeconds, TimeoutMessage, ct);
             return;
         }
