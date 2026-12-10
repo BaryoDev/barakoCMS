@@ -174,6 +174,23 @@ internal static class CallbackAttempts
             Deadline = expiresAt,
         };
 
+        if (await SaveWaitAsync(store, tenantId, runId, ordinal, node, wait, ct) is { } refusal)
+        {
+            return Minted.Refused(refusal, retryable: true);
+        }
+
+        var handoff = new CallbackHandoff(id, hash, expiresAt, CallbackIds.UrlFor(baseUrl, slug, id))
+        {
+            Derived = nonce is null ? null : new DerivedCallback(nonce, CallbackIds.RouteFor(baseUrl, slug), ordinal),
+        };
+
+        return new Minted(handoff, null, false);
+    }
+
+    /// <summary>Commits the wait on the running attempt, read again after a write conflict. Null when saved, else why not.</summary>
+    private static async Task<string?> SaveWaitAsync(
+        IDocumentStore store, string tenantId, Guid runId, int ordinal, string node, WorkflowWait wait, CancellationToken ct)
+    {
         for (var tries = 0; tries < Tries; tries++)
         {
             await using var session = store.LightweightSession(tenantId);
@@ -183,7 +200,7 @@ internal static class CallbackAttempts
 
             if (run is null || attempt is null || attempt.Status != AttemptStatus.Running || attempt.LeasedBy != node || run.CancelledAt is not null)
             {
-                return Minted.Refused("The step no longer holds its lease, so it did not send.", retryable: true);
+                return "The step no longer holds its lease, so it did not send.";
             }
 
             attempt.Wait = wait;
@@ -193,12 +210,7 @@ internal static class CallbackAttempts
             try
             {
                 await session.SaveChangesAsync(ct);
-                var handoff = new CallbackHandoff(id, hash, expiresAt, CallbackIds.UrlFor(baseUrl, slug, id))
-                {
-                    Derived = nonce is null ? null : new DerivedCallback(nonce, CallbackIds.RouteFor(baseUrl, slug), ordinal),
-                };
-
-                return new Minted(handoff, null, false);
+                return null;
             }
             catch (Exception ex) when (ConcurrencyConflict.Is(ex))
             {
@@ -206,7 +218,7 @@ internal static class CallbackAttempts
             }
         }
 
-        return Minted.Refused("The run was changing while the callback address was being saved, so the step did not send.", retryable: true);
+        return "The run was changing while the callback address was being saved, so the step did not send.";
     }
 
     private static (string? Id, string? Nonce) NewDerivedId(KeyRing ring, string tenantSlug, Guid runId, int ordinal)
