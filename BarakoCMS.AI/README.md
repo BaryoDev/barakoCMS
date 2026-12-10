@@ -68,10 +68,24 @@ The boundaries are deliberate, because a search index is an easy place to leak s
 }
 ```
 
-`SemanticSearchScanLimit` caps how many stored embeddings one search reads for a type, since the
-search endpoint is anonymous. The default, 1000, is twice what one index run writes. A type with
-more embeddings than the limit is searched over that many only, and the response says so with
-`"truncated": true`.
+`SemanticSearchScanLimit` caps how many stored embeddings one search reads for a type when the
+application ranks them, since the search endpoint is anonymous. The default, 1000, is twice what one
+index run writes. A type with more embeddings than the limit is searched over that many only, and the
+response says so with `"truncated": true`.
+
+## Ranking in the database
+
+With pgvector 0.8.0 or later in the database, search ranks in Postgres in one statement and the scan
+limit does not apply to the ranking: every embedding of the type in the tenant is a candidate. The
+module prepares this in the background after start, creates nothing without the extension, and never
+runs `CREATE EXTENSION`. A host without pgvector keeps ranking in the application, and nothing about
+the routes or the response changes. `docs/deploy-in-production.md` in the barakoCMS repository lists
+the steps.
+
+`EmbeddingDimensions` (`Modules:AI:EmbeddingDimensions`, default 768, 1 to 2000) is the length of the
+vectors your model makes. nomic-embed-text makes 768. It names the table, so a model with another
+length gets a table of its own and the old one is left as it is. A model that makes another length
+needs the setting changed and the types indexed again, and until then a search answers 409.
 
 ## Completion client
 
@@ -124,7 +138,7 @@ GET /api/public/news/semantic?q=flood+warning&filter[Category][eq]=advisory
 
 The filter runs before ranking. The entries that match are read first, up to
 `SemanticSearchScanLimit`, and only their embeddings are ranked. When more entries match than the
-limit, the response sets `"truncated": true`. A filter on a field that is not Public, an unknown
+limit, the response sets `"truncated": true`, whichever way the ranking runs. A filter on a field that is not Public, an unknown
 field or operator, a sixth filter and a value over 256 characters each return 400.
 
 The module ships **inert**: without `Ai:Enabled` (`Modules:AI:Enabled` in a module-scoped host) it registers and does nothing, so adding the

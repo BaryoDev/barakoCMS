@@ -170,6 +170,15 @@ start with a message naming the key. The caps are per process, so behind Caddy t
 proxy's connections, not users. The AI embedding client now has a 30 second timeout and a 1 MB
 response cap, and a webhook response body read has a deadline.
 
+**Semantic search ranks in the database when pgvector is there
+([#621](https://github.com/BaryoDev/barakoCMS/issues/621)).** A host on the pgvector image with the AI
+module on makes `barako_ai_embedding_vectors_768` after start and copies the stored embeddings into
+it. Nothing about the routes or responses changes, and a host without the extension keeps ranking in
+the application. If your embedding model does not make 768 values, set `Modules:AI:EmbeddingDimensions`
+to its length and index the types again: until then a search of an indexed type answers 409 and says to
+reindex, which is the answer a mismatch between the query and the stored vectors already gave. See
+[Semantic search in the database](deploy-in-production.md#semantic-search-in-the-database).
+
 **The shipped compose files run read-only and non-root
 ([#1442](https://github.com/BaryoDev/barakoCMS/pull/1442)).** All four compose files set a
 read-only root file system, drop every Linux capability (Caddy adds `NET_BIND_SERVICE`, Postgres
