@@ -120,7 +120,7 @@ or similar value that ends with a line feed is refused now, where it used to be 
 query or request definition with such a slug can no longer be opened by that slug: rename or
 remove it before upgrading. An entry whose slug or email field holds such a value keeps it on an
 edit that sends it back unchanged. The API contract moves from 16 to 17, ExternalAuth's from 1 to
-2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 18 before or with 6.0.
+2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 17 before or with 6.0.
 
 **Send a timestamp with a plain HMAC inbound webhook
 ([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** 5.8.0 deprecated an `Hmac` inbound
