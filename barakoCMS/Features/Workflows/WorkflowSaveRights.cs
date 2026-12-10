@@ -497,9 +497,10 @@ internal static class WorkflowSaveRights
                 found.Add(child);
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            // Not readable, so the branch never runs and there is nothing to ask for.
+            // Not readable, so the branch never runs and there is nothing to ask for. A name or text
+            // holding half of a surrogate pair parses, and throws InvalidOperationException when read.
         }
 
         return found;

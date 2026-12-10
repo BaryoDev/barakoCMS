@@ -1021,6 +1021,64 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             .Should().BeEmpty("without ResumeOn the branch is never read, and the save refuses the parameter");
     }
 
+    [Theory]
+    [InlineData("Webhook")]
+    [InlineData("webhook")]
+    [InlineData("WEBHOOK")]
+    [InlineData("Request")]
+    [InlineData("request")]
+    public void A_secret_in_an_onTimeout_under_a_webhook_or_request_is_protected_whether_or_not_it_names_resumeOn(string carrier)
+    {
+        var secret = "whsec_failclosed_" + Guid.NewGuid().ToString("N");
+        var protector = fixture.Services.GetRequiredService<ISecretProtector>();
+        var onTimeout = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/child", ["Secret"] = secret } },
+        });
+        var workflow = Workflow(new WorkflowAction { Type = carrier, Parameters = new() { ["Url"] = "https://hooks.example.com/x", ["OnTimeout"] = onTimeout } });
+
+        WebhookSigning.ProtectSecrets(workflow, protector).Should().BeTrue();
+
+        var stored = workflow.Actions[0].Parameters["OnTimeout"];
+        stored.Should().NotContain(secret);
+        using var branch = JsonDocument.Parse(stored);
+        protector.Unprotect(branch.RootElement[0].GetProperty("Parameters").GetProperty("Secret").GetString()!).Should().Be(secret);
+
+        WebhookSigning.WithoutSecret(carrier, workflow.Actions[0].Parameters)["OnTimeout"].Should().NotContain("Secret\":\"");
+    }
+
+    [Fact]
+    public async Task A_webhook_that_resumes_on_a_callback_is_refused_inside_any_branch_at_any_depth()
+    {
+        static string Branch(params object[] children) => JsonSerializer.Serialize(children);
+        var hook = new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" } };
+        var conditional = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(hook) },
+        };
+        var deep = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ElseActions"] = Branch(conditional) },
+        };
+
+        var inWait = new WorkflowAction
+        {
+            Type = "Wait",
+            Parameters = new() { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h", ["OnTimeout"] = Branch(hook) },
+        };
+        var inWebhook = Webhook(("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", Branch(hook)));
+        var inRequest = Request(("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", Branch(hook)));
+        var inDeep = new WorkflowAction { Type = "Conditional", Parameters = deep.Parameters };
+
+        foreach (var parent in new[] { inWait, inWebhook, inRequest, inDeep })
+        {
+            (await ErrorsAsync(Workflow(parent))).Should().Contain(
+                e => e.Contains("Webhook that resumes on a callback") && e.Contains("branch"), "under a {0}", parent.Type);
+        }
+    }
+
     // ---- Webhook save-time checks -------------------------------------------------------------------
 
     [Fact]
@@ -1316,6 +1374,126 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         allowed.Handoff!.Url.Should().StartWith("http://cms.example.test/");
     }
 
+    // ---- Variables and the dry run -------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_variables_list_names_the_callback_address_and_where_it_exists()
+    {
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.GetAsync("/api/workflows/variables?contentType=ticket", Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var variables = (await res.Content.ReadFromJsonAsync<TemplateVariableCollection>(Ct))!.SystemVariables;
+        variables.Should().NotBeEmpty();
+        foreach (var name in new[] { "{{callback.url}}", "{{callback.id}}" })
+        {
+            var listed = variables.Where(v => v.Name == name).ToList();
+            listed.Should().HaveCount(1, name);
+            listed[0].Description.Should().Contain("Request step that has ResumeOn callback");
+        }
+    }
+
+    [Fact]
+    public async Task A_dry_run_of_a_callback_request_shows_stand_ins_and_stores_nothing()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        await AddHeaderAsync(request, "X-Callback-Id", "{{callback.id}}");
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=callback", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
+        preview.GetProperty("wouldSend").GetBoolean().Should().BeTrue(preview.ToString());
+        preview.GetProperty("body").GetString().Should().Contain(
+            "\"callback\":\"https://{App:BaseUrl}/api/workflow-callbacks/{tenant}/{callback-id}\"");
+        preview.GetProperty("headers").GetProperty("X-Callback-Id").GetString().Should().Be("{callback-id}");
+        preview.GetProperty("note").GetString().Should().Contain("App:BaseUrl", "this host names no public URL, which a real send would refuse");
+
+        await using var session = Store.QuerySession();
+        (await session.Query<WorkflowRun>().CountAsync(r => r.ContentId == entry, Ct)).Should().Be(0, "a dry run stores no run");
+    }
+
+    [Fact]
+    public async Task A_dry_run_without_resumeOn_leaves_the_callback_holes_as_written()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
+        preview.GetProperty("body").GetString().Should().Contain("{{callback.url}}", "a plain Request is not given an address");
+        (preview.TryGetProperty("note", out var note) ? note.ValueKind : JsonValueKind.Null).Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task A_dry_run_with_another_resumeOn_is_refused()
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=poll", null, Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await res.Content.ReadAsStringAsync(Ct)).Should().Contain("resumeOn must be 'callback'");
+    }
+
+    [Fact]
+    public async Task Each_listed_callback_variable_resolves_in_a_callback_send_and_in_its_dry_run()
+    {
+        var listed = (await (await _harness.AdminAsync()).GetFromJsonAsync<TemplateVariableCollection>("/api/workflows/variables", Ct))!
+            .SystemVariables.Where(v => v.Name.StartsWith("{{callback.", StringComparison.Ordinal)).Select(v => v.Name).ToList();
+        listed.Should().BeEquivalentTo(TemplateVariableExtractor.CallbackVariables);
+
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+        var handoff = new CallbackHandoff("an-id", "a-hash", DateTimeOffset.UtcNow.AddHours(1), "https://cms.example.test/api/workflow-callbacks/default/an-id");
+
+        foreach (var name in listed)
+        {
+            await SetBodyAsync(request, "{\"v\":\"" + name + "\"}");
+
+            var preview = JsonDocument.Parse(await (await admin.PostAsync($"/api/requests/{request}/dry-run/{entry}?resumeOn=callback", null, Ct))
+                .Content.ReadAsStringAsync(Ct)).RootElement;
+            preview.GetProperty("body").GetString().Should().NotContain("{{", name);
+
+            using var scope = fixture.Services.CreateScope();
+            var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
+            var definition = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == request, Ct);
+            var connector = await session.Query<Connector>().FirstAsync(c => c.Slug == definition.ConnectorSlug, Ct);
+            var content = await session.LoadAsync<Content>(entry, Ct);
+            var composer = (ICallbackRequestComposer)scope.ServiceProvider.GetRequiredService<IRequestComposer>();
+
+            var sent = await composer.ComposeAsync(definition, connector, content!, null, handoff, Ct);
+
+            sent.Ok.Should().BeTrue(sent.Refusal);
+            sent.Body.Should().Be("{\"v\":\"" + (name == "{{callback.url}}" ? handoff.Url : handoff.Id) + "\"}");
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{}")]
+    public async Task A_dry_run_posted_as_json_with_an_empty_or_object_body_still_answers_with_the_preview(string body)
+    {
+        var (_, entry) = await StoreTicketAsync();
+        var (_, request) = await StoreProviderAsync(echo: false);
+        var admin = await _harness.AdminAsync();
+
+        var res = await admin.PostAsync(
+            $"/api/requests/{request}/dry-run/{entry}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
+        JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("wouldSend").GetBoolean().Should().BeTrue();
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------------
 
     private static WorkflowAction Request(params (string Name, string Value)[] parameters)
@@ -1530,6 +1708,24 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         });
         await session.SaveChangesAsync(Ct);
         return slug;
+    }
+
+    private async Task SetBodyAsync(string requestSlug, string body)
+    {
+        await using var session = Store.LightweightSession();
+        var request = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == requestSlug, Ct);
+        request.BodyTemplate = body;
+        session.Store(request);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task AddHeaderAsync(string requestSlug, string name, string template)
+    {
+        await using var session = Store.LightweightSession();
+        var request = await session.Query<RequestDefinition>().FirstAsync(r => r.Slug == requestSlug, Ct);
+        request.HeaderTemplates[name] = template;
+        session.Store(request);
+        await session.SaveChangesAsync(Ct);
     }
 
     /// <summary>A connector and a request that post the callback address in the body, to a stub provider.</summary>

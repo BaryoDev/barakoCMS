@@ -186,10 +186,12 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
         else
         {
+            var branchTypes = new BranchTypeBudget();
             for (int i = 0; i < workflow.Actions.Count; i++)
             {
                 ValidateActionAt(workflow.Actions[i], i, result);
                 RefuseWaitChildren(workflow.Actions[i], $"actions[{i}]", result);
+                RefuseUnknownBranchTypes(workflow.Actions[i]?.Type, workflow.Actions[i]?.Parameters, $"actions[{i}]", result, branchTypes);
             }
 
             RefuseWaitWithoutEntry(workflow, result);
@@ -916,7 +918,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 foreach (var element in branch.RootElement.EnumerateArray())
                 {
                     if (element.ValueKind == System.Text.Json.JsonValueKind.Object
-                        && element.EnumerateObject().Any(p => string.Equals(p.Name, "onFailure", StringComparison.OrdinalIgnoreCase)))
+                        && element.EnumerateObject().Any(p => string.Equals(NameOf(p), "onFailure", StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Errors.Add(new ValidationError
                         {
@@ -967,11 +969,10 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                     if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
                     {
                         var type = element.EnumerateObject()
-                            .FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
+                            .FirstOrDefault(p => string.Equals(NameOf(p), "type", StringComparison.OrdinalIgnoreCase)).Value;
                         var field = $"{fieldPrefix}.parameters.{name}[{child}]";
 
-                        if (type.ValueKind == System.Text.Json.JsonValueKind.String
-                            && string.Equals(type.GetString(), "Wait", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(TextOf(type), "Wait", StringComparison.OrdinalIgnoreCase))
                         {
                             result.Errors.Add(new ValidationError
                             {
@@ -1006,24 +1007,190 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
+    /// Refuses a missing or unregistered action type, wherever the step sits.
+    /// </summary>
+    /// <returns>True when the type is registered.</returns>
+    private bool RefuseUnregisteredType(string? type, string fieldPrefix, WorkflowValidationResult result)
+    {
+        if (string.IsNullOrWhiteSpace(type))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.type",
+                Message = "Action type is required"
+            });
+            result.IsValid = false;
+            return false;
+        }
+
+        if (!_pluginRegistry.IsActionRegistered(type))
+        {
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"{fieldPrefix}.type",
+                Message = $"Unknown action type '{type}'. Available types: {string.Join(", ", _pluginRegistry.GetAllActions().Select(a => a.Type))}"
+            });
+            result.IsValid = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>How many unknown or missing types one validation lists from inside branches.</summary>
+    internal const int MaxBranchTypeErrors = 50;
+
+    /// <summary>The errors the branch walk has listed so far, shared by every step of one workflow.</summary>
+    private sealed class BranchTypeBudget
+    {
+        public int Listed;
+        public bool Spent;
+    }
+
+    /// <summary>
+    /// Refuses a step with a missing or unregistered type inside a branch of child actions (a
+    /// Conditional's ThenActions and ElseActions, the OnTimeout of a Wait or a Request), at any depth,
+    /// named by the same field path a top-level step gets.
+    /// </summary>
+    /// <remarks>
+    /// A branch is JSON text in a parameter, so nothing else reads it until the run. Left unchecked
+    /// the step saves and the run fails when the branch is taken. A branch that is not a JSON list is
+    /// left to the checks that read branches. Like <see cref="RefuseWaitChildren"/> it is not cut at a
+    /// depth, since a refusal that stops looking lets the step through. It is cut at
+    /// <see cref="MaxBranchTypeErrors"/> errors and says so, since each one lists the registered types.
+    ///
+    /// A child's type is read by its exact name, <c>Type</c>, as the runner reads it: a child written
+    /// <c>type</c> runs as a step with no type, so it is refused as one.
+    /// </remarks>
+    private void RefuseUnknownBranchTypes(
+        string? type, Dictionary<string, string>? parameters, string fieldPrefix, WorkflowValidationResult result, BranchTypeBudget budget)
+    {
+        if (parameters is null || !CarriesBranches(type, parameters)) return;
+
+        foreach (var (name, json) in parameters)
+        {
+            if (budget.Spent) return;
+            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+
+            try
+            {
+                using var branch = System.Text.Json.JsonDocument.Parse(json);
+                if (branch.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+
+                var child = 0;
+                foreach (var element in branch.RootElement.EnumerateArray())
+                {
+                    if (budget.Spent) break;
+
+                    if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        RefuseUnknownBranchChild(element, $"{fieldPrefix}.parameters.{name}[{child}]", result, budget);
+                    }
+
+                    child++;
+                }
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+            {
+                // Not JSON, or text that holds half of a surrogate pair, which parses and throws when
+                // read. The branch is reported as unreadable elsewhere and never runs.
+            }
+        }
+    }
+
+    private void RefuseUnknownBranchChild(
+        System.Text.Json.JsonElement element, string field, WorkflowValidationResult result, BranchTypeBudget budget)
+    {
+        var type = TextOf(element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Type").Value);
+
+        if (string.IsNullOrWhiteSpace(type) || !_pluginRegistry.IsActionRegistered(type))
+        {
+            if (budget.Listed == MaxBranchTypeErrors)
+            {
+                budget.Spent = true;
+                result.Errors.Add(new ValidationError
+                {
+                    Field = "actions",
+                    Message = $"More than {MaxBranchTypeErrors} actions inside branches have a missing or unknown type. Only the first {MaxBranchTypeErrors} are listed"
+                });
+                result.IsValid = false;
+                return;
+            }
+
+            budget.Listed++;
+            RefuseUnregisteredType(type, field, result);
+            return;
+        }
+
+        var parametersValue = element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Parameters").Value;
+        if (parametersValue.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+
+        // Only the branches and ResumeOn are read: any other parameter may hold text that cannot be read as a
+        // string. ResumeOn is what tells a Webhook's OnTimeout is a branch.
+        var nested = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in parametersValue.EnumerateObject())
+        {
+            var key = NameOf(property);
+            if (key is not null
+                && (ConditionalBranches.Contains(key, StringComparer.OrdinalIgnoreCase)
+                    || string.Equals(key, CallbackAttempts.ResumeOnParameter, StringComparison.OrdinalIgnoreCase))
+                && TextOf(property.Value) is { } text)
+            {
+                nested[key] = text;
+            }
+        }
+
+        if (!CarriesBranches(type, nested)) return;
+
+        RefuseUnknownBranchTypes(type, nested, field, result, budget);
+    }
+
+    /// <summary>
     /// The type of a child action in a branch that names a <c>ResumeOn</c> (in any casing of the parameter),
     /// or null when it is not a step that may resume on a callback or names none.
     /// </summary>
     private static string? ResumingType(System.Text.Json.JsonElement child)
     {
-        var json = System.Text.Json.JsonValueKind.Object;
-        var type = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "type", StringComparison.OrdinalIgnoreCase)).Value;
-        if (type.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+        var type = TextOf(child.EnumerateObject().FirstOrDefault(p => string.Equals(NameOf(p), "type", StringComparison.OrdinalIgnoreCase)).Value);
+        if (!CallbackAttempts.CanResumeOnCallback(type)) return null;
 
-        var named = CallbackAttempts.CanResumeOnCallback(type.GetString()) ? type.GetString() : null;
-        if (named is null) return null;
+        var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(NameOf(p), "parameters", StringComparison.OrdinalIgnoreCase)).Value;
+        var resumes = parameters.ValueKind == System.Text.Json.JsonValueKind.Object
+            && parameters.EnumerateObject().Any(p => string.Equals(NameOf(p), "ResumeOn", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(TextOf(p.Value)));
 
-        var parameters = child.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "parameters", StringComparison.OrdinalIgnoreCase)).Value;
-        var resumes = parameters.ValueKind == json
-            && parameters.EnumerateObject().Any(p => string.Equals(p.Name, "ResumeOn", StringComparison.OrdinalIgnoreCase)
-                && p.Value.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()));
+        return resumes ? type : null;
+    }
 
-        return resumes ? named : null;
+    /// <summary>
+    /// A property's name, or null when it holds half of a surrogate pair. Such text parses, and
+    /// reading it as a string throws.
+    /// </summary>
+    private static string? NameOf(System.Text.Json.JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A string value's text, or null when it is not a string or holds half of a surrogate pair.</summary>
+    private static string? TextOf(System.Text.Json.JsonElement value)
+    {
+        if (value.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -1196,26 +1363,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
     private void ValidateAction(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
-        // Check if action type is registered
-        if (string.IsNullOrWhiteSpace(action.Type))
+        if (!RefuseUnregisteredType(action.Type, fieldPrefix, result))
         {
-            result.Errors.Add(new ValidationError
-            {
-                Field = $"{fieldPrefix}.type",
-                Message = "Action type is required"
-            });
-            result.IsValid = false;
-            return;
-        }
-
-        if (!_pluginRegistry.IsActionRegistered(action.Type))
-        {
-            result.Errors.Add(new ValidationError
-            {
-                Field = $"{fieldPrefix}.type",
-                Message = $"Unknown action type '{action.Type}'. Available types: {string.Join(", ", _pluginRegistry.GetAllActions().Select(a => a.Type))}"
-            });
-            result.IsValid = false;
             return;
         }
 

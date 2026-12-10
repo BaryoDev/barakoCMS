@@ -338,14 +338,15 @@ internal static class WebhookSigning
     // what was typed readable instead of turning every non-ASCII character into an escape.
     private static readonly JsonSerializerOptions BranchJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    // Whether the action carries branches of child actions: a Conditional in ThenActions and
-    // ElseActions, a Wait or a Request or Webhook that resumes on a callback in OnTimeout. Named for the
-    // first, which came first.
-    private static bool IsConditional(string? type, IReadOnlyDictionary<string, string>? parameters) =>
+    // Whether the action may carry branches of child actions: a Conditional in ThenActions and
+    // ElseActions, a Wait, Request or Webhook in OnTimeout. Named for the first, which came first.
+    // This is the walk that protects the secrets in those branches, so it fails closed: every step of a
+    // type that can resume on a callback counts, in any casing and with or without ResumeOn, since a
+    // secret in a branch nobody expected is still a secret.
+    private static bool IsConditional(string? type) =>
         string.Equals(type, ConditionalType, StringComparison.OrdinalIgnoreCase)
         || string.Equals(type, WaitType, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(type, "Request", StringComparison.OrdinalIgnoreCase)
-        || Callbacks.CallbackAttempts.NamesResumeOn(type, parameters);
+        || Callbacks.CallbackAttempts.ResumingTypes.Any(t => string.Equals(t, type, StringComparison.OrdinalIgnoreCase));
 
     // Any casing, the way ActionParameters.IsResolvedByTheAction matches them, although the action
     // runs only the two exact names.
@@ -388,7 +389,7 @@ internal static class WebhookSigning
         string? type, Dictionary<string, string> parameters, Func<string?, Dictionary<string, string>, bool> rewrite,
         Action<string>? unreadableBranch = null)
     {
-        if (!IsConditional(type, parameters)) return false;
+        if (!IsConditional(type)) return false;
 
         var changed = false;
         foreach (var branch in parameters.Keys.Where(IsBranchParameter).ToList())
@@ -565,22 +566,7 @@ internal static class WebhookSigning
     private static bool NestsBranches(JsonObject child) =>
         child.Any(property =>
             string.Equals(property.Key, ChildTypeProperty, StringComparison.OrdinalIgnoreCase)
-            && IsConditional(StringOf(property.Value), ParameterTexts(child)));
-
-    // The text values of the child's parameters, so a Webhook counts only once it names a ResumeOn.
-    private static Dictionary<string, string> ParameterTexts(JsonObject child)
-    {
-        var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var parameters in ParameterObjects(child))
-        {
-            foreach (var property in parameters)
-            {
-                if (StringOf(property.Value) is { } text) texts[property.Key] = text;
-            }
-        }
-
-        return texts;
-    }
+            && IsConditional(StringOf(property.Value)));
 
     private static List<JsonObject> ParameterObjects(JsonObject child) =>
         child.Where(property => IsChildParametersProperty(property.Key))
@@ -754,7 +740,7 @@ internal static class WebhookSigning
         unreadableBranches = [];
 
         var copy = WithoutSecret(parameters);
-        if (!IsConditional(type, parameters)) return copy;
+        if (!IsConditional(type)) return copy;
 
         foreach (var branch in copy.Keys.Where(IsBranchParameter).ToList())
         {

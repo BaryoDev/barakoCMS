@@ -76,8 +76,12 @@ internal delegate ValueTask<bool> FieldReadCheck(string contentType, FieldDefini
 /// </summary>
 internal interface IPreviewRequestComposer
 {
+    /// <param name="standInCallback">
+    /// Fill <c>{{callback.url}}</c> and <c>{{callback.id}}</c> with stand-ins, for a request a step that
+    /// resumes on a callback would send. Nothing is minted or stored.
+    /// </param>
     Task<ComposedRequest> PreviewAsync(
-        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, CancellationToken ct);
+        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, bool standInCallback, CancellationToken ct);
 }
 
 internal sealed class RequestComposer(
@@ -115,9 +119,16 @@ internal sealed class RequestComposer(
         CallbackHandoff callback, CancellationToken ct) =>
         ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, callback, ct);
 
+    /// <summary>What a preview shows for the callback address: the shape of it, never an id that was minted.</summary>
+    private static readonly CallbackHandoff CallbackStandIn = new(
+        "{callback-id}",
+        string.Empty,
+        DateTimeOffset.MinValue,
+        $"https://{{App:BaseUrl}}{barakoCMS.Features.Workflows.Callbacks.CallbackIds.RoutePrefix}/{{tenant}}/{{callback-id}}");
+
     public Task<ComposedRequest> PreviewAsync(
-        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, CancellationToken ct) =>
-        ComposeGuardedAsync(definition, connector, content, null, mayRead, null, ct);
+        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, bool standInCallback, CancellationToken ct) =>
+        ComposeGuardedAsync(definition, connector, content, null, mayRead, standInCallback ? CallbackStandIn : null, ct);
 
     private async Task<ComposedRequest> ComposeGuardedAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,

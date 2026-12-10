@@ -3,10 +3,12 @@ using barakoCMS.Features.Connectors;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
+using Microsoft.Extensions.Hosting;
 
 namespace barakoCMS.Features.Requests;
 
@@ -496,6 +498,17 @@ internal sealed class EraseRequestEndpoint(
     }
 }
 
+internal sealed class DryRunRequestQuery
+{
+    /// <summary>
+    /// <c>callback</c> shows the request as a Request step with <c>ResumeOn</c> callback sends it: the
+    /// <c>{{callback.url}}</c> and <c>{{callback.id}}</c> holes are filled with stand-ins, and no address is
+    /// minted or stored. Left out, the holes are shown as written. Any other value is a 400.
+    /// </summary>
+    [QueryParam]
+    public string? ResumeOn { get; set; }
+}
+
 /// <summary>
 /// Composes everything and returns the exact call, without making it.
 /// </summary>
@@ -510,15 +523,42 @@ internal sealed class EraseRequestEndpoint(
 internal sealed class DryRunRequestEndpoint(
     IQuerySession session,
     IRequestComposer composer,
-    barakoCMS.Core.Interfaces.ISensitivityService sensitivity) : EndpointWithoutRequest<DryRunResponse>
+    barakoCMS.Core.Interfaces.ISensitivityService sensitivity,
+    Microsoft.Extensions.Configuration.IConfiguration config,
+    Microsoft.Extensions.Hosting.IHostEnvironment environment) : Endpoint<DryRunRequestQuery, DryRunResponse>
 {
     public override void Configure()
     {
         Post("/api/requests/{slug}/dry-run/{contentId}");
         Definition.RequireCapability(SystemCapabilities.ManageRequests, RequestRules.LegacyRoles);
+
+        // Binds the query alone. The default binder reads a JSON body whenever the Content-Type says
+        // JSON, which would answer 400 to a POST with that header and no body, as before this took a query.
+        RequestBinder(new QueryOnlyBinder());
     }
 
-    public override async Task HandleAsync(CancellationToken ct)
+    private sealed class QueryOnlyBinder : IRequestBinder<DryRunRequestQuery>
+    {
+        public ValueTask<DryRunRequestQuery> BindAsync(BinderContext ctx, CancellationToken ct) =>
+            ValueTask.FromResult(new DryRunRequestQuery { ResumeOn = ctx.HttpContext.Request.Query["resumeOn"].FirstOrDefault() });
+    }
+
+    /// <summary>
+    /// The preview fills the callback address without reading <c>App:BaseUrl</c>. A real send refuses when it
+    /// is not an https URL (http in Development), so the preview says so when that would happen.
+    /// </summary>
+    private string? NoteFor(ComposedRequest composed, bool standInCallback)
+    {
+        if (!standInCallback || CallbackAttempts.BaseUrl(config, environment.IsDevelopment()) is not null)
+        {
+            return composed.Note;
+        }
+
+        var warning = $"The callback address is a stand-in. {barakoCMS.Infrastructure.Security.CanonicalHost.BaseUrlKey} is not set to an https URL, so a step that resumes on a callback would not send.";
+        return composed.Note is null ? warning : $"{composed.Note} {warning}";
+    }
+
+    public override async Task HandleAsync(DryRunRequestQuery req, CancellationToken ct)
     {
         var slug = Route<string>("slug") ?? string.Empty;
 
@@ -533,6 +573,8 @@ internal sealed class DryRunRequestEndpoint(
             ThrowError("The content id is not a GUID.", 400);
             return;
         }
+
+        var standInCallback = AsksForCallbackStandIn(req.ResumeOn);
 
         var definition = await session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
         if (definition is null)
@@ -563,7 +605,7 @@ internal sealed class DryRunRequestEndpoint(
 
         // No workflow run behind a dry run, so no idempotency key exists to show: the preview
         // composes without one, the same as any other action invoked outside the runner.
-        var composed = await ComposeAsync(definition, connector, content, ct);
+        var composed = await ComposeAsync(definition, connector, content, standInCallback, ct);
 
         await Send.ResponseAsync(new DryRunResponse
         {
@@ -573,8 +615,28 @@ internal sealed class DryRunRequestEndpoint(
             Url = composed.Url,
             Headers = composed.Headers,
             Body = composed.Body,
-            Note = composed.Note,
+            Note = NoteFor(composed, standInCallback),
         }, cancellation: ct);
+    }
+
+    /// <summary>
+    /// Whether the caller asked to see the request as a Request step with <c>ResumeOn=callback</c> sends it,
+    /// from <c>?resumeOn=callback</c>. Any other value is a 400.
+    /// </summary>
+    private bool AsksForCallbackStandIn(string? resumeOn)
+    {
+        if (string.IsNullOrWhiteSpace(resumeOn))
+        {
+            return false;
+        }
+
+        if (string.Equals(resumeOn.Trim(), CallbackAttempts.CallbackValue, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        ThrowError($"resumeOn must be '{CallbackAttempts.CallbackValue}'.", 400);
+        return false;
     }
 
     /// <summary>
@@ -582,12 +644,17 @@ internal sealed class DryRunRequestEndpoint(
     /// cannot mask does not preview a connector that has grants: showing it would show the value.
     /// </summary>
     private async Task<ComposedRequest> ComposeAsync(
-        RequestDefinition definition, Connector connector, barakoCMS.Models.Content content, CancellationToken ct)
+        RequestDefinition definition, Connector connector, barakoCMS.Models.Content content, bool standInCallback, CancellationToken ct)
     {
         if (composer is IPreviewRequestComposer preview)
         {
             return await preview.PreviewAsync(definition, connector, content,
-                (type, field, entry) => sensitivity.MayReadFieldAsync(type, field, entry, User, ct), ct);
+                (type, field, entry) => sensitivity.MayReadFieldAsync(type, field, entry, User, ct), standInCallback, ct);
+        }
+
+        if (standInCallback)
+        {
+            return ComposedRequest.Refused("This host's composer cannot place a callback address, so the preview is not shown.");
         }
 
         return connector.AllowedFields is { Count: > 0 }

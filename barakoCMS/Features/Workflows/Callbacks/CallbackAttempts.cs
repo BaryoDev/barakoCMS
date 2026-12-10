@@ -196,7 +196,7 @@ internal static class CallbackAttempts
         return Minted.Refused("The run was changing while the callback address was being saved, so the step did not send.", retryable: true);
     }
 
-    private static string? BaseUrl(IConfiguration config, bool allowPlainHttp)
+    internal static string? BaseUrl(IConfiguration config, bool allowPlainHttp)
     {
         var value = config[CanonicalHost.BaseUrlKey]?.Trim();
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return null;
