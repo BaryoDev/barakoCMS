@@ -444,6 +444,28 @@ public class WebhookDeliveryMoveTests(IntegrationTestFixture fixture)
         (await ScalarAsync<long>(moved, mismatched)).Should().Be(0, "every partition index is named from its partition, as on a fresh table");
     }
 
+    [Fact]
+    public async Task A_second_command_stops_while_another_holds_the_lock_and_changes_nothing()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(fixture, started: false);
+        await SeedOldTableAsync(database.ConnectionString);
+        await using var holder = new Npgsql.NpgsqlConnection(database.ConnectionString);
+        await holder.OpenAsync(Ct);
+        await using (var hold = new Npgsql.NpgsqlCommand("select pg_advisory_lock(@key)", holder))
+        {
+            hold.Parameters.AddWithValue("key", WebhookDeliveryMove.LockKey);
+            await hold.ExecuteScalarAsync(Ct);
+        }
+
+        var output = new StringWriter();
+        var exit = await MoveOn(database.ConnectionString, output, Fast()).RunAsync(MoveMode.Move, Ct);
+
+        exit.Should().Be(1);
+        output.ToString().Should().Contain("Another db-partition run holds the lock");
+        (await KindAsync(database.ConnectionString, DeliveryTable)).Should().Be("r");
+        (await KindAsync(database.ConnectionString, Stage)).Should().BeNull("the second command made no copy");
+    }
+
     private static async Task AssertNoHelpersLeftAsync(string connectionString)
     {
         (await ScalarAsync<long>(
