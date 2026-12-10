@@ -5,6 +5,7 @@ using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
+using barakoCMS.Modules;
 using FastEndpoints;
 using FluentValidation;
 using Marten;
@@ -35,10 +36,8 @@ internal static class EntryShareLinks
         && path[0] == '/'
         && !path.Contains("//", StringComparison.Ordinal)
         && !path.Split('/').Any(segment => segment is "." or "..")
-        && !path.Any(c => c is '\\' or '?' or '#' or '%'
-                          || char.IsWhiteSpace(c)
-                          || char.IsControl(c)
-                          || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
+        && !path.Any(c => c is '\\' or '?' or '#' or '%' || char.IsWhiteSpace(c))
+        && !PlainText.HasUnsafe(path);
 
     /// <summary>
     /// The entry named in the route, and whether the caller may manage its links: update permission
