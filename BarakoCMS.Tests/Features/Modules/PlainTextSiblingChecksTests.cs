@@ -13,10 +13,10 @@ using Xunit;
 namespace BarakoCMS.Tests.Features.Modules;
 
 /// <summary>
-/// The four checks that held the plain text rule on their own, by UTF-16 unit: a decision option
-/// label and a decision title, the content type name an error repeats, an entry share link path and
-/// a workflow action label. They ask the shared helper now, so each is put the same cases, and each
-/// is swept over the basic plane against the rule it had.
+/// Four checks hold the plain text rule: a decision option label and a decision title, the content
+/// type name an error repeats, an entry share link path and a workflow action label. Each asks the
+/// shared helper, so each is put the same cases, and each is swept over the basic plane against the
+/// rule it applied to one UTF-16 unit.
 /// </summary>
 public class PlainTextSiblingChecksTests
 {
@@ -73,6 +73,26 @@ public class PlainTextSiblingChecksTests
 
     private static IEnumerable<char> BasicPlane() =>
         Enumerable.Range(0, 0x10000).Select(u => (char)u).Where(c => !char.IsSurrogate(c));
+
+    /// <summary>The flag of England: a black flag followed by tag characters (U+E0067 U+E0062 U+E0065 U+E006E U+E0067) and a cancel tag.</summary>
+    private static readonly string FlagOfEngland =
+        Cp(0x1F3F4) + Cp(0xE0067) + Cp(0xE0062) + Cp(0xE0065) + Cp(0xE006E) + Cp(0xE0067) + Cp(0xE007F);
+
+    /// <summary>A family: three emoji joined by zero width joiners (U+200D).</summary>
+    private static readonly string JoinedFamily = Cp(0x1F468) + "\u200D" + Cp(0x1F469) + "\u200D" + Cp(0x1F467);
+
+    [Fact]
+    public void A_flag_built_from_tag_characters_is_refused_in_a_label_and_a_path_as_an_emoji_joined_with_a_zero_width_joiner_is()
+    {
+        var validator = Validator();
+
+        foreach (var text in new[] { FlagOfEngland, JoinedFamily })
+        {
+            LabelRefused(validator, "Go " + text).Should().BeTrue(text.Length.ToString());
+            EntryShareLinks.IsSitePath("/a/" + text).Should().BeFalse(text.Length.ToString());
+            DecisionOptions.LabelProblem("Approve " + text).Should().NotBeNull(text.Length.ToString());
+        }
+    }
 
     // ---- decision option label and title ----
 
