@@ -189,7 +189,7 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task A_stored_screen_answers_links_parameters_and_field_options_as_empty_lists_never_null()
+    public async Task A_stored_screen_answers_links_parameters_stats_and_field_options_as_empty_lists_never_null()
     {
         var s = await SeedAsync();
         var slug = Slug();
@@ -202,6 +202,8 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
         item.GetProperty("links").GetArrayLength().Should().Be(0);
         item.GetProperty("parameters").ValueKind.Should().Be(JsonValueKind.Array);
         item.GetProperty("parameters").GetArrayLength().Should().Be(0);
+        item.GetProperty("stats").ValueKind.Should().Be(JsonValueKind.Array);
+        item.GetProperty("stats").GetArrayLength().Should().Be(0);
         var fields = item.GetProperty("fields").EnumerateArray().ToArray();
         fields.Should().NotBeEmpty();
         foreach (var field in fields)

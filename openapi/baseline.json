@@ -6831,6 +6831,37 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesModulesListModuleScreenStatSummary": {
+        "additionalProperties": false,
+        "description": "One tile of a stats screen: the field the route's object holds the number under, and how to show it.\nLabel and Unit are null when the console should use the field's label and show no unit.",
+        "properties": {
+          "field": {
+            "description": "Field.",
+            "type": "string"
+          },
+          "goodWhen": {
+            "description": "GoodWhen, up or down, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "description": "Label, trimmed, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "previousField": {
+            "description": "PreviousField, or null for no comparison.",
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "description": "Unit, trimmed, or null.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesModulesListModuleScreenSummary": {
         "additionalProperties": false,
         "description": "One console screen a caller may see: its kind and the parameters the console renders it from.",
@@ -6897,6 +6928,13 @@
           "slug": {
             "description": "Slug.",
             "type": "string"
+          },
+          "stats": {
+            "description": "The tiles of a stats screen, in order, empty for any other kind.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenStatSummary"
+            },
+            "type": "array"
           },
           "title": {
             "description": "Title, trimmed.",
@@ -9018,6 +9056,13 @@
             "description": "Unique within the tenant.",
             "type": "string"
           },
+          "stats": {
+            "description": "Always empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenStatResponse"
+            },
+            "type": "array"
+          },
           "title": {
             "description": "The title, trimmed.",
             "type": "string"
@@ -9045,6 +9090,32 @@
             "type": "string"
           },
           "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenStatResponse": {
+        "additionalProperties": false,
+        "description": "An empty stat tile, only so the shape matches a module screen's.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "goodWhen": {
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "previousField": {
             "nullable": true,
             "type": "string"
           },

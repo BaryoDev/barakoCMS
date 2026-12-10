@@ -41,6 +41,12 @@ namespace barakoCMS.Modules;
 /// <c>table</c>: a <see cref="Route"/> that returns the rows and a <c>totals</c> object, at least one
 /// field, and at least one <see cref="TotalsFields"/> entry naming a numeric field.
 /// </item>
+/// <item>
+/// <c>stats</c>: a fixed <see cref="Route"/> that returns one JSON object of numbers keyed by field
+/// name, at least one field, and 1 to 8 <see cref="Stats"/> entries, each naming a numeric field. It
+/// takes no chart type, x field, series, totals fields or links, and may declare
+/// <see cref="Parameters"/> and <see cref="Actions"/>.
+/// </item>
 /// </list>
 /// The route computes every aggregate. The descriptor only says how to show them, and the console never
 /// sums, groups or averages.
@@ -116,6 +122,12 @@ public sealed record ModuleScreen(string Kind, string Slug, string Title, string
     /// or a <c>table</c>. See <see cref="ModuleScreenLink"/>.
     /// </summary>
     public IReadOnlyList<ModuleScreenLink> Links { get; init; } = [];
+
+    /// <summary>
+    /// For a <c>stats</c>: one tile per entry, 1 to 8, in order. Empty for every other kind, and a
+    /// screen of another kind that sets it is dropped. See <see cref="ModuleScreenStat"/>.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenStat> Stats { get; init; } = [];
 }
 
 /// <summary>One series a chart plots: a numeric field of the route's rows.</summary>
@@ -150,7 +162,7 @@ public sealed record ModuleScreenField(string Name, string Type, string? Label =
     /// <summary>
     /// A closed list of value and label pairs the console shows in place of the raw value of a cell,
     /// and offers as the choices of a form field. Empty by default. Only on a field of type
-    /// <c>string</c>, <c>int</c> or <c>choice</c>, and not on a field a chart plots or a table totals.
+    /// <c>string</c>, <c>int</c> or <c>choice</c>, and not on a field a chart plots, a table totals or a stat reads (its value or its previous value).
     /// See <see cref="ModuleScreenOption"/> for the limits.
     /// </summary>
     public IReadOnlyList<ModuleScreenOption> Options { get; init; } = [];
@@ -180,7 +192,8 @@ public static class ModuleScreenKind
     public const string Detail = "detail";
     public const string Chart = "chart";
     public const string Table = "table";
+    public const string Stats = "stats";
 
     /// <summary>Every kind, in the order above.</summary>
-    public static IReadOnlyList<string> All { get; } = [List, Form, Detail, Chart, Table];
+    public static IReadOnlyList<string> All { get; } = [List, Form, Detail, Chart, Table, Stats];
 }

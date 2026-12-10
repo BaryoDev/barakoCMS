@@ -97,6 +97,7 @@ internal sealed record ModuleCardSummary(string Id, string Title, string Route, 
 /// <param name="TotalsFields">The fields of a table the route returns a total for, empty for any other kind.</param>
 /// <param name="Links">The controls on each row that open another screen the caller can see, empty when there are none.</param>
 /// <param name="Parameters">The values a person can set before the screen loads, empty when it takes none.</param>
+/// <param name="Stats">The tiles of a stats screen, in order, empty for any other kind.</param>
 /// <param name="Order">
 /// The position among the screens this caller sees, 0 to n-1 in array order. Not the declared
 /// <see cref="barakoCMS.Modules.ModuleScreen.Order"/>, so a gap does not show a hidden screen.
@@ -115,7 +116,8 @@ internal sealed record ModuleScreenSummary(
     IReadOnlyList<ModuleScreenSeriesSummary> Series,
     IReadOnlyList<string> TotalsFields,
     IReadOnlyList<ModuleScreenLinkSummary> Links,
-    IReadOnlyList<ModuleScreenParameterSummary> Parameters)
+    IReadOnlyList<ModuleScreenParameterSummary> Parameters,
+    IReadOnlyList<ModuleScreenStatSummary> Stats)
 {
     /// <summary>
     /// The summary of a screen. A link is kept only when its target is in <paramref name="visibleSlugs"/>,
@@ -137,7 +139,8 @@ internal sealed record ModuleScreenSummary(
         screen.Series.Select(x => new ModuleScreenSeriesSummary(x.Field, x.Label, x.Unit)).ToArray(),
         screen.TotalsFields.ToArray(),
         screen.Links.Where(l => visibleSlugs.Contains(l.Screen)).Select(ModuleScreenLinkSummary.From).ToArray(),
-        screen.Parameters.Select(ModuleScreenParameterSummary.From).ToArray());
+        screen.Parameters.Select(ModuleScreenParameterSummary.From).ToArray(),
+        screen.Stats.Select(x => new ModuleScreenStatSummary(x.Field, x.Label, x.Unit, x.PreviousField, x.GoodWhen)).ToArray());
 }
 
 /// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
@@ -196,3 +199,14 @@ internal sealed record ModuleScreenLinkSummary(string Name, string Label, string
 
 /// <summary>One value of a link: the field of the row it reads and where it goes on the other screen.</summary>
 internal sealed record ModuleScreenLinkValueSummary(string Target, string Field);
+
+/// <summary>
+/// One tile of a stats screen: the field the route's object holds the number under, and how to show it.
+/// <paramref name="Label"/> and <paramref name="Unit"/> are null when the console should use the field's label and show no unit.
+/// </summary>
+/// <param name="Field"><see cref="barakoCMS.Modules.ModuleScreenStat.Field"/>.</param>
+/// <param name="Label"><see cref="barakoCMS.Modules.ModuleScreenStat.Label"/>, trimmed, or null.</param>
+/// <param name="Unit"><see cref="barakoCMS.Modules.ModuleScreenStat.Unit"/>, trimmed, or null.</param>
+/// <param name="PreviousField"><see cref="barakoCMS.Modules.ModuleScreenStat.PreviousField"/>, or null for no comparison.</param>
+/// <param name="GoodWhen"><see cref="barakoCMS.Modules.ModuleScreenStat.GoodWhen"/>, <c>up</c> or <c>down</c>, or null.</param>
+internal sealed record ModuleScreenStatSummary(string Field, string? Label, string? Unit, string? PreviousField, string? GoodWhen);
