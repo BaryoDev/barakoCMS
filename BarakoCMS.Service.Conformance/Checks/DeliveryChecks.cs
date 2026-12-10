@@ -55,6 +55,12 @@ internal sealed class ConcurrentCopyNotLost : Check
             return $"{copy.Describe()} while the first copy's write had not finished. barakoCMS would count the message delivered, and if the first copy then fails the result is lost. Answer a copy that arrives while the message is being handled with a retryable status such as 503.";
         }
 
+        var notRetryable = Run.Retryable(copy, "The first copy's write had not finished, so the message was not done and the first copy could still fail. A refusal is permanent, so barakoCMS would never send this copy again.");
+        if (notRetryable is not null)
+        {
+            return notRetryable;
+        }
+
         var retry = await run.SendAsync(run.Valid(id, "the message again, after its first write failed", at: DuplicateHandledOnce.Next(firstDelivery) + 1));
         return Run.Accepted(retry, "The first copy's write failed, so the message was not handled and has to be handled now. A service that kept the id when the write failed drops it.")
             ?? run.SuccessfulWrites(retry, 1, "The message has to end with exactly one result written.");
@@ -78,9 +84,20 @@ internal sealed class RetryAfterFailureHandled : Check
             return failure;
         }
 
-        var again = run.Valid(id, "the same message again after the failed write", at: DuplicateHandledOnce.Next(firstDelivery));
+        // Inside one attempt barakoCMS resends the very same request, timestamp and signature included.
+        var again = firstDelivery with { What = "the identical request again (same timestamp and signature), as barakoCMS resends it after a 503" };
         var second = await run.SendAsync(again);
-        return Run.Accepted(second, "barakoCMS retries a failed message with the same id. A service that remembered the id before its write finished, and kept it when the write failed, drops this retry.")
-            ?? run.SuccessfulWrites(second, 1, "The retry has to write the result, once.");
+        return Run.Accepted(second, "barakoCMS retries a failed message with the same id, and inside one attempt it sends the same bytes, timestamp and signature again. A service that remembered the id before its write finished and kept it when the write failed drops this retry, and so does one that refuses a signature it has seen.")
+            ?? run.SuccessfulWrites(second, 1, "The retry has to write the result, once.")
+            ?? SameWriteBody(run);
+    }
+
+    /// <summary>barakoCMS answers 422 to a write whose Idempotency-Key was used with another body, so a retry has to send the same one.</summary>
+    private static string? SameWriteBody(Run run)
+    {
+        var writes = run.Sink.Writes();
+        return writes.Count < 2 || writes[0].Body.AsSpan().SequenceEqual(writes[^1].Body)
+            ? null
+            : "The retry wrote a different body to POST /api/contents than the failed write did, under the same Idempotency-Key. barakoCMS answers 422 to that, so the retry's result is lost. Do not put a timestamp or a random value in the write.";
     }
 }
