@@ -16,6 +16,17 @@ internal static class FeatureFlagScreens
 
     private const string Admin = RoutePrefix + "/admin";
 
+    // The names the save route writes and the list route reads (the host's serializer writes enum names).
+    private static readonly ModuleScreenOption[] VisibilityOptions =
+    [
+        new(nameof(FlagVisibility.Public), "Anyone"),
+        new(nameof(FlagVisibility.SignedIn), "Signed-in callers"),
+        new(nameof(FlagVisibility.Admin), "Flag managers"),
+    ];
+
+    private static readonly string[] FormFieldNames =
+        ["key", "description", "enabled", "rolloutPercent", "tenantSlugs", "userEmails", "visibility"];
+
     internal static IReadOnlyList<ModuleScreen> All { get; } =
     [
         new ModuleScreen(ModuleScreenKind.List, "flags", "Feature flags", FeatureFlagCapabilities.ManageFeatureFlags)
@@ -29,8 +40,18 @@ internal static class FeatureFlagScreens
                 new ModuleScreenField("description", "text"),
                 new ModuleScreenField("enabled", "bool"),
                 new ModuleScreenField("rolloutPercent", "int", "Rollout percent"),
-                new ModuleScreenField("visibility", "string"), // the registry has no options type, so this is a string the route validates
+                new ModuleScreenField("tenantSlugs", "array", "Tenant slugs"),
+                new ModuleScreenField("userEmails", "array", "User emails"),
+                new ModuleScreenField("visibility", "string") { Options = VisibilityOptions },
                 new ModuleScreenField("updatedAt", "datetime", "Updated"),
+            ],
+            Links =
+            [
+                // Every field of the form, read from the row, so Edit opens the flag as it is and saving it changes nothing.
+                new ModuleScreenLink("edit", "Edit", "flag")
+                {
+                    Values = FormFieldNames.Select(name => new ModuleScreenLinkValue(name, name)).ToArray(),
+                },
             ],
             Actions =
             [
@@ -50,7 +71,7 @@ internal static class FeatureFlagScreens
                 new ModuleScreenField("rolloutPercent", "int", "Rollout percent"),
                 new ModuleScreenField("tenantSlugs", "array", "Tenant slugs"),
                 new ModuleScreenField("userEmails", "array", "User emails"),
-                new ModuleScreenField("visibility", "string"), // the registry has no options type, so this is a string the route validates
+                new ModuleScreenField("visibility", "string") { Options = VisibilityOptions },
             ],
             Actions = [new ModuleScreenAction("save", "Save flag", "POST", Admin)],
         },

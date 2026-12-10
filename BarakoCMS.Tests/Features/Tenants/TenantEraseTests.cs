@@ -119,6 +119,10 @@ public class TenantEraseTests : IAsyncLifetime
                 perTenant.Store(new StoredFile { FileName = $"erase-{i}.pdf", StorageKey = key });
                 perTenant.Store(new FileBlob { Id = key, Data = [1, 2, 3] });
                 perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackage { Name = "erase-package", Version = "1.0.0", Hash = new string('a', 64) });
+                perTenant.Store(new barakoCMS.Features.Tenants.Exports.TenantExportJob
+                {
+                    Id = Guid.NewGuid(), State = barakoCMS.Features.Tenants.Exports.TenantExportState.Completed, FinishedAt = DateTimeOffset.UtcNow,
+                });
             }
 
             await perTenant.SaveChangesAsync(Ct);
@@ -175,6 +179,7 @@ public class TenantEraseTests : IAsyncLifetime
         Name<Membership>(), Name<ApiKey>(), Name<AuditEvent>(), Counters, Name<Tenant>(),
         Name<IdempotencyRecord>(), Name<DeadLetterEvent>(), Name<TenantDomain>(), Name<TenantSettings>(),
         Name<PasskeyCredential>(), Name<PasskeyChallenge>(), Name<barakoCMS.Features.Config.Packages.TenantPackage>(),
+        Name<barakoCMS.Features.Tenants.Exports.TenantExportJob>(),
     ];
 
     /// <summary>The event store tables the list does not count by name, read by raw SQL: a stream and a projection floor per tenant.</summary>

@@ -206,7 +206,114 @@ What it leaves:
 - Copies on a CDN, when the purge above failed or the tenant had no purge setup.
 - Backups. Rows are gone from the database and not from a backup taken before.
 
+## Full export
+
+`POST /api/tenants/{handle}/exports` starts a job that writes every row the list above counts for one
+tenant, plus the bytes of its files, into one zip archive. It is the same list the erase removes, so
+what an erase deletes can be exported first, and `TenantExportTests` fails when the two drift.
+
+It is off until `Tenants:Export:Directory` is set (see `docs/configuration.md`). With no directory the
+four routes answer 409 "not configured". With more than one replica the directory has to be a volume
+every replica mounts, the way the backup job's volume is.
+
+Who: the caller needs `manage_tenants` from one of their own global roles, or SuperAdmin, checked again
+on every call, download included. A tenant's own admin, and a SuperAdmin membership inside the tenant,
+are refused (403). The default tenant is a 400. An unknown or erased handle is a 404.
+
+Routes:
+
+- `POST /api/tenants/{handle}/exports` with `{ "includeAudit": false }` answers 202 with the job. It is a
+  409 when an export of the tenant, or more than `Tenants:Export:MaxRunning` (default 1) on the
+  deployment, is queued or running, when an erase has started, when the list reports `Unregistered`,
+  `DisabledModules` or `SkippedLibraries` or a source with no export policy, when the estimate is over
+  `Tenants:Export:MaxBytes` or the free space on the volume, and when the export is not configured.
+- `GET /api/tenants/{handle}/exports/{id}` answers the state (`Queued`, `Running`, `Completed`, `Failed`,
+  `Expired`), rows done and total per source, bytes, `expiresAt`, the SHA-256 of the archive and, on a
+  failure, a fixed sentence. Never an exception's text. A job of another tenant is a 404.
+- `GET /api/tenants/{handle}/exports/{id}/download` streams the zip. It is a 409 until the job has
+  finished and a 410 once it is expired. There is no Range support. Each download is audited.
+- `DELETE /api/tenants/{handle}/exports/{id}` removes the file and marks the job Expired. On a job that is
+  still queued or running it cancels it. The tenant erase refuses while an export of the tenant is queued
+  or running.
+
+The archive, `<handle>.tenant-export.zip`, is written entry by entry to a temporary file and never held
+in memory:
+
+- `manifest.json`, written last. It has `format` (`barako.tenant-export`), `formatVersion` (1),
+  `coreVersion`, `apiContract`, `exportedAt`, the tenant, `consistent`, `sources` (name, document type,
+  key kind, rows and the parts with row count, bytes and SHA-256), `notExported` (source, rows, reason),
+  `redactedFields` (type, field, rows), `files` (count, bytes, missing), `order` and `entries`, the
+  size and SHA-256 of every other entry. The job also stores the SHA-256 of the whole zip.
+- `data/<source>/part-0001.ndjson` and so on: one stored JSON document per line, as the database holds
+  it, so it is the document and not a second schema. A part closes at `Tenants:Export:PartMaxBytes` or
+  `Tenants:Export:PartMaxRows`, so an import can read it as a stream.
+- `members.ndjson`: a projection of each membership joined to its person (user id, email, display name,
+  role names, status, profile). Never the user row, so no password hash.
+- `files/<id>`: the bytes of each stored file (originals, not resized copies), written by the Files
+  module through the tenant's own storage. A file whose bytes are gone is named under `files.missing` and
+  the export goes on.
+
+What is not in it, each counted in `notExported` or `redactedFields` with its reason:
+
+- Secrets, in clear and as ciphertext. Ciphertext under this host's key ring is of no use to the
+  recipient and is still key material. Connector secrets, the S3 block of the storage settings, mail
+  and CDN purge credentials, domain verification tokens, API key and station hashes and the protected
+  values of the tenant settings are left out. A workflow step's credential-named parameters are left
+  out at every depth of a branch and in compensations, by the rule `GET /api/config/export` uses, and
+  a top level one keeps its name with an empty value. Runs and logs lose the credential-named values they
+  recorded, and a run's callback keys. A connector's `SecretKeys` name what to enter again. A connector
+  setting with a credential-looking name is blanked even when it is not one (a `TokenUrl`), and counted.
+- Token fields. A field of the `token` type is a credential for its entry, so the value is removed from
+  `Data` of every entry, for types the tenant defines and for types its account shares, and counted as
+  `Data (token field)`. An import mints new ones, so a printed claim link or a QR code made from an old token
+  stops working. An entry whose content type has no definition stops the export, because its token fields
+  cannot be told from data.
+- The S3 block of the storage settings goes whole, bucket and region included, so the target enters it again.
+- One time codes, sign-in links and challenges, passkeys, pending registrations, idempotency records,
+  outbox messages and delivery logs, queued jobs, failed projection events, share links and the replay
+  guards of links. Platform roles, tenant accounts, users and host settings belong to no tenant's rows.
+- The event history (content versions). The documents hold the current state, and an import starts the
+  history fresh. The manifest counts the streams under `notExported`.
+- The AI module's `barako_ai_embedding_vectors_<N>` tables. Each row is an embedding computed from an entry's
+  text, so the entry in the archive already holds what the vector came from, and indexing again on the
+  target makes them. The manifest counts them under `notExported` as one source named
+  `barako_ai_embedding_vectors_*`, over every dimension, and a host without the module counts none.
+- The audit log, unless the request says `includeAudit`. It holds other people's addresses and actions, and
+  its hash chain cannot be replayed on import. The export's own audit rows (`tenant.export.requested`,
+  `.completed` or `.failed`, `.downloaded`) are always written, in the exported tenant's audit, with job id,
+  counts, bytes, hash and caller and no data.
+
+Every document type has an export policy declared next to its entry in the list (`Include`,
+`Include` with fields dropped or a redactor, or `Exclude` with a reason). A source with none makes the
+export refuse, and `TenantDocumentInventoryTests` fails for it. A module declares its own with
+`IModuleSchema.TenantExport` and writes bytes it keeps outside the database through `ITenantExportContributor`
+(see `MODULES.md`).
+
+`consistent` is false when the tenant was Active at any point of the run, because it kept changing while it
+was read. It is true only when the tenant was Suspended or Archived for the whole run, which is how to take a
+copy that is a point in time. Exporting an Active tenant is allowed so a client can be moved without
+downtime.
+
+How it runs: a `TenantExportJob` document and a command on the job queue, like the import job. Rows are read
+a page of `Tenants:Export:BatchSize` (default 500) at a time by key. The cursor of each source is saved
+with every closed part, so a job that stopped anywhere goes on from its last closed part and writes no line
+twice. A run works for half the queue's lease and queues itself again. The job stops with a fixed message
+when the archive would pass `Tenants:Export:MaxBytes`, and a partial archive is never offered. A sweep
+removes archives after `Tenants:Export:RetentionHours` (default 24), fails a job that never finished, and
+removes temporary archives and work folders that nothing has written to for a day, unless their job is
+queued or running.
+
+Secrets are left out by name and by type, not by looking at values. The limit: a credential typed into a URL, a
+path template or a body template is not looked for and is written as stored. That covers `Connector.BaseUrl`,
+`CollectionSync.FeedUrl`, `RequestDefinition.PathTemplate` and `BodyTemplate`, and any entry data a person
+filled with a secret in a field that is not a `token`. Keep credentials in connector secrets, and read an
+archive of a tenant that did not before it leaves your hands.
+
+The archive is the tenant's data: content, members and, when asked, the audit log with other people's
+addresses. It is not encrypted. Handle it like the database. Send it over TLS, keep it off shared
+drives, and delete it with `DELETE` when it has been collected.
+
 ## Still to do under #897
 
-Move and archive; members, API keys by reference, redirects and stored files in the bundle;
-a chunked import for tenants over the entry limit. Archive reads the list above.
+Import of the archive into a new handle, move, a transfer key for connector secrets, a chunked import
+for tenants over the entry limit, tenant-admin self-service, and event history in the archive.

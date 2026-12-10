@@ -61,6 +61,8 @@ public sealed class DiagnosticsModule : IBarakoModule
 
         // The slug of the tenant the app was scoped to when the error happened, null before sign-in.
         schema.TenantKeyed<ClientError>(slug => x => x.Tenant == slug);
+        schema.TenantExport<ClientError>(TenantExportMode.Exclude,
+            "errors reported by the browser app, with stack traces and page addresses. Telemetry, not the tenant's content");
     }
 
     /// <summary>

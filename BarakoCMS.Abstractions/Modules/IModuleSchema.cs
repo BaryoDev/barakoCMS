@@ -102,4 +102,21 @@ public interface IModuleSchema
     void NotTenantOwned<T>(string reason) where T : class =>
         throw new NotSupportedException(
             "This host does not let modules declare documents that hold no tenant data. It needs a barakoCMS build that has IModuleSchema.NotTenantOwned.");
+
+    /// <summary>
+    /// Say what a tenant export does with the rows of one document type the module owns. An export
+    /// writes every row the host counts for a tenant, so a type with no declaration here fails the host's
+    /// tests, and an export refuses while one is missing.
+    /// </summary>
+    /// <param name="mode">Include writes the stored document, IncludeProjected is for the host's own types, Exclude leaves the rows out.</param>
+    /// <param name="reason">Why the rows are left out. Required for <see cref="TenantExportMode.Exclude"/> and shown in the export's manifest.</param>
+    /// <param name="dropFields">
+    /// Top level property names left out of every row, for a secret the document holds, such as a protected
+    /// key. A name the type does not have is refused. The manifest counts the rows each name was dropped from.
+    /// </param>
+    /// <exception cref="InvalidOperationException">The type belongs to core or to another module.</exception>
+    /// <exception cref="ArgumentException">An exclusion with no reason, or a field the type does not have.</exception>
+    void TenantExport<T>(TenantExportMode mode, string? reason = null, params string[] dropFields) where T : class =>
+        throw new NotSupportedException(
+            "This host does not let modules declare how a tenant export treats a document. It needs a barakoCMS build that has IModuleSchema.TenantExport.");
 }

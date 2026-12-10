@@ -164,6 +164,145 @@ public class TenantDocumentInventoryTests
     }
 
     [Fact]
+    public void Every_source_has_an_export_policy_and_every_policy_belongs_to_a_source()
+    {
+        var inventory = Built.Value.Inventory;
+
+        inventory.Sources.Should().NotBeEmpty();
+        inventory.SourcesWithoutExportPolicy.Should().BeEmpty(
+            "a tenant export cannot tell a secret from data, so it refuses a source nobody declared a policy for. Declare it in "
+            + "CoreTenantExportPolicies or, for a module, with IModuleSchema.TenantExport in its ConfigureSchema: Include, "
+            + "Include with the secret fields dropped, or Exclude with the reason");
+        inventory.ExportPolicies.Should().NotBeNull();
+        inventory.ExportPolicies!.Keys.Except(inventory.Sources.Select(s => s.Name)).Should().BeEmpty(
+            "a policy for a name the walker does not count is a typo, and would leave the real source with none");
+    }
+
+    [Fact]
+    public void A_source_with_no_export_policy_is_listed_so_the_test_above_would_fail()
+    {
+        var inventory = Built.Value.Inventory;
+        var first = inventory.Sources.First(s => inventory.ExportPolicyOf(s) is not null);
+        var without = inventory with
+        {
+            ExportPolicies = inventory.ExportPolicies!.Where(p => p.Key != first.Name).ToDictionary(p => p.Key, p => p.Value),
+        };
+
+        inventory.SourcesWithoutExportPolicy.Should().NotContain(first.Name);
+        without.SourcesWithoutExportPolicy.Should().ContainSingle(
+            "a source whose policy is missing is what the export refuses on").Which.Should().Be(first.Name);
+    }
+
+    /// <summary>
+    /// Property names that look like a secret, a hash of one or key material. Matched on the declared name only, so the test is a
+    /// tripwire for a new property and not a proof: values inside a dictionary, a free text body or a branch kept in a string
+    /// are not visible to it, and the redactors and the sentinel tests in <c>TenantExportTests</c> are what cover those.
+    /// </summary>
+    private static readonly Regex SecretLooking = new(
+        "(Secret|Password|Passphrase|Token|Hash|Credential|ApiKey|Protected|PrivateKey|Nonce|Salt|Cipher)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>A secret-looking property of an Included document that is written on purpose, with why. The test fails when an entry stops being needed.</summary>
+    private static readonly Dictionary<string, string> NotASecret = new(StringComparer.Ordinal)
+    {
+        ["barakoCMS.Features.Config.Packages.TenantPackage.Hash"] = "the SHA-256 of the package file the tenant installed, so a reader can tell which package it was. Not a credential",
+        ["barakoCMS.Models.AuditEvent.Hash"] = "a link in the audit chain, a digest of the row and not a credential, written only when the request asks for the audit log",
+        ["barakoCMS.Models.AuditEvent.PrevHash"] = "the previous link of the same chain",
+        ["barakoCMS.Models.Connector.SecretKeys"] = "the names of the secrets a connector needs, never their values (the values are ConnectorSecret rows, which are Excluded)",
+        ["barakoCMS.Models.ContentTypeDefinition.TokenLength"] = "a number of characters in a generated reference, not a token",
+    };
+
+    /// <summary>
+    /// The secret-looking properties of an Included document that nothing deals with: not dropped, not handled by a redactor and not
+    /// allowed with a reason. Looks through nested classes and lists of them, to four levels.
+    /// </summary>
+    private static List<string> UnhandledSecretLooking(Type documentType, TenantExportPolicy policy)
+    {
+        var found = new List<string>();
+        if (policy.Mode == TenantExportMode.Exclude || policy.Redactor is not null)
+        {
+            // A redactor is reviewed and tested as its own unit, and an excluded document is not written.
+            return found;
+        }
+
+        var dropped = new HashSet<string>(policy.DropFields, StringComparer.OrdinalIgnoreCase);
+        Walk(documentType, "", 0, documentType.FullName!);
+        return found;
+
+        void Walk(Type type, string path, int depth, string root)
+        {
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                var name = path + property.Name;
+                var top = path.Length == 0 ? property.Name : name.Split('.')[0];
+                if (dropped.Contains(top))
+                {
+                    continue;
+                }
+
+                if (SecretLooking.IsMatch(property.Name) && !NotASecret.ContainsKey($"{root}.{property.Name}"))
+                {
+                    found.Add($"{root}.{name}");
+                }
+
+                var inner = property.PropertyType.IsGenericType && property.PropertyType.GetGenericArguments().Length == 1
+                    ? property.PropertyType.GetGenericArguments()[0]
+                    : property.PropertyType;
+                if (depth < 3 && inner.IsClass && inner != typeof(string) && inner.Namespace?.StartsWith("System", StringComparison.Ordinal) != true
+                    && !typeof(System.Collections.IDictionary).IsAssignableFrom(inner))
+                {
+                    Walk(inner, name + ".", depth + 1, root);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void An_included_document_has_no_secret_looking_property_that_is_neither_dropped_nor_allowed_with_a_reason()
+    {
+        var inventory = Built.Value.Inventory;
+        var unhandled = new List<string>();
+        var used = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var source in inventory.Sources.Where(s => s.DocumentType is not null))
+        {
+            var policy = inventory.ExportPolicyOf(source)!;
+            unhandled.AddRange(UnhandledSecretLooking(source.DocumentType!, policy));
+            if (policy.Mode != TenantExportMode.Exclude)
+            {
+                foreach (var key in NotASecret.Keys.Where(k => k.StartsWith(source.DocumentType!.FullName + ".", StringComparison.Ordinal)))
+                {
+                    used.Add(key);
+                }
+            }
+        }
+
+        unhandled.Should().BeEmpty(
+            "a property named like a secret is written to every archive as stored. Drop it in the document's TenantExport declaration, "
+            + "handle it in a redactor, or list it in NotASecret with the reason it is safe");
+        NotASecret.Keys.Should().BeSubsetOf(used, "an entry in NotASecret for a property that is dropped, excluded or gone only hides the next real one");
+    }
+
+    private sealed class HoldsANestedSecret
+    {
+        public List<NestedPart> Inner { get; set; } = [];
+    }
+
+    private sealed class NestedPart
+    {
+        public string ApiSecret { get; set; } = string.Empty;
+    }
+
+    [Fact]
+    public void A_policy_that_writes_a_secret_looking_property_is_caught_and_a_dropped_one_is_not()
+    {
+        UnhandledSecretLooking(typeof(Station), TenantExportPolicy.Include()).Should().Contain(x => x.EndsWith("Station.KeyHash"));
+        UnhandledSecretLooking(typeof(Station), TenantExportPolicy.Include(nameof(Station.KeyHash))).Should().BeEmpty();
+        UnhandledSecretLooking(typeof(Station), TenantExportPolicy.Exclude("test")).Should().BeEmpty();
+        UnhandledSecretLooking(typeof(HoldsANestedSecret), TenantExportPolicy.Include()).Should().Contain(x => x.EndsWith("Inner.ApiSecret"));
+        UnhandledSecretLooking(typeof(HoldsANestedSecret), TenantExportPolicy.Include(nameof(HoldsANestedSecret.Inner))).Should().BeEmpty();
+    }
+
+    [Fact]
     public void Every_module_project_is_in_the_scan_and_its_documents_are_in_the_store()
     {
         var scan = Built.Value;

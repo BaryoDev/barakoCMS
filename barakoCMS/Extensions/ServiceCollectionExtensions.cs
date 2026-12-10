@@ -1299,6 +1299,20 @@ public static class ServiceCollectionExtensions
         options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackage>()
             .MultiTenanted()
             .DocumentAlias("tenant_packages");
+        MapTenantExportJobs(options);
+    }
+
+    // migrations/6.0.0/tenant-export-jobs.sql creates the table in an existing database. Conjoined, so a job lives in
+    // the partition of the tenant it exports and the tenant erase removes it with the rest.
+    private static void MapTenantExportJobs(StoreOptions options)
+    {
+        // Optimistic, because Marten checks the version a write names (UpdateExpectedVersion) only on a mapping that is. The
+        // runner names the version it read, so an operator's cancel in between is refused for the runner and not written over.
+        // A write that names no version (the cancel itself, a new job) is not checked.
+        options.Schema.For<barakoCMS.Features.Tenants.Exports.TenantExportJob>()
+            .MultiTenanted()
+            .UseOptimisticConcurrency(true)
+            .DocumentAlias("tenant_export_jobs");
     }
 
     // migrations/6.0.0/screens.sql creates the table in an existing database. The slug is unique per tenant,

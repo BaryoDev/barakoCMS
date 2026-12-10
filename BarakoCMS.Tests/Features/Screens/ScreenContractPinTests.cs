@@ -41,6 +41,26 @@ public class ScreenContractPinTests
     }
 
     [Fact]
+    public void A_stored_screen_field_and_a_module_screen_field_answer_the_same_property_names_in_the_same_order()
+    {
+        var module = typeof(ModuleScreenFieldSummary).GetProperties().Select(p => p.Name).ToList();
+        var stored = typeof(ScreenFieldResponse).GetProperties().Select(p => p.Name).ToList();
+
+        module.Should().Contain("Options");
+        stored.Should().Equal(module);
+    }
+
+    [Fact]
+    public void A_stored_option_has_the_properties_of_a_module_option()
+    {
+        var module = typeof(ModuleScreenOptionSummary).GetProperties().Select(p => p.Name).ToList();
+        var stored = typeof(ScreenOptionResponse).GetProperties().Select(p => p.Name).ToList();
+
+        module.Should().Equal("Value", "Label");
+        stored.Should().Equal(module);
+    }
+
+    [Fact]
     public void A_screen_action_has_the_properties_of_a_module_action_and_then_its_kind_and_target()
     {
         var module = typeof(ModuleScreenActionSummary).GetProperties().Select(p => p.Name).ToList();
@@ -48,5 +68,18 @@ public class ScreenContractPinTests
 
         module.Should().NotBeEmpty();
         stored.Should().Equal([.. module, "Kind", "Target"]);
+    }
+
+    [Fact]
+    public void A_stored_parameter_and_link_have_the_properties_of_a_module_parameter_and_link()
+    {
+        static List<string> Names(Type type) => type.GetProperties().Select(p => p.Name).ToList();
+
+        Names(typeof(ScreenParameterResponse)).Should().Equal(Names(typeof(ModuleScreenParameterSummary)))
+            .And.Equal("Name", "Type", "Label", "Default", "Required", "Choices", "ChoicesRoute");
+        Names(typeof(ScreenLinkResponse)).Should().Equal(Names(typeof(ModuleScreenLinkSummary)))
+            .And.Equal("Name", "Label", "Screen", "Values");
+        Names(typeof(ScreenLinkValueResponse)).Should().Equal(Names(typeof(ModuleScreenLinkValueSummary)))
+            .And.Equal("Target", "Field");
     }
 }

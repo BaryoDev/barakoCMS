@@ -56,6 +56,10 @@ public sealed class ImportModule : IBarakoModule
             .Duplicate(x => x.SizeBytes, pgType: "bigint", configure: PerTenantColumnIndex("mt_doc_import_stored_sheets_idx_size_bytes_tenant"))
             // The owner's own sheets, newest first, which is what the per owner limit evicts from.
             .Index(x => new { x.OwnerUserId, x.CreatedAt }, PerTenantIndex("mt_doc_import_stored_sheets_idx_owner_created_at_tenant"));
+
+        schema.TenantExport<ImportJob>(TenantExportMode.Include);
+        schema.TenantExport<StoredSheet>(TenantExportMode.Exclude,
+            "an uploaded sheet kept for a day so an import can read it. It expires on its own and is the person's file, not the tenant's content");
     }
 
     private static Action<Marten.Schema.DocumentIndex> PerTenantColumnIndex(string name) => idx =>

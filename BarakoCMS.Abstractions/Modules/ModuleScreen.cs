@@ -103,6 +103,19 @@ public sealed record ModuleScreen(string Kind, string Slug, string Title, string
     /// fields, of a numeric type.
     /// </summary>
     public IReadOnlyList<string> TotalsFields { get; init; } = [];
+
+    /// <summary>
+    /// Values a person sets before the screen loads, sent to <see cref="Route"/> as query string
+    /// values, at most 8. Not on a <c>form</c> or a screen with a <see cref="ContentType"/> source.
+    /// See <see cref="ModuleScreenParameter"/>.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenParameter> Parameters { get; init; } = [];
+
+    /// <summary>
+    /// Controls on each row that open another screen of the module, at most 10. Only on a <c>list</c>
+    /// or a <c>table</c>. See <see cref="ModuleScreenLink"/>.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenLink> Links { get; init; } = [];
 }
 
 /// <summary>One series a chart plots: a numeric field of the route's rows.</summary>
@@ -132,7 +145,16 @@ public static class ModuleScreenChartType
 /// <c>int</c>, <c>money</c> or <c>datetime</c>). An unknown name drops the screen.
 /// </param>
 /// <param name="Label">A heading for the field, 1 to 60 characters after trimming, or null to use the name.</param>
-public sealed record ModuleScreenField(string Name, string Type, string? Label = null);
+public sealed record ModuleScreenField(string Name, string Type, string? Label = null)
+{
+    /// <summary>
+    /// A closed list of value and label pairs the console shows in place of the raw value of a cell,
+    /// and offers as the choices of a form field. Empty by default. Only on a field of type
+    /// <c>string</c>, <c>int</c> or <c>choice</c>, and not on a field a chart plots or a table totals.
+    /// See <see cref="ModuleScreenOption"/> for the limits.
+    /// </summary>
+    public IReadOnlyList<ModuleScreenOption> Options { get; init; } = [];
+}
 
 /// <summary>What a person can do from a screen: one call to an endpoint the module serves.</summary>
 /// <param name="Name">Lowercase letters, digits and hyphens, 1 to 40 characters. Unique within the screen.</param>

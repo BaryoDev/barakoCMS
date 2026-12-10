@@ -56,8 +56,16 @@ not move. A console draws each card from its route and hides it on 401, 403, 404
 
 `screens` lists the console screens the module declared and core accepted, and only those whose
 `capability` the calling user holds, ordered by `order`. Each has `kind` (`list`, `form`, `detail`, `chart` or `table`),
-`slug`, `title`, `contentType` or `route` (the other is null), `fields` (`name`, `type`, `label`),
-`actions` (`name`, `label`, `method`, `path`) and `order`. A field `type` is the field type registry's
+`slug`, `title`, `contentType` or `route` (the other is null), `fields` (`name`, `type`, `label`,
+`options`), `actions` (`name`, `label`, `method`, `path`), `order`, the chart and table members
+(`chartType`, `xField`, `series`, `totalsFields`), `links` and `parameters`. `options` is a closed
+list of `value` and `label` that a field carries, empty when it has none. `links` are controls on each
+row that open another screen of the module: `name`, `label`, `screen` and `values` (`target`, `field`),
+and a link to a screen the caller can not see is left out. `parameters` are values a person sets before
+the screen loads and the console sends to its `route` as query string values: `name`, `type` (`string`,
+`int`, `date` or `bool`), `label`, `default`, `required`, `choices` (`value`, `label`) and
+`choicesRoute`. All of them are empty or null when the module declares none. See
+[MODULES.md](../MODULES.md) for the rules. A field `type` is the field type registry's
 canonical spelling, not necessarily what the module wrote. The array is sorted by the declared order,
 and `order` is renumbered 0 to n-1 among the screens this caller sees, so a gap does not show that a
 screen was left out. The capability itself is not returned. It is

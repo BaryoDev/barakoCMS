@@ -56,6 +56,7 @@ internal static class CoreTenantDocuments
         // Kept for one release by the webhook delivery move, and not mapped, so an erase would miss it.
         // Absent on a database that was never moved, or once the table is dropped, which is not an error.
         catalog.IncludeTenantColumnTableSet(KeptDeliveriesTablePrefix, "tenant_id");
+        CoreTenantExportPolicies.Declare(catalog);
     }
 
     /// <summary>
