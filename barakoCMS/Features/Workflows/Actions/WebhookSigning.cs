@@ -39,9 +39,11 @@ internal static class WebhookSigning
     public const string TenantHeader = "X-Barako-Tenant";
 
     /// <summary>
-    /// Set true to let a Webhook with a Secret post to an <c>http://</c> URL. Off by default: a
-    /// signed body over cleartext hands a network observer the payload and a signature it can replay
-    /// inside the receiver's tolerance window. A lab talking to a loopback receiver is what it is for.
+    /// Set true to let a Webhook or Publish with a Secret, or a Request, Webhook or Publish that resumes on a
+    /// callback, use an <c>http://</c> URL. Off by default: a signed body over cleartext hands a network
+    /// observer the payload and a signature it can replay inside the receiver's tolerance window, and a
+    /// callback address over cleartext hands it the bearer id. A lab talking to a loopback receiver is
+    /// what it is for.
     /// </summary>
     public const string AllowInsecureSignedUrlsKey = "Webhooks:AllowInsecureSignedUrls";
 
@@ -52,10 +54,30 @@ internal static class WebhookSigning
     public const string InsecureSignedUrlReason =
         "A Webhook with a Secret must use an https URL. Set " + AllowInsecureSignedUrlsKey + " to true to allow http.";
 
-    /// <summary>True when the delivery would be signed over cleartext and the deployment has not opted in.</summary>
-    public static bool IsInsecureSignedUrl(string? url, IReadOnlyDictionary<string, string> parameters, bool allowInsecure)
+    /// <summary>
+    /// The reason a step that resumes on a callback is refused an http URL. The one-time address is a bearer
+    /// secret and the step puts it in what it sends, so it may not go over cleartext.
+    /// </summary>
+    public const string InsecureCallbackUrlReason =
+        "A step that resumes on a callback sends a one-time address, so it must use an https URL. Set "
+        + AllowInsecureSignedUrlsKey + " to true to allow http.";
+
+    /// <summary>The reason text for a refused http URL, by what the delivery carries.</summary>
+    public static string InsecureReason(bool carriesCallback) =>
+        carriesCallback ? InsecureCallbackUrlReason : InsecureSignedUrlReason;
+
+    /// <summary>
+    /// True when the delivery would carry a signature, or the one-time address of a step that resumes on a
+    /// callback (<paramref name="carriesCallback"/>), over cleartext and the deployment has not opted in.
+    /// </summary>
+    public static bool IsInsecureSignedUrl(
+        string? url, IReadOnlyDictionary<string, string> parameters, bool allowInsecure, bool carriesCallback = false)
     {
-        if (allowInsecure || !HasSecret(parameters)) return false;
+        if (allowInsecure || (!carriesCallback && !HasSecret(parameters)))
+        {
+            return false;
+        }
+
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp;
     }
 

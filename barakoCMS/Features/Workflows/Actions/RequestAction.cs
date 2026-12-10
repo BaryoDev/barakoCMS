@@ -2,6 +2,7 @@ using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Models;
 using Marten;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace barakoCMS.Features.Workflows.Actions;
@@ -40,7 +41,8 @@ internal sealed class RequestAction(
     IRequestComposer composer,
     IConnectorSender sender,
     ILogger<RequestAction> logger,
-    IServiceProvider? services = null) : IWorkflowAction
+    IServiceProvider? services = null,
+    IConfiguration? configuration = null) : IWorkflowAction
 {
     public string Type => "Request";
 
@@ -96,6 +98,15 @@ internal sealed class RequestAction(
             return WorkflowActionResult.PermanentFailure("The request composer in use cannot compose a callback address.");
         }
 
+        // The one-time address is a bearer secret, so it does not go over cleartext. Checked on the address
+        // as composed, since the base URL and the path may both be templated or stored before the rule.
+        var cleartext = composed.Ok && WebhookSigning.IsInsecureSignedUrl(
+            composed.Url, parameters, WebhookSigning.AllowsInsecureSignedUrls(configuration), carriesCallback: handoff is not null);
+        if (cleartext)
+        {
+            composed = ComposedRequest.Refused(WebhookSigning.InsecureCallbackUrlReason);
+        }
+
         // The sender this host registers also writes the delivery row, for a refusal too, since
         // "did it fire" is asked of a request that was never sent as often as of one that was. A
         // sender a host put in its place is not asked to send a request that was refused.
@@ -110,14 +121,7 @@ internal sealed class RequestAction(
 
         if (!composed.Ok)
         {
-            logger.LogWarning("Request '{Slug}' was refused before sending: {Reason}", slug, composed.Refusal);
-
-            if (recording is not null)
-            {
-                await recording.SendAsync(connector!, composed, definition!.Success, definition.SuccessJsonPath, delivery, ct);
-            }
-
-            return WorkflowActionResult.Failure(composed.Refusal!);
+            return await RefuseAsync(slug, connector!, definition!, composed, delivery, recording, cleartext, ct);
         }
 
         if (capture is not null && recording is null)
@@ -135,6 +139,23 @@ internal sealed class RequestAction(
         var outcome = ToActionResult(slug, capture, result);
 
         return handoff is not null && outcome.Succeeded ? WorkflowActionResult.Park(CallbackSteps.WaitFor(handoff)) : outcome;
+    }
+
+    /// <summary>Records and reports a request that was refused before it was sent.</summary>
+    private async Task<WorkflowActionResult> RefuseAsync(
+        string slug, Connector connector, RequestDefinition definition, ComposedRequest composed, ConnectorDeliveryContext delivery,
+        IConnectorDeliverySender? recording, bool cleartext, CancellationToken ct)
+    {
+        logger.LogWarning("Request '{Slug}' was refused before sending: {Reason}", slug, composed.Refusal);
+
+        if (recording is not null)
+        {
+            await recording.SendAsync(connector, composed, definition.Success, definition.SuccessJsonPath, delivery, ct);
+        }
+
+        return cleartext
+            ? WorkflowActionResult.PermanentFailure(composed.Refusal!)
+            : WorkflowActionResult.Failure(composed.Refusal!);
     }
 
     /// <summary>The request as composed, or null when a callback address is wanted and the composer cannot place one.</summary>

@@ -180,6 +180,34 @@ internal sealed partial class KeyRing
     }
 
     /// <summary>
+    /// For each key a value of this class may have been made under, a key of its own for one purpose, the
+    /// current key's first. The key material is never used as it is: each is run through HKDF with the
+    /// purpose as its context, so what the ring encrypts with and what it derives with are different keys.
+    /// </summary>
+    /// <remarks>
+    /// Every key in the ring is returned, the old ones too, so a value derived under a key that has since
+    /// been rotated out of "current" can still be checked. Empty when no key is configured.
+    /// </remarks>
+    public IReadOnlyList<byte[]> DerivedKeys(string purpose)
+    {
+        var info = System.Text.Encoding.UTF8.GetBytes(purpose);
+        var derived = new List<byte[]>();
+
+        foreach (var material in (_currentKey is null ? [] : new[] { _currentKey }).Concat(_unkeyedCandidates))
+        {
+            var key = HKDF.DeriveKey(HashAlgorithmName.SHA256, material, DerivedKeyLength, salt: null, info: info);
+            if (!derived.Any(known => CryptographicOperations.FixedTimeEquals(known, key)))
+            {
+                derived.Add(key);
+            }
+        }
+
+        return derived;
+    }
+
+    private const int DerivedKeyLength = 32;
+
+    /// <summary>
     /// Whether a value is already written the way a new write would be, so re-wrapping it changes
     /// nothing. Says nothing about whether it opens.
     /// </summary>
