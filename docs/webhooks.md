@@ -40,6 +40,10 @@ A `Deleted` delivery is about an entry that no longer exists, so its body is `ev
 `contentId` and `contentType` only. There is no `status`, `data`, `createdAt` or `updatedAt` to
 send.
 
+A step with `ResumeOn: callback` adds one more field, `callback: { url, id }`, at the end of the body, and changes
+nothing else. It is described in `docs/workflow-runs.md`, under "A `Webhook` step". The delivery log never holds the
+id or the url.
+
 ### One receiver, several tenants
 
 A receiver that serves more than one tenant behind the same secret has to check `tenant`. The

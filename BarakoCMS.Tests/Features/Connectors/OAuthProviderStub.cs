@@ -11,7 +11,8 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Connectors;
 
-internal sealed record ProviderCall(string Host, string Path, string? Authorization, string? Body);
+internal sealed record ProviderCall(
+    string Host, string Path, string? Authorization, string? Body, IReadOnlyDictionary<string, string>? Headers = null);
 
 /// <summary>
 /// Stands in for the primary handler of the ExternalApi client, so a token request and the call it
@@ -74,7 +75,8 @@ internal sealed class OAuthProviderStub : HttpMessageHandler
             request.RequestUri!.IdnHost,
             request.RequestUri.AbsolutePath,
             request.Headers.Authorization?.ToString(),
-            request.Content is null ? null : await request.Content.ReadAsStringAsync(ct));
+            request.Content is null ? null : await request.Content.ReadAsStringAsync(ct),
+            request.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase));
 
         if (!Routes.TryGetValue(call.Host, out var answer)) return new HttpResponseMessage(HttpStatusCode.NotFound);
 

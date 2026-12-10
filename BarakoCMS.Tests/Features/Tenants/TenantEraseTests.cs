@@ -988,11 +988,20 @@ public class TenantEraseTests : IAsyncLifetime
         (await client.PostAsync($"/api/tenants/{slug}/domains/{slug}.erase.test/verify", null, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // Every page, not the first one: the suite shares a database, and once it holds more than a
+    // page of tenants the one under test can sit on a later page.
     private async Task<(List<string> Slugs, int Total)> ListedAsync(HttpClient client)
     {
-        var response = await client.GetAsync("/api/tenants?pageSize=100", Ct);
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        return ([.. body.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("slug").GetString()!)], body.GetProperty("totalItems").GetInt32());
+        var slugs = new List<string>();
+        for (var page = 1; ; page++)
+        {
+            var response = await client.GetAsync($"/api/tenants?pageSize=100&page={page}", Ct);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+            var items = body.GetProperty("items");
+            slugs.AddRange(items.EnumerateArray().Select(i => i.GetProperty("slug").GetString()!));
+            var total = body.GetProperty("totalItems").GetInt32();
+            if (items.GetArrayLength() == 0 || slugs.Count >= total) return (slugs, total);
+        }
     }
 }

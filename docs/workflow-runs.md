@@ -426,6 +426,8 @@ cancel answers 409 and can be sent again for what is left.
 
 A `Wait` step parks the run until an entry reaches a lifecycle state, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
 
+A `Webhook` step can do the same, with the address in its body: see [A `Webhook` step](#a-webhook-step).
+
 ```json
 { "Type": "Wait", "Parameters": {
     "Until": "EntryState", "State": "Approved", "Timeout": "48h",
@@ -593,7 +595,35 @@ Bounds:
 | 120 callbacks a minute for each caller address and bucket (`workflow-callback`, fixed) | The route | 429. The tenant in the address falls into one of 64 buckets, and a value that is not shaped like a tenant into a 65th of its own (a single-tenant deployment has one key). A caller that varies the slug gets at most 65 times the limit, not an unbounded number. |
 | Body 64 KB, 20 outputs of 2000 characters | The route | As in the table above. |
 
-A `Request` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
+A `Request` step sends the runner's `Idempotency-Key` unchanged, even with `ResumeOn`, so after a retry the key is the same and the address is new. A receiver of a `Request` that dedupes on the key and not on the address it was given can keep the voided address and leave the run waiting to its deadline. Dedupe on the address, or take the key as per attempt; making the `Request` key follow the address is a separate change.
+
+A `Request` or `Webhook` that resumes on a callback cannot be the undo of another step, and cannot be inside a `Conditional` branch, an `OnTimeout` or a `Decision` branch, since a branch cannot park. Both are refused at save. The wait and its hash are removed with the run when `WorkflowRunRetentionService` removes it, and a callback for a removed run answers 404.
+
+### A `Webhook` step
+
+A `Webhook` step takes the same `ResumeOn`, `Timeout` and `OnTimeout`, with the same rules at save and the same route, answers, bounds and wait as a `Request` step:
+
+```json
+{ "Type": "Webhook", "Parameters": {
+    "Url": "https://example.com/hook", "Secret": "a shared secret",
+    "ResumeOn": "callback", "Timeout": "24h" } }
+```
+
+A webhook has no request definition to place the address in, so the step adds it to the body it already sends. The default JSON body gains one field, last:
+
+```json
+{ "event": "Published", "tenant": "default", "contentId": "...", "contentType": "ticket", "status": "Published",
+  "data": {}, "createdAt": "...", "updatedAt": "...",
+  "callback": { "url": "https://cms.example.com/api/workflow-callbacks/default/<id>", "id": "<id>" } }
+```
+
+The body is signed as usual, so a receiver that checks `X-Barako-Signature` reads `callback` from the bytes it verified. The address is in the body and nowhere else: no header carries it, and there is no body parameter to move it. A deleted or erased entry carries the field too, after `contentType`.
+
+- **Nothing changes without `ResumeOn`.** The body and the headers are the ones a `Webhook` has always sent, byte for byte, with no `callback` field.
+- **No outputs.** A webhook declares no paths to read, so the callback body is not read and the run resumes with none. Post `{}`. A `Request` step is the one that reads outputs.
+- **A 2xx parks the run.** Any other answer fails the step as a webhook does today, drops the wait and voids the address, and a retry sends again with a new one.
+- **A new address goes with a new `Idempotency-Key`.** A webhook sends the runner's key, which is the same on every retry of a step. With `ResumeOn` the key is the runner's key, a hyphen and 16 hex characters of a digest of the address's hash, so a retry that mints a new address sends a new key. Tries inside one attempt carry one address and one key. A receiver that dedupes on the key then does not keep an address a retry voided. The digest is not the stored hash.
+- **The address stays out of every record.** The delivery row (`GET /api/webhook-deliveries`) holds no body, and its recorded request headers and its stored response body are scrubbed of the id and the url, as written, with the slashes escaped, or URL-encoded, even when the receiver echoes them back in its answer. Neither is logged.
 
 ## Watching the runner
 

@@ -137,6 +137,7 @@ public class OpenApiTagTests
             "Redirects",
             "Requests",
             "Roles",
+            "Screens",
             "Seo",
             "ServicePrincipals",
             "Sessions",

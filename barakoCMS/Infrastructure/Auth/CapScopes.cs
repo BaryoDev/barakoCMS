@@ -32,6 +32,7 @@ internal static class CapScopes
         SystemCapabilities.ManageStations,
         SystemCapabilities.ManageConfig,
         SystemCapabilities.ManageConnectors,
+        SystemCapabilities.ManageScreens,
     };
 
     public static bool IsDenied(string capability) =>

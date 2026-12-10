@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.10.1] - 2026-12-10
+
+This is a security release. It carries two fixes and nothing else. The API contract version stays at 16 (`ApiContract.Version`), the delivery contract at 10 and the module contract at 1. There are no migrations. Only the core, the contract package, the testing package and the template package change version.
+
+### Security
+
+- **A denial of service advisory in `Microsoft.Bcl.Cryptography` is closed.** The package came in through `Microsoft.IdentityModel.Tokens` at 10.0.2. It is pinned to 10.0.16 in `Directory.Packages.props`, the version that fixes GHSA-jhxf-6qff-p2jg (High).
+- **The 5.10.0 images ran .NET 10.0.15, which carries the same advisory.** The `barako-cms` and `barako-cms-decaf` images of this release are built on the .NET 10.0.16 runtime and the 10.0.405 SDK. `Dockerfile` and `Dockerfile.suite` pin both by digest, on the same tags as before.
+
 ## [5.10.0] - 2026-11-24
 
 This release lets a module declare small console cards, each with an optional refresh button. It also fixes a 500 when a save loses a race on several documents, and moves the pinned Postgres, pgvector and Caddy images in the shipped compose and Kubernetes files past known CVEs. Every module package moves up one patch version because it now builds against core 5.10. The API contract version stays at 16 (`ApiContract.Version`), the delivery contract at 10 and the module contract at 1. There are no migrations.

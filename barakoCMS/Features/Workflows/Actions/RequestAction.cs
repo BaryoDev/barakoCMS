@@ -46,14 +46,10 @@ internal sealed class RequestAction(
 
     public bool HonoursIdempotencyKey => true;
 
-    /// <summary>What a step that resumes on a callback says when it is run outside a run's own steps.</summary>
-    internal const string OnlyInARun =
-        "A Request that resumes on a callback runs only as a step of a run, not inside another step or for a collection sync.";
-
     public Task<WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
-        CallbackAttempts.NamesResumeOn(Type, parameters)
-            ? Task.FromResult(WorkflowActionResult.PermanentFailure(OnlyInARun))
+        CallbackSteps.RefuseOutsideARun(Type, parameters) is { } refused
+            ? Task.FromResult(refused)
             : SendAsync(parameters, content, null, ct);
 
     public async Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
@@ -65,19 +61,12 @@ internal sealed class RequestAction(
             return await SendAsync(parameters, context.Content, null, ct);
         }
 
-        if (!CallbackAttempts.WantsCallback(Type, parameters))
+        if (await CallbackSteps.PrepareToSendAsync(Type, context, services, ct) is { } result)
         {
-            return WorkflowActionResult.PermanentFailure($"{CallbackAttempts.ResumeOnParameter} must be '{CallbackAttempts.CallbackValue}'.");
+            return result;
         }
 
-        if (context.Resumed is { } why)
-        {
-            return await FinishAsync(context, why, ct);
-        }
-
-        return context.Callback is { } handoff
-            ? await SendAsync(parameters, context.Content, handoff, ct)
-            : WorkflowActionResult.PermanentFailure(OnlyInARun);
+        return await SendAsync(parameters, context.Content, context.Callback, ct);
     }
 
     private async Task<WorkflowActionResult> SendAsync(
@@ -116,7 +105,7 @@ internal sealed class RequestAction(
         var delivery = ConnectorDeliveryContext.From(slug, parameters) with
         {
             Capture = capture,
-            Secrets = handoff is null ? null : [handoff.Id, handoff.Url],
+            Secrets = handoff is null ? null : CallbackAttempts.Secrets(handoff),
         };
 
         if (!composed.Ok)
@@ -145,17 +134,8 @@ internal sealed class RequestAction(
 
         var outcome = ToActionResult(slug, capture, result);
 
-        return handoff is not null && outcome.Succeeded ? WorkflowActionResult.Park(WaitFor(handoff)) : outcome;
+        return handoff is not null && outcome.Succeeded ? WorkflowActionResult.Park(CallbackSteps.WaitFor(handoff)) : outcome;
     }
-
-    /// <summary>The wait of a step that sent its request and now waits for the callback.</summary>
-    private static WorkflowWait WaitFor(CallbackHandoff handoff) => new()
-    {
-        Kind = WorkflowWait.CallbackKind,
-        Key = handoff.Hash,
-        Description = "A callback from the service this step sent its request to.",
-        Deadline = handoff.ExpiresAt,
-    };
 
     /// <summary>The request as composed, or null when a callback address is wanted and the composer cannot place one.</summary>
     private async Task<ComposedRequest?> ComposeAsync(
@@ -166,36 +146,6 @@ internal sealed class RequestAction(
             : composer is ICallbackRequestComposer withCallback
                 ? await withCallback.ComposeAsync(definition, connector, content, idempotencyKey, handoff, ct)
                 : null;
-
-    /// <summary>The second half of a step that waited: the callback's values, or what the deadline asks for.</summary>
-    private async Task<WorkflowActionResult> FinishAsync(WorkflowContext context, WorkflowResume why, CancellationToken ct)
-    {
-        if (why == WorkflowResume.ConditionMet)
-        {
-            return context.Wait?.Received is { Count: > 0 } received
-                ? WorkflowActionResult.Success(received)
-                : WorkflowActionResult.Success();
-        }
-
-        var branch = CallbackAttempts.Option(context.Parameters, CallbackAttempts.OnTimeoutParameter);
-        if (string.IsNullOrWhiteSpace(branch))
-        {
-            return WorkflowActionResult.PermanentFailure("The callback did not arrive before the deadline.");
-        }
-
-        if (services is null)
-        {
-            return WorkflowActionResult.PermanentFailure("The OnTimeout steps cannot run here.");
-        }
-
-        var conditional = new ConditionalAction(services, services.GetRequiredService<ILogger<ConditionalAction>>());
-        var ran = await conditional.RunBranchAsync(
-            context.Parameters, context.Content, ConditionalAction.TimeoutBranch, branch, context, ct);
-
-        return ran.Succeeded
-            ? WorkflowActionResult.Success() with { Note = $"The callback did not arrive before the deadline. {ran.Note}".Trim() }
-            : ran;
-    }
 
     private static WorkflowActionResult ToActionResult(string slug, ResponseCapture? capture, ConnectorCallResult result)
     {
