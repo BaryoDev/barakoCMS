@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using barakoCMS.Core.Validation;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Auth.Mfa;
 using barakoCMS.Models;
 using barakoCMS.Modules;
 using BarakoCMS.FeatureFlags;
@@ -91,7 +92,6 @@ public class ModuleScreensRouteTests
                         },
                         new ModuleCatalogueEntry(Bravo, 0, Enabled: true)
                         {
-                            ConsoleRoutePrefix = "/api/bravo",
                             Screens = [ListScreen("notes", ViewScreens)],
                         },
                         new ModuleCatalogueEntry(Hidden, 0, Enabled: true)
@@ -333,13 +333,76 @@ public class ModuleScreensRouteTests
     }
 
     [Fact]
-    public async Task The_answer_is_sent_no_store()
+    public async Task The_answer_is_sent_no_store_whatever_the_status()
     {
-        var response = await (await ViewerAsync()).GetAsync(Route, TestContext.Current.CancellationToken);
+        var served = await (await ViewerAsync()).GetAsync(Route, TestContext.Current.CancellationToken);
+        var refused = await Host().CreateClient().GetAsync(Route, TestContext.Current.CancellationToken);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Headers.CacheControl.Should().NotBeNull();
-        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        served.StatusCode.Should().Be(HttpStatusCode.OK);
+        refused.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        foreach (var response in new[] { served, refused })
+        {
+            response.Headers.CacheControl.Should().NotBeNull();
+            response.Headers.CacheControl!.NoStore.Should().BeTrue($"the {(int)response.StatusCode} answer is not stored");
+        }
+    }
+
+    [Fact]
+    public async Task A_sort_order_that_is_given_is_ignored_and_the_modules_stay_sorted_by_name()
+    {
+        var client = await ManagerAsync();
+
+        var plain = await ItemsAsync(await client.GetAsync(Route, TestContext.Current.CancellationToken));
+        var desc = await ItemsAsync(await client.GetAsync($"{Route}?sortOrder=desc", TestContext.Current.CancellationToken));
+
+        plain.Should().HaveCountGreaterThan(1);
+        Names(desc).Should().Equal(Names(plain));
+        Names(desc).Should().Equal([Hidden, Wide, Zulu, Bravo]);
+    }
+
+    [Fact]
+    public async Task A_visible_module_with_no_route_prefix_is_listed_with_a_null_prefix()
+    {
+        var items = await ItemsAsync(await (await ViewerAsync()).GetAsync(Route, TestContext.Current.CancellationToken));
+
+        var bravo = Item(items, Bravo);
+        bravo.GetProperty("consoleRoutePrefix").ValueKind.Should().Be(JsonValueKind.Null);
+        Slugs(bravo).Should().Equal("notes");
+        Item(items, Zulu).GetProperty("consoleRoutePrefix").GetString().Should().Be("/api/zulu", "the control: a module that declares one still reports it");
+    }
+
+    [Fact]
+    public async Task A_page_past_the_end_answers_200_with_no_items_and_the_same_total()
+    {
+        var client = await ManagerAsync();
+
+        var first = JsonDocument.Parse(await (await client.GetAsync(Route, TestContext.Current.CancellationToken)).Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
+        var past = await client.GetAsync($"{Route}?page=50", TestContext.Current.CancellationToken);
+
+        past.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonDocument.Parse(await past.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
+        first.GetProperty("totalItems").GetInt32().Should().BeGreaterThan(0);
+        body.GetProperty("items").GetArrayLength().Should().Be(0);
+        body.GetProperty("totalItems").GetInt32().Should().Be(first.GetProperty("totalItems").GetInt32());
+        body.GetProperty("hasNextPage").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_token_that_still_has_to_enroll_in_MFA_is_refused()
+    {
+        var (userId, roleName) = await _callers.UserWithCapabilitiesAsync(ViewScreens);
+        var enrolling = Host().CreateClient();
+        enrolling.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(
+            roles: [roleName], userId: userId.ToString(),
+            additionalClaims: new Dictionary<string, string> { [MfaEnrollment.Claim] = "required" }));
+        var control = _callers.ClientOf(Host(), userId, roleName);
+
+        var refused = await enrolling.GetAsync(Route, TestContext.Current.CancellationToken);
+        var served = await control.GetAsync(Route, TestContext.Current.CancellationToken);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        refused.Headers.Contains(MfaEnrollment.Header).Should().BeTrue();
+        served.StatusCode.Should().Be(HttpStatusCode.OK, "the control: the same person with a full token is served");
     }
 
     [Fact]

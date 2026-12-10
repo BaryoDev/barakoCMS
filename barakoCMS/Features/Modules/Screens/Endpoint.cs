@@ -18,8 +18,9 @@ namespace barakoCMS.Features.Modules.Screens;
 ///
 /// No capability and no role. An API key is refused by <see cref="barakoCMS.Infrastructure.Auth.ApiKeyScopeProcessor"/>,
 /// as on every route outside the content API, because the route carries no capability a key scope
-/// could grant. The answer differs by caller and a grant can be taken away, so it is sent
-/// <c>Cache-Control: no-store</c>.
+/// could grant. The answer differs by caller and a grant can be taken away, so every response on the
+/// route is sent <c>Cache-Control: no-store</c>, whatever the status, through
+/// <see cref="barakoCMS.Infrastructure.Security.SecurityHeaders.IsNoStorePath"/>.
 /// </remarks>
 internal sealed class Endpoint(ModuleCatalogue catalogue, ModuleScreenAccess access)
     : Endpoint<ModuleScreensRequest, PaginatedResponse<ModuleScreensEntry>>
@@ -35,8 +36,6 @@ internal sealed class Endpoint(ModuleCatalogue catalogue, ModuleScreenAccess acc
 
     public override async Task HandleAsync(ModuleScreensRequest req, CancellationToken ct)
     {
-        HttpContext.Response.Headers.CacheControl = "no-store";
-
         var entries = new List<ModuleScreensEntry>();
         foreach (var entry in catalogue.Entries)
         {

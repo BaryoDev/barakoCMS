@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests;
 /// </summary>
 public class ModuleScreenAccessTests
 {
-    private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static ModuleCatalogueEntry Entry(string name, bool enabled, params string[] capabilities) =>
         new(name, 0, enabled)
