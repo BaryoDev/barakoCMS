@@ -253,6 +253,9 @@ plus init properties:
 - `Order`: nav position, 0 or more, lower first. Ties keep declared order.
 - `ChartType`, `XField`, `Series`: the parameters of a `chart`. `TotalsFields`: the parameter of a
   `table`. See below. A screen of another kind that sets one is dropped.
+- `Parameters`: up to 8 values a person sets before a screen with a `Route` loads. `Links`: up to 10
+  controls on each row of a `list` or `table` that open another screen of the module. A field can
+  also carry `Options`, a closed list of values and labels. See "Parameters, links and options" below.
 
 What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
 least one field and either a `ContentType` to save to or at least one action. A `chart` or a `table`
@@ -292,6 +295,66 @@ or table with no `Route` (a `ContentType` source has no route to compute anythin
 the prefix, an unknown `ChartType`, a missing or unknown `XField`, a series or totals field that is
 not one of the fields or not numeric, or a totals field named twice, is dropped with a warning.
 
+**Parameters, links and options.** Three members let a screen take input and lead to another screen
+without free-form layout.
+
+- `Options` on a `ModuleScreenField(Name, Type, Label)`: a list of `ModuleScreenOption(Value, Label)`.
+  The console shows the label in place of the raw value of a cell, and offers the options as the choices
+  of a form field. Only on a `string`, `int` or `choice` field, and not on a field a chart plots or a
+  table totals (the `XField` of a chart may have them). At most 50 in a list and 200 in a screen, fields
+  and parameter choices together. A `Value` is 1 to 40 characters with no control or format
+  characters and is unique in its list. On an `int` field it is an integer without a plus sign or
+  leading zeros. The console matches the cell's JSON text to `Value` ordinal (`0` to `"0"`, `true` to
+  `"true"`), and a cell with no match shows its raw value. A `Label` is 1 to 60 characters of plain text.
+- `Parameters` on a screen: up to 8 of `ModuleScreenParameter(Name, Type, Label)` with `Default`,
+  `Required` and `Choices`. The console sends each as `name=value` in the query string of the screen's
+  `Route`, using the person's value or the `Default`, and leaves it out when it has neither. Allowed on
+  a screen with a `Route` that is not a `form`. `Type` is `string`, `int`, `date` or `bool`
+  (`ModuleScreenParameterType`). `Name` is a field name pattern, unique ignoring case, and never `page`,
+  `pageSize`, `sortOrder`, `sortBy`, `skip`, `take` or `access_token` (any case), nor a `{placeholder}`
+  of the route. A `Default` and every choice `Value` fit the type: `date` is a real day written
+  `yyyy-MM-dd`, `int` is base 10 with an optional minus and at most 9 digits, `bool` is `true` or
+  `false`, `string` starts with a letter or digit then letters, digits and `. _ : + -`, at most 40
+  characters. A default can not be "today": it is a literal, and a route that wants today answers a
+  missing value with today. `Choices` (at most 50, `string` or `int` only) must hold the `Default` when
+  both are set. `Required` is a hint that the console asks for a value before it calls the route, and
+  it is allowed with no `Default`.
+- `Links` on a `list` or `table`: up to 10 of `ModuleScreenLink(Name, Label, Screen)` with `Values`, up
+  to 50 of `ModuleScreenLinkValue(Target, Field)`. `Field` is a field of this screen, read from the row.
+  When `Screen` is a `form` of the same module, each `Target` is one of its fields and the form opens
+  filled from the row. With no values it opens blank, a "new" link. When `Screen` is any other kind,
+  each `Target` is one of its `Parameters` and the value is sent as that parameter. A `Screen` that is
+  not a kept screen of the module, or is the screen itself, or a `Target` the other screen does not
+  have, drops that link with a warning and the screen stays, since the cause may be a target dropped for
+  its own reason. A link is checked after every screen is validated, so declaration order does not
+  matter. No link value goes into a `{placeholder}` of a route.
+
+A link to a screen the caller can not see is left out of what that caller reads, on both routes, so the
+target's slug appears nowhere in their answer.
+
+**A route must answer a request with none of its parameters, with its own defaults.** An older console
+sends none, and a `Required` parameter must not make the route fail for it.
+
+**What a console must do with these values.** Core bounds only what the module declares. A value a
+person types, or a link carries from a row, is data. A console builds the query with a URL API that
+encodes the name and the value, puts it only in the query string of `Route` (never in the path, the host
+or a new URL), sends a link value only when it is a string, a number or a boolean of at most 200
+characters, and draws every value it shows as text. The route validates what it receives, since it is
+the module's code and the caller's own token reaches it. Form prefill is memory, not URL: a console must
+not put prefill values in a URL it logs or shares, since a row can hold an email address. Core can not
+enforce either rule.
+
+`ChoicesRoute` on a parameter names a GET route of the module in place of a fixed `Choices` list, for a
+list that is only known at run time (the sites a tenant added). It is allowed on a `string` or `int`
+parameter and not together with `Choices`. It follows the rules of a chart's `Route`: under the prefix,
+with no `{placeholder}`, no query string and no fragment. The route answers a JSON array of
+`{ "value": ..., "label": "..." }` and it answers at most 200 entries and only what the calling person
+may see, since the route is the module's code and core never calls it. A console shows at most the first
+200, treats every `value` as data (a string or number of at most 200 characters, encoded with a URL API)
+and every `label` as plain text, and shows a plain input for the parameter when the route answers an
+error or a shape it can not read. A `Default` is allowed and is not checked against that list. It is
+not counted in the 200 options of a screen.
+
 Override `ConsoleRoutePrefix` (for example `/api/reports`) to say where your own routes live. Every
 action `Path` and a screen `Route` must be at that prefix or under it. Core does not check that the
 prefix is yours, and does not list core's own routes to keep it away from them: a module is installed
@@ -305,8 +368,12 @@ ones whose capability the caller holds, in the order you declared with `Order`, 
 with none. The `order` in the answer is renumbered 0 to n-1 among the screens the caller sees, so a gap
 does not show that another screen exists. A field `Type` is returned in the field type registry's own
 spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xField`, `series` and
-`totalsFields` on every screen: null and empty lists for a kind that does not use them. Adding the
-members, the kinds and the chart and table parameters does not move `ModuleContract.Version`.
+`totalsFields`, `links` and `parameters` on every screen, and `options` on every field: null and empty
+lists for a screen that does not use them. Adding the members, the kinds, the chart and table
+parameters, and the options, parameters and links does not move `ModuleContract.Version`: they are
+init properties with a default on records, and no member of `IBarakoModule` changes. A module built
+against an older package keeps working and sends none of them. A module built against this package
+and run on an older core loses them silently, which the package floor on the module covers.
 Each module in the answer also has `consoleRoutePrefix`, the `ConsoleRoutePrefix` the module declared
 (`/api/feature-flags` for Feature Flags), so a console can scope a screen's actions to the module's own
 routes instead of guessing from the first path. It is null when the module declares none, when the

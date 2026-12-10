@@ -2,7 +2,10 @@
 
 A stored screen is a console screen an admin saves through the API, with no module code. It answers
 in the same JSON shape as a module screen in `GET /api/modules` (`kind`, `slug`, `title`,
-`contentType`, `route`, `fields`, `actions`, `order`), so one console renderer draws both.
+`contentType`, `route`, `fields`, `actions`, `order`), so one console renderer draws both. A stored
+screen answers the members a module screen has beyond those (`chartType`, `xField`, `series`,
+`totalsFields`, `links` and `parameters`, and `options` on each field) as null or empty, since it reads
+its rows from a content type. A field's options are not derived from the content type yet.
 
 Screens a module declares in code are not here. A signed-in caller reads those at
 `GET /api/modules/screens` ([module-inventory.md](module-inventory.md)), and a caller who may list
