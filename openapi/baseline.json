@@ -8,11 +8,169 @@
             "format": "int32",
             "type": "integer"
           },
+          "more": {
+            "description": "True when the type has more entries than one call indexes. POST /api/ai/reindex walks all of them.",
+            "type": "boolean"
+          },
           "skipped": {
             "format": "int32",
             "type": "integer"
           },
           "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSAIFeaturesIndexStatusRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSAIFeaturesIndexStatusResponse": {
+        "additionalProperties": false,
+        "description": "What the caller's tenant has indexed for one content type.",
+        "properties": {
+          "dimensions": {
+            "description": "The length of the vectors the host stores, Modules:AI:EmbeddingDimensions.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "entries": {
+            "description": "Published, Public entries of the type.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "indexed": {
+            "description": "Entries with a vector, by model. One item with a null model when the host stores no model.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSAIFeaturesIndexedModel"
+            },
+            "type": "array"
+          },
+          "job": {
+            "description": "The tenant's latest reindex job, whatever it covered, or null when it never ran one.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSAIFeaturesReindexJobResponse"
+              }
+            ]
+          },
+          "model": {
+            "description": "The embedding model the host is configured with.",
+            "type": "string"
+          },
+          "notIndexed": {
+            "description": "Entries with no vector at all.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "otherModel": {
+            "description": "Entries whose vector was made with another model than the configured one. Search of the type answers 409 until\nthey are indexed again. Always 0 when the host stores no model.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "ranking": {
+            "description": "database when search ranks in Postgres, application when it ranks the stored documents in memory.",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSAIFeaturesIndexedModel": {
+        "additionalProperties": false,
+        "description": "Entries of one type that have a vector, under one model.",
+        "properties": {
+          "changedSinceIndexed": {
+            "description": "Of those, entries edited after their vector was written. They are still ranked, by the old vector.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "entries": {
+            "description": "Published, Public entries with a vector under this model.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model the vectors were made with, or null when the host stores no model (it ranks the stored documents in the application).",
+            "nullable": true,
+            "type": "string"
+          },
+          "newestIndexedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "oldestIndexedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSAIFeaturesReindexJobRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSAIFeaturesReindexJobResponse": {
+        "additionalProperties": false,
+        "description": "How far a reindex job got.",
+        "properties": {
+          "contentType": {
+            "description": "The content type the job was asked for, or null when it reindexes every type.",
+            "nullable": true,
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "indexed": {
+            "description": "Entries embedded and stored so far.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "joined": {
+            "description": "True when an earlier job of this tenant was still running and is the one answered.",
+            "type": "boolean"
+          },
+          "message": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "description": "The embedding model the host was configured with when the job started.",
+            "type": "string"
+          },
+          "skipped": {
+            "description": "Entries not stored: the backend gave no vector, or the entry stopped being visible first.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "Queued, Running, Completed or Failed.",
+            "type": "string"
+          },
+          "total": {
+            "description": "Published, Public entries the job was going to read when it started. A guide: entries made since are read too.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -57,6 +215,18 @@
           "truncated": {
             "description": "True when the type holds more embeddings than SemanticSearchScanLimit, so\nonly part of it was ranked and a better match may exist outside that part.",
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSAIFeaturesStartReindexRequest": {
+        "additionalProperties": false,
+        "description": "The body of POST /api/ai/reindex.",
+        "properties": {
+          "type": {
+            "description": "The content type to reindex. Leave it out to reindex every content type of the tenant.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -17701,6 +17871,44 @@
       }
     },
     "/api/ai/index/{type}": {
+      "get": {
+        "description": "Counts only entries that are Published and Public now, since those are the ones search can return. It reads the\ncaller's tenant and nothing else. With the vectors table it counts rows and says the model of each. Without it\nthe host ranks the stored documents, which carry no model, so it counts those and leaves the model null.",
+        "operationId": "BarakoCMSAIFeaturesIndexStatusEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSAIFeaturesIndexStatusResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/ai/index/{type}: what the caller's tenant has indexed for one content type, under which model, and how\nold it is, with the tenant's latest reindex job.",
+        "tags": [
+          "AI"
+        ]
+      },
       "post": {
         "operationId": "BarakoCMSAIFeaturesIndexEndpoint",
         "parameters": [
@@ -17733,7 +17941,100 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/ai/index/{type} \u2014 (re)build the vector index for a content type in the current tenant.\nEmbeds each Published, document-Public entry from its Public fields only. Admin-only, since it drives\nthe embedding backend. Returns how many were indexed vs skipped (skips mean the backend was\nunreachable for that item).\nEach vector is written as a ContentEmbedding document and, when the database has pgvector, as\na row of the vectors table in the same save.",
+        "summary": "POST /api/ai/index/{type} \u2014 (re)build the vector index for a content type in the current tenant.\nEmbeds each Published, document-Public entry from its Public fields only, the first 500 by id. Admin-only,\nsince it drives the embedding backend. Returns how many were indexed vs skipped (skips mean the backend was\nunreachable for that item), and whether the type has more entries than that: POST /api/ai/reindex is\nthe route that walks every entry.\nEach vector is written as a ContentEmbedding document and, when the database has pgvector, as\na row of the vectors table in the same save.",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
+    "/api/ai/reindex": {
+      "post": {
+        "description": "Answers 202 with the job and a link to read it. The job walks entries by id in batches that each commit with their\ncursor, so it misses none and indexes none twice, and a stopped job goes on from where it stopped. One reindex runs\nper tenant: a request for what the running job already does is answered with that job (200, joined), and a\nrequest for anything else is refused with 409. It writes the same vectors as POST /api/ai/index/{type}, which\nstays as the quick form for the first 500 entries of a type.",
+        "operationId": "BarakoCMSAIFeaturesStartReindexEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSAIFeaturesStartReindexRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "StartReindexRequest",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSAIFeaturesReindexJobResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSAIFeaturesReindexJobResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/ai/reindex: index every Published, Public entry of one content type, or of every content type of the\ntenant, in the background.",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
+    "/api/ai/reindex/{id}": {
+      "get": {
+        "operationId": "BarakoCMSAIFeaturesReindexJobEndpoint",
+        "parameters": [
+          {
+            "description": "The id that POST /api/ai/reindex answered with.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSAIFeaturesReindexJobResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/ai/reindex/{id}: how far a reindex job got. An id that is unknown, not a guid, or another tenant's answers the same 404.",
         "tags": [
           "AI"
         ]
