@@ -32,6 +32,13 @@ internal static class CoreTenantDocuments
     /// </summary>
     internal const string AiVectorTablePrefix = "barako_ai_embedding_vectors_";
 
+    /// <summary>
+    /// The start of the name of the table <c>db-partition webhook-deliveries</c> keeps from before the
+    /// move (<c>mt_doc_webhook_deliveries_pre622</c>), which holds every tenant's deliveries as the
+    /// store no longer maps them. A test holds this equal to the name the move uses.
+    /// </summary>
+    internal const string KeptDeliveriesTablePrefix = "mt_doc_webhook_deliveries_pre";
+
     /// <param name="jobsOnWolverine">Whether durable work runs on Wolverine, which keeps queued payloads in its own tables.</param>
     public static void Declare(TenantDocumentCatalog catalog, bool jobsOnWolverine)
     {
@@ -45,6 +52,10 @@ internal static class CoreTenantDocuments
         // Made by the AI module at run time, so the store does not map them. Core lists them by name so
         // a tenant's count and erase reach vectors derived from its content, whether or not the module is on.
         catalog.IncludeTenantColumnTableSet(AiVectorTablePrefix, "tenant_id");
+
+        // Kept for one release by the webhook delivery move, and not mapped, so an erase would miss it.
+        // Absent on a database that was never moved, or once the table is dropped, which is not an error.
+        catalog.IncludeTenantColumnTableSet(KeptDeliveriesTablePrefix, "tenant_id");
     }
 
     /// <summary>
