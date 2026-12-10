@@ -134,6 +134,9 @@ What the seeder does with it:
 both are written as entries for a signed-in caller, the way the content routes write them. Apply them
 afterwards with `POST /api/config/apply`, described in step 4.
 
+Stored console screens are not a config section yet, so a config file does not carry them. Save them
+with `POST /api/screens` after the first start ([screens.md](screens.md)).
+
 Several replicas starting on an empty database each run the seeder. More than one can apply the file
 at the same time: the apply converges, so a replica that finds the work done changes nothing, and one
 that loses a race on a unique name fails its seed and applies cleanly on its next start. Start one
