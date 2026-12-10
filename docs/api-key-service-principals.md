@@ -52,6 +52,8 @@ preview, workflow run and aggregate query run all accept it. The acting identity
 id is the principal id (no fake user is stored) and whose roles are the principal's tenant roles, so
 permission checks, `$createdBy` conditions and events use the principal's roles.
 
+A principal key follows the `readableFields` and `writableFields` on its roles' rules, as a user with those roles does. What it sees of Sensitive and Hidden fields is unchanged: Public only.
+
 Audit shows the principal: `ActorUserId` is the principal id and `ActorUsername` is `principal:<name>`.
 Created-by and modified-by on content hold the principal id.
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -681,6 +682,364 @@ public class ServicePrincipalTests
         {
             var res = await client.GetAsync(route, Ct);
             res.StatusCode.Should().BeOneOf([HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden], route);
+        }
+    }
+
+    // A type with a public slug, a title, a body and a Sensitive field, for the field rule tests.
+    // Stored on the tenant's own session: a definition kept on the default tenant is not found from
+    // another tenant, and a type nobody finds has no field rules to apply.
+    private async Task<string> FieldTypeAsync(string tenant)
+    {
+        var type = $"Sp{Guid.NewGuid():N}"[..12];
+        using var scope = _factory.Services.CreateScope();
+        await using var session = scope.ServiceProvider.GetRequiredService<IDocumentStore>().LightweightSession(tenant);
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(), Name = type, DisplayName = type,
+            Fields =
+            [
+                new FieldDefinition { Name = "Title", DisplayName = "Title", Type = "string" },
+                new FieldDefinition { Name = "Body", DisplayName = "Body", Type = "string" },
+                new FieldDefinition { Name = "Slug", DisplayName = "Slug", Type = "string" },
+                new FieldDefinition { Name = "Secret", DisplayName = "Secret", Type = "string", Sensitivity = SensitivityLevel.Sensitive },
+            ],
+        });
+        await session.SaveChangesAsync(Ct);
+        return type;
+    }
+
+    // A role with Create, Read and Update rules on the type, each carrying the field lists given.
+    private async Task<Role> FieldRoleAsync(
+        string tenant, string type, List<string>? readable = null, List<string>? writable = null, params string[] capabilities)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var role = new Role
+        {
+            Id = Guid.NewGuid(), Name = $"sp-fields-{Guid.NewGuid():N}"[..20], TenantSlug = tenant,
+            SystemCapabilities = capabilities.ToList(),
+            Permissions = [new ContentTypePermission
+            {
+                ContentTypeSlug = type,
+                Create = new PermissionRule { Enabled = true, WritableFields = writable },
+                Read = new PermissionRule { Enabled = true, ReadableFields = readable },
+                Update = new PermissionRule { Enabled = true, WritableFields = writable },
+                Delete = new PermissionRule { Enabled = false },
+            }],
+        };
+        session.Store(role);
+        await session.SaveChangesAsync(Ct);
+        return role;
+    }
+
+    // An entry with every field set, made through the API by a caller whose role has no field lists.
+    private async Task<Guid> SeedEntryAsync(string tenant, string type, string slug, string title = "the title", string body = "the body")
+    {
+        var role = await FieldRoleAsync(tenant, type, capabilities: SystemCapabilities.ViewSensitive);
+        var author = await StewardWithRolesAsync(tenant, role.Id);
+        var res = await author.Client.PostAsJsonAsync("/api/contents", new
+        {
+            contentType = type,
+            data = new Dictionary<string, object>
+            {
+                ["Title"] = title, ["Body"] = body, ["Slug"] = slug, ["Secret"] = "classified",
+            },
+        }, Ct);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
+        return (await res.Content.ReadFromJsonAsync<EntryId>(Ct))!.Id;
+    }
+
+    private static async Task<JsonElement> GetJsonAsync(HttpClient client, string url)
+    {
+        var res = await client.GetAsync(url, Ct);
+        var text = await res.Content.ReadAsStringAsync(Ct);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    private static List<string> FieldNames(JsonElement data) => data.EnumerateObject().Select(p => p.Name).ToList();
+
+    private static JsonElement RowOf(JsonElement list, Guid id)
+    {
+        var rows = list.GetProperty("items").EnumerateArray().ToList();
+        rows.Should().NotBeEmpty();
+        return rows.Single(r => r.GetProperty("id").GetGuid() == id).GetProperty("data");
+    }
+
+    // What a caller reads of one entry, on the list and on the id route.
+    private static async Task<(List<string> InList, List<string> ById)> ReadFieldsAsync(HttpClient client, string type, Guid id) =>
+    (
+        FieldNames(RowOf(await GetJsonAsync(client, $"/api/contents?contentType={type}"), id)),
+        FieldNames((await GetJsonAsync(client, $"/api/contents/{id}")).GetProperty("data"))
+    );
+
+    [Fact]
+    public async Task A_principal_key_reads_only_the_fields_its_roles_Read_rule_lists()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var id = await SeedEntryAsync(tenant, type, $"s-{Guid.NewGuid():N}"[..12]);
+        var role = await FieldRoleAsync(tenant, type, readable: ["Title"]);
+        var steward = await StewardWithRolesAsync(tenant, role.Id);
+        var principal = await CreatePrincipalAsync(steward, role.Id);
+        var key = await CreateKeyAsync(steward, principal.Id, "content:read");
+
+        var asUser = await ReadFieldsAsync(steward.Client, type, id);
+        asUser.InList.Should().Equal("Title");
+        asUser.ById.Should().Equal("Title");
+
+        var asPrincipal = await ReadFieldsAsync(KeyClient(key.Key, tenant), type, id);
+        asPrincipal.InList.Should().Equal("Title");
+        asPrincipal.ById.Should().Equal("Title");
+    }
+
+    [Fact]
+    public async Task A_principal_key_is_refused_a_write_outside_its_roles_WritableFields_like_a_user()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var id = await SeedEntryAsync(tenant, type, $"s-{Guid.NewGuid():N}"[..12]);
+        var role = await FieldRoleAsync(tenant, type, writable: ["Title"]);
+        var steward = await StewardWithRolesAsync(tenant, role.Id);
+        var principal = await CreatePrincipalAsync(steward, role.Id);
+        var key = await CreateKeyAsync(steward, principal.Id, "content:read", "content:write");
+        var client = KeyClient(key.Key, tenant);
+
+        var userBody = await steward.Client.PutAsJsonAsync($"/api/contents/{id}",
+            new { data = new Dictionary<string, object> { ["Body"] = "by the user" } }, Ct);
+        userBody.StatusCode.Should().Be(HttpStatusCode.Forbidden, await userBody.Content.ReadAsStringAsync(Ct));
+
+        var body = await client.PutAsJsonAsync($"/api/contents/{id}",
+            new { data = new Dictionary<string, object> { ["Body"] = "by the principal" } }, Ct);
+        body.StatusCode.Should().Be(HttpStatusCode.Forbidden, await body.Content.ReadAsStringAsync(Ct));
+
+        var title = await client.PutAsJsonAsync($"/api/contents/{id}",
+            new { data = new Dictionary<string, object> { ["Title"] = "by the principal" } }, Ct);
+        title.StatusCode.Should().Be(HttpStatusCode.OK, await title.Content.ReadAsStringAsync(Ct));
+    }
+
+    // What a caller reads of one entry on the slug route and in its history.
+    private static async Task<(List<string> BySlug, List<string> InHistory)> ReadMoreFieldsAsync(
+        HttpClient client, string type, string slug, Guid id)
+    {
+        var bySlug = await GetJsonAsync(client, $"/api/contents/by-slug/{type}/{slug}");
+        var history = await GetJsonAsync(client, $"/api/contents/{id}/history");
+        var versions = history.GetProperty("items").EnumerateArray().ToList();
+        versions.Should().NotBeEmpty();
+        var shown = versions
+            .Where(v => v.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object)
+            .SelectMany(v => FieldNames(v.GetProperty("data")))
+            .Distinct()
+            .ToList();
+        shown.Should().NotBeEmpty();
+        return (FieldNames(bySlug.GetProperty("data")), shown);
+    }
+
+    [Fact]
+    public async Task A_principal_key_gets_the_same_fields_as_a_user_on_the_slug_and_history_routes()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var slug = $"s-{Guid.NewGuid():N}"[..12];
+        var id = await SeedEntryAsync(tenant, type, slug);
+        var role = await FieldRoleAsync(tenant, type, readable: ["Title", "Slug"]);
+        var steward = await StewardWithRolesAsync(tenant, role.Id);
+        var principal = await CreatePrincipalAsync(steward, role.Id);
+        var key = await CreateKeyAsync(steward, principal.Id, "content:read");
+
+        var asUser = await ReadMoreFieldsAsync(steward.Client, type, slug, id);
+        asUser.BySlug.Should().BeEquivalentTo(["Title", "Slug"]);
+        asUser.InHistory.Should().BeEquivalentTo(["Title", "Slug"]);
+
+        var asPrincipal = await ReadMoreFieldsAsync(KeyClient(key.Key, tenant), type, slug, id);
+        asPrincipal.BySlug.Should().BeEquivalentTo(["Title", "Slug"]);
+        asPrincipal.InHistory.Should().BeEquivalentTo(["Title", "Slug"]);
+    }
+
+    [Fact]
+    public async Task A_key_owned_by_a_user_still_follows_that_users_field_rules()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var id = await SeedEntryAsync(tenant, type, $"s-{Guid.NewGuid():N}"[..12]);
+        var role = await FieldRoleAsync(tenant, type, readable: ["Title"]);
+        var viewer = await RoleAsync(tenant, [SystemCapabilities.ViewJobs]);
+        var steward = await StewardWithRolesAsync(tenant, role.Id, viewer.Id);
+        var plain = await CreateKeyAsync(steward, null, "content:read");
+        var withCap = await CreateKeyAsync(steward, null, "content:read", "cap:view_jobs");
+
+        foreach (var key in new[] { plain, withCap })
+        {
+            var read = await ReadFieldsAsync(KeyClient(key.Key, tenant), type, id);
+            read.InList.Should().Equal("Title");
+            read.ById.Should().Equal("Title");
+        }
+    }
+
+    [Fact]
+    public async Task A_role_with_no_field_lists_shows_a_principal_key_and_a_user_the_same_fields()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var id = await SeedEntryAsync(tenant, type, $"s-{Guid.NewGuid():N}"[..12]);
+        var role = await FieldRoleAsync(tenant, type);
+        var steward = await StewardWithRolesAsync(tenant, role.Id);
+        var principal = await CreatePrincipalAsync(steward, role.Id);
+        var key = await CreateKeyAsync(steward, principal.Id, "content:read");
+
+        var asUser = await ReadFieldsAsync(steward.Client, type, id);
+        asUser.ById.Should().Contain(["Title", "Body", "Slug"]);
+
+        var asPrincipal = await ReadFieldsAsync(KeyClient(key.Key, tenant), type, id);
+        asPrincipal.InList.Should().BeEquivalentTo(asUser.InList);
+        asPrincipal.ById.Should().BeEquivalentTo(asUser.ById);
+    }
+
+    [Fact]
+    public async Task A_principal_key_never_sees_a_sensitive_field_whatever_its_role_lists_or_holds()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var id = await SeedEntryAsync(tenant, type, $"s-{Guid.NewGuid():N}"[..12]);
+        var listed = await FieldRoleAsync(tenant, type, readable: ["Title", "Secret"]);
+        var holder = await FieldRoleAsync(tenant, type, capabilities: SystemCapabilities.ViewSensitive);
+
+        foreach (var role in new[] { listed, holder })
+        {
+            var steward = await StewardWithRolesAsync(tenant, role.Id);
+            var principal = await CreatePrincipalAsync(steward, role.Id);
+            var key = await CreateKeyAsync(steward, principal.Id, "content:read");
+            var client = KeyClient(key.Key, tenant);
+
+            var row = RowOf(await GetJsonAsync(client, $"/api/contents?contentType={type}"), id);
+            var entry = (await GetJsonAsync(client, $"/api/contents/{id}")).GetProperty("data");
+            foreach (var data in new[] { row, entry })
+            {
+                data.GetRawText().Should().NotContain("classified");
+                data.GetProperty("Title").GetString().Should().Be("the title");
+            }
+        }
+    }
+
+    private async Task<(Caller User, HttpClient Key)> UserAndPrincipalAsync(
+        string tenant, Role role, params string[] scopes)
+    {
+        var steward = await StewardWithRolesAsync(tenant, role.Id);
+        var principal = await CreatePrincipalAsync(steward, role.Id);
+        var key = await CreateKeyAsync(steward, principal.Id, scopes);
+        return (steward, KeyClient(key.Key, tenant));
+    }
+
+    [Fact]
+    public async Task A_principal_key_is_refused_a_create_outside_its_roles_WritableFields_like_a_user()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var role = await FieldRoleAsync(tenant, type, writable: ["Title"]);
+        var (user, principal) = await UserAndPrincipalAsync(tenant, role, "content:read", "content:write");
+
+        foreach (var client in new[] { user.Client, principal })
+        {
+            var refused = await client.PostAsJsonAsync("/api/contents", new
+            {
+                contentType = type, data = new Dictionary<string, object> { ["Title"] = "t", ["Body"] = "b" },
+            }, Ct);
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, await refused.Content.ReadAsStringAsync(Ct));
+
+            var allowed = await client.PostAsJsonAsync("/api/contents", new
+            {
+                contentType = type, data = new Dictionary<string, object> { ["Title"] = "t" },
+            }, Ct);
+            allowed.StatusCode.Should().Be(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_principal_key_is_refused_a_batch_create_outside_its_roles_WritableFields_like_a_user()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var role = await FieldRoleAsync(tenant, type, writable: ["Title"]);
+        var (user, principal) = await UserAndPrincipalAsync(tenant, role, "content:read", "content:write");
+
+        foreach (var client in new[] { user.Client, principal })
+        {
+            var refused = await client.PostAsJsonAsync("/api/contents/batch", new
+            {
+                steps = new[]
+                {
+                    new { op = "create", contentType = type, id = Guid.NewGuid(),
+                          data = new Dictionary<string, object> { ["Title"] = "t", ["Body"] = "b" } },
+                },
+            }, Ct);
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, await refused.Content.ReadAsStringAsync(Ct));
+
+            var allowed = await client.PostAsJsonAsync("/api/contents/batch", new
+            {
+                steps = new[]
+                {
+                    new { op = "create", contentType = type, id = Guid.NewGuid(),
+                          data = new Dictionary<string, object> { ["Title"] = "t" } },
+                },
+            }, Ct);
+            allowed.StatusCode.Should().Be(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_principal_key_is_refused_a_push_outside_its_roles_WritableFields_like_a_user()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var slug = $"s-{Guid.NewGuid():N}"[..12];
+        await SeedEntryAsync(tenant, type, slug);
+        var role = await FieldRoleAsync(tenant, type, writable: ["Title"]);
+        var (user, principal) = await UserAndPrincipalAsync(tenant, role, "content:read", "content:write");
+
+        foreach (var client in new[] { user.Client, principal })
+        {
+            var refused = await client.PostAsJsonAsync($"/api/collections/{type}/push", new
+            {
+                entries = new[] { new Dictionary<string, object> { ["Slug"] = slug, ["Body"] = "pushed" } },
+            }, Ct);
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, await refused.Content.ReadAsStringAsync(Ct));
+
+            var allowed = await client.PostAsJsonAsync($"/api/collections/{type}/push", new
+            {
+                entries = new[] { new Dictionary<string, object> { ["Slug"] = slug, ["Title"] = "pushed" } },
+            }, Ct);
+            allowed.StatusCode.Should().Be(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync(Ct));
+        }
+    }
+
+    private static async Task<List<Guid>> ListedIdsAsync(HttpClient client, string query)
+    {
+        var list = await GetJsonAsync(client, $"/api/contents?{query}");
+        return list.GetProperty("items").EnumerateArray().Select(r => r.GetProperty("id").GetGuid()).ToList();
+    }
+
+    [Fact]
+    public async Task A_search_by_a_principal_key_does_not_match_a_field_its_roles_do_not_list()
+    {
+        var tenant = await TenantAsync();
+        var type = await FieldTypeAsync(tenant);
+        var inBody = $"body{Guid.NewGuid():N}";
+        var inTitle = $"title{Guid.NewGuid():N}";
+        var id = await SeedEntryAsync(tenant, type, $"s-{Guid.NewGuid():N}"[..12], title: inTitle, body: inBody);
+        var full = await FieldRoleAsync(tenant, type);
+        var limited = await FieldRoleAsync(tenant, type, readable: ["Title"]);
+        var everything = await StewardWithRolesAsync(tenant, full.Id);
+        var (user, principal) = await UserAndPrincipalAsync(tenant, limited, "content:read");
+
+        (await ListedIdsAsync(everything.Client, $"contentType={type}&search={inBody}")).Should().Contain(id,
+            "the term is in the entry, which is the control");
+
+        foreach (var client in new[] { user.Client, principal })
+        {
+            (await ListedIdsAsync(client, $"contentType={type}&search={inTitle}")).Should().Contain(id,
+                "a field the role lists is searched");
+            (await ListedIdsAsync(client, $"contentType={type}&search={inBody}")).Should().NotContain(id);
+            (await ListedIdsAsync(client, $"search={inBody}")).Should().NotContain(id);
         }
     }
 
