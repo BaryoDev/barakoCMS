@@ -20,7 +20,7 @@ Not sure a service is what you want? See "Service, workflow step or module" in t
 | `src/MyBarakoService/SeenMessages.cs` | The message ids handled so far. In memory. |
 | `src/MyBarakoService/PayComputeHandler.cs` | The one handler. |
 | `src/MyBarakoService/BarakoResultWriter.cs` | The write back, with `Idempotency-Key`. |
-| `tests/MyBarakoService.Tests` | Plain xunit tests. They need no Docker and no barakoCMS. |
+| `tests/MyBarakoService.Tests` | Plain xunit tests. They need no Docker and no barakoCMS. `ConformanceTests.cs` runs the conformance pack. |
 
 ## The secret and the API key
 
@@ -103,6 +103,32 @@ The tests sign messages the way barakoCMS does and cover a good message, a repea
 signature, an altered body, and a timestamp outside the window. They need no Docker. Keep them when
 you change the handler: the repeated-id and bad-signature tests are the ones that catch a handler
 that stopped checking.
+
+`ConformanceTests.cs` runs the `BarakoCMS.Service.Conformance` pack against the service as it starts,
+with a fake barakoCMS on a loopback port for the write back. Each check is its own test, so a failure
+names the rule and says what was sent and what the service answered. The checks are:
+
+| Check | The service has to |
+|---|---|
+| `valid-delivery-accepted` | answer a correctly signed delivery 2xx and write once |
+| `raw-body-is-verified` | check the signature over the bytes received, not over a body parsed and written back out |
+| `bad-signature-refused` | refuse a body signed with another secret |
+| `tampered-body-refused` | refuse a body changed after it was signed (one digit of `createdAt`) |
+| `missing-header-refused` | refuse a delivery with no signature, or no timestamp |
+| `stale-timestamp-refused` | refuse a timestamp far in the past, or one that is not a number |
+| `future-timestamp-refused` | refuse a timestamp far ahead |
+| `inside-window-accepted` | accept a timestamp inside the window |
+| `wrong-tenant-refused` | refuse a signed body that names another tenant |
+| `duplicate-handled-once` | answer a repeated message id 2xx and write nothing more |
+| `concurrent-copy-not-lost` | answer a copy that arrives while the first is being written with a retryable status, not a 409 |
+| `retry-after-failure-handled` | answer a failed write with a retryable status, and handle the identical resend that follows, with the same write body |
+| `slow-write-answers-in-time` | answer a write that never finishes with a retryable status before barakoCMS gives up on the attempt |
+| `write-carries-idempotency-key` | send the message id as the `Idempotency-Key` of the write, with a bearer token |
+| `oversized-body-refused` | refuse a body over 64 KB before it is parsed |
+
+A second test sets `BarakoService:RememberHours` to 0, which makes the service forget a handled id at
+once, and shows that only `duplicate-handled-once` fails. If you replace `SeenMessages` with a durable
+store, keep both tests.
 
 ## What barakoCMS does with each answer
 

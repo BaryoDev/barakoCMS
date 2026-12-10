@@ -43,6 +43,20 @@ public class ServiceTemplateTests
     }
 
     [Fact]
+    public void The_template_defaults_to_the_conformance_pack_version_in_this_checkout()
+    {
+        // The generated tests run the pack, which is versioned on its own. Releasing the pack at a new
+        // number without moving this default leaves new services on the old pack.
+        using var doc = JsonDocument.Parse(TemplateSource(Path.Combine(".template.config", "template.json")));
+        var version = doc.RootElement.GetProperty("symbols").GetProperty("ConformanceVersion").GetProperty("defaultValue").GetString();
+
+        version.Should().Be(ProjectVersion("BarakoCMS.Service.Conformance"));
+        TemplateSource("Directory.Packages.props").Should().Contain("Version=\"CONFORMANCE_VERSION\"");
+        TemplateSource(Path.Combine("tests", "MyBarakoService.Tests", "MyBarakoService.Tests.csproj"))
+            .Should().Contain("<PackageReference Include=\"BarakoCMS.Service.Conformance\" />");
+    }
+
+    [Fact]
     public void The_compose_file_takes_its_barakoCMS_release_from_that_symbol()
     {
         TemplateSource("compose.yml").Should().Contain("image: ghcr.io/baryodev/barako-cms:BARAKOCMS_VERSION");

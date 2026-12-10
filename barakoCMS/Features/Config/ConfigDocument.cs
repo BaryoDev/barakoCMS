@@ -36,6 +36,9 @@ internal static class ConfigDocument
     /// <summary>The section only the seeder applies, from <c>Seed:File</c>.</summary>
     public const string TenantsSection = "tenants";
 
+    /// <summary>The header of a solution package. Only <c>POST /api/config/packages/install</c> reads it.</summary>
+    public const string PackageKey = "package";
+
     /// <summary>Keys an export writes about itself, and an older Portability export file's own. Read and ignored.</summary>
     public static readonly IReadOnlySet<string> MetadataKeys =
         new HashSet<string>(StringComparer.Ordinal) { "version", "exportedAt", "gaps", "withheld", "contentsWithheld" };
@@ -65,6 +68,13 @@ internal static class ConfigDocument
             {
                 errors.Add("'tenants' is applied only when the server starts, from the file Seed:File names. "
                            + "Leave it out of a document sent to the API.");
+                continue;
+            }
+
+            if (property.Name == PackageKey)
+            {
+                errors.Add("'package' is the header of a solution package. Send the file to POST /api/config/packages/install, "
+                           + "or leave the header out of a document sent to the API.");
                 continue;
             }
 

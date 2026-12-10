@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Proves the module and service templates from the outside: packs core, BarakoCMS.Testing and
-# BarakoCMS.Templates into a local feed, installs the templates from that feed, creates a module with
-# the first, builds it and runs its tests against the packages in the feed, then creates a service
-# with the second, builds it, runs its tests and starts it without its secret to see it refuse.
+# Proves the module and service templates from the outside: packs core, BarakoCMS.Testing,
+# BarakoCMS.Service.Conformance and BarakoCMS.Templates into a local feed, installs the templates
+# from that feed, creates a module with the first, builds it and runs its tests against the packages
+# in the feed, then creates a service with the second, builds it, runs its tests (they run the
+# conformance pack against the service) and starts it without its secret to see it refuse.
 #
 #   scripts/check-module-template.sh [work-dir]
 #
@@ -30,7 +31,7 @@ if [ -z "${BARAKO_TEMPLATE_FEED:-}" ]; then
   mkdir -p "$FEED"
   # BarakoCMS.Abstractions is in the list because the core package now declares a dependency on it,
   # so a feed without it restores the core and then fails on the contract it asks for (NU1101).
-  for p in BarakoCMS.Abstractions barakoCMS BarakoCMS.Testing BarakoCMS.Templates; do
+  for p in BarakoCMS.Abstractions barakoCMS BarakoCMS.Testing BarakoCMS.Service.Conformance BarakoCMS.Templates; do
     # Build, then pack --no-build, the way the release does. Core sets GeneratePackageOnBuild, and
     # a pack that builds as it goes reaches the packing step before the runtime config it packs
     # has been written (NU5026).
@@ -44,6 +45,7 @@ fi
 TEMPLATE_PKG=$(ls "$FEED"/BarakoCMS.Templates.*.nupkg | head -1)
 [ -n "$TEMPLATE_PKG" ] || { echo "::error::No BarakoCMS.Templates package in $FEED."; exit 1; }
 ls "$FEED"/BarakoCMS.Testing.*.nupkg >/dev/null 2>&1 || { echo "::error::No BarakoCMS.Testing package in $FEED."; exit 1; }
+ls "$FEED"/BarakoCMS.Service.Conformance.*.nupkg >/dev/null 2>&1 || { echo "::error::No BarakoCMS.Service.Conformance package in $FEED."; exit 1; }
 
 export NUGET_PACKAGES="$WORK/packages"
 
@@ -133,7 +135,7 @@ grep -q 'BarakoService__Secret=${BARAKO_SERVICE_SECRET:?' compose.yml \
   || { echo "::error::The generated compose.yml gives the service secret a default, or no longer passes it."; exit 1; }
 grep -q 'public const string MessageType = "pay.compute";' "src/$SERVICE/PayComputeHandler.cs" \
   || { echo "::error::The service's handler was not generated."; exit 1; }
-PLACEHOLDERS='MyBarakoService\|BARAKOCMS_VERSION\|TEMPLATE_'
+PLACEHOLDERS='MyBarakoService\|BARAKOCMS_VERSION\|CONFORMANCE_VERSION\|TEMPLATE_'
 if grep -rIq "$PLACEHOLDERS" --exclude-dir=bin --exclude-dir=obj .; then
   echo "::error::A template placeholder survived into the generated service:"
   grep -rIn "$PLACEHOLDERS" --exclude-dir=bin --exclude-dir=obj .

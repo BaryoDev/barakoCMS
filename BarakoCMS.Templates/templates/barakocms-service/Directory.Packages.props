@@ -1,13 +1,15 @@
 <Project>
 
   <!-- Every package version lives here. Reference packages without a version. The service itself
-       needs no barakoCMS package: it talks to the API over HTTP. -->
+       needs no barakoCMS package: it talks to the API over HTTP. Its tests use the conformance pack, which
+       is a test dependency only. -->
 
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
   <ItemGroup Label="Testing">
+    <PackageVersion Include="BarakoCMS.Service.Conformance" Version="CONFORMANCE_VERSION" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="xunit.v3" Version="4.0.0" />

@@ -490,7 +490,7 @@ public class ConfigEngineTests
 
         ((Action)(() => barakoCMS.Features.Config.ConfigSectionCheck.Check(["roles", "roles"]))).Should().Throw<InvalidOperationException>()
             .WithMessage("*'roles' is registered by 2*");
-        foreach (var reserved in new[] { "version", "gaps", "withheld", "exportedAt", "contentsWithheld", "tenants" })
+        foreach (var reserved in new[] { "version", "gaps", "withheld", "exportedAt", "contentsWithheld", "tenants", "package" })
         {
             ((Action)(() => barakoCMS.Features.Config.ConfigSectionCheck.Check([reserved]))).Should().Throw<InvalidOperationException>()
                 .WithMessage($"*'{reserved}' is a reserved key*");
