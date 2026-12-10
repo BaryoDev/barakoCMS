@@ -6,8 +6,8 @@ using Marten;
 namespace barakoCMS.Features.Workflows.Callbacks;
 
 /// <summary>
-/// A Request or Webhook step that resumes on a callback: how the runner reads its options, mints the
-/// address before the send, and keeps the wait on the attempt through the send's outcome.
+/// A Request, Webhook or Publish step that resumes on a callback: how the runner reads its options, mints
+/// the address before the send, and keeps the wait on the attempt through the send's outcome.
 /// </summary>
 /// <remarks>
 /// The wait is an ordinary <see cref="WorkflowWait"/> of kind <see cref="WorkflowWait.CallbackKind"/> on the
@@ -40,7 +40,7 @@ internal static class CallbackAttempts
     }
 
     /// <summary>The step types that may resume on a callback, as the registry names them.</summary>
-    public static readonly IReadOnlyList<string> ResumingTypes = ["Request", "Webhook"];
+    public static readonly IReadOnlyList<string> ResumingTypes = ["Request", "Webhook", "Publish"];
 
     /// <summary>
     /// Whether a step of this type may name <c>ResumeOn</c>. The type is matched exactly, as the runner
@@ -125,10 +125,13 @@ internal static class CallbackAttempts
     /// <remarks>
     /// Refused, with nothing sent, when the options are wrong, the deployment has no public URL, the tenant
     /// already has as many runs waiting as it may, or the attempt no longer holds its lease.
+    ///
+    /// With a <paramref name="ring"/> the id is derived from it and a nonce, for a step whose message is
+    /// sent later by the outbox and so cannot hold the id until then. Without one the id is random.
     /// </remarks>
     public static async Task<Minted> MintAsync(
         IDocumentStore store, IConfiguration config, string tenantId, Guid runId, int ordinal, string node,
-        IReadOnlyDictionary<string, string> parameters, CancellationToken ct, bool allowPlainHttp = false)
+        IReadOnlyDictionary<string, string> parameters, CancellationToken ct, bool allowPlainHttp = false, KeyRing? ring = null)
     {
         if (!WorkflowWaitLimits.TryParseTimeout(Option(parameters, TimeoutParameter), out var timeout, out var problem))
         {
@@ -154,7 +157,13 @@ internal static class CallbackAttempts
             }
         }
 
-        var id = CallbackIds.NewId();
+        var slug = TenantScopes.SlugFor(tenantId);
+        var (id, nonce) = ring is null ? (CallbackIds.NewId(), (string?)null) : NewDerivedId(ring, slug, runId, ordinal);
+        if (id is null)
+        {
+            return Minted.Refused("No key is configured to derive a callback address from.", retryable: false);
+        }
+
         var hash = CallbackIds.Hash(id);
         var expiresAt = DateTimeOffset.UtcNow + timeout;
         var wait = new WorkflowWait
@@ -184,8 +193,12 @@ internal static class CallbackAttempts
             try
             {
                 await session.SaveChangesAsync(ct);
-                return new Minted(
-                    new CallbackHandoff(id, hash, expiresAt, CallbackIds.UrlFor(baseUrl, TenantScopes.SlugFor(tenantId), id)), null, false);
+                var handoff = new CallbackHandoff(id, hash, expiresAt, CallbackIds.UrlFor(baseUrl, slug, id))
+                {
+                    Derived = nonce is null ? null : new DerivedCallback(nonce, CallbackIds.RouteFor(baseUrl, slug), ordinal),
+                };
+
+                return new Minted(handoff, null, false);
             }
             catch (Exception ex) when (ConcurrencyConflict.Is(ex))
             {
@@ -194,6 +207,12 @@ internal static class CallbackAttempts
         }
 
         return Minted.Refused("The run was changing while the callback address was being saved, so the step did not send.", retryable: true);
+    }
+
+    private static (string? Id, string? Nonce) NewDerivedId(KeyRing ring, string tenantSlug, Guid runId, int ordinal)
+    {
+        var nonce = CallbackIds.NewNonce();
+        return (CallbackIds.Derive(ring, tenantSlug, runId, ordinal, nonce).FirstOrDefault(), nonce);
     }
 
     internal static string? BaseUrl(IConfiguration config, bool allowPlainHttp)

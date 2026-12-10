@@ -68,4 +68,45 @@ public class OutboxMessage
 
     /// <summary>Why the last send failed. Never a response body.</summary>
     public string? LastError { get; set; }
+
+    /// <summary>
+    /// Set when the Publish step that queued this message resumes on a callback. It names the address
+    /// the sender builds, and holds nothing that opens it. Null on every other message, and on every
+    /// message stored before it existed.
+    /// </summary>
+    public OutboxCallback? Callback { get; set; }
+}
+
+/// <summary>
+/// What the sender needs to give a message its one-time callback address, and nothing that opens it.
+/// </summary>
+/// <remarks>
+/// The id of the address is not stored, here or anywhere. The sender derives it at send time from the
+/// deployment's key ring, the tenant, the run, the step and <see cref="Nonce"/>, and checks the result
+/// against <see cref="Hash"/>. The <see cref="OutboxMessage.Body"/> of the message holds <see cref="UrlHole"/> and
+/// <see cref="IdHole"/> where the address and the id go, so what is stored is the same for every send
+/// and what is signed and sent is filled in on the way out.
+/// </remarks>
+public class OutboxCallback
+{
+    /// <summary>The random part of the derivation, in base64url. Not a secret: it opens nothing without the key.</summary>
+    public string Nonce { get; set; } = string.Empty;
+
+    /// <summary>The SHA-256 of the id in lower case hex, the same text the run's wait is keyed by.</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    /// <summary>The position of the step in its run, which is part of the derivation.</summary>
+    public int Ordinal { get; set; }
+
+    /// <summary>When the address stops working. A message not sent by then is not sent.</summary>
+    public DateTimeOffset ExpiresAt { get; set; }
+
+    /// <summary>The address up to the id, without a trailing slash. The id is added after one.</summary>
+    public string Route { get; set; } = string.Empty;
+
+    /// <summary>The text in <see cref="OutboxMessage.Body"/> that stands for the whole address.</summary>
+    public string UrlHole { get; set; } = string.Empty;
+
+    /// <summary>The text in <see cref="OutboxMessage.Body"/> that stands for the id.</summary>
+    public string IdHole { get; set; } = string.Empty;
 }
