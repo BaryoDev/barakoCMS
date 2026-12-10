@@ -20,6 +20,7 @@ using Marten;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Tenants;
@@ -649,6 +650,189 @@ public class TenantExportTests : IAsyncLifetime
         contentParts.Should().HaveCountGreaterThan(1, "eight rows at three a part are more than one part");
         contentParts.SelectMany(p => Lines(p.Value)).Select(l => JsonDocument.Parse(l).RootElement.GetProperty("Id").GetGuid())
             .Should().HaveCount(8).And.OnlyHaveUniqueItems();
+    }
+
+    private TenantExportCommandHandler HandlerFor(params (string Key, string Value)[] settings) =>
+        new(Runner, Exports, new ConfigurationBuilder()
+                .AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value))
+                .Build(),
+            NullLogger<TenantExportCommandHandler>.Instance);
+
+    /// <summary>Takes the runs a test queued with a delay out of the queue, so no worker of the host meets them later.</summary>
+    private async Task DropQueuedRunsAsync(string slug, Guid jobId)
+    {
+        await using var session = Store.LightweightSession(slug);
+        session.DeleteWhere<barakoCMS.Models.JobRecord>(
+            r => r.CommandType.Contains("TenantExportCommand") && r.CommandJson.Contains(jobId.ToString()));
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task<int> QueuedRunsAsync(string slug, Guid jobId)
+    {
+        await using var session = Store.QuerySession(slug);
+        return await session.Query<barakoCMS.Models.JobRecord>()
+            .CountAsync(r => r.CommandType.Contains("TenantExportCommand") && r.CommandJson.Contains(jobId.ToString()), Ct);
+    }
+
+    [Fact]
+    public async Task A_job_whose_runs_each_close_a_part_and_then_fail_is_failed_when_the_queue_gives_up()
+    {
+        const int attempts = 3;
+        var slug = await SeedAsync(8, Own, secrets: false);
+        var jobId = (await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct)).Job!.Id;
+        var handler = HandlerFor(("Jobs:MaxAttempts", attempts.ToString()));
+        var command = new TenantExportCommand { TenantId = slug, JobId = jobId };
+
+        // Every run closes one part and then fails, the way the queue sees a run that gets somewhere and then breaks:
+        // one record, retried in place, with its attempt count going up.
+        Runner.AfterPart = _ => throw new IOException("disk");
+        try
+        {
+            for (var attempt = 1; attempt <= attempts; attempt++)
+            {
+                await FluentActions.Awaiting(() => handler.ExecuteAsync(command, Ct)).Should().ThrowAsync<IOException>();
+
+                var job = (await Exports.FindAsync(slug, jobId, Ct))!;
+                job.Sources.Sum(p => p.Parts.Count).Should().Be(attempt, "each run closed one part before it failed");
+                if (attempt < attempts)
+                {
+                    job.FailedRuns.Should().Be(attempt, "a closed part does not clear the count the queue is also keeping");
+                    job.State.Should().Be(TenantExportState.Running);
+                    job.Message.Should().Be(TenantExportMessages.Retrying);
+                }
+            }
+        }
+        finally
+        {
+            Runner.AfterPart = null;
+        }
+
+        var failed = (await Exports.FindAsync(slug, jobId, Ct))!;
+        failed.State.Should().Be(TenantExportState.Failed, "the queue gives up on the last failure");
+        failed.Message.Should().Be(TenantExportMessages.Failed);
+        failed.FinishedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task The_count_of_failed_runs_is_cleared_when_a_run_queues_its_successor_and_not_when_a_part_closes()
+    {
+        var slug = await SeedAsync(8, Own, secrets: false);
+        var jobId = (await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct)).Job!.Id;
+        (await Runner.NoteFailureAsync(slug, jobId, 5, Ct)).Should().BeFalse();
+        (await Exports.FindAsync(slug, jobId, Ct))!.FailedRuns.Should().Be(1);
+
+        Runner.AfterPart = parts => parts == 1 ? throw new IOException("disk") : Task.CompletedTask;
+        try
+        {
+            await FluentActions.Awaiting(() => Runner.RunAsync(slug, jobId, TimeSpan.FromMinutes(5), Ct)).Should().ThrowAsync<IOException>();
+        }
+        finally
+        {
+            Runner.AfterPart = null;
+        }
+
+        var closed = (await Exports.FindAsync(slug, jobId, Ct))!;
+        closed.Sources.Sum(p => p.Parts.Count).Should().Be(1);
+        closed.FailedRuns.Should().Be(1, "the record the queue is counting for is the same one after a closed part");
+
+        try
+        {
+            // An hour out, so no worker of this host picks the queued run up.
+            await Exports.QueueAsync(slug, jobId, TimeSpan.FromHours(1), Ct);
+
+            var queued = (await Exports.FindAsync(slug, jobId, Ct))!;
+            queued.FailedRuns.Should().Be(0, "the successor is a new queue record with a count of its own");
+            queued.Sources.Sum(p => p.Parts.Count).Should().Be(1);
+            queued.State.Should().Be(TenantExportState.Running);
+            (await QueuedRunsAsync(slug, jobId)).Should().Be(1);
+        }
+        finally
+        {
+            await DropQueuedRunsAsync(slug, jobId);
+            await Exports.ExpireAsync(slug, closed, "test", Ct);
+        }
+    }
+
+    [Fact]
+    public async Task A_cancel_that_lands_while_a_successor_is_queued_is_not_written_over_and_nothing_is_queued()
+    {
+        var slug = await SeedAsync(2, Own, secrets: false);
+        var jobId = (await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct)).Job!.Id;
+        (await Runner.NoteFailureAsync(slug, jobId, 5, Ct)).Should().BeFalse();
+        var held = (await Exports.FindAsync(slug, jobId, Ct))!;
+        Exports.BeforeQueueWrite = async () => await Exports.ExpireAsync(slug, held, "cancelled", Ct);
+        try
+        {
+            await Exports.QueueAsync(slug, jobId, TimeSpan.FromHours(1), Ct);
+        }
+        finally
+        {
+            Exports.BeforeQueueWrite = null;
+            await DropQueuedRunsAsync(slug, jobId);
+        }
+
+        var job = (await Exports.FindAsync(slug, jobId, Ct))!;
+        job.State.Should().Be(TenantExportState.Expired, "the cancel is not written over");
+        job.Message.Should().Be("cancelled");
+        job.FailedRuns.Should().Be(1, "the clearing was part of the refused write");
+    }
+
+    [Fact]
+    public async Task A_run_cancelled_at_the_lease_is_noted_on_the_job_and_the_cancellation_goes_on_to_the_queue()
+    {
+        var slug = await SeedAsync(8, Own, secrets: false);
+        var jobId = (await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct)).Job!.Id;
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        Runner.AfterPart = _ =>
+        {
+            lease.Cancel();
+            throw new OperationCanceledException(lease.Token);
+        };
+
+        try
+        {
+            await FluentActions.Awaiting(() => HandlerFor().ExecuteAsync(new TenantExportCommand { TenantId = slug, JobId = jobId }, lease.Token))
+                .Should().ThrowAsync<OperationCanceledException>("the queue counts a cancelled run as a failed attempt");
+        }
+        finally
+        {
+            Runner.AfterPart = null;
+        }
+
+        var job = (await Exports.FindAsync(slug, jobId, Ct))!;
+        job.FailedRuns.Should().Be(1, "the job counts the attempt the queue counted");
+        job.Message.Should().Be(TenantExportMessages.Retrying);
+        job.State.Should().Be(TenantExportState.Running);
+        await Exports.ExpireAsync(slug, job, "test", Ct);
+    }
+
+    [Fact]
+    public async Task A_run_that_fails_with_another_exception_after_the_lease_ran_out_is_still_noted()
+    {
+        var slug = await SeedAsync(8, Own, secrets: false);
+        var jobId = (await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct)).Job!.Id;
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        Runner.AfterPart = _ =>
+        {
+            lease.Cancel();
+            throw new IOException("disk");
+        };
+
+        try
+        {
+            await FluentActions.Awaiting(() => HandlerFor().ExecuteAsync(new TenantExportCommand { TenantId = slug, JobId = jobId }, lease.Token))
+                .Should().ThrowAsync<IOException>("the queue gets the run's own exception");
+        }
+        finally
+        {
+            Runner.AfterPart = null;
+        }
+
+        lease.IsCancellationRequested.Should().BeTrue();
+        var job = (await Exports.FindAsync(slug, jobId, Ct))!;
+        job.FailedRuns.Should().Be(1, "the queue counts every failure, whatever the exception, so the job does too");
+        job.Message.Should().Be(TenantExportMessages.Retrying);
+        await Exports.ExpireAsync(slug, job, "test", Ct);
     }
 
     [Fact]
