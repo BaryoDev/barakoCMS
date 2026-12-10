@@ -24,8 +24,6 @@ namespace barakoCMS.Features.Workflows;
 /// </remarks>
 internal static class WorkflowSaveRights
 {
-    private static readonly string[] Branches = ["ThenActions", "ElseActions", "OnTimeout"];
-
     /// <summary>The rights the user lacks, each said in a sentence. Empty when they hold them all.</summary>
     /// <param name="whole">
     /// Every workflow the tenant will hold once this is saved, for a ForEach whose target is saved
@@ -460,13 +458,11 @@ internal static class WorkflowSaveRights
     internal static IEnumerable<WorkflowAction> Expand(WorkflowAction action)
     {
         yield return action;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Request", StringComparison.OrdinalIgnoreCase)) yield break;
+        if (!BranchParameters.Carries(action.Type)) yield break;
 
         foreach (var (name, json) in action.Parameters)
         {
-            if (!Branches.Contains(name, StringComparer.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(json)) continue;
+            if (!BranchParameters.IsWalked(action.Type, name) || string.IsNullOrWhiteSpace(json)) continue;
             foreach (var child in Children(json))
                 foreach (var each in Expand(child)) yield return each;
         }

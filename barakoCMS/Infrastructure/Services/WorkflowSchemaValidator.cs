@@ -282,7 +282,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 var resolvedByTheAction = ActionParameters.IsResolvedByTheAction(action.Type ?? string.Empty, name, registry)
                     && !ActionParameters.ReadsStepOutputsItself(action.Type ?? string.Empty, name);
 
-                var read = resolvedByTheAction && IsBranch(action.Type, name) ? WithoutAttachmentsOfChildren(template, 0) : template;
+                var read = resolvedByTheAction && BranchParameters.IsBranch(action.Type, name) ? WithoutAttachmentsOfChildren(template, 0) : template;
                 foreach (var (ordinal, output) in ActionOutputs.References(read))
                 {
                     if (result.Warnings.Count >= MaxPlaceholderWarnings)
@@ -340,24 +340,6 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         @"\{\{\s*actions\.[0-9]",
         System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    private static bool IsBranch(string? actionType, string name) =>
-        (actionType == "Conditional"
-            && (name.Equals("ThenActions", StringComparison.OrdinalIgnoreCase) || name.Equals("ElseActions", StringComparison.OrdinalIgnoreCase)))
-        || (CarriesTimeoutBranch(actionType) && name.Equals("OnTimeout", StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>
-    /// Whether an action takes an <c>OnTimeout</c> branch of child actions: a Wait, and a Request that
-    /// resumes on a callback.
-    /// </summary>
-    private static bool CarriesTimeoutBranch(string? actionType) =>
-        actionType is "Wait" or "Request";
-
-    /// <summary>Whether an action carries branches of child actions at all.</summary>
-    private static bool CarriesBranches(string? actionType) =>
-        string.Equals(actionType, "Conditional", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(actionType, "Wait", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(actionType, "Request", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>
     /// A branch's text with the attachments of its child emails left out. A step output named there
     /// has its own warning on the child, so the branch does not say it a second time.
@@ -374,7 +356,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                     continue;
                 }
 
-                text.Append(IsBranch(child.Type, name) && depth < MaxWarningDepth ? WithoutAttachmentsOfChildren(value, depth + 1) : value).Append(' ');
+                text.Append(BranchParameters.IsBranch(child.Type, name) && depth < MaxWarningDepth ? WithoutAttachmentsOfChildren(value, depth + 1) : value).Append(' ');
             }
         }
 
@@ -882,8 +864,6 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         return (transitionValid, spelling);
     }
 
-    private static readonly string[] ConditionalBranches = ["ThenActions", "ElseActions", "OnTimeout"];
-
     /// <summary>
     /// Refuses an onFailure on a child of a Conditional, in either branch.
     /// </summary>
@@ -898,12 +878,10 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseChildPolicies(WorkflowAction action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action.Parameters is null) return;
-        if (!CarriesBranches(action.Type)) return;
-
         foreach (var (name, json) in action.Parameters)
         {
             if (string.IsNullOrWhiteSpace(json)) continue;
-            if (!ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+            if (!BranchParameters.IsWalked(action.Type, name)) continue;
 
             try
             {
@@ -948,11 +926,9 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private static void RefuseWaitChildren(WorkflowAction? action, string fieldPrefix, WorkflowValidationResult result)
     {
         if (action?.Parameters is null) return;
-        if (!CarriesBranches(action.Type)) return;
-
         foreach (var (name, json) in action.Parameters)
         {
-            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(json) || !BranchParameters.IsWalked(action.Type, name)) continue;
 
             try
             {
@@ -1061,12 +1037,12 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private void RefuseUnknownBranchTypes(
         string? type, Dictionary<string, string>? parameters, string fieldPrefix, WorkflowValidationResult result, BranchTypeBudget budget)
     {
-        if (parameters is null || !CarriesBranches(type)) return;
+        if (parameters is null) return;
 
         foreach (var (name, json) in parameters)
         {
             if (budget.Spent) return;
-            if (string.IsNullOrWhiteSpace(json) || !ConditionalBranches.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(json) || !BranchParameters.IsWalked(type, name)) continue;
 
             try
             {
@@ -1118,7 +1094,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             return;
         }
 
-        if (!CarriesBranches(type)) return;
+        if (!BranchParameters.Carries(type)) return;
 
         var parametersValue = element.EnumerateObject().FirstOrDefault(p => NameOf(p) == "Parameters").Value;
         if (parametersValue.ValueKind != System.Text.Json.JsonValueKind.Object) return;
@@ -1128,7 +1104,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         foreach (var property in parametersValue.EnumerateObject())
         {
             var key = NameOf(property);
-            if (key is not null && ConditionalBranches.Contains(key, StringComparer.OrdinalIgnoreCase) && TextOf(property.Value) is { } text)
+            if (key is not null && BranchParameters.IsWalked(type, key) && TextOf(property.Value) is { } text)
             {
                 nested[key] = text;
             }

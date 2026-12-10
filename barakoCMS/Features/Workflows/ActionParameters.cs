@@ -48,11 +48,8 @@ internal static class ActionParameters
             ?.Contains(parameter, StringComparer.OrdinalIgnoreCase) ?? false);
 
     private static bool IsBuiltInResolvedByTheAction(string actionType, string parameter) =>
-        (actionType == "Conditional"
-         && (parameter.Equals("Condition", StringComparison.OrdinalIgnoreCase)
-             || parameter.Equals("ThenActions", StringComparison.OrdinalIgnoreCase)
-             || parameter.Equals("ElseActions", StringComparison.OrdinalIgnoreCase)))
-        || ((actionType is "Wait" or "Request") && parameter.Equals(Actions.WaitAction.OnTimeoutParameter, StringComparison.OrdinalIgnoreCase))
+        (actionType == "Conditional" && parameter.Equals("Condition", StringComparison.OrdinalIgnoreCase))
+        || BranchParameters.IsBranch(actionType, parameter)
         || (actionType == "Publish" && parameter.Equals(Actions.PublishPayload.PayloadParameter, StringComparison.OrdinalIgnoreCase))
         || (actionType == "Email"
             && (parameter.Equals(Actions.EmailAction.AttachmentsParameter, StringComparison.OrdinalIgnoreCase)
