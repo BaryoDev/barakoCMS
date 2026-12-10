@@ -36,7 +36,7 @@ internal sealed partial class ModuleCatalogue
         }
 
         return SeriesProblem(screen, fields, canonicalFieldType)
-            ?? OtherKindParametersProblem(screen, allowChart: true, allowTotals: false);
+            ?? OtherKindParametersProblem(screen, allowChart: true, allowTotals: false, allowStats: false);
     }
 
     private static string? SeriesProblem(
@@ -142,19 +142,23 @@ internal sealed partial class ModuleCatalogue
             }
         }
 
-        return OtherKindParametersProblem(screen, allowChart: false, allowTotals: true);
+        return OtherKindParametersProblem(screen, allowChart: false, allowTotals: true, allowStats: false);
     }
 
-    private static string? OtherKindParametersProblem(ModuleScreen screen, bool allowChart, bool allowTotals)
+    private static string? OtherKindParametersProblem(ModuleScreen screen, bool allowChart, bool allowTotals, bool allowStats)
     {
+        var what = screen.Kind == ModuleScreenKind.Stats ? "a stats screen" : $"a {screen.Kind}";
         if (!allowChart && (screen.ChartType is not null || screen.XField is not null || (screen.Series?.Count ?? 0) > 0))
         {
-            return $"a {screen.Kind} takes no chart type, x field or series";
+            return $"{what} takes no chart type, x field or series";
         }
 
-        return !allowTotals && (screen.TotalsFields?.Count ?? 0) > 0
-            ? $"a {screen.Kind} takes no totals fields"
-            : null;
+        if (!allowTotals && (screen.TotalsFields?.Count ?? 0) > 0)
+        {
+            return $"{what} takes no totals fields";
+        }
+
+        return !allowStats && (screen.Stats?.Count ?? 0) > 0 ? $"{what} takes no stats" : null;
     }
 
     private static bool HasField(IReadOnlyList<ModuleScreenField> fields, string name) =>

@@ -82,4 +82,14 @@ public class ScreenContractPinTests
         Names(typeof(ScreenLinkValueResponse)).Should().Equal(Names(typeof(ModuleScreenLinkValueSummary)))
             .And.Equal("Target", "Field");
     }
+
+    [Fact]
+    public void A_stored_stat_has_the_properties_of_a_module_stat_and_stats_come_last_on_a_screen()
+    {
+        static List<string> Names(Type type) => type.GetProperties().Select(p => p.Name).ToList();
+
+        Names(typeof(ScreenStatResponse)).Should().Equal(Names(typeof(ModuleScreenStatSummary)))
+            .And.Equal("Field", "Label", "Unit", "PreviousField", "GoodWhen");
+        Names(typeof(ModuleScreenSummary)).Last().Should().Be("Stats");
+    }
 }

@@ -94,6 +94,7 @@ internal sealed partial class ModuleCatalogue
         TotalsFields = (screen.TotalsFields ?? []).ToArray(),
         Parameters = TrimmedParameters(screen.Parameters),
         Links = TrimmedLinks(screen.Links),
+        Stats = TrimmedStats(screen.Stats),
     };
 
     /// <summary>
@@ -288,6 +289,8 @@ internal sealed partial class ModuleCatalogue
                 return ChartProblem(screen, canonicalFieldType);
             case ModuleScreenKind.Table:
                 return TableProblem(screen, canonicalFieldType);
+            case ModuleScreenKind.Stats:
+                return StatsProblem(screen, canonicalFieldType);
             case ModuleScreenKind.Form:
                 if (fields == 0)
                 {
@@ -296,7 +299,7 @@ internal sealed partial class ModuleCatalogue
 
                 return screen.ContentType is null && (screen.Actions?.Count ?? 0) == 0
                     ? "a form needs a content type to save to or at least one action"
-                    : OtherKindParametersProblem(screen, allowChart: false, allowTotals: false);
+                    : OtherKindParametersProblem(screen, allowChart: false, allowTotals: false, allowStats: false);
             default:
                 if (!hasSource)
                 {
@@ -308,7 +311,7 @@ internal sealed partial class ModuleCatalogue
                     return $"a {screen.Kind} needs at least one field";
                 }
 
-                return OtherKindParametersProblem(screen, allowChart: false, allowTotals: false);
+                return OtherKindParametersProblem(screen, allowChart: false, allowTotals: false, allowStats: false);
         }
     }
 

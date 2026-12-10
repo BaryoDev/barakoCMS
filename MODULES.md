@@ -228,7 +228,7 @@ describe positions, styling or components. A need outside the set means the set 
 for every module, not free-form layout. A screen is `new ModuleScreen(kind, slug, title, capability)`
 plus init properties:
 
-- `Kind`: `list`, `form`, `detail`, `chart` or `table` (`ModuleScreenKind`). Anything else drops the screen.
+- `Kind`: `list`, `form`, `detail`, `chart`, `table` or `stats` (`ModuleScreenKind`). Anything else drops the screen.
 - `Slug`: lowercase letters, digits and hyphens, 1 to 40 characters, unique within the module.
 - `Title`: 1 to 60 characters after trimming, no control or format characters.
 - `Capability`: the capability a caller must hold to see the screen, lowercase letters, digits and
@@ -252,14 +252,14 @@ plus init properties:
   for Feature Flags. A module whose routes name other legacy roles should check that its screens match.
 - `Order`: nav position, 0 or more, lower first. Ties keep declared order.
 - `ChartType`, `XField`, `Series`: the parameters of a `chart`. `TotalsFields`: the parameter of a
-  `table`. See below. A screen of another kind that sets one is dropped.
+  `table`. `Stats`: the tiles of a `stats` screen. See below. A screen of another kind that sets one is dropped.
 - `Parameters`: up to 8 values a person sets before a screen with a `Route` loads. `Links`: up to 10
   controls on each row of a `list` or `table` that open another screen of the module. A field can
   also carry `Options`, a closed list of values and labels. See "Parameters, links and options" below.
 
 What each kind needs: a `list` or `detail` needs a source and at least one field. A `form` needs at
-least one field and either a `ContentType` to save to or at least one action. A `chart` or a `table`
-needs a `Route`, see the next two paragraphs.
+least one field and either a `ContentType` to save to or at least one action. A `chart`, a `table` or
+a `stats` screen needs a `Route`, see the next three paragraphs.
 
 **Chart and table: the route computes the aggregates.** The console never sums, groups or averages.
 Your route does that and returns the result, and the screen only says how to show it. There is no
@@ -285,23 +285,61 @@ A `table` reads rows and their totals from a `Route`. The route returns an objec
 - `TotalsFields`: the names of the columns that have a total, at least one, each a numeric field of the
   screen. The route puts the total of each in `totals`, for example `{ "rows": [...], "totals": { "debit": 1200.50 } }`.
 
-The `Route` of a chart or table is a fixed path: a `{name}` placeholder in it drops the screen, because
+A `stats` screen shows a few headline numbers as tiles. The route returns one JSON object keyed by field
+name, and each tile reads one number from it:
+
+```csharp
+new ModuleScreen(ModuleScreenKind.Stats, "traffic", "Traffic", "view_reports")
+{
+    Route = "/api/reports/traffic",
+    Fields = [new("visitors", "int"), new("visitorsPrevious", "int"), new("bounceRate", "decimal")],
+    Stats =
+    [
+        new ModuleScreenStat("visitors", "Visitors", null, "visitorsPrevious", ModuleScreenGoodWhen.Up),
+        new ModuleScreenStat("bounceRate", "Bounce rate", "%", null, ModuleScreenGoodWhen.Down),
+    ],
+}
+```
+
+```json
+{ "visitors": 120, "visitorsPrevious": 100, "bounceRate": 42.5 }
+```
+
+- `Stats`: 1 to 8 of `ModuleScreenStat(Field, Label, Unit, PreviousField, GoodWhen)`, drawn in order, one
+  tile each. The screen needs at least one field.
+- `Field` names one of the screen's fields, of a numeric type (`int`, `decimal` or `money`, aliases
+  included), with no `Options`. `Label` and `Unit` are optional, 1 to 60 characters after trimming, plain text.
+- `PreviousField`, when set, names another numeric field with no options that holds the value to compare
+  with. It is not `Field`. A field name appears once across all the `Field` and `PreviousField` entries
+  of the screen.
+- `GoodWhen` is `up` or `down` (`ModuleScreenGoodWhen`), or null. It says which direction of change is
+  good news, so the console picks the tone.
+- A `stats` screen takes no chart type, x field, series, totals fields or links, and a screen of another
+  kind that sets `Stats` is dropped. It may declare `Parameters` (a date range, say) and `Actions`.
+- The route is a GET at a fixed path. It answers an object whose values are finite numbers, negative
+  allowed, under the names the tiles use. It computes every number. The console shows the value, the
+  `Unit`, and when `PreviousField` has a value it shows the change from it as plain display arithmetic,
+  with no percent when the previous value is missing or zero. A missing or non-numeric value hides that
+  tile. The route must answer a request that sends none of its parameters.
+
+The `Route` of a chart, table or stats screen is a fixed path: a `{name}` placeholder in it drops the screen, because
 the console has no row to fill it from. Screen titles, field labels, series labels and units are text,
 never markup, and a console must draw them as text. A console that meets a screen kind it does not
 know skips that screen.
 
-Field names in `XField`, `Series` and `TotalsFields` match a field name exactly, case included. A chart
-or table with no `Route` (a `ContentType` source has no route to compute anything), a `Route` outside
-the prefix, an unknown `ChartType`, a missing or unknown `XField`, a series or totals field that is
-not one of the fields or not numeric, or a totals field named twice, is dropped with a warning.
+Field names in `XField`, `Series`, `TotalsFields` and in the `Field` and `PreviousField` of a stat match a
+field name exactly, case included. A chart, table or stats screen with no `Route` (a `ContentType` source
+has no route to compute anything), a `Route` outside the prefix, an unknown `ChartType`, a missing or
+unknown `XField`, a series, totals or stat field that is not one of the fields or not numeric, or a
+totals field named twice, is dropped with a warning.
 
 **Parameters, links and options.** Three members let a screen take input and lead to another screen
 without free-form layout.
 
 - `Options` on a `ModuleScreenField(Name, Type, Label)`: a list of `ModuleScreenOption(Value, Label)`.
   The console shows the label in place of the raw value of a cell, and offers the options as the choices
-  of a form field. Only on a `string`, `int` or `choice` field, and not on a field a chart plots or a
-  table totals (the `XField` of a chart may have them). At most 50 in a list and 200 in a screen, fields
+  of a form field. Only on a `string`, `int` or `choice` field, and not on a field a chart plots, a
+  table totals or a stat reads, as its value or its previous value (the `XField` of a chart may have them). At most 50 in a list and 200 in a screen, fields
   and parameter choices together. A `Value` is 1 to 40 characters with no control, format, line
   separator or paragraph separator characters and is unique in its list. On an `int` field it is an integer without a plus sign or
   leading zeros. The console matches the cell's JSON text to `Value` ordinal (`0` to `"0"`, `true` to
@@ -368,9 +406,9 @@ ones whose capability the caller holds, in the order you declared with `Order`, 
 with none. The `order` in the answer is renumbered 0 to n-1 among the screens the caller sees, so a gap
 does not show that another screen exists. A field `Type` is returned in the field type registry's own
 spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xField`, `series` and
-`totalsFields`, `links` and `parameters` on every screen, and `options` on every field: null and empty
+`totalsFields`, `links`, `parameters` and `stats` on every screen, and `options` on every field: null and empty
 lists for a screen that does not use them. Adding the members, the kinds, the chart and table
-parameters, and the options, parameters and links does not move `ModuleContract.Version`: they are
+parameters, the options, parameters and links, and the stats kind does not move `ModuleContract.Version`: they are
 init properties with a default on records, and no member of `IBarakoModule` changes. A module built
 against an older package keeps working and sends none of them. A module that sets these members
 needs a core that has them. On an older core it fails when its screens are read: a module that builds
