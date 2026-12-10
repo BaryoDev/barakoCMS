@@ -91,8 +91,8 @@ internal sealed class VectorStartup(
         {
             search.Set(VectorSearchState.Unavailable);
             logger.LogInformation(
-                "Vector search in the database is unavailable: pgvector {Version} is installed and 0.8.0 or later is needed for "
-                + "filtered searches, so semantic search ranks in the application. Move the database to the current {Image} image.",
+                "Vector search in the database is unavailable: pgvector {Version} is installed and 0.8.0 or later is needed, so semantic "
+                + "search ranks in the application. A new {Image} image does not update the extension in an existing database: run ALTER EXTENSION vector UPDATE as the owner.",
                 version, VectorExtensionCheck.Image);
             return;
         }
@@ -243,7 +243,7 @@ internal sealed class VectorStartup(
     /// <summary>
     /// Copies the stored embeddings of this length into the table, a tenant at a time and a batch at a time, each
     /// batch a statement of its own, so the work can stop and start again and holds no long transaction. A row
-    /// already there is kept as it is.
+    /// already there is replaced only by a newer document.
     /// </summary>
     private async Task<BackfillResult> BackfillAsync(VectorSql sql, string model, AdvisoryLease lease, CancellationToken ct)
     {

@@ -138,7 +138,14 @@ internal sealed partial class VectorSql
             donor  record;
             forced boolean;
             roles  text;
+            is_on  boolean;
+            is_forced boolean;
         BEGIN
+            SELECT c.relrowsecurity, c.relforcerowsecurity INTO is_on, is_forced
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = '{{_content}}' AND c.relname = target;
+
             SELECT p.tablename, p.permissive, p.roles, p.cmd, p.qual, p.with_check
             INTO donor
             FROM pg_policies p
@@ -148,10 +155,19 @@ internal sealed partial class VectorSql
             ORDER BY p.tablename
             LIMIT 1;
 
+            -- Every ALTER and DROP below takes an exclusive lock on the table, even when it changes nothing,
+            -- so each runs only when the catalog says it has something to do.
             IF NOT FOUND THEN
-                DROP POLICY IF EXISTS marten_tenant_isolation ON {{Table}};
-                ALTER TABLE {{Table}} NO FORCE ROW LEVEL SECURITY;
-                ALTER TABLE {{Table}} DISABLE ROW LEVEL SECURITY;
+                IF EXISTS (SELECT 1 FROM pg_policies p
+                           WHERE p.schemaname = '{{_content}}' AND p.tablename = target AND p.policyname = 'marten_tenant_isolation') THEN
+                    DROP POLICY marten_tenant_isolation ON {{Table}};
+                END IF;
+                IF is_forced THEN
+                    ALTER TABLE {{Table}} NO FORCE ROW LEVEL SECURITY;
+                END IF;
+                IF is_on THEN
+                    ALTER TABLE {{Table}} DISABLE ROW LEVEL SECURITY;
+                END IF;
                 RETURN;
             END IF;
 
@@ -176,8 +192,10 @@ internal sealed partial class VectorSql
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = '{{_content}}' AND c.relname = donor.tablename;
 
-            EXECUTE format('ALTER TABLE {{_content}}.%I ENABLE ROW LEVEL SECURITY', target);
-            IF forced THEN
+            IF NOT is_on THEN
+                EXECUTE format('ALTER TABLE {{_content}}.%I ENABLE ROW LEVEL SECURITY', target);
+            END IF;
+            IF forced AND NOT is_forced THEN
                 EXECUTE format('ALTER TABLE {{_content}}.%I FORCE ROW LEVEL SECURITY', target);
             END IF;
         END
@@ -190,7 +208,9 @@ internal sealed partial class VectorSql
     /// Copies one batch of a tenant's stored embeddings of this length, after a cursor, and answers
     /// <c>lastId|scanned|inserted|otherLength</c> as one text value. The cursor moves past rows of another
     /// length, so a batch of them cannot stall it. Parameters, in order: tenant, cursor (a uuid as text),
-    /// batch size, tenant, model.
+    /// batch size, tenant, model. A row that is already there is replaced only when the document is newer
+    /// (the document's own <c>UpdatedAt</c> against the row's), so an entry indexed again on a node that was
+    /// not writing rows gets its row, and a row written after the document is kept.
     /// </summary>
     public string BackfillBatch =>
         $"""
@@ -206,9 +226,13 @@ internal sealed partial class VectorSql
         inserted AS (
             INSERT INTO {Table} (tenant_id, id, content_type, model, embedding, updated_at)
             SELECT ?, u.id, u.data ->> 'ContentType', ?,
-                   CAST(CAST(u.data -> 'Vector' AS text) AS {_ext}.vector({Dimensions.ToString(CultureInfo.InvariantCulture)})), now()
+                   CAST(CAST(u.data -> 'Vector' AS text) AS {_ext}.vector({Dimensions.ToString(CultureInfo.InvariantCulture)})),
+                   COALESCE(CAST(u.data ->> 'UpdatedAt' AS timestamptz), TIMESTAMPTZ 'epoch')
             FROM usable u
-            ON CONFLICT (tenant_id, id) DO NOTHING
+            ON CONFLICT (tenant_id, id) DO UPDATE
+                SET content_type = EXCLUDED.content_type, model = EXCLUDED.model,
+                    embedding = EXCLUDED.embedding, updated_at = EXCLUDED.updated_at
+                WHERE {TableName}.updated_at < EXCLUDED.updated_at
             RETURNING 1)
         SELECT COALESCE((SELECT CAST(id AS text) FROM batch ORDER BY id DESC LIMIT 1), '')
             || '|' || CAST((SELECT count(*) FROM batch) AS text)
