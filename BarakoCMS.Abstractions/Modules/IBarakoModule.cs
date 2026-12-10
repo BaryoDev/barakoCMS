@@ -118,7 +118,8 @@ public interface IBarakoModule
     /// cards still show. A signed-in caller reads the screens they may see at
     /// <c>GET /api/modules/screens</c>. A screen can carry <see cref="ModuleScreen.Parameters"/>,
     /// <see cref="ModuleScreen.Links"/> to another screen of the module and
-    /// <see cref="ModuleScreenField.Options"/>. The default declares nothing.
+    /// <see cref="ModuleScreenField.Options"/>. A <c>stats</c> screen carries <see cref="ModuleScreen.Stats"/>,
+    /// tiles that read numbers from one route of the module. The default declares nothing.
     /// </remarks>
     IReadOnlyList<ModuleScreen> ConsoleScreens => [];
 
