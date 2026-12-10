@@ -522,7 +522,8 @@ student, on the entry. A permission rule carries two optional lists for this (#9
 - No list, which is every rule stored before this, means every field, so such a role reads and
   writes exactly as it did.
 - These lists apply to an API key that acts as a service principal too: it reads and writes only
-  the fields its roles' rules list, the same as a signed-in user with those roles.
+  the fields its roles' rules list. Sensitivity is separate: a principal key still sees only Public
+  fields, whatever its roles hold or list.
 
 ### How a set and sensitivity combine
 
