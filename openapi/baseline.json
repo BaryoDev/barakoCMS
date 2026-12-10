@@ -3358,7 +3358,7 @@
         "additionalProperties": false,
         "properties": {
           "hasBaseline": {
-            "description": "Whether the file that was installed is kept. False for a package installed before the file was\nkept. The file is not returned by any route.",
+            "description": "True when the file that was installed is kept: a file is stored for this tenant and its digest\nis this record's hash. False for a record with no file, or whose stored file is another one.\nNo package route returns the file. A tenant export archive, which only a platform administrator\ncan start and download, carries it as stored.",
             "type": "boolean"
           },
           "hash": {
