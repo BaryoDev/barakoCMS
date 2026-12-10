@@ -5,6 +5,7 @@ using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -150,7 +151,8 @@ public class WorkflowCallbackIdTests
         CallbackAttempts.WantsCallback("Request", plain).Should().BeFalse();
         CallbackAttempts.WantsCallback("Request", callback).Should().BeTrue("the name and the value are read in any casing");
         CallbackAttempts.WantsCallback("Webhook", callback).Should().BeTrue("a Webhook step resumes on a callback too");
-        CallbackAttempts.WantsCallback("Email", callback).Should().BeFalse("only Request and Webhook steps can resume on a callback");
+        CallbackAttempts.WantsCallback("Publish", callback).Should().BeTrue("so does a Publish step");
+        CallbackAttempts.WantsCallback("Email", callback).Should().BeFalse("only Request, Webhook and Publish steps can resume on a callback");
         CallbackAttempts.NamesResumeOn("Request", other).Should().BeTrue();
         CallbackAttempts.WantsCallback("Request", other).Should().BeFalse();
     }
@@ -263,6 +265,83 @@ public class WorkflowCallbackIdTests
 
         System.Text.Json.JsonSerializer.Serialize(log).Should().NotContain(id);
         log.Actions.Single().ErrorMessage.Should().Be(nameof(InvalidOperationException));
+    }
+
+    // ---- A derived id: the id of a step whose message is sent later by the outbox ---------------------
+
+    private const string RingMaterial = "ring-material-for-the-derived-callback-id-tests-0001";
+    private const string OtherMaterial = "other-material-for-the-derived-callback-id-tests-0002";
+
+    private static KeyRing RingOf(params string[] keysOldestFirst)
+    {
+        var settings = new Dictionary<string, string?>();
+        for (var i = 0; i < keysOldestFirst.Length; i++)
+        {
+            settings[$"Secrets:Keys:k{i}"] = keysOldestFirst[i];
+        }
+
+        settings["Secrets:CurrentKey"] = $"k{keysOldestFirst.Length - 1}";
+
+        return KeyRing.FromConfiguration(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), "Secrets", null, true);
+    }
+
+    private static string DerivedBy(KeyRing ring, string tenant = "default", Guid? run = null, int ordinal = 0, string nonce = "n0nce") =>
+        CallbackIds.Derive(ring, tenant, run ?? Guid.Empty, ordinal, nonce).First();
+
+    [Fact]
+    public void A_derived_id_is_shaped_like_any_other_id_and_is_the_same_for_the_same_inputs()
+    {
+        var ring = RingOf(RingMaterial);
+        var run = Guid.NewGuid();
+        var nonce = CallbackIds.NewNonce();
+
+        var id = DerivedBy(ring, run: run, nonce: nonce);
+
+        CallbackIds.LooksLikeId(id).Should().BeTrue();
+        DerivedBy(ring, run: run, nonce: nonce).Should().Be(id, "a redelivery derives the id it derived before");
+        CallbackIds.NewNonce().Should().NotBe(nonce);
+    }
+
+    [Fact]
+    public void A_derived_id_changes_with_the_tenant_the_run_the_step_the_nonce_and_the_key()
+    {
+        var ring = RingOf(RingMaterial);
+        var run = Guid.NewGuid();
+        var id = DerivedBy(ring, "acme", run, 1, "nonce-a");
+
+        new[]
+        {
+            DerivedBy(ring, "other", run, 1, "nonce-a"),
+            DerivedBy(ring, "acme", Guid.NewGuid(), 1, "nonce-a"),
+            DerivedBy(ring, "acme", run, 2, "nonce-a"),
+            DerivedBy(ring, "acme", run, 1, "nonce-b"),
+            DerivedBy(RingOf(OtherMaterial), "acme", run, 1, "nonce-a"),
+        }.Should().NotContain(id).And.OnlyHaveUniqueItems("a message of one tenant never gives the id of a run of another");
+    }
+
+    [Fact]
+    public void The_key_a_derivation_uses_is_not_the_key_that_encrypts_and_is_not_the_material()
+    {
+        var ring = RingOf(RingMaterial);
+
+        var derived = ring.DerivedKeys(CallbackIds.DerivationContext).Should().ContainSingle().Subject;
+
+        derived.Should().NotEqual(AesGcmEnvelope.DeriveKey(RingMaterial), "what derives is not what encrypts");
+        derived.Should().NotEqual(System.Text.Encoding.UTF8.GetBytes(RingMaterial));
+        ring.DerivedKeys("another purpose").Single().Should().NotEqual(derived, "each purpose has its own key");
+    }
+
+    [Fact]
+    public void Every_key_of_a_rotated_ring_derives_and_the_current_key_comes_first()
+    {
+        var before = RingOf(RingMaterial);
+        var after = RingOf(RingMaterial, OtherMaterial);
+
+        var ids = CallbackIds.Derive(after, "default", Guid.Empty, 0, "n0nce").ToList();
+
+        ids.Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        ids[1].Should().Be(DerivedBy(before), "an id derived before the rotation is still one of the ring's");
+        ids[0].Should().NotBe(ids[1], "the current key is the first one tried");
     }
 
     private static WorkflowActionAttempt ParkedOn(string id) => new()

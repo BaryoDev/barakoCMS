@@ -7,6 +7,7 @@ using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Callbacks;
+using barakoCMS.Features.Workflows.Outbox;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Http;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -22,6 +23,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using barakoCMS.Infrastructure.Auth;
@@ -1137,6 +1139,458 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         }
     }
 
+    // ---- A Publish step -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_publish_step_stores_its_message_with_the_wait_sends_the_address_and_resumes_once_on_a_post()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false);
+        var run = await SeedPublishRunAsync(entry, type, url);
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+
+            // One read, before any sender has run: the wait and the message were stored together.
+            await using var read = Store.QuerySession();
+            var parked = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+            var stored = await read.Query<OutboxMessage>().Where(m => m.RunId == run.Id).ToListAsync(Ct);
+
+            parked.Status.Should().Be(RunStatus.Parked, parked.Actions[0].Error);
+            parked.Actions[0].Wait!.Kind.Should().Be(WorkflowWait.CallbackKind);
+            parked.Actions[0].LeasedBy.Should().BeNull("a parked step holds no lease");
+            parked.Actions[1].Status.Should().Be(AttemptStatus.Pending, "nothing after the step is offered");
+            var message = stored.Should().ContainSingle().Subject;
+            message.Status.Should().Be(OutboxStatus.Pending);
+            message.Callback!.Hash.Should().Be(parked.Actions[0].Wait!.Key, "the message names the address the wait waits on");
+            OAuthProviderStub.CallsTo(host).Should().BeEmpty("nothing is sent until the sender runs");
+
+            (await SendDueAsync()).Should().Be(1);
+
+            var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+            var (id, address) = PublishAddressIn(call.Body!);
+            address.Should().Be($"{PublicUrl}{Route}/default/{id}");
+            CallbackIds.Hash(id).Should().Be(parked.Actions[0].Wait!.Key, "what is stored is the hash of what was sent");
+            id.Should().Be(ExpectedId(message), "the sender derived the id the runner minted");
+            call.Headers!.Keys.Should().BeEquivalentTo(PublishHeaderNames, "no header carries the address");
+
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK, "a repeat answers 200");
+            await DriveAsync();
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().BeNullOrEmpty("a published message declares no outputs to read");
+        OAuthProviderStub.CallsTo(host).Should().HaveCount(1, "the second half of the step does not send again");
+        (await MessagesOfAsync(run.Id)).Should().ContainSingle().Which.Status.Should().Be(OutboxStatus.Delivered);
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_publish_deadline_takes_the_onTimeout_branch_and_a_late_callback_is_refused()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var address = $"cbk-publish-timeout-{Guid.NewGuid():N}@example.com";
+        var onTimeout = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
+        });
+        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+        {
+            a.ActionType = "Publish";
+            a.Parameters = new() { ["Url"] = "https://unused.example/in", ["ResumeOn"] = "callback", ["OnTimeout"] = onTimeout };
+            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+        });
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
+        Host.Services.GetRequiredService<RecordingEmailService>().Messages.Count(m => m.To == address).Should().Be(1, "the timeout branch sends once");
+        (await MessagesOfAsync(run.Id)).Should().BeEmpty("the second half of a step that waited stages no message");
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+
+        (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "the wait ended at the deadline");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, OutboxStatus.Delivered)]
+    [InlineData(HttpStatusCode.BadRequest, OutboxStatus.DeadLettered)]
+    public async Task No_stored_message_holds_the_id_or_the_address_while_pending_after_delivery_or_after_dead_letter(
+        HttpStatusCode answer, OutboxStatus expected)
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false, status: () => answer);
+        var run = await SeedPublishRunAsync(entry, type, url);
+        string id = null!;
+        string address = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+
+            var pending = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+            pending.Status.Should().Be(OutboxStatus.Pending);
+            id = ExpectedId(pending);
+            address = $"{PublicUrl}{Route}/default/{id}";
+            AssertHoldsNone(await MessagesOfAsync(run.Id), id, address, "a pending message");
+
+            await SendDueAsync();
+        });
+
+        var sent = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+        sent.Status.Should().Be(expected);
+        sent.Attempts.Should().Be(1);
+        AssertHoldsNone([sent], id, address, $"a {expected} message");
+        sent.Body.Should().Contain(sent.Callback!.UrlHole, "the stored body still holds the stand-ins, so what was signed was not written back");
+        OAuthProviderStub.CallsTo(host).Should().ContainSingle();
+        PublishAddressIn(OAuthProviderStub.CallsTo(host)[0].Body!).Id.Should().Be(id, "the message that was sent did hold the id");
+
+        if (expected == OutboxStatus.DeadLettered)
+        {
+            (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked, "a dead-lettered message leaves the run waiting for its deadline");
+        }
+    }
+
+    [Fact]
+    public async Task A_redelivery_after_an_error_sends_the_same_id_and_the_same_body_bytes()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var calls = 0;
+        var (host, url) = StorePublishReceiver(echo: false, status: () => ++calls == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK);
+        var run = await SeedPublishRunAsync(entry, type, url);
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            (await SendDueAsync()).Should().Be(0, "the receiver answered 500");
+            (await SendDueAsync(DateTimeOffset.UtcNow.AddMinutes(2))).Should().Be(1);
+        });
+
+        var sent = OAuthProviderStub.CallsTo(host);
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(sent[0].Body, "the second send is the first, byte for byte");
+        PublishAddressIn(sent[1].Body!).Should().Be(PublishAddressIn(sent[0].Body!));
+        sent[1].Headers![WebhookSigning.DeliveryHeader].Should().Be(sent[0].Headers![WebhookSigning.DeliveryHeader]);
+        sent[1].Headers!["Idempotency-Key"].Should().Be(sent[0].Headers!["Idempotency-Key"], "a redelivery is the same message");
+
+        var message = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+        message.Status.Should().Be(OutboxStatus.Delivered);
+        message.Attempts.Should().Be(2);
+        (await PostAsync("default", PublishAddressIn(sent[0].Body!).Id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_publish_step_run_again_stores_a_new_message_sends_a_new_id_and_voids_the_old_one()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false);
+        var run = await SeedPublishRunAsync(entry, type, url);
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            (await SendDueAsync()).Should().Be(1);
+            (await MessagesOfAsync(run.Id)).Should().ContainSingle().Which.Status.Should().Be(OutboxStatus.Delivered);
+
+            // The step is run again after its wait is over, as a retry of a step does.
+            await using (var session = Store.LightweightSession())
+            {
+                var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+                stored.Actions[0].Status = AttemptStatus.Pending;
+                stored.Actions[0].Wait = null;
+                stored.Actions[0].NextAttemptAt = null;
+                stored.Recompute();
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            await DriveAsync();
+            (await SendDueAsync()).Should().Be(1, "the new message is not the old one, which is already delivered");
+        });
+
+        var messages = await MessagesOfAsync(run.Id);
+        messages.Should().HaveCount(2, "a message known by the step's key alone would have been skipped as already stored");
+        messages.Select(m => m.Id).Should().OnlyHaveUniqueItems();
+        messages.Should().OnlyContain(m => m.Status == OutboxStatus.Delivered);
+
+        var sent = OAuthProviderStub.CallsTo(host);
+        sent.Should().HaveCount(2);
+        var first = PublishAddressIn(sent[0].Body!).Id;
+        var second = PublishAddressIn(sent[1].Body!).Id;
+        CallbackIds.Hash(first).Should().NotBe(CallbackIds.Hash(second));
+        sent[1].Headers!["Idempotency-Key"].Should().NotBe(sent[0].Headers!["Idempotency-Key"], "a new message carries a new key");
+
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Key.Should().Be(CallbackIds.Hash(second));
+        (await PostAsync("default", first, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "the address of the first send is void");
+        (await PostAsync("default", second, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task The_stored_message_the_delivery_rows_and_the_delivery_list_hold_no_id_or_url_when_the_receiver_echoes_both()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: true);
+        var workflow = Guid.NewGuid();
+        var run = await SeedPublishRunAsync(entry, type, url, workflowId: workflow);
+        string id = null!;
+        string address = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            await SendDueAsync();
+
+            (id, address) = PublishAddressIn(OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject.Body!);
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            await DriveAsync();
+        });
+
+        await using var session = Store.QuerySession();
+        var rows = await session.Query<WebhookDelivery>().Where(d => d.RunId == run.Id).ToListAsync(Ct);
+        var row = rows.Should().ContainSingle().Subject;
+        row.Event.Should().Be("Publish");
+        row.ResponseStatus.Should().Be(200);
+
+        var admin = await _harness.AdminAsync();
+        var listed = await (await admin.GetAsync($"/api/webhook-deliveries?workflowId={workflow}", Ct)).Content.ReadAsStringAsync(Ct);
+        listed.Should().Contain(row.Id.ToString(), "the list shows the row the sender wrote");
+
+        var held = new Dictionary<string, string>
+        {
+            ["the stored message"] = JsonSerializer.Serialize(await MessagesOfAsync(run.Id)),
+            ["the stored row"] = JsonSerializer.Serialize(row),
+            ["the delivery list"] = listed,
+            ["the run"] = JsonSerializer.Serialize(await _harness.LoadRunAsync(run.Id)),
+            ["the log"] = string.Join('\n', _logs),
+        };
+
+        foreach (var (where, text) in held)
+        {
+            foreach (var form in new[] { id, address, address.Replace("/", "\\/"), Uri.EscapeDataString(address) })
+            {
+                text.Contains(form, StringComparison.Ordinal).Should().BeFalse("{0} must not hold the id or the url", where);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_publish_step_without_resumeOn_stores_and_sends_the_message_it_always_did()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false);
+        var run = await SeedPublishRunAsync(entry, type, url, resume: false, payload: "{\"name\":\"{{data.Name}}\"}");
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            await SendDueAsync();
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        var message = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+        message.Callback.Should().BeNull();
+        message.Id.Should().Be(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("publish:" + done.Actions[0].IdempotencyKey))[..16]));
+
+        var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+        call.Body.Should().Be(message.Body, "the bytes sent are the bytes stored");
+        call.Headers!.Keys.Should().BeEquivalentTo(PublishHeaderNames);
+        call.Headers["Idempotency-Key"].Should().Be(message.Id.ToString());
+        call.Headers[WebhookSigning.DeliveryHeader].Should().Be(message.Id.ToString());
+        using var body = JsonDocument.Parse(call.Body!);
+        body.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("messageId", "topic", "messageType", "tenant", "createdAt", "payload");
+        body.RootElement.GetProperty("payload").EnumerateObject().Select(p => p.Name).Should().Equal("name");
+    }
+
+    [Fact]
+    public async Task A_signed_publish_that_resumes_on_a_callback_verifies_over_the_filled_body()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false);
+        var secret = "whsec_cbp_" + Guid.NewGuid().ToString("N");
+        var run = await SeedPublishRunAsync(
+            entry, type, url, protectedSecret: fixture.Services.GetRequiredService<ISecretProtector>().Protect(secret));
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            await SendDueAsync();
+        });
+
+        var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+        var (id, _) = PublishAddressIn(call.Body!);
+        id.Should().NotBeNullOrEmpty("the signed bytes are the ones that hold the id");
+
+        var timestamp = call.Headers![WebhookSigning.TimestampHeader];
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
+        var material = Encoding.UTF8.GetBytes(timestamp + ".").Concat(Encoding.UTF8.GetBytes(call.Body!)).ToArray();
+        call.Headers[WebhookSigning.SignatureHeader].Should().Be("sha256=" + Convert.ToHexStringLower(hmac.ComputeHash(material)));
+        (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
+    }
+
+    [Fact]
+    public async Task A_message_stored_before_the_change_is_sent_unchanged()
+    {
+        var id = Guid.NewGuid();
+        var oldBody = "{\"messageId\":\"" + id + "\",\"topic\":\"articles\",\"messageType\":\"article.published\",\"payload\":{\"title\":\"hello\"}}";
+        var oldShape = JsonSerializer.Serialize(new
+        {
+            id,
+            tenant = "default",
+            contentType = "article",
+            contentId = Guid.NewGuid(),
+            topic = "articles",
+            messageType = "article.published",
+            url = "https://old.example/in",
+            body = oldBody,
+            createdAt = DateTimeOffset.UtcNow,
+            status = 0,
+            attempts = 0,
+            nextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        oldShape.Should().NotContain("callback", "a message of the old shape has no such member");
+        var message = JsonSerializer.Deserialize<OutboxMessage>(oldShape, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(message);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var sent = new List<OutboxMessage>();
+        var transport = new RecordingTransport(m =>
+        {
+            sent.Add(m);
+            return OutboxSendResult.Ok(200, 1);
+        });
+
+        await using (var session = Store.LightweightSession())
+        {
+            await SenderWith(transport, null).DeliverDueAsync(session, DateTimeOffset.UtcNow, Ct);
+        }
+
+        sent.Should().ContainSingle(m => m.Id == id).Which.Body.Should().Be(oldBody, "it is sent as it was stored, with no key needed");
+        await using var read = Store.QuerySession();
+        (await read.LoadAsync<OutboxMessage>(id, Ct))!.Status.Should().Be(OutboxStatus.Delivered);
+    }
+
+    [Fact]
+    public async Task A_message_whose_hash_no_key_matches_is_dead_lettered_with_a_reason_that_names_nothing_secret()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false);
+        var run = await SeedPublishRunAsync(entry, type, url);
+        var calls = 0;
+        var elsewhere = new SecretProtector(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Secrets:Key"] = "another-deployments-key-material-0123456789" }).Build());
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        var pending = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+        var id = ExpectedId(pending);
+
+        await using (var session = Store.LightweightSession())
+        {
+            await SenderWith(new RecordingTransport(_ =>
+            {
+                calls++;
+                return OutboxSendResult.Ok(200, 1);
+            }), elsewhere).DeliverDueAsync(session, DateTimeOffset.UtcNow, Ct);
+        }
+
+        calls.Should().Be(0, "nothing is sent that the address could not be made for");
+        OAuthProviderStub.CallsTo(host).Should().BeEmpty();
+        var dead = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+        dead.Status.Should().Be(OutboxStatus.DeadLettered);
+        dead.LastError.Should().NotBeNullOrEmpty();
+        dead.LastError.Should().NotContain(id).And.NotContain(dead.Callback!.Hash).And.NotContain(dead.Callback.Nonce);
+
+        await using var read = Store.QuerySession();
+        var rows = await read.Query<WebhookDelivery>().Where(d => d.RunId == run.Id).ToListAsync(Ct);
+        rows.Should().ContainSingle().Which.Error.Should().Be(dead.LastError);
+    }
+
+    // ---- Publish save-time checks -------------------------------------------------------------------
+
+    [Fact]
+    public async Task Save_accepts_a_publish_that_resumes_on_a_callback_and_refuses_what_does_not_fit()
+    {
+        var plain = "{\"name\":\"{{data.Name}}\"}";
+        var ok = await ErrorsAsync(Workflow(Publish(PublishCallbackPayload, ("ResumeOn", "callback"), ("Timeout", "2h"))));
+        ok.Should().NotContain(e => e.Contains("ResumeOn") || e.Contains("Timeout") || e.Contains("Payload"));
+
+        (await ErrorsAsync(Workflow(Publish(plain, ("ResumeOn", "poll"))))).Should().Contain(e => e.Contains("ResumeOn"));
+        (await ErrorsAsync(Workflow(Publish(plain, ("Timeout", "2h"))))).Should().Contain(e => e.Contains("Timeout") && e.Contains("Publish"));
+        (await ErrorsAsync(Workflow(Publish(plain, ("OnTimeout", "[]"))))).Should().Contain(e => e.Contains("OnTimeout"));
+        (await ErrorsAsync(Workflow(Publish(plain, ("ResumeOn", "callback"), ("Timeout", "30s"))))).Should().Contain(e => e.Contains("Timeout"));
+        (await ErrorsAsync(Workflow(Publish(plain, ("ResumeOn", "callback"), ("Timeout", "45d"))))).Should().Contain(e => e.Contains("Timeout"));
+    }
+
+    [Fact]
+    public async Task A_publish_payload_may_name_the_address_only_when_the_step_resumes_on_a_callback()
+    {
+        (await ErrorsAsync(Workflow(Publish(PublishCallbackPayload)))).Should().Contain(
+            e => e.Contains("Payload") && e.Contains("callback.url") && e.Contains("ResumeOn"), "a step with no ResumeOn has no address to send");
+
+        var withResume = ("ResumeOn", "callback");
+        var withTimeout = ("Timeout", "1h");
+        foreach (var refused in new[] { "{{callback.id|upper}}", "{{callback.x}}", "{{callback}}", "{{= callback.url}}" })
+        {
+            var errors = await ErrorsAsync(Workflow(Publish("{\"x\":\"" + refused + "\"}", withResume, withTimeout)));
+
+            errors.Should().Contain(
+                e => e.Contains("Payload") && e.Contains("callback.url") && e.Contains("callback.id"), "{0} is refused with a message that names the allowed names", refused);
+        }
+    }
+
+    [Fact]
+    public async Task A_publish_that_resumes_on_a_callback_cannot_be_inside_a_branch_or_an_undo()
+    {
+        var inner = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                Type = "Publish",
+                Parameters = new Dictionary<string, string>
+                {
+                    ["Url"] = "https://hooks.example.com/x", ["Topic"] = "t", ["MessageType"] = "m", ["Payload"] = "{\"x\":\"{{id}}\"}", ["ResumeOn"] = "callback",
+                },
+            },
+        });
+        var branch = new WorkflowAction
+        {
+            Type = "Conditional",
+            Parameters = new() { ["Condition"] = "true", ["ThenActions"] = inner },
+        };
+        var undo = Publish("{\"x\":\"{{id}}\"}", ("ResumeOn", "callback"));
+        var withUndo = new WorkflowAction { Type = "Email", Parameters = new() { ["To"] = "a@example.com", ["Subject"] = "s", ["Body"] = "b" }, Compensate = new WorkflowCompensation { Type = "Publish", Parameters = undo.Parameters } };
+
+        (await ErrorsAsync(Workflow(branch))).Should().Contain(e => e.Contains("Publish that resumes on a callback") && e.Contains("branch"));
+        (await ErrorsAsync(Workflow(withUndo))).Should().Contain(e => e.Contains("ResumeOn") && e.Contains("compensation"));
+    }
+
+    [Fact]
+    public async Task The_onTimeout_branch_of_a_publish_is_checked_exactly_like_a_waits()
+    {
+        static string Branch(params object[] children) => JsonSerializer.Serialize(children);
+        var wait = new { Type = "Wait", Parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" } };
+        var callback = new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" } };
+        var withPolicy = new { Type = "Email", OnFailure = "Halt", Parameters = new Dictionary<string, string> { ["To"] = "a@example.com", ["Subject"] = "s", ["Body"] = "b" } };
+
+        foreach (var branch in new[] { Branch(wait), Branch(callback), Branch(withPolicy) })
+        {
+            var onWait = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h", ["OnTimeout"] = branch };
+            var forWait = (await ErrorsAsync(Workflow(new WorkflowAction { Type = "Wait", Parameters = onWait }))).Where(e => e.Contains("OnTimeout")).Order().ToList();
+            var forPublish = (await ErrorsAsync(Workflow(Publish(
+                PublishCallbackPayload, ("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", branch))))).Where(e => e.Contains("OnTimeout")).Order().ToList();
+
+            forWait.Should().NotBeEmpty("each of these branches is refused under a Wait: {0}", branch);
+            forPublish.Should().Equal(forWait, "the same branch gets the same refusals under a Publish that resumes on a callback: {0}", branch);
+        }
+    }
+
     // ---- Logs, idempotency keys, rate limit, tenants, the lookup ------------------------------------
 
     [Fact]
@@ -1593,6 +2047,127 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         await using var session = Store.QuerySession();
         var row = (await session.Query<WebhookDelivery>().Where(d => d.RunId == runId).ToListAsync(Ct)).Should().ContainSingle().Subject;
         return [.. row.RequestHeaders.Keys];
+    }
+
+    /// <summary>The header names a published message has always carried, as the stub reads them off the request.</summary>
+    private static readonly string[] PublishHeaderNames =
+    [
+        WebhookSigning.DeliveryHeader, "Idempotency-Key", WebhookSigning.TimestampHeader, WebhookSigning.TenantHeader,
+        SignedHttpOutboxTransport.TopicHeader, SignedHttpOutboxTransport.MessageTypeHeader,
+    ];
+
+    private const string PublishCallbackPayload = "{\"name\":\"{{data.Name}}\",\"notify\":\"{{callback.url}}\",\"callbackId\":\"{{callback.id}}\"}";
+
+    private static WorkflowAction Publish(string payload, params (string Name, string Value)[] parameters)
+    {
+        var all = new Dictionary<string, string>
+        {
+            ["Url"] = "https://hooks.example.com/x",
+            ["Topic"] = "tickets",
+            ["MessageType"] = "ticket.created",
+            ["Payload"] = payload,
+        };
+        foreach (var (name, value) in parameters)
+        {
+            all[name] = value;
+        }
+
+        return new WorkflowAction { Type = "Publish", Parameters = all };
+    }
+
+    /// <summary>A pretend receiver of a published message, which can echo what it was sent in its body and a header.</summary>
+    private static (string Host, string Url) StorePublishReceiver(bool echo, Func<HttpStatusCode>? status = null)
+    {
+        var host = $"pub{Guid.NewGuid().ToString("n")[..10]}.example";
+        OAuthProviderStub.Route(host, (call, _) =>
+        {
+            var code = status?.Invoke() ?? HttpStatusCode.OK;
+            if (!echo)
+            {
+                return Task.FromResult(OAuthProviderStub.Json(code, "{}"));
+            }
+
+            var (id, address) = PublishAddressIn(call.Body!);
+            var body = "{\"echo\":" + JsonSerializer.Serialize(call.Body)
+                + ",\"url\":\"" + address + "\",\"id\":\"" + id + "\""
+                + ",\"escaped\":\"" + address.Replace("/", "\\/") + "\",\"encoded\":\"" + Uri.EscapeDataString(address) + "\"}";
+            var answer = OAuthProviderStub.Json(code, body);
+            answer.Headers.TryAddWithoutValidation("X-Echo-Callback", address);
+            return Task.FromResult(answer);
+        });
+
+        return (host, $"https://{host}/in");
+    }
+
+    /// <summary>The id and the whole address a published message carries in the properties its payload put them in.</summary>
+    private static (string Id, string Url) PublishAddressIn(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        var payload = doc.RootElement.GetProperty("payload");
+        return (payload.GetProperty("callbackId").GetString()!, payload.GetProperty("notify").GetString()!);
+    }
+
+    /// <summary>A run whose first step is a Publish, and then the counting step.</summary>
+    private async Task<WorkflowRun> SeedPublishRunAsync(
+        Guid entry, string type, string url, bool resume = true, Guid? workflowId = null, string payload = PublishCallbackPayload,
+        string? protectedSecret = null)
+    {
+        var step = WorkflowStopHarness.Waiting("Publish", due: true);
+        step.Parameters = new() { ["Url"] = url, ["Topic"] = "tickets", ["MessageType"] = "ticket.created", ["Payload"] = payload };
+        if (protectedSecret is not null)
+        {
+            step.Parameters["Secret"] = protectedSecret;
+        }
+
+        if (resume)
+        {
+            step.Parameters["ResumeOn"] = "callback";
+            step.Parameters["Timeout"] = "1h";
+        }
+
+        return await _harness.SeedRunAsync(
+            workflowId ?? Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r => r.ContentType = type);
+    }
+
+    private async Task<List<OutboxMessage>> MessagesOfAsync(Guid runId)
+    {
+        await using var session = Store.QuerySession();
+        return [.. await session.Query<OutboxMessage>().Where(m => m.RunId == runId).OrderBy(m => m.CreatedAt).ToListAsync(Ct)];
+    }
+
+    /// <summary>The id a message's address has, derived the way the sender derives it, which is not stored anywhere.</summary>
+    private string ExpectedId(OutboxMessage message)
+    {
+        var ring = ((IKeyRingProtector)Host.Services.GetRequiredService<ISecretProtector>()).Ring;
+        var callback = message.Callback!;
+        return CallbackIds.Derive(ring, message.Tenant, message.RunId!.Value, callback.Ordinal, callback.Nonce).First();
+    }
+
+    private OutboxSender SenderWith(IOutboxTransport transport, ISecretProtector? protector) =>
+        new(Store, transport, Host.Services.GetRequiredService<IConfiguration>(), NullLogger<OutboxSender>.Instance, protector);
+
+    /// <summary>One pass of the outbox sender over the default tenant, through the host's own transport.</summary>
+    private async Task<int> SendDueAsync(DateTimeOffset? now = null)
+    {
+        var sender = SenderWith(Host.Services.GetRequiredService<IOutboxTransport>(), Host.Services.GetRequiredService<ISecretProtector>());
+        await using var session = Store.LightweightSession();
+        return await sender.DeliverDueAsync(session, now ?? DateTimeOffset.UtcNow, Ct);
+    }
+
+    private static void AssertHoldsNone(IEnumerable<OutboxMessage> messages, string id, string address, string what)
+    {
+        var text = JsonSerializer.Serialize(messages);
+        text.Should().Contain("\"body\"", "the check looked at a message").And.NotBeEmpty();
+
+        foreach (var form in new[] { id, address, address.Replace("/", "\\/"), Uri.EscapeDataString(address) })
+        {
+            text.Contains(form, StringComparison.Ordinal).Should().BeFalse("{0} must not hold the id or the address", what);
+        }
+    }
+
+    private sealed class RecordingTransport(Func<OutboxMessage, OutboxSendResult> send) : IOutboxTransport
+    {
+        public Task<OutboxSendResult> SendAsync(OutboxMessage message, CancellationToken ct) => Task.FromResult(send(message));
     }
 
     private static WorkflowDefinition Workflow(WorkflowAction action) => new()
