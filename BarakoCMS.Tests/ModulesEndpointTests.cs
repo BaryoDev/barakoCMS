@@ -130,6 +130,7 @@ public class ModulesEndpointTests
                             Category = ModuleCategory.Insight,
                             Description = "A probe",
                             Glyph = "flag",
+                            ConsoleRoutePrefix = "/api/zulu",
                             Cards = [new ConsoleCard("recent", "Recent reports", "/api/reports/summary", "Refresh"), new ConsoleCard("plain", "Plain", "/api/reports/plain")],
                             Screens =
                             [
@@ -155,6 +156,7 @@ public class ModulesEndpointTests
                         },
                         new ModuleCatalogueEntry(Mike, 0, Enabled: false)
                         {
+                            ConsoleRoutePrefix = "/api/mike",
                             Cards = [new ConsoleCard("hidden", "Hidden", "/api/mike/summary")],
                             Screens = [new ModuleScreen(ModuleScreenKind.List, "hidden", "Hidden", ViewScreens) { ContentType = "probe-report", Fields = [new ModuleScreenField("Title", "string")] }],
                         },
@@ -255,7 +257,7 @@ public class ModulesEndpointTests
         {
             item.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
                 ["name", "contractVersion", "enabled", "schemaState", "schemaChanges",
-                    "packageId", "packageVersion", "category", "description", "glyph", "cards", "screens"]);
+                    "packageId", "packageVersion", "category", "description", "glyph", "cards", "screens", "consoleRoutePrefix"]);
         }
     }
 
@@ -470,6 +472,36 @@ public class ModulesEndpointTests
         screens.Select(s => s.GetProperty("kind").GetString()).Should().Equal("list", "form");
         screens[0].GetProperty("route").GetString().Should().Be("/api/feature-flags/admin");
     }
+
+    [Fact]
+    public async Task Feature_flags_reports_its_route_prefix_to_a_caller_who_sees_its_screens()
+    {
+        var client = await ClientWithCapabilitiesAsync(HostWithFeatureFlags(),
+            barakoCMS.Models.SystemCapabilities.ViewModules, FeatureFlagCapabilities.ManageFeatureFlags);
+
+        var items = await ItemsAsync(await client.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+
+        var flags = items.Single(i => i.GetProperty("name").GetString() == "FeatureFlags");
+        flags.GetProperty("consoleRoutePrefix").GetString().Should().Be("/api/feature-flags");
+        ScreensOf(items, "FeatureFlags").Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_module_reports_no_route_prefix_when_it_declares_none_is_off_or_shows_the_caller_no_screen()
+    {
+        var admin = await AdminClientFor(HostWithModules());
+        var adminItems = await ItemsAsync(await admin.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+        var noScreens = await ClientWithCapabilitiesAsync(HostWithModules(), barakoCMS.Models.SystemCapabilities.ViewModules);
+        var noScreenItems = await ItemsAsync(await noScreens.GetAsync("/api/modules", TestContext.Current.CancellationToken));
+
+        PrefixOf(adminItems, Zulu).Should().Be("/api/zulu");
+        PrefixOf(adminItems, Alpha).Should().BeNull("it declares no prefix");
+        PrefixOf(adminItems, Mike).Should().BeNull("a module that is not enabled lists nothing of its console");
+        PrefixOf(noScreenItems, Zulu).Should().BeNull("the caller holds no capability any of its screens name");
+    }
+
+    private static string? PrefixOf(IReadOnlyList<JsonElement> items, string module)
+        => items.Single(i => i.GetProperty("name").GetString() == module).GetProperty("consoleRoutePrefix").GetString();
 
     [Fact]
     public async Task Feature_flags_screens_are_hidden_from_a_caller_who_can_list_modules_but_not_manage_flags()

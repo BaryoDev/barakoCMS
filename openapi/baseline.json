@@ -6526,6 +6526,11 @@
             "nullable": true,
             "type": "string"
           },
+          "consoleRoutePrefix": {
+            "description": "The path prefix every route and action of the module's screens sits at or under, such as\n/api/feature-flags, so a console can scope a screen's actions to the module's own routes.\nNull when the module declares none or the caller sees none of its screens.",
+            "nullable": true,
+            "type": "string"
+          },
           "contractVersion": {
             "description": "ContractVersion. Zero means the module did not\nstate one, which the contract accepts, so zero is an answer rather than a missing value.",
             "format": "int32",

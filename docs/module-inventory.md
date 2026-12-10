@@ -103,13 +103,13 @@ question is trying to tell apart.
 
 ## What it does not report
 
-Name, contract version, enabled, schema state and the objects behind it, the five identity fields, the cards and the screens, and nothing else. A module
+Name, contract version, enabled, schema state and the objects behind it, the five identity fields, the cards, the screens and the route prefix they sit under, and nothing else. A module
 knows its configuration section, its assemblies and therefore its file paths on the host, and none
 of that is a fact about the module: it is a description of the deployment. `schemaChanges` names
 database objects, which is the one deployment fact here, and it is there because the operator who
 reads it is the one who has to apply the migration. `ModulesEndpointTests` asserts the property
 names on each item are exactly `name`, `contractVersion`, `enabled`, `schemaState`,
-`schemaChanges`, `packageId`, `packageVersion`, `category`, `description`, `glyph`, `cards` and `screens`, so a field added later has to be added there too, in a line somebody reviews.
+`schemaChanges`, `packageId`, `packageVersion`, `category`, `description`, `glyph`, `cards`, `screens` and `consoleRoutePrefix`, so a field added later has to be added there too, in a line somebody reviews.
 
 ## Authorisation
 

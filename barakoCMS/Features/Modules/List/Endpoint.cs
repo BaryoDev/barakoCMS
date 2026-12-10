@@ -56,7 +56,8 @@ internal sealed class Endpoint(
 
     /// <summary>
     /// Unknown, not ready, whenever the preflight has nothing on the module: the check was switched
-    /// off, or the module is not enabled and so registered no schema for it to look at.
+    /// off, or the module is not enabled and so registered no schema for it to look at. The route
+    /// prefix goes only with screens the caller sees, so it is not shown to one who sees none.
     /// </summary>
     private ModuleSummary Summarise(ModuleCatalogueEntry entry, IReadOnlyList<ModuleScreenSummary> screens)
     {
@@ -73,7 +74,8 @@ internal sealed class Endpoint(
             entry.Description,
             entry.Glyph,
             entry.Enabled ? entry.Cards.Select(c => new ModuleCardSummary(c.Id, c.Title, c.Route, c.RefreshLabel)).ToArray() : [],
-            screens);
+            screens,
+            screens.Count > 0 ? entry.ConsoleRoutePrefix : null);
     }
 
     /// <summary>
