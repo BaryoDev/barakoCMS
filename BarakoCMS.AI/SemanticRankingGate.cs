@@ -46,10 +46,12 @@ internal sealed class SemanticRankingGate : IDisposable
         }
     }
 
+    private int QueueLimit(int permits) => _wait > TimeSpan.Zero ? (int)Math.Min(int.MaxValue, (long)permits * QueueFactor) : 0;
+
     private ConcurrencyLimiterOptions Limits(int permits) => new()
     {
         PermitLimit = permits,
-        QueueLimit = _wait > TimeSpan.Zero ? (int)Math.Min(int.MaxValue, (long)permits * QueueFactor) : 0,
+        QueueLimit = QueueLimit(permits),
         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
     };
 
@@ -65,6 +67,29 @@ internal sealed class SemanticRankingGate : IDisposable
 
     /// <summary>Searches waiting for a process place now.</summary>
     public int Queued => _processLimiter?.GetStatistics() is { } s ? (int)s.CurrentQueuedCount : 0;
+
+    /// <summary>
+    /// True when a limit is on and, for the tenant or for the process, no place is free and the queue is already at
+    /// its limit, so a search that asked now would be refused. Advisory: it reads the counts without taking
+    /// anything, so a search that passes can still be refused later. It is false when both limits are off. Asking
+    /// for a tenant that has no partition yet makes one, which the platform drops after ten seconds idle.
+    /// </summary>
+    public bool IsSaturated(string tenant)
+    {
+        try
+        {
+            return (_tenants is not null && Full(_tenants.GetStatistics(tenant), _perTenant))
+                || (_processLimiter is not null && Full(_processLimiter.GetStatistics(), _process));
+        }
+        catch (ObjectDisposedException)
+        {
+            // The partition was dropped as idle between the fetch and the read: nothing is held in it.
+            return false;
+        }
+    }
+
+    private bool Full(RateLimiterStatistics? statistics, int permits) =>
+        statistics is { CurrentAvailablePermits: <= 0 } && statistics.CurrentQueuedCount >= QueueLimit(permits);
 
     /// <summary>
     /// A place for one search of <paramref name="tenant"/>, or null when the queue is full or the wait ended. A

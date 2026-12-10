@@ -95,9 +95,16 @@ public class SemanticSearchEndpoint(
 
         if (q.Length < 2 || !embed.IsConfigured) { await Send.OkAsync(empty, ct); return; }
 
-        // The embedding call holds no place: it costs the embedding server, not the database, so a slow one
-        // does not use up places and a search waiting on it is not refused. Limits on the number of searches
-        // do not bound embedding calls, and a search refused below has already made its call.
+        // A search that would find every place taken and the queue full is refused before it spends a model
+        // call. The check is advisory and may race, so a search that passes it can still be refused below after
+        // its call. The call itself holds no place: it costs the embedding server, not the database, so a slow
+        // one does not use up places and a search waiting on it is not refused.
+        if (Resolve<SemanticRankingGate>().IsSaturated(session.TenantId))
+        {
+            await RefuseAsync(StatusCodes.Status429TooManyRequests, BusyRetryAfterSeconds, BusyMessage, ct);
+            return;
+        }
+
         var queryVector = await embed.EmbedAsync(q, ct);
         if (queryVector is null) { await Send.OkAsync(empty, ct); return; }
 
