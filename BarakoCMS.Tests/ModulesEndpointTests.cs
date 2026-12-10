@@ -156,6 +156,7 @@ public class ModulesEndpointTests
                         },
                         new ModuleCatalogueEntry(Mike, 0, Enabled: false)
                         {
+                            ConsoleRoutePrefix = "/api/mike",
                             Cards = [new ConsoleCard("hidden", "Hidden", "/api/mike/summary")],
                             Screens = [new ModuleScreen(ModuleScreenKind.List, "hidden", "Hidden", ViewScreens) { ContentType = "probe-report", Fields = [new ModuleScreenField("Title", "string")] }],
                         },
