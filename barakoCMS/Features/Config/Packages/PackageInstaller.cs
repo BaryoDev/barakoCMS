@@ -19,8 +19,9 @@ internal sealed record PackageRunResult(int StatusCode, PackageRunResponse Body)
 /// </summary>
 /// <remarks>
 /// <para>
-/// Install writes the <see cref="TenantPackage"/> row inside the engine's transaction, so a package is
-/// recorded if and only if its configuration was applied. A second install is not an upgrade: a
+/// Install writes the <see cref="TenantPackage"/> row and the <see cref="TenantPackageFile"/> it hashes
+/// inside the engine's transaction, so a package is recorded if and only if its configuration was
+/// applied. A second install is not an upgrade: a
 /// tenant runs one solution package, and the same file again is answered without writing anything.
 /// </para>
 /// <para>
@@ -163,7 +164,7 @@ internal sealed class PackageInstaller(
             State = PackageStates.Of(stored, manifest.Name, manifest.Version, hash),
         };
 
-        return new Prepared(null, manifest, identity, stored, body, parsed);
+        return new Prepared(null, manifest, identity, stored, body, parsed, canonical);
     }
 
     /// <summary>The document with its <c>package</c> header taken off, as the engine reads a document.</summary>
@@ -204,6 +205,9 @@ internal sealed class PackageInstaller(
             InstalledById = userId,
             InstalledBy = username,
         });
+
+        // Store, not Insert: the record's Insert is what a racing install fails on, and it rolls this back with it.
+        inTransaction.Store(new TenantPackageFile { Json = prepared.Canonical, Sha256 = prepared.Identity.Hash });
 
         await AuditLog.RecordAsync(inTransaction, tenant.Slug, "package.installed", userId, username,
             targetType: nameof(TenantPackage), targetId: TenantPackage.SingletonId.ToString(),
@@ -250,8 +254,8 @@ internal sealed class PackageInstaller(
 
     private sealed record Prepared(
         PackageRunResult? Refusal, PackageManifest? Manifest, PackageIdentity? Identity, TenantPackage? Stored,
-        JsonElement Body, ParsedConfig? Parsed)
+        JsonElement Body, ParsedConfig? Parsed, string Canonical)
     {
-        public static Prepared Refused(PackageRunResult refusal) => new(refusal, null, null, null, default, null);
+        public static Prepared Refused(PackageRunResult refusal) => new(refusal, null, null, null, default, null, string.Empty);
     }
 }

@@ -1293,12 +1293,15 @@ public static class ServiceCollectionExtensions
             .Index(x => x.ExecuteAfter);
     }
 
-    // migrations/6.0.0/tenant-packages.sql creates the table in an existing database.
+    // migrations/6.0.0/tenant-packages.sql and tenant-package-files.sql create the tables in an existing database.
     private static void MapTenantPackages(StoreOptions options)
     {
         options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackage>()
             .MultiTenanted()
             .DocumentAlias("tenant_packages");
+        options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackageFile>()
+            .MultiTenanted()
+            .DocumentAlias("tenant_package_files");
         MapTenantExportJobs(options);
     }
 

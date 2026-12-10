@@ -25,6 +25,14 @@ internal sealed class Endpoint(IQuerySession session) : EndpointWithoutRequest<I
     public override async Task HandleAsync(CancellationToken ct)
     {
         var row = await session.LoadAsync<TenantPackage>(TenantPackage.SingletonId, ct);
-        await Send.OkAsync(new InstalledPackageResponse { Installed = row is null ? null : InstalledPackage.From(row) }, ct);
+        if (row is null)
+        {
+            await Send.OkAsync(new InstalledPackageResponse(), ct);
+            return;
+        }
+
+        // Asked of the row's key and not loaded: the file can be 2 MiB and this only says whether it is there.
+        var hasBaseline = await session.Query<TenantPackageFile>().AnyAsync(f => f.Id == TenantPackageFile.SingletonId, ct);
+        await Send.OkAsync(new InstalledPackageResponse { Installed = InstalledPackage.From(row, hasBaseline) }, ct);
     }
 }

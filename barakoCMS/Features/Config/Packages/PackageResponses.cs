@@ -69,7 +69,13 @@ internal sealed class InstalledPackage
 
     public List<string> Sections { get; set; } = [];
 
-    public static InstalledPackage From(TenantPackage row) => new()
+    /// <summary>
+    /// Whether the file that was installed is kept. False for a package installed before the file was
+    /// kept. The file is not returned by any route.
+    /// </summary>
+    public bool HasBaseline { get; set; }
+
+    public static InstalledPackage From(TenantPackage row, bool hasBaseline) => new()
     {
         Name = row.Name,
         Version = row.Version,
@@ -78,5 +84,6 @@ internal sealed class InstalledPackage
         InstalledAt = row.InstalledAt,
         InstalledBy = row.InstalledBy,
         Sections = [.. row.Sections],
+        HasBaseline = hasBaseline,
     };
 }
