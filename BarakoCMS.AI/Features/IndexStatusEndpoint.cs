@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 
 namespace BarakoCMS.AI.Features;
 
-public sealed class IndexStatusRequest
+internal sealed class IndexStatusRequest
 {
     public string Type { get; set; } = string.Empty;
 }

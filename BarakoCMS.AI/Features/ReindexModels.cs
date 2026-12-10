@@ -1,14 +1,14 @@
 namespace BarakoCMS.AI.Features;
 
 /// <summary>The body of <c>POST /api/ai/reindex</c>.</summary>
-public sealed class StartReindexRequest
+internal sealed class StartReindexRequest
 {
     /// <summary>The content type to reindex. Leave it out to reindex every content type of the tenant.</summary>
     public string? Type { get; set; }
 }
 
 /// <summary>How far a reindex job got.</summary>
-public sealed class ReindexJobResponse
+internal sealed class ReindexJobResponse
 {
     public Guid Id { get; set; }
 
@@ -59,7 +59,7 @@ public sealed class ReindexJobResponse
 }
 
 /// <summary>Entries of one type that have a vector, under one model.</summary>
-public sealed class IndexedModel
+internal sealed class IndexedModel
 {
     /// <summary>The model the vectors were made with, or null when the host stores no model (it ranks the stored documents in the application).</summary>
     public string? Model { get; set; }
@@ -76,7 +76,7 @@ public sealed class IndexedModel
 }
 
 /// <summary>What the caller's tenant has indexed for one content type.</summary>
-public sealed class IndexStatusResponse
+internal sealed class IndexStatusResponse
 {
     public string Type { get; set; } = string.Empty;
 

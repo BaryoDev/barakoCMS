@@ -4,7 +4,7 @@ using Marten;
 
 namespace BarakoCMS.AI.Features;
 
-public sealed class ReindexJobRequest
+internal sealed class ReindexJobRequest
 {
     /// <summary>The <c>id</c> that <c>POST /api/ai/reindex</c> answered with.</summary>
     public string Id { get; set; } = string.Empty;
