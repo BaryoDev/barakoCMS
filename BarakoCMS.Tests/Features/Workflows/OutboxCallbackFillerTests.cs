@@ -222,4 +222,75 @@ public class OutboxCallbackFillerTests
         filled.Message.Should().BeNull();
         filled.Refusal.Should().NotContain(id);
     }
+
+    [Fact]
+    public void A_hole_that_appears_twice_in_a_body_is_filled_in_both_places()
+    {
+        var protector = ProtectorOf(MaterialA);
+        var (message, id) = MessageFor(protector);
+        var callback = message.Callback!;
+        message.Body = JsonSerializer.Serialize(new
+        {
+            payload = new Dictionary<string, string>
+            {
+                ["a"] = callback.UrlHole,
+                ["b"] = "see " + callback.UrlHole + " and " + callback.IdHole,
+                ["c"] = callback.IdHole,
+            },
+        }, Web);
+
+        var filled = FillerFor(protector).Fill(message, DateTimeOffset.UtcNow);
+
+        var address = $"{Route}/{id}";
+        using var body = JsonDocument.Parse(filled.Message!.Body);
+        var payload = body.RootElement.GetProperty("payload");
+        payload.GetProperty("a").GetString().Should().Be(address);
+        payload.GetProperty("b").GetString().Should().Be($"see {address} and {id}");
+        payload.GetProperty("c").GetString().Should().Be(id);
+        filled.Message.Body.Should().NotContain(callback.UrlHole).And.NotContain(callback.IdHole);
+    }
+
+    [Fact]
+    public void A_message_with_no_run_is_refused_and_not_sent_unfilled()
+    {
+        var protector = ProtectorOf(MaterialA);
+        var (message, id) = MessageFor(protector);
+        message.RunId = null;
+
+        var filled = FillerFor(protector).Fill(message, DateTimeOffset.UtcNow);
+
+        filled.Message.Should().BeNull("the run is part of what the id is derived from");
+        filled.Refusal.Should().NotBeNullOrEmpty().And.NotContain(id);
+    }
+
+    [Theory]
+    [InlineData("url-hole-empty")]
+    [InlineData("id-hole-empty")]
+    [InlineData("holes-the-same")]
+    [InlineData("route-missing")]
+    [InlineData("route-blank")]
+    [InlineData("nonce-missing")]
+    [InlineData("hash-missing")]
+    public void A_reference_built_by_hand_that_cannot_be_filled_is_refused_and_does_not_throw(string flaw)
+    {
+        var protector = ProtectorOf(MaterialA);
+        var (message, _) = MessageFor(protector);
+        var callback = message.Callback!;
+
+        switch (flaw)
+        {
+            case "url-hole-empty": callback.UrlHole = string.Empty; break;
+            case "id-hole-empty": callback.IdHole = string.Empty; break;
+            case "holes-the-same": callback.IdHole = callback.UrlHole; break;
+            case "route-missing": callback.Route = null!; break;
+            case "route-blank": callback.Route = "  "; break;
+            case "nonce-missing": callback.Nonce = null!; break;
+            default: callback.Hash = string.Empty; break;
+        }
+
+        var filled = FillerFor(protector).Fill(message, DateTimeOffset.UtcNow);
+
+        filled.Message.Should().BeNull();
+        filled.Refusal.Should().NotBeNullOrEmpty().And.Contain("incomplete");
+    }
 }

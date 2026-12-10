@@ -200,7 +200,7 @@ public class PublishCallbackActionTests(IntegrationTestFixture fixture)
             payload = new Dictionary<string, string> { ["title"] = "hello" },
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         message.Body.Should().Be(expected, "the bytes of a step without ResumeOn are the ones it has always sent");
-        JsonSerializer.Serialize(message).Should().NotContain("callback-");
+        message.Body.Should().NotContain("callback-url-").And.NotContain("callback-id-", "no stand-in is written when the step has no callback");
     }
 
     [Fact]

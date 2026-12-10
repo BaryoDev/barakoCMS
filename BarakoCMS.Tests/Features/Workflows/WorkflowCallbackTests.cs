@@ -56,6 +56,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     private readonly CapturingMartenLogger _sql = new(keepRaw: false);
     private readonly ConflictListener _conflict = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _logs = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _senderLog = new();
 
     private WebApplicationFactory<Program> Host => _host ??= fixture.WithWebHostBuilder(b =>
     {
@@ -1333,7 +1334,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     public async Task The_stored_message_the_delivery_rows_and_the_delivery_list_hold_no_id_or_url_when_the_receiver_echoes_both()
     {
         var (type, entry) = await StoreTicketAsync();
-        var (host, url) = StorePublishReceiver(echo: true);
+        var (host, url) = StorePublishReceiver(echo: true, status: () => HttpStatusCode.BadRequest);
         var workflow = Guid.NewGuid();
         var run = await SeedPublishRunAsync(entry, type, url, workflowId: workflow);
         string id = null!;
@@ -1353,11 +1354,14 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var rows = await session.Query<WebhookDelivery>().Where(d => d.RunId == run.Id).ToListAsync(Ct);
         var row = rows.Should().ContainSingle().Subject;
         row.Event.Should().Be("Publish");
-        row.ResponseStatus.Should().Be(200);
+        row.ResponseStatus.Should().Be(400, "the receiver refused, so the sender dead-lettered the message and wrote a log line");
 
         var admin = await _harness.AdminAsync();
         var listed = await (await admin.GetAsync($"/api/webhook-deliveries?workflowId={workflow}", Ct)).Content.ReadAsStringAsync(Ct);
         listed.Should().Contain(row.Id.ToString(), "the list shows the row the sender wrote");
+
+        _logs.Should().NotBeEmpty("the host wrote log lines, so the check below looked at something");
+        _senderLog.Should().Contain(l => l.Contains("dead-lettered"), "the sender wrote a line for this message, so its log is not empty");
 
         var held = new Dictionary<string, string>
         {
@@ -1366,6 +1370,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             ["the delivery list"] = listed,
             ["the run"] = JsonSerializer.Serialize(await _harness.LoadRunAsync(run.Id)),
             ["the log"] = string.Join('\n', _logs),
+            ["the sender log"] = string.Join('\n', _senderLog),
         };
 
         foreach (var (where, text) in held)
@@ -1589,6 +1594,213 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             forWait.Should().NotBeEmpty("each of these branches is refused under a Wait: {0}", branch);
             forPublish.Should().Equal(forWait, "the same branch gets the same refusals under a Publish that resumes on a callback: {0}", branch);
         }
+    }
+
+    // ---- The address does not go over cleartext ------------------------------------------------------
+
+    private static string Http(string url) => url.Replace("https://", "http://", StringComparison.Ordinal);
+
+    [Fact]
+    public async Task A_step_that_resumes_on_a_callback_is_refused_an_http_url_at_save_for_all_three_step_types()
+    {
+        var (_, httpSlug) = await StoreProviderAsync(echo: false, [], null, plainHttp: true);
+        var (_, httpsSlug) = await StoreProviderAsync(echo: false, outputs: []);
+        var resume = (Name: "ResumeOn", Value: "callback");
+        var timeout = (Name: "Timeout", Value: "1h");
+
+        var cases = new (string Type, WorkflowAction Http, WorkflowAction Https, string Field)[]
+        {
+            ("Publish", Publish(PublishCallbackPayload, resume, timeout, ("Url", "http://hooks.example.com/x")),
+                Publish(PublishCallbackPayload, resume, timeout, ("Url", "https://hooks.example.com/x")), "Url"),
+            ("Webhook", Webhook(resume, timeout, ("Url", "http://hooks.example.com/x")),
+                Webhook(resume, timeout, ("Url", "https://hooks.example.com/x")), "Url"),
+            ("Request", Request(resume, timeout, ("Request", httpSlug)), Request(resume, timeout, ("Request", httpsSlug)), "Request"),
+        };
+
+        foreach (var c in cases)
+        {
+            (await ErrorsAsync(Workflow(c.Http))).Should().Contain(
+                e => e.StartsWith($"actions[0].parameters.{c.Field}:", StringComparison.Ordinal) && e.Contains(WebhookSigning.InsecureCallbackUrlReason),
+                "a {0} that resumes on a callback is refused an http address", c.Type);
+            (await ErrorsAsync(Workflow(c.Https))).Should().NotContain(e => e.Contains("https URL"), "a {0} with an https address is accepted", c.Type);
+        }
+
+        // No ResumeOn, no secret: no address goes out, so the old rule stands and http is accepted.
+        (await ErrorsAsync(Workflow(Webhook(("Url", "http://hooks.example.com/x"))))).Should().NotContain(e => e.Contains("https URL"));
+        (await ErrorsAsync(Workflow(Publish("{\"x\":\"{{id}}\"}", ("Url", "http://hooks.example.com/x"))))).Should().NotContain(e => e.Contains("https URL"));
+    }
+
+    [Fact]
+    public async Task The_opt_in_lets_a_step_that_resumes_on_a_callback_use_an_http_url()
+    {
+        var (_, httpSlug) = await StoreProviderAsync(echo: false, [], null, plainHttp: true);
+        using var scope = fixture.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var optedIn = new WorkflowSchemaValidator(
+            services.GetRequiredService<IWorkflowPluginRegistry>(),
+            services.GetRequiredService<IQuerySession>(),
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [WebhookSigning.AllowInsecureSignedUrlsKey] = "true" }).Build(),
+            services.GetRequiredService<WorkflowTriggerRegistry>(),
+            services.GetRequiredService<WorkflowExecutors>());
+        var resume = (Name: "ResumeOn", Value: "callback");
+        var timeout = (Name: "Timeout", Value: "1h");
+
+        foreach (var action in new[]
+        {
+            Publish(PublishCallbackPayload, resume, timeout, ("Url", "http://hooks.example.com/x")),
+            Webhook(resume, timeout, ("Url", "http://hooks.example.com/x")),
+            Request(resume, timeout, ("Request", httpSlug)),
+        })
+        {
+            var result = await optedIn.ValidateAsync(Workflow(action), Ct);
+
+            result.Errors.Should().NotContain(e => e.Message.Contains("https URL"), "{0} may use http when the deployment opted in", action.Type);
+        }
+    }
+
+    [Fact]
+    public async Task A_publish_that_resumes_on_a_callback_is_not_sent_to_an_http_url_and_is_dead_lettered()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StorePublishReceiver(echo: false);
+        var run = await SeedPublishRunAsync(entry, type, Http(url));
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            await SendDueAsync();
+        });
+
+        OAuthProviderStub.CallsTo(host).Should().BeEmpty("no request was made");
+        var dead = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
+        dead.Status.Should().Be(OutboxStatus.DeadLettered);
+        dead.Attempts.Should().Be(1);
+        dead.LastError.Should().Be(WebhookSigning.InsecureCallbackUrlReason);
+        dead.Body.Should().Contain(dead.Callback!.UrlHole, "the stored body still holds the stand-ins");
+        (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked, "the run waits for its deadline");
+    }
+
+    [Fact]
+    public async Task A_webhook_that_resumes_on_a_callback_is_not_sent_to_an_http_url()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StoreReceiver(echo: false);
+        var run = await SeedWebhookRunAsync(entry, type, Http(url));
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        OAuthProviderStub.CallsTo(host).Should().BeEmpty("no request was made");
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        done.Actions[0].Error.Should().Contain(WebhookSigning.InsecureCallbackUrlReason);
+        done.Actions[0].Wait.Should().BeNull("a refused send leaves no wait behind");
+    }
+
+    [Fact]
+    public async Task A_request_that_resumes_on_a_callback_is_not_sent_to_an_http_connector()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, slug) = await StoreProviderAsync(echo: false, [], null, plainHttp: true);
+        var run = await SeedRequestRunAsync(entry, type, slug);
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        OAuthProviderStub.CallsTo(host).Should().BeEmpty("no request was made");
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        done.Actions[0].Error.Should().Contain(WebhookSigning.InsecureCallbackUrlReason);
+        done.Actions[0].Wait.Should().BeNull("a refused send leaves no wait behind");
+    }
+
+    // ---- What a callback body is read for ------------------------------------------------------------
+
+    [Theory]
+    [InlineData("Publish")]
+    [InlineData("Webhook")]
+    public async Task A_step_other_than_a_request_resumes_with_no_outputs_even_when_it_carries_capture_parameters(string type)
+    {
+        var (ticket, entry) = await StoreTicketAsync();
+        var request = await StoreRequestAsync(("plan", "$.plan"));
+        var (run, id) = await SeedParkedAsync(entry, ticket, request, capture: ["plan"], shape: a => a.ActionType = type);
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var res = await PostAsync("default", id, "this is not json");
+
+            res.StatusCode.Should().Be(HttpStatusCode.OK, "the body of a {0} step is not read", type);
+            var resumed = await _harness.LoadRunAsync(run.Id);
+            resumed.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+            resumed.Actions[0].Wait!.Received.Should().BeNullOrEmpty();
+        });
+    }
+
+    // ---- A message that cannot be filled ------------------------------------------------------------
+
+    [Fact]
+    public async Task A_message_with_a_reference_built_by_hand_that_is_incomplete_is_dead_lettered_once_with_a_reason()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var message = new OutboxMessage
+        {
+            Id = Guid.NewGuid(),
+            Tenant = "default",
+            RunId = Guid.NewGuid(),
+            Url = "https://receiver.example/in",
+            Body = "{}",
+            CreatedAt = now,
+            NextAttemptAt = now.AddMinutes(-1),
+            Callback = new OutboxCallback
+            {
+                Nonce = CallbackIds.NewNonce(),
+                Hash = CallbackIds.Hash(CallbackIds.NewId()),
+                ExpiresAt = now.AddHours(1),
+                Route = string.Empty,
+                UrlHole = string.Empty,
+                IdHole = string.Empty,
+            },
+        };
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(message);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var sent = new List<Guid>();
+        var transport = new RecordingTransport(m =>
+        {
+            sent.Add(m.Id);
+            return OutboxSendResult.Ok(200, 1);
+        });
+
+        await using (var session = Store.LightweightSession())
+        {
+            await SenderWith(transport, Host.Services.GetRequiredService<ISecretProtector>()).DeliverDueAsync(session, now, Ct);
+        }
+
+        sent.Should().NotContain(message.Id, "nothing is sent for a reference that cannot be filled");
+        await using var read = Store.QuerySession();
+        var stored = (await read.LoadAsync<OutboxMessage>(message.Id, Ct))!;
+        stored.Status.Should().Be(OutboxStatus.DeadLettered);
+        stored.Attempts.Should().Be(1, "it is dead-lettered once and not picked up again");
+        stored.LastError.Should().Contain("incomplete");
+    }
+
+    // ---- Branch gate ------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_publish_without_resumeOn_is_not_read_for_branches_and_one_with_it_is()
+    {
+        var wait = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Wait", Parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" } },
+        });
+        var plain = "{\"x\":\"{{id}}\"}";
+
+        var without = await ErrorsAsync(Workflow(Publish(plain, ("ThenActions", wait))));
+        var with = await ErrorsAsync(Workflow(Publish(plain, ("ThenActions", wait), ("ResumeOn", "callback"), ("Timeout", "1h"))));
+
+        without.Should().NotContain(e => e.Contains("ThenActions"), "a Publish that never had branches is not read for them now");
+        with.Should().Contain(e => e.Contains("ThenActions"), "once it names ResumeOn its branches are read, and a Wait cannot be inside one");
     }
 
     // ---- Logs, idempotency keys, rate limit, tenants, the lookup ------------------------------------
@@ -2144,7 +2356,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     }
 
     private OutboxSender SenderWith(IOutboxTransport transport, ISecretProtector? protector) =>
-        new(Store, transport, Host.Services.GetRequiredService<IConfiguration>(), NullLogger<OutboxSender>.Instance, protector);
+        new(Store, transport, Host.Services.GetRequiredService<IConfiguration>(), new QueueLogger<OutboxSender>(_senderLog), protector);
 
     /// <summary>One pass of the outbox sender over the default tenant, through the host's own transport.</summary>
     private async Task<int> SendDueAsync(DateTimeOffset? now = null)
@@ -2156,12 +2368,33 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
 
     private static void AssertHoldsNone(IEnumerable<OutboxMessage> messages, string id, string address, string what)
     {
-        var text = JsonSerializer.Serialize(messages);
-        text.Should().Contain("\"body\"", "the check looked at a message").And.NotBeEmpty();
+        var list = messages.ToList();
+        var text = JsonSerializer.Serialize(list);
+        list.Should().NotBeEmpty();
+        foreach (var message in list)
+        {
+            text.Should().Contain(message.Callback!.UrlHole, "the text searched holds the stored body, so the check looked at a message");
+        }
 
         foreach (var form in new[] { id, address, address.Replace("/", "\\/"), Uri.EscapeDataString(address) })
         {
             text.Contains(form, StringComparison.Ordinal).Should().BeFalse("{0} must not hold the id or the address", what);
+        }
+    }
+
+    /// <summary>A logger that keeps every line it is given, with its properties and exception, as text.</summary>
+    private sealed class QueueLogger<T>(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var properties = state is IEnumerable<KeyValuePair<string, object?>> pairs
+                ? string.Join(' ', pairs.Select(p => $"{p.Key}={p.Value}"))
+                : string.Empty;
+            lines.Enqueue($"{formatter(state, exception)} {properties} {exception}");
         }
     }
 
@@ -2311,7 +2544,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         bool echo, params (string Name, string Path)[] outputs) => await StoreProviderAsync(echo, outputs, null);
 
     private async Task<(string Host, string RequestSlug)> StoreProviderAsync(
-        bool echo, (string Name, string Path)[] outputs, Func<HttpStatusCode>? answer)
+        bool echo, (string Name, string Path)[] outputs, Func<HttpStatusCode>? answer, bool plainHttp = false)
     {
         var host = $"cbk{Guid.NewGuid().ToString("n")[..10]}.example";
         OAuthProviderStub.Route(host, (call, _) =>
@@ -2326,7 +2559,7 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
             Id = Guid.NewGuid(),
             Name = "Callback subject",
             Slug = "ccon" + Guid.NewGuid().ToString("n")[..10],
-            BaseUrl = $"https://{host}",
+            BaseUrl = $"{(plainHttp ? "http" : "https")}://{host}",
             Auth = ConnectorAuth.None,
         };
         var request = new RequestDefinition
