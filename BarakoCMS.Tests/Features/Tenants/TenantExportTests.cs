@@ -389,6 +389,26 @@ public class TenantExportTests : IAsyncLifetime
         Discrepancies(manifest, counts, audit, jobs).Should().BeEmpty(
             "every source the walker counts is either written with its row count or named under notExported with it");
 
+        // The same count taken from the bytes of the zip and not from the numbers the manifest states.
+        var entries = Unzip(ArchivePath(slug, job));
+        List<string> LineGaps(Dictionary<string, byte[]> zip) =>
+        [
+            .. manifest.GetProperty("sources").EnumerateArray()
+                .Where(s => s.GetProperty("parts").GetArrayLength() > 0)
+                .Select(s => s.GetProperty("name").GetString()!)
+                .Select(name => (Name: name, Actual: zip.Where(e => e.Key.StartsWith($"data/{TenantExportPaths.SourceFolder(name)}/")).Sum(e => (long)Lines(e.Value).Count()),
+                    Expected: counts.Counts.Single(c => c.Name == name).Rows
+                        - (name == typeof(AuditEvent).FullName ? audit : 0) - (name == typeof(TenantExportJob).FullName ? jobs : 0)))
+                .Where(x => x.Actual != x.Expected)
+                .Select(x => $"{x.Name}: {x.Actual} lines in the zip, {x.Expected} rows counted"),
+        ];
+
+        LineGaps(entries).Should().BeEmpty("every row the walker counts is a line in the zip");
+
+        // Red: the same check on a zip that lost one part names the source.
+        var lost = entries.Keys.First(k => k.StartsWith($"data/{TenantExportPaths.SourceFolder(typeof(Content).FullName!)}/"));
+        LineGaps(entries.Where(e => e.Key != lost).ToDictionary(e => e.Key, e => e.Value)).Should().ContainSingle().Which.Should().StartWith(typeof(Content).FullName);
+
         // Red: a manifest with a source left out of both lists does not pass.
         var withoutOne = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(manifest.GetRawText())!;
         var kept = withoutOne["notExported"].EnumerateArray().Skip(1).ToList();
@@ -711,7 +731,20 @@ public class TenantExportTests : IAsyncLifetime
         var id = created.GetProperty("id").GetGuid();
         created.GetProperty("state").GetString().Should().Be("Queued");
 
-        (await platform.PostAsJsonAsync(routes, new { }, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict, "one export of the handle at a time");
+        // With room for ten, so the refusal can only be about this handle.
+        var config = Host.Services.GetRequiredService<IConfiguration>();
+        config["Tenants:Export:MaxRunning"] = "10";
+        try
+        {
+            var again = await platform.PostAsJsonAsync(routes, new { }, Ct);
+            again.StatusCode.Should().Be(HttpStatusCode.Conflict, "one export of the handle at a time");
+            (await again.Content.ReadAsStringAsync(Ct)).Should().Contain("already queued or running");
+        }
+        finally
+        {
+            config["Tenants:Export:MaxRunning"] = null;
+        }
+
         (await platform.GetAsync($"{routes}/{id}", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await platform.GetAsync($"{routes}/{id}/download", Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict, "nothing to download until it has finished");
         (await adminClient.GetAsync($"{routes}/{id}", Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
