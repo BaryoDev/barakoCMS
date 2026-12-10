@@ -24,6 +24,9 @@ internal static class MetricTenantLabel
     /// <summary>The value when the label is switched off.</summary>
     public const string AllTenants = "all";
 
+    /// <summary>The value for every scratch tenant, so a run never makes a series of its own.</summary>
+    public const string ScratchValue = "scratch";
+
     /// <summary>On unless <see cref="ConfigurationKey"/> says <c>false</c>.</summary>
     public static bool Enabled { get; private set; } = true;
 
@@ -45,5 +48,5 @@ internal static class MetricTenantLabel
     public static string For(string? tenant) => For(tenant, Enabled);
 
     internal static string For(string? tenant, bool enabled) =>
-        enabled ? TenantScopes.SlugFor(tenant) : AllTenants;
+        !enabled ? AllTenants : ScratchTenants.IsScratch(tenant) ? ScratchValue : TenantScopes.SlugFor(tenant);
 }
