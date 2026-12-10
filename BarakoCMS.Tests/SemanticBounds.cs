@@ -260,6 +260,34 @@ internal sealed class SemanticBounds(IntegrationTestFixture factory)
 
     public Task<long> RankingStatementsAsync(bool waitingOnLock) => StatementsAsync("barako_ai_embedding_vectors_128", waitingOnLock);
 
+    /// <summary>
+    /// Waits for a task for a bounded time and names what was waited for when the time runs out, so a place that is
+    /// never given back, or a waiter served in the wrong order, fails a named test and never stalls the run.
+    /// </summary>
+    public static async Task<T> WithinAsync<T>(Task<T> task, string what, int seconds = 20)
+    {
+        try
+        {
+            return await task.WaitAsync(TimeSpan.FromSeconds(seconds), Ct);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException($"Gave up after {seconds} seconds waiting for {what}.");
+        }
+    }
+
+    public static async Task WithinAsync(Task task, string what, int seconds = 20)
+    {
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromSeconds(seconds), Ct);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException($"Gave up after {seconds} seconds waiting for {what}.");
+        }
+    }
+
     public static async Task UntilAsync(Func<bool> condition, string what) =>
         await UntilAsync(() => Task.FromResult(condition()), what);
 

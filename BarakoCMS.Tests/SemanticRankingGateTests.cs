@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit;
+using static BarakoCMS.Tests.SemanticBounds;
 
 namespace BarakoCMS.Tests;
 
@@ -35,8 +36,9 @@ public class SemanticRankingGateTests
         return services.BuildServiceProvider();
     }
 
-    private static async Task<SemanticRankingGate.Place?> EnterAsync(SemanticRankingGate gate, string tenant) =>
-        await gate.TryEnterAsync(tenant, Ct);
+    // Bounded, so a place that is never given back fails a named test after a few seconds instead of stalling the run.
+    private static Task<SemanticRankingGate.Place?> EnterAsync(SemanticRankingGate gate, string tenant) =>
+        WithinAsync(gate.TryEnterAsync(tenant, Ct), $"a place of the gate for tenant {tenant}", 5);
 
     [Fact]
     public void The_defaults_keep_what_a_host_did_before_the_limits_existed()
@@ -233,11 +235,17 @@ public class SemanticRankingGateTests
         {
             var tenant = tenants[i % tenants.Length];
             SemanticRankingGate.Place? place = null;
+            var giveUp = DateTime.UtcNow.AddSeconds(10);
             while (place is null)
             {
-                place = await gate.TryEnterAsync(tenant, Ct);
+                place = await WithinAsync(gate.TryEnterAsync(tenant, Ct), $"a place for tenant {tenant}, which a lease that was never released would keep from it", 10);
                 if (place is null)
                 {
+                    if (DateTime.UtcNow > giveUp)
+                    {
+                        throw new TimeoutException($"Gave up after 10 seconds retrying for a place of tenant {tenant}: a lease was never released.");
+                    }
+
                     await Task.Delay(1, Ct);
                 }
             }
@@ -261,7 +269,7 @@ public class SemanticRankingGateTests
             place.Dispose();
             Interlocked.Increment(ref done);
         }, Ct)).ToArray();
-        await Task.WhenAll(work);
+        await WithinAsync(Task.WhenAll(work), "the 90 searches to finish", 20);
 
         done.Should().Be(90);
         worst.Should().BeInRange(1, 5, "no more than the process number are ever inside");
@@ -297,12 +305,12 @@ public class SemanticRankingGateTests
         await WaitUntilAsync(() => gate.QueuedBy("a") == 2);
 
         holder!.Dispose();
-        using var one = await first.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        using var one = await WithinAsync(first, "the oldest waiter to be given the place the holder gave back", 5);
         one.Should().NotBeNull("the oldest waiter gets the place");
         second.IsCompleted.Should().BeFalse("the younger waiter is still waiting");
 
         one!.Dispose();
-        using var two = await second.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        using var two = await WithinAsync(second, "the younger waiter to be given the place the oldest gave back", 5);
         two.Should().NotBeNull();
     }
 
@@ -316,7 +324,7 @@ public class SemanticRankingGateTests
         await WaitUntilAsync(() => gate.QueuedBy("a") == 1);
 
         await cancel.CancelAsync();
-        var failure = await Record.ExceptionAsync(() => waiting);
+        var failure = await Record.ExceptionAsync(() => WithinAsync(waiting, "the cancelled waiter to end", 5));
 
         failure.Should().BeAssignableTo<OperationCanceledException>("a client that left is not a refusal");
         gate.QueuedBy("a").Should().Be(0);
@@ -340,14 +348,14 @@ public class SemanticRankingGateTests
             await WaitUntilAsync(() => gate.QueuedBy("a") == expected);
         }
 
-        var refused = await EnterAsync(gate, "a").WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        var refused = await EnterAsync(gate, "a");
 
         refused.Should().BeNull("the queue holds four times the permits and the fifth finds it full");
         gate.IsSaturated("a").Should().BeTrue("no place is free and the queue is full");
         holder!.Dispose();
         foreach (var waiter in queued)
         {
-            (await waiter.WaitAsync(TimeSpan.FromSeconds(10), Ct))?.Dispose();
+            (await WithinAsync(waiter, "a queued waiter to be served after the holder gave its place back", 5))?.Dispose();
         }
     }
 
@@ -357,7 +365,7 @@ public class SemanticRankingGateTests
         using var gate = Gate(perTenant: 1, total: 1, queueSeconds: 0);
         using var holder = await EnterAsync(gate, "a");
 
-        var refused = await EnterAsync(gate, "a").WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        var refused = await EnterAsync(gate, "a");
 
         refused.Should().BeNull();
         gate.QueuedBy("a").Should().Be(0);
@@ -369,7 +377,7 @@ public class SemanticRankingGateTests
         using var gate = Gate(perTenant: 1, total: 0, queueSeconds: 1);
         using var holder = await EnterAsync(gate, "a");
 
-        var refused = await EnterAsync(gate, "a").WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        var refused = await EnterAsync(gate, "a");
 
         refused.Should().BeNull("one second passed and no place was given back");
         gate.QueuedBy("a").Should().Be(0);
@@ -398,7 +406,7 @@ public class SemanticRankingGateTests
         holder!.Dispose();
         foreach (var waiter in queued)
         {
-            (await waiter.WaitAsync(TimeSpan.FromSeconds(10), Ct))?.Dispose();
+            (await WithinAsync(waiter, "a queued waiter to be served after the holder gave its place back", 5))?.Dispose();
         }
     }
 
@@ -443,14 +451,14 @@ public class SemanticRankingGateTests
         gate.IsSaturated("a").Should().BeFalse();
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
+    private static async Task WaitUntilAsync(Func<bool> condition, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(condition))] string what = "")
     {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
         while (!condition())
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException("Gave up waiting for a condition.");
+                throw new TimeoutException($"Gave up after 10 seconds waiting until {what}.");
             }
 
             await Task.Delay(10, Ct);

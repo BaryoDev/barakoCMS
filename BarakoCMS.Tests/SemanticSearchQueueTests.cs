@@ -44,7 +44,7 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             gate.HeldBy(Default).Should().Be(0);
 
             embedder.Release();
-            foreach (var search in await Task.WhenAll(searches))
+            foreach (var search in await WithinAsync(Task.WhenAll(searches), "every search to be answered"))
             {
                 using (search)
                 {
@@ -97,7 +97,7 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             await UntilAsync(() => gate.HeldBy(quiet) == 1, "the other tenant to hold a place of its own");
         }
 
-        foreach (var search in await Task.WhenAll(holding.Append(other)))
+        foreach (var search in await WithinAsync(Task.WhenAll(holding.Append(other)), "every search to be answered"))
         {
             using (search)
             {
@@ -142,14 +142,14 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             await UntilAsync(() => gate.HeldBy(third) == 1, "the third search to hold its tenant place while it waits for the process");
             embedder.Calls.Should().Be(calls + 1, "the search made its embedding call before it met the gate");
 
-            using var refused = await waiting;
+            using var refused = await WithinAsync(waiting, "the waiting search to be answered");
 
             refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await refused.Content.ReadAsStringAsync(Ct));
             gate.HeldBy(third).Should().Be(0, "the tenant place of the refused search was given back");
             gate.QueuedBy(third).Should().Be(0);
         }
 
-        foreach (var search in await Task.WhenAll(holding))
+        foreach (var search in await WithinAsync(Task.WhenAll(holding), "every search to be answered"))
         {
             using (search)
             {
@@ -178,8 +178,8 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             await UntilAsync(() => gate.QueuedBy(Default) == 1, "the second search to wait for a place");
         }
 
-        using var one = await first;
-        using var two = await second;
+        using var one = await WithinAsync(first, "the first search to be answered");
+        using var two = await WithinAsync(second, "the second search to be answered");
         (await HitsAsync(one)).Should().BeGreaterThan(0);
         (await HitsAsync(two)).Should().BeGreaterThan(0, "the second search waited and was not refused");
         gate.QueuedBy(Default).Should().Be(0);
@@ -210,7 +210,7 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             gate.QueuedBy(Default).Should().Be(0, "the refused search left the queue");
         }
 
-        using var one = await first;
+        using var one = await WithinAsync(first, "the first search to be answered");
         (await HitsAsync(one)).Should().BeGreaterThan(0);
         logs.FromEndpoint().Should().BeEmpty("a refusal for want of a place is not a warning");
     }
@@ -236,14 +236,14 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             var leaving = SearchCancellableAsync(host, type, Words, cancel.Token);
             await UntilAsync(() => gate.QueuedBy(Default) == 1, "the second search to wait for a place");
             await cancel.CancelAsync();
-            var failure = await Record.ExceptionAsync(() => leaving);
+            var failure = await Record.ExceptionAsync(() => WithinAsync(leaving, "the search the client left to end"));
 
             failure.Should().BeAssignableTo<OperationCanceledException>("the caller left, it was not answered 429");
             await UntilAsync(() => gate.QueuedBy(Default) == 0, "the waiter to leave the queue");
             gate.HeldBy(Default).Should().Be(1, "the one holder is the only one holding a place");
         }
 
-        using var one = await first;
+        using var one = await WithinAsync(first, "the first search to be answered");
         (await HitsAsync(one)).Should().BeGreaterThan(0);
         gate.HeldBy(Default).Should().Be(0, "the waiter that left took no place when the holder gave its place back");
         logs.FromEndpoint().Should().BeEmpty();
@@ -284,7 +284,7 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             embedder.Calls.Should().Be(indexing + 5, "the refused search made no embedding call");
         }
 
-        foreach (var search in await Task.WhenAll(served))
+        foreach (var search in await WithinAsync(Task.WhenAll(served), "every search to be answered"))
         {
             using (search)
             {
@@ -318,7 +318,7 @@ public class SemanticSearchQueueTests(IntegrationTestFixture factory)
             embedder.Calls.Should().Be(indexing + 1, "every place is taken and there is no queue, so the search never reached the embedder");
         }
 
-        using var one = await first;
+        using var one = await WithinAsync(first, "the first search to be answered");
         (await HitsAsync(one)).Should().BeGreaterThan(0);
         using var free = await SearchAsync(host, type, Words);
         (await HitsAsync(free)).Should().BeGreaterThan(0, "with the place free the search is served");

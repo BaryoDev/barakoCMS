@@ -89,7 +89,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             await UntilAsync(async () => await _kit.RankingStatementsAsync(waitingOnLock: true) == 1, "the ranking to wait on the lock");
 
             await cancel.CancelAsync();
-            var failure = await Record.ExceptionAsync(() => search);
+            var failure = await Record.ExceptionAsync(() => WithinAsync(search, "the search the client left to end"));
 
             failure.Should().BeAssignableTo<OperationCanceledException>("the caller left");
             await UntilAsync(async () => await _kit.RankingStatementsAsync(waitingOnLock: false) == 0, "the database to drop the statement");
@@ -124,7 +124,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             gate.HeldBy(StorageConstants.DefaultTenantId).Should().Be(1, "the filter read holds a place while it waits");
 
             var clock = Stopwatch.StartNew();
-            using var response = await search;
+            using var response = await WithinAsync(search, "the search search to be answered");
             clock.Stop();
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "the filter read is under the same limit, not the 30 seconds of the request session");
@@ -171,7 +171,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             gate.HeldBy(tenant).Should().Be(1, "the filter read holds a place on the in-application path too");
         }
 
-        using var response = await search;
+        using var response = await WithinAsync(search, "the search search to be answered");
         (await HitsAsync(response)).Should().BeGreaterThan(0);
         gate.HeldBy(tenant).Should().Be(0);
     }
@@ -257,7 +257,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             await Task.Delay(TimeSpan.FromSeconds(6), Ct);
         }
 
-        foreach (var search in await Task.WhenAll(searches))
+        foreach (var search in await WithinAsync(Task.WhenAll(searches), "every search to be answered"))
         {
             using (search)
             {
@@ -319,7 +319,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
                         await UntilAsync(async () => await _kit.RankingStatementsAsync(waitingOnLock: true) == 1, "the ranking to wait on the lock");
                         gate.Held.Should().Be(1, "the one place is held while the ranking waits");
                         await cancel.CancelAsync();
-                        await Record.ExceptionAsync(() => search);
+                        await Record.ExceptionAsync(() => WithinAsync(search, "the search the client left to end"));
                     }
 
                     break;
@@ -435,7 +435,7 @@ public class SemanticSearchBoundsTests(IntegrationTestFixture factory)
             }, "the three connections of the pool");
 
             embedder.Release();
-            response = await search;
+            response = await WithinAsync(search, "the search search to be answered");
         }
         finally
         {
