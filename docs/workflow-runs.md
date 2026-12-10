@@ -463,7 +463,7 @@ Two bounds, both with a reason in the answer:
 
 A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-runs/{id}` with the status `Parked`, and `status=Parked` filters to them. `statusCounts` has a `Parked` count. The run, and the action that is parked, carry `wait`: `kind`, a `description` of what it waits for, the `expect`ed value, the `deadline` and `parkedAt`, and once it ended `resumedBy` (`ConditionMet` or `TimedOut`) and `resumedAt`. The key a signal finds the wait by is not served. A parked run can be cancelled like any run. Deleting its workflow cancels it, and switching the workflow off cancels it when the runner next reaches it, which for a waiting run is its deadline. Its action cannot be retried while it waits.
 
-A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional` branch or an `OnTimeout`, since a branch runs inside one attempt and cannot park it. Both are refused at save. Put the `Wait` among the workflow's own steps. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
+A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional` branch, an `OnTimeout` or a `Decision` branch, since a branch runs inside one attempt and cannot park it. Both are refused at save. To wait for a person rather than an entry, see [Asking a person to decide](#asking-a-person-to-decide). Put the `Wait` among the workflow's own steps. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
 
 ### Writing a trigger in a module
 
@@ -475,6 +475,59 @@ public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
 ```
 
 The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed. A trigger whose `ChecksCurrentState` is true is asked once per expected value for one signal, and the call resumes at most 50 runs and hands the rest to the runner as above, so it is safe to call from a projection. A trigger trusted on the value cannot be asked later, so the call resumes every run that matches, a page at a time, in the caller's time.
+
+## Asking a person to decide
+
+A `Decision` step makes a task for one user or one role, parks the run, and carries on with the steps of the option the assignee picks. It is the human version of `Wait`: "ask finance to approve the refund, send it if they do, escalate if nobody answers in a day".
+
+```json
+{ "Type": "Decision", "Capture": ["option", "result"], "Parameters": {
+    "Title": "Approve the refund",
+    "AssigneeRole": "Finance",
+    "Timeout": "24h",
+    "Options": "[{\"id\":\"approve\",\"label\":\"Approve\"},{\"id\":\"reject\",\"label\":\"Reject\"}]",
+    "Branch.approve": "[{\"Type\":\"Email\",\"Parameters\":{\"To\":\"customer@example.com\",\"Subject\":\"Refunded\",\"Body\":\"Your refund is on its way.\"}}]",
+    "OnTimeout": "[{\"Type\":\"Email\",\"Parameters\":{\"To\":\"admin@example.com\",\"Subject\":\"No decision\",\"Body\":\"Nobody answered.\"}}]" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `Title` | Required. Plain text, at most 200 characters. It is the title of the task. |
+| `Options` | Required. A JSON list of `{ "id", "label" }`, from 2 to 8 options. An `id` is 1 to 40 characters of `a-z`, `0-9`, `_` or `-`, and no two are alike. A `label` is 1 to 80 characters of plain text: `<`, `>`, `{{` and control characters are refused. Core never renders a label or a title as HTML, and a client that does has to escape them. |
+| `AssigneeUser`, `AssigneeRole` | Exactly one. `AssigneeUser` is a user id (or a placeholder that resolves to one, which a workflow started only by a schedule cannot use). The user must exist, be unblocked and be a member of the tenant. `AssigneeRole` is a role name, never a placeholder, and the role has to exist in the tenant. |
+| `Timeout` | Required, as for `Wait`: 1 minute to 30 days. |
+| `Branch.<id>` | Optional, one per option: the child actions to run when that option is picked, as a `Conditional` branch holds. An option with no branch just carries on. A `Branch.<id>` for an id that is not an option is refused at save. |
+| `OnTimeout` | Optional. The child actions to run when the deadline passes first. Without it the step fails for good with "The decision timed out." |
+| `TaskType` | Optional. The content type of the task, `Task` by default. A save needs the create right on it. |
+
+What the step does:
+
+- It creates one task entry (content, so it shows wherever entries show, and its creation and updates are content events that other workflows may trigger on), stores who may answer on the run, and parks the run as `Wait` does. Nothing after it is offered.
+- When the assignee answers, the task is marked answered and the step resumes. It runs `Branch.<option>`, then succeeds with the outputs `option` (the id) and `result` (`ConditionMet`). Both are readable as `{{actions.N.option}}` when the step lists them in `capture`.
+- When the deadline passes first, the task is marked timed out and the `OnTimeout` steps run. The step succeeds with `result` set to `TimedOut` and an empty `option`.
+- A `Decision` with no `onFailure` set halts the run when it fails, like `Wait`. Retrying a failed one opens the same task again with a new deadline.
+- A `Decision` cannot be inside a branch or an `OnTimeout`, and cannot be the undo of a step. Both are refused at save, as for `Wait`. A `Wait` cannot be in a `Decision` branch either.
+- Core sends no notification. The assignee finds the task with `GET /api/workflow-decisions`, and a workflow that triggers on the task entry (or an email step before the `Decision`) can tell them.
+
+The answer is claimed the way a `Wait` is resumed: one write of the run with its version, shared with the deadline. Whichever lands first wins, and the other finds the step no longer parked.
+
+### Answering
+
+`POST /api/workflow-decisions/{taskId}/answer` with `{ "option": "approve" }`. It needs a signed-in user, and answers:
+
+| Status | When |
+| --- | --- |
+| 200 | The answer was taken, or the same user sent the same option again after it was taken. |
+| 400 | The option is not one of the stored options. The message lists the ids that are. |
+| 403 | The caller is not a user (an API key, a station or a service), or is neither the assigned user nor holds the assigned role in this tenant now. The role is read when the answer arrives, so a role taken away after the run parked closes the door. |
+| 404 | The task does not exist in this tenant, or no run holds a decision for it. |
+| 409 | The decision was already answered with another option or by another user, its deadline has passed, its run was stopped, or the answer lost a race. A refused answer changes nothing. A decision that is not ready yet answers 409 with `Retry-After: 1`. |
+
+The options and the assignee are read from the run, never from the task entry, so editing the entry changes neither. The option id is checked against the stored options before it is used for anything. An answer is audited as `workflow.decision.answered`.
+
+`GET /api/workflow-decisions` lists the open decisions the caller may answer, soonest deadline first, paged like the other lists: `taskId`, `title`, `options` (`id`, `label`), `deadline` and `workflow`. It holds nothing else of the run. A decision whose run was stopped is not listed.
+
+In the run views, `wait.answer` holds the option id of an answered decision. `wait.kind` is `Decision`. The key, the assignee and who answered are not served.
 
 ## Hand off and resume
 
