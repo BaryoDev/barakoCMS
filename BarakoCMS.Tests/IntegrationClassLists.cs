@@ -672,6 +672,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.SecurityTests"] = "SecurityTests.cs",
         ["BarakoCMS.Tests.SeedDemoContentTests"] = "SeedDemoContentTests.cs",
         ["BarakoCMS.Tests.SeededRolesTests"] = "SeededRolesTests.cs",
+        ["BarakoCMS.Tests.SemanticSearchBoundsTests"] = "SemanticSearchBoundsTests.cs",
         ["BarakoCMS.Tests.SemanticSearchDimensionTests"] = "VectorDimensionTests.cs",
         ["BarakoCMS.Tests.SemanticSearchFilterTests"] = "SemanticSearchFilterTests.cs",
         ["BarakoCMS.Tests.SemanticSearchScanBoundTests"] = "SemanticSearchScanBoundTests.cs",
