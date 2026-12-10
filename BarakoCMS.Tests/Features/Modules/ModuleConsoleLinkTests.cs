@@ -157,7 +157,7 @@ public class ModuleConsoleLinkTests
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    [InlineData("x‮y")]
+    [InlineData("x\u202Ey")]
     public void A_link_label_outside_one_to_sixty_plain_characters_drops_the_screen(string label)
         => ScreenDropped(List("bad", new ModuleScreenLink("go", label, "edit")), "label of link");
 

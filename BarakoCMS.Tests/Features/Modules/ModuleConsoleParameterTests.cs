@@ -267,7 +267,7 @@ public class ModuleConsoleParameterTests
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    [InlineData("x‮y")]
+    [InlineData("x\u202Ey")]
     [InlineData("Line\nbreak")]
     public void A_parameter_label_outside_one_to_sixty_plain_characters_drops_the_screen(string label)
         => Dropped(WithParameters(new ModuleScreenParameter("a", "string", label)), "label of parameter");
