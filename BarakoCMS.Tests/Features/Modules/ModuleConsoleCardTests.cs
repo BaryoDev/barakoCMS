@@ -296,6 +296,20 @@ public class ModuleConsoleCardTests
     }
 
     [Fact]
+    public void A_title_or_refresh_label_with_a_format_character_outside_the_basic_plane_drops_the_card()
+    {
+        var tag = char.ConvertFromUtf32(0xE0041);
+
+        var (byTitle, titleWarnings) = Run(Card(title: "Recent" + tag));
+        var (byLabel, labelWarnings) = Run(new ConsoleCard("recent", "Recent", "/api/reports/summary", "Refresh" + tag));
+
+        byTitle.Should().BeEmpty();
+        titleWarnings.Should().ContainSingle().Which.Should().Contain("title");
+        byLabel.Should().BeEmpty();
+        labelWarnings.Should().ContainSingle().Which.Should().Contain("refresh label");
+    }
+
+    [Fact]
     public void A_route_under_api_auth_is_dropped_and_a_look_alike_is_kept()
     {
         Run(Card(route: "/api/auth/methods")).Cards.Should().BeEmpty();

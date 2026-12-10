@@ -106,6 +106,10 @@ public class ModuleConsoleOptionsTests
         => Dropped(WithOptions("string", new ModuleScreenOption(value, "Label")), "option value");
 
     [Fact]
+    public void An_option_value_with_a_format_character_outside_the_basic_plane_drops_the_screen()
+        => Dropped(WithOptions("string", new ModuleScreenOption("a" + char.ConvertFromUtf32(0xE0041) + "b", "Label")), "option value");
+
+    [Fact]
     public void An_option_value_of_forty_characters_is_kept()
     {
         var (screens, warnings) = Run(WithOptions("string", new ModuleScreenOption(new string('a', 40), "Label")));
