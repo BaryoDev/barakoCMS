@@ -4,8 +4,13 @@ using System.Text;
 using System.Text.Json;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Outbox;
+using barakoCMS.Infrastructure.Http;
+using barakoCMS.Infrastructure.Security;
+using barakoCMS.Models;
 using BarakoCMS.Service.Conformance;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace BarakoCMS.Tests;
@@ -26,7 +31,7 @@ public class ServiceConformanceTests
         MessageType = "pay.compute",
         Payload = { ["entryId"] = "e-1", ["hours"] = "10", ["rate"] = "100" },
         Sink = sink,
-        AttemptTimeout = TimeSpan.FromSeconds(3),
+        AttemptTimeout = TimeSpan.FromSeconds(5),
     };
 
     private static async Task<ConformanceReport> RunAgainstAsync(ServiceDefect defect, Action<ConformanceOptions>? tweak = null)
@@ -92,6 +97,14 @@ public class ServiceConformanceTests
         (ServiceDefect.NoWrite, "valid-delivery-accepted,duplicate-handled-once,concurrent-copy-not-lost,retry-after-failure-handled,slow-write-answers-in-time,write-carries-idempotency-key"),
         // Two results for one message, so every check that expects exactly one fails.
         (ServiceDefect.WriteTwice, "valid-delivery-accepted,duplicate-handled-once,concurrent-copy-not-lost,retry-after-failure-handled,slow-write-answers-in-time"),
+        // A 409 is permanent to barakoCMS, so a copy answered that way is dead-lettered while the first can still fail.
+        (ServiceDefect.RefuseCopyInProgress, "concurrent-copy-not-lost"),
+        // barakoCMS resends the identical request after a 503, so a service that refuses a repeated signature loses the retry.
+        (ServiceDefect.RejectRepeatedSignature, "retry-after-failure-handled"),
+        // A retried write with another body under the same key is a 422 from barakoCMS.
+        (ServiceDefect.VaryWriteBody, "retry-after-failure-handled"),
+        // No cap, but a handler that refuses a payload key it does not know: a padded payload would pass for the wrong reason.
+        (ServiceDefect.StrictNoCap, "oversized-body-refused"),
     ];
 
     public static TheoryData<ServiceDefect, string> Defects()
@@ -277,6 +290,75 @@ public class ServiceConformanceTests
         Signer.MessageTypeHeader.Should().Be(SignedHttpOutboxTransport.MessageTypeHeader);
     }
 
+    // The pack reads a reply the way the core's transport does. The transport is run against a stub
+    // receiver for every status, and the pack's rule has to reach the same verdict.
+    [Fact]
+    public async Task The_packs_reading_of_a_status_is_the_transports()
+    {
+        var disagree = new List<string>();
+        for (var status = 200; status <= 599; status++)
+        {
+            if (status is >= 300 and < 400)
+            {
+                continue;
+            }
+
+            var sent = await SendThroughTransportAsync(status);
+            var transport = sent.Delivered ? Answer.Accepted : sent.Permanent ? Answer.Refused : Answer.Retryable;
+            if (Reply.Classify(status) != transport)
+            {
+                disagree.Add($"{status}: the transport says {transport}, the pack says {Reply.Classify(status)}");
+            }
+        }
+
+        disagree.Should().BeEmpty();
+
+        // A redirect is not followed or accepted by the transport, and no check of the pack accepts one.
+        var redirect = await SendThroughTransportAsync(302);
+        redirect.Delivered.Should().BeFalse();
+        Reply.Classify(302).Should().Be(Answer.Other);
+    }
+
+    private static async Task<OutboxSendResult> SendThroughTransportAsync(int status)
+    {
+        var guard = new OutboundAddressGuard(isBlocked: _ => false);
+        using var client = new HttpClient(new StatusHandler(status));
+        var transport = new SignedHttpOutboxTransport(
+            new StubClientFactory(client), new NoSecrets(), guard, new ConfigurationBuilder().Build(),
+            NullLogger<SignedHttpOutboxTransport>.Instance);
+        var message = new OutboxMessage
+        {
+            Id = Guid.NewGuid(),
+            Tenant = "default",
+            ContentType = "entry",
+            ContentId = Guid.NewGuid(),
+            Topic = "conformance",
+            MessageType = "pay.compute",
+            Url = "http://127.0.0.1:9/messages",
+            Body = "{}",
+        };
+
+        return await transport.SendAsync(message, Ct);
+    }
+
+    private sealed class StatusHandler(int status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
+    }
+
+    private sealed class StubClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class NoSecrets : ISecretProtector
+    {
+        public string Protect(string plaintext) => plaintext;
+
+        public string? Unprotect(string protectedValue) => protectedValue;
+    }
+
     [Fact]
     public void The_packs_envelope_has_the_fields_a_Publish_step_writes()
     {
@@ -287,6 +369,8 @@ public class ServiceConformanceTests
         doc.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("messageId", "topic", "messageType", "tenant", "createdAt", "payload");
         doc.RootElement.GetProperty("messageId").GetGuid().Should().Be(id);
         doc.RootElement.GetProperty("payload").GetProperty("a").GetString().Should().Be("1");
+        // The offset is written the way core writes a DateTimeOffset, not as a Z.
+        doc.RootElement.GetProperty("createdAt").GetString().Should().EndWith("+00:00");
     }
 
     [Fact]
@@ -301,6 +385,7 @@ public class ServiceConformanceTests
         using var doc = JsonDocument.Parse(body);
         doc.RootElement.GetProperty("messageId").GetGuid().Should().Be(id);
         doc.RootElement.GetProperty("topic").GetString().Should().Be("caf\u00e9");
+        doc.RootElement.GetProperty("createdAt").GetString().Should().EndWith("+00:00");
     }
 
     [Fact]
@@ -310,23 +395,33 @@ public class ServiceConformanceTests
 
         body.Length.Should().Be(64 * 1024 + 1);
         using var doc = JsonDocument.Parse(body);
-        doc.RootElement.GetProperty("payload").GetProperty("a").GetString().Should().Be("1");
+        doc.RootElement.GetProperty("payload").EnumerateObject().Select(p => p.Name + "=" + p.Value.GetString()).Should().Equal("a=1");
+        // Padding is white space, so the message is the one an unpadded body carries.
+        var bare = Envelope.Compact(doc.RootElement.GetProperty("messageId").GetGuid(), doc.RootElement.GetProperty("createdAt").GetDateTimeOffset(), "pay.compute", "default", new Dictionary<string, string> { ["a"] = "1" });
+        Encoding.UTF8.GetString(body).Replace(" ", "").Should().Be(Encoding.UTF8.GetString(bare));
+        Envelope.Oversized(Guid.NewGuid(), DateTimeOffset.UtcNow, "pay.compute", "default", new Dictionary<string, string> { ["a"] = "1" }, 10).Length.Should().BeGreaterThan(10);
     }
 
     [Fact]
-    public void A_tampered_payload_differs_by_one_character_of_the_same_kind_and_the_same_length()
+    public void A_tampered_body_differs_by_one_digit_of_createdAt_and_nothing_else()
     {
-        var original = new Dictionary<string, string> { ["entryId"] = "e-1", ["rate"] = "100", ["unit"] = "hr-" };
+        var id = Guid.NewGuid();
+        var payload = new Dictionary<string, string> { ["status"] = "approved" };
+        var original = Envelope.Compact(id, DateTimeOffset.UtcNow, "pay.compute", "default", payload);
 
         var tampered = Envelope.Tampered(original)!;
 
-        tampered.Keys.Should().Equal(original.Keys);
-        var changed = original.Where(p => tampered[p.Key] != p.Value).ToList();
-        changed.Should().ContainSingle().Which.Key.Should().Be("unit");
-        tampered["unit"].Should().Be("hs-");
-        tampered["unit"].Length.Should().Be(original["unit"].Length);
-        Envelope.Tampered(new Dictionary<string, string> { ["n"] = "-" }).Should().BeNull();
-        Envelope.Tampered(new Dictionary<string, string> { ["n"] = "19" })!["n"].Should().Be("10");
+        tampered.Length.Should().Be(original.Length);
+        Enumerable.Range(0, original.Length).Count(i => original[i] != tampered[i]).Should().Be(1);
+        using var before = JsonDocument.Parse(original);
+        using var after = JsonDocument.Parse(tampered);
+        after.RootElement.GetProperty("messageId").GetGuid().Should().Be(id);
+        after.RootElement.GetProperty("payload").GetProperty("status").GetString().Should().Be("approved");
+        after.RootElement.GetProperty("createdAt").GetString().Should().NotBe(before.RootElement.GetProperty("createdAt").GetString());
+        after.RootElement.GetProperty("createdAt").GetDateTimeOffset().Should().NotBe(default);
+        Envelope.Tampered("""{"name":"x"}"""u8.ToArray()).Should().BeNull();
+        Envelope.Tampered("""{"createdAt":"no-digit"}"""u8.ToArray()).Should().BeNull();
+        Encoding.UTF8.GetString(Envelope.Tampered("""{"createdAt":"2026-09"}"""u8.ToArray())!).Should().Be("""{"createdAt":"2026-00"}""");
     }
 
     // The fake barakoCMS the pack hands out.

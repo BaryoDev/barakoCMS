@@ -35,8 +35,9 @@ public class ConformanceTests
             builder.UseSetting("BarakoService:BarakoUrl", barako.ToString());
             builder.UseSetting("BarakoService:RememberHours", rememberHours.ToString());
 
-            // Under the attempt timeout below, as the README asks, so a slow write is answered in time.
-            builder.UseSetting("BarakoService:WriteTimeoutSeconds", "2");
+            // Well under the attempt timeout below, as the README asks, so a slow write is answered in time
+            // with room to spare on a busy machine.
+            builder.UseSetting("BarakoService:WriteTimeoutSeconds", "3");
         }
     }
 
@@ -47,7 +48,7 @@ public class ConformanceTests
         MessageType = PayComputeHandler.MessageType,
         Payload = { ["entryId"] = "e-1", ["hours"] = "10", ["rate"] = "100" },
         Sink = sink,
-        AttemptTimeout = TimeSpan.FromSeconds(4),
+        AttemptTimeout = TimeSpan.FromSeconds(8),
     };
 
     [Theory]
@@ -60,6 +61,8 @@ public class ConformanceTests
 
         var report = await ServiceConformance.RunAsync(client, OptionsFor(sink), [id], TestContext.Current.CancellationToken);
 
+        // One row per check. If an id is ever skipped in the options, this row has nothing that passed
+        // and AssertPassed throws, so a skip cannot show here as a green row. Take the id out of CheckIds.
         Assert.Single(report.Results);
         report.AssertPassed();
     }

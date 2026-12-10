@@ -35,6 +35,10 @@ public enum ServiceDefect
     RefuseDuplicates,
     NoWrite,
     WriteTwice,
+    RefuseCopyInProgress,
+    RejectRepeatedSignature,
+    VaryWriteBody,
+    StrictNoCap,
 }
 
 /// <summary>
@@ -54,7 +58,9 @@ internal sealed class ReferenceService : IAsyncDisposable
         Done,
     }
 
-    private sealed record Message(Guid MessageId, string Tenant);
+    private static readonly string[] KnownPayloadKeys = ["entryId", "hours", "rate"];
+
+    private sealed record Message(Guid MessageId, string Tenant, Dictionary<string, string>? Payload);
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
@@ -63,6 +69,7 @@ internal sealed class ReferenceService : IAsyncDisposable
     private readonly HttpClient _sink;
     private readonly object _gate = new();
     private readonly Dictionary<Guid, State> _seen = new();
+    private readonly HashSet<string> _signatures = new();
 
     private ReferenceService(WebApplication app, ServiceDefect defect, HttpClient sink, HttpClient client)
     {
@@ -86,7 +93,7 @@ internal sealed class ReferenceService : IAsyncDisposable
         var sinkClient = new HttpClient
         {
             BaseAddress = sink.Url,
-            Timeout = defect == ServiceDefect.NoWriteTimeout ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(1),
+            Timeout = defect == ServiceDefect.NoWriteTimeout ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(2),
         };
 
         ReferenceService? service = null;
@@ -137,12 +144,17 @@ internal sealed class ReferenceService : IAsyncDisposable
             return 403;
         }
 
+        if (_defect == ServiceDefect.StrictNoCap && message.Payload?.Keys.Any(key => !KnownPayloadKeys.Contains(key)) == true)
+        {
+            return 422;
+        }
+
         return await HandleOnceAsync(message.MessageId, context.RequestAborted);
     }
 
     private async Task<byte[]?> ReadBodyAsync(HttpRequest request)
     {
-        var cap = _defect == ServiceDefect.NoBodyCap ? int.MaxValue : BodyCap;
+        var cap = _defect is ServiceDefect.NoBodyCap or ServiceDefect.StrictNoCap ? int.MaxValue : BodyCap;
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
         int read;
@@ -194,7 +206,16 @@ internal sealed class ReferenceService : IAsyncDisposable
         var checkedBody = _defect == ServiceDefect.ReserialiseBeforeVerifying ? Reserialise(body) : body;
         var expected = "sha256=" + Convert.ToHexStringLower(
             HMACSHA256.HashData(Encoding.UTF8.GetBytes(Secret), Encoding.UTF8.GetBytes(timestamp + ".").Concat(checkedBody).ToArray()));
-        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(signature));
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(signature)))
+        {
+            return false;
+        }
+
+        // A repeated signature is a replay to this service, though barakoCMS resends the same request after a 503.
+        lock (_gate)
+        {
+            return _defect != ServiceDefect.RejectRepeatedSignature || _signatures.Add(signature);
+        }
     }
 
     /// <summary>Positive when the timestamp is in the past.</summary>
@@ -219,12 +240,7 @@ internal sealed class ReferenceService : IAsyncDisposable
             {
                 if (_seen.TryGetValue(id, out var state))
                 {
-                    return state switch
-                    {
-                        State.Done when _defect == ServiceDefect.RefuseDuplicates => 409,
-                        State.Done => 200,
-                        _ => _defect == ServiceDefect.AnswerCopyInProgress ? 200 : 503,
-                    };
+                    return state == State.Done ? (_defect == ServiceDefect.RefuseDuplicates ? 409 : 200) : AnswerCopyInFlight();
                 }
 
                 _seen[id] = _defect == ServiceDefect.RememberBeforeWrite ? State.Done : State.InFlight;
@@ -259,13 +275,20 @@ internal sealed class ReferenceService : IAsyncDisposable
         }
     }
 
+    private int AnswerCopyInFlight() => _defect switch
+    {
+        ServiceDefect.AnswerCopyInProgress => 200,
+        ServiceDefect.RefuseCopyInProgress => 409,
+        _ => 503,
+    };
+
     private async Task WriteAsync(Guid id, CancellationToken ct)
     {
         for (var attempt = 0; attempt < (_defect == ServiceDefect.WriteTwice ? 2 : 1); attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/api/contents")
             {
-                Content = JsonContent.Create(new { contentType = "payResult", data = new { EntryId = "e-1" } }),
+                Content = JsonContent.Create(new { contentType = "payResult", data = new { EntryId = "e-1", Note = _defect == ServiceDefect.VaryWriteBody ? Guid.NewGuid().ToString() : "" } }),
             };
             if (_defect != ServiceDefect.DropIdempotencyKey)
             {
