@@ -305,7 +305,7 @@ the queue cancels at the lease counts as a failed attempt, as a graceful restart
 killed is not counted. The count starts again when a run queues the next one, so a run that closes a part
 and then fails does not clear it. The last failure ends the job as `Failed` and removes its files. A part is
 written whole, so one part has to close inside the lease: a part that is slower than that is cancelled
-before it closes, and five such runs in a row fail the export. The job stops with a fixed message
+before it closes, and `Jobs:MaxAttempts` such runs in a row fail the export. The job stops with a fixed message
 when the archive would pass `Tenants:Export:MaxBytes`, and a partial archive is never offered. A sweep
 removes archives after `Tenants:Export:RetentionHours` (default 24), fails a job that never finished, and
 removes temporary archives and work folders that nothing has written to for a day, unless their job is
