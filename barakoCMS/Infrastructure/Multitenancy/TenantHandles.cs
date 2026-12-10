@@ -16,10 +16,15 @@ public static class TenantHandles
     // lowercase alphanumerics and hyphens, 3-40 chars, no leading/trailing hyphen.
     private static readonly Regex Format = new("^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]\\z", RegexOptions.Compiled);
 
+    /// <summary>
+    /// Whether the text can be a tenant's handle. A handle that starts with <see cref="ScratchTenants.Prefix"/>
+    /// is refused, so no tenant can take a slug the host keeps for its scratch tenants.
+    /// </summary>
     public static bool IsValidHandle(string? handle) =>
         !string.IsNullOrWhiteSpace(handle) &&
         Format.IsMatch(handle) &&
-        !Reserved.Contains(handle);
+        !Reserved.Contains(handle) &&
+        !ScratchTenants.IsScratch(handle);
 
     public static bool IsValidAbsoluteUrl(string? url) =>
         !string.IsNullOrWhiteSpace(url) &&
