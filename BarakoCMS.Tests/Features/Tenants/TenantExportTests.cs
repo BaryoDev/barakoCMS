@@ -36,7 +36,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// so nothing else works on a job while a test reads it. The seeding follows <c>TenantEraseTests</c>, with a sentinel
 /// string in every place a secret can be.
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class TenantExportTests : IAsyncLifetime
 {
     private const string Own = "own-sentinel-4417";
