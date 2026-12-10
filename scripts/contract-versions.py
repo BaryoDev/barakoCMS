@@ -53,7 +53,7 @@ def numbers(text, path):
 def candidates():
     files = [CORE]
     for top in sorted(os.listdir(ROOT)):
-        if not top.startswith("BarakoCMS.") or top.endswith(".Tests") or top in ("BarakoCMS.Abstractions", "BarakoCMS.Testing"):
+        if not top.startswith("BarakoCMS.") or top.endswith(".Tests") or top in ("BarakoCMS.Abstractions", "BarakoCMS.Testing", "BarakoCMS.Service.Conformance"):
             continue
         for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, top)):
             dirnames[:] = [d for d in dirnames if d not in ("bin", "obj")]

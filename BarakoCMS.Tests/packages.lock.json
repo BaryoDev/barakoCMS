@@ -1215,6 +1215,9 @@
           "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
         }
       },
+      "barakocms.service.conformance": {
+        "type": "Project"
+      },
       "barakocms.testing": {
         "type": "Project",
         "dependencies": {
