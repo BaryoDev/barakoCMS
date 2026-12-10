@@ -10,8 +10,9 @@ namespace barakoCMS.Features.Tenants.Exports;
 /// <remarks>
 /// An expired archive already answers 410, so this removes the bytes and not the access. It is safe on two
 /// nodes at once: removing a file that is gone does nothing, and a job stored twice with the same state is the
-/// same row. A tenant that fails to sweep is logged and skipped. Archives and work folders no job names are
-/// removed too, so a crash between writing a file and recording it leaves nothing behind.
+/// same row. A tenant that fails to sweep is logged and skipped. Temporary archives and work folders that were last
+/// written to more than a day ago are removed too, unless their job is queued or running, so a crash leaves no
+/// files behind. This looks at the folder name and the file times, and does not read a job to decide a file is a stray.
 /// </remarks>
 internal sealed class TenantExportSweepService(
     IDocumentStore store,
@@ -77,7 +78,7 @@ internal sealed class TenantExportSweepService(
             }
         }
 
-        return changed + SweepStrays();
+        return changed + await SweepStraysAsync(ct);
     }
 
     private async Task<int> SweepTenantAsync(string slug, DateTimeOffset now, CancellationToken ct)
@@ -109,8 +110,11 @@ internal sealed class TenantExportSweepService(
         return changed;
     }
 
-    /// <summary>Files and folders under the export directory that no job of a tenant names and that are older than a day.</summary>
-    private int SweepStrays()
+    /// <summary>
+    /// Temporary archives and work folders under the export directory that nothing has written to for a day, and whose job
+    /// is not queued or running. A running job is skipped whatever the file times say.
+    /// </summary>
+    private async Task<int> SweepStraysAsync(CancellationToken ct)
     {
         var options = TenantExportOptions.From(configuration);
         if (!options.Configured || !Directory.Exists(options.Directory))
@@ -124,6 +128,11 @@ internal sealed class TenantExportSweepService(
         {
             foreach (var path in Directory.EnumerateFileSystemEntries(tenantDirectory).Where(p => IsStray(p, limit)))
             {
+                if (await IsActiveAsync(Path.GetFileName(tenantDirectory), path, ct))
+                {
+                    continue;
+                }
+
                 TenantExportRunner.TryDelete(path);
                 TenantExportRunner.TryDeleteDirectory(path);
                 removed++;
@@ -133,7 +142,42 @@ internal sealed class TenantExportSweepService(
         return removed;
     }
 
-    private static bool IsStray(string path, DateTime limit) =>
+    /// <summary>Whether the job a file or folder is named for is still queued or running.</summary>
+    private async Task<bool> IsActiveAsync(string handle, string path, CancellationToken ct)
+    {
+        var name = Path.GetFileName(path);
+        if (!Guid.TryParseExact(name.Split('.')[0], "N", out var jobId) || !TenantHandles.IsValidHandle(handle))
+        {
+            return false;
+        }
+
+        await using var session = store.QuerySession(TenantScopes.TenantIdFor(handle));
+        return await session.LoadAsync<TenantExportJob>(jobId, ct) is { } job && job.IsActive();
+    }
+
+    /// <summary>
+    /// A folder's own time moves only when something is added or removed directly in it, so a part written two levels
+    /// down does not change it. The newest time of anything under it is what says whether it is still being written.
+    /// </summary>
+    internal static bool IsStray(string path, DateTime limit) =>
         (path.EndsWith(".tmp", StringComparison.Ordinal) || path.EndsWith(".work", StringComparison.Ordinal))
-        && Directory.GetLastWriteTimeUtc(path) < limit;
+        && NewestWriteUtc(path) < limit;
+
+    private static DateTime NewestWriteUtc(string path)
+    {
+        var newest = Directory.GetLastWriteTimeUtc(path);
+        if (Directory.Exists(path))
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+            {
+                var time = File.GetLastWriteTimeUtc(entry);
+                if (time > newest)
+                {
+                    newest = time;
+                }
+            }
+        }
+
+        return newest;
+    }
 }

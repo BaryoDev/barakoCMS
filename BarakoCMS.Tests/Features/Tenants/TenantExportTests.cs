@@ -777,6 +777,55 @@ public class TenantExportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_sweep_leaves_a_work_folder_that_is_still_being_written_or_whose_job_is_active_and_removes_a_dead_one()
+    {
+        var slug = await SeedAsync(1, Own, secrets: false);
+        var paths = new TenantExportPaths(_directory);
+        var old = DateTime.UtcNow.AddDays(-3);
+
+        // A folder whose own time is old but that holds a part written a minute ago.
+        var live = paths.WorkDirectory(slug, Guid.NewGuid());
+        Directory.CreateDirectory(Path.Combine(live, "data", "src"));
+        await File.WriteAllTextAsync(Path.Combine(live, "data", "src", "part-0001.ndjson"), "{}\n", Ct);
+
+        // A folder nothing has written to for days, with no job.
+        var dead = paths.WorkDirectory(slug, Guid.NewGuid());
+        Directory.CreateDirectory(Path.Combine(dead, "data", "src"));
+        await File.WriteAllTextAsync(Path.Combine(dead, "data", "src", "part-0001.ndjson"), "{}\n", Ct);
+
+        // A folder of a queued job that has been quiet for days.
+        var queued = await Exports.StartAsync(slug, false, Guid.NewGuid(), null, Ct);
+        var held = paths.WorkDirectory(slug, queued.Job!.Id);
+        Directory.CreateDirectory(Path.Combine(held, "data", "src"));
+        await File.WriteAllTextAsync(Path.Combine(held, "data", "src", "part-0001.ndjson"), "{}\n", Ct);
+
+        foreach (var folder in new[] { live, dead, held })
+        {
+            foreach (var path in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories).Append(folder))
+            {
+                if (!(folder == live && path.EndsWith(".ndjson", StringComparison.Ordinal)))
+                {
+                    if (Directory.Exists(path))
+                    {
+                        Directory.SetLastWriteTimeUtc(path, old);
+                    }
+                    else
+                    {
+                        File.SetLastWriteTimeUtc(path, old);
+                    }
+                }
+            }
+        }
+
+        await ActivatorUtilities.CreateInstance<TenantExportSweepService>(Host.Services).SweepAsync(Ct);
+
+        Directory.Exists(live).Should().BeTrue("a part inside it was written a minute ago, though the folder's own time is old");
+        Directory.Exists(held).Should().BeTrue("its job is queued");
+        Directory.Exists(dead).Should().BeFalse();
+        await Exports.ExpireAsync(slug, queued.Job, "test", Ct);
+    }
+
+    [Fact]
     public async Task Delete_removes_the_file_and_cancels_a_running_export()
     {
         var slug = await SeedAsync(2, Own, secrets: false);
