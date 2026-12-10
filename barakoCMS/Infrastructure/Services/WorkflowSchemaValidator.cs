@@ -507,6 +507,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
         await AddForEachErrorsAsync(workflow, whole, result, ct);
+        await AddDecisionRoleErrorsAsync(workflow, result, ct);
 
         var events = WorkflowTriggers.Events(workflow);
         if (!events.Any(e => WorkflowEvents.TransitionName(e) is { Length: > 0 }))
@@ -553,6 +554,30 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Refuses a Decision whose <c>AssigneeRole</c> names more than one role this tenant reaches. A role
+    /// that does not exist yet is left to the run, which fails with that reason.
+    /// </summary>
+    private async Task AddDecisionRoleErrorsAsync(WorkflowDefinition workflow, WorkflowValidationResult result, CancellationToken ct)
+    {
+        for (var i = 0; i < (workflow.Actions?.Count ?? 0); i++)
+        {
+            var action = workflow.Actions![i];
+            var name = action?.Type == "Decision" ? action.Parameters?.GetValueOrDefault(DecisionAssigneeNames.Role)?.Trim() : null;
+            if (string.IsNullOrEmpty(name) || name.Length > DecisionOptions.MaxRoleLength || name.Contains("{{", StringComparison.Ordinal)) continue;
+
+            if ((await DecisionAssignee.ReachableRolesAsync(_session, name, ct)).Count > 1)
+            {
+                result.Errors.Add(new ValidationError
+                {
+                    Field = $"actions[{i}].parameters.{DecisionAssigneeNames.Role}",
+                    Message = "More than one role this tenant reaches has that name, so it does not say who may answer. Rename one of them",
+                });
+                result.IsValid = false;
+            }
+        }
     }
 
     /// <summary>
@@ -1179,18 +1204,6 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         for (var i = 0; i < workflow.Actions.Count; i++)
         {
             var action = workflow.Actions[i];
-            if (action?.Type == "Decision"
-                && action.Parameters?.GetValueOrDefault("AssigneeUser")?.Contains("{{", StringComparison.Ordinal) == true)
-            {
-                result.Errors.Add(new ValidationError
-                {
-                    Field = $"actions[{i}].parameters.AssigneeUser",
-                    Message = "A workflow on a schedule has no entry, so a Decision on it names AssigneeUser as an id and not a placeholder"
-                });
-                result.IsValid = false;
-                continue;
-            }
-
             if (action?.Type != "Wait" || action.Parameters is null) continue;
 
             var target = action.Parameters.GetValueOrDefault("Target");

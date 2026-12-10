@@ -49,6 +49,9 @@ internal static class DecisionOptions
             : null;
     }
 
+    /// <summary>The text with control, format (bidi marks among them) and separator characters taken out, then trimmed.</summary>
+    public static string Clean(string? text) => new string((text ?? string.Empty).Where(c => !IsHidden(c)).ToArray()).Trim();
+
     private static bool IsHidden(char c) =>
         char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
             or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator;

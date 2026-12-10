@@ -20,11 +20,17 @@ namespace barakoCMS.Features.Workflows.Decisions.Answer;
 /// named user or holds the named role in this tenant now, so removing the role closes the door at once.
 /// </para>
 /// <para>
+/// Nothing is said about where a decision stands, apart from a decision still being opened, until the
+/// caller is the assignee. A task id with no decision behind it answers 404 either way.
+/// </para>
+/// <para>
 /// The answer is the claim the deadline shares: one write of the run, which <c>run.Resume</c> refuses
 /// once the wait has ended, so a second answer, an answer after the deadline and an answer to a run that
 /// was stopped change nothing and answer 409. A repeat of the same answer by the same user, which a lost
 /// response causes, answers 200 and changes nothing. A task id of another tenant, or of an entry that is
-/// no decision, answers 404.
+/// no decision, answers 404. The claim also names the park the caller was checked against, so an answer
+/// cannot resume the step after a retry parked it again. A run whose workflow is switched off or gone, or
+/// whose entry was deleted, answers 409 and changes nothing.
 /// </para>
 /// <para>
 /// The task entry and the audit row are written after the claim and are best effort: the run is the
@@ -75,24 +81,18 @@ internal sealed class Endpoint(
         }
 
         var run = await session.LoadAsync<WorkflowRun>(runId, ct);
-        if (run is null)
-        {
-            ThrowError(Reason(Standing.Closed, null), 409);
-            return;
-        }
-
-        var attempt = DecisionOf(run, req.TaskId);
-        if (attempt is null)
+        var attempt = run is null ? null : DecisionOf(run, req.TaskId);
+        if (run is null || attempt is null)
         {
             await Send.NotFoundAsync(ct);
             return;
         }
 
-        var standing = DecisionStanding.Of(run, attempt, null, user.Id);
-        if (standing == Standing.NotReady) RefuseNotReady();
+        // Nothing is said about the state of a decision until the caller is the one it is for.
         if (attempt.Wait is null)
         {
-            ThrowError(Reason(standing, null), 409);
+            if (DecisionStanding.Of(run, attempt, null, user.Id) == Standing.NotReady) RefuseNotReady();
+            await Send.NotFoundAsync(ct);
             return;
         }
 
@@ -114,8 +114,8 @@ internal sealed class Endpoint(
 
     private async Task RequireAssigneeAsync(WorkflowWait wait, barakoCMS.Models.User user, CancellationToken ct)
     {
-        var roles = wait.Assignee?.StartsWith("role:", StringComparison.Ordinal) == true
-            ? await DecisionAssignee.HeldRolesAsync(session, user, ct)
+        var roles = DecisionAssignee.IsRole(wait.Assignee)
+            ? await DecisionAssignee.HeldRoleIdsAsync(session, user, ct)
             : [];
 
         if (!DecisionAssignee.Matches(wait.Assignee, user, roles))
@@ -141,10 +141,14 @@ internal sealed class Endpoint(
             return;
         }
 
-        var key = DecisionTasks.KeyOf(req.TaskId);
+        if (await RefusalToTakeAsync(run, ct) is { } refusal) ThrowError(refusal, 409);
+
+        // The park this caller was authorised against: an answer cannot resume the same step parked again.
+        var (key, nonce, assignee) = (DecisionTasks.KeyOf(req.TaskId), attempt.Wait!.Nonce, attempt.Wait.Assignee);
         var claimed = await waits.ResumeAsync(
             run.Id, WorkflowResume.ConditionMet,
-            w => w.Kind == DecisionTasks.Kind && w.Key == key && w.ResumedBy is null && w.Deadline > DateTimeOffset.UtcNow,
+            w => w.Kind == DecisionTasks.Kind && w.Key == key && w.ResumedBy is null && w.Deadline > DateTimeOffset.UtcNow
+                 && w.Nonce == nonce && w.Assignee == assignee,
             ct,
             w => w.Received = new Dictionary<string, string>
             {
@@ -160,6 +164,28 @@ internal sealed class Endpoint(
 
         await RecordAsync(req, user, task, run, ct);
         await Send.OkAsync(new Response { TaskId = req.TaskId, Option = req.Option }, ct);
+    }
+
+    /// <summary>
+    /// Why the run could not carry the answer out, or null. A workflow switched off or deleted since the run
+    /// parked never runs the branch, and a run whose entry was deleted skips the step, as any step is skipped, so
+    /// both are refused here and the answerer is told, and nothing changes.
+    /// </summary>
+    private async Task<string?> RefusalToTakeAsync(WorkflowRun run, CancellationToken ct)
+    {
+        var definition = await session.LoadAsync<WorkflowDefinition>(run.WorkflowDefinitionId, ct);
+        if (definition is not { Enabled: true })
+        {
+            return "The workflow of that decision is switched off or deleted, so it takes no answer.";
+        }
+
+        var hasEntry = run.TriggerEvent is not (WorkflowEvents.Schedule or WorkflowEvents.Deleted);
+        if (hasEntry && await session.LoadAsync<barakoCMS.Models.Content>(run.ContentId, ct) is null)
+        {
+            return "The entry that decision is about no longer exists, so the run cannot carry the answer out.";
+        }
+
+        return null;
     }
 
     /// <summary>The claim went to somebody else, or the deadline passed first: say which, from the run as it is stored now.</summary>

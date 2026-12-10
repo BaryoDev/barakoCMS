@@ -39,7 +39,7 @@ namespace barakoCMS.Features.Workflows.Actions;
     Group = WorkflowActionGroup.Flow,
     RequiredParameters = new[] { "Title", "Options", "Timeout" },
     OptionalParameters = new[] { "AssigneeUser", "AssigneeRole", "TaskType", "OnTimeout" },
-    SelfResolvedParameters = new[] { "Options", "OnTimeout" },
+    SelfResolvedParameters = new[] { "Options", "OnTimeout", "AssigneeUser", "AssigneeRole" },
     ExampleJson = @"{""Type"":""Decision"",""Parameters"":{""AssigneeRole"":""Finance"",""Title"":""Approve the refund for {{data.Name}}"",""Options"":""[{\""id\"":\""approve\"",\""label\"":\""Approve\""},{\""id\"":\""reject\"",\""label\"":\""Reject\""}]"",""Timeout"":""48h"",""Branch.approve"":""[{\""Type\"":\""Email\"",\""Parameters\"":{\""To\"":\""customer@example.com\"",\""Subject\"":\""Approved\"",\""Body\"":\""Your refund is approved.\""}}]""}}")]
 internal sealed class DecisionAction(
     IDocumentSession session, IContentWriter contentWriter, IServiceProvider services,
@@ -86,18 +86,25 @@ internal sealed class DecisionAction(
     {
         var parameters = context.Parameters;
 
-        var title = parameters.GetValueOrDefault(TitleParameter)?.Trim() ?? string.Empty;
+        var title = DecisionOptions.Clean(parameters.GetValueOrDefault(TitleParameter));
         if (title.Length == 0) return WorkflowActionResult.PermanentFailure("Title is required.");
         if (title.Length > DecisionOptions.MaxTitleLength)
             return WorkflowActionResult.PermanentFailure($"Title is at most {DecisionOptions.MaxTitleLength} characters once its placeholders are filled.");
 
-        var (assignee, refusal) = await ResolveAssigneeAsync(parameters, ct);
+        var (assignee, display, refusal) = await ResolveAssigneeAsync(parameters, ct);
         if (assignee is null) return WorkflowActionResult.PermanentFailure(refusal!);
 
         var taskType = parameters.TryGetValue(TaskTypeParameter, out var named) && !string.IsNullOrWhiteSpace(named) ? named.Trim() : "Task";
         var taskId = TaskEntries.IdFor(parameters);
         var runId = Guid.TryParse(parameters.GetValueOrDefault("RunId"), out var parsedRun) ? parsedRun : (Guid?)null;
         var deadline = DateTimeOffset.UtcNow + timeout;
+
+        // Before the task is made, so a tenant at its bound is not left with an open task that has no wait.
+        var limit = WorkflowWaitLimits.MaxWaitingRuns(configuration);
+        if (await session.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked, ct) >= limit)
+        {
+            return WorkflowActionResult.Failure(WorkflowWaitLimits.AtTheBound(limit));
+        }
 
         var (earlier, existing) = await TaskEntries.FindAsync(session, taskId, taskType, runId, parameters, ct);
         if (earlier == TaskEntries.Found.Foreign) return TaskEntries.NotOurs();
@@ -107,7 +114,7 @@ internal sealed class DecisionAction(
             // A rerun after a crash, or a retry of a failed step: the same task, open again, with the new deadline.
             await DecisionTasks.MarkAsync(contentWriter, session, logger, existing, DecisionTasks.Open, existing.LastModifiedBy, null, deadline, ct);
         }
-        else if (await CreateTaskAsync(context, taskType, taskId, runId, title, options, assignee, deadline, ct) is { } failed)
+        else if (await CreateTaskAsync(context, taskType, taskId, runId, title, options, display, deadline, ct) is { } failed)
         {
             return failed;
         }
@@ -116,53 +123,66 @@ internal sealed class DecisionAction(
         {
             Kind = DecisionTasks.Kind,
             Key = DecisionTasks.KeyOf(taskId),
-            Description = assignee.StartsWith("role:", StringComparison.Ordinal)
-                ? $"a decision from the role '{DecisionTasks.DisplayOf(assignee)}'"
+            Description = DecisionAssignee.IsRole(assignee)
+                ? $"a decision from the role '{display}'"
                 : "a decision from a named user",
             Deadline = deadline,
             Assignee = assignee,
+            Nonce = Guid.NewGuid().ToString("N"),
+            Title = title,
         });
     }
 
-    /// <summary>The stored form of who may answer, or the reason there is nobody: exactly one of the two parameters, and it names someone who exists here.</summary>
-    private async Task<(string? Assignee, string? Refusal)> ResolveAssigneeAsync(Dictionary<string, string> parameters, CancellationToken ct)
+    /// <summary>
+    /// The stored form of who may answer and what to show of it, or the reason there is nobody: exactly one of
+    /// the two parameters, as written, naming someone who exists here.
+    /// </summary>
+    private async Task<(string? Assignee, string Display, string? Refusal)> ResolveAssigneeAsync(Dictionary<string, string> parameters, CancellationToken ct)
     {
         var userText = parameters.GetValueOrDefault(AssigneeUserParameter)?.Trim();
         var roleText = parameters.GetValueOrDefault(AssigneeRoleParameter)?.Trim();
 
         if (string.IsNullOrEmpty(userText) == string.IsNullOrEmpty(roleText))
         {
-            return (null, $"Name exactly one of {AssigneeUserParameter} and {AssigneeRoleParameter}.");
+            return (null, string.Empty, $"Name exactly one of {AssigneeUserParameter} and {AssigneeRoleParameter}.");
+        }
+
+        if ((userText ?? roleText)!.Contains("{{", StringComparison.Ordinal))
+        {
+            return (null, string.Empty, "The assignee is written out, never a placeholder, so whoever wrote the entry cannot name who decides.");
         }
 
         if (!string.IsNullOrEmpty(roleText))
         {
-            if (roleText.Length > DecisionOptions.MaxRoleLength) return (null, $"{AssigneeRoleParameter} is at most {DecisionOptions.MaxRoleLength} characters.");
+            if (roleText.Length > DecisionOptions.MaxRoleLength) return (null, string.Empty, $"{AssigneeRoleParameter} is at most {DecisionOptions.MaxRoleLength} characters.");
 
-            var role = await DecisionAssignee.FindRoleAsync(session, roleText, ct);
-            return role is null
-                ? (null, $"The role '{roleText}' does not exist in this tenant.")
-                : (DecisionAssignee.ForRole(role.Name), null);
+            var roles = await DecisionAssignee.ReachableRolesAsync(session, roleText, ct);
+            return roles.Count switch
+            {
+                0 => (null, string.Empty, $"The role '{roleText}' does not exist in this tenant."),
+                > 1 => (null, string.Empty, $"The role name '{roleText}' matches more than one role this tenant reaches, so it does not say who may answer."),
+                _ => (DecisionAssignee.ForRole(roles[0].Id), roles[0].Name, null),
+            };
         }
 
         if (!Guid.TryParse(userText, out var userId))
         {
-            return (null, $"{AssigneeUserParameter} must be a user id.");
+            return (null, string.Empty, $"{AssigneeUserParameter} must be a user id.");
         }
 
         var user = await session.LoadAsync<User>(userId, ct);
-        if (user is null) return (null, "The user named in AssigneeUser does not exist.");
-        if (AccountBlock.Is(user)) return (null, "The user named in AssigneeUser is blocked.");
+        if (user is null) return (null, string.Empty, "The user named in AssigneeUser does not exist.");
+        if (AccountBlock.Is(user)) return (null, string.Empty, "The user named in AssigneeUser is blocked.");
 
         return await ScheduledRunIdentity.TenantDenialAsync(session, user, services.GetService<TenancyOptions>(), ct) is not null
-            ? (null, "The user named in AssigneeUser has no access to this tenant.")
-            : (DecisionAssignee.ForUser(user.Id), null);
+            ? (null, string.Empty, "The user named in AssigneeUser has no access to this tenant.")
+            : (DecisionAssignee.ForUser(user.Id), user.Id.ToString(), null);
     }
 
     /// <summary>Makes the task entry. Null when it was made, else the failure.</summary>
     private async Task<WorkflowActionResult?> CreateTaskAsync(
         WorkflowContext context, string taskType, Guid taskId, Guid? runId, string title, List<DecisionOption> options,
-        string assignee, DateTimeOffset deadline, CancellationToken ct)
+        string display, DateTimeOffset deadline, CancellationToken ct)
     {
         var (_, typeRefusal) = await TaskEntries.ReadTypeAsync(session, configuration, taskType, [], ct);
         if (typeRefusal is not null) return WorkflowActionResult.PermanentFailure(typeRefusal);
@@ -173,7 +193,7 @@ internal sealed class DecisionAction(
             ["SourceContentId"] = context.Content.Id.ToString(),
             ["SourceContentType"] = context.Content.ContentType,
         };
-        DecisionTasks.Describe(data, options, assignee, deadline);
+        DecisionTasks.Describe(data, options, display, deadline);
 
         if (context.RunAs is { } user
             && await ScheduledRunIdentity.CreateRefusalAsync(services, taskType, data, DecisionTasks.ServerKeys, user, ct) is { } denied)

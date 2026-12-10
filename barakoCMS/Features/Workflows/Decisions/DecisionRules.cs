@@ -49,6 +49,15 @@ internal static class DecisionRules
         return problems;
     }
 
+    /// <summary>
+    /// Whether the step reads this parameter as written. The two assignees are, so a placeholder in one
+    /// is seen as a placeholder and refused, and never filled in from the entry.
+    /// </summary>
+    public static bool IsReadRawByTheStep(string parameter) =>
+        parameter.Equals(DecisionOptions.Parameter, StringComparison.OrdinalIgnoreCase)
+        || parameter.Equals(DecisionAssigneeNames.User, StringComparison.OrdinalIgnoreCase)
+        || parameter.Equals(DecisionAssigneeNames.Role, StringComparison.OrdinalIgnoreCase);
+
     private static void AssigneeProblems(IReadOnlyDictionary<string, string> parameters, List<(string, string)> problems)
     {
         var user = parameters.GetValueOrDefault(DecisionAssigneeNames.User);
@@ -62,9 +71,10 @@ internal static class DecisionRules
             return;
         }
 
-        if (hasUser && !user!.Contains("{{", StringComparison.Ordinal) && !Guid.TryParse(user.Trim(), out _))
+        // A placeholder would let whoever writes the entry the workflow reads name who approves it.
+        if (hasUser && !Guid.TryParse(user!.Trim(), out _))
         {
-            problems.Add((DecisionAssigneeNames.User, $"{DecisionAssigneeNames.User} is a user id."));
+            problems.Add((DecisionAssigneeNames.User, $"{DecisionAssigneeNames.User} is a user id, written out. A placeholder is refused, since whoever wrote the entry could then name who decides."));
         }
 
         if (hasRole && (role!.Contains("{{", StringComparison.Ordinal) || role.Trim().Length > DecisionOptions.MaxRoleLength))

@@ -51,10 +51,6 @@ internal static class DecisionTasks
     public static bool TryTaskId(string? key, out Guid taskId) =>
         Guid.TryParseExact(key, "N", out taskId);
 
-    /// <summary>What the entry shows of an assignee: the role's name, or the user's id.</summary>
-    public static string DisplayOf(string assignee) =>
-        assignee.StartsWith("role:", StringComparison.Ordinal) ? assignee["role:".Length..] : assignee["user:".Length..];
-
     public static string StateOf(barakoCMS.Models.Content task) =>
         task.Data.TryGetValue(StateField, out var state) ? state?.ToString() ?? string.Empty : string.Empty;
 
@@ -106,11 +102,11 @@ internal static class DecisionTasks
     public static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
 
     /// <summary>The data a new task entry starts with, beside what CreateTask writes.</summary>
-    public static void Describe(Dictionary<string, object> data, IEnumerable<DecisionOption> options, string assignee, DateTimeOffset deadline)
+    public static void Describe(Dictionary<string, object> data, IEnumerable<DecisionOption> options, string assigneeDisplay, DateTimeOffset deadline)
     {
         data[StateField] = Open;
         data[OptionsField] = DecisionOptions.Serialize(options);
-        data[AssigneeField] = DisplayOf(assignee);
+        data[AssigneeField] = assigneeDisplay;
         data[DeadlineField] = Stamp(deadline);
     }
 }

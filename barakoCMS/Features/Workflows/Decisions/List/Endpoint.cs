@@ -36,11 +36,18 @@ internal sealed class DecisionResponse
 /// GET /api/workflow-decisions: the open decisions the caller may answer, soonest deadline first.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A role assignee may hold no read right on the task type, so this is how they find a decision. It is
 /// built from the runs waiting on a decision and confirmed against each task, so a decision whose task
 /// was deleted is left out. Who may answer is read from the run's wait, as the answer route reads it, and
-/// only a decision whose deadline has not passed is listed. A tenant has at most
-/// <c>Workflows:MaxWaitingRuns</c> runs waiting, which bounds the read.
+/// only a decision whose deadline has not passed and whose workflow is switched on is listed. The title is the one
+/// stored on the wait.
+/// </para>
+/// <para>
+/// The runs are found by a text match on the stored wait kind: the run has an indexed key for a wait but none
+/// for its kind, and a new index would need a migration. A tenant has at most <c>Workflows:MaxWaitingRuns</c>
+/// runs waiting, so the read is bounded by that and by the batch it is made in.
+/// </para>
 /// </remarks>
 internal sealed class Endpoint(
     IDocumentSession session,
@@ -73,22 +80,28 @@ internal sealed class Endpoint(
             return;
         }
 
-        var roles = await DecisionAssignee.HeldRolesAsync(session, user, ct);
+        var roles = await DecisionAssignee.HeldRoleIdsAsync(session, user, ct);
         var mine = await OpenFor(user, roles, ct);
 
+        // The title is the one stored on the wait, never the task entry, which anyone with update on its type can edit.
+        // The entry is only checked to still exist, since the answer route needs it, and the workflow to be switched on.
         var ids = mine.Select(m => Guid.Parse(m.Wait.Key)).ToArray();
-        var titles = ids.Length == 0
+        var tasks = ids.Length == 0
             ? []
-            : (await session.Query<barakoCMS.Models.Content>().Where(c => ids.Contains(c.Id)).ToListAsync(ct))
-                .ToDictionary(c => c.Id, DecisionTasks.TitleOf);
+            : (await session.Query<barakoCMS.Models.Content>().Where(c => ids.Contains(c.Id)).Select(c => c.Id).ToListAsync(ct)).ToHashSet();
+
+        var workflowIds = mine.Select(m => m.Run.WorkflowDefinitionId).Distinct().ToArray();
+        var enabled = workflowIds.Length == 0
+            ? []
+            : (await session.LoadManyAsync<WorkflowDefinition>(ct, workflowIds)).Where(d => d.Enabled).Select(d => d.Id).ToHashSet();
 
         var items = mine
-            .Where(m => titles.ContainsKey(Guid.Parse(m.Wait.Key)))
+            .Where(m => tasks.Contains(Guid.Parse(m.Wait.Key)) && enabled.Contains(m.Run.WorkflowDefinitionId))
             .OrderBy(m => m.Wait.Deadline)
             .Select(m => new DecisionResponse
             {
                 TaskId = Guid.Parse(m.Wait.Key),
-                Title = titles[Guid.Parse(m.Wait.Key)],
+                Title = DecisionOptions.Clean(m.Wait.Title),
                 Options = [.. m.Options.Select(o => new OptionResponse { Id = o.Id, Label = o.Label })],
                 Deadline = m.Wait.Deadline,
                 Workflow = m.Run.WorkflowName,
@@ -101,7 +114,7 @@ internal sealed class Endpoint(
     private sealed record Open(WorkflowRun Run, WorkflowWait Wait, List<DecisionOption> Options);
 
     /// <summary>The decisions waiting on an answer that this user may give, read a batch of runs at a time.</summary>
-    private async Task<List<Open>> OpenFor(barakoCMS.Models.User user, IReadOnlySet<string> roles, CancellationToken ct)
+    private async Task<List<Open>> OpenFor(barakoCMS.Models.User user, IReadOnlySet<Guid> roles, CancellationToken ct)
     {
         var found = new List<Open>();
         var limit = WorkflowWaitLimits.MaxWaitingRuns(configuration) + Batch;
