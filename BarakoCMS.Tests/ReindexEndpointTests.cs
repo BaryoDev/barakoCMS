@@ -455,6 +455,34 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
     }
 
     [Fact]
+    public async Task A_model_whose_vectors_are_not_as_long_as_the_table_is_ranked_in_the_application_and_the_status_says_so()
+    {
+        const int tableLength = 64;
+        await FreshAsync(factory.ConnectionString);
+        var host = Host(factory, null, o => o.EmbeddingDimensions = tableLength);
+        var search = await StartAsync(host.Services);
+        search.State.Should().Be(VectorSearchState.Ready);
+        var admin = await AdminClientAsync(host, factory);
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var type = NewType();
+        await SeedAsync(store, StorageConstants.DefaultTenantId, type, ("a", Words), ("b", Words), ("c", Words));
+        (await admin.PostAsync($"/api/ai/index/{type}", null, Ct)).EnsureSuccessStatusCode();
+
+        var status = await StatusAsync(admin, type);
+
+        status.GetProperty("dimensions").GetInt32().Should().Be(tableLength);
+        status.GetProperty("ranking").GetString().Should().Be("application", "the fake model makes 128 long vectors and the table holds 64, so search ranks the documents");
+        status.GetProperty("entries").GetInt32().Should().Be(3);
+        status.GetProperty("indexed").GetArrayLength().Should().Be(1);
+        status.GetProperty("indexed")[0].GetProperty("entries").GetInt32().Should().Be(3, "the stored documents are what search ranks");
+        IsNull(status.GetProperty("indexed")[0], "model").Should().BeTrue();
+        status.GetProperty("notIndexed").GetInt32().Should().Be(0);
+        var ranked = await host.CreateClient().GetAsync($"/api/public/{type}/semantic?q={Uri.EscapeDataString(Words)}&limit=5", Ct);
+        ranked.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ranked.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("results").GetArrayLength().Should().Be(3, "search ranks them in the application, as the status says");
+    }
+
+    [Fact]
     public async Task The_status_tells_only_what_the_callers_tenant_holds()
     {
         var (host, store, admin) = await ReadyHostAsync();

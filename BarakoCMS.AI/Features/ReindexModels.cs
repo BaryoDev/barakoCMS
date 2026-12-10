@@ -86,7 +86,10 @@ public sealed class IndexStatusResponse
     /// <summary>The length of the vectors the host stores, <c>Modules:AI:EmbeddingDimensions</c>.</summary>
     public int Dimensions { get; set; }
 
-    /// <summary><c>database</c> when search ranks in Postgres, <c>application</c> when it ranks the stored documents in memory.</summary>
+    /// <summary>
+    /// <c>database</c> when search ranks in Postgres. <c>application</c> when it ranks the stored documents in memory:
+    /// the table is not ready, or the configured model makes vectors of another length than the table holds.
+    /// </summary>
     public string Ranking { get; set; } = string.Empty;
 
     /// <summary>Published, Public entries of the type.</summary>
