@@ -95,7 +95,9 @@ public class VectorStartupTests(IntegrationTestFixture factory)
 
         search.State.Should().Be(VectorSearchState.Ready);
         again.State.Should().Be(VectorSearchState.Ready);
-        (await ScalarAsync<string>(Connection, $"select to_regclass('{Table}')::text")).Should().Be(Table);
+        // Read from the catalog, because to_regclass leaves the schema off when it is on the search path.
+        (await ScalarAsync<string>(Connection,
+            "select schemaname || '.' || tablename from pg_tables where tablename = 'barako_ai_embedding_vectors_128'")).Should().Be(Table);
         (await ScalarAsync<int>(Connection, "select a.atttypmod from pg_attribute a where a.attrelid = to_regclass('" + Table + "') and a.attname = 'embedding'"))
             .Should().Be(Dimensions);
         (await ScalarAsync<bool>(Connection,
@@ -247,6 +249,42 @@ public class VectorStartupTests(IntegrationTestFixture factory)
         (await client.GetAsync("/health", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task With_the_extension_in_schema_extensions_the_table_ranks_and_the_column_is_typed_from_that_schema()
+    {
+        // Where the owner job puts it (#1564): a schema the app role can use and not write to, and not on its search path.
+        await DropExtensionAsync(Connection);
+        await ExecuteAsync(Connection, "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION vector SCHEMA extensions");
+        try
+        {
+            var host = Host(factory);
+            var search = await StartAsync(host.Services);
+
+            search.State.Should().Be(VectorSearchState.Ready);
+            search.ReadySql!.CreateTable.Should().Contain("extensions.vector(128)");
+            search.ReadySql.Search(false).Should().Contain("OPERATOR(extensions.<=>)");
+            (await ScalarAsync<string>(Connection,
+                "select format_type(a.atttypid, a.atttypmod) from pg_attribute a where a.attrelid = to_regclass('" + Table + "') and a.attname = 'embedding'"))
+                .Should().Be("extensions.vector(128)");
+
+            var type = NewType();
+            await SeedAsync(host.Services.GetRequiredService<IDocumentStore>(), StorageConstants.DefaultTenantId, type, ("solar", Words), ("coffee", "espresso beans roast grinder barista"));
+            var response = await (await AdminClientAsync(host, factory)).PostAsync($"/api/ai/index/{type}", null, Ct);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+
+            var found = await host.CreateClient().GetAsync($"/api/public/{type}/semantic?q={Uri.EscapeDataString(Words)}", Ct);
+            found.StatusCode.Should().Be(HttpStatusCode.OK);
+            var body = await found.Content.ReadFromJsonAsync<JsonElement>(Ct);
+            body.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("slug").GetString()).Should().Equal("solar");
+        }
+        finally
+        {
+            await DropExtensionAsync(Connection);
+            await ExecuteAsync(Connection, "DROP SCHEMA IF EXISTS extensions");
+            await FreshAsync(Connection);
+        }
+    }
+
     // ---- backfill ----
 
     [Fact]
@@ -272,7 +310,8 @@ public class VectorStartupTests(IntegrationTestFixture factory)
         }
 
         // Two embeddings of another length, one from a model that made shorter vectors.
-        var odd = await SeedAsync(store, tenantB, typeB, ("odd-0", "odd"), ("odd-1", "odder"));
+        // A type of its own: a content type name is unique within a tenant.
+        var odd = await SeedAsync(store, tenantB, NewType("odd"), ("odd-0", "odd"), ("odd-1", "odder"));
         await StoreEmbeddingDocumentAsync(store, tenantB, odd[0], new float[10]);
         await StoreEmbeddingDocumentAsync(store, tenantB, odd[1], new float[300]);
 

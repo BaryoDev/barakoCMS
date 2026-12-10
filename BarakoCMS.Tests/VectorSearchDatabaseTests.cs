@@ -133,7 +133,10 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
         values.Should().Contain(StorageConstants.DefaultTenantId, "the statement names its tenant");
         values.Should().Contain(type).And.Contain(new AiOptions().EmbeddingModel);
         values.Should().Contain("3", "the limit is a parameter of the statement");
-        texts[0].Should().Contain("LIMIT ?").And.NotContain(type, "no request value is part of the text");
+        // Marten numbers the placeholders, so the limit is the last parameter and not a literal.
+        texts[0].Should().MatchRegex(@"ORDER BY \(e\.embedding OPERATOR\(public\.<=>\) CAST\(\$\d+ AS public\.vector\)\) LIMIT \$\d+\z",
+            "the ordering by distance and the limit are in the statement, and the limit is a parameter");
+        texts[0].Should().NotContain(type, "no request value is part of the text");
         texts[0].Should().NotContain("photovoltaic");
 
         logger.RawCommands.Should().NotContain(c => c.Sql.Contains("mt_doc_content_embeddings"),
@@ -157,6 +160,10 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
             ("solar", Words), ("solar-two", Words + " panels"));
         await IndexAsync(admin, type);
 
+        // The baseline: both entries are hits before the change, so the exclusion below means something.
+        var before = await SearchAsync(host.CreateClient(), type);
+        before.Hits.Select(h => h.Slug).Should().BeEquivalentTo(["solar", "solar-two"], "both entries are live and indexed");
+
         await using (var session = store.LightweightSession())
         {
             var solar = await session.LoadAsync<Content>(entries[0].Id, Ct);
@@ -176,7 +183,7 @@ public class VectorSearchDatabaseTests(IntegrationTestFixture factory)
         logger.RawCommands.Clear();
         var result = await SearchAsync(client, type);
 
-        result.Hits.Select(h => h.Slug).Should().Equal("solar-two", $"an entry that is {change} after indexing does not surface");
+        result.Hits.Select(h => h.Slug).Should().Equal(["solar-two"], $"an entry that is {change} after indexing does not surface");
         VectorStatements(logger, out _).Should().HaveCount(1, "the check ran in the ranking statement and the table was used");
     }
 
