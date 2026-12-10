@@ -1,0 +1,52 @@
+using barakoCMS.Modules;
+using barakoCMS.Features.Modules.List;
+using barakoCMS.Models;
+using barakoCMS.Features.Screens;
+using barakoCMS.Infrastructure.Auth;
+using FluentAssertions;
+using Xunit;
+
+namespace BarakoCMS.Tests.Features.Screens;
+
+/// <summary>The numbers and names a stored screen shares with a module screen, and the capability that guards it.</summary>
+public class ScreenContractPinTests
+{
+    [Fact]
+    public void The_limits_are_the_ones_module_screens_have_and_the_two_new_ones_are_100_and_20()
+    {
+        ScreenLimits.Fields.Should().Be(ModuleCatalogue.MaxScreenFields).And.Be(50);
+        ScreenLimits.Actions.Should().Be(ModuleCatalogue.MaxScreenActions).And.Be(10);
+        ScreenLimits.TextLength.Should().Be(ModuleCatalogue.MaxScreenTextLength).And.Be(60);
+        ScreenLimits.ScreensPerTenant.Should().Be(100);
+        ScreenLimits.RolesPerScreen.Should().Be(20);
+    }
+
+    [Fact]
+    public void Manage_screens_is_known_held_by_admin_by_default_and_not_grantable_to_an_api_key_scope()
+    {
+        SystemCapabilities.Known.Should().Contain(SystemCapabilities.ManageScreens);
+        SystemCapabilities.DefaultsFor("Admin").Should().Contain(SystemCapabilities.ManageScreens);
+        CapScopes.IsDenied(SystemCapabilities.ManageScreens).Should().BeTrue();
+        SystemCapabilities.ManageScreens.Should().Be("manage_screens");
+    }
+
+    [Fact]
+    public void A_stored_screen_answers_with_the_properties_of_a_module_screen_summary_in_the_same_order()
+    {
+        var module = typeof(ModuleScreenSummary).GetProperties().Select(p => p.Name).ToList();
+        var stored = typeof(ScreenResponse).GetProperties().Select(p => p.Name).Where(n => n != nameof(ScreenResponse.Roles)).ToList();
+
+        module.Should().NotBeEmpty();
+        stored.Should().Equal(module);
+    }
+
+    [Fact]
+    public void A_screen_action_has_the_properties_of_a_module_action_and_then_its_kind_and_target()
+    {
+        var module = typeof(ModuleScreenActionSummary).GetProperties().Select(p => p.Name).ToList();
+        var stored = typeof(ScreenActionResponse).GetProperties().Select(p => p.Name).ToList();
+
+        module.Should().NotBeEmpty();
+        stored.Should().Equal([.. module, "Kind", "Target"]);
+    }
+}
