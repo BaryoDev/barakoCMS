@@ -4,9 +4,9 @@ using System.Text;
 namespace barakoCMS.Modules;
 
 /// <summary>
-/// The one rule for text a console draws as its own words: a screen title, a label, a unit, an
-/// option value, a card title. Module screens and stored screens both ask it, so the two cannot
-/// drift apart.
+/// The one rule for plain text a person reads as written: a screen title, a label, a unit, an
+/// option value, a card title, a link path, a name quoted in an error. Every check of the rule asks
+/// it, so the copies cannot drift apart.
 /// </summary>
 /// <remarks>
 /// Text is judged by code point, not by UTF-16 unit. A format character outside the basic plane
@@ -35,34 +35,39 @@ internal static class PlainText
     }
 
     /// <summary>The text with each unsafe code point and each ill formed unit turned to one question mark.</summary>
-    public static string Clean(string text)
+    public static string Clean(string text) => Rewrite(text, "?");
+
+    /// <summary>The text with each unsafe code point and each ill formed unit taken out.</summary>
+    public static string Strip(string text) => Rewrite(text, "");
+
+    private static string Rewrite(string text, string replacement)
     {
         if (!HasUnsafe(text))
         {
             return text;
         }
 
-        var clean = new StringBuilder(text.Length);
+        var result = new StringBuilder(text.Length);
         for (var i = 0; i < text.Length;)
         {
             if (!Rune.TryGetRuneAt(text, i, out var rune))
             {
-                clean.Append('?');
+                result.Append(replacement);
                 i++;
             }
             else if (IsUnsafe(rune))
             {
-                clean.Append('?');
+                result.Append(replacement);
                 i += rune.Utf16SequenceLength;
             }
             else
             {
-                clean.Append(text, i, rune.Utf16SequenceLength);
+                result.Append(text, i, rune.Utf16SequenceLength);
                 i += rune.Utf16SequenceLength;
             }
         }
 
-        return clean.ToString();
+        return result.ToString();
     }
 
     /// <summary>The first <paramref name="max"/> UTF-16 units, or one fewer when that would cut a surrogate pair in half.</summary>
