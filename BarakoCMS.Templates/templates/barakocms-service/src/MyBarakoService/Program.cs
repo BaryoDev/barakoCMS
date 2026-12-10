@@ -21,16 +21,7 @@ var builder = WebApplication.CreateBuilder(args);
 // The secret and the API key come from the environment (BarakoService__Secret, BarakoService__ApiKey).
 // The service stops at start without the secret, so there is never a default one. The API key is
 // checked when a message arrives, because the key can only be created once barakoCMS is running.
-builder.Services.AddOptions<ServiceOptions>()
-    .Bind(builder.Configuration.GetSection(ServiceOptions.Section))
-    .Validate(o => !string.IsNullOrWhiteSpace(o.Secret), "BarakoService:Secret is not set. Set it to the secret the Publish step signs with.")
-    .Validate(o => Uri.TryCreate(o.BarakoUrl, UriKind.Absolute, out _), "BarakoService:BarakoUrl is not set to an absolute URL.")
-    .Validate(o => !string.IsNullOrWhiteSpace(o.Tenant), "BarakoService:Tenant is not set. Set it to the tenant this service answers for, or default for a site with one tenant.")
-    .Validate(o => o.ToleranceSeconds > 0, "BarakoService:ToleranceSeconds must be above zero.")
-    .Validate(o => o.MaxBodyBytes > 0, "BarakoService:MaxBodyBytes must be above zero.")
-    .Validate(o => o.MaxRememberedMessages > 0, "BarakoService:MaxRememberedMessages must be above zero.")
-    .Validate(o => o.WriteTimeoutSeconds > 0, "BarakoService:WriteTimeoutSeconds must be above zero.")
-    .ValidateOnStart();
+builder.Services.AddServiceOptions(builder.Configuration);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp =>
