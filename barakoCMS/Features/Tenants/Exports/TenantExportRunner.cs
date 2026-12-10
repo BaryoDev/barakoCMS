@@ -42,6 +42,9 @@ internal sealed class TenantExportRunner(
     /// <summary>Tests only: runs after a part is closed and committed, with how many this run has closed. What it throws ends the run there, as a crash would.</summary>
     internal Func<int, Task>? AfterPart { get; set; }
 
+    /// <summary>Tests only: called with the number of parts the job holds, this one included, after a part is renamed to its final name and before the job saves its cursor.</summary>
+    internal Func<int, Task>? AfterPartFile { get; set; }
+
     /// <summary>The advisory lock key of a job's run. Two runs of one job cannot hold it together.</summary>
     internal static long LockKey(Guid jobId) =>
         BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"barakocms:tenant-export:{jobId:N}")));
@@ -169,10 +172,10 @@ internal sealed class TenantExportRunner(
                     return false;
                 }
 
-                await WritePartAsync(run, source, progress, dropFields, redactor, ct);
-                closed++;
-                if (AfterPart is { } hook)
+                if (await WritePartAsync(run, source, progress, dropFields, redactor, ct) && AfterPart is { } hook)
                 {
+                    // Only a part that closed counts. A source with no rows closes none.
+                    closed++;
                     await hook(closed);
                 }
             }
@@ -182,7 +185,7 @@ internal sealed class TenantExportRunner(
     }
 
     /// <summary>Reads pages until the part is full or the source is out of rows, closes the part and commits it with the cursor.</summary>
-    private async Task WritePartAsync(
+    private async Task<bool> WritePartAsync(
         Run run, TenantRowSource source, TenantExportSourceProgress progress, IReadOnlyList<string> dropFields,
         Func<System.Text.Json.Nodes.JsonObject, IReadOnlyCollection<string>>? redactor, CancellationToken ct)
     {
@@ -214,7 +217,7 @@ internal sealed class TenantExportRunner(
         {
             progress.Finished = true;
             await SaveAsync(run.Slug, run.Job, ct);
-            return;
+            return false;
         }
 
         var closed = part.Close();
@@ -229,7 +232,13 @@ internal sealed class TenantExportRunner(
 
         run.Job.BytesWritten += closed.Bytes;
         run.Job.FailedRuns = 0;
+        if (AfterPartFile is { } between)
+        {
+            await between(run.Job.Sources.Sum(p => p.Parts.Count));
+        }
+
         await SaveAsync(run.Slug, run.Job, ct);
+        return true;
     }
 
     /// <summary>

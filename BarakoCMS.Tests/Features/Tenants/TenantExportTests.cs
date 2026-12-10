@@ -501,21 +501,24 @@ public class TenantExportTests : IAsyncLifetime
         var slug = await SeedAsync(8, Own, secrets: false);
         var started = await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct);
         var jobId = started.Job!.Id;
+        var work = new TenantExportPaths(_directory).WorkDirectory(slug, jobId);
 
-        // Crash after the second part of this run closes.
-        Runner.AfterPart = parts => parts == 2 ? throw new IOException("killed") : Task.CompletedTask;
+        // The crash comes after the second part is renamed to its final name and before the job saves its cursor, so the file
+        // is on disk and the job does not know it.
+        Runner.AfterPartFile = parts => parts == 2 ? throw new IOException("killed") : Task.CompletedTask;
         try
         {
             await FluentActions.Awaiting(() => Runner.RunAsync(slug, jobId, TimeSpan.FromMinutes(5), Ct)).Should().ThrowAsync<IOException>();
         }
         finally
         {
-            Runner.AfterPart = null;
+            Runner.AfterPartFile = null;
         }
 
         var midway = (await Exports.FindAsync(slug, jobId, Ct))!;
         midway.State.Should().Be(TenantExportState.Running);
-        midway.Sources.Sum(s => s.Parts.Count).Should().Be(2, "two parts were closed and committed before the crash");
+        midway.Sources.Sum(s => s.Parts.Count).Should().Be(1, "one part was committed with its cursor before the crash");
+        Directory.EnumerateFiles(work, "part-*.ndjson", SearchOption.AllDirectories).Should().HaveCount(2, "the second part is on disk and the job never saved it");
 
         while (await Runner.RunAsync(slug, jobId, TimeSpan.FromMinutes(5), Ct))
         {
@@ -524,18 +527,24 @@ public class TenantExportTests : IAsyncLifetime
         var job = (await Exports.FindAsync(slug, jobId, Ct))!;
         job.State.Should().Be(TenantExportState.Completed, job.Message);
         var entries = Unzip(ArchivePath(slug, job));
-        var contentParts = entries.Where(e => e.Key.StartsWith($"data/{typeof(Content).FullName}/")).ToList();
-        contentParts.Should().HaveCountGreaterThan(1, "eight rows at three a part are more than one part");
-        var ids = contentParts.SelectMany(p => Lines(p.Value)).Select(l => JsonDocument.Parse(l).RootElement.GetProperty("Id").GetGuid()).ToList();
-        ids.Should().HaveCount(8).And.OnlyHaveUniqueItems();
-        foreach (var part in entries.Where(e => e.Key.StartsWith("data/")))
+        var manifest = ManifestOf(entries);
+        var counts = await Walker.CountAsync(slug, Ct);
+        var (audit, jobs) = await OwnRowsAsync(slug);
+        Discrepancies(manifest, counts, audit, jobs).Should().BeEmpty("a line written twice or lost shows as a row count that differs from the walker's");
+
+        var dataEntries = entries.Keys.Where(k => k.StartsWith("data/")).ToList();
+        dataEntries.Should().HaveCountGreaterThan(5);
+        manifest.GetProperty("sources").EnumerateArray().SelectMany(s => s.GetProperty("parts").EnumerateArray())
+            .Select(p => p.GetProperty("path").GetString()).Should().BeEquivalentTo(dataEntries, "the archive holds the parts the manifest names and nothing else");
+        foreach (var part in dataEntries)
         {
-            var rows = Lines(part.Value).ToList();
-            rows.Should().OnlyHaveUniqueItems(part.Key);
+            Lines(entries[part]).Should().OnlyHaveUniqueItems(part);
         }
 
-        ManifestOf(entries).GetProperty("sources").EnumerateArray()
-            .Single(s => s.GetProperty("name").GetString() == typeof(Content).FullName).GetProperty("rows").GetInt64().Should().Be(8);
+        var contentParts = entries.Where(e => e.Key.StartsWith($"data/{typeof(Content).FullName}/")).ToList();
+        contentParts.Should().HaveCountGreaterThan(1, "eight rows at three a part are more than one part");
+        contentParts.SelectMany(p => Lines(p.Value)).Select(l => JsonDocument.Parse(l).RootElement.GetProperty("Id").GetGuid())
+            .Should().HaveCount(8).And.OnlyHaveUniqueItems();
     }
 
     [Fact]
