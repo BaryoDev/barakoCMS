@@ -443,6 +443,16 @@ internal sealed class TenantExportRunner(
     /// <summary>Tests only: runs between the save's read of the stored job and its write, so a test can cancel in that window.</summary>
     internal Func<Task>? BeforeSaveWrite { get; set; }
 
+    /// <summary>Tests only: runs between the save's read of the stored version and its read of the stored job, so a test can cancel in that window.</summary>
+    internal Func<Task>? BetweenSaveReads { get; set; }
+
+    /// <summary>
+    /// The version of the stored job, read on its own and null when there is none. A write that names it is refused
+    /// when the job was written after this read, so it is read before the job, never after.
+    /// </summary>
+    internal static async Task<Guid?> StoredVersionAsync(IQuerySession session, Guid jobId, CancellationToken ct) =>
+        (await session.MetadataForAsync(new TenantExportJob { Id = jobId }, ct))?.CurrentVersion;
+
     private async Task SaveAsync(string slug, TenantExportJob job, CancellationToken ct)
     {
         job.UpdatedAt = clock.GetUtcNow();
@@ -450,16 +460,22 @@ internal sealed class TenantExportRunner(
         {
             await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
 
-            // An operator can cancel a running export. What the cancel set is not written over, and the run ends.
+            // An operator can cancel a running export. What the cancel set is not written over, and the run ends. The
+            // version is read first and the job second, so a cancel after the version read makes the version stale and
+            // the write below is refused, and one before it is seen in the job.
+            var version = await StoredVersionAsync(session, job.Id, ct);
+            if (BetweenSaveReads is { } between)
+            {
+                await between();
+            }
+
             var stored = await session.LoadAsync<TenantExportJob>(job.Id, ct);
-            if (stored is null or { State: TenantExportState.Expired })
+            if (version is null || stored is null or { State: TenantExportState.Expired })
             {
                 throw new TenantExportCancelledException();
             }
 
-            // The write names the version it read, so a cancel that lands between the read above and the write below is
-            // refused by the database and not written over. Only this row is checked: the mapping is not made optimistic.
-            session.UpdateExpectedVersion(job, (await session.MetadataForAsync(stored, ct)).CurrentVersion);
+            session.UpdateExpectedVersion(job, version.Value);
             if (BeforeSaveWrite is { } hook)
             {
                 await hook();

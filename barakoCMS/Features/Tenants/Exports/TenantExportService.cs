@@ -215,29 +215,42 @@ internal sealed class TenantExportService(
     /// <summary>Tests only: runs after the write of <see cref="QueueAsync"/> is staged and before it is saved, so a test can cancel in that window.</summary>
     internal Func<Task>? BeforeQueueWrite { get; set; }
 
+    /// <summary>Tests only: runs between the version read and the job read of <see cref="QueueAsync"/>, so a test can cancel in that window.</summary>
+    internal Func<Task>? BetweenQueueReads { get; set; }
+
     /// <summary>
     /// Queues another run of a job that has work left, and clears the count of failed runs in the same save. The queue
     /// counts attempts per run it holds, and this starts a new one, so the count starts again with it.
     /// </summary>
     /// <remarks>
-    /// The job mapping is optimistic, so the clearing names the version it read: a cancel that lands in between is
-    /// refused by the database and not written over. The save then holds neither the clearing nor the queued run. The
-    /// job is read again, and a job that was cancelled in the meantime is left as it is and nothing is queued.
+    /// The job mapping is optimistic, so the clearing names a version, and the version is read before the job: a cancel
+    /// that lands after the version read makes it stale and the database refuses the write, and one before it is seen
+    /// in the job. A refused save holds neither the clearing nor the queued run. The job is read again, and a job that
+    /// is cancelled, finished or gone is left as it is and nothing is queued. A cancel that lands after the job was
+    /// read and with no count to clear (so no version named) can still leave a queued run behind. It ends at once,
+    /// because the run reads the job first and stops on a final one.
     /// </remarks>
     public async Task QueueAsync(string slug, Guid jobId, TimeSpan? delay, CancellationToken ct)
     {
         for (var attempt = 0; ; attempt++)
         {
             await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
-            if (await session.LoadAsync<TenantExportJob>(jobId, ct) is { FailedRuns: > 0 } job)
+            var version = await TenantExportRunner.StoredVersionAsync(session, jobId, ct);
+            if (BetweenQueueReads is { } between)
             {
-                if (job.IsFinal())
-                {
-                    return;
-                }
+                await between();
+            }
 
+            var job = await session.LoadAsync<TenantExportJob>(jobId, ct);
+            if (version is null || job is null || job.IsFinal())
+            {
+                return;
+            }
+
+            if (job.FailedRuns > 0)
+            {
                 job.FailedRuns = 0;
-                session.UpdateExpectedVersion(job, (await session.MetadataForAsync(job, ct)).CurrentVersion);
+                session.UpdateExpectedVersion(job, version.Value);
             }
 
             await QueueOnAsync(session, slug, jobId, delay, ct);
