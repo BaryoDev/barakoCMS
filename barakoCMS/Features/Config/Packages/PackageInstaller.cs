@@ -1,0 +1,235 @@
+using System.Text;
+using System.Text.Json;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Roles;
+using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Modules;
+using Marten;
+
+namespace barakoCMS.Features.Config.Packages;
+
+/// <summary>The answer to a plan or an install of a solution package, and the status it goes out with.</summary>
+internal sealed record PackageRunResult(int StatusCode, PackageRunResponse Body);
+
+/// <summary>
+/// Plans and installs a solution package in the caller's tenant: reads the header, checks what the
+/// file needs, and hands the rest to the config engine as a document, so a package is applied by the
+/// code every config apply runs.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Install writes the <see cref="TenantPackage"/> row inside the engine's transaction, so a package is
+/// recorded if and only if its configuration was applied. A second install is not an upgrade: a
+/// tenant runs one solution package, and the same file again is answered without writing anything.
+/// </para>
+/// <para>
+/// Configuration only. A section that holds data is refused, and so is a change to a platform role,
+/// which every tenant shares, however the caller is allowed to make it from a config document.
+/// </para>
+/// </remarks>
+internal sealed class PackageInstaller(
+    ConfigEngine engine,
+    IEnumerable<IConfigProvider> providers,
+    IDocumentSession session,
+    TenantContext tenant,
+    ModuleCatalogue catalogue)
+{
+    /// <summary>The most a solution package is, as canonical JSON. The request body cap is larger.</summary>
+    public const int MaxBytes = 2 * 1024 * 1024;
+
+    private const string UpgradeNote = "Upgrading is not supported yet.";
+
+    public async Task<PackageRunResult> PlanAsync(JsonElement document, ConfigCaller caller, CancellationToken ct)
+    {
+        var prepared = await PrepareAsync(document, ct);
+        return prepared.Refusal ?? await RunEngineAsync(prepared, caller, apply: false, beforeCommit: null, ct);
+    }
+
+    public async Task<PackageRunResult> InstallAsync(JsonElement document, string expectHash, ConfigCaller caller, CancellationToken ct)
+    {
+        var prepared = await PrepareAsync(document, ct);
+        if (prepared.Refusal is not null)
+        {
+            return prepared.Refusal;
+        }
+
+        var identity = prepared.Identity!;
+        if (!string.Equals(expectHash, identity.Hash, StringComparison.OrdinalIgnoreCase))
+        {
+            return Refuse(409, identity,
+                $"expectHash does not match this file, whose hash is {identity.Hash}. Nothing was applied. Plan it again, review the plan, then install with the hash the plan returned.");
+        }
+
+        if (identity.State == PackageStates.Same)
+        {
+            return new PackageRunResult(200, new PackageRunResponse { Package = identity });
+        }
+
+        if (identity.State != PackageStates.None)
+        {
+            return Refuse(409, identity, StateMessage(identity.State, prepared.Stored!, prepared.Manifest!));
+        }
+
+        return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
+    }
+
+    private async Task<PackageRunResult> RunEngineAsync(
+        Prepared prepared, ConfigCaller caller, bool apply,
+        Func<IDocumentSession, CancellationToken, Task>? beforeCommit, CancellationToken ct)
+    {
+        if (await CheckRequirementsAsync(prepared, ct) is { } refused)
+        {
+            return refused;
+        }
+
+        var result = await engine.RunAsync(prepared.Body, caller, apply, allowDestructive: false, ct, beforeCommit);
+        return new PackageRunResult(result.StatusCode, new PackageRunResponse { Package = prepared.Identity, Plan = result.Response });
+    }
+
+    private async Task<PackageRunResult?> CheckRequirementsAsync(Prepared prepared, CancellationToken ct)
+    {
+        var problems = PackageRequirements.Check(prepared.Manifest!.Requires, barakoCMS.Features.Monitoring.Meta.Endpoint.ReadVersion(), ModuleFacts());
+        problems.AddRange(await PlatformRoleProblemsAsync(prepared.Parsed!, ct));
+        return problems.Count == 0 ? null : Refuse(400, prepared.Identity!, [.. problems]);
+    }
+
+    private List<ModuleFact> ModuleFacts() =>
+        [.. catalogue.Entries.Select(e => new ModuleFact(e.Name, e.Enabled, e.PackageVersion))];
+
+    /// <summary>
+    /// A role or rule document that names a platform role. The role is shared by every tenant, so a
+    /// file one tenant installs must not change it, whoever the caller is. The roles and rules a
+    /// package leaves out are never removed, since install answers a plan holding a removal with 409.
+    /// </summary>
+    private async Task<List<string>> PlatformRoleProblemsAsync(ParsedConfig parsed, CancellationToken ct)
+    {
+        var named = new List<(string Role, string Key)>();
+        if (parsed.Sections.TryGetValue("roles", out var roles))
+        {
+            named.AddRange(roles.Keys.Select(k => (k, k)));
+        }
+
+        if (parsed.Sections.TryGetValue("permissionRules", out var rules))
+        {
+            named.AddRange(rules.Keys.Where(k => k.LastIndexOf('/') > 0).Select(k => (k[..k.LastIndexOf('/')], k)));
+        }
+
+        if (named.Count == 0)
+        {
+            return [];
+        }
+
+        var stored = await RoleScope.ByNameAsync(session, tenant.Slug, ct);
+        return [.. named.Where(n => stored.TryGetValue(n.Role, out var role) && role.IsPlatform)
+            .Select(n => $"'{n.Key}': '{n.Role}' is a platform role every tenant shares, and a solution package does not change one.")];
+    }
+
+    private async Task<Prepared> PrepareAsync(JsonElement document, CancellationToken ct)
+    {
+        var sections = providers.ToDictionary(p => p.Section, p => p.ExportsByDefault, StringComparer.Ordinal);
+        var (manifest, errors) = PackageManifest.Parse(document, sections);
+        if (manifest is null)
+        {
+            return Prepared.Refused(Refuse(400, null, [.. errors]));
+        }
+
+        if (!PackageHash.TryCanonical(document, out var canonical))
+        {
+            return Prepared.Refused(Refuse(400, null, "The file holds text that is not valid Unicode."));
+        }
+
+        var size = Encoding.UTF8.GetByteCount(canonical);
+        if (size > MaxBytes)
+        {
+            return Prepared.Refused(Refuse(400, null, $"A solution package is at most {MaxBytes / (1024 * 1024)} MiB as compact JSON, and this one is {size} bytes."));
+        }
+
+        var body = WithoutHeader(document);
+        var parsed = ConfigDocument.Parse(body, engine.Sections);
+        var hash = PackageHash.Of(canonical);
+        if (parsed.Errors.Count > 0)
+        {
+            return Prepared.Refused(Refuse(400, new PackageIdentity { Name = manifest.Name, Version = manifest.Version, Hash = hash }, [.. parsed.Errors]));
+        }
+
+        var stored = await session.LoadAsync<TenantPackage>(TenantPackage.SingletonId, ct);
+        var identity = new PackageIdentity
+        {
+            Name = manifest.Name,
+            Version = manifest.Version,
+            Hash = hash,
+            State = PackageStates.Of(stored, manifest.Name, manifest.Version, hash),
+        };
+
+        return new Prepared(null, manifest, identity, stored, body, parsed);
+    }
+
+    /// <summary>The document with its <c>package</c> header taken off, as the engine reads a document.</summary>
+    private static JsonElement WithoutHeader(JsonElement document)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            foreach (var property in document.EnumerateObject().Where(p => p.Name != ConfigDocument.PackageKey))
+            {
+                property.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return JsonSerializer.Deserialize<JsonElement>(stream.ToArray());
+    }
+
+    private async Task RecordAsync(IDocumentSession inTransaction, Prepared prepared, ConfigCaller caller, CancellationToken ct)
+    {
+        var manifest = prepared.Manifest!;
+        var userId = Guid.TryParse(caller.Principal?.FindFirst("UserId")?.Value, out var id) ? id : (Guid?)null;
+        var username = caller.Principal?.FindFirst("Username")?.Value;
+
+        // Insert, not Store: Store would replace the row of an install that won the race.
+        inTransaction.Insert(new TenantPackage
+        {
+            Name = manifest.Name,
+            Version = manifest.Version,
+            Title = manifest.Title,
+            Hash = prepared.Identity!.Hash,
+            Requires = manifest.Requires,
+            CoreVersionAtInstall = barakoCMS.Features.Monitoring.Meta.Endpoint.ReadVersion(),
+            Sections = [.. prepared.Parsed!.Sections.Keys.Order(StringComparer.Ordinal)],
+            InstalledAt = DateTime.UtcNow,
+            InstalledById = userId,
+            InstalledBy = username,
+        });
+
+        await AuditLog.RecordAsync(inTransaction, tenant.Slug, "package.installed", userId, username,
+            targetType: nameof(TenantPackage), targetId: TenantPackage.SingletonId.ToString(),
+            metadata: new Dictionary<string, object>
+            {
+                ["name"] = manifest.Name,
+                ["version"] = manifest.Version,
+                ["hash"] = prepared.Identity.Hash,
+            }, ct: ct);
+    }
+
+    private static string StateMessage(string state, TenantPackage stored, PackageManifest manifest) => state switch
+    {
+        PackageStates.OtherPackage =>
+            $"This tenant runs solution package '{stored.Name}' {stored.Version}, and a tenant runs one. {UpgradeNote}",
+        PackageStates.OtherVersion =>
+            $"This tenant runs '{stored.Name}' {stored.Version}, and this file is {manifest.Version}. {UpgradeNote}",
+        _ => $"This tenant runs '{stored.Name}' {stored.Version}, and this file is the same version with other content, which is not the version that was installed.",
+    };
+
+    private static PackageRunResult Refuse(int status, PackageIdentity? identity, params string[] errors) =>
+        new(status, new PackageRunResponse { Package = identity, Plan = new ConfigPlanResponse { Errors = [.. errors] } });
+
+    private sealed record Prepared(
+        PackageRunResult? Refusal, PackageManifest? Manifest, PackageIdentity? Identity, TenantPackage? Stored,
+        JsonElement Body, ParsedConfig? Parsed)
+    {
+        public static Prepared Refused(PackageRunResult refusal) => new(refusal, null, null, null, default, null);
+    }
+}
