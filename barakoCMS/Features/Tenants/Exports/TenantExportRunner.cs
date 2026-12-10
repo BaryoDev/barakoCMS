@@ -90,12 +90,15 @@ internal sealed class TenantExportRunner(
             catch (TenantExportCancelledException)
             {
                 // Cancelled while it was being stopped: the cancel stands.
+                RemoveFiles(slug, job.Id);
             }
 
             return false;
         }
         catch (TenantExportCancelledException)
         {
+            // The part that was being written when the cancel came made its folder again, so the cancel's own cleanup is not enough.
+            RemoveFiles(slug, job.Id);
             return false;
         }
     }
@@ -343,20 +346,28 @@ internal sealed class TenantExportRunner(
     }
 
     /// <summary>Marks the job failed with a fixed message, removes what it wrote, and records the failure once.</summary>
+    /// <summary>Removes the work folder, the temporary archive and the archive of a job, for a job that failed or was cancelled.</summary>
+    private void RemoveFiles(string slug, Guid jobId)
+    {
+        var options = TenantExportOptions.From(configuration);
+        if (!options.Configured)
+        {
+            return;
+        }
+
+        var paths = new TenantExportPaths(options.Directory!);
+        TryDelete(paths.TempArchive(slug, jobId));
+        TryDelete(paths.Archive(slug, jobId));
+        TryDeleteDirectory(paths.WorkDirectory(slug, jobId));
+    }
+
     public async Task FailAsync(string slug, TenantExportJob job, string message, CancellationToken ct)
     {
         job.State = TenantExportState.Failed;
         job.Message = message;
         job.FinishedAt = clock.GetUtcNow();
         job.ExpiresAt = null;
-        var options = TenantExportOptions.From(configuration);
-        if (options.Configured)
-        {
-            var paths = new TenantExportPaths(options.Directory!);
-            TryDelete(paths.TempArchive(slug, job.Id));
-            TryDelete(paths.Archive(slug, job.Id));
-            TryDeleteDirectory(paths.WorkDirectory(slug, job.Id));
-        }
+        RemoveFiles(slug, job.Id);
 
         await RecordAsync(slug, job, FailedAction, new Dictionary<string, object> { ["jobId"] = job.Id, ["message"] = message }, ct);
         await SaveAsync(slug, job, ct);
