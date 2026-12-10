@@ -63,7 +63,10 @@ slug, kind, content type and the number of roles, and the caller.
   They are stored by id, so a rename changes nothing, and answered by name to a manager.
 - A tenant holds at most 100 screens. A save past a limit says which one and why.
 - Text is plain: a slug is 1 to 40 of `a-z`, `0-9` and `-`, a title or label up to 60 characters, and
-  a control, line break or bidirectional character is refused, as for module screens.
+  a control, line break or bidirectional character is refused, as for module screens. The check is on
+  whole characters, so an invisible format character outside the basic plane (a tag character, for
+  one) is refused with the same message. A JSON body with a lone surrogate escape is refused as an
+  unreadable body before the text is checked.
 
 ## What a save refuses
 

@@ -72,9 +72,10 @@ The boundaries are deliberate, because a search index is an easy place to leak s
 ```
 
 `SemanticSearchScanLimit` caps how many stored embeddings one search reads for a type when the
-application ranks them, since the search endpoint is anonymous. The default, 1000, is twice what one
-index run writes. A type with more embeddings than the limit is searched over that many only, and the
-response says so with `"truncated": true`.
+application ranks them, which it does on a host without pgvector 0.8.0 or later and until the vectors
+table is ready. The default, 1000, is twice what one index run writes. A type with more embeddings than
+the limit is searched over that many only, and the response says so with `"truncated": true`. It does not
+cap the ranking in the database (see below), and it still caps how many entries a `filter[...]` may match.
 
 ## Ranking in the database
 
@@ -93,6 +94,43 @@ length gets a table of its own and the old one is left as it is. A model that ma
 keeps working as before, ranking the stored documents in the application, until the setting is changed
 to its length and the host restarted. The copy at start takes the stored documents of that length, so
 nothing is indexed again unless the model changed.
+
+## Limits on semantic search
+
+The route is anonymous and each search embeds the query and, with pgvector, ranks every indexed entry of
+the tenant and type. Three limits bound what that can cost. Their settings are under `Modules:AI` (the
+older `Ai` section works the same way) and are listed in `docs/configuration.md` in the barakoCMS
+repository.
+
+- **Rate.** 60 searches a minute per client address (`SemanticSearchPermitLimit` and
+  `SemanticSearchWindowSeconds`), on top of the host's global limit. Lower the first for a tenant with
+  a lot of indexed content. The address is the real client only when `ForwardedHeaders:Enabled` is on and
+  the proxy is named. Behind a proxy with it off, every visitor shares one address and so one bucket of 60
+  a minute for the whole site.
+- **Time.** `SemanticSearchTimeoutSeconds` is not set by default, so the database reads of a search run
+  with the connection string's command timeout (30 seconds unless it says otherwise). Set it, 1 to 300,
+  to shorten that for these reads only. A read that reaches the command timeout, set or not, is cancelled
+  in the database and the search answers 503 with `Retry-After: 30`. Nothing is cached. A full connection
+  pool or an unreachable server answers 500, as before. A server that accepts the connection and then
+  never answers looks like a read timeout and answers 503.
+- **Concurrency.** `SemanticSearchMaxConcurrentPerTenant` and `SemanticSearchMaxConcurrent` are how many
+  searches may read the database at once, for one tenant and for the process. Both are 0 by default, which
+  is off. A search holds a place only while it reads the database after its embedding call (the filter
+  read, the ranking and the check for a stale index, or on a host without pgvector the read of the stored
+  vectors). It waits for a place up to `SemanticSearchQueueSeconds` (default 2, 0 to 30, 0 refuses at
+  once), oldest first, with room for four times the number of places. A full queue or an ended wait
+  answers 429 with `Retry-After: 1`. Before the embedding call a search is refused at once when no place is
+  free and the queue is full. That check is advisory and can race, so a search that passes it can still
+  be refused afterwards, having made its call. Otherwise the limits do not bound embedding calls, which
+  only the per-address rate above limits, as before. The numbers are per process, not per cluster. A
+  per-tenant number above the process number acts as the process number, and a tenant at its number
+  refuses its own visitors' searches until one finishes.
+
+For a public site, 4 per tenant and 8 for the process, with a time limit of 5 for a large type, are the
+advised values (see `docs/deploy-in-production.md`).
+
+The cost of one search grows with the number of indexed entries of the type, so a large type is where
+these settings matter. The rate limiter also answers 429, with its own text.
 
 ## Reindexing
 

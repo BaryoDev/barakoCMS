@@ -106,6 +106,18 @@ public class ModuleConsoleOptionsTests
         => Dropped(WithOptions("string", new ModuleScreenOption(value, "Label")), "option value");
 
     [Fact]
+    public void An_option_value_with_a_format_character_outside_the_basic_plane_or_ill_formed_text_drops_the_screen()
+    {
+        string[] pieces = [char.ConvertFromUtf32(0xE0041), "\uD800", "\uDC00", "\uDE00\uD83D"];
+
+        pieces.Should().HaveCount(4);
+        foreach (var piece in pieces)
+        {
+            Dropped(WithOptions("string", new ModuleScreenOption("a" + piece + "b", "Label")), "option value");
+        }
+    }
+
+    [Fact]
     public void An_option_value_of_forty_characters_is_kept()
     {
         var (screens, warnings) = Run(WithOptions("string", new ModuleScreenOption(new string('a', 40), "Label")));

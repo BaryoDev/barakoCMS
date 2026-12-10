@@ -32,13 +32,16 @@ public sealed class AiOptions
     public const int DefaultSemanticSearchScanLimit = 1000;
 
     /// <summary>
-    /// Most embeddings one semantic search reads for a type. The endpoint is anonymous, so this is what
-    /// bounds the memory a caller can make one request cost. When a type holds more, the search ranks
-    /// only this many and the response sets <c>truncated</c>, since a better match may sit outside them.
-    /// It bounds the in-memory path only: with pgvector the database ranks and there is no scan to bound,
-    /// and it still caps how many entries a <c>filter[...]</c> may match.
+    /// Most embeddings the in-application ranking reads for a type. That path runs on a host without pgvector
+    /// 0.8.0 or later, before the vectors table is ready, and for a query vector of another length than
+    /// <see cref="EmbeddingDimensions"/>. When a type holds more, it ranks only this many and the response sets
+    /// <c>truncated</c>, since a better match may sit outside them.
+    /// With pgvector the database ranks every entry of the tenant and type, whatever this is set to, and the cost
+    /// of a search grows with how many there are; <see cref="SemanticSearchTimeoutSeconds"/> and the concurrency
+    /// settings below can bound that. On either path this still caps how many entries a
+    /// <c>filter[...]</c> may match.
     /// The default is twice the 500 entries one index run writes, so a type indexed that way is still
-    /// searched whole, and at 768 dimensions a full scan stays near 8 MB.
+    /// searched whole, and at 768 dimensions a full in-application scan stays near 8 MB.
     /// </summary>
     public int SemanticSearchScanLimit { get; set; } = DefaultSemanticSearchScanLimit;
 
@@ -48,6 +51,47 @@ public sealed class AiOptions
     public int SemanticSearchPermitLimit { get; set; } = 60;
 
     public int SemanticSearchWindowSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// The most seconds the database reads of one semantic search may take each, 1 to 300. Not set by default: the
+    /// reads then run with the command timeout the connection string gives, 30 seconds unless it says otherwise.
+    /// </summary>
+    /// <remarks>
+    /// It is the command timeout of the one session a search opens for the reads that follow its embedding call (the
+    /// filter id read, the ranking and the check for a stale index), and of nothing else. A read that reaches the
+    /// command timeout, this or the connection string's, is cancelled in the database and the search answers 503.
+    /// </remarks>
+    public int? SemanticSearchTimeoutSeconds { get; set; }
+
+    public const int MaxSemanticSearchTimeoutSeconds = 300;
+
+    public const int DefaultSemanticSearchMaxConcurrentPerTenant = 0;
+
+    public const int DefaultSemanticSearchMaxConcurrent = 0;
+
+    public const int DefaultSemanticSearchQueueSeconds = 2;
+
+    public const int MaxSemanticSearchQueueSeconds = 30;
+
+    /// <summary>
+    /// Most searches of one tenant that may read the database at once after their embedding call, 0 for no limit,
+    /// which is the default. Counted per host process. A number above <see cref="SemanticSearchMaxConcurrent"/> acts
+    /// as that number.
+    /// </summary>
+    public int SemanticSearchMaxConcurrentPerTenant { get; set; } = DefaultSemanticSearchMaxConcurrentPerTenant;
+
+    /// <summary>
+    /// The same for every tenant together, per host process, 0 for no limit, which is the default. A deployment
+    /// draws on a database pool of 100 connections unless its connection string says otherwise, and every other
+    /// request shares it.
+    /// </summary>
+    public int SemanticSearchMaxConcurrent { get; set; } = DefaultSemanticSearchMaxConcurrent;
+
+    /// <summary>
+    /// Seconds a search waits for a place when one of the two numbers above is reached, 0 to 30. 0 refuses at once.
+    /// The queue holds four times the number of places, oldest first, and a full queue refuses at once.
+    /// </summary>
+    public int SemanticSearchQueueSeconds { get; set; } = DefaultSemanticSearchQueueSeconds;
 
     public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(EmbeddingBaseUrl);
 

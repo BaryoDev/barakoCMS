@@ -102,7 +102,7 @@ internal sealed partial class ModuleCatalogue
     }
 
     private static bool IsOptionValue(string? value) =>
-        !string.IsNullOrEmpty(value) && value.Length <= MaxScreenOptionValueLength && !value.Any(IsUnsafeChar);
+        !string.IsNullOrEmpty(value) && value.Length <= MaxScreenOptionValueLength && !PlainText.HasUnsafe(value);
 
     /// <summary>
     /// The most options a screen holds in all, field options and parameter choices together, since

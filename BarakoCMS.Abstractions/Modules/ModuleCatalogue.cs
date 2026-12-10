@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace barakoCMS.Modules;
@@ -49,9 +48,6 @@ internal sealed partial class ModuleCatalogue
     // Routing ignores case, so the auth route check does too.
     [GeneratedRegex(@"\A/api/auth(/|\z)", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex AuthRoutePattern();
-
-    private static bool IsUnsafeChar(char c) => char.IsControl(c)
-        || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     public static ModuleCatalogue Of(
         IEnumerable<IBarakoModule> seen,
@@ -142,14 +138,14 @@ internal sealed partial class ModuleCatalogue
         }
 
         var title = card.Title?.Trim();
-        if (string.IsNullOrEmpty(title) || title.Length > MaxCardTitleLength || title.Any(IsUnsafeChar))
+        if (string.IsNullOrEmpty(title) || title.Length > MaxCardTitleLength || PlainText.HasUnsafe(title))
         {
             return $"the title must be 1 to {MaxCardTitleLength} characters with no control or format characters";
         }
 
         var label = card.RefreshLabel?.Trim();
         if (card.RefreshLabel is not null
-            && (string.IsNullOrEmpty(label) || label.Length > MaxCardRefreshLabelLength || label.Any(IsUnsafeChar)))
+            && (string.IsNullOrEmpty(label) || label.Length > MaxCardRefreshLabelLength || PlainText.HasUnsafe(label)))
         {
             return $"the refresh label must be 1 to {MaxCardRefreshLabelLength} characters with no control or format characters";
         }
@@ -174,13 +170,7 @@ internal sealed partial class ModuleCatalogue
             return "";
         }
 
-        var cut = value.Length > max ? value[..max] : value;
-        if (cut.Length > 0 && char.IsHighSurrogate(cut[^1]))
-        {
-            cut = cut[..^1];
-        }
-
-        return string.Concat(cut.Select(c => IsUnsafeChar(c) ? '?' : c));
+        return PlainText.Clean(PlainText.Cut(value, max));
     }
 
     // Only modules that run can serve a section, so a switched-off module does not stop the host.

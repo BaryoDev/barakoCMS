@@ -612,6 +612,65 @@ takes the stored documents of that length, so nothing is indexed again. Index a 
 embedding model changed, because the stored vectors are the old model's. A search of a type whose
 vectors are all of another model, with the same length, answers 409 and says to reindex. The 409 clears as soon as one entry of the type has a vector of the configured model. While a reindex runs, entries not yet indexed again are left out of the results, so read the `otherModel` count in `GET /api/ai/index/{type}`.
 
+#### Limits on semantic search
+
+`GET /api/public/{type}/semantic` is anonymous, and each search embeds the query and ranks every indexed
+entry of the tenant and type. Three limits bound what one search and many searches cost:
+
+- **Rate.** 60 searches a minute per client address, in a fixed window, on top of the global limit of
+  100 requests a minute per address. Set `Modules:AI:SemanticSearchPermitLimit` and
+  `Modules:AI:SemanticSearchWindowSeconds` to change it, and lower the first for a tenant with a lot of
+  indexed content. The limit is per address, not per tenant, so a search from each of many addresses is
+  counted separately. The address is the real client only when `ForwardedHeaders:Enabled` is true and the
+  proxy is named (see "Client IPs behind Caddy"). Behind a proxy with it off, every visitor has the
+  proxy's address and the whole site shares 60 searches a minute.
+- **Time.** `Modules:AI:SemanticSearchTimeoutSeconds` is not set by default, so the database reads of a
+  search (the filter read, the ranking and the check for a stale index) run with the connection string's
+  `Command Timeout`, 30 seconds by default. Set it, 1 to 300, to shorten that for these reads only. A read
+  that reaches the command timeout, set or not, is cancelled in the database, the connection goes back to
+  the pool, and the search answers 503 with `Retry-After: 30` and a fixed message. Before 6.0 that was a
+  500. The host logs one warning with the tenant and the type. Nothing is cached. A client that
+  disconnects first cancels the statement the same way and is not counted as a timeout. A full pool or an
+  unreachable server answers 500. A server that accepts the connection and then never answers looks like
+  a read timeout and answers 503 with the warning.
+- **Concurrency.** `Modules:AI:SemanticSearchMaxConcurrentPerTenant` and `Modules:AI:SemanticSearchMaxConcurrent`
+  are how many searches may read the database at once, for one tenant and for the host process. Both are
+  0 by default, which is off, so a host that sets nothing behaves as it did. A search holds a place only
+  while it reads the database after its embedding call, not during the call and not while the response is
+  written. A host without pgvector takes a place for its reads too. A search waits for a place up to
+  `Modules:AI:SemanticSearchQueueSeconds` (default 2, 0 to 30, 0 refuses at once), oldest first, with room
+  for four times the number of places. A full queue or an ended wait answers 429 with `Retry-After: 1`.
+  The numbers count per process, so each instance has its own. A per-tenant number above the process
+  number acts as the process number. A tenant at its number refuses its own visitors' searches until one
+  finishes.
+
+A search that finds no place free and the queue full is refused before its embedding call. That check is
+advisory and can race, so a search that passes it can still be refused afterwards, having made its call.
+Embedding calls are otherwise limited only by the per-address rate, as before.
+
+For a public site the advised values are 4 per tenant, 8 for the process, the default wait of 2 seconds,
+and a time limit of 5 seconds for a large type. Searches that wait at the embedding server hold no place,
+so a slow embedder does not use them up. What those values do under load, measured with the gate alone
+and one tenant sending 20 searches at once:
+
+- A ranking of about 0.1 second: all 20 are served.
+- About 0.5 second: 16 are served and 4 are refused with 429.
+- About 1 second: 10 are served and 10 are refused.
+- As a rough guide, the number of places times the wait divided by the ranking time is how many of a burst
+  are served. A burst larger than the places plus the queue (4 plus 16 for one tenant) is refused beyond
+  that at once.
+- Two tenants with slow rankings can hold every process place between them. A third tenant then waits the
+  full 2 seconds and is refused.
+
+To size from that: a host with one tenant sets the per-tenant number equal to the process number, since
+the process number never binds below it. A large type, where a ranking takes half a second or more, needs
+larger numbers or a longer wait for a site that renders many pages at once. A client that renders pages
+should retry a 429 after `Retry-After` and not treat it as an empty result.
+
+The cost of a search grows with the number of indexed entries of the type, and the time limit bounds one
+that has grown too slow. If searches answer 503, check how long the ranking takes on your database before
+changing a setting.
+
 The table has a vector column, and `pg_dump` and the restore carry it.
 `scripts/restore-check.sh` restores a database with one. The `db-assert` and `db-migrate` commands do
 not know the table: they work from the tables the host declares, and the module makes this one itself

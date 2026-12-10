@@ -124,6 +124,29 @@ remove it before upgrading. An entry whose slug or email field holds such a valu
 edit that sends it back unchanged. The API contract moves from 16 to 17, ExternalAuth's from 1 to
 2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 17 before or with 6.0.
 
+**Check workflow action labels and share link paths for invisible characters.** A share link `path`
+and a workflow action `label` that hold a format character outside the basic plane are refused now,
+as the same kind of character inside the basic plane already was (a zero width joiner, so an emoji
+joined with one, is refused already). That includes the tag characters (U+E0020 to U+E007F) the flags
+of England, Scotland and Wales are built from, so a label or a path that carries one of those flags
+is refused. `POST /api/contents/{id}/share-links` answers 400 for such a path. A workflow whose action
+label holds one is refused wherever a workflow is checked: `POST /api/workflows`,
+`PUT /api/workflows/{id}`, `POST /api/workflows/validate`, `POST /api/config/apply` and
+`POST /api/config/plan`, `POST /api/config/packages/plan` and `POST /api/config/packages/install`,
+`POST /api/tenants/import`, and a `Seed:File` applied at start. One such label refuses the whole
+document, and that includes a tenant's own export or archive brought back unchanged. The answer names
+the workflow and the field, as in `'Name': actions[0].label: A label is plain text, with no markup,
+control, format or separator characters`, under the `workflows` section. Change the label where the
+workflow is stored and export again, or correct the label in the document. A stored link keeps opening
+and a stored workflow keeps running, lists and can be switched on and off.
+
+For a seed file the host does not stop. The seeder logs `[Background] Data Seeder Failed!` with the
+error (`Seed:File could not be applied to the default tenant: workflows: 'Name': actions[0].label: ...`),
+and `/health/ready` stays unhealthy (`Startup seeding failed: InvalidOperationException.`) until the
+file is corrected, which is what any other seed file that cannot be applied does. A JSON body with a
+lone surrogate escape was refused as unreadable before and still is. This is part of the move to 17:
+the number does not move again.
+
 **Send a timestamp with a plain HMAC inbound webhook
 ([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** 5.8.0 deprecated an `Hmac` inbound
 webhook with no `TimestampHeader`, and 6.0 refuses it. The verifier answers `BadSignature`, so the
@@ -183,6 +206,17 @@ that length. Index a type again only if you changed the model, with `POST /api/a
 entries of a type or of the tenant in the background and keeps its jobs in `mt_doc_ai_reindex_jobs`
 (`migrations/6.0.0/ai-reindex-jobs.sql`, made by `db-migrate`). See
 [Semantic search in the database](deploy-in-production.md#semantic-search-in-the-database).
+
+**A semantic search that reaches the command timeout answers 503, and the route has opt-in limits.** A
+database read of a search that reaches the connection string's command timeout (30 seconds unless it
+says otherwise) now answers 503 with `Retry-After` where it answered 500. Four settings are new and change
+nothing until set: `Modules:AI:SemanticSearchTimeoutSeconds` shortens that timeout for these reads, and
+`SemanticSearchMaxConcurrentPerTenant` and `SemanticSearchMaxConcurrent` (0 is off) limit how many searches
+read the database at once. With a limit on, a search waits up to `SemanticSearchQueueSeconds` for a place and then answers
+429 with `Retry-After`. The AI module's HTTP contract moves from 3 to 4. What a search that runs returns does
+not change. A site that treats a refused search as no results should retry after `Retry-After`. For a
+public site the advised values are 4 per tenant, 8 for the process and a time limit of 5 seconds for a large
+type. See [Limits on semantic search](deploy-in-production.md#limits-on-semantic-search).
 
 **A step that resumes on a callback needs an https URL
 ([#1268](https://github.com/BaryoDev/barakoCMS/issues/1268)).** No 5.x release runs `ResumeOn` on a
