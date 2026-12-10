@@ -85,7 +85,9 @@ the steps.
 `EmbeddingDimensions` (`Modules:AI:EmbeddingDimensions`, default 768, 1 to 2000) is the length of the
 vectors your model makes. nomic-embed-text makes 768. It names the table, so a model with another
 length gets a table of its own and the old one is left as it is. A model that makes another length
-needs the setting changed and the types indexed again, and until then a search answers 409.
+keeps working as before, ranking the stored documents in the application, until the setting is changed
+to its length and the host restarted. The copy at start takes the stored documents of that length, so
+nothing is indexed again unless the model changed.
 
 ## Completion client
 
