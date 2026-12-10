@@ -12,8 +12,8 @@ public sealed class ConformanceReport
 
     public IReadOnlyList<CheckResult> Results { get; }
 
-    /// <summary>True when at least one check ran and every check passed or was skipped on purpose.</summary>
-    public bool Passed => Results.Count > 0 && Results.All(r => r.Passed || r.Skipped);
+    /// <summary>True when at least one check passed and no check failed. A skipped check neither passes nor fails, so a run of only skipped checks proved nothing and is not a pass.</summary>
+    public bool Passed => Results.Any(r => r.Passed) && Results.All(r => r.Passed || r.Skipped);
 
     /// <summary>Throws <see cref="ConformanceFailedException"/> naming each failed check, what was sent and the status seen.</summary>
     public void AssertPassed()
@@ -24,13 +24,17 @@ public sealed class ConformanceReport
         }
 
         var text = new StringBuilder();
-        if (Results.Count == 0)
+        var failed = Results.Where(r => !r.Passed && !r.Skipped).ToList();
+        if (failed.Count == 0)
         {
             text.Append("No conformance check ran, so nothing was proved.");
+            foreach (var skipped in Results.Where(r => r.Skipped))
+            {
+                text.AppendLine().Append("  ").Append(skipped.Id).Append(" was skipped: ").Append(skipped.Detail);
+            }
         }
         else
         {
-            var failed = Results.Where(r => !r.Passed && !r.Skipped).ToList();
             text.Append("The service failed ").Append(failed.Count).Append(" of ").Append(Results.Count).Append(" conformance checks:");
             foreach (var result in failed)
             {

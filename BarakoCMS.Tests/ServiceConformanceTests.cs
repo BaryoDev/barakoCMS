@@ -207,7 +207,7 @@ public class ServiceConformanceTests
 
         thrown.Message.Should().Contain("failed 1 of 15 conformance checks");
         thrown.Message.Should().Contain("wrong-tenant-refused: POST /messages (a correctly signed delivery whose body names the tenant other-tenant-x) was answered 200");
-        thrown.Message.Should().Contain("must be refused with a 4xx");
+        thrown.Message.Should().Contain("has to be refused with a 4xx");
         thrown.Message.Should().NotContain("valid-delivery-accepted");
     }
 
@@ -218,6 +218,30 @@ public class ServiceConformanceTests
 
         report.Passed.Should().BeFalse();
         Assert.Throws<ConformanceFailedException>(report.AssertPassed).Message.Should().Contain("No conformance check ran");
+    }
+
+    [Fact]
+    public async Task A_run_where_every_check_was_skipped_is_not_a_pass_and_says_what_was_skipped()
+    {
+        await using var sink = await FakeBarako.StartAsync();
+        await using var service = await ReferenceService.StartAsync(sink, ServiceDefect.None);
+        var options = OptionsFor(sink);
+        foreach (var id in ServiceConformance.CheckIds)
+        {
+            options.Skip[id] = "skipped in a test: " + id;
+        }
+
+        var all = await ServiceConformance.RunAsync(service.Client, options, cancellationToken: Ct);
+        var one = await ServiceConformance.RunAsync(service.Client, options, ["bad-signature-refused"], Ct);
+
+        all.Results.Should().HaveCount(15).And.OnlyContain(r => r.Skipped);
+        all.Passed.Should().BeFalse();
+        one.Passed.Should().BeFalse();
+        var thrown = Assert.Throws<ConformanceFailedException>(all.AssertPassed);
+        thrown.Message.Should().Contain("No conformance check ran");
+        thrown.Message.Should().Contain("bad-signature-refused was skipped: skipped in a test: bad-signature-refused");
+        thrown.Message.Should().Contain("oversized-body-refused was skipped: skipped in a test: oversized-body-refused");
+        Assert.Throws<ConformanceFailedException>(one.AssertPassed).Message.Should().Contain("No conformance check ran");
     }
 
     // The pack signs with its own copy of the recipe. These hold it to the core's, so a change to the
