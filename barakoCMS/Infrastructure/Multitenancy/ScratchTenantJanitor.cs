@@ -1,0 +1,170 @@
+using barakoCMS.Infrastructure.Services;
+using Marten;
+
+namespace barakoCMS.Infrastructure.Multitenancy;
+
+/// <summary>What one janitor pass found and did, by ledger row.</summary>
+/// <param name="Examined">Ledger rows that were due: past their lease, or marked for cleaning.</param>
+/// <param name="Cleaned">Rows whose slug was emptied, and whose ledger row is gone.</param>
+/// <param name="Left">Rows whose slug still holds data, or whose clean up ran out of time. They stay in the ledger.</param>
+/// <param name="Skipped">Rows another session holds the lease of, or that went before the pass reached them.</param>
+/// <param name="Refused">Rows whose slug is not a scratch tenant's, or is a registered tenant's. Nothing under the slug was touched, and the ledger row was removed.</param>
+/// <param name="Failed">Rows whose clean up threw. They stay in the ledger.</param>
+internal sealed record ScratchJanitorPass(int Examined, int Cleaned, int Left, int Skipped, int Refused, int Failed);
+
+/// <summary>
+/// Finishes the clean up of scratch tenants a run did not finish: the host died, the run's own clean up
+/// failed or ran out of time. One pass when the host starts, then one every <see cref="ScratchOptions.JanitorInterval"/>.
+/// </summary>
+/// <remarks>
+/// A deployment that never starts a scratch run has an empty ledger, and a pass is one bounded read of it.
+/// A row is cleaned under the slug's advisory lease, so two instances never clean one slug together, and
+/// never while its run holds the lease. Cleaning goes through <see cref="ScratchCleaner"/>, which refuses a
+/// slug that is not a scratch slug, so a wrong ledger row cannot make this touch a tenant's data.
+/// A failure on one row is logged and the next row is still tried.
+/// </remarks>
+internal sealed class ScratchTenantJanitor(
+    IDocumentStore store,
+    ScratchCleaner cleaner,
+    ScratchOptions options,
+    TimeProvider clock,
+    ILogger<ScratchTenantJanitor> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                await TickAsync(stoppingToken);
+                await Task.Delay(options.JanitorInterval, clock, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+    }
+
+    /// <summary>One pass that throws only when the host is stopping. Any other failure is logged, and the next pass runs.</summary>
+    internal async Task TickAsync(CancellationToken ct)
+    {
+        try
+        {
+            var pass = await PassAsync(ct);
+            if (pass.Examined > 0)
+            {
+                logger.LogInformation(
+                    "Scratch tenant janitor: {Cleaned} cleaned, {Left} left, {Skipped} skipped, {Refused} refused, {Failed} failed",
+                    pass.Cleaned, pass.Left, pass.Skipped, pass.Refused, pass.Failed);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "The scratch tenant janitor failed; it runs again in {Interval}", options.JanitorInterval);
+        }
+    }
+
+    /// <summary>One pass over the ledger rows that are due, at most <see cref="ScratchOptions.JanitorBatch"/> of them.</summary>
+    public async Task<ScratchJanitorPass> PassAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        IReadOnlyList<ScratchRun> due;
+        await using (var read = store.QuerySession())
+        {
+            due = await read.Query<ScratchRun>()
+                .Where(r => r.State == ScratchRunState.Cleaning || r.LeaseUntil < now)
+                .OrderBy(r => r.LeaseUntil)
+                .Take(options.JanitorBatch)
+                .ToListAsync(ct);
+        }
+
+        int cleaned = 0, left = 0, skipped = 0, refused = 0, failed = 0;
+        foreach (var row in due)
+        {
+            try
+            {
+                switch (await CleanOneAsync(row, ct))
+                {
+                    case Outcome.Cleaned: cleaned++; break;
+                    case Outcome.Left: left++; break;
+                    case Outcome.Skipped: skipped++; break;
+                    default: refused++; break;
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                failed++;
+                logger.LogError(ex, "Cleaning scratch tenant {Slug} failed; the other rows are still tried", row.Slug);
+            }
+        }
+
+        return new(due.Count, cleaned, left, skipped, refused, failed);
+    }
+
+    private enum Outcome { Cleaned, Left, Skipped, Refused }
+
+    private async Task<Outcome> CleanOneAsync(ScratchRun row, CancellationToken ct)
+    {
+        if (!ScratchTenants.IsScratch(row.Slug))
+        {
+            await RefuseAsync(row, ct);
+            return Outcome.Refused;
+        }
+
+        await using var lease = await AdvisoryLease.AcquireAsync(store, ScratchLocks.ForSlug(row.Slug), ct);
+        if (lease is null || !await StillDueAsync(row.Id, ct))
+        {
+            return Outcome.Skipped;
+        }
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(ScratchOptions.CleanupBudget);
+        ScratchCleanResult result;
+        try
+        {
+            result = await cleaner.CleanAsync(row.Slug, budget.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Outcome.Left;
+        }
+
+        switch (result.Kind)
+        {
+            case ScratchCleanKind.Cleaned:
+                await DeleteLedgerRowAsync(row.Id, ct);
+                return Outcome.Cleaned;
+            case ScratchCleanKind.Incomplete:
+                return Outcome.Left;
+            case ScratchCleanKind.NoLedgerRow:
+                return Outcome.Skipped;
+            default:
+                await RefuseAsync(row, ct);
+                return Outcome.Refused;
+        }
+    }
+
+    /// <summary>Read again under the lease: another instance may have cleaned the row, or the run may have ended, since the pass read it.</summary>
+    private async Task<bool> StillDueAsync(Guid id, CancellationToken ct)
+    {
+        await using var read = store.QuerySession();
+        return await read.LoadAsync<ScratchRun>(id, ct) is { } current
+            && (current.State == ScratchRunState.Cleaning || current.LeaseUntil < clock.GetUtcNow());
+    }
+
+    private async Task RefuseAsync(ScratchRun row, CancellationToken ct)
+    {
+        logger.LogError(
+            "The scratch run ledger names {Slug}, which is not a scratch tenant's slug or is a registered tenant's. Nothing under it was touched, and the ledger row is removed",
+            row.Slug);
+        await DeleteLedgerRowAsync(row.Id, ct);
+    }
+
+    private async Task DeleteLedgerRowAsync(Guid id, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        session.Delete<ScratchRun>(id);
+        await session.SaveChangesAsync(ct);
+    }
+}
