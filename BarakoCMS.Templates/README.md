@@ -71,15 +71,18 @@ Acme.Payroll/
     MessageProcessor.cs          verify, drop a repeat, handle
     PayComputeHandler.cs         the one handler, for the example message type pay.compute
     BarakoResultWriter.cs        POST /api/contents with Idempotency-Key
-  tests/Acme.Payroll.Tests/      plain xunit tests, no Docker needed
+  tests/Acme.Payroll.Tests/      plain xunit tests, no Docker needed, and the conformance pack run against the service
 ```
 
 | Option | Default | What it sets |
 |---|---|---|
 | `--BarakoCMSVersion` | the core this template shipped beside | the barakoCMS release the generated `compose.yml` runs |
+| `--ConformanceVersion` | the pack this template shipped beside | the `BarakoCMS.Service.Conformance` version the generated tests run |
 
 The shared secret and the API key are read from the environment and have no default value. The
-service does not start without the secret. See [when to use a service, a workflow step or a
+service does not start without the secret. The generated tests run
+[`BarakoCMS.Service.Conformance`](https://github.com/BaryoDev/barakoCMS/blob/master/docs/service-conformance.md)
+against the service, one test per check. See [when to use a service, a workflow step or a
 module](https://github.com/BaryoDev/barakoCMS/blob/master/docs/service-workflow-or-module.md).
 
 ## Part of barakoCMS

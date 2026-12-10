@@ -639,68 +639,12 @@ public class ModulesEndpointTests
         => items.Single(i => i.GetProperty("name").GetString() == module).GetProperty("screens").EnumerateArray().ToArray();
 
     /// <summary>A caller whose only role carries exactly these capabilities, and no role name the gate honours.</summary>
-    private async Task<HttpClient> ClientWithCapabilitiesAsync(WebApplicationFactory<Program> host, params string[] capabilities)
-    {
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-
-        var roleName = $"Modules Probe {Guid.NewGuid():N}";
-        var role = new barakoCMS.Models.Role { Id = Guid.NewGuid(), Name = roleName, SystemCapabilities = [.. capabilities] };
-        var userId = Guid.NewGuid();
-        session.Store(role);
-        session.Store(new barakoCMS.Models.User
-        {
-            Id = userId,
-            Username = $"modules-{userId:n}",
-            Email = $"modules-{userId:n}@example.com",
-            RoleIds = [role.Id],
-        });
-        await session.SaveChangesAsync();
-
-        var client = host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", _factory.CreateToken(roles: [roleName], userId: userId.ToString()));
-        return client;
-    }
+    private Task<HttpClient> ClientWithCapabilitiesAsync(WebApplicationFactory<Program> host, params string[] capabilities)
+        => new ModuleCallers(_factory).WithCapabilitiesAsync(host, capabilities);
 
     private Task<HttpClient> AdminClientFor(WebApplicationFactory<Program> host)
         => ClientFor(host, "SuperAdmin", "Admin");
 
-    /// <summary>
-    /// A token alone is not enough anywhere else in this suite, so the caller gets a stored user
-    /// holding the same roles, exactly as <see cref="RoleGateTests"/> does.
-    /// </summary>
-    private async Task<HttpClient> ClientFor(WebApplicationFactory<Program> host, params string[] roleNames)
-    {
-        using var scope = _factory.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-
-        var roleIds = new System.Collections.Generic.List<Guid>();
-        foreach (var roleName in roleNames)
-        {
-            var role = await session.Query<barakoCMS.Models.Role>().FirstOrDefaultAsync(r => r.Name == roleName);
-            if (role is null)
-            {
-                role = new barakoCMS.Models.Role { Id = Guid.NewGuid(), Name = roleName };
-                session.Store(role);
-            }
-
-            roleIds.Add(role.Id);
-        }
-
-        var userId = Guid.NewGuid();
-        session.Store(new barakoCMS.Models.User
-        {
-            Id = userId,
-            Username = $"modules-{userId:n}",
-            Email = $"modules-{userId:n}@example.com",
-            RoleIds = roleIds,
-        });
-        await session.SaveChangesAsync();
-
-        var client = host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", _factory.CreateToken(roles: roleNames, userId: userId.ToString()));
-        return client;
-    }
+    private Task<HttpClient> ClientFor(WebApplicationFactory<Program> host, params string[] roleNames)
+        => new ModuleCallers(_factory).WithRolesAsync(host, roleNames);
 }

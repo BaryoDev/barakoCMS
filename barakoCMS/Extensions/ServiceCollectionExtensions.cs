@@ -1171,6 +1171,7 @@ public static class ServiceCollectionExtensions
         options.Schema.For<LocaleSettings>()
             .MultiTenanted()
             .DocumentAlias("locale_settings");
+        MapTenantPackages(options);
 
         // Conjoined multi-tenant, deliberately, unlike the settings documents above. A credential
         // belongs to the tenant that added it, and one tenant's admin reaching another's is the
@@ -1293,6 +1294,14 @@ public static class ServiceCollectionExtensions
             .Index(x => x.QueueID)
             .Index(x => x.State)
             .Index(x => x.ExecuteAfter);
+    }
+
+    // migrations/6.0.0/tenant-packages.sql creates the table in an existing database.
+    private static void MapTenantPackages(StoreOptions options)
+    {
+        options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackage>()
+            .MultiTenanted()
+            .DocumentAlias("tenant_packages");
     }
 
     // migrations/6.0.0/screens.sql creates the table in an existing database. The slug is unique per tenant,
@@ -1762,6 +1771,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Core.Interfaces.ISensitivityService, barakoCMS.Infrastructure.Services.SensitivityService>();
         services.AddScoped<barakoCMS.Features.Screens.ScreenRules>();
         services.AddScoped<barakoCMS.Features.Screens.ScreenReader>();
+        services.AddScoped<barakoCMS.Features.Modules.ModuleScreenAccess>();
         services.AddScoped<barakoCMS.Core.Interfaces.IContentSourcingPolicy, barakoCMS.Infrastructure.Services.ContentSourcingPolicyService>();
         // The public projection, so a module serving its own anonymous route does not hold a second
         // copy of the published/sensitivity/opt-in/field-allowlist checks.
@@ -2071,6 +2081,7 @@ public static class ServiceCollectionExtensions
     private static void AddConfigEngine(IServiceCollection services)
     {
         services.AddScoped<barakoCMS.Features.Config.ConfigEngine>();
+        services.AddScoped<barakoCMS.Features.Config.Packages.PackageInstaller>();
         services.AddHostedService<barakoCMS.Features.Config.ConfigSectionCheck>();
         services.AddHostedService<barakoCMS.Features.Config.SelfTransitionConfigCheck>();
         services.AddScoped<barakoCMS.Core.Interfaces.IConfigProvider, barakoCMS.Features.ContentType.ContentTypeConfigProvider>();

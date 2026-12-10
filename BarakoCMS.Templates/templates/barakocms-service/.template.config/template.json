@@ -19,6 +19,13 @@
       "defaultValue": "5.9.0",
       "replaces": "BARAKOCMS_VERSION",
       "description": "The barakoCMS release the generated compose.yml runs. It follows the core version this template shipped beside."
+    },
+    "ConformanceVersion": {
+      "type": "parameter",
+      "datatype": "string",
+      "defaultValue": "0.1.0",
+      "replaces": "CONFORMANCE_VERSION",
+      "description": "The BarakoCMS.Service.Conformance package version the tests run on."
     }
   },
   "sources": [

@@ -4,6 +4,10 @@ A stored screen is a console screen an admin saves through the API, with no modu
 in the same JSON shape as a module screen in `GET /api/modules` (`kind`, `slug`, `title`,
 `contentType`, `route`, `fields`, `actions`, `order`), so one console renderer draws both.
 
+Screens a module declares in code are not here. A signed-in caller reads those at
+`GET /api/modules/screens` ([module-inventory.md](module-inventory.md)), and a caller who may list
+modules also reads them in `GET /api/modules`.
+
 A screen is not access control. It says what to draw and for whom. Every action still goes through
 its own endpoint, with that endpoint's checks, using the caller's own token. A screen that lists a
 workflow action does not let anyone run the workflow, and a screen that lists a field does not let a

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>BarakoCMS.Service.Conformance</RootNamespace>
+
+    <IsPackable>true</IsPackable>
+    <PackageId>BarakoCMS.Service.Conformance</PackageId>
+    <Version>0.1.0</Version>
+    <Description>A conformance pack for a service that receives barakoCMS Publish messages. It sends the service signed, stale, tampered, repeated and oversized deliveries and says which rule the service broke. It carries no test framework and no barakoCMS package.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BarakoCMS.Tests" />
+  </ItemGroup>
+</Project>
