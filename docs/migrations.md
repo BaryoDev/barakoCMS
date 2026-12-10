@@ -281,8 +281,10 @@ what is lost, and apply it with the API stopped.
 
 `migrations/6.0.0/workflow-run-used-callback-key-index.sql` adds the index a repeat of a workflow
 callback is found by, and its rollback only drops it. A release without the callback step runs a
-`Request` step that names `ResumeOn` as a plain request, so take `ResumeOn` out of such workflows
-before the older build starts. The runs waiting on a callback are ended by the parked-key rollback
+`Request`, `Webhook` or `Publish` step that names `ResumeOn` as a plain one, so take `ResumeOn` out of such workflows
+before the older build starts. A build without the `Publish` callback sends a parked `Publish` message with the
+stand-in text where the address goes and marks it delivered, so drain the parked `Publish` runs, or wait them out,
+before rolling back. The runs waiting on a callback are ended by the parked-key rollback
 above.
 
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the

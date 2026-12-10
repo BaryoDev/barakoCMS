@@ -242,7 +242,7 @@ Keys marked secret have no default and must not be committed. Each key must be a
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|
 | `Webhooks:AllowProxy` | `Webhooks__AllowProxy` | false | true or false. | Blank or malformed throws at start. |
-| `Webhooks:AllowInsecureSignedUrls` | `Webhooks__AllowInsecureSignedUrls` | false | true or false. | Blank or malformed throws on the request or job that reads it. |
+| `Webhooks:AllowInsecureSignedUrls` | `Webhooks__AllowInsecureSignedUrls` | false | true or false. True also lets a `Request`, `Webhook` or `Publish` step that resumes on a callback use an http URL. | Blank or malformed throws on the request or job that reads it. |
 | `Webhooks:AllowedHosts` | `Webhooks__AllowedHosts` | none | A list of host names, one indexed entry each, for example Webhooks__AllowedHosts__0. | Unset: no host is on the allow list. A single value logs a warning when the guard is first built and allows nothing. |
 | `Webhooks:DeliveryLogRetentionDays` | `Webhooks__DeliveryLogRetentionDays` | 30 | Days. 0 or less keeps the log forever. | Blank or malformed throws on the request or job that reads it. |
 | `Webhooks:ResponseBodyRetentionHours` | `Webhooks__ResponseBodyRetentionHours` | 24 | Hours. 0 or less keeps the bodies forever. | Blank or malformed throws on the request or job that reads it. |

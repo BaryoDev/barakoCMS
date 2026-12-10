@@ -56,8 +56,8 @@ public sealed class WorkflowContext
     public Models.WorkflowWait? Wait { get; init; }
 
     /// <summary>
-    /// The one-time callback address the runner minted for this send, on the first call of a Request step
-    /// that resumes on a callback. Null for every other call.
+    /// The one-time callback address the runner minted for this send, on the first call of a Request,
+    /// Webhook or Publish step that resumes on a callback. Null for every other call.
     /// </summary>
     internal CallbackHandoff? Callback { get; init; }
 
@@ -104,6 +104,21 @@ internal sealed class CallbackHandoff(string id, string hash, DateTimeOffset exp
     /// <summary>The whole address, holding <see cref="Id"/>. Secret.</summary>
     public string Url { get; } = url;
 
+    /// <summary>
+    /// Set when the id was derived instead of drawn at random, for a step that does not send the address
+    /// itself and leaves it to a sender. What it holds opens nothing.
+    /// </summary>
+    public DerivedCallback? Derived { get; init; }
+
     /// <summary>Never the id: a log line or an exception message that names this object stays safe.</summary>
     public override string ToString() => nameof(CallbackHandoff);
 }
+
+/// <summary>
+/// What a sender needs to derive the id of a <see cref="CallbackHandoff"/> again: the random part and the
+/// address up to the id, and the step's position in its run.
+/// </summary>
+/// <param name="Nonce">The random part of the derivation, in base64url.</param>
+/// <param name="Route">The address up to the id, without a trailing slash.</param>
+/// <param name="Ordinal">The position of the step in its run.</param>
+internal sealed record DerivedCallback(string Nonce, string Route, int Ordinal);

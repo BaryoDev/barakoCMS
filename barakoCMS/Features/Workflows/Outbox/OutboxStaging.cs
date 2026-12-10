@@ -4,7 +4,7 @@ namespace barakoCMS.Features.Workflows.Outbox;
 
 /// <summary>
 /// Holds the messages a Publish action produced during one attempt, so the runner can store them in
-/// the same save that records the attempt as succeeded.
+/// the same save that records the attempt as succeeded, or as parked for a callback.
 /// </summary>
 /// <remarks>
 /// Scoped to the attempt. While <see cref="Holding"/> is false, which is any caller other than the
