@@ -39,11 +39,14 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         /// <summary>The call, counted from one, that throws, or null for none.</summary>
         public int? FailOnCall { get; set; }
 
+        /// <summary>Runs on a call, counted from one, before the backend answers it.</summary>
+        public (int Call, Func<Task> Action)? OnCall { get; set; }
+
         public bool IsConfigured => true;
 
         public int Calls => _calls;
 
-        public Task<float[]?> EmbedAsync(string text, CancellationToken ct)
+        public async Task<float[]?> EmbedAsync(string text, CancellationToken ct)
         {
             var call = Interlocked.Increment(ref _calls);
             if (FailOnCall == call)
@@ -51,8 +54,13 @@ public class ReindexJobTests(IntegrationTestFixture factory)
                 throw new InvalidOperationException("the backend went away");
             }
 
+            if (OnCall is { } hook && hook.Call == call)
+            {
+                await hook.Action();
+            }
+
             PerText.AddOrUpdate(text, 1, (_, n) => n + 1);
-            return _inner.EmbedAsync(text, ct);
+            return await _inner.EmbedAsync(text, ct);
         }
     }
 
@@ -304,6 +312,32 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         var ranked = await VectorQuery.RankAsync(session, search.ReadySql!, type, Model, query, 200, null, Ct);
         ranked.Should().HaveCount(118);
         ranked.Select(h => h.Id).Should().NotContain([indexedEarly, notReachedYet], "neither entry is visible any more");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_entry_unpublished_or_hidden_while_its_batch_is_embedded_gets_no_vector_and_is_counted_as_skipped(bool unpublish)
+    {
+        var (host, search) = await ReadyAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = StorageConstants.DefaultTenantId;
+        var type = NewType();
+        var seeded = await SeedAsync(store, tenant, type, Entries(10));
+        var lost = seeded.Select(e => e.Id).OrderBy(id => id.ToString("D"), StringComparer.Ordinal).ElementAt(4);
+        var jobId = await NewJobAsync(store, tenant, type);
+        var embedder = new CountingEmbedder { OnCall = (3, () => HideAsync(store, tenant, lost, unpublish)) };
+
+        await ReindexRunner.RunAsync(Context(store, search, embedder), tenant, jobId, null, TimeSpan.FromMinutes(5), Ct);
+
+        var job = await LoadJobAsync(store, tenant, jobId);
+        job.State.Should().Be(ReindexJobState.Completed);
+        job.Indexed.Should().Be(9);
+        job.Skipped.Should().Be(1, "the entry was read as visible and was not visible when the batch was written");
+        (await RowsAsync(factory.ConnectionString, tenant, type)).Should().Be(9, "no vector row was written for it");
+        (await DocumentsAsync(store, tenant, type)).Should().Be(9, "and no embedding document");
+        await using var session = store.QuerySession(tenant);
+        (await session.Query<ContentEmbedding>().AnyAsync(e => e.Id == lost, Ct)).Should().BeFalse();
     }
 
     [Fact]
