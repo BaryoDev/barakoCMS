@@ -8249,6 +8249,274 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesScreensCreateRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenBody"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "slug": {
+                "description": "Lowercase letters, digits and hyphens, 1 to 40 characters. Unique in the tenant and fixed after the create.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "BarakoCMSFeaturesScreensListRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The page defaults to the largest, so a console gets the screens in one call.",
+            "type": "object"
+          }
+        ]
+      },
+      "BarakoCMSFeaturesScreensScreenActionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "transition or workflow.",
+            "type": "string"
+          },
+          "label": {
+            "description": "1 to 60 characters, no control or format characters.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Lowercase letters, digits and hyphens, 1 to 40 characters. Unique within the screen.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The name of a transition the content type declares, or of the one workflow with that name.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenActionResponse": {
+        "additionalProperties": false,
+        "description": "One call a screen offers. Method and Path are the call itself,\nso a client that ignores Kind and Target still works.",
+        "properties": {
+          "kind": {
+            "description": "transition or workflow.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What the button says.",
+            "type": "string"
+          },
+          "method": {
+            "description": "PUT for a transition, POST for a workflow.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The action's name.",
+            "type": "string"
+          },
+          "path": {
+            "description": "/api/contents/{id}/status for a transition (the body is { \"transition\": Target }, the\nconsole fills {id} from the row), and /api/workflows/{workflow id}/run for a\nworkflow (the body is { \"entryId\": the row's id }).",
+            "type": "string"
+          },
+          "target": {
+            "description": "The transition's name or the workflow's name.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenBody": {
+        "additionalProperties": false,
+        "description": "What a save of a screen carries, apart from its slug (the create takes it in the body, the update in the route).",
+        "properties": {
+          "actions": {
+            "description": "Up to 10 actions, each a lifecycle transition or a workflow that exists.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenActionBody"
+            },
+            "type": "array"
+          },
+          "contentType": {
+            "description": "The content type whose entries the screen shows, read through GET /api/contents.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "1 to 50 fields of the content type. Each must be readable by every role the screen is for.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenFieldBody"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "list or form. A form creates an entry of the content type.",
+            "type": "string"
+          },
+          "order": {
+            "description": "Where the screen sits among the screens a caller sees: lower first, 0 or more.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "roles": {
+            "description": "1 to 20 roles the screen is for, by name or by id. They are stored by id, so a rename keeps\nthe screen working, and answered by name.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "1 to 60 characters, no control or format characters.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenFieldBody": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "A heading, 1 to 60 characters, or null to show the name.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "A field of the content type, in the spelling the type uses or any other case.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenFieldResponse": {
+        "additionalProperties": false,
+        "description": "One field. Label is null when the console should show the name.",
+        "properties": {
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenResponse": {
+        "additionalProperties": false,
+        "description": "One screen as the console draws it. The property names are the ones GET /api/modules gives\neach module screen (ModuleScreenSummary), so one renderer reads both. A stored screen is\nsourced from a content type, so route is null, and the chart members are empty.",
+        "properties": {
+          "actions": {
+            "description": "The calls a person can make from the screen.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenActionResponse"
+            },
+            "type": "array"
+          },
+          "chartType": {
+            "description": "Always null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "contentType": {
+            "description": "The content type the rows are read from and a form creates an entry of.",
+            "nullable": true,
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields the caller may read, typed from the content type as it is now.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenFieldResponse"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "list or form.",
+            "type": "string"
+          },
+          "order": {
+            "description": "The position among the screens this caller sees, 0 to n-1, so a gap does not show that a screen is hidden.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "roles": {
+            "description": "The names of the roles the screen is for. Given only to a caller who manages screens, never to anybody else.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "route": {
+            "description": "Always null: a stored screen reads its rows through GET /api/contents.",
+            "nullable": true,
+            "type": "string"
+          },
+          "series": {
+            "description": "Always empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenSeriesResponse"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "description": "Unique within the tenant.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title, trimmed.",
+            "type": "string"
+          },
+          "totalsFields": {
+            "description": "Always empty.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "xField": {
+            "description": "Always null.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenSeriesResponse": {
+        "additionalProperties": false,
+        "description": "An empty chart series, only so the shape matches a module screen's.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensUpdateRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenBody"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object"
+          }
+        ]
+      },
       "BarakoCMSFeaturesSeoAddSeoFieldsRequest": {
         "additionalProperties": false,
         "type": "object"
@@ -14445,6 +14713,48 @@
             "description": "Items for the current page",
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesRolesRoleResponse"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Current page number (1-indexed)",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "Number of items per page",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total number of items across all pages",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalPages": {
+            "description": "Total number of pages",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSModelsPaginatedResponseOfScreenResponse": {
+        "additionalProperties": false,
+        "description": "Generic paginated response with metadata.",
+        "properties": {
+          "hasNextPage": {
+            "description": "Whether there is a next page",
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "description": "Whether there is a previous page",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Items for the current page",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenResponse"
             },
             "type": "array"
           },
@@ -27067,6 +27377,254 @@
         "summary": "POST /api/roles/{id}/restore: brings a deleted role back with the permissions it had.",
         "tags": [
           "Roles"
+        ]
+      }
+    },
+    "/api/screens": {
+      "get": {
+        "description": "Any signed-in caller. A screen is not access control: it says what to draw, and each action on it\nstill goes through its own endpoint's checks. Sorted by order then slug, and order is\nrenumbered 0 to n-1 among the screens this caller sees. ?all=true is the manager's view.",
+        "operationId": "barakoCMSFeaturesScreensListEndpoint",
+        "parameters": [
+          {
+            "description": "Every screen in the tenant with the names of its roles, as stored. Needs manage_screens,\nand answers 403 without it.",
+            "in": "query",
+            "name": "all",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfScreenResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/screens. The screens the caller's own roles are listed on, in the shape module screens\nhave, so one console renderer draws both. A hidden screen is not in the list.",
+        "tags": [
+          "Screens"
+        ]
+      },
+      "post": {
+        "description": "Refused when a role the screen is for cannot read one of its fields, when an action names a\ntransition or workflow that does not exist, and past 100 screens in the tenant. The answer is\nthe screen as the manager sees it, with the names of its roles.",
+        "operationId": "barakoCMSFeaturesScreensCreateEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesScreensCreateRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/screens. Stores a list or form screen for the caller's tenant.",
+        "tags": [
+          "Screens"
+        ]
+      }
+    },
+    "/api/screens/{slug}": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesScreensDeleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/screens/{slug}. Removes a stored screen for good. A screen holds no secret and is\ncheap to store again, so there is no soft delete.",
+        "tags": [
+          "Screens"
+        ]
+      },
+      "get": {
+        "operationId": "barakoCMSFeaturesScreensGetEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/screens/{slug}. One screen, when the caller's own roles are listed on it. A screen the\ncaller may not see answers 404, the same as a slug that is not there.",
+        "tags": [
+          "Screens"
+        ]
+      },
+      "put": {
+        "operationId": "barakoCMSFeaturesScreensUpdateEndpoint",
+        "parameters": [
+          {
+            "description": "The screen's slug, from the route. It cannot be changed.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesScreensUpdateRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/screens/{slug}. Replaces a stored screen. Takes the same checks as the create, and\nleaves the slug and the creation time alone.",
+        "tags": [
+          "Screens"
         ]
       }
     },

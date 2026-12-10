@@ -1235,6 +1235,8 @@ public static class ServiceCollectionExtensions
                 idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
             });
 
+        MapScreens(options);
+
         options.Schema.For<CollectionSync>()
             .MultiTenanted()
             .DocumentAlias("collection_syncs")
@@ -1291,6 +1293,20 @@ public static class ServiceCollectionExtensions
             .Index(x => x.QueueID)
             .Index(x => x.State)
             .Index(x => x.ExecuteAfter);
+    }
+
+    // migrations/6.0.0/screens.sql creates the table in an existing database. The slug is unique per tenant,
+    // so one tenant taking "till" does not stop another using it.
+    private static void MapScreens(StoreOptions options)
+    {
+        options.Schema.For<barakoCMS.Features.Screens.ScreenDefinition>()
+            .MultiTenanted()
+            .DocumentAlias("screens")
+            .Index(x => x.Slug, idx =>
+            {
+                idx.IsUnique = true;
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+            });
     }
 
     private static void MapWorkflowRunDocument(StoreOptions options)
@@ -1744,6 +1760,8 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<barakoCMS.Core.Interfaces.ISmsService, barakoCMS.Infrastructure.Services.MockSmsService>();
         services.TryAddScoped<barakoCMS.Core.Interfaces.IFileStore, barakoCMS.Infrastructure.Services.NoFileStore>();
         services.AddScoped<barakoCMS.Core.Interfaces.ISensitivityService, barakoCMS.Infrastructure.Services.SensitivityService>();
+        services.AddScoped<barakoCMS.Features.Screens.ScreenRules>();
+        services.AddScoped<barakoCMS.Features.Screens.ScreenReader>();
         services.AddScoped<barakoCMS.Core.Interfaces.IContentSourcingPolicy, barakoCMS.Infrastructure.Services.ContentSourcingPolicyService>();
         // The public projection, so a module serving its own anonymous route does not hold a second
         // copy of the published/sensitivity/opt-in/field-allowlist checks.

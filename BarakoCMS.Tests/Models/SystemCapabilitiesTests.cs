@@ -134,6 +134,9 @@ public class SystemCapabilitiesTests
             // Inviting into a tenant is new, no gate to preserve. It is narrower than
             // manage_tenant_members, which Admin already holds, so it reaches nothing new.
             SystemCapabilities.InviteTenantMembers,
+            // #1202: stored screens are new, no gate to preserve. A screen grants nothing past the
+            // endpoints it points at, so Admin holds it beside the routes it names.
+            SystemCapabilities.ManageScreens,
         });
         admin.Should().NotContain(SystemCapabilities.ManageRoles);
         admin.Should().NotContain(SystemCapabilities.ManageTenants);

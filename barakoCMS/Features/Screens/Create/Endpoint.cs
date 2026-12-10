@@ -1,0 +1,58 @@
+using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Models;
+using FastEndpoints;
+using Marten;
+
+namespace barakoCMS.Features.Screens.Create;
+
+/// <summary>
+/// POST /api/screens. Stores a list or form screen for the caller's tenant.
+/// </summary>
+/// <remarks>
+/// Refused when a role the screen is for cannot read one of its fields, when an action names a
+/// transition or workflow that does not exist, and past 100 screens in the tenant. The answer is
+/// the screen as the manager sees it, with the names of its roles.
+/// </remarks>
+internal sealed class Endpoint(
+    IDocumentSession session,
+    ScreenRules rules,
+    ScreenReader reader,
+    TenantContext tenant) : Endpoint<Request, ScreenResponse>
+{
+    public override void Configure()
+    {
+        Post("/api/screens");
+        Definition.RequireCapability(SystemCapabilities.ManageScreens, "SuperAdmin", "Admin");
+    }
+
+    public override async Task HandleAsync(Request req, CancellationToken ct)
+    {
+        if (await ScreenSave.PersonAsync(session, User, ct) is not { } person)
+        {
+            ThrowError(ScreenSave.PersonOnlyMessage, 403);
+            return;
+        }
+
+        await ScreenSave.LockAsync(session, ct);
+
+        if (await session.Query<ScreenDefinition>().AnyAsync(s => s.Slug == req.Slug, ct))
+            ThrowError($"A screen with the slug '{req.Slug}' already exists.", 409);
+
+        if (await session.Query<ScreenDefinition>().CountAsync(ct) >= ScreenLimits.ScreensPerTenant)
+            ThrowError($"A tenant holds at most {ScreenLimits.ScreensPerTenant} screens. Delete one first.", 409);
+
+        var check = await rules.CheckAsync(req, person, ct);
+        ValidationFailures.AddRange(ScreenSave.Failures(check));
+        ThrowIfAnyErrors();
+
+        var screen = new ScreenDefinition { Id = Guid.NewGuid(), Slug = req.Slug, CreatedAt = DateTime.UtcNow };
+        ScreenSave.Fill(screen, req, check, person.Id);
+        session.Store(screen);
+        await ScreenSave.RecordAsync(session, tenant.Slug, "screen.created", screen, User, ct);
+        await session.SaveChangesAsync(ct);
+
+        var shown = (await reader.RenderAsync([screen], ScreenViewer.Admin, ct))[0];
+        await Send.OkAsync(shown with { Order = screen.Order }, ct);
+    }
+}
