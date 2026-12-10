@@ -5,8 +5,10 @@ using System.Text;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Http;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Infrastructure.Services;
@@ -59,6 +61,8 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         b.ConfigureServices(services =>
         {
             services.AddHttpClient("ExternalApi").ConfigurePrimaryHttpMessageHandler(() => new OAuthProviderStub());
+            // A Webhook step checks its host before it sends, and the stub hosts are not in DNS.
+            services.AddSingleton(new OutboundAddressGuard(resolve: (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") })));
             // Serilog owns logging in the host and reads sinks from the container, so a plain
             // ILoggerProvider never sees a line.
             services.AddSingleton<ILogEventSink>(new CapturingSink(_logs));
@@ -674,6 +678,465 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         }
     }
 
+    // ---- A Webhook step -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_webhook_step_sends_parks_and_resumes_once_on_a_post()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StoreReceiver(echo: false);
+        var run = await SeedWebhookRunAsync(entry, type, url);
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+
+            var parked = await _harness.LoadRunAsync(run.Id);
+            parked.Status.Should().Be(RunStatus.Parked, parked.Actions[0].Error);
+            parked.Actions[0].Wait!.Kind.Should().Be(WorkflowWait.CallbackKind);
+            parked.Actions[0].Wait!.Key.Should().HaveLength(CallbackIds.HashLength);
+            parked.Actions[0].LeasedBy.Should().BeNull("a parked step holds no lease");
+            parked.Actions[1].Status.Should().Be(AttemptStatus.Pending, "nothing after the step is offered");
+
+            var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+            var (id, address) = CallbackIn(call.Body!);
+            address.Should().Be($"{PublicUrl}{Route}/default/{id}");
+            CallbackIds.Hash(id).Should().Be(parked.Actions[0].Wait!.Key, "what is stored is the hash of what was sent");
+
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK, "a repeat answers 200");
+            await DriveAsync();
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().BeNullOrEmpty("a webhook declares no outputs to read");
+        OAuthProviderStub.CallsTo(host).Should().HaveCount(1, "the second half of the step does not send again");
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_webhook_deadline_takes_the_onTimeout_branch_and_a_late_callback_is_refused()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var address = $"cbk-hook-timeout-{Guid.NewGuid():N}@example.com";
+        var onTimeout = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
+        });
+        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+        {
+            a.ActionType = "Webhook";
+            a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback", ["OnTimeout"] = onTimeout };
+            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+        });
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
+        Host.Services.GetRequiredService<RecordingEmailService>().Messages.Count(m => m.To == address).Should().Be(1, "the timeout branch sends once");
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+
+        (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "the wait ended at the deadline");
+    }
+
+    [Fact]
+    public async Task A_webhook_deadline_with_no_onTimeout_fails_the_step_for_good()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (run, _) = await SeedParkedAsync(entry, type, shape: a =>
+        {
+            a.ActionType = "Webhook";
+            a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback" };
+            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+        });
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        done.Actions[0].Error.Should().Contain("did not arrive");
+    }
+
+    [Fact]
+    public async Task A_repeat_post_to_a_webhook_step_answers_200_and_changes_nothing()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+        {
+            a.ActionType = "Webhook";
+            a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback" };
+        });
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            var first = await _harness.LoadRunAsync(run.Id);
+
+            (await PostAsync("default", id, "{\"x\":1}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            var second = await _harness.LoadRunAsync(run.Id);
+            second.Actions[0].Wait!.ResumedAt.Should().Be(first.Actions[0].Wait!.ResumedAt);
+
+            await DriveAsync();
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded);
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1, "the run went on once");
+    }
+
+    [Fact]
+    public async Task The_delivery_row_and_the_delivery_list_show_no_id_or_url_when_the_receiver_echoes_both()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StoreReceiver(echo: true);
+        var workflow = Guid.NewGuid();
+        var run = await SeedWebhookRunAsync(entry, type, url, workflowId: workflow);
+        string id = null!;
+        string address = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+
+            var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+            (id, address) = CallbackIn(call.Body!);
+
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            await DriveAsync();
+        });
+
+        var forms = new[] { id, address, address.Replace("/", "\\/"), Uri.EscapeDataString(address) };
+
+        await using var session = Store.QuerySession();
+        var rows = await session.Query<WebhookDelivery>().Where(d => d.RunId == run.Id).ToListAsync(Ct);
+        var row = rows.Should().ContainSingle().Subject;
+        row.ResponseBody.Should().Contain(ConnectorDeliveryRedaction.Marker, "the receiver echoed the address and the row says so without it");
+        row.RequestHeaders.Should().NotBeEmpty();
+
+        var admin = await _harness.AdminAsync();
+        var listed = await (await admin.GetAsync($"/api/webhook-deliveries?workflowId={workflow}", Ct)).Content.ReadAsStringAsync(Ct);
+        listed.Should().Contain(ConnectorDeliveryRedaction.Marker, "the list shows the response body to a caller who may read it");
+
+        var held = new Dictionary<string, string>
+        {
+            ["the stored row"] = JsonSerializer.Serialize(row),
+            ["the delivery list"] = listed,
+            ["the run"] = JsonSerializer.Serialize(await _harness.LoadRunAsync(run.Id)),
+            ["the log"] = string.Join('\n', _logs),
+        };
+
+        foreach (var (where, text) in held)
+        {
+            foreach (var form in forms)
+            {
+                text.Contains(form, StringComparison.Ordinal).Should().BeFalse("{0} must not hold the id or the url", where);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_webhook_step_without_resumeOn_sends_the_body_and_header_names_it_always_did()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StoreReceiver(echo: false);
+        var run = await SeedWebhookRunAsync(entry, type, url, resume: false);
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+
+        var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+        using var sent = JsonDocument.Parse(call.Body!);
+        sent.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(
+            "event", "tenant", "contentId", "contentType", "status", "data", "createdAt", "updatedAt");
+
+        await using var session = Store.QuerySession();
+        var content = (await session.LoadAsync<barakoCMS.Models.Content>(entry, Ct))!;
+        var today = JsonSerializer.Serialize(new
+        {
+            @event = sent.RootElement.GetProperty("event").GetString(),
+            tenant = "default",
+            contentId = content.Id,
+            contentType = content.ContentType,
+            status = content.Status.ToString(),
+            data = sent.RootElement.GetProperty("data"),
+            createdAt = content.CreatedAt,
+            updatedAt = content.UpdatedAt,
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        call.Body.Should().Be(today, "the body is the one a webhook sent before a step could resume on a callback");
+
+        (await DeliveryHeaderNamesAsync(run.Id)).Should().BeEquivalentTo(WebhookHeaderNames);
+        (await IdempotencyKeysAsync(run.Id)).Should().Equal(new[] { $"{run.Id:N}-0" }, "the key is the runner's, as it always was");
+    }
+
+    [Fact]
+    public async Task A_webhook_step_with_resumeOn_adds_the_callback_field_last_and_no_header()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StoreReceiver(echo: false);
+        var run = await SeedWebhookRunAsync(entry, type, url);
+        var erased = await SeedWebhookRunAsync(entry, type, url, shape: r => r.TriggerEvent = WorkflowEvents.Deleted);
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        var calls = OAuthProviderStub.CallsTo(host);
+        calls.Should().HaveCount(2);
+
+        var names = calls.Select(call =>
+        {
+            using var sent = JsonDocument.Parse(call.Body!);
+            var callback = sent.RootElement.GetProperty("callback");
+            callback.EnumerateObject().Select(p => p.Name).Should().Equal("url", "id");
+            return sent.RootElement.EnumerateObject().Select(p => p.Name).ToList();
+        }).ToList();
+
+        names.Should().ContainSingle(n => n.Count == 9).Which.Should().Equal(
+            "event", "tenant", "contentId", "contentType", "status", "data", "createdAt", "updatedAt", "callback");
+        names.Should().ContainSingle(n => n.Count == 5).Which.Should().Equal("event", "tenant", "contentId", "contentType", "callback");
+
+        (await DeliveryHeaderNamesAsync(run.Id)).Should().BeEquivalentTo(WebhookHeaderNames, "no header carries the address");
+        (await DeliveryHeaderNamesAsync(erased.Id)).Should().BeEquivalentTo(WebhookHeaderNames);
+    }
+
+    [Fact]
+    public async Task A_webhook_send_that_is_tried_again_mints_a_new_address_and_key_and_voids_the_old_one()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var calls = 0;
+        var (host, url) = StoreReceiver(echo: false, status: () => ++calls == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK);
+        var run = await SeedWebhookRunAsync(entry, type, url);
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await DriveAsync();
+            await _harness.MakeDueAsync(run.Id);
+            await DriveAsync();
+        });
+
+        var sent = OAuthProviderStub.CallsTo(host);
+        sent.Should().HaveCount(2, "the first send failed and was tried again");
+
+        var first = CallbackIn(sent[0].Body!).Id;
+        var second = CallbackIn(sent[1].Body!).Id;
+        CallbackIds.Hash(first).Should().NotBe(CallbackIds.Hash(second));
+
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Key.Should().Be(CallbackIds.Hash(second));
+        (await PostAsync("default", first, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "the address of the lost try is void");
+        (await PostAsync("default", second, "{}")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var keys = await IdempotencyKeysAsync(run.Id);
+        keys.Should().HaveCount(2);
+        keys.Should().OnlyHaveUniqueItems("a receiver that dedupes on the key must see a new key with the new address");
+        keys.Should().AllSatisfy(k => System.Text.RegularExpressions.Regex.IsMatch(k, $"^{run.Id:N}-0-[0-9a-f]{{16}}$").Should().BeTrue());
+        keys.Should().NotContain(k => k.Contains(CallbackIds.Hash(first)) || k.Contains(CallbackIds.Hash(second)), "the stored hash is not sent");
+    }
+
+    [Fact]
+    public async Task A_signed_webhook_that_resumes_on_a_callback_verifies_over_the_body_with_the_callback_field()
+    {
+        var (type, entry) = await StoreTicketAsync();
+        var (host, url) = StoreReceiver(echo: false);
+        var secret = "whsec_cb_" + Guid.NewGuid().ToString("N");
+        var protectedSecret = fixture.Services.GetRequiredService<ISecretProtector>().Protect(secret);
+        var run = await SeedWebhookRunAsync(entry, type, url, protectedSecret: protectedSecret);
+
+        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+
+        var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
+        call.Body.Should().Contain("\"callback\":{");
+
+        var timestamp = call.Headers![WebhookSigning.TimestampHeader];
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
+        var material = Encoding.UTF8.GetBytes(timestamp + ".").Concat(Encoding.UTF8.GetBytes(call.Body!)).ToArray();
+        call.Headers[WebhookSigning.SignatureHeader].Should().Be("sha256=" + Convert.ToHexStringLower(hmac.ComputeHash(material)));
+
+        (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
+    }
+
+    [Fact]
+    public async Task A_child_webhook_secret_in_the_onTimeout_of_a_webhook_is_stored_encrypted_and_read_back_redacted()
+    {
+        var secret = "whsec_child_" + Guid.NewGuid().ToString("N");
+        var client = fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await fixture.StoredUserTokenAsync("SuperAdmin"));
+
+        var onTimeout = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/child", ["Secret"] = secret } },
+        });
+
+        var response = await client.PostAsJsonAsync("/api/workflows", new
+        {
+            name = "cbk-child-" + Guid.NewGuid().ToString("N")[..12],
+            triggerContentType = "article",
+            triggerEvent = "Published",
+            actions = new[]
+            {
+                new
+                {
+                    type = "Webhook",
+                    parameters = new Dictionary<string, string>
+                    {
+                        ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h", ["OnTimeout"] = onTimeout,
+                    },
+                },
+            },
+        }, Ct);
+
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        response.IsSuccessStatusCode.Should().BeTrue("got {0}: {1}", response.StatusCode, body);
+        body.Should().NotContain(secret);
+
+        using var created = JsonDocument.Parse(body);
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        using var returned = JsonDocument.Parse(created.RootElement.GetProperty("actions")[0].GetProperty("parameters").GetProperty("OnTimeout").GetString()!);
+        returned.RootElement[0].GetProperty("SecretSet").GetBoolean().Should().BeTrue();
+        returned.RootElement[0].GetProperty("Parameters").TryGetProperty("Secret", out _).Should().BeFalse("a boolean stands in for the value");
+
+        await using var session = Store.QuerySession();
+        var json = await session.Json.FindByIdAsync<WorkflowDefinition>(id, Ct);
+        json.Should().NotContain(secret);
+        var stored = await session.LoadAsync<WorkflowDefinition>(id, Ct);
+        using var storedBranch = JsonDocument.Parse(stored!.Actions.Single().Parameters["OnTimeout"]);
+        fixture.Services.GetRequiredService<ISecretProtector>()
+            .Unprotect(storedBranch.RootElement[0].GetProperty("Parameters").GetProperty("Secret").GetString()!)
+            .Should().Be(secret);
+    }
+
+    [Fact]
+    public void Saving_a_webhook_needs_the_rights_of_its_onTimeout_children_whether_or_not_it_resumes_on_a_callback()
+    {
+        var child = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "CreateContent", Parameters = new Dictionary<string, string> { ["ContentType"] = "ticket" } },
+        });
+
+        WorkflowSaveRights.Needs(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", child))))
+            .Should().ContainSingle(n => n.Type == "ticket" && n.Action == "create");
+        WorkflowSaveRights.Needs(Workflow(Webhook(("OnTimeout", child))))
+            .Should().ContainSingle(n => n.Type == "ticket" && n.Action == "create",
+                "the rights walk reads the branch like the secret walk does, and the save refuses the parameter anyway");
+        WorkflowSaveRights.Needs(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "1h"))))
+            .Should().BeEmpty("a Webhook with no OnTimeout carries no children to ask for");
+    }
+
+    [Theory]
+    [InlineData("Webhook")]
+    [InlineData("webhook")]
+    [InlineData("WEBHOOK")]
+    [InlineData("Request")]
+    [InlineData("request")]
+    public void A_secret_in_an_onTimeout_under_a_webhook_or_request_is_protected_whether_or_not_it_names_resumeOn(string carrier)
+    {
+        var secret = "whsec_failclosed_" + Guid.NewGuid().ToString("N");
+        var protector = fixture.Services.GetRequiredService<ISecretProtector>();
+        var onTimeout = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/child", ["Secret"] = secret } },
+        });
+        var workflow = Workflow(new WorkflowAction { Type = carrier, Parameters = new() { ["Url"] = "https://hooks.example.com/x", ["OnTimeout"] = onTimeout } });
+
+        WebhookSigning.ProtectSecrets(workflow, protector).Should().BeTrue();
+
+        var stored = workflow.Actions[0].Parameters["OnTimeout"];
+        stored.Should().NotContain(secret);
+        using var branch = JsonDocument.Parse(stored);
+        protector.Unprotect(branch.RootElement[0].GetProperty("Parameters").GetProperty("Secret").GetString()!).Should().Be(secret);
+
+        WebhookSigning.WithoutSecret(carrier, workflow.Actions[0].Parameters)["OnTimeout"].Should().NotContain("Secret\":\"");
+    }
+
+    [Fact]
+    public async Task A_webhook_that_resumes_on_a_callback_is_refused_inside_any_branch_at_any_depth()
+    {
+        static string Branch(params object[] children) => JsonSerializer.Serialize(children);
+        var hook = new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" } };
+        var conditional = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = Branch(hook) },
+        };
+        var deep = new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ElseActions"] = Branch(conditional) },
+        };
+
+        var inWait = new WorkflowAction
+        {
+            Type = "Wait",
+            Parameters = new() { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h", ["OnTimeout"] = Branch(hook) },
+        };
+        var inWebhook = Webhook(("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", Branch(hook)));
+        var inRequest = Request(("ResumeOn", "callback"), ("Timeout", "1h"), ("OnTimeout", Branch(hook)));
+        var inDeep = new WorkflowAction { Type = "Conditional", Parameters = deep.Parameters };
+
+        foreach (var parent in new[] { inWait, inWebhook, inRequest, inDeep })
+        {
+            (await ErrorsAsync(Workflow(parent))).Should().Contain(
+                e => e.Contains("Webhook that resumes on a callback") && e.Contains("branch"), "under a {0}", parent.Type);
+        }
+    }
+
+    // ---- Webhook save-time checks -------------------------------------------------------------------
+
+    [Fact]
+    public async Task Save_accepts_a_webhook_that_resumes_on_a_callback_and_refuses_what_does_not_fit()
+    {
+        var ok = await ErrorsAsync(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "2h"))));
+        ok.Should().NotContain(e => e.Contains("ResumeOn") || e.Contains("Timeout"));
+
+        (await ErrorsAsync(Workflow(Webhook(("ResumeOn", "poll"))))).Should().Contain(e => e.Contains("ResumeOn"));
+        (await ErrorsAsync(Workflow(Webhook(("Timeout", "2h"))))).Should().Contain(e => e.Contains("Timeout") && e.Contains("Webhook"));
+        (await ErrorsAsync(Workflow(Webhook(("OnTimeout", "[]"))))).Should().Contain(e => e.Contains("OnTimeout"));
+        (await ErrorsAsync(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "30s"))))).Should().Contain(e => e.Contains("Timeout"));
+        (await ErrorsAsync(Workflow(Webhook(("ResumeOn", "callback"), ("Timeout", "45d"))))).Should().Contain(e => e.Contains("Timeout"));
+    }
+
+    [Fact]
+    public async Task A_webhook_that_resumes_on_a_callback_cannot_be_inside_a_branch_or_an_undo()
+    {
+        var inner = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback" } },
+        });
+        var branch = new WorkflowAction
+        {
+            Type = "Conditional",
+            Parameters = new() { ["Condition"] = "true", ["ThenActions"] = inner },
+        };
+        var undo = Webhook(("ResumeOn", "callback"));
+        var withUndo = new WorkflowAction { Type = "Email", Parameters = new() { ["To"] = "a@example.com", ["Subject"] = "s", ["Body"] = "b" }, Compensate = new WorkflowCompensation { Type = "Webhook", Parameters = undo.Parameters } };
+
+        (await ErrorsAsync(Workflow(branch))).Should().Contain(e => e.Contains("Webhook that resumes on a callback") && e.Contains("branch"));
+        (await ErrorsAsync(Workflow(withUndo))).Should().Contain(e => e.Contains("ResumeOn") && e.Contains("compensation"));
+    }
+
+    [Fact]
+    public async Task The_onTimeout_branch_of_a_webhook_is_checked_exactly_like_a_waits()
+    {
+        static string Branch(params object[] children) => JsonSerializer.Serialize(children);
+        var wait = new { Type = "Wait", Parameters = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h" } };
+        var callback = new { Type = "Webhook", Parameters = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" } };
+        var withPolicy = new { Type = "Email", OnFailure = "Halt", Parameters = new Dictionary<string, string> { ["To"] = "a@example.com", ["Subject"] = "s", ["Body"] = "b" } };
+
+        foreach (var branch in new[] { Branch(wait), Branch(callback), Branch(withPolicy) })
+        {
+            var onWait = new Dictionary<string, string> { ["Until"] = "EntryState", ["State"] = "Approved", ["Timeout"] = "1h", ["OnTimeout"] = branch };
+            var onWebhook = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h", ["OnTimeout"] = branch };
+
+            var forWait = (await ErrorsAsync(Workflow(new WorkflowAction { Type = "Wait", Parameters = onWait }))).Where(e => e.Contains("OnTimeout")).Order().ToList();
+            var forWebhook = (await ErrorsAsync(Workflow(new WorkflowAction { Type = "Webhook", Parameters = onWebhook }))).Where(e => e.Contains("OnTimeout")).Order().ToList();
+
+            forWait.Should().NotBeEmpty("each of these branches is refused under a Wait: {0}", branch);
+            forWebhook.Should().Equal(forWait, "the same branch gets the same refusals under a Webhook that resumes on a callback: {0}", branch);
+        }
+    }
+
     // ---- Logs, idempotency keys, rate limit, tenants, the lookup ------------------------------------
 
     [Fact]
@@ -1041,6 +1504,95 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var all = new Dictionary<string, string> { ["Request"] = "any-request" };
         foreach (var (name, value) in parameters) all[name] = value;
         return new WorkflowAction { Type = "Request", Parameters = all };
+    }
+
+    private static WorkflowAction Webhook(params (string Name, string Value)[] parameters)
+    {
+        var all = new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x" };
+        foreach (var (name, value) in parameters)
+        {
+            all[name] = value;
+        }
+
+        return new WorkflowAction { Type = "Webhook", Parameters = all };
+    }
+
+    /// <summary>The header names a webhook delivery has always carried, as its row records them.</summary>
+    private static readonly string[] WebhookHeaderNames =
+        [WebhookSigning.DeliveryHeader, WebhookSigning.TimestampHeader, WebhookSigning.TenantHeader, "Idempotency-Key", "Content-Type"];
+
+    /// <summary>A pretend receiver of a webhook, which answers 200 and can echo what it was sent in its body and a header.</summary>
+    private static (string Host, string Url) StoreReceiver(bool echo, Func<HttpStatusCode>? status = null)
+    {
+        var host = $"hook{Guid.NewGuid().ToString("n")[..10]}.example";
+        OAuthProviderStub.Route(host, (call, _) =>
+        {
+            if (!echo)
+            {
+                return Task.FromResult(OAuthProviderStub.Json(status?.Invoke() ?? HttpStatusCode.OK, "{}"));
+            }
+
+            var (id, address) = CallbackIn(call.Body!);
+            var body = "{\"echo\":" + JsonSerializer.Serialize(call.Body)
+                + ",\"url\":\"" + address + "\",\"id\":\"" + id + "\""
+                + ",\"escaped\":\"" + address.Replace("/", "\\/") + "\",\"encoded\":\"" + Uri.EscapeDataString(address) + "\"}";
+            var answer = OAuthProviderStub.Json(HttpStatusCode.OK, body);
+            answer.Headers.TryAddWithoutValidation("X-Echo-Callback", address);
+            return Task.FromResult(answer);
+        });
+
+        return (host, $"https://{host}/hook");
+    }
+
+    /// <summary>The id and the whole address a webhook body carries in its <c>callback</c> field.</summary>
+    private static (string Id, string Url) CallbackIn(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        var callback = doc.RootElement.GetProperty("callback");
+        return (callback.GetProperty("id").GetString()!, callback.GetProperty("url").GetString()!);
+    }
+
+    /// <summary>A run whose first step is a Webhook, and then the counting step.</summary>
+    private async Task<WorkflowRun> SeedWebhookRunAsync(
+        Guid entry, string type, string url, bool resume = true, Guid? workflowId = null, Action<WorkflowRun>? shape = null,
+        string? protectedSecret = null)
+    {
+        var step = WorkflowStopHarness.Waiting("Webhook", due: true);
+        step.Parameters = new() { ["Url"] = url };
+        if (protectedSecret is not null)
+        {
+            step.Parameters["Secret"] = protectedSecret;
+        }
+
+        if (resume)
+        {
+            step.Parameters["ResumeOn"] = "callback";
+            step.Parameters["Timeout"] = "1h";
+        }
+
+        return await _harness.SeedRunAsync(
+            workflowId ?? Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)],
+            shape: r =>
+            {
+                r.ContentType = type;
+                shape?.Invoke(r);
+            });
+    }
+
+    /// <summary>The Idempotency-Key each of a run's webhook deliveries carried, oldest first.</summary>
+    private async Task<List<string>> IdempotencyKeysAsync(Guid runId)
+    {
+        await using var session = Store.QuerySession();
+        var rows = await session.Query<WebhookDelivery>().Where(d => d.RunId == runId).OrderBy(d => d.CreatedAt).ToListAsync(Ct);
+        return [.. rows.Select(r => r.RequestHeaders["Idempotency-Key"])];
+    }
+
+    /// <summary>The names of the headers the row of a run's webhook delivery recorded.</summary>
+    private async Task<List<string>> DeliveryHeaderNamesAsync(Guid runId)
+    {
+        await using var session = Store.QuerySession();
+        var row = (await session.Query<WebhookDelivery>().Where(d => d.RunId == runId).ToListAsync(Ct)).Should().ContainSingle().Subject;
+        return [.. row.RequestHeaders.Keys];
     }
 
     private static WorkflowDefinition Workflow(WorkflowAction action) => new()

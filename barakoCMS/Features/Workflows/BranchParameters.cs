@@ -31,16 +31,16 @@ internal static class BranchParameters
     public static bool Carries(string? type) =>
         string.Equals(type, "Conditional", StringComparison.OrdinalIgnoreCase)
         || string.Equals(type, "Wait", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(type, "Request", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(type, "Decision", StringComparison.OrdinalIgnoreCase);
+        || string.Equals(type, "Decision", StringComparison.OrdinalIgnoreCase)
+        || Callbacks.CallbackAttempts.ResumingTypes.Any(resuming => string.Equals(resuming, type, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether the parameter is a branch the action type runs: ThenActions and ElseActions of a
-    /// Conditional, OnTimeout of a Wait or a Request, OnTimeout and one per option of a Decision.
+    /// Conditional, OnTimeout of a Wait, a Request or a Webhook, OnTimeout and one per option of a Decision.
     /// </summary>
     public static bool IsBranch(string? type, string name) =>
         (type == "Conditional" && (Same(name, Then) || Same(name, Else)))
-        || (type is "Wait" or "Request" && Same(name, OnTimeout))
+        || ((type == "Wait" || Callbacks.CallbackAttempts.CanResumeOnCallback(type)) && Same(name, OnTimeout))
         || (type == "Decision" && (Same(name, OnTimeout) || IsOption(name)));
 
     /// <summary>Whether the safety walks read the parameter as a branch of this type, in any casing of both.</summary>
