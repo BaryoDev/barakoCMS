@@ -225,6 +225,9 @@ public class ScratchExclusionTests : IAsyncLifetime
             var updated = Substitute.For<IEvent<ContentUpdated>>();
             updated.TenantId.Returns(tenant);
             updated.Data.Returns(new ContentUpdated(id, new Dictionary<string, object>(), Guid.NewGuid(), null, DateTime.UtcNow));
+            var transitioned = Substitute.For<IEvent<ContentTransitioned>>();
+            transitioned.TenantId.Returns(tenant);
+            transitioned.Data.Returns(new ContentTransitioned(id, "go", "draft", "live", Guid.NewGuid(), DateTime.UtcNow));
             var status = Substitute.For<IEvent<ContentStatusChanged>>();
             status.TenantId.Returns(tenant);
             status.Data.Returns(new ContentStatusChanged(id, ContentStatus.Published, Guid.NewGuid(), DateTime.UtcNow));
@@ -233,6 +236,7 @@ public class ScratchExclusionTests : IAsyncLifetime
             {
                 await projection.Project(created, ops, Ct);
                 await projection.Project(updated, ops, Ct);
+                await projection.Project(transitioned, ops, Ct);
                 await projection.Project(status, ops, Ct);
             }
             catch (Exception) when (looked)

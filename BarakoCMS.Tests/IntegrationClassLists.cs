@@ -359,6 +359,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Tenants.MemberProfileApiTests"] = "Features/Tenants/MemberProfileApiTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.ScratchExclusionTests"] = "Features/Tenants/ScratchExclusionTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.ScratchPrefixCheckTests"] = "Features/Tenants/ScratchPrefixCheckTests.cs",
+        ["BarakoCMS.Tests.Features.Tenants.ScratchPrefixStartTests"] = "Features/Tenants/ScratchPrefixStartTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.ScratchTenantJanitorTests"] = "Features/Tenants/ScratchTenantJanitorTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.ScratchTenantRunTests"] = "Features/Tenants/ScratchTenantRunTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.SecondTenantOwnDomainTests"] = "Features/Tenants/SecondTenantOwnDomainTests.cs",

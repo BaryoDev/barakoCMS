@@ -404,7 +404,7 @@ The host also refuses to start when the registry already holds a tenant whose ha
 `cfgtest-`, because it would stop working with no message. The error names up to 20 of them. Look first:
 
 ```sql
-select data ->> 'Slug' from public.mt_doc_tenant where data ->> 'Slug' like 'cfgtest-%';
+select data ->> 'Slug' from public.mt_doc_tenants where data ->> 'Slug' like 'cfgtest-%';
 ```
 
 Move each one to another handle before you upgrade: export it, import it under the new handle (see
