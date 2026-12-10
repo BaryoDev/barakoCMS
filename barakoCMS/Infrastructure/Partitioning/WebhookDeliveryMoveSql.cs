@@ -13,6 +13,10 @@ internal static class WebhookDeliveryMoveSql
     public const string StageName = "mt_doc_webhook_deliveries_p622";
 
     public const string Stage = "public." + StageName;
+
+    /// <summary>The copy's DEFAULT partition, named from the copy the way Marten names the real one.</summary>
+    public const string StageDefault = Stage + "_default";
+
     public const string Kept = "public." + WebhookDeliveryPartitioning.KeptTableName;
 
     public const string Deletes = "public.mt_webhook_deliveries_move_deletes";
@@ -188,12 +192,24 @@ internal static class WebhookDeliveryMoveSql
         $do$
         """;
 
-    /// <summary>The copy takes the names Marten declares: the partitions, the parent's indexes, its key, then the parent.</summary>
+    /// <summary>The copy takes the names Marten declares: the partitions' indexes, the partitions, the parent's indexes, its key, then the parent.</summary>
     public const string RenameStage =
         $$"""
         do $do$
         declare r record;
         begin
+            -- An index made for a partition is named from the partition and is not renamed with it.
+            -- Renaming one that backs a key renames the key too.
+            for r in
+                select c.relname
+                from pg_inherits i
+                join pg_index x on x.indrelid = i.inhrelid
+                join pg_class c on c.oid = x.indexrelid
+                where i.inhparent = '{{Stage}}'::regclass
+            loop
+                execute format('alter index public.%I rename to %I', r.relname, replace(r.relname, '_p622', ''));
+            end loop;
+
             for r in
                 select c.relname
                 from pg_inherits i

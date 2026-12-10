@@ -94,15 +94,16 @@ internal static partial class WebhookDeliveryPartitioning
 
     /// <summary>
     /// Gives each partition of <paramref name="table"/> that lacks it the tenant policy the parent
-    /// has, copied from the parent's own definition. Does nothing when the parent has none, which
-    /// is a database with tenant enforcement off.
+    /// has, copied from the parent's own definition, and forces row level security on it when the
+    /// parent is forced. Does nothing when the parent has no policy, which is a database with tenant
+    /// enforcement off.
     /// </summary>
     /// <remarks>
-    /// Row level security is enabled on a partition and not forced. A query through the parent is
-    /// filtered by the parent's policy whatever a partition says. A role that is not the owner and
-    /// reads a partition directly is filtered by this one. The owner is the application, and the
-    /// maintenance that has to look inside one partition, such as dropping an expired day, runs as
-    /// the owner without a tenant to name.
+    /// A query through the parent is filtered by the parent's policy whatever a partition says. A
+    /// statement that names a partition is filtered by that partition's own policy, and the owner
+    /// (the application role) bypasses it unless the partition is forced. Every other tenant table
+    /// is enabled and forced, so a partition is too. Creating, detaching and dropping a partition
+    /// do not read rows through the policy, so forcing it does not stop them.
     /// </remarks>
     public static string CopyTenantPolicyToPartitionsSql(string table)
     {
@@ -113,11 +114,14 @@ internal static partial class WebhookDeliveryPartitioning
                 part record;
                 using_expr text;
                 check_expr text;
+                parent_forced boolean;
             begin
                 select pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)
                     into using_expr, check_expr
                     from pg_policy p
                     where p.polrelid = '{{Schema}}.{{table}}'::regclass and p.polname = '{{TenantPolicyName}}';
+                select c.relforcerowsecurity into parent_forced
+                    from pg_class c where c.oid = '{{Schema}}.{{table}}'::regclass;
                 if using_expr is null then
                     return;
                 end if;
@@ -133,6 +137,9 @@ internal static partial class WebhookDeliveryPartitioning
                     execute format('alter table %s enable row level security', part.rel);
                     execute format('create policy {{TenantPolicyName}} on %s using (%s) with check (%s)',
                         part.rel, using_expr, check_expr);
+                    if parent_forced then
+                        execute format('alter table %s force row level security', part.rel);
+                    end if;
                 end loop;
             end
             $do$
@@ -153,30 +160,58 @@ internal static partial class WebhookDeliveryPartitioning
     {
         RequireName(table);
         var blocked = new List<DateOnly>();
+        var locked = new List<DateOnly>();
+        var policyPending = false;
 
         // A partition made while a long transaction holds the parent would queue every reader of the
-        // parent behind it. The next pass tries again.
+        // parent behind it. The day is skipped and the next pass tries again.
         await ExecuteAsync(connection, "set lock_timeout = '2s'", ct);
-        for (var day = first; day <= last; day = day.AddDays(1))
+        try
         {
-            try
+            for (var day = first; day <= last; day = day.AddDays(1))
             {
-                await ExecuteAsync(connection, CreateWindowSql(table, day), ct);
+                await TryCreateWindowAsync(connection, table, day, blocked, locked, ct);
             }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateTable)
-            {
-                // Another node made it between the check and the create.
-            }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.CheckViolation)
-            {
-                blocked.Add(day);
-            }
+
+            await ExecuteAsync(connection, CopyTenantPolicyToPartitionsSql(table), ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            // The policy copy waited too long. Partitions without it get it on the next pass.
+            policyPending = true;
+        }
+        finally
+        {
+            await ExecuteAsync(connection, "reset lock_timeout", CancellationToken.None);
         }
 
-        await ExecuteAsync(connection, CopyTenantPolicyToPartitionsSql(table), ct);
-        await ExecuteAsync(connection, "reset lock_timeout", ct);
-        return new WindowReport(blocked);
+        return new WindowReport(blocked, locked, policyPending);
     }
+
+    private static async Task TryCreateWindowAsync(
+        NpgsqlConnection connection, string table, DateOnly day, List<DateOnly> blocked, List<DateOnly> locked, CancellationToken ct)
+    {
+        try
+        {
+            await ExecuteAsync(connection, CreateWindowSql(table, day), ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateTable)
+        {
+            // Another node made it between the check and the create.
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.CheckViolation)
+        {
+            blocked.Add(day);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            locked.Add(day);
+        }
+    }
+
+    /// <summary>Days as <c>yyyy-MM-dd</c>, whatever the culture, for a message.</summary>
+    public static string Describe(IEnumerable<DateOnly> days) =>
+        string.Join(", ", days.Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
 
     /// <summary>The days from <see cref="WindowsBehind"/> before <paramref name="now"/> to <see cref="WindowsAhead"/> after it, in UTC.</summary>
     public static async Task<WindowReport> EnsureCurrentWindowsAsync(
@@ -200,7 +235,15 @@ internal static partial class WebhookDeliveryPartitioning
             logger.LogWarning(
                 "No partition could be made for {Days} of the webhook deliveries: the DEFAULT partition already holds rows for them. "
                 + "Move those rows out of {Default} and the next pass makes the partition.",
-                string.Join(", ", report.BlockedDays), DefaultPartitionName);
+                Describe(report.BlockedDays), DefaultPartitionName);
+        }
+
+        if (report.LockedDays.Count > 0 || report.PolicyPending)
+        {
+            logger.LogWarning(
+                "The webhook delivery table was locked for too long to make the partition for {Days}, or to copy the tenant policy to a partition. "
+                + "Rows for those days go to {Default} and are read as usual. The next pass tries again.",
+                report.LockedDays.Count > 0 ? Describe(report.LockedDays) : "no day", DefaultPartitionName);
         }
 
         var inDefault = await DefaultPartitionRowEstimateAsync(store, ct);
@@ -210,6 +253,23 @@ internal static partial class WebhookDeliveryPartitioning
                 "About {Count} webhook delivery row(s) sit in the DEFAULT partition, which holds rows no day partition covers. "
                 + "Retention does not drop it.",
                 inDefault);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="MaintainAsync"/> for the start path: a partition that could not be made is a warning,
+    /// never a start that fails. Rows for a day with no partition are stored in DEFAULT and read as usual.
+    /// </summary>
+    public static async Task MaintainOrWarnAsync(IDocumentStore store, DateTimeOffset now, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            await MaintainAsync(store, now, logger, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                ex, "The day partitions of the webhook deliveries could not be made at start. The hourly pass tries again.");
         }
     }
 
@@ -284,10 +344,16 @@ internal static partial class WebhookDeliveryPartitioning
         }
     }
 
-    [GeneratedRegex("^[a-z][a-z0-9_]{0,62}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^[a-z][a-z0-9_]{0,62}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex SafeName();
 }
 
 /// <summary>What <see cref="WebhookDeliveryPartitioning.EnsureWindowsAsync"/> could not make.</summary>
 /// <param name="BlockedDays">Days PostgreSQL refused because the DEFAULT partition already holds rows for them.</param>
-internal sealed record WindowReport(IReadOnlyList<DateOnly> BlockedDays);
+/// <param name="LockedDays">Days skipped because the table was locked for longer than the lock timeout.</param>
+/// <param name="PolicyPending">The tenant policy could not be copied to the partitions in time. The next pass does it.</param>
+internal sealed record WindowReport(
+    IReadOnlyList<DateOnly> BlockedDays, IReadOnlyList<DateOnly> LockedDays, bool PolicyPending = false)
+{
+    public bool IsComplete => BlockedDays.Count == 0 && LockedDays.Count == 0 && !PolicyPending;
+}

@@ -126,6 +126,15 @@ internal sealed partial class WebhookDeliveryMove(
             output.WriteLine("Nothing is half applied: the swap is one transaction, and a copy that stopped carries on when the command is run again.");
             return 1;
         }
+        catch (Exception ex)
+        {
+            // The type only: a message from a failed conversion can carry the value of a row.
+            output.WriteLine($"failed     {ex.GetType().Name}.");
+            output.WriteLine(
+                "A trigger and a copy made before this stay. Run db-partition webhook-deliveries again, or with --abort to remove them. "
+                + "Nothing was swapped.");
+            return 1;
+        }
     }
 
     private async Task<int> RunLockedAsync(MoveMode mode, NpgsqlConnection connection, CancellationToken ct)
@@ -346,13 +355,81 @@ internal sealed partial class WebhookDeliveryMove(
         var (oldest, newest) = await CreatedAtRangeAsync(connection, tenants, ct);
         var (first, last) = WindowRange(oldest, newest, _options.Clock());
         var report = await WebhookDeliveryPartitioning.EnsureWindowsAsync(connection, StageName, first, last, ct);
-        if (report.BlockedDays.Count > 0)
+        var stillBlocked = report.BlockedDays.Count > 0
+            ? await RepairBlockedDaysAsync(connection, report.BlockedDays, ct)
+            : [];
+        if (stillBlocked.Count > 0 || report.LockedDays.Count > 0)
         {
             throw new MoveRefusedException(
-                $"{Stage} could not get a partition for {string.Join(", ", report.BlockedDays)}: its DEFAULT partition holds rows for them.");
+                $"{Stage} could not get a partition for {WebhookDeliveryPartitioning.Describe(stillBlocked.Concat(report.LockedDays))}: "
+                + "the writes to the old table were holding it, or rows were still arriving for those days. Run the command again.");
         }
 
-        output.WriteLine($"windows    A partition for each day from {first:yyyy-MM-dd} to {last:yyyy-MM-dd}. Older rows go to the DEFAULT partition.");
+        output.WriteLine(
+            $"windows    A partition for each day from {first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} "
+            + $"to {last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}. Older rows go to the DEFAULT partition.");
+    }
+
+    /// <summary>
+    /// The trigger writes a row for a day with no partition into the copy's DEFAULT partition, and
+    /// PostgreSQL then refuses to make that day's partition. The copy belongs to this command alone,
+    /// so each blocked day is repaired: its rows leave DEFAULT, the partition is made and they go
+    /// back, in one transaction. Returns the days that are still blocked.
+    /// </summary>
+    private async Task<IReadOnlyList<DateOnly>> RepairBlockedDaysAsync(
+        NpgsqlConnection connection, IReadOnlyList<DateOnly> days, CancellationToken ct)
+    {
+        var remaining = new List<DateOnly>();
+        foreach (var day in days)
+        {
+            if (!await TryRepairDayAsync(connection, day, ct))
+            {
+                remaining.Add(day);
+            }
+        }
+
+        return remaining;
+    }
+
+    private async Task<bool> TryRepairDayAsync(NpgsqlConnection connection, DateOnly day, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await using var tx = await connection.BeginTransactionAsync(ct);
+            try
+            {
+                await Execute(connection, LockTimeoutSql(_options.SwapLockTimeout), ct, tx);
+                await Execute(connection, MoveDaySql(day), ct, tx);
+                await tx.CommitAsync(ct);
+                output.WriteLine($"repaired   Rows for {WebhookDeliveryPartitioning.Describe([day])} moved out of the DEFAULT partition of {Stage} into a partition of their own.");
+                return true;
+            }
+            catch (PostgresException ex) when (
+                ex.SqlState is PostgresErrorCodes.CheckViolation or PostgresErrorCodes.LockNotAvailable)
+            {
+                // A write for the same day got in between. The transaction rolls back and the day is tried again.
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The statements that move one day out of the copy's DEFAULT partition, make its partition and
+    /// put the rows back. The bounds are the same ones <see cref="WebhookDeliveryPartitioning.CreateWindowSql"/> writes.
+    /// </summary>
+    internal static string MoveDaySql(DateOnly day)
+    {
+        var from = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var to = day.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var range = $"created_at >= '{from} 00:00:00+00' and created_at < '{to} 00:00:00+00'";
+        return $"""
+            create temporary table mt_webhook_deliveries_p622_moved on commit drop as
+                select * from {StageDefault} where {range};
+            delete from {StageDefault} where {range};
+            {WebhookDeliveryPartitioning.CreateWindowSql(StageName, day)};
+            insert into {Stage} select * from mt_webhook_deliveries_p622_moved;
+            """;
     }
 
     /// <summary>
@@ -363,12 +440,20 @@ internal sealed partial class WebhookDeliveryMove(
     internal static (DateOnly First, DateOnly Last) WindowRange(DateTimeOffset? oldest, DateTimeOffset? newest, DateTimeOffset now)
     {
         var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var ahead = today.AddDays(WebhookDeliveryPartitioning.WindowsAhead);
         var newestDay = newest is { } n && DateOnly.FromDateTime(n.UtcDateTime) > today ? DateOnly.FromDateTime(n.UtcDateTime) : today;
+
+        // A delivery dated further ahead than the windows reach goes to DEFAULT. Letting it set the
+        // newest day would move the floor past today and leave every current row in DEFAULT too.
+        if (newestDay > ahead)
+        {
+            newestDay = ahead;
+        }
+
         var first = oldest is { } o
             ? DateOnly.FromDateTime(o.UtcDateTime).AddDays(-1)
             : today.AddDays(-WebhookDeliveryPartitioning.WindowsBehind);
         var floor = newestDay.AddDays(-WebhookDeliveryPartitioning.MaxWindowsBack);
-        var ahead = today.AddDays(WebhookDeliveryPartitioning.WindowsAhead);
         var last = newestDay.AddDays(1) > ahead ? newestDay.AddDays(1) : ahead;
         return (first < floor ? floor : first, last);
     }

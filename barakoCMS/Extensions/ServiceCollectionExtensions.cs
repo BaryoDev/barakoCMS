@@ -3045,7 +3045,7 @@ public static class ServiceCollectionExtensions
             // After the table exists, so a fresh database has day partitions before the first write.
             if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))
             {
-                await barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.MaintainAsync(
+                await barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.MaintainOrWarnAsync(
                     store, DateTimeOffset.UtcNow,
                     host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Database"), CancellationToken.None);
             }
