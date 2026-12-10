@@ -494,7 +494,7 @@ A `Decision` step makes a task for one user or one role, parks the run, and carr
 | --- | --- |
 | `Title` | Required. Plain text, at most 200 characters. It is the title of the task. |
 | `Options` | Required. A JSON list of `{ "id", "label" }`, from 2 to 8 options. An `id` is 1 to 40 characters of `a-z`, `0-9`, `_` or `-`, and no two are alike. A `label` is 1 to 80 characters of plain text: `<`, `>`, `{{` and control characters are refused. Core never renders a label or a title as HTML, and a client that does has to escape them. |
-| `AssigneeUser`, `AssigneeRole` | Exactly one. `AssigneeUser` is a user id (or a placeholder that resolves to one, which a workflow started only by a schedule cannot use). The user must exist, be unblocked and be a member of the tenant. `AssigneeRole` is a role name, never a placeholder, and the role has to exist in the tenant. |
+| `AssigneeUser`, `AssigneeRole` | Exactly one, written out. Neither takes a placeholder: a save is refused, and a step that finds one fails, because whoever wrote the entry the workflow reads could otherwise name who approves it. `AssigneeUser` is a user id. The user must exist, be unblocked and be a member of the tenant. `AssigneeRole` is a role name. The step looks the role up once, when it starts, and keeps its id, so renaming the role later changes nothing and a second role given the old name is not the assignee. A name that more than one role this tenant reaches carries is refused at save, and fails the step if it got in anyway. |
 | `Timeout` | Required, as for `Wait`: 1 minute to 30 days. |
 | `Branch.<id>` | Optional, one per option: the child actions to run when that option is picked, as a `Conditional` branch holds. An option with no branch just carries on. A `Branch.<id>` for an id that is not an option is refused at save. |
 | `OnTimeout` | Optional. The child actions to run when the deadline passes first. Without it the step fails for good with "The decision timed out." |
@@ -502,7 +502,7 @@ A `Decision` step makes a task for one user or one role, parks the run, and carr
 
 What the step does:
 
-- It creates one task entry (content, so it shows wherever entries show, and its creation and updates are content events that other workflows may trigger on), stores who may answer on the run, and parks the run as `Wait` does. Nothing after it is offered.
+- It creates one task entry (content, so it shows wherever entries show, and its creation and updates are content events that other workflows may trigger on), stores who may answer, the title and a value for this park on the run, and parks the run as `Wait` does. Nothing after it is offered. The tenant's bound on waiting runs is checked first, so a tenant at its bound gets the usual retried failure and no open task with nothing behind it. Control and bidi format characters are taken out of the title.
 - When the assignee answers, the task is marked answered and the step resumes. It runs `Branch.<option>`, then succeeds with the outputs `option` (the id) and `result` (`ConditionMet`). Both are readable as `{{actions.N.option}}` when the step lists them in `capture`.
 - When the deadline passes first, the task is marked timed out and the `OnTimeout` steps run. The step succeeds with `result` set to `TimedOut` and an empty `option`.
 - A `Decision` with no `onFailure` set halts the run when it fails, like `Wait`. Retrying a failed one opens the same task again with a new deadline.
@@ -519,13 +519,17 @@ The answer is claimed the way a `Wait` is resumed: one write of the run with its
 | --- | --- |
 | 200 | The answer was taken, or the same user sent the same option again after it was taken. |
 | 400 | The option is not one of the stored options. The message lists the ids that are. |
-| 403 | The caller is not a user (an API key, a station or a service), or is neither the assigned user nor holds the assigned role in this tenant now. The role is read when the answer arrives, so a role taken away after the run parked closes the door. |
-| 404 | The task does not exist in this tenant, or no run holds a decision for it. |
-| 409 | The decision was already answered with another option or by another user, its deadline has passed, its run was stopped, or the answer lost a race. A refused answer changes nothing. A decision that is not ready yet answers 409 with `Retry-After: 1`. |
+| 403 | The caller is not a user (an API key, a station or a service), a user who is blocked or has no access to the tenant, or is neither the assigned user nor holds the assigned role in this tenant now. The role is read when the answer arrives, so a role taken away after the run parked closes the door. |
+| 404 | The task does not exist in this tenant, or no run holds a decision for it, or the run is gone. |
+| 409 | The decision was already answered with another option or by another user, its deadline has passed, its run was stopped, its workflow is switched off or deleted, the entry the run is about was deleted, or the answer lost a race. A refused answer changes nothing. A decision still being opened answers 409 with `Retry-After: 1`. |
 
-The options and the assignee are read from the run, never from the task entry, so editing the entry changes neither. The option id is checked against the stored options before it is used for anything. An answer is audited as `workflow.decision.answered`.
+Nothing is said about where a decision stands (answered, timed out, stopped) until the caller is the assignee, so a user it is not for gets 403 whatever its state. The options and the assignee are read from the run, never from the task entry, so editing the entry changes neither. The option id is checked against the stored options before it is used for anything. The answer resumes the run only if the step is still parked as the caller was checked against: it carries the value made for that park and the assignee, so an answer cannot resume a step a retry parked again. An answer is audited as `workflow.decision.answered`.
 
-`GET /api/workflow-decisions` lists the open decisions the caller may answer, soonest deadline first, paged like the other lists: `taskId`, `title`, `options` (`id`, `label`), `deadline` and `workflow`. It holds nothing else of the run. A decision whose run was stopped is not listed.
+A deleted entry is the case the runner already treats as a skipped step ("The content no longer exists."), for a `Decision` as for a `Wait`. The answer route refuses it up front, so the answerer is not told 200 for a branch that cannot run.
+
+`GET /api/workflow-decisions` lists the open decisions the caller may answer, soonest deadline first, paged like the other lists: `taskId`, `title`, `options` (`id`, `label`), `deadline` and `workflow`. It holds nothing else of the run. The title is the one stored on the run, so editing the task entry does not change it. A decision whose run was stopped, whose deadline has passed or whose workflow is switched off or deleted is not listed. The runs are found by a text match on the stored wait kind, bounded by `Workflows:MaxWaitingRuns`, since the run is indexed by the wait's key and not its kind.
+
+The task entry of a decision whose run was stopped keeps the state `Open` until somebody tries to answer it, when it is marked `Cancelled`. The run is the truth, not the entry.
 
 In the run views, `wait.answer` holds the option id of an answered decision. `wait.kind` is `Decision`. The key, the assignee and who answered are not served.
 
