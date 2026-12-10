@@ -51,7 +51,7 @@ public sealed class ReindexJob
     /// <summary>Entries embedded and stored.</summary>
     public int Indexed { get; set; }
 
-    /// <summary>Entries not stored: the embedding backend gave no vector, or the entry stopped being visible before its batch was written.</summary>
+    /// <summary>Entries not stored: the entry has no public text, the embedding backend gave no vector, or the entry stopped being visible before its batch was written.</summary>
     public int Skipped { get; set; }
 
     /// <summary>

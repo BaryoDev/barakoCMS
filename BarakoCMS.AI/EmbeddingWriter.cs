@@ -4,8 +4,11 @@ using Microsoft.Extensions.Logging;
 
 namespace BarakoCMS.AI;
 
-/// <summary>An entry and the vector the embedding backend made for it, or null when it made none.</summary>
-internal sealed record Embedded(Content Entry, float[]? Vector);
+/// <summary>
+/// An entry and the vector the embedding backend made for it, or null when it made none. <paramref name="Sent"/> is
+/// false when the entry has no public text, so the backend was never asked.
+/// </summary>
+internal sealed record Embedded(Content Entry, float[]? Vector, bool Sent = true);
 
 /// <summary>
 /// What the index route and the reindex job share: embed an entry from its Public fields, and store the vector
@@ -14,14 +17,20 @@ internal sealed record Embedded(Content Entry, float[]? Vector);
 /// </summary>
 internal static class EmbeddingWriter
 {
-    /// <summary>Embeds each entry in turn. No session is open while the backend answers, so no connection is held.</summary>
+    /// <summary>
+    /// Embeds each entry in turn. No session is open while the backend answers, so no connection is held. An entry with
+    /// no public text is not sent: the backend has nothing to say about it, and it is counted as skipped.
+    /// </summary>
     public static async Task<List<Embedded>> EmbedAsync(
         IEmbeddingClient embed, ContentTypeDefinition def, IEnumerable<Content> entries, CancellationToken ct)
     {
         var made = new List<Embedded>();
         foreach (var entry in entries)
         {
-            made.Add(new Embedded(entry, await embed.EmbedAsync(PublicText.ToEmbeddableText(entry, def), ct)));
+            var text = PublicText.ToEmbeddableText(entry, def);
+            made.Add(string.IsNullOrWhiteSpace(text)
+                ? new Embedded(entry, null, Sent: false)
+                : new Embedded(entry, await embed.EmbedAsync(text, ct)));
         }
 
         return made;
@@ -36,7 +45,7 @@ internal static class EmbeddingWriter
         IDocumentSession session, ContentTypeDefinition def, string type, IEnumerable<Embedded> made, VectorSql? table, string model)
     {
         int indexed = 0, skipped = 0, documentsOnly = 0;
-        foreach (var (entry, vector) in made)
+        foreach (var (entry, vector, _) in made)
         {
             if (vector is null)
             {

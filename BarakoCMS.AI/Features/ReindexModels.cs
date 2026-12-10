@@ -27,7 +27,7 @@ public sealed class ReindexJobResponse
     /// <summary>Entries embedded and stored so far.</summary>
     public int Indexed { get; set; }
 
-    /// <summary>Entries not stored: the backend gave no vector, or the entry stopped being visible first.</summary>
+    /// <summary>Entries not stored: the entry has no public text, the backend gave no vector, or the entry stopped being visible first.</summary>
     public int Skipped { get; set; }
 
     /// <summary>True when an earlier job of this tenant was still running and is the one answered.</summary>

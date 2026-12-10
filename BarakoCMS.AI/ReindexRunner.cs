@@ -207,8 +207,9 @@ internal static class ReindexRunner
         }
 
         var made = await EmbeddingWriter.EmbedAsync(context.Embed, plan.Definition, plan.Items, ct);
-        if (made.All(m => m.Vector is null))
+        if (made.Any(m => m.Sent) && made.All(m => m.Vector is null))
         {
+            // The backend was asked and answered nothing every time. A batch of entries with no text to send is not that.
             throw new InvalidOperationException(NoVectorsMessage);
         }
 

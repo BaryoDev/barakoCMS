@@ -398,6 +398,86 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         public Task<float[]?> EmbedAsync(string text, CancellationToken ct) => Task.FromResult<float[]?>(null);
     }
 
+    /// <summary>Answers null for blank text, as the real client does, and counts what it was asked.</summary>
+    private sealed class NullForBlankEmbedder : IEmbeddingClient
+    {
+        private readonly FakeEmbeddingClient _inner = new();
+        private int _blank;
+        private int _text;
+
+        public bool IsConfigured => true;
+
+        public int BlankCalls => _blank;
+
+        public int TextCalls => _text;
+
+        public Task<float[]?> EmbedAsync(string text, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                Interlocked.Increment(ref _blank);
+                return Task.FromResult<float[]?>(null);
+            }
+
+            Interlocked.Increment(ref _text);
+            return _inner.EmbedAsync(text, ct);
+        }
+    }
+
+    /// <summary>A type whose only field is Sensitive, so its entries have no public text to embed.</summary>
+    private static async Task SeedNoPublicTextAsync(IDocumentStore store, string tenant, string type, int count)
+    {
+        await using var session = store.LightweightSession(tenant);
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = type,
+            DisplayName = type,
+            Fields = [new FieldDefinition { Name = "Secret", DisplayName = "Secret", Type = "string", Sensitivity = SensitivityLevel.Sensitive }],
+        });
+        for (var i = 0; i < count; i++)
+        {
+            session.Store(new Content
+            {
+                Id = Guid.NewGuid(),
+                ContentType = type,
+                Status = ContentStatus.Published,
+                Sensitivity = SensitivityLevel.Public,
+                Data = new Dictionary<string, object> { ["Secret"] = $"private {i}" },
+            });
+        }
+
+        await session.SaveChangesAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_type_with_no_public_text_is_skipped_and_the_types_after_it_are_still_indexed()
+    {
+        var (host, search) = await ReadyAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = StorageConstants.DefaultTenantId;
+        var blank = NewType("ra");
+        var normal = NewType("rb");
+        await SeedNoPublicTextAsync(store, tenant, blank, 3);
+        await SeedAsync(store, tenant, normal, Entries(5));
+        var jobId = await NewJobAsync(store, tenant, blank, normal);
+        var embedder = new NullForBlankEmbedder();
+
+        var more = await ReindexRunner.RunAsync(Context(store, search, embedder), tenant, jobId, null, TimeSpan.FromMinutes(5), Ct);
+
+        more.Should().BeFalse();
+        var job = await LoadJobAsync(store, tenant, jobId);
+        job.State.Should().Be(ReindexJobState.Completed, "entries with nothing to embed are skipped, they do not fail the job");
+        job.Skipped.Should().Be(3);
+        job.Indexed.Should().Be(5, "the type after the empty one was reached");
+        job.Message.Should().BeNull();
+        job.FailedRuns.Should().Be(0);
+        embedder.BlankCalls.Should().Be(0, "an entry with no text is not sent to the backend");
+        embedder.TextCalls.Should().Be(5);
+        (await RowsAsync(factory.ConnectionString, tenant, blank)).Should().Be(0);
+        (await RowsAsync(factory.ConnectionString, tenant, normal)).Should().Be(5);
+    }
+
     [Fact]
     public async Task Two_runs_of_one_job_at_once_write_each_batch_once()
     {
