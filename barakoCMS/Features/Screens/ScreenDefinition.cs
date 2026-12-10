@@ -1,0 +1,92 @@
+namespace barakoCMS.Features.Screens;
+
+/// <summary>
+/// A list or form screen a tenant's admin stores, drawn by the console from the same shape a
+/// module's screen has (<c>ModuleScreenSummary</c>).
+/// </summary>
+/// <remarks>
+/// Internal on purpose: the stored shape is not package surface, and the JSON the routes answer with
+/// is <see cref="ScreenResponse"/>. A role is kept by id, so a rename keeps the screen working, and
+/// answered by name. A field keeps only its name and label: the type is read from the content type
+/// when the screen is served, so it cannot drift from the type it describes.
+/// </remarks>
+internal sealed class ScreenDefinition
+{
+    public Guid Id { get; set; }
+
+    /// <summary>Unique within a tenant. Fixed after the screen is created.</summary>
+    public string Slug { get; set; } = string.Empty;
+
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary><see cref="ScreenKinds.List"/> or <see cref="ScreenKinds.Form"/>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    public string ContentType { get; set; } = string.Empty;
+
+    public List<ScreenField> Fields { get; set; } = [];
+
+    public List<ScreenAction> Actions { get; set; } = [];
+
+    /// <summary>Ids of the roles the screen is for, as text. A caller sees the screen when any of their roles is listed.</summary>
+    public List<string> RoleIds { get; set; } = [];
+
+    public int Order { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+
+    public Guid? UpdatedBy { get; set; }
+}
+
+internal sealed class ScreenField
+{
+    public string Name { get; set; } = string.Empty;
+
+    public string? Label { get; set; }
+}
+
+internal sealed class ScreenAction
+{
+    public string Name { get; set; } = string.Empty;
+
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary><see cref="ScreenActionKinds.Transition"/> or <see cref="ScreenActionKinds.Workflow"/>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>The name of the lifecycle transition or of the workflow.</summary>
+    public string Target { get; set; } = string.Empty;
+}
+
+internal static class ScreenKinds
+{
+    public const string List = "list";
+    public const string Form = "form";
+
+    public static readonly IReadOnlyList<string> Stored = [List, Form];
+}
+
+internal static class ScreenActionKinds
+{
+    public const string Transition = "transition";
+    public const string Workflow = "workflow";
+
+    public static readonly IReadOnlyList<string> All = [Transition, Workflow];
+}
+
+/// <summary>What a stored screen is held to. The numbers are module screens' (see <c>ModuleCatalogue</c>), and a test pins that.</summary>
+internal static class ScreenLimits
+{
+    public const int Fields = barakoCMS.Modules.ModuleCatalogue.MaxScreenFields;
+    public const int Actions = barakoCMS.Modules.ModuleCatalogue.MaxScreenActions;
+    public const int TextLength = barakoCMS.Modules.ModuleCatalogue.MaxScreenTextLength;
+    public const int SlugLength = 40;
+
+    public const int ScreensPerTenant = 100;
+    public const int RolesPerScreen = 20;
+    public const int ActionTargetLength = 120;
+    public const int RoleEntryLength = 100;
+    public const int ErrorsReported = 20;
+}
