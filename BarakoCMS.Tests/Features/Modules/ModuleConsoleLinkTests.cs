@@ -78,6 +78,7 @@ public class ModuleConsoleLinkTests
         var kept = screens.Should().ContainSingle().Which;
         kept.Links.Should().BeEmpty();
         kept.Parameters.Should().BeEmpty();
+        kept.Fields.Should().NotBeEmpty();
         kept.Fields.Should().OnlyContain(f => f.Options.Count == 0);
     }
 

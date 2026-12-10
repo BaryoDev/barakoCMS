@@ -61,7 +61,9 @@ public class ModuleConsoleOptionsTests
         var (screens, warnings) = Run(WithOptions("string"));
 
         warnings.Should().BeEmpty();
-        screens.Should().ContainSingle().Which.Fields.Should().OnlyContain(f => f.Options.Count == 0);
+        var fields = screens.Should().ContainSingle().Which.Fields;
+        fields.Should().NotBeEmpty();
+        fields.Should().OnlyContain(f => f.Options.Count == 0);
     }
 
     [Fact]

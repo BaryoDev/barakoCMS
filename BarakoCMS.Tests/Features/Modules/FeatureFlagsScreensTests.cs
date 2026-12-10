@@ -98,7 +98,7 @@ public class FeatureFlagsScreensTests
         var (entry, _) = Build();
 
         entry.Screens.Single(s => s.Slug == "flag").Links.Should().BeEmpty();
-        entry.Screens.Single(s => s.Slug == "flags").Links.Should().OnlyContain(l => l.Screen == "flag");
+        entry.Screens.Single(s => s.Slug == "flags").Links.Should().ContainSingle().Which.Screen.Should().Be("flag");
     }
 
     [Fact]
@@ -106,6 +106,7 @@ public class FeatureFlagsScreensTests
     {
         var (entry, _) = Build();
 
+        entry.Screens.Should().HaveCount(2);
         foreach (var screen in entry.Screens)
         {
             var options = screen.Fields.Single(f => f.Name == "visibility").Options;

@@ -654,6 +654,7 @@ public class ModulesEndpointTests
 
             var before = await RowAsync();
             var body = link.Values.ToDictionary(v => v.Target, v => before.GetProperty(v.Field));
+            body.Should().HaveCount(7, "the link carries every field of the form");
             (await client.PostAsJsonAsync(form.Actions.Single().Path, body, ct)).EnsureSuccessStatusCode();
             var after = await RowAsync();
 

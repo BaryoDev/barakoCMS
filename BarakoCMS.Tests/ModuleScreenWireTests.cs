@@ -228,7 +228,9 @@ public class ModuleScreenWireTests
         {
             screen.GetProperty("links").GetArrayLength().Should().Be(0);
             screen.GetProperty("parameters").GetArrayLength().Should().Be(0);
-            foreach (var field in screen.GetProperty("fields").EnumerateArray())
+            var fields = screen.GetProperty("fields").EnumerateArray().ToArray();
+            fields.Should().NotBeEmpty();
+            foreach (var field in fields)
             {
                 field.GetProperty("options").GetArrayLength().Should().Be(0);
             }
