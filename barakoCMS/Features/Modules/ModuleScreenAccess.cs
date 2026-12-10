@@ -36,12 +36,12 @@ internal sealed class ModuleScreenAccess(ICallerCapabilities capabilities, IQuer
             heldFor = caller;
         }
 
-        var visible = new List<ModuleScreenSummary>();
         if (!entry.Enabled)
         {
-            return visible;
+            return [];
         }
 
+        var visible = new List<ModuleScreen>();
         foreach (var screen in entry.Screens.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s))
         {
             var allowed = await HoldsAsync(caller, screen.Capability, deploymentWide: false, ct)
@@ -49,11 +49,13 @@ internal sealed class ModuleScreenAccess(ICallerCapabilities capabilities, IQuer
 
             if (allowed)
             {
-                visible.Add(ModuleScreenSummary.From(screen, visible.Count));
+                visible.Add(screen);
             }
         }
 
-        return visible;
+        // A link is answered only when its target is among the screens this caller sees.
+        var slugs = visible.Select(s => s.Slug).ToHashSet(StringComparer.Ordinal);
+        return visible.Select((s, i) => ModuleScreenSummary.From(s, i, slugs)).ToList();
     }
 
     /// <summary>

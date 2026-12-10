@@ -9,6 +9,9 @@ internal sealed partial class ModuleCatalogue
     internal const int MaxScreenActions = 10;
     internal const int MaxScreenTextLength = 60;
     internal const int MaxScreenCapabilityLength = 60;
+    internal const int MaxScreenOptionsPerList = 50;
+    internal const int MaxScreenOptions = 200;
+    internal const int MaxScreenOptionValueLength = 40;
 
     private static readonly string[] ActionMethods = ["POST", "PUT", "PATCH", "DELETE"];
 
@@ -64,25 +67,33 @@ internal sealed partial class ModuleCatalogue
                 slugs.Add(screen.Slug);
                 kept.Add(Trimmed(screen, canonicalFieldType));
             }
+
+            // Inside the guard: one module's surprising data costs that module its screens, not the host.
+            return DropBrokenLinks(name, kept, warn).Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
         }
         catch (Exception ex)
         {
             warn?.Invoke($"Module '{name}' console screens ignored: reading them threw {ex.GetType().Name}.");
             return [];
         }
-
-        return kept.Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
     }
 
     private static ModuleScreen Trimmed(ModuleScreen screen, Func<string, string?>? canonicalFieldType) => screen with
     {
         Title = screen.Title.Trim(),
         Fields = (screen.Fields ?? [])
-            .Select(f => f with { Type = canonicalFieldType?.Invoke(f.Type) ?? f.Type, Label = f.Label?.Trim() })
+            .Select(f => f with
+            {
+                Type = canonicalFieldType?.Invoke(f.Type) ?? f.Type,
+                Label = f.Label?.Trim(),
+                Options = TrimmedOptions(f.Options),
+            })
             .ToArray(),
         Actions = (screen.Actions ?? []).Select(a => a with { Label = a.Label.Trim() }).ToArray(),
         Series = (screen.Series ?? []).Select(x => x with { Label = x.Label?.Trim(), Unit = x.Unit?.Trim() }).ToArray(),
         TotalsFields = (screen.TotalsFields ?? []).ToArray(),
+        Parameters = TrimmedParameters(screen.Parameters),
+        Links = TrimmedLinks(screen.Links),
     };
 
     /// <summary>
@@ -123,8 +134,12 @@ internal sealed partial class ModuleCatalogue
         return IdentityProblem(screen, slugs)
             ?? SourceProblem(screen, prefix)
             ?? FieldsProblem(screen.Fields ?? [], canonicalFieldType)
+            ?? OptionsProblem(screen, canonicalFieldType)
             ?? ActionsProblem(screen.Actions ?? [], prefix, screen.Fields ?? [])
-            ?? KindProblem(screen, canonicalFieldType);
+            ?? KindProblem(screen, canonicalFieldType)
+            ?? ParametersProblem(screen, prefix)
+            ?? LinksProblem(screen)
+            ?? OptionBudgetProblem(screen);
     }
 
     private static string? IdentityProblem(ModuleScreen screen, HashSet<string> slugs)

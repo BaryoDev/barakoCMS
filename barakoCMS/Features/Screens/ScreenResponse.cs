@@ -28,6 +28,8 @@ namespace barakoCMS.Features.Screens;
 /// <param name="XField">Always null.</param>
 /// <param name="Series">Always empty.</param>
 /// <param name="TotalsFields">Always empty.</param>
+/// <param name="Links">Always empty.</param>
+/// <param name="Parameters">Always empty.</param>
 internal sealed record ScreenResponse(
     string Kind,
     string Slug,
@@ -40,15 +42,33 @@ internal sealed record ScreenResponse(
     string? ChartType,
     string? XField,
     IReadOnlyList<ScreenSeriesResponse> Series,
-    IReadOnlyList<string> TotalsFields)
+    IReadOnlyList<string> TotalsFields,
+    IReadOnlyList<ScreenLinkResponse> Links,
+    IReadOnlyList<ScreenParameterResponse> Parameters)
 {
     /// <summary>The names of the roles the screen is for. Given only to a caller who manages screens, never to anybody else.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Roles { get; init; }
 }
 
-/// <summary>One field. <paramref name="Label"/> is null when the console should show the name.</summary>
-internal sealed record ScreenFieldResponse(string Name, string Type, string? Label);
+/// <summary>
+/// One field. <paramref name="Label"/> is null when the console should show the name.
+/// <paramref name="Options"/> is always empty: a stored screen takes its fields from a content type.
+/// </summary>
+internal sealed record ScreenFieldResponse(string Name, string Type, string? Label, IReadOnlyList<ScreenOptionResponse> Options);
+
+/// <summary>An empty option, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenOptionResponse(string Value, string Label);
+
+/// <summary>An empty link, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenLinkResponse(string Name, string Label, string Screen, IReadOnlyList<ScreenLinkValueResponse> Values);
+
+/// <summary>An empty link value, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenLinkValueResponse(string Target, string Field);
+
+/// <summary>An empty parameter, only so the shape matches a module screen's.</summary>
+internal sealed record ScreenParameterResponse(
+    string Name, string Type, string? Label, string? Default, bool Required, IReadOnlyList<ScreenOptionResponse> Choices, string? ChoicesRoute);
 
 /// <summary>An empty chart series, only so the shape matches a module screen's.</summary>
 internal sealed record ScreenSeriesResponse(string Field, string? Label, string? Unit);
@@ -134,7 +154,7 @@ internal sealed class ScreenReader(
                 screen.Kind, screen.Slug, screen.Title, screen.ContentType, null,
                 await FieldsAsync(screen, type, viewer, ct),
                 Actions(screen, type, viewer, workflows),
-                rendered.Count, null, null, [], [])
+                rendered.Count, null, null, [], [], [], [])
             {
                 Roles = roleNames is null ? null : screen.RoleIds.Select(id => roleNames.GetValueOrDefault(id, id)).ToList(),
             });
@@ -160,7 +180,7 @@ internal sealed class ScreenReader(
             if (viewer.Caller is not null && !await sensitivity.MayReadFieldAsync(type.Name, declared, null, viewer.Caller, ct))
                 continue;
 
-            shown.Add(new ScreenFieldResponse(declared.Name, FieldTypeRegistry.CanonicalName(declared.Type) ?? declared.Type, field.Label));
+            shown.Add(new ScreenFieldResponse(declared.Name, FieldTypeRegistry.CanonicalName(declared.Type) ?? declared.Type, field.Label, []));
         }
 
         return shown;

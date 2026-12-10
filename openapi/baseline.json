@@ -6528,13 +6528,116 @@
         "description": "One field on a screen. Label is null when the console should use the name.",
         "properties": {
           "label": {
+            "description": "Label, trimmed, or null.",
             "nullable": true,
             "type": "string"
           },
           "name": {
+            "description": "Name.",
             "type": "string"
           },
+          "options": {
+            "description": "The closed list of values and labels the field has, empty when it has none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenOptionSummary"
+            },
+            "type": "array"
+          },
           "type": {
+            "description": "Type, in the field type registry's own spelling.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenLinkSummary": {
+        "additionalProperties": false,
+        "description": "A control on each row that opens another screen of the module and passes values from the row.",
+        "properties": {
+          "label": {
+            "description": "Label, trimmed.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name.",
+            "type": "string"
+          },
+          "screen": {
+            "description": "The slug of the screen it opens, a screen this caller can see.",
+            "type": "string"
+          },
+          "values": {
+            "description": "The values passed from the row, empty for a blank form.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenLinkValueSummary"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenLinkValueSummary": {
+        "additionalProperties": false,
+        "description": "One value of a link: the field of the row it reads and where it goes on the other screen.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenOptionSummary": {
+        "additionalProperties": false,
+        "description": "One value and label pair of a closed list.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenParameterSummary": {
+        "additionalProperties": false,
+        "description": "A value a person sets before a screen loads, sent to the screen's route as a query string value.",
+        "properties": {
+          "choices": {
+            "description": "The closed list to pick from, empty for a free value.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenOptionSummary"
+            },
+            "type": "array"
+          },
+          "choicesRoute": {
+            "description": "ChoicesRoute, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "default": {
+            "description": "Default, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "description": "Label, trimmed, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Name.",
+            "type": "string"
+          },
+          "required": {
+            "description": "Required.",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "Type.",
             "type": "string"
           }
         },
@@ -6590,10 +6693,24 @@
             "description": "Kind.",
             "type": "string"
           },
+          "links": {
+            "description": "The controls on each row that open another screen the caller can see, empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenLinkSummary"
+            },
+            "type": "array"
+          },
           "order": {
             "description": "The position among the screens this caller sees, 0 to n-1 in array order. Not the declared\nOrder, so a gap does not show a hidden screen.",
             "format": "int32",
             "type": "integer"
+          },
+          "parameters": {
+            "description": "The values a person can set before the screen loads, empty when it takes none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenParameterSummary"
+            },
+            "type": "array"
           },
           "route": {
             "description": "Route, or null.",
@@ -8553,7 +8670,7 @@
       },
       "BarakoCMSFeaturesScreensScreenFieldResponse": {
         "additionalProperties": false,
-        "description": "One field. Label is null when the console should show the name.",
+        "description": "One field. Label is null when the console should show the name.\nOptions is always empty: a stored screen takes its fields from a content type.",
         "properties": {
           "label": {
             "nullable": true,
@@ -8561,6 +8678,94 @@
           },
           "name": {
             "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenOptionResponse"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenLinkResponse": {
+        "additionalProperties": false,
+        "description": "An empty link, only so the shape matches a module screen's.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenLinkValueResponse"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenLinkValueResponse": {
+        "additionalProperties": false,
+        "description": "An empty link value, only so the shape matches a module screen's.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenOptionResponse": {
+        "additionalProperties": false,
+        "description": "An empty option, only so the shape matches a module screen's.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenParameterResponse": {
+        "additionalProperties": false,
+        "description": "An empty parameter, only so the shape matches a module screen's.",
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenOptionResponse"
+            },
+            "type": "array"
+          },
+          "choicesRoute": {
+            "nullable": true,
+            "type": "string"
+          },
+          "default": {
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
           },
           "type": {
             "type": "string"
@@ -8600,10 +8805,24 @@
             "description": "list or form.",
             "type": "string"
           },
+          "links": {
+            "description": "Always empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenLinkResponse"
+            },
+            "type": "array"
+          },
           "order": {
             "description": "The position among the screens this caller sees, 0 to n-1, so a gap does not show that a screen is hidden.",
             "format": "int32",
             "type": "integer"
+          },
+          "parameters": {
+            "description": "Always empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenParameterResponse"
+            },
+            "type": "array"
           },
           "roles": {
             "description": "The names of the roles the screen is for. Given only to a caller who manages screens, never to anybody else.",

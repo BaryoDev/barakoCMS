@@ -95,6 +95,8 @@ internal sealed record ModuleCardSummary(string Id, string Title, string Route, 
 /// <param name="XField"><see cref="barakoCMS.Modules.ModuleScreen.XField"/> of a chart, else null.</param>
 /// <param name="Series">The series of a chart, empty for any other kind.</param>
 /// <param name="TotalsFields">The fields of a table the route returns a total for, empty for any other kind.</param>
+/// <param name="Links">The controls on each row that open another screen the caller can see, empty when there are none.</param>
+/// <param name="Parameters">The values a person can set before the screen loads, empty when it takes none.</param>
 /// <param name="Order">
 /// The position among the screens this caller sees, 0 to n-1 in array order. Not the declared
 /// <see cref="barakoCMS.Modules.ModuleScreen.Order"/>, so a gap does not show a hidden screen.
@@ -111,28 +113,86 @@ internal sealed record ModuleScreenSummary(
     string? ChartType,
     string? XField,
     IReadOnlyList<ModuleScreenSeriesSummary> Series,
-    IReadOnlyList<string> TotalsFields)
+    IReadOnlyList<string> TotalsFields,
+    IReadOnlyList<ModuleScreenLinkSummary> Links,
+    IReadOnlyList<ModuleScreenParameterSummary> Parameters)
 {
-    public static ModuleScreenSummary From(barakoCMS.Modules.ModuleScreen screen, int position) => new(
+    /// <summary>
+    /// The summary of a screen. A link is kept only when its target is in <paramref name="visibleSlugs"/>,
+    /// the slugs of the screens this caller sees, so a hidden screen's slug is not in what the caller reads.
+    /// </summary>
+    public static ModuleScreenSummary From(
+        barakoCMS.Modules.ModuleScreen screen, int position, IReadOnlySet<string> visibleSlugs) => new(
         screen.Kind,
         screen.Slug,
         screen.Title,
         screen.ContentType,
         screen.Route,
-        screen.Fields.Select(f => new ModuleScreenFieldSummary(f.Name, f.Type, f.Label)).ToArray(),
+        screen.Fields.Select(f => new ModuleScreenFieldSummary(
+            f.Name, f.Type, f.Label, f.Options.Select(o => new ModuleScreenOptionSummary(o.Value, o.Label)).ToArray())).ToArray(),
         screen.Actions.Select(a => new ModuleScreenActionSummary(a.Name, a.Label, a.Method, a.Path)).ToArray(),
         position,
         screen.ChartType,
         screen.XField,
         screen.Series.Select(x => new ModuleScreenSeriesSummary(x.Field, x.Label, x.Unit)).ToArray(),
-        screen.TotalsFields.ToArray());
+        screen.TotalsFields.ToArray(),
+        screen.Links.Where(l => visibleSlugs.Contains(l.Screen)).Select(ModuleScreenLinkSummary.From).ToArray(),
+        screen.Parameters.Select(ModuleScreenParameterSummary.From).ToArray());
 }
 
 /// <summary>One field on a screen. <paramref name="Label"/> is null when the console should use the name.</summary>
-internal sealed record ModuleScreenFieldSummary(string Name, string Type, string? Label);
+/// <param name="Name"><see cref="barakoCMS.Modules.ModuleScreenField.Name"/>.</param>
+/// <param name="Type"><see cref="barakoCMS.Modules.ModuleScreenField.Type"/>, in the field type registry's own spelling.</param>
+/// <param name="Label"><see cref="barakoCMS.Modules.ModuleScreenField.Label"/>, trimmed, or null.</param>
+/// <param name="Options">The closed list of values and labels the field has, empty when it has none.</param>
+internal sealed record ModuleScreenFieldSummary(string Name, string Type, string? Label, IReadOnlyList<ModuleScreenOptionSummary> Options);
+
+/// <summary>One value and label pair of a closed list.</summary>
+internal sealed record ModuleScreenOptionSummary(string Value, string Label);
 
 /// <summary>One call a screen offers: a method and a path under the module's own route prefix.</summary>
 internal sealed record ModuleScreenActionSummary(string Name, string Label, string Method, string Path);
 
 /// <summary>One series a chart plots. <paramref name="Label"/> and <paramref name="Unit"/> are null when the console should use the field's label and show no unit.</summary>
 internal sealed record ModuleScreenSeriesSummary(string Field, string? Label, string? Unit);
+
+/// <summary>A value a person sets before a screen loads, sent to the screen's route as a query string value.</summary>
+/// <param name="Name"><see cref="barakoCMS.Modules.ModuleScreenParameter.Name"/>.</param>
+/// <param name="Type"><see cref="barakoCMS.Modules.ModuleScreenParameter.Type"/>.</param>
+/// <param name="Label"><see cref="barakoCMS.Modules.ModuleScreenParameter.Label"/>, trimmed, or null.</param>
+/// <param name="Default"><see cref="barakoCMS.Modules.ModuleScreenParameter.Default"/>, or null.</param>
+/// <param name="Required"><see cref="barakoCMS.Modules.ModuleScreenParameter.Required"/>.</param>
+/// <param name="Choices">The closed list to pick from, empty for a free value.</param>
+/// <param name="ChoicesRoute"><see cref="barakoCMS.Modules.ModuleScreenParameter.ChoicesRoute"/>, or null.</param>
+internal sealed record ModuleScreenParameterSummary(
+    string Name,
+    string Type,
+    string? Label,
+    string? Default,
+    bool Required,
+    IReadOnlyList<ModuleScreenOptionSummary> Choices,
+    string? ChoicesRoute)
+{
+    public static ModuleScreenParameterSummary From(barakoCMS.Modules.ModuleScreenParameter p) => new(
+        p.Name,
+        p.Type,
+        p.Label,
+        p.Default,
+        p.Required,
+        p.Choices.Select(o => new ModuleScreenOptionSummary(o.Value, o.Label)).ToArray(),
+        p.ChoicesRoute);
+}
+
+/// <summary>A control on each row that opens another screen of the module and passes values from the row.</summary>
+/// <param name="Name"><see cref="barakoCMS.Modules.ModuleScreenLink.Name"/>.</param>
+/// <param name="Label"><see cref="barakoCMS.Modules.ModuleScreenLink.Label"/>, trimmed.</param>
+/// <param name="Screen">The slug of the screen it opens, a screen this caller can see.</param>
+/// <param name="Values">The values passed from the row, empty for a blank form.</param>
+internal sealed record ModuleScreenLinkSummary(string Name, string Label, string Screen, IReadOnlyList<ModuleScreenLinkValueSummary> Values)
+{
+    public static ModuleScreenLinkSummary From(barakoCMS.Modules.ModuleScreenLink l) => new(
+        l.Name, l.Label, l.Screen, l.Values.Select(v => new ModuleScreenLinkValueSummary(v.Target, v.Field)).ToArray());
+}
+
+/// <summary>One value of a link: the field of the row it reads and where it goes on the other screen.</summary>
+internal sealed record ModuleScreenLinkValueSummary(string Target, string Field);

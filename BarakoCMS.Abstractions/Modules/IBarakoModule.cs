@@ -115,7 +115,10 @@ public interface IBarakoModule
     /// <see cref="ModuleScreen.Capability"/> the caller holds (through a global role when the screen
     /// sets <see cref="ModuleScreen.DeploymentWide"/>). A screen that breaks the rules on
     /// <see cref="ModuleScreen"/> is dropped with a warning, and the module's other screens and
-    /// cards still show. The default declares nothing.
+    /// cards still show. A signed-in caller reads the screens they may see at
+    /// <c>GET /api/modules/screens</c>. A screen can carry <see cref="ModuleScreen.Parameters"/>,
+    /// <see cref="ModuleScreen.Links"/> to another screen of the module and
+    /// <see cref="ModuleScreenField.Options"/>. The default declares nothing.
     /// </remarks>
     IReadOnlyList<ModuleScreen> ConsoleScreens => [];
 
