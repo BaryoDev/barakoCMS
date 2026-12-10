@@ -139,6 +139,8 @@ public sealed class ExternalAuthModule : IBarakoModule
         // The id is the tenant slug, lowercased.
         schema.TenantKeyed<ExternalRoleMap>(slug => x => x.Id == slug);
         schema.TenantKeyed<ExternalProviderSettings>(slug => x => x.Id == slug);
+        schema.TenantExport<ExternalRoleMap>(TenantExportMode.Include);
+        schema.TenantExport<ExternalProviderSettings>(TenantExportMode.Include);
 
         schema.NotTenantOwned<SocialProfile>("a person's profile, kept once across tenants like the user row");
         schema.NotTenantOwned<ExternalIdentity>("links a provider account to a user, whichever tenant the sign-in was for");

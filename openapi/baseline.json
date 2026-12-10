@@ -6698,13 +6698,116 @@
         "description": "One field on a screen. Label is null when the console should use the name.",
         "properties": {
           "label": {
+            "description": "Label, trimmed, or null.",
             "nullable": true,
             "type": "string"
           },
           "name": {
+            "description": "Name.",
             "type": "string"
           },
+          "options": {
+            "description": "The closed list of values and labels the field has, empty when it has none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenOptionSummary"
+            },
+            "type": "array"
+          },
           "type": {
+            "description": "Type, in the field type registry's own spelling.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenLinkSummary": {
+        "additionalProperties": false,
+        "description": "A control on each row that opens another screen of the module and passes values from the row.",
+        "properties": {
+          "label": {
+            "description": "Label, trimmed.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name.",
+            "type": "string"
+          },
+          "screen": {
+            "description": "The slug of the screen it opens, a screen this caller can see.",
+            "type": "string"
+          },
+          "values": {
+            "description": "The values passed from the row, empty for a blank form.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenLinkValueSummary"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenLinkValueSummary": {
+        "additionalProperties": false,
+        "description": "One value of a link: the field of the row it reads and where it goes on the other screen.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenOptionSummary": {
+        "additionalProperties": false,
+        "description": "One value and label pair of a closed list.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesListModuleScreenParameterSummary": {
+        "additionalProperties": false,
+        "description": "A value a person sets before a screen loads, sent to the screen's route as a query string value.",
+        "properties": {
+          "choices": {
+            "description": "The closed list to pick from, empty for a free value.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenOptionSummary"
+            },
+            "type": "array"
+          },
+          "choicesRoute": {
+            "description": "ChoicesRoute, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "default": {
+            "description": "Default, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "description": "Label, trimmed, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Name.",
+            "type": "string"
+          },
+          "required": {
+            "description": "Required.",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "Type.",
             "type": "string"
           }
         },
@@ -6760,10 +6863,24 @@
             "description": "Kind.",
             "type": "string"
           },
+          "links": {
+            "description": "The controls on each row that open another screen the caller can see, empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenLinkSummary"
+            },
+            "type": "array"
+          },
           "order": {
             "description": "The position among the screens this caller sees, 0 to n-1 in array order. Not the declared\nOrder, so a gap does not show a hidden screen.",
             "format": "int32",
             "type": "integer"
+          },
+          "parameters": {
+            "description": "The values a person can set before the screen loads, empty when it takes none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenParameterSummary"
+            },
+            "type": "array"
           },
           "route": {
             "description": "Route, or null.",
@@ -8723,7 +8840,7 @@
       },
       "BarakoCMSFeaturesScreensScreenFieldResponse": {
         "additionalProperties": false,
-        "description": "One field. Label is null when the console should show the name.",
+        "description": "One field. Label is null when the console should show the name.\nOptions is always empty: a stored screen takes its fields from a content type.",
         "properties": {
           "label": {
             "nullable": true,
@@ -8731,6 +8848,94 @@
           },
           "name": {
             "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenOptionResponse"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenLinkResponse": {
+        "additionalProperties": false,
+        "description": "An empty link, only so the shape matches a module screen's.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenLinkValueResponse"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenLinkValueResponse": {
+        "additionalProperties": false,
+        "description": "An empty link value, only so the shape matches a module screen's.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenOptionResponse": {
+        "additionalProperties": false,
+        "description": "An empty option, only so the shape matches a module screen's.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenParameterResponse": {
+        "additionalProperties": false,
+        "description": "An empty parameter, only so the shape matches a module screen's.",
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenOptionResponse"
+            },
+            "type": "array"
+          },
+          "choicesRoute": {
+            "nullable": true,
+            "type": "string"
+          },
+          "default": {
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
           },
           "type": {
             "type": "string"
@@ -8770,10 +8975,24 @@
             "description": "list or form.",
             "type": "string"
           },
+          "links": {
+            "description": "Always empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenLinkResponse"
+            },
+            "type": "array"
+          },
           "order": {
             "description": "The position among the screens this caller sees, 0 to n-1, so a gap does not show that a screen is hidden.",
             "format": "int32",
             "type": "integer"
+          },
+          "parameters": {
+            "description": "Always empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenParameterResponse"
+            },
+            "type": "array"
           },
           "roles": {
             "description": "The names of the roles the screen is for. Given only to a caller who manages screens, never to anybody else.",
@@ -9789,6 +10008,135 @@
       },
       "BarakoCMSFeaturesTenantsExportRequest": {
         "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsDeleteRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsDownloadRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsGetRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "includeAudit": {
+            "description": "Write the audit log too. Off by default: it holds other people's addresses and actions, and it cannot be replayed on import.",
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsTenantExportResponse": {
+        "additionalProperties": false,
+        "description": "A job as the routes answer it. Counts and names only: nothing of a row, and no path on disk.",
+        "properties": {
+          "archiveBytes": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "archiveSha256": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bytesWritten": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "consistent": {
+            "description": "True when the tenant was Suspended or Archived for the whole run. False means rows may have changed while it was read.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "estimatedBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "includeAudit": {
+            "type": "boolean"
+          },
+          "message": {
+            "description": "A fixed sentence about a failure or a retry. Never an exception's text.",
+            "nullable": true,
+            "type": "string"
+          },
+          "missingFiles": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "rowsDone": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rowsTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportSourceStatus"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsExportsTenantExportSourceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "written": {
+            "description": "False for a source the export does not write. Reason says why, and Total still counts its rows.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "BarakoCMSFeaturesTenantsImportRequest": {
@@ -30588,6 +30936,249 @@
           }
         ],
         "summary": "GET /api/tenants/{handle}/export: one tenant's configuration and entries as a single bundle\n(platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/exports": {
+      "post": {
+        "description": "Answers 202 with the job. 404 for an unknown or erased handle, 400 for the default tenant, 409 when\nthe export is not configured, when an export of the tenant or too many are queued or running, when\nthe list of where the tenant's data lives names a table it cannot speak for, when an erase has started, or\nwhen the estimate is over the cap or the free space. The request is recorded in the tenant's audit before\nany work starts.",
+        "operationId": "barakoCMSFeaturesTenantsExportsStartEndpoint",
+        "parameters": [
+          {
+            "description": "The handle of the tenant to export.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/tenants/{handle}/exports: starts a job that writes every row the tenant's data list counts, and\nits file bytes, into one archive (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/exports/{id}": {
+      "delete": {
+        "operationId": "barakoCMSFeaturesTenantsExportsDeleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/tenants/{handle}/exports/{id}: removes the archive and marks the export Expired. On an export that is\nstill queued or running it cancels it (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "get": {
+        "description": "The job is read from the tenant named in the route, so the id of another tenant's export answers 404.",
+        "operationId": "barakoCMSFeaturesTenantsExportsGetEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsExportsTenantExportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/exports/{id}: the state of one export: rows done and total per source, bytes, when the\narchive expires, its SHA-256 and, on a failure, a fixed message (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/exports/{id}/download": {
+      "get": {
+        "description": "Authorised again on every call. 404 for a job of another tenant or none, 409 until the export has finished,\n410 once it is expired or its file is gone. The file is sent as it is on disk, with a fixed content type and a\nfile name built from the validated handle, and with no Range support. Each download is recorded in the\ntenant's audit before the body starts.",
+        "operationId": "barakoCMSFeaturesTenantsExportsDownloadEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/exports/{id}/download: streams the finished archive (platform admin).",
         "tags": [
           "Tenants"
         ]

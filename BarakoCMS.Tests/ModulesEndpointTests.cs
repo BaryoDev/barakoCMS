@@ -339,7 +339,7 @@ public class ModulesEndpointTests
         var screens = ScreensOf(items, Zulu).Where(s => s.GetProperty("slug").GetString() != "audit").ToArray();
         screens.Should().HaveCount(2);
         screens[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order", "chartType", "xField", "series", "totalsFields"]);
+            ["kind", "slug", "title", "contentType", "route", "fields", "actions", "order", "chartType", "xField", "series", "totalsFields", "links", "parameters"]);
         screens[0].GetProperty("chartType").ValueKind.Should().Be(JsonValueKind.Null);
         screens[0].GetProperty("xField").ValueKind.Should().Be(JsonValueKind.Null);
         screens[0].GetProperty("series").GetArrayLength().Should().Be(0);
@@ -349,7 +349,7 @@ public class ModulesEndpointTests
         screens[0].GetProperty("route").ValueKind.Should().Be(JsonValueKind.Null);
         var fields = screens[0].GetProperty("fields").EnumerateArray().ToArray();
         fields.Should().HaveCount(2);
-        fields[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "type", "label"]);
+        fields[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["name", "type", "label", "options"]);
         fields[0].GetProperty("label").GetString().Should().Be("Report title");
         fields[1].GetProperty("label").ValueKind.Should().Be(JsonValueKind.Null);
         var action = screens[1].GetProperty("actions").EnumerateArray().Single();
@@ -621,6 +621,93 @@ public class ModulesEndpointTests
         finally
         {
             await client.DeleteAsync($"/api/feature-flags/admin/{key}", TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// The edit link carries a row into the form. Opening it and saving must change nothing, which is
+    /// red if the list leaves out a field the form has (the save would then clear it).
+    /// </summary>
+    [Fact]
+    public async Task Saving_the_form_filled_from_a_row_changes_nothing()
+    {
+        var (token, _) = await TestHelpers.CreateAdminUserAsync(_factory);
+        var client = HostWithFeatureFlags().CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var screens = new FeatureFlagsModule().ConsoleScreens;
+        var form = screens.Single(s => s.Kind == ModuleScreenKind.Form);
+        var list = screens.Single(s => s.Kind == ModuleScreenKind.List);
+        var link = list.Links.Single(l => l.Name == "edit");
+        var key = $"screen-{Guid.NewGuid():N}"[..24];
+        var ct = TestContext.Current.CancellationToken;
+
+        try
+        {
+            (await client.PostAsJsonAsync(form.Actions.Single().Path, new Dictionary<string, object>
+            {
+                ["key"] = key, ["description"] = "kept", ["enabled"] = true, ["rolloutPercent"] = 40,
+                ["tenantSlugs"] = new[] { "probe-tenant", "other-tenant" }, ["userEmails"] = new[] { "probe@example.com" }, ["visibility"] = "Admin",
+            }, ct)).EnsureSuccessStatusCode();
+
+            async Task<JsonElement> RowAsync() =>
+                (await client.GetFromJsonAsync<JsonElement>(list.Route!, ct)).EnumerateArray().Single(r => r.GetProperty("key").GetString() == key);
+
+            var before = await RowAsync();
+            var body = link.Values.ToDictionary(v => v.Target, v => before.GetProperty(v.Field));
+            body.Should().HaveCount(7, "the link carries every field of the form");
+            (await client.PostAsJsonAsync(form.Actions.Single().Path, body, ct)).EnsureSuccessStatusCode();
+            var after = await RowAsync();
+
+            foreach (var property in before.EnumerateObject().Where(p => p.Name != "updatedAt"))
+            {
+                after.GetProperty(property.Name).GetRawText().Should().Be(property.Value.GetRawText(), $"'{property.Name}' is carried by the link");
+            }
+
+            before.GetProperty("tenantSlugs").GetArrayLength().Should().Be(2, "the list sends the targeting the link reads");
+        }
+        finally
+        {
+            await client.DeleteAsync($"/api/feature-flags/admin/{key}", ct);
+        }
+    }
+
+    /// <summary>
+    /// The options of the visibility field are what the save route accepts and what the list route
+    /// sends back, so a console that offers them can neither send a value the route refuses nor show
+    /// a raw value it has no label for.
+    /// </summary>
+    [Fact]
+    public async Task The_visibility_options_are_exactly_the_values_the_save_route_accepts()
+    {
+        var (token, _) = await TestHelpers.CreateAdminUserAsync(_factory);
+        var client = HostWithFeatureFlags().CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var screens = new FeatureFlagsModule().ConsoleScreens;
+        var form = screens.Single(s => s.Kind == ModuleScreenKind.Form);
+        var list = screens.Single(s => s.Kind == ModuleScreenKind.List);
+        var ct = TestContext.Current.CancellationToken;
+
+        foreach (var screen in new[] { form, list })
+        {
+            screen.Fields.Single(f => f.Name == "visibility").Options.Select(o => o.Value)
+                .Should().BeEquivalentTo(Enum.GetNames<FlagVisibility>());
+        }
+
+        foreach (var option in form.Fields.Single(f => f.Name == "visibility").Options)
+        {
+            var key = $"screen-{Guid.NewGuid():N}"[..24];
+            try
+            {
+                var save = await client.PostAsJsonAsync(form.Actions.Single().Path, new { key, enabled = true, visibility = option.Value }, ct);
+                save.EnsureSuccessStatusCode();
+                var rows = await client.GetFromJsonAsync<JsonElement>(list.Route!, ct);
+                rows.EnumerateArray().Single(r => r.GetProperty("key").GetString() == key)
+                    .GetProperty("visibility").GetString().Should().Be(option.Value, "the list sends the value the option names");
+            }
+            finally
+            {
+                await client.DeleteAsync($"/api/feature-flags/admin/{key}", ct);
+            }
         }
     }
 

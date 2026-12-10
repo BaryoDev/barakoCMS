@@ -53,8 +53,11 @@ public sealed class PagesModule : IBarakoModule
     }
 
     /// <summary>One row per tenant, loaded by its fixed id, so no index.</summary>
-    public void ConfigureSchema(IModuleSchema schema) =>
+    public void ConfigureSchema(IModuleSchema schema)
+    {
         schema.For<PagesSettings>().DocumentAlias("pages_settings");
+        schema.TenantExport<PagesSettings>(TenantExportMode.Include);
+    }
 
     /// <summary>Grants the settings capability its defaults name, as every module seeds its own.</summary>
     public Task SeedAsync(IModuleSeedContext context, CancellationToken ct) =>

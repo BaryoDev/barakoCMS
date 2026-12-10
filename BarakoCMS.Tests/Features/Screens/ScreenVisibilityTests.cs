@@ -184,8 +184,31 @@ public class ScreenVisibilityTests(IntegrationTestFixture fixture)
         module.Should().NotBeEmpty();
         item.EnumerateObject().Select(p => p.Name).Should().Equal(module);
         item.GetProperty("route").ValueKind.Should().Be(JsonValueKind.Null);
-        item.GetProperty("fields")[0].EnumerateObject().Select(p => p.Name).Should().Equal("name", "type", "label");
+        item.GetProperty("fields")[0].EnumerateObject().Select(p => p.Name).Should().Equal("name", "type", "label", "options");
         item.GetProperty("fields")[0].GetProperty("type").GetString().Should().Be("string", "the type is read from the content type");
+    }
+
+    [Fact]
+    public async Task A_stored_screen_answers_links_parameters_and_field_options_as_empty_lists_never_null()
+    {
+        var s = await SeedAsync();
+        var slug = Slug();
+        await SavedAsync(s.Manager, Screen(slug, s.Type.Name, ["Title", "Notes"], [s.Clerk.Name]));
+        var clerk = await _kit.ClientAsync(s.Tenant, s.Clerk);
+
+        var item = (await BodyAsync(await clerk.GetAsync("/api/screens", Ct))).GetProperty("items")[0];
+
+        item.GetProperty("links").ValueKind.Should().Be(JsonValueKind.Array);
+        item.GetProperty("links").GetArrayLength().Should().Be(0);
+        item.GetProperty("parameters").ValueKind.Should().Be(JsonValueKind.Array);
+        item.GetProperty("parameters").GetArrayLength().Should().Be(0);
+        var fields = item.GetProperty("fields").EnumerateArray().ToArray();
+        fields.Should().NotBeEmpty();
+        foreach (var field in fields)
+        {
+            field.GetProperty("options").ValueKind.Should().Be(JsonValueKind.Array);
+            field.GetProperty("options").GetArrayLength().Should().Be(0);
+        }
     }
 
     [Fact]

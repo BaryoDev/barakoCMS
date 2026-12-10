@@ -47,6 +47,13 @@ Where the app answers and how it names itself.
 | `Tenants:MaxImportEntries` | `Tenants__MaxImportEntries` | 5000 | Greater than 0. | Blank or 0 or less keeps the default. Malformed throws on the request or job that reads it. |
 | `Tenants:Erase:BatchSize` | `Tenants__Erase__BatchSize` | 500 | Greater than 0. | Rows an erase removes in one transaction. A value below 1 counts as 1. Malformed throws on the erase request. |
 | `Tenants:Erase:MaxRowsPerCall` | `Tenants__Erase__MaxRowsPerCall` | 50000 | Greater than 0. | Rows one erase call removes before it answers 202 with what is left. A value below 1 counts as 1. Malformed throws on the erase request. |
+| `Tenants:Export:Directory` | `Tenants__Export__Directory` | unset | A folder the host can write to, on a volume every replica mounts. | Where finished tenant export archives and the work files of a running export are kept. Unset turns the full tenant export off: its routes answer 409 "not configured". |
+| `Tenants:Export:RetentionHours` | `Tenants__Export__RetentionHours` | 24 | Greater than 0. | How long a finished archive can be downloaded before the sweep removes it. A value below 1 counts as 1. |
+| `Tenants:Export:BatchSize` | `Tenants__Export__BatchSize` | 500 | Greater than 0. | Rows an export reads in one query. A value below 1 counts as 1. |
+| `Tenants:Export:MaxBytes` | `Tenants__Export__MaxBytes` | 5368709120 | Greater than 0. | The most an archive may hold, uncompressed, rows and file bytes together. A request estimated over it is refused with 409, and a run that reaches it fails. |
+| `Tenants:Export:MaxRunning` | `Tenants__Export__MaxRunning` | 1 | Greater than 0. | How many exports may be queued or running on the whole deployment at once. A value below 1 counts as 1. |
+| `Tenants:Export:PartMaxBytes` | `Tenants__Export__PartMaxBytes` | 52428800 | Greater than 0. | A part of a source closes at this many bytes. A value below 1 counts as 1. |
+| `Tenants:Export:PartMaxRows` | `Tenants__Export__PartMaxRows` | 100000 | Greater than 0. | A part of a source closes at this many rows. A value below 1 counts as 1. |
 | `Metrics:TenantLabel` | `Metrics__TenantLabel` | true | true or false. | Blank or malformed throws on the request or job that reads it. When false, metrics carry the label all instead of the tenant. |
 | `Multitenancy:RefuseUnknownHosts` | `Multitenancy__RefuseUnknownHosts` | false | true or false. | Blank or malformed throws at start. |
 | `Multitenancy:CacheDuration` | `Multitenancy__CacheDuration` | 00:05:00 | A time span, hh:mm:ss. | Blank or malformed throws at start. |

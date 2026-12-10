@@ -22,6 +22,10 @@ internal static class TenantDocumentServices
         });
         services.AddSingleton<TenantDocumentWalker>();
         services.AddSingleton<barakoCMS.Features.Tenants.Erase.TenantEraser>();
+        services.AddSingleton<barakoCMS.Features.Tenants.Exports.TenantExportRunner>();
+        services.AddSingleton<barakoCMS.Features.Tenants.Exports.TenantExportService>();
+        services.AddHostedService<barakoCMS.Features.Tenants.Exports.TenantExportSweepService>();
+        services.AddScoped<ITenantEraseCleanup, barakoCMS.Features.Tenants.Exports.TenantExportEraseCleanup>();
     }
 
     /// <summary>Records the libraries discovery left out, so a count can say its list does not cover them.</summary>

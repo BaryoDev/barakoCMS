@@ -45,6 +45,7 @@ internal static class CoreTenantDocuments
         // Made by the AI module at run time, so the store does not map them. Core lists them by name so
         // a tenant's count and erase reach vectors derived from its content, whether or not the module is on.
         catalog.IncludeTenantColumnTableSet(AiVectorTablePrefix, "tenant_id");
+        CoreTenantExportPolicies.Declare(catalog);
     }
 
     /// <summary>

@@ -96,6 +96,9 @@ public sealed class AiModule : IBarakoModule
         schema.For<ReindexJob>()
             .DocumentAlias("ai_reindex_jobs")
             .MultiTenanted();
+
+        schema.TenantExport<ContentEmbedding>(TenantExportMode.Exclude,
+            "vectors computed from the content. They are rebuilt on the target and are large");
     }
 
     /// <summary>
