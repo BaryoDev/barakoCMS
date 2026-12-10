@@ -827,14 +827,15 @@ public class TenantExportTests : IAsyncLifetime
         var slug = await SeedAsync(2, Own, secrets: false);
         var jobId = await StartJobAsync(slug);
         var held = (await Exports.FindAsync(slug, jobId, Ct))!;
-        Runner.BetweenSaveReads = async () =>
-        {
-            Runner.BetweenSaveReads = null;
-            await Exports.ExpireAsync(slug, held, "cancelled", Ct);
-        };
 
         try
         {
+            Runner.BetweenSaveReads = async () =>
+            {
+                Runner.BetweenSaveReads = null;
+                await Exports.ExpireAsync(slug, held, "cancelled", Ct);
+            };
+
             (await Runner.RunAsync(slug, jobId, TimeSpan.FromMinutes(5), Ct)).Should().BeFalse("the run ends when it sees the cancel");
 
             var job = (await Exports.FindAsync(slug, jobId, Ct))!;
@@ -856,6 +857,7 @@ public class TenantExportTests : IAsyncLifetime
         try
         {
             (await Runner.NoteFailureAsync(slug, jobId, 5, Ct)).Should().BeFalse();
+            var before = (await Exports.FindAsync(slug, jobId, Ct))!;
 
             // Somebody else writes the job once after it was read, which changes its version but cancels nothing.
             var writes = 0;
@@ -873,7 +875,7 @@ public class TenantExportTests : IAsyncLifetime
             (await QueuedRunsAsync(slug, jobId)).Should().Be(1, "the refused save queued nothing, the second queued one");
             var job = (await Exports.FindAsync(slug, jobId, Ct))!;
             job.FailedRuns.Should().Be(0);
-            job.State.Should().Be(TenantExportState.Running);
+            job.State.Should().Be(before.State, "queueing a successor clears the count and changes nothing else, the state included");
         }
         finally
         {
@@ -906,6 +908,44 @@ public class TenantExportTests : IAsyncLifetime
             Exports.BeforeQueueWrite = null;
             await DropQueuedRunsAsync(slug, jobId);
             await CancelAsync(slug, jobId);
+        }
+    }
+
+    [Fact]
+    public async Task A_job_id_with_no_row_queues_nothing_and_does_not_throw()
+    {
+        var slug = await SeedAsync(1, Own, secrets: false);
+        var missing = Guid.NewGuid();
+        try
+        {
+            await Exports.QueueAsync(slug, missing, TimeSpan.FromHours(1), Ct);
+
+            (await QueuedRunsAsync(slug, missing)).Should().Be(0);
+        }
+        finally
+        {
+            await DropQueuedRunsAsync(slug, missing);
+        }
+    }
+
+    [Fact]
+    public async Task A_job_of_another_tenant_is_not_queued_here()
+    {
+        var owner = await SeedAsync(1, Own, secrets: false);
+        var other = await SeedAsync(1, Foreign, secrets: false);
+        var jobId = await StartJobAsync(owner);
+        try
+        {
+            // The version is read by id alone, so it is found. The job is read through the tenant's session, so it is not.
+            await Exports.QueueAsync(other, jobId, TimeSpan.FromHours(1), Ct);
+
+            (await QueuedRunsAsync(other, jobId)).Should().Be(0);
+            (await QueuedRunsAsync(owner, jobId)).Should().Be(0);
+        }
+        finally
+        {
+            await DropQueuedRunsAsync(other, jobId);
+            await CancelAsync(owner, jobId);
         }
     }
 
