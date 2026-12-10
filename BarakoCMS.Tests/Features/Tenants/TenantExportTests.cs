@@ -87,26 +87,28 @@ public class TenantExportTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        var refused = new List<string>();
         if (_host is not null)
         {
             var eraser = ActivatorUtilities.CreateInstance<TenantEraser>(Host.Services);
             foreach (var slug in _seeded)
             {
-                try
+                await using var shared = Store.LightweightSession();
+                var tenant = await shared.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug);
+                if (tenant is null || tenant.Status == TenantStatus.Erased)
                 {
-                    await using var shared = Store.LightweightSession();
-                    if (await shared.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug) is { } tenant)
-                    {
-                        tenant.Status = TenantStatus.Suspended;
-                        shared.Store(tenant);
-                        await shared.SaveChangesAsync();
-                    }
-
-                    await eraser.EraseAsync(slug, Guid.NewGuid(), "export-test", new TenantEraseLimits(50, 100_000), CancellationToken.None);
+                    continue;
                 }
-                catch (Exception)
+
+                tenant.Status = TenantStatus.Suspended;
+                shared.Store(tenant);
+                await shared.SaveChangesAsync();
+
+                var outcome = await eraser.EraseAsync(slug, Guid.NewGuid(), "export-test", new TenantEraseLimits(50, 100_000), CancellationToken.None);
+                if (outcome.Kind == TenantEraseKind.Refused)
                 {
-                    // A tenant a test already erased, or one that never finished seeding.
+                    // A refusal here means a test left an export active, and every later start in the shared database would be refused.
+                    refused.Add($"{slug}: {outcome.Message}");
                 }
             }
         }
@@ -115,6 +117,8 @@ public class TenantExportTests : IAsyncLifetime
         {
             Directory.Delete(_directory, recursive: true);
         }
+
+        refused.Should().BeEmpty("a test must end with no export queued or running");
     }
 
     private static string NewHandle() => $"ex-{Guid.NewGuid():N}"[..16];
@@ -797,7 +801,8 @@ public class TenantExportTests : IAsyncLifetime
     {
         var first = await SeedAsync(1, Own, secrets: false);
         var second = await SeedAsync(1, Own, secrets: false);
-        (await Exports.StartAsync(first, false, Guid.NewGuid(), null, Ct)).Kind.Should().Be(TenantExportKind.Ok);
+        var queued = await Exports.StartAsync(first, false, Guid.NewGuid(), null, Ct);
+        queued.Kind.Should().Be(TenantExportKind.Ok);
 
         var busy = await Exports.StartAsync(second, false, Guid.NewGuid(), null, Ct);
         busy.Kind.Should().Be(TenantExportKind.Refused);
@@ -817,6 +822,9 @@ public class TenantExportTests : IAsyncLifetime
         {
             config["Tenants:Export:MaxRunning"] = null;
             config["Tenants:Export:MaxBytes"] = null;
+
+            // The job is still Queued, and a queued job refuses every later start and the erase of its tenant.
+            await Exports.ExpireAsync(first, queued.Job!, "test", Ct);
         }
     }
 
