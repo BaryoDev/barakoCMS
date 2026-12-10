@@ -141,7 +141,7 @@ public class WorkflowCallbackIdTests
     }
 
     [Fact]
-    public void Only_a_request_that_names_resumeOn_is_a_callback_step()
+    public void Only_a_resuming_step_that_names_resumeOn_is_a_callback_step()
     {
         var plain = new Dictionary<string, string> { ["Request"] = "x" };
         var callback = new Dictionary<string, string> { ["Request"] = "x", ["resumeon"] = "Callback" };
@@ -149,7 +149,8 @@ public class WorkflowCallbackIdTests
 
         CallbackAttempts.WantsCallback("Request", plain).Should().BeFalse();
         CallbackAttempts.WantsCallback("Request", callback).Should().BeTrue("the name and the value are read in any casing");
-        CallbackAttempts.WantsCallback("Webhook", callback).Should().BeFalse();
+        CallbackAttempts.WantsCallback("Webhook", callback).Should().BeTrue("a Webhook step resumes on a callback too");
+        CallbackAttempts.WantsCallback("Email", callback).Should().BeFalse("only Request and Webhook steps can resume on a callback");
         CallbackAttempts.NamesResumeOn("Request", other).Should().BeTrue();
         CallbackAttempts.WantsCallback("Request", other).Should().BeFalse();
     }

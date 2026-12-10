@@ -61,7 +61,7 @@ internal sealed class RequestAction(
             return await SendAsync(parameters, context.Content, null, ct);
         }
 
-        if (await CallbackSteps.BeforeSendAsync(Type, context, services, ct) is { } result)
+        if (await CallbackSteps.PrepareToSendAsync(Type, context, services, ct) is { } result)
         {
             return result;
         }

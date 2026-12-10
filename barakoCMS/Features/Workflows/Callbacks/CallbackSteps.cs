@@ -37,7 +37,7 @@ internal static class CallbackSteps
     /// which is a bad <c>ResumeOn</c>, the second half of a step that waited, or a call with no address to
     /// send. Null when the step is to send to the address in <see cref="WorkflowContext.Callback"/>.
     /// </summary>
-    public static async Task<WorkflowActionResult?> BeforeSendAsync(
+    public static async Task<WorkflowActionResult?> PrepareToSendAsync(
         string type, WorkflowContext context, IServiceProvider? services, CancellationToken ct)
     {
         if (!CallbackAttempts.WantsCallback(type, context.Parameters))

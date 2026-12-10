@@ -109,7 +109,7 @@ internal class WebhookAction : IWorkflowAction
             return await SendAsync(context.Parameters, context.Content, null, null, ct);
         }
 
-        return await CallbackSteps.BeforeSendAsync(Type, context, _services, ct) is { } result
+        return await CallbackSteps.PrepareToSendAsync(Type, context, _services, ct) is { } result
             ? result
             : await SendAsync(context.Parameters, context.Content, null, context.Callback, ct);
     }
