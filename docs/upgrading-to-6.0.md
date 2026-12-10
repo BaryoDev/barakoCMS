@@ -425,7 +425,7 @@ docker compose -f docker-compose.prod.yml run --rm --no-deps app db-assert
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-From 5.9.0 `--status` lists the six 6.0.0 files. `db-migrate` applies them, records them and
+From 5.9.0 `--status` lists the 6.0.0 files. `db-migrate` applies them, records them and
 creates any table the 6.0 modules declare that is missing. The index file builds `CONCURRENTLY`,
 outside a transaction, and waits for every transaction older than itself, which with 5.9 stopped is
 none. A build that is interrupted leaves an invalid index and `db-migrate` exits 1;
@@ -450,15 +450,15 @@ the release the database is on:
 FROM_VERSION=5.8.0 scripts/upgrade-check.sh --list
 ```
 
-From 5.9.0 the list is the six 6.0.0 files and their rollback files, and so it is from 5.10.0.
+From 5.9.0 the list is the 6.0.0 files and their rollback files, and so it is from 5.10.0.
 `--list` builds nothing and starts nothing.
 
 ## Going back to 5.9
 
-With 6.0 stopped, run the six 6.0.0 rollback files newest first, in the order `--list` prints
+With 6.0 stopped, run the 6.0.0 rollback files newest first, in the order `--list` prints
 them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
-where the owner is `core` for the first four and `Import` for the Import module's two files
-([migrations.md](migrations.md#rolling-back)). The two rollup files and the workflow log file leave their tables in place,
+where the owner is `core` for core's files and `Import` for the Import module's two files
+([migrations.md](migrations.md#rolling-back)). The two rollup files, the workflow log file and the two solution package files (the record and the installed file) leave their tables in place,
 since 5.9 never reads them, the index file drops the `createdAt` index, and the Import files drop
 the table of kept sheets and the files in it, and the table of background import jobs. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has

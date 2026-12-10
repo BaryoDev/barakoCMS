@@ -143,19 +143,25 @@ A tenant erase deletes it with the rest of the tenant.
 
 ## The installed file
 
-Install also keeps the file it installed, in the same transaction as the record, so the file and the
-record are both there or both absent. It is the canonical JSON the hash was taken over, header
-included, so the text and the recorded hash can be checked against each other. It is at most 2 MiB,
-the size limit of a package, and there is one per tenant. Nothing else reads it yet: no route returns
-it, and it is in no log or audit entry. A later release compares it with a new version of the package.
+Install also keeps the file it installed, in the same transaction as the record, so one install
+writes both or neither. It is the canonical JSON the hash was taken over, header included, so the text
+and the recorded hash can be checked against each other. It is at most 2 MiB, the size limit of a
+package, and there is one per tenant. No package route returns it, and it is in no log or audit entry.
+A tenant export archive carries it as stored, and only a platform administrator can start and
+download one.
 
-- `hasBaseline` on `GET /api/config/packages` is `true` when the file is kept. It is `false` for a tenant
-  that installed a package before the file was kept. That tenant plans and installs exactly as before, and
-  the same file again does not add one. Remove the record and install again to get one.
+A record can exist without a file: it was installed before the file was kept, or a delete raced an
+install.
+
+- `hasBaseline` on `GET /api/config/packages` is `true` when a file is kept and its SHA-256 is the
+  record's hash. It is `false` for a record with no file and for a record whose stored file has another
+  hash. Such a tenant plans and installs exactly as before, and the same file again does not add a
+  file. Remove the record and install again to get one.
 - A refused or failed install keeps nothing, and the same file again writes nothing.
 - `DELETE /api/config/packages` removes the file with the record.
-- A tenant erase removes it, and a tenant export archive carries it, as the `TenantPackageFile` source.
-  A package holds no secret value, so it is written as stored.
+- A tenant erase removes it. A tenant export archive carries it under
+  `data/barakoCMS.Features.Config.Packages.TenantPackageFile/`, written as stored, since a package holds
+  no secret value.
 - Each tenant has its own. One tenant cannot read, replace or delete another's.
 
 An existing database needs `migrations/6.0.0/tenant-packages.sql` and

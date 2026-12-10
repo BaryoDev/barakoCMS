@@ -1,9 +1,8 @@
 -- The table that keeps the solution package file a tenant installed (#1204), for a database that existed before 6.0.0.
 --
 -- A tenant has at most one row: the file as canonical JSON, up to 2 MiB, and its SHA-256. It is written
--- in the transaction that records the package, so a tenant that installed a package before this table
--- existed has a record and no row, and reads as having no baseline. The row is in the tenant that installed
--- the package: tenant_id leads the primary key. The document is registered, so db-assert expects the
+-- in the transaction that records the package. A record with no row reads as having no baseline. The
+-- row is in the tenant that installed the package: tenant_id leads the primary key. The document is registered, so db-assert expects the
 -- table before the deploy. The table starts empty.
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/tenant-package-files.sql
