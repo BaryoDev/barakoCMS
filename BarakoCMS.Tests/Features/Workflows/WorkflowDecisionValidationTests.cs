@@ -22,12 +22,12 @@ public class WorkflowDecisionValidationTests
     public WorkflowDecisionValidationTests()
     {
         var registry = new Mock<IWorkflowPluginRegistry>();
-        foreach (var type in new[] { "Email", "Webhook", "Conditional", "Wait", "Request", "Decision", "CreateContent" })
+        foreach (var type in new[] { "Email", "Webhook", "Conditional", "Wait", "Request", "Decision", "CreateContent", "Publish" })
         {
             registry.Setup(r => r.IsActionRegistered(type)).Returns(true);
         }
 
-        registry.Setup(r => r.IsActionRegistered(It.IsNotIn("Email", "Webhook", "Conditional", "Wait", "Request", "Decision", "CreateContent"))).Returns(false);
+        registry.Setup(r => r.IsActionRegistered(It.IsNotIn("Email", "Webhook", "Conditional", "Wait", "Request", "Decision", "CreateContent", "Publish"))).Returns(false);
         registry.Setup(r => r.GetActionMetadata("Decision")).Returns(new WorkflowActionMetadata
         {
             Type = "Decision",
@@ -369,24 +369,27 @@ public class WorkflowDecisionValidationTests
     }
 
     [Fact]
-    public void A_request_and_a_webhook_run_the_onTimeout_branch_and_no_other_type_that_cannot_resume_does()
+    public void A_request_a_webhook_and_a_publish_run_the_onTimeout_branch_and_no_other_type_that_cannot_resume_does()
     {
         BranchParameters.IsBranch("Request", "OnTimeout").Should().BeTrue();
         BranchParameters.IsBranch("Webhook", "OnTimeout").Should().BeTrue();
+        BranchParameters.IsBranch("Publish", "OnTimeout").Should().BeTrue();
+        BranchParameters.IsBranch("Publish", "ThenActions").Should().BeFalse("a Publish runs only its OnTimeout");
         BranchParameters.IsBranch("Webhook", "onTimeout").Should().BeTrue("the name is read in any casing");
         BranchParameters.IsBranch("Webhook", "ThenActions").Should().BeFalse("a Webhook runs only its OnTimeout");
         BranchParameters.IsBranch("webhook", "OnTimeout").Should().BeFalse("the type is exact, as the runner looks it up");
         BranchParameters.IsBranch("Email", "OnTimeout").Should().BeFalse();
-        BranchParameters.IsBranch("Publish", "OnTimeout").Should().BeFalse();
+        BranchParameters.IsBranch("CreateContent", "OnTimeout").Should().BeFalse();
 
         BranchParameters.Carries("Webhook").Should().BeTrue();
+        BranchParameters.Carries("Publish").Should().BeTrue();
         BranchParameters.Carries("webhook").Should().BeTrue("the safety walks read any casing");
         BranchParameters.Carries("Email").Should().BeFalse();
         BranchParameters.IsWalked("WEBHOOK", "ontimeout").Should().BeTrue();
         BranchParameters.IsWalked("Request", "ElseActions").Should().BeTrue();
         BranchParameters.IsWalked("Webhook", "Branch.approve").Should().BeFalse("only a Decision has option branches");
 
-        foreach (var type in new[] { "Request", "Webhook" })
+        foreach (var type in new[] { "Request", "Webhook", "Publish" })
         {
             ActionParameters.IsResolvedByTheAction(type, "OnTimeout").Should().BeTrue($"{type} runs its branch itself, with no registry to say so");
             ActionParameters.IsResolvedByTheAction(type, "Url").Should().BeFalse(type);
@@ -395,16 +398,29 @@ public class WorkflowDecisionValidationTests
         ActionParameters.IsResolvedByTheAction("Email", "OnTimeout").Should().BeFalse();
     }
 
+    /// <summary>The parameters a step of this type needs to be a valid one, with no <c>ResumeOn</c>.</summary>
+    private static Dictionary<string, string> StepParameters(string type) => type switch
+    {
+        "Request" => new() { ["Request"] = "x" },
+        "Publish" => new()
+        {
+            ["Url"] = "https://hooks.example.com/x", ["Topic"] = "t", ["MessageType"] = "m", ["Payload"] = "{\"x\":\"{{id}}\"}",
+        },
+        _ => new() { ["Url"] = "https://hooks.example.com/x" },
+    };
+
     [Theory]
     [InlineData("Request", "OnTimeout")]
     [InlineData("Request", "Branch.approve")]
     [InlineData("Webhook", "OnTimeout")]
     [InlineData("Webhook", "Branch.approve")]
+    [InlineData("Publish", "OnTimeout")]
+    [InlineData("Publish", "Branch.approve")]
     public void A_step_that_resumes_on_a_callback_is_refused_inside_a_decision_branch(string type, string branch)
     {
-        var parameters = type == "Request"
-            ? new Dictionary<string, string> { ["Request"] = "x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" }
-            : new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x", ["ResumeOn"] = "callback", ["Timeout"] = "1h" };
+        var parameters = StepParameters(type);
+        parameters["ResumeOn"] = "callback";
+        parameters["Timeout"] = "1h";
 
         var errors = Errors(Decision(p => p[branch] = Steps(Child(type, parameters))));
 
@@ -418,11 +434,10 @@ public class WorkflowDecisionValidationTests
     [Theory]
     [InlineData("Request")]
     [InlineData("Webhook")]
+    [InlineData("Publish")]
     public void A_step_that_does_not_resume_on_a_callback_is_not_refused_inside_a_decision_branch(string type)
     {
-        var parameters = type == "Request"
-            ? new Dictionary<string, string> { ["Request"] = "x" }
-            : new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x" };
+        var parameters = StepParameters(type);
 
         Errors(Decision(p => p["Branch.approve"] = Steps(Child(type, parameters))))
             .Should().NotContain(e => e.Message.Contains("resumes on a callback"));
@@ -431,6 +446,7 @@ public class WorkflowDecisionValidationTests
     [Theory]
     [InlineData("Request")]
     [InlineData("Webhook")]
+    [InlineData("Publish")]
     public void A_step_output_in_a_child_email_of_an_onTimeout_is_warned_about_once(string type)
     {
         var registry = new Mock<IWorkflowPluginRegistry>();
@@ -438,15 +454,13 @@ public class WorkflowDecisionValidationTests
         registry.Setup(r => r.GetActionMetadata(It.IsAny<string>())).Returns((string t) => new WorkflowActionMetadata
         {
             Type = t,
-            SelfResolvedParameters = t is "Request" or "Webhook" ? ["OnTimeout"] : [],
+            SelfResolvedParameters = t is "Request" or "Webhook" or "Publish" ? ["OnTimeout"] : [],
         });
         var validator = new WorkflowSchemaValidator(registry.Object, Mock.Of<Marten.IQuerySession>(), null,
             WorkflowTriggerRegistry.BuiltIn, new WorkflowExecutors([]));
 
         var child = Child("Email", new() { ["To"] = "a@example.com", ["Attachments"] = "{{actions.0.FileId}}" });
-        var parameters = type == "Request"
-            ? new Dictionary<string, string> { ["Request"] = "x" }
-            : new Dictionary<string, string> { ["Url"] = "https://hooks.example.com/x" };
+        var parameters = StepParameters(type);
         parameters["ResumeOn"] = "callback";
         parameters["Timeout"] = "1h";
         parameters["OnTimeout"] = Steps(child);
