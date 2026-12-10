@@ -72,9 +72,10 @@ The boundaries are deliberate, because a search index is an easy place to leak s
 ```
 
 `SemanticSearchScanLimit` caps how many stored embeddings one search reads for a type when the
-application ranks them, since the search endpoint is anonymous. The default, 1000, is twice what one
-index run writes. A type with more embeddings than the limit is searched over that many only, and the
-response says so with `"truncated": true`.
+application ranks them, which it does on a host without pgvector 0.8.0 or later and until the vectors
+table is ready. The default, 1000, is twice what one index run writes. A type with more embeddings than
+the limit is searched over that many only, and the response says so with `"truncated": true`. It does not
+cap the ranking in the database (see below), and it still caps how many entries a `filter[...]` may match.
 
 ## Ranking in the database
 
@@ -93,6 +94,29 @@ length gets a table of its own and the old one is left as it is. A model that ma
 keeps working as before, ranking the stored documents in the application, until the setting is changed
 to its length and the host restarted. The copy at start takes the stored documents of that length, so
 nothing is indexed again unless the model changed.
+
+## Limits on semantic search
+
+The route is anonymous and each search embeds the query and, with pgvector, ranks every indexed entry of
+the tenant and type. Three limits bound what that can cost. Their settings are under `Modules:AI` (the
+older `Ai` section works the same way) and are listed in `docs/configuration.md` in the barakoCMS
+repository.
+
+- **Rate.** 60 searches a minute per client address (`SemanticSearchPermitLimit` and
+  `SemanticSearchWindowSeconds`), on top of the host's global limit. Lower the first for a tenant with
+  a lot of indexed content. The address is the real client only when `ForwardedHeaders:Enabled` is on and
+  the proxy is named. Behind a proxy with it off, every visitor shares one address and so one bucket of 60
+  a minute for the whole site.
+- **Time.** `SemanticSearchTimeoutSeconds`, default 5, is the most one ranking statement may run. A search
+  past it is cancelled in the database and answers 503 with `Retry-After: 30`. Nothing is cached.
+- **Concurrency.** `SemanticSearchMaxConcurrentPerTenant` (default 2) and `SemanticSearchMaxConcurrent`
+  (default 8) are how many searches may be embedding or ranking in the database at once, for one tenant and
+  for the process. Another search answers 429 with `Retry-After: 1` at once, with no queue and before the
+  embedding call. The numbers are per process, not per cluster. A host ranking in the application takes no
+  place, since that path reads a bounded number of rows.
+
+The cost of one search grows with the number of indexed entries of the type, so a large type is where
+these settings matter. The rate limiter also answers 429, with its own text.
 
 ## Reindexing
 

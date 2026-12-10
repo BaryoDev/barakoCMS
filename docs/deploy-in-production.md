@@ -612,6 +612,34 @@ takes the stored documents of that length, so nothing is indexed again. Index a 
 embedding model changed, because the stored vectors are the old model's. A search of a type whose
 vectors are all of another model, with the same length, answers 409 and says to reindex. The 409 clears as soon as one entry of the type has a vector of the configured model. While a reindex runs, entries not yet indexed again are left out of the results, so read the `otherModel` count in `GET /api/ai/index/{type}`.
 
+#### Limits on semantic search
+
+`GET /api/public/{type}/semantic` is anonymous, and each search embeds the query and ranks every indexed
+entry of the tenant and type. Three limits bound what one search and many searches cost:
+
+- **Rate.** 60 searches a minute per client address, in a fixed window, on top of the global limit of
+  100 requests a minute per address. Set `Modules:AI:SemanticSearchPermitLimit` and
+  `Modules:AI:SemanticSearchWindowSeconds` to change it, and lower the first for a tenant with a lot of
+  indexed content. The limit is per address, not per tenant, so a search from each of many addresses is
+  counted separately. The address is the real client only when `ForwardedHeaders:Enabled` is true and the
+  proxy is named (see "Client IPs behind Caddy"). Behind a proxy with it off, every visitor has the
+  proxy's address and the whole site shares 60 searches a minute.
+- **Time.** `Modules:AI:SemanticSearchTimeoutSeconds`, default 5, is the most one ranking statement may
+  run. It is set on that statement only, in place of the connection string's `Command Timeout` (30
+  seconds by default). Past it the statement is cancelled in the database, the connection goes back to the
+  pool, and the search answers 503 with `Retry-After: 30` and a fixed message. The host logs one warning
+  with the tenant and the type. Nothing is cached. A client that disconnects first cancels the statement
+  the same way and is not counted as a timeout.
+- **Concurrency.** `Modules:AI:SemanticSearchMaxConcurrentPerTenant` (default 2) and
+  `Modules:AI:SemanticSearchMaxConcurrent` (default 8) are how many searches may be embedding or ranking
+  in the database at once, for one tenant and for the host process. The next search answers 429 with
+  `Retry-After: 1` at once, before the embedding call and without a queue. The numbers count per process,
+  so each instance has its own. A host that ranks in the application takes no place.
+
+The cost of a search grows with the number of indexed entries of the type, and the time limit is what
+stops one that has grown too slow. If searches start answering 503, the type has outgrown the limit:
+raise the setting only after checking how long the ranking takes on your database.
+
 The table has a vector column, and `pg_dump` and the restore carry it.
 `scripts/restore-check.sh` restores a database with one. The `db-assert` and `db-migrate` commands do
 not know the table: they work from the tables the host declares, and the module makes this one itself
