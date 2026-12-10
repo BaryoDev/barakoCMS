@@ -363,6 +363,17 @@ public static class SystemCapabilities
     /// </summary>
     public const string InviteTenantMembers = "invite_tenant_members";
 
+    /// <summary>
+    /// Create, change and delete the list and form screens a tenant stores (<c>/api/screens</c>), and
+    /// list every screen with the roles it is for (<c>?all=true</c>).
+    /// </summary>
+    /// <remarks>
+    /// Reading the screens a caller's own roles may see needs no capability. A screen is not access
+    /// control: each action on it goes through its own endpoint's checks, so holding this changes what
+    /// the console draws and grants nothing past it.
+    /// </remarks>
+    public const string ManageScreens = "manage_screens";
+
     public static readonly IReadOnlySet<string> Known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         All, ManageRoles, ManagePlatformRoles, ManageTenants, ManageTenantMembers, ManageUsers, ManageUserMembership, ManageUserGroups,
@@ -371,7 +382,7 @@ public static class SystemCapabilities
         ManageWorkflows, RunWorkflows, ViewWorkflowRuns, RetryWorkflowActions, RollbackContent, EraseContent, ViewModules,
         ViewModuleConfiguration,
         ViewJobs, ViewWebhookResponseBodies, ManageCollectionSyncs, ViewSensitive, ViewHidden,
-        ViewNumberGaps, ManageStations, ManageConfig, InviteTenantMembers,
+        ViewNumberGaps, ManageStations, ManageConfig, InviteTenantMembers, ManageScreens,
     };
 
     public static bool IsKnown(string capability) =>
@@ -409,6 +420,9 @@ public static class SystemCapabilities
         // #921: new with the config engine, no gate to preserve, and it widens nothing (see its summary).
         ManageConfig,
         InviteTenantMembers,
+        // #1202: new with stored screens, no gate to preserve. A screen grants nothing past the
+        // endpoints it points at, so Admin holds it with the content and workflow routes it names.
+        ManageScreens,
     ];
 
     /// <summary>
