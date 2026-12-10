@@ -13,7 +13,9 @@ namespace BarakoCMS.AI;
 /// Adds semantic (vector) search over published content. Register with:
 /// <code>services.AddBarakoCMS(config, m =&gt; m.Add(new AiModule()));</code>
 /// It binds its own "Modules:AI" section, registers a typed embedding client, and stores one vector per published
-/// entry (multi-tenanted). Endpoints: POST /api/ai/index/{type} (admin) to (re)build a type's index,
+/// entry (multi-tenanted). Endpoints: POST /api/ai/index/{type} (admin) to (re)build the first 500 entries of
+/// a type's index, POST /api/ai/reindex (admin) to rebuild all of a type or of the tenant in the background,
+/// GET /api/ai/reindex/{id} and GET /api/ai/index/{type} to read what that did and what is indexed,
 /// and GET /api/public/{type}/semantic?q=… (anonymous) to search it. Off until "Modules:AI:Enabled" is true.
 /// </summary>
 public sealed class AiModule : IBarakoModule
@@ -90,8 +92,15 @@ public sealed class AiModule : IBarakoModule
             .DocumentAlias("content_embeddings")
             .Index(x => x.ContentType);
 
+        // One row per reindex, read by its own id and by its state, so no index beyond the key.
+        schema.For<ReindexJob>()
+            .DocumentAlias("ai_reindex_jobs")
+            .MultiTenanted();
+
         schema.TenantExport<ContentEmbedding>(TenantExportMode.Exclude,
             "vectors computed from the content. They are rebuilt on the target and are large");
+        schema.TenantExport<ReindexJob>(TenantExportMode.Exclude,
+            "a record of one indexing run over derived data. Indexing again on the target makes a new one");
     }
 
     /// <summary>

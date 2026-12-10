@@ -53,7 +53,10 @@ The boundaries are deliberate, because a search index is an easy place to leak s
 | Method & path | Purpose | Access |
 |---|---|---|
 | `GET  /api/public/{type}/semantic?q=` | Semantic search within a content type | Anonymous |
-| `POST /api/ai/index/{type}` | Build or rebuild the index for a type | `Admin` / `SuperAdmin` |
+| `POST /api/ai/index/{type}` | Index the first 500 entries of a type, in id order, and say whether there are more | `Admin` / `SuperAdmin` |
+| `POST /api/ai/reindex` | Index the entries of a type, or of every type, in the background | `Admin` / `SuperAdmin` |
+| `GET  /api/ai/reindex/{id}` | How far a reindex got | `Admin` / `SuperAdmin` |
+| `GET  /api/ai/index/{type}` | What is indexed for a type, under which model, and how old it is | `Admin` / `SuperAdmin` |
 
 ## Configuration
 
@@ -90,6 +93,37 @@ length gets a table of its own and the old one is left as it is. A model that ma
 keeps working as before, ranking the stored documents in the application, until the setting is changed
 to its length and the host restarted. The copy at start takes the stored documents of that length, so
 nothing is indexed again unless the model changed.
+
+## Reindexing
+
+`POST /api/ai/index/{type}` indexes at most 500 entries of a type, the first by id, and answers
+`"more": true` when the type has others. `POST /api/ai/reindex` indexes them all. Send `{ "type": "article" }`
+for one type, or `{}` for every content type of the tenant. It answers 202 with a job and a `Location` to read
+it at. The job reads 50 entries after its cursor, embeds them, and writes their vectors with the moved cursor in
+one transaction, so each Published, Public entry it reaches is indexed once and none twice, and a job that stopped,
+a restart included, goes on from where it stopped. An entry created or published at an id the job has already
+passed is not read, so start another reindex for it. An entry with no public text is skipped and counted, and does
+not fail the job. A batch for which the embedding backend, asked for a vector, gives none at all fails the run,
+and the queue tries it again with backoff. A batch that takes longer than half the queue's lease fails the same way. Entries that stopped being Published and Public while the job ran
+are not stored.
+
+One reindex runs per tenant. Asking for what the running job already does answers 200 with that job and
+`"joined": true`. Asking for anything else answers 409. A job that has not moved for 30 minutes no longer holds the
+place: the next start marks it failed and begins a new one. Until a start does, its state still reads running or
+queued. A `type` that is there and empty answers 400, and leaving it out means every type.
+
+`GET /api/ai/index/{type}` counts the entries of the type that are Published and Public: how many have a vector
+under each model, how many were edited after their vector was written, how many have none, and how many carry a
+model other than the configured one. Search answers 409 for a type only while none of its entries has a vector
+under the configured model. Once some do, entries that still carry another model are left out of the results until
+they are indexed again. It also says where search ranks, `database` or `application`. That comes from the table's state and the length of
+the newest stored vectors, with no call to the embedding backend, so it reflects the last index run and not a live
+probe of the model. Ranked in the application, and on a host without pgvector, it counts the stored documents,
+which carry no model. All three routes need the
+`manage_search_index` capability, and they read the caller's tenant only.
+
+Jobs are kept in `mt_doc_ai_reindex_jobs` (`migrations/6.0.0/ai-reindex-jobs.sql`). A job holds its type names,
+cursor and counts, and no entry text and no vector.
 
 ## Completion client
 

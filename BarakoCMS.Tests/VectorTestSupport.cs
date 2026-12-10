@@ -35,6 +35,34 @@ internal static class VectorTestSupport
         return value is null or DBNull ? default : (T)value;
     }
 
+    /// <summary>
+    /// Holds the transaction advisory lock named <paramref name="key"/> from a connection of its own, so code that takes
+    /// the same lock has to wait. Dispose it to release the lock.
+    /// </summary>
+    public static async Task<IAsyncDisposable> HoldAdvisoryLockAsync(string connectionString, string key)
+    {
+        var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var command = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended(@key, 0))", connection, transaction))
+        {
+            command.Parameters.AddWithValue("key", key);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        return new HeldLock(connection, transaction);
+    }
+
+    private sealed class HeldLock(NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await transaction.RollbackAsync(Ct);
+            await transaction.DisposeAsync();
+            await connection.DisposeAsync();
+        }
+    }
+
     /// <summary>Drops every vectors table, so the extension can be dropped and a test starts from none.</summary>
     public static async Task DropVectorTablesAsync(string connectionString)
     {

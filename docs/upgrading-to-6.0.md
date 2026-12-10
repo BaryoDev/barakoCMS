@@ -178,7 +178,9 @@ it. Nothing about the routes or responses changes, and a host without the extens
 the application. The ranking is exact and no approximate index is built in this release. If your embedding model does not make 768 values, nothing breaks: search and indexing
 keep using the stored documents, as before, until you set `Modules:AI:EmbeddingDimensions` to the
 model's length and restart. That is enough, because the copy at start takes the stored documents of
-that length. Index a type again only if you changed the model. See
+that length. Index a type again only if you changed the model, with `POST /api/ai/reindex`, which walks the
+entries of a type or of the tenant in the background and keeps its jobs in `mt_doc_ai_reindex_jobs`
+(`migrations/6.0.0/ai-reindex-jobs.sql`, made by `db-migrate`). See
 [Semantic search in the database](deploy-in-production.md#semantic-search-in-the-database).
 
 **A step that resumes on a callback needs an https URL

@@ -48,6 +48,7 @@
     "Numbering/NumberingRuleTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "OwnerHiddenSurfaceTests.cs": "raises a field's sensitivity, which queues a field change job through the process-wide JobQueues static, which every host start overwrites",
     "ReferenceSystemTests.cs": "queues rollup drain jobs through the process-wide JobQueues static, which every host start overwrites",
+    "ReindexEndpointTests.cs": "queues the reindex job command through the process-wide JobQueues static, which every host start overwrites",
     "RollupBackfillTests.cs": "queues rollup drain and field change jobs through the process-wide JobQueues static, which every host start overwrites",
     "RollupDefinitionTests.cs": "queues rollup drain and recompute jobs through the process-wide JobQueues static, which every host start overwrites",
     "RollupReadTests.cs": "queues rollup drain jobs through the process-wide JobQueues static, which every host start overwrites",
