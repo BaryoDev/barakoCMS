@@ -10,9 +10,9 @@ namespace barakoCMS.Features.Workflows;
 /// What the user saving a workflow must hold for the content actions it carries.
 /// </summary>
 /// <remarks>
-/// CreateContent, CreateEntry, CreateTask, UpdateField and Transition run as the system, with the permission checks skipped. Saving a
+/// CreateContent, CreateEntry, CreateTask, Decision, UpdateField and Transition run as the system, with the permission checks skipped. Saving a
 /// workflow is the one moment a person chooses what they do, so that person is asked then: they
-/// need create on each type a CreateContent, CreateEntry or CreateTask action names, update on each type an
+/// need create on each type a CreateContent, CreateEntry, CreateTask or Decision action names, update on each type an
 /// UpdateField action writes, and the transition right on each type
 /// and transition a Transition action names. Without this, the ManageWorkflows capability would be
 /// a way to write and move entries a role was never given. Actions inside a Conditional's branches
@@ -24,8 +24,6 @@ namespace barakoCMS.Features.Workflows;
 /// </remarks>
 internal static class WorkflowSaveRights
 {
-    private static readonly string[] Branches = ["ThenActions", "ElseActions", "OnTimeout"];
-
     /// <summary>The rights the user lacks, each said in a sentence. Empty when they hold them all.</summary>
     /// <param name="whole">
     /// Every workflow the tenant will hold once this is saved, for a ForEach whose target is saved
@@ -401,6 +399,12 @@ internal static class WorkflowSaveRights
                 var created = action.Parameters.TryGetValue("ContentType", out var named) ? named.Trim() : "Task";
                 yield return (created, "create", $"You cannot create '{created}' entries, so you cannot save a workflow that does.");
             }
+            else if (string.Equals(action.Type, "Decision", StringComparison.OrdinalIgnoreCase))
+            {
+                // The step makes a task entry of TaskType, "Task" when none is named, as CreateTask does.
+                var made = action.Parameters.TryGetValue("TaskType", out var taskType) ? taskType.Trim() : "Task";
+                yield return (made, "create", $"You cannot create '{made}' entries, so you cannot save a workflow that does.");
+            }
             else if (string.Equals(action.Type, "UpdateField", StringComparison.OrdinalIgnoreCase))
             {
                 foreach (var need in UpdateNeeds(workflow, action, type)) yield return need;
@@ -460,14 +464,11 @@ internal static class WorkflowSaveRights
     internal static IEnumerable<WorkflowAction> Expand(WorkflowAction action)
     {
         yield return action;
-        if (!string.Equals(action.Type, "Conditional", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(action.Type, "Request", StringComparison.OrdinalIgnoreCase)
-            && !Callbacks.CallbackAttempts.NamesResumeOn(action.Type, action.Parameters)) yield break;
+        if (!BranchParameters.Carries(action.Type)) yield break;
 
         foreach (var (name, json) in action.Parameters)
         {
-            if (!Branches.Contains(name, StringComparer.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(json)) continue;
+            if (!BranchParameters.IsWalked(action.Type, name) || string.IsNullOrWhiteSpace(json)) continue;
             foreach (var child in Children(json))
                 foreach (var each in Expand(child)) yield return each;
         }

@@ -51,6 +51,11 @@ internal sealed class ListModulesRequest : ListRequest;
 /// The console screens the module declared and core accepted, and only those whose capability the
 /// caller holds, ordered by their declared position. Empty when the module is not enabled or declares none.
 /// </param>
+/// <param name="ConsoleRoutePrefix">
+/// The path prefix every route and action of the module's screens sits at or under, such as
+/// <c>/api/feature-flags</c>, so a console can scope a screen's actions to the module's own routes.
+/// Null when the module declares none or the caller sees none of its screens.
+/// </param>
 internal sealed record ModuleSummary(
     string Name,
     int ContractVersion,
@@ -63,7 +68,8 @@ internal sealed record ModuleSummary(
     string? Description = null,
     string? Glyph = null,
     IReadOnlyList<ModuleCardSummary>? Cards = null,
-    IReadOnlyList<ModuleScreenSummary>? Screens = null)
+    IReadOnlyList<ModuleScreenSummary>? Screens = null,
+    string? ConsoleRoutePrefix = null)
 {
     public IReadOnlyList<ModuleCardSummary> Cards { get; init; } = Cards ?? [];
 

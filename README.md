@@ -398,7 +398,7 @@ Full docs at **<https://barakocms.com/docs/>**: getting started, guides, module 
 reference, and architecture. Changelog: [CHANGELOG.md](CHANGELOG.md).
 
 In this repo: [configuration reference](docs/configuration.md) (every key, its default and bounds), [versioning](docs/versioning.md) (what a patch, a minor and a major may change, and which check holds each rule), [troubleshooting](docs/troubleshooting.md) (each message the API or compose refuses to start with, why, and the fix), [your first module](docs/your-first-module.md) (from a fresh clone to a module with a
-lifecycle hook, an endpoint and passing tests), [delivering a client project](docs/delivering-a-client-project.md) (the whole path from
+lifecycle hook, an endpoint and passing tests), [a service, a workflow step or a module](docs/service-workflow-or-module.md) (which to use, and `dotnet new barakocms-service`), [delivering a client project](docs/delivering-a-client-project.md) (the whole path from
 a clean machine to handover, and what is not solved yet),
 [the public delivery API](docs/delivery-api.md) (pagination, the `filter[field][op]`
 syntax, sorting, resolving references), [collections filled from outside](docs/collection-syncs.md)

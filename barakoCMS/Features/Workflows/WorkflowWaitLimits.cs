@@ -26,6 +26,10 @@ internal static class WorkflowWaitLimits
     /// </summary>
     public const int MaxSignalFanOut = 50;
 
+    /// <summary>What a step that would pass the bound is told.</summary>
+    public static string AtTheBound(int limit) =>
+        $"This tenant already has {limit} runs waiting, the most it may have, so this step did not wait.";
+
     /// <summary>The setting, or the default when it is missing or not between 1 and 100000.</summary>
     public static int MaxWaitingRuns(Microsoft.Extensions.Configuration.IConfiguration? config)
     {

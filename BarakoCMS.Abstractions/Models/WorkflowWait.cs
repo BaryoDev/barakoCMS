@@ -65,9 +65,30 @@ public sealed class WorkflowWait
 
     /// <summary>
     /// For a <see cref="CallbackKind"/> wait, the values read from the callback's body, by output name,
-    /// kept until the step records its outcome. Null for every other wait. Never served over the API.
+    /// kept until the step records its outcome. For a Decision wait, the option the answer chose
+    /// (<c>option</c>) and the user who answered (<c>by</c>), kept for good. Null for every other wait.
+    /// Never served over the API, apart from the option of a Decision, which is served as <c>answer</c>.
     /// </summary>
     public Dictionary<string, string>? Received { get; set; }
+
+    /// <summary>
+    /// For a Decision wait, who may answer it, resolved when the step began: <c>user:</c> and a user id,
+    /// or <c>role:</c> and a role id. Null for every other wait. Never served over the API.
+    /// </summary>
+    public string? Assignee { get; set; }
+
+    /// <summary>
+    /// For a Decision wait, a value made for this park and no other, so an answer authorised against one
+    /// park cannot resume the same step parked again after a retry. Null for every other wait. Never
+    /// served over the API.
+    /// </summary>
+    public string? Nonce { get; set; }
+
+    /// <summary>
+    /// For a Decision wait, the title of the decision with its placeholders filled, as the list shows it.
+    /// Null for every other wait. Plain text: core never renders it as HTML.
+    /// </summary>
+    public string? Title { get; set; }
 }
 
 /// <summary>Why a parked step was resumed.</summary>

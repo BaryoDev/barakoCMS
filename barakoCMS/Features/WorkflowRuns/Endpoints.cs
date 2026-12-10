@@ -251,6 +251,12 @@ internal sealed class WaitResponse
     /// <summary>When the wait ended. Null while it is open.</summary>
     public DateTimeOffset? ResumedAt { get; init; }
 
+    /// <summary>
+    /// For a Decision that was answered, the id of the option chosen. Never the user who chose it.
+    /// Null for every other wait.
+    /// </summary>
+    public string? Answer { get; init; }
+
     public static WaitResponse From(WorkflowWait w) => new()
     {
         Kind = w.Kind,
@@ -260,6 +266,9 @@ internal sealed class WaitResponse
         ParkedAt = w.ParkedAt,
         ResumedBy = w.ResumedBy?.ToString(),
         ResumedAt = w.ResumedAt,
+        Answer = w.Kind == barakoCMS.Features.Workflows.Decisions.DecisionTasks.Kind && w.ResumedBy == WorkflowResume.ConditionMet
+            ? w.Received?.GetValueOrDefault(barakoCMS.Features.Workflows.Decisions.DecisionTasks.OptionKey)
+            : null,
     };
 }
 
@@ -892,7 +901,8 @@ internal sealed class RetryAttemptEndpoint(
         // resumed by a deadline that has already passed, and fail at once with the same reason.
         // A retried Request that waited for a callback sends again and mints a new address, which voids the
         // old one. Left as it was, the step would be called as already resumed and not send.
-        if (string.Equals(attempt.ActionType, "Wait", StringComparison.Ordinal)
+        // A retried Decision opens its task again with a new deadline, for the same reason.
+        if (attempt.ActionType is "Wait" or "Decision"
             || attempt.Wait is { Kind: WorkflowWait.CallbackKind }) attempt.Wait = null;
 
         attempt.Retryable = null;

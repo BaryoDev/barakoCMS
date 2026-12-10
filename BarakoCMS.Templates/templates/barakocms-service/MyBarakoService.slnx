@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/MyBarakoService/MyBarakoService.csproj" />
+  <Project Path="tests/MyBarakoService.Tests/MyBarakoService.Tests.csproj" />
+</Solution>

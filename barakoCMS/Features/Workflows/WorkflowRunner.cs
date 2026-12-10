@@ -938,7 +938,7 @@ internal sealed class WorkflowRunner(
         return waiting < limit
             ? outcome
             : new Outcome(AttemptStatus.Failed,
-                $"This tenant already has {limit} runs waiting, the most it may have, so this step did not wait.",
+                WorkflowWaitLimits.AtTheBound(limit),
                 outcome.ElapsedMs, Retryable: true);
     }
 
@@ -1458,6 +1458,9 @@ internal sealed class WorkflowRunner(
             Expect = asked.Expect,
             Description = description,
             Deadline = asked.Deadline,
+            Assignee = asked.Assignee,
+            Nonce = asked.Nonce,
+            Title = asked.Title,
         });
     }
 

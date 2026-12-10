@@ -85,6 +85,22 @@ internal sealed partial class ModuleCatalogue
         TotalsFields = (screen.TotalsFields ?? []).ToArray(),
     };
 
+    /// <summary>
+    /// The prefix the module declares if it passes, read without a warning (the screens' own pass
+    /// reports a bad one) and without letting a module that throws from the getter fail the catalogue.
+    /// </summary>
+    private static string? DeclaredPrefix(IBarakoModule module)
+    {
+        try
+        {
+            return ValidPrefix(module.ConsoleRoutePrefix, string.Empty, null);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static string? ValidPrefix(string? prefix, string moduleName, Action<string>? warn)
     {
         if (prefix is null)

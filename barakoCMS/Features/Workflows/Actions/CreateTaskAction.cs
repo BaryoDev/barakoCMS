@@ -69,15 +69,16 @@ internal class CreateTaskAction : IWorkflowAction
     private async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, Guid? runAs, CancellationToken ct)
     {
         var contentType = parameters.GetValueOrDefault("ContentType", "Task");
-        var contentId = ResolveId(parameters);
+        var contentId = TaskEntries.IdFor(parameters);
         var runId = Guid.TryParse(parameters.GetValueOrDefault("RunId"), out var parsedRun) ? parsedRun : (Guid?)null;
 
-        if (await RerunOutcomeAsync(contentId, contentType, runId, parameters, ct) is { } rerun)
-            return rerun;
+        var (earlier, _) = await TaskEntries.FindAsync(_session, contentId, contentType, runId, parameters, ct);
+        if (earlier != TaskEntries.Found.None)
+            return earlier == TaskEntries.Found.Own ? WorkflowActionResult.Success() : TaskEntries.NotOurs();
 
         var copied = parameters.Keys.Where(k => k.StartsWith("Data.")).Select(k => k.Substring(5)).ToList();
 
-        var (definition, typeRefusal) = await ReadTypeAsync(contentType, copied, ct);
+        var (definition, typeRefusal) = await TaskEntries.ReadTypeAsync(_session, _configuration, contentType, copied, ct);
         if (typeRefusal is not null)
             return WorkflowActionResult.PermanentFailure(typeRefusal);
 
@@ -120,110 +121,7 @@ internal class CreateTaskAction : IWorkflowAction
             null,
             barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow);
 
-        return await WriteAsync(created, contentType, content.Id, runId, ct);
-    }
-
-    /// <summary>Writes the task and commits it. A uniqueness refusal is permanent; a collision on the id means another node ran this attempt.</summary>
-    private async Task<WorkflowActionResult> WriteAsync(
-        barakoCMS.Events.ContentCreated created, string contentType, Guid sourceId, Guid? runId, CancellationToken ct)
-    {
-        barakoCMS.Models.Content newContent;
-        try
-        {
-            newContent = await _contentWriter.CreateAsync(created, ct);
-        }
-        catch (ContentUniquenessException refused) when (!refused.IsInProgress)
-        {
-            // Nothing was staged. The same values are refused the same way on a retry, and the text
-            // names the rule and the type and nothing else, so it is safe on the run.
-            return WorkflowActionResult.PermanentFailure($"The {contentType} entry was refused: {refused.Message}");
-        }
-
-        // On the document, as CreateContent does: ContentCreated is public API and has no place for it.
-        if (runId is { } run)
-        {
-            newContent.SourceRunId = run;
-            _session.Store(newContent);
-        }
-
-        try
-        {
-            await _session.SaveChangesAsync(ct);
-        }
-        catch (Marten.Exceptions.ExistingStreamIdCollisionException)
-        {
-            // Another node may have run this attempt first, in which case the next try finds its entry
-            // and reports it. A stream with no document holds the id the same way, and then it fails again.
-            return WorkflowActionResult.Failure("An entry or event stream with that id already exists.");
-        }
-
-        _logger.LogInformation(
-            "Created new {ContentType} with ID {ContentId} from workflow trigger on {SourceId}",
-            contentType, newContent.Id, sourceId);
-
-        return WorkflowActionResult.Success();
-    }
-
-    private static Guid ResolveId(Dictionary<string, string> parameters) =>
-        parameters.TryGetValue("IdempotencyKey", out var key) && !string.IsNullOrWhiteSpace(key)
-            ? DeterministicId.From(key)
-            : Guid.NewGuid();
-
-    /// <summary>
-    /// The outcome of a rerun of an attempt whose entry is already written under its id, or null when
-    /// there is no such entry and the step goes on to create it. Done only when the entry is a task of
-    /// this type that an earlier try of this step made in this run. An entry that is not is a permanent failure,
-    /// and is not reported as a task that was created.
-    /// </summary>
-    private async Task<WorkflowActionResult?> RerunOutcomeAsync(
-        Guid contentId, string contentType, Guid? runId, Dictionary<string, string> parameters, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(parameters.GetValueOrDefault("IdempotencyKey"))
-            || await _session.LoadAsync<barakoCMS.Models.Content>(contentId, ct) is not { } existing)
-            return null;
-
-        return barakoCMS.Core.ContentTypeName.Same(existing.ContentType, contentType) && existing.SourceRunId == runId
-            ? WorkflowActionResult.Success()
-            : WorkflowActionResult.PermanentFailure("An entry with that id exists and was not made by this action.");
-    }
-
-    /// <summary>
-    /// Reads the type this action writes and returns the refusal, or null. This action writes without
-    /// the validator, so it reads the type with the validator's lookup: a type the account owns counts
-    /// as defined, and its fields are the ones checked here and in <see cref="ReadJsonFields"/>. The
-    /// type is read only when the rule is on or a field is copied.
-    /// </summary>
-    private async Task<(barakoCMS.Models.ContentTypeDefinition? Definition, string? Refusal)> ReadTypeAsync(
-        string contentType, List<string> copied, CancellationToken ct)
-    {
-        var requireDefined = barakoCMS.Core.Validation.RequiredContentType.IsOn(_configuration);
-        if (!requireDefined && copied.Count == 0)
-            return (null, null);
-
-        barakoCMS.Models.ContentTypeDefinition? definition;
-        try
-        {
-            definition = await barakoCMS.Infrastructure.Services.AccountContentTypes.ResolveAsync(_session, contentType, ct);
-        }
-        catch (barakoCMS.Core.AmbiguousContentTypeException)
-        {
-            // A retry finds the same two spellings, so this fails once rather than five times.
-            return (null, barakoCMS.Core.Validation.RequiredContentType.Ambiguous(contentType));
-        }
-
-        if (requireDefined && definition is null)
-            return (null, barakoCMS.Core.Validation.RequiredContentType.Refusal(contentType));
-
-        // A parameter is text and an inline image is an object checked byte by byte, so no value
-        // this action can be given is one.
-        var image = definition?.Fields.FirstOrDefault(f =>
-            f is not null
-            && barakoCMS.Core.Validation.InlineImageFields.Is(f.Type)
-            && copied.Contains(f.Name, StringComparer.OrdinalIgnoreCase));
-        if (image is not null)
-            return (definition, $"Field '{image.Name}' holds an inline image, which this action cannot set.");
-
-        return (definition, null);
+        return await TaskEntries.WriteAsync(_contentWriter, _session, _logger, created, contentType, content.Id, runId, ct);
     }
 
     /// <summary>

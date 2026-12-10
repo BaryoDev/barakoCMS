@@ -304,6 +304,11 @@ does not show that another screen exists. A field `Type` is returned in the fiel
 spelling (`Integer` comes back as `int`). The answer carries `chartType`, `xField`, `series` and
 `totalsFields` on every screen: null and empty lists for a kind that does not use them. Adding the
 members, the kinds and the chart and table parameters does not move `ModuleContract.Version`.
+Each module in the answer also has `consoleRoutePrefix`, the `ConsoleRoutePrefix` the module declared
+(`/api/feature-flags` for Feature Flags), so a console can scope a screen's actions to the module's own
+routes instead of guessing from the first path. It is null when the module declares none, when the
+prefix broke the rules above, when the module is not enabled, and when the caller sees none of the
+module's screens. It is an added response field, so the HTTP contract numbers do not move.
 
 ```csharp
 public string? ConsoleRoutePrefix => "/api/reports";
@@ -698,7 +703,7 @@ public void ConfigureWorkflowActions(IModuleWorkflowActions actions)
 }
 ```
 
-The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`, `Wait`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
+The type starts with the module's `Name` and a dot (case sensitive) and has a name after the dot. It may not be one core owns (`Email`, `SMS`, `Webhook`, `CreateTask`, `UpdateField`, `Request`, `Conditional`, `ForEach`, `Wait`, `Decision`) or one any module already added. Any of those stops the host at startup with an error naming the module and the type. The class implements `IWorkflowAction`, which has one member to write, `RunAsync(parameters, content, ct)`; it has no default. It is created per run from the request's services, and its `[WorkflowActionMetadata]` is what `GET /api/workflows/actions` lists under the prefixed type. A workflow that names a type nobody added is refused with 400. A host older than 5.1 never calls `ConfigureWorkflowActions`.
 
 #### Workflow wait triggers
 

@@ -1,0 +1,1 @@
+- **Microsoft.Bcl.Cryptography 10.0.2 carried GHSA-jhxf-6qff-p2jg (High, denial of service).** Core and its modules get it through Microsoft.IdentityModel.Tokens; it is now pinned to 10.0.16, the fixed version.
