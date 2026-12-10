@@ -163,9 +163,16 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
         return parts;
     }
 
-    /// <summary>The case as it is stored and compared: the description trimmed, as the text check reads it.</summary>
+    /// <summary>The case as it is stored and compared: the description and the skipped names trimmed, as the text check reads them.</summary>
     private static TestCaseBody Normalised(TestCaseBody body) => new()
     {
-        Description = body.Description?.Trim(), Given = body.Given, When = body.When, Expect = body.Expect,
+        Description = body.Description?.Trim(), Given = body.Given, When = body.When, Expect = Normalised(body.Expect),
+    };
+
+    /// <summary>The expectation with each skipped action trimmed, since two names that differ by padding are one name.</summary>
+    private static TestCaseExpect? Normalised(TestCaseExpect? expect) => expect is null ? null : new TestCaseExpect
+    {
+        Emails = expect.Emails, Sms = expect.Sms, Requests = expect.Requests, Entries = expect.Entries, Runs = expect.Runs,
+        None = expect.None, Skipped = expect.Skipped?.Select(s => s?.Trim()).ToList(),
     };
 }

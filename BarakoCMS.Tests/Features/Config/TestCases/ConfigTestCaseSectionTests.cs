@@ -6,7 +6,9 @@ using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Config.Packages;
 using FluentAssertions;
 using Marten;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using static BarakoCMS.Tests.Features.Config.ConfigCallers;
 
 namespace BarakoCMS.Tests.Features.Config.TestCases;
@@ -155,9 +157,11 @@ public class ConfigTestCaseSectionTests
     [Fact]
     public async Task An_export_writes_the_cases_in_key_order_whatever_order_they_were_stored_in()
     {
-        var (_, client) = await NewTenantAsync();
-        (await ApplyAsync(client, Tests(("mid-case", ValidCase()), ("zeta-case", ValidCase()), ("alpha-case", ValidCase())))).Response
-            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var (tenant, client) = await NewTenantAsync();
+        foreach (var key in new[] { "zeta-case", "mid-case", "alpha-case" })
+        {
+            await _callers.StoreInTenantAsync(tenant, new ConfigTestCase { Id = Guid.NewGuid(), Key = key, Body = new TestCaseBody { Description = key } });
+        }
 
         var (_, export) = await ExportAsync(client, "tests");
 
@@ -391,5 +395,143 @@ public class ConfigTestCaseSectionTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
         (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be("package-saved");
+    }
+
+    [Theory]
+    [InlineData("1e400")]
+    [InlineData("-1e400")]
+    public async Task A_number_the_store_cannot_write_is_refused_on_plan_and_apply_and_not_answered_with_a_500(string number)
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var broken = JsonDocument.Parse("{" + Given.Replace("\"type\": \"ticket\"", "\"type\": \"ticket\", \"data\": { \"lines\": [ { \"price\": " + number + " } ] }")
+            + "," + When + "," + Expect + "}").RootElement.Clone();
+        var document = Tests((CaseKey, broken));
+
+        var (planned, plan) = await PlanAsync(client, document);
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        SectionErrors(plan).Should().ContainSingle().Which.Should()
+            .StartWith($"'{CaseKey}': given.entries[0].data.lines[0].price: ").And.Contain("too large");
+
+        var (applied, body) = await ApplyAsync(client, document);
+        applied.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        (await StoredAsync(tenant)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_number_the_store_cannot_write_is_refused_for_a_case_that_is_already_stored()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        (await ApplyAsync(client, Tests((CaseKey, ValidCase())))).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var broken = JsonDocument.Parse("{" + Given + "," + """ "when": { "event": "save", "entry": "t1", "data": { "price": 1e400 } } """ + "," + Expect + "}").RootElement.Clone();
+
+        var (planned, plan) = await PlanAsync(client, Tests((CaseKey, broken)));
+
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        SectionErrors(plan).Should().ContainSingle().Which.Should().StartWith($"'{CaseKey}': when.data.price: ");
+        (await StoredAsync(tenant)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_request_that_was_deleted_does_not_count_as_one_the_tenant_has()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        await _callers.StoreInTenantAsync(tenant,
+            new RequestDefinition { Id = Guid.NewGuid(), Name = "Old", Slug = "old-request", ConnectorSlug = "crm", DeletedAt = DateTime.UtcNow },
+            new RequestDefinition { Id = Guid.NewGuid(), Name = "Live", Slug = "live-request", ConnectorSlug = "crm" });
+        var json = """
+            { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ], "responses": { "old-request": { "status": 200 } } },
+              "when": { "event": "save", "entry": "t1" },
+              "expect": { "requests": [ { "request": "old-request" }, { "request": "live-request" } ] } }
+            """;
+
+        var (response, body) = await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(json).RootElement.Clone())));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        var errors = SectionErrors(body);
+        errors.Should().HaveCount(2);
+        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': given.responses.old-request: ") && e.Contains("deleted"));
+        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': expect.requests[0].request: ") && e.Contains("'old-request'"));
+        (await StoredAsync(tenant)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Removing_what_a_stored_case_names_leaves_the_case_and_the_tenants_own_export_is_then_refused_naming_both()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        await SeedWorkflowAndRequestAsync(tenant);
+        (await ApplyAsync(client, Tests((CaseKey, JsonDocument.Parse(NamingTenantThings).RootElement.Clone())))).Response
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var (_, whole) = await ExportAsync(client, "tests");
+        (await PlanAsync(client, whole)).Response.StatusCode.Should().Be(HttpStatusCode.OK, "the control: before the removal the export applies");
+
+        var removed = await client.DeleteAsync("/api/requests/notify-erp", Ct);
+        removed.StatusCode.Should().Be(HttpStatusCode.NoContent, await removed.Content.ReadAsStringAsync(Ct));
+
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Key.Should().Be(CaseKey, "removing the request does not touch the case");
+        var (_, export) = await ExportAsync(client, "tests");
+        export.GetProperty("tests").TryGetProperty(CaseKey, out _).Should().BeTrue();
+        var (planned, plan) = await PlanAsync(client, export);
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        var errors = SectionErrors(plan);
+        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': given.responses.notify-erp: ") && e.Contains("no request"));
+        errors.Should().Contain(e => e.StartsWith($"'{CaseKey}': expect.requests[0].request: ") && e.Contains("'notify-erp'"));
+        (await ApplyAsync(client, export)).Response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var (_, withoutCase) = await PlanAsync(client, new { version = 1, tests = new Dictionary<string, object>() });
+        Changes(withoutCase).Should().Equal($"tests/{CaseKey} destructive", "the case can still be removed");
+    }
+
+    [Fact]
+    public async Task The_skipped_names_of_a_case_are_stored_trimmed_and_a_second_plan_is_empty()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var json = """
+            { "given": { "entries": [ { "ref": "t1", "type": "ticket" } ] },
+              "when": { "event": "save", "entry": "t1" },
+              "expect": { "none": [ "sms" ], "skipped": [ "  payments-capture  " ] } }
+            """;
+        var document = Tests((CaseKey, JsonDocument.Parse(json).RootElement.Clone()));
+
+        (await ApplyAsync(client, document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await StoredAsync(tenant)).Should().ContainSingle().Which.Body.Expect!.Skipped.Should().Equal("payments-capture");
+        var (_, second) = await PlanAsync(client, document);
+        second.GetProperty("isEmpty").GetBoolean().Should().BeTrue(second.ToString());
+    }
+
+    [Fact]
+    public async Task The_bounds_come_from_the_settings_and_a_setting_changes_what_the_section_accepts()
+    {
+        var (tenant, _) = await NewTenantAsync();
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Config:Tests:MaxCasesStored"] = "2",
+            ["Config:Tests:MaxEntriesPerCase"] = "1",
+        }).Build();
+        var twoEntries = JsonDocument.Parse("""
+            { "given": { "entries": [ { "ref": "a1", "type": "ticket" }, { "ref": "a2", "type": "ticket" } ] },
+              "when": { "event": "save", "entry": "a1" }, "expect": { "none": [ "sms" ] } }
+            """).RootElement.Clone();
+        var oneEntry = Json(ValidCase());
+
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(tenant);
+        var provider = new TestCaseConfigProvider(session, settings);
+
+        var many = await provider.PlanAsync(
+            new Dictionary<string, JsonElement> { ["one"] = oneEntry, ["two"] = oneEntry, ["three"] = oneEntry }, ConfigCaller.System, Ct);
+        var wide = await provider.PlanAsync(new Dictionary<string, JsonElement> { ["one"] = twoEntries }, ConfigCaller.System, Ct);
+        var fine = await provider.PlanAsync(new Dictionary<string, JsonElement> { ["one"] = oneEntry, ["two"] = oneEntry }, ConfigCaller.System, Ct);
+
+        many.Errors.Should().ContainSingle().Which.Should().Contain("holds 3 cases").And.Contain("at most 2").And.Contain("Config:Tests:MaxCasesStored");
+        wide.Errors.Should().ContainSingle().Which.Should().Contain("given.entries").And.Contain("at most 1");
+        fine.Errors.Should().BeEmpty();
+        fine.Changes.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void The_host_runs_the_check_of_the_bounds_at_start()
+    {
+        _fixture.Services.GetServices<IHostedService>().OfType<ConfigTestOptionsCheck>().Should().ContainSingle();
     }
 }

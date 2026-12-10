@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -48,7 +49,7 @@ internal sealed class TestCaseLookups
             : await session.Query<WorkflowDefinition>().Where(w => workflowNames.Contains(w.Name)).Select(w => w.Name).ToListAsync(ct);
         var foundRequests = requestSlugs.Length == 0
             ? []
-            : await session.Query<RequestDefinition>().Where(r => requestSlugs.Contains(r.Slug)).Select(r => r.Slug).ToListAsync(ct);
+            : await session.Query<RequestDefinition>().Live().Where(r => requestSlugs.Contains(r.Slug)).Select(r => r.Slug).ToListAsync(ct);
 
         return new TestCaseLookups(
             foundTypes, foundWorkflows.ToHashSet(StringComparer.Ordinal), foundRequests.ToHashSet(StringComparer.Ordinal));

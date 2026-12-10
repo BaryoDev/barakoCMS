@@ -96,8 +96,7 @@ internal sealed class TestCaseExpect
     public List<string?>? None { get; set; }
 
     /// <summary>
-    /// Module actions the case lets be skipped. An action that is not safe in a test run fails the
-    /// case unless it is listed here.
+    /// Module actions the case lets be skipped when cases run.
     /// </summary>
     public List<string?>? Skipped { get; set; }
 }

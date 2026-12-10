@@ -355,8 +355,8 @@ public class TestCaseRulesTests
 
         Check(body, options: Options(entries: 3)).Should().BeEmpty("three entries sit at the bound");
         var over = Check(body, options: Options(entries: 2));
-        over.Should().NotBeEmpty();
-        over[0].Should().StartWith($"'{Key}': given.entries: ").And.Contain("at most 2").And.Contain("gives 3");
+        over.Should().ContainSingle("the parts that name the entries are not refused for them").Which
+            .Should().StartWith($"'{Key}': given.entries: ").And.Contain("at most 2").And.Contain("gives 3");
     }
 
     [Fact]
@@ -382,5 +382,77 @@ public class TestCaseRulesTests
 
         errors.Should().ContainSingle();
         errors[0].Should().Contain("'gh?ost'").And.NotContain("\u202E");
+    }
+
+    [Fact]
+    public void An_expected_email_has_to_be_there_and_say_what_to_match_in_plain_text()
+    {
+        var nothing = Valid();
+        nothing.Expect!.Emails = [null];
+        var empty = Valid();
+        empty.Expect!.Emails = [new ExpectedEmail()];
+        var control = Valid();
+        control.Expect!.Emails = [new ExpectedEmail { To = "a@example.com", Subject = "Invoice\napproved" }];
+        var blank = Valid();
+        blank.Expect!.Emails = [new ExpectedEmail { BodyContains = "   " }];
+        var alone = Valid();
+        alone.Expect!.Emails = [new ExpectedEmail { BodyContains = "120" }];
+
+        Refused(Check(nothing), "expect.emails[0]", "is empty");
+        Refused(Check(empty), "expect.emails[0]", "to, subject, bodyContains");
+        Refused(Check(control), "expect.emails[0].subject", "no control");
+        Refused(Check(blank), "expect.emails[0].bodyContains", "1 to 200");
+        Check(alone).Should().BeEmpty("one thing to match is enough");
+    }
+
+    [Fact]
+    public void An_expected_sms_has_to_be_there_and_say_what_to_match_in_plain_text()
+    {
+        var nothing = Valid();
+        nothing.Expect!.Sms = [null];
+        var empty = Valid();
+        empty.Expect!.Sms = [new ExpectedSms()];
+        var control = Valid();
+        control.Expect!.Sms = [new ExpectedSms { To = "+1555\u202E0100" }];
+
+        Refused(Check(nothing), "expect.sms[0]", "is empty");
+        Refused(Check(empty), "expect.sms[0]", "to, bodyContains");
+        Refused(Check(control), "expect.sms[0].to", "no control");
+    }
+
+    [Fact]
+    public void A_case_whose_only_expectation_is_an_empty_item_is_refused_for_the_item()
+    {
+        var body = Valid();
+        body.Expect = new TestCaseExpect { Emails = [null] };
+
+        Refused(Check(body), "expect.emails[0]", "is empty");
+    }
+
+    [Fact]
+    public void The_text_an_expected_request_matches_on_is_plain_text()
+    {
+        var body = Valid();
+        body.Expect!.Requests = [new ExpectedRequest { Request = "notify-erp", BodyContains = "a\u200Bb" }];
+
+        Refused(Check(body), "expect.requests[0].bodyContains", "no control");
+    }
+
+    [Fact]
+    public void A_number_the_store_cannot_write_back_is_refused_at_any_depth_and_names_the_field()
+    {
+        var given = Valid();
+        given.Given!.Entries![0]!.Data = new() { ["total"] = double.PositiveInfinity };
+        var nested = Valid();
+        nested.When!.Data = new() { ["lines"] = new List<object> { 1L, new Dictionary<string, object> { ["price"] = double.NegativeInfinity } } };
+        var blank = Valid();
+        blank.When!.Data = new() { [" "] = 1L };
+        var fine = Valid();
+        fine.When!.Data = new() { ["big"] = 1e300, ["money"] = 12.5m, ["text"] = "x", ["none"] = null! };
+
+        Refused(Check(given), "given.entries[0].data.total", "too large");
+        Refused(Check(nested), "when.data.lines[1].price", "too large");
+        Refused(Check(blank), "when.data", "blank field name");
+        Check(fine).Should().BeEmpty("a finite number is stored as it is");
     }
 }

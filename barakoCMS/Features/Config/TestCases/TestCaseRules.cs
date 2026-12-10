@@ -82,10 +82,7 @@ internal sealed class TestCaseRules
 
     private void CheckDescription(string? description)
     {
-        if (description is not null && !ScreenShape.IsPlainText(description, TextLength))
-        {
-            Add("description", $"has to be 1 to {TextLength} characters with no control or format characters.");
-        }
+        CheckText("description", description);
     }
 
     private void CheckGiven(TestCaseGiven? given)
@@ -99,6 +96,7 @@ internal sealed class TestCaseRules
         if (entries.Count > _options.MaxEntriesPerCase)
         {
             Add("given.entries", $"a case gives at most {_options.MaxEntriesPerCase} entries, and this one gives {entries.Count}.");
+            NoteRefs(entries);
             return;
         }
 
@@ -112,6 +110,18 @@ internal sealed class TestCaseRules
             foreach (var (slug, response) in responses)
             {
                 CheckResponse(slug, response);
+            }
+        }
+    }
+
+    /// <summary>Takes the refs of entries that are not checked, so the parts that name them do not add errors of their own.</summary>
+    private void NoteRefs(List<TestCaseEntry?> entries)
+    {
+        foreach (var entry in entries)
+        {
+            if (entry?.Ref is { } name && IsKey(name))
+            {
+                _refs.TryAdd(name, string.Empty);
             }
         }
     }
@@ -136,6 +146,42 @@ internal sealed class TestCaseRules
 
         CheckState(type, entry.State, $"{path}.state");
         CheckStatus(entry.Status, $"{path}.status");
+        CheckData(entry.Data, $"{path}.data");
+    }
+
+    /// <summary>A number the store cannot write back, or a blank name, anywhere in a bag of data.</summary>
+    private void CheckData(Dictionary<string, object>? data, string path)
+    {
+        foreach (var (name, value) in data ?? [])
+        {
+            var field = $"{path}.{ScreenShape.Quote(name)}";
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                Add(path, "has a blank field name.");
+            }
+
+            CheckDataValue(value, field);
+        }
+    }
+
+    private void CheckDataValue(object? value, string field)
+    {
+        switch (value)
+        {
+            case double d when !double.IsFinite(d):
+                Add(field, "is a number too large to store.");
+                break;
+            case Dictionary<string, object> map:
+                CheckData(map, field);
+                break;
+            case List<object> list:
+                for (var i = 0; i < list.Count; i++)
+                {
+                    CheckDataValue(list[i], $"{field}[{i}]");
+                }
+
+                break;
+        }
     }
 
     private void CheckResponse(string slug, TestCaseResponse? response)
@@ -143,7 +189,7 @@ internal sealed class TestCaseRules
         var path = $"given.responses.{ScreenShape.Quote(slug)}";
         if (!_lookups.HasRequest(slug))
         {
-            Add(path, "no request with this slug exists in this tenant.");
+            Add(path, "no request with this slug exists in this tenant, or it is deleted.");
         }
 
         if (response?.Status is not { } status || status < 100 || status > 599)
@@ -180,6 +226,8 @@ internal sealed class TestCaseRules
         {
             _refs[when.Entry] = created.Name;
         }
+
+        CheckData(when.Data, "when.data");
     }
 
     private void CheckExpect(TestCaseExpect? expect)
@@ -190,6 +238,8 @@ internal sealed class TestCaseRules
             return;
         }
 
+        CheckEmails(expect.Emails);
+        CheckSms(expect.Sms);
         CheckRequests(expect.Requests);
         CheckEntries(expect.Entries);
         CheckRuns(expect.Runs);
@@ -200,6 +250,58 @@ internal sealed class TestCaseRules
     private static bool Expects(TestCaseExpect expect) =>
         expect.Emails is { Count: > 0 } || expect.Sms is { Count: > 0 } || expect.Requests is { Count: > 0 }
         || expect.Entries is { Count: > 0 } || expect.Runs is { Count: > 0 } || expect.None is { Count: > 0 };
+
+    private void CheckEmails(List<ExpectedEmail?>? emails)
+    {
+        for (var i = 0; i < (emails?.Count ?? 0); i++)
+        {
+            var path = $"expect.emails[{i}]";
+            if (emails![i] is not { } expected)
+            {
+                Add(path, "is empty.");
+                continue;
+            }
+
+            CheckMatch(path, ("to", expected.To), ("subject", expected.Subject), ("bodyContains", expected.BodyContains));
+        }
+    }
+
+    private void CheckSms(List<ExpectedSms?>? messages)
+    {
+        for (var i = 0; i < (messages?.Count ?? 0); i++)
+        {
+            var path = $"expect.sms[{i}]";
+            if (messages![i] is not { } expected)
+            {
+                Add(path, "is empty.");
+                continue;
+            }
+
+            CheckMatch(path, ("to", expected.To), ("bodyContains", expected.BodyContains));
+        }
+    }
+
+    /// <summary>What a message is matched on: each part that is given is plain text, and at least one is given.</summary>
+    private void CheckMatch(string path, params (string Field, string? Value)[] parts)
+    {
+        if (parts.All(p => p.Value is null))
+        {
+            Add(path, $"has to say what to match: {string.Join(", ", parts.Select(p => p.Field))}.");
+        }
+
+        foreach (var (field, value) in parts)
+        {
+            CheckText($"{path}.{field}", value);
+        }
+    }
+
+    private void CheckText(string field, string? value)
+    {
+        if (value is not null && !ScreenShape.IsPlainText(value, TextLength))
+        {
+            Add(field, $"has to be 1 to {TextLength} characters with no control or format characters.");
+        }
+    }
 
     private void CheckRequests(List<ExpectedRequest?>? requests)
     {
@@ -214,13 +316,15 @@ internal sealed class TestCaseRules
 
             if (expected.Request is null || !_lookups.HasRequest(expected.Request))
             {
-                Add($"{path}.request", $"no request '{ScreenShape.Quote(expected.Request)}' exists in this tenant.");
+                Add($"{path}.request", $"no request '{ScreenShape.Quote(expected.Request)}' exists in this tenant, or it is deleted.");
             }
 
             if (expected.Method is not null && !RequestRules.Methods.Contains(expected.Method.ToUpperInvariant()))
             {
                 Add($"{path}.method", $"has to be one of: {string.Join(", ", RequestRules.Methods)}.");
             }
+
+            CheckText($"{path}.bodyContains", expected.BodyContains);
         }
     }
 
