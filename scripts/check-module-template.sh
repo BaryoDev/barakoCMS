@@ -2,7 +2,7 @@
 # Proves the module and service templates from the outside: packs core, BarakoCMS.Testing and
 # BarakoCMS.Templates into a local feed, installs the templates from that feed, creates a module with
 # the first, builds it and runs its tests against the packages in the feed, then creates a service
-# with the second, builds it and runs its tests.
+# with the second, builds it, runs its tests and starts it without its secret to see it refuse.
 #
 #   scripts/check-module-template.sh [work-dir]
 #
@@ -150,3 +150,20 @@ dotnet restore
 dotnet build --no-restore --configuration Release
 dotnet test --project "tests/$SERVICE.Tests/$SERVICE.Tests.csproj" --no-build --configuration Release
 echo "Generated service builds and passes its tests."
+
+# The generated tests prove that AddServiceOptions refuses a missing secret. This proves that the
+# generated Program.cs still calls it: the built service is started with an empty secret and has to
+# stop, naming the setting. The options are checked before the listener opens, so this needs no
+# database and no free port. The name is checked as well as the exit code, because a service that
+# starts is stopped by the limit, and that is a failure exit too.
+limit=""
+! command -v timeout > /dev/null || limit="timeout 60"
+start_rc=0
+start_output=$(BarakoService__Secret= BarakoService__Tenant=default ASPNETCORE_URLS=http://127.0.0.1:0 \
+  $limit dotnet run --no-build --no-launch-profile --configuration Release --project "src/$SERVICE" 2>&1) || start_rc=$?
+if [ "$start_rc" -eq 0 ] || ! grep -q 'BarakoService:Secret' <<< "$start_output"; then
+  echo "::error::The generated service did not refuse to start without BarakoService:Secret (exit $start_rc). Its output ended:"
+  tail -n 20 <<< "$start_output"
+  exit 1
+fi
+echo "Generated service refuses to start without its secret."
