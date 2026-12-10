@@ -276,6 +276,35 @@ internal sealed partial class VectorSql
         $"SELECT CAST(CAST(EXISTS (SELECT 1 FROM {Table} WHERE tenant_id = ? AND content_type = ? AND model = ?) AS integer) AS text) "
         + $"|| ',' || CAST(CAST(EXISTS (SELECT 1 FROM {Documents} WHERE tenant_id = ? AND data ->> 'ContentType' = ?) AS integer) AS text)";
 
+    /// <summary>
+    /// What the table holds for one type, per model, counting only entries that are Published and Public now, as one
+    /// text value per model: <c>count|changed|oldest|newest|model</c>. <c>changed</c> counts the entries edited after
+    /// their vector was written, and the times are UTC. Parameters, in order: tenant, type, published status, public
+    /// sensitivity.
+    /// </summary>
+    public string IndexStatus =>
+        $"SELECT CAST(count(*) AS text) || '|' || CAST(count(*) FILTER (WHERE CAST(c.data ->> 'UpdatedAt' AS timestamptz) > e.updated_at) AS text) "
+        + $"|| '|' || {Stamp("min(e.updated_at)")} || '|' || {Stamp("max(e.updated_at)")} || '|' || e.model "
+        + $"FROM {Table} e JOIN {Contents} c ON c.tenant_id = e.tenant_id AND c.id = e.id "
+        + "WHERE e.tenant_id = ? AND e.content_type = ? AND c.data ->> 'ContentType' = e.content_type "
+        + "AND CAST(c.data ->> 'Status' AS integer) = ? AND CAST(c.data ->> 'Sensitivity' AS integer) = ? "
+        + "GROUP BY e.model ORDER BY e.model";
+
+    /// <summary>
+    /// The same as <see cref="IndexStatus"/> for the stored embedding documents, which carry no model, as one text
+    /// value: <c>count|changed|oldest|newest</c>. Parameters, in order: tenant, type, published status, public sensitivity.
+    /// </summary>
+    public string DocumentStatus =>
+        "SELECT CAST(count(*) AS text) "
+        + $"|| '|' || CAST(count(*) FILTER (WHERE CAST(c.data ->> 'UpdatedAt' AS timestamptz) > CAST(d.data ->> 'UpdatedAt' AS timestamptz)) AS text) "
+        + $"|| '|' || {Stamp("min(CAST(d.data ->> 'UpdatedAt' AS timestamptz))")} || '|' || {Stamp("max(CAST(d.data ->> 'UpdatedAt' AS timestamptz))")} "
+        + $"FROM {Documents} d JOIN {Contents} c ON c.tenant_id = d.tenant_id AND c.id = d.id "
+        + "WHERE d.tenant_id = ? AND d.data ->> 'ContentType' = ? AND c.data ->> 'ContentType' = d.data ->> 'ContentType' "
+        + "AND CAST(c.data ->> 'Status' AS integer) = ? AND CAST(c.data ->> 'Sensitivity' AS integer) = ?";
+
+    private static string Stamp(string instant) =>
+        $"COALESCE(to_char({instant} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '')";
+
     // ---- values ----
 
     /// <summary>A vector as pgvector reads it, <c>[0.1,0.2]</c>, with a point for a decimal separator whatever the culture.</summary>

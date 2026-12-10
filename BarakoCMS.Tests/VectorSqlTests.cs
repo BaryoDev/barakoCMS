@@ -19,7 +19,7 @@ public class VectorSqlTests
     [
         sql.CreateTable, sql.CreateTypeIndex, sql.SyncTenantPolicy,
         sql.BackfillBatch, sql.Upsert, sql.Search(false), sql.Search(true), sql.HoldsVectors, sql.DocumentsExist,
-        sql.DocumentTenants, VectorSql.ReadColumnLength, VectorSql.ReadExtension,
+        sql.DocumentTenants, sql.IndexStatus, sql.DocumentStatus, VectorSql.ReadColumnLength, VectorSql.ReadExtension,
     ];
 
     [Theory]
@@ -117,6 +117,10 @@ public class VectorSqlTests
         sql.Search(false).Should().Contain("e.tenant_id = ?");
         sql.HoldsVectors.Should().Contain("tenant_id = ?");
         Regex.Matches(sql.HoldsVectors, @"tenant_id = \?").Should().HaveCount(2);
+        sql.IndexStatus.Should().Contain("e.tenant_id = ?").And.Contain("c.tenant_id = e.tenant_id", "the entry is joined in the same tenant");
+        sql.DocumentStatus.Should().Contain("d.tenant_id = ?").And.Contain("c.tenant_id = d.tenant_id");
+        Regex.Matches(sql.IndexStatus, @"\?").Should().HaveCount(4);
+        Regex.Matches(sql.DocumentStatus, @"\?").Should().HaveCount(4);
         sql.BackfillBatch.Should().Contain("e.tenant_id = ?");
         sql.BackfillBatch.Should().Contain("INSERT INTO public.barako_ai_embedding_vectors_768 (tenant_id");
     }

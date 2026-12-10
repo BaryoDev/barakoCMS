@@ -278,6 +278,8 @@ What is not in it, each counted in `notExported` or `redactedFields` with its re
   text, so the entry in the archive already holds what the vector came from, and indexing again on the
   target makes them. The manifest counts them under `notExported` as one source named
   `barako_ai_embedding_vectors_*`, over every dimension, and a host without the module counts none.
+- The AI module's reindex jobs (`ReindexJob`, kept in `mt_doc_ai_reindex_jobs`). A job is a record of one indexing run
+  over derived data, and indexing again on the target makes a new one. The manifest counts them under `notExported`.
 - The audit log, unless the request says `includeAudit`. It holds other people's addresses and actions, and
   its hash chain cannot be replayed on import. The export's own audit rows (`tenant.export.requested`,
   `.completed` or `.failed`, `.downloaded`) are always written, in the exported tenant's audit, with job id,

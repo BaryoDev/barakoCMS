@@ -26,6 +26,7 @@ public class ShippedMigrationTests
         "5.5.0/1270-external-auth-social-handoff",
         "6.0.0/import-stored-sheets",
         "6.0.0/import-jobs",
+        "6.0.0/ai-reindex-jobs",
     ];
 
     /// <summary>
@@ -162,6 +163,7 @@ public class ShippedMigrationTests
     private static IReadOnlyList<ShippedMigration> FirstParty() =>
         ShippedMigrations.Discover(
         [
+            new BarakoCMS.AI.AiModule(),
             new BarakoCMS.Files.FilesModule(),
             new BarakoCMS.ExternalAuth.ExternalAuthModule(),
             new BarakoCMS.Import.ImportModule(),
@@ -234,6 +236,7 @@ public class ShippedMigrationTests
     {
         IBarakoModule[] modules =
         [
+            new BarakoCMS.AI.AiModule(),
             new BarakoCMS.Files.FilesModule(),
             new BarakoCMS.ExternalAuth.ExternalAuthModule(),
             new BarakoCMS.Import.ImportModule(),
@@ -245,6 +248,7 @@ public class ShippedMigrationTests
 
         var owned = all.Where(m => m.Owner != ShippedMigrations.CoreOwner).Select(m => m.Key).ToList();
         owned.Should().Equal(
+            "AI/6.0.0/ai-reindex-jobs",
             "ExternalAuth/4.6.0/external-auth-identities",
             "ExternalAuth/4.8.0/external-auth-used-nonces",
             "ExternalAuth/5.1.0/915-external-auth-role-maps",
