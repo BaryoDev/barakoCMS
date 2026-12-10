@@ -387,6 +387,7 @@ internal sealed class ConnectorConfigProvider(
             {
                 Key = slug, Kind = ConfigChangeKind.Create, Desired = document,
                 Summary = $"create connector '{slug}' to {config.BaseUrl}",
+                Details = [$"sends to {config.BaseUrl}"],
             };
         }
 

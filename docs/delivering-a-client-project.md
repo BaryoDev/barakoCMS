@@ -322,6 +322,11 @@ configuration in that shape, which is how a model built by clicking becomes a fi
 example of a schema is [`examples/blog-starter`](../examples/blog-starter/), a real blog schema and
 a frontend that reads it.
 
+To hand the same setup to many tenants, give the document a `package` header (a name and a version)
+and install it with `POST /api/config/packages/install`. That applies it as `apply` does, in one
+transaction, and records which solution package and version the tenant runs. The plan has to be read
+first: install needs the hash the plan returned. See [solution-packages.md](solution-packages.md).
+
 Or build it in the admin under **Content Types**. The admin's field editor sets a field's
 sensitivity at the point the type is created.
 

@@ -774,12 +774,20 @@ public class CapabilityGateTests
         var export = await client.GetAsync("/api/config/export", TestContext.Current.CancellationToken);
         var plan = await client.SendAsync(Probe("POST", "/api/config/plan"), TestContext.Current.CancellationToken);
         var apply = await client.SendAsync(Probe("POST", "/api/config/apply"), TestContext.Current.CancellationToken);
+        var packages = await client.GetAsync("/api/config/packages", TestContext.Current.CancellationToken);
+        var packagePlan = await client.SendAsync(Probe("POST", "/api/config/packages/plan"), TestContext.Current.CancellationToken);
+        var packageInstall = await client.SendAsync(Probe("POST", "/api/config/packages/install"), TestContext.Current.CancellationToken);
+        var packageRemove = await client.SendAsync(Probe("DELETE", "/api/config/packages"), TestContext.Current.CancellationToken);
         var types = await client.GetAsync("/api/content-types", TestContext.Current.CancellationToken);
         var roles = await client.GetAsync("/api/roles", TestContext.Current.CancellationToken);
 
         export.StatusCode.Should().Be(HttpStatusCode.OK);
         plan.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         apply.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        packages.StatusCode.Should().Be(HttpStatusCode.OK, "the solution package routes are manage_config too");
+        packagePlan.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        packageInstall.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        packageRemove.StatusCode.Should().Be(HttpStatusCode.NoContent);
         types.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the schema routes are manage_content_types");
         roles.StatusCode.Should().Be(HttpStatusCode.Forbidden, "and the role routes manage_roles");
     }
@@ -1020,6 +1028,10 @@ public class CapabilityGateTests
         ("GET", "/api/config/export", HttpStatusCode.OK),
         ("POST", "/api/config/plan", HttpStatusCode.BadRequest),
         ("POST", "/api/config/apply", HttpStatusCode.BadRequest),
+        ("GET", "/api/config/packages", HttpStatusCode.OK),
+        ("POST", "/api/config/packages/plan", HttpStatusCode.BadRequest),
+        ("POST", "/api/config/packages/install", HttpStatusCode.BadRequest),
+        ("DELETE", "/api/config/packages", HttpStatusCode.NoContent),
     ];
 
     public static TheoryData<string, string, HttpStatusCode> RoutesMigratedLast()
