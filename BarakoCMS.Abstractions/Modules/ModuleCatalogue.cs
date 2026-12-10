@@ -74,6 +74,7 @@ internal sealed partial class ModuleCatalogue
                 Glyph = m.Glyph,
                 Cards = running.Contains(m) ? ValidateCards(m, warn) : [],
                 Screens = running.Contains(m) ? ValidateScreens(m, warn, canonicalFieldType) : [],
+                ConsoleRoutePrefix = running.Contains(m) ? DeclaredPrefix(m) : null,
             })
             .ToArray());
     }
@@ -242,4 +243,10 @@ internal sealed record ModuleCatalogueEntry(string Name, int ContractVersion, bo
 
     /// <summary><see cref="IBarakoModule.ConsoleScreens"/> after validation, empty when none pass.</summary>
     public IReadOnlyList<ModuleScreen> Screens { get; init; } = [];
+
+    /// <summary>
+    /// <see cref="IBarakoModule.ConsoleRoutePrefix"/> when the module is enabled and the prefix passes
+    /// the rules on it, otherwise null. The warning for a bad one comes with the screens.
+    /// </summary>
+    public string? ConsoleRoutePrefix { get; init; }
 }

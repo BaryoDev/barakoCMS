@@ -57,6 +57,53 @@ public class ModuleConsoleScreenTests
         warnings.Should().BeEmpty();
     }
 
+    private sealed class ThrowingPrefixModule : IBarakoModule
+    {
+        public string Name => "Reports";
+        public string? ConsoleRoutePrefix => throw new InvalidOperationException("no prefix today");
+    }
+
+    [Fact]
+    public void An_enabled_module_with_a_valid_prefix_reports_it_on_its_entry()
+    {
+        var entry = Build(new ScreenModule(Prefix, [], Good()), []);
+
+        entry.ConsoleRoutePrefix.Should().Be(Prefix);
+    }
+
+    [Fact]
+    public void A_disabled_module_reports_no_prefix_even_when_it_declares_a_valid_one()
+    {
+        var entry = Build(new ScreenModule(Prefix, [], Good()), [], enabled: false);
+
+        entry.Enabled.Should().BeFalse();
+        entry.ConsoleRoutePrefix.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("/api/auth/x")]
+    [InlineData("/API/Auth/x")]
+    [InlineData("reports")]
+    [InlineData("/reports")]
+    [InlineData("/api/")]
+    [InlineData("/api/reports?x=1")]
+    public void An_enabled_module_with_an_invalid_prefix_reports_null(string prefix)
+    {
+        var entry = Build(new ScreenModule(prefix, [], Good()), []);
+
+        entry.ConsoleRoutePrefix.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_module_whose_prefix_getter_throws_reports_null_and_the_catalogue_still_builds()
+    {
+        var module = new ThrowingPrefixModule();
+
+        var catalogue = ModuleCatalogue.Of([module], [module], null, FieldTypeRegistry.CanonicalName);
+
+        catalogue.Entries.Should().ContainSingle().Which.ConsoleRoutePrefix.Should().BeNull();
+    }
+
     [Fact]
     public void A_null_list_is_treated_as_none()
     {
