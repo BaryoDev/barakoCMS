@@ -113,7 +113,7 @@ public class TestCaseReaderTests
     [Fact]
     public void A_key_with_control_characters_is_quoted_with_question_marks_in_the_message()
     {
-        var (_, errors) = Read("[]", key: "bad‮key");
+        var (_, errors) = Read("[]", key: "bad\u202Ekey");
 
         errors.Should().ContainSingle().Which.Should().StartWith("'bad?key': ");
     }

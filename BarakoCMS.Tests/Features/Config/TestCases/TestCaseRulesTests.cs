@@ -303,8 +303,8 @@ public class TestCaseRulesTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("two\nlines")]
-    [InlineData("reads ‮forwards")]
-    [InlineData("zero​width")]
+    [InlineData("reads \u202Eforwards")]
+    [InlineData("zero\u200Bwidth")]
     public void A_description_that_is_not_short_plain_text_is_refused(string description)
     {
         var body = Valid();
@@ -375,12 +375,12 @@ public class TestCaseRulesTests
     public void A_name_quoted_in_a_message_has_its_control_characters_turned_to_question_marks()
     {
         var body = Valid();
-        body.Given!.Entries![0]!.Type = "gh‮ost";
+        body.Given!.Entries![0]!.Type = "gh\u202Eost";
         body.Given.Entries[0]!.State = null;
 
         var errors = Check(body);
 
         errors.Should().ContainSingle();
-        errors[0].Should().Contain("'gh?ost'").And.NotContain("‮");
+        errors[0].Should().Contain("'gh?ost'").And.NotContain("\u202E");
     }
 }
