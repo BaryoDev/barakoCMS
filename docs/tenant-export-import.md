@@ -10,6 +10,8 @@ The file holds:
 
 - `config`: what `GET /api/config/export` writes for that tenant (content types, roles, permission
   rules, workflows, connectors, site settings, test cases, forms), so there is one description of each section.
+  A test case that names a request is refused when the bundle is imported, because a bundle carries no
+  requests, and the import answers 400 and creates no tenant.
 - `contents`: every entry except the `site` entry (that is `siteSettings`), written a page of 200 at
   a time straight to the response. The request does not hold the tenant in memory.
 - `contentsWithheld`, `contentsRedacted` and `complete`: entries the caller may not read are left out
