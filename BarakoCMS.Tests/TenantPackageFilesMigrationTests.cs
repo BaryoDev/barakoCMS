@@ -50,6 +50,8 @@ public class TenantPackageFilesMigrationTests
 
             var declared = await ShapeAsync(connection, "public");
             declared.Should().NotBeEmpty("the host created the table, so there is something to compare with");
+            declared.Should().Contain(c => c.StartsWith("tenant_id ", StringComparison.Ordinal), "the declared table is per tenant");
+            declared.Should().Contain(c => c.Contains("PRIMARY KEY (tenant_id, id)", StringComparison.Ordinal), "its key leads with the tenant");
             (await ShapeAsync(connection, scratch)).Should().Equal(declared);
             (await StateAsync(connection, scratch)).Should().Be("enabled=false forced=false policies=0",
                 "with tenancy not enforced at the database this is what db-assert expects");

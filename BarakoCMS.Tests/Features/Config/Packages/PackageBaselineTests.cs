@@ -18,9 +18,14 @@ public class PackageBaselineTests
 {
     private const string Marker = "baseline-marker-5521";
 
+    private readonly IntegrationTestFixture _fixture;
     private readonly ConfigCallers _callers;
 
-    public PackageBaselineTests(IntegrationTestFixture fixture) => _callers = new ConfigCallers(fixture);
+    public PackageBaselineTests(IntegrationTestFixture fixture)
+    {
+        _fixture = fixture;
+        _callers = new ConfigCallers(fixture);
+    }
 
     private async Task<(string Tenant, HttpClient Client)> NewTenantAsync()
     {
@@ -244,6 +249,37 @@ public class PackageBaselineTests
         (await FileAsync(beta)).Should().BeNull("its own delete took its own file");
         (await FileAsync(alpha))!.Json.Should().Be(CanonicalOf(first), "another tenant's delete did not reach it");
         (await HasBaselineAsync(alphaClient)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_file_table_holds_one_row_per_tenant_and_each_row_names_the_tenant_that_stored_it()
+    {
+        var (alpha, alphaClient) = await NewTenantAsync();
+        var (beta, betaClient) = await NewTenantAsync();
+        var (first, _, _) = Sample(name: "alpha-starter");
+        var (second, _, _) = Sample(name: "beta-starter");
+        (await PlanThenInstallAsync(alphaClient, first)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PlanThenInstallAsync(betaClient, second)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var rows = new Dictionary<string, string>();
+        await using (var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var command = new Npgsql.NpgsqlCommand(
+                "select tenant_id, data ->> 'Sha256' from public.mt_doc_tenant_package_files where tenant_id = any(@slugs)", connection);
+            command.Parameters.AddWithValue("slugs", new[] { alpha, beta });
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                rows[reader.GetString(0)] = reader.GetString(1);
+            }
+        }
+
+        rows.Should().HaveCount(2, "each tenant stored one row, in its own partition");
+        rows[alpha].Should().Be(HashOf(first));
+        rows[beta].Should().Be(HashOf(second));
+        (await FileAsync(alpha))!.Sha256.Should().Be(HashOf(first));
+        (await FileAsync(beta))!.Sha256.Should().Be(HashOf(second));
     }
 
     [Fact]
