@@ -47,8 +47,9 @@ clicking becomes a package by adding a header to its export.
 
 A range is up to 8 comparators separated by spaces, each one of `>=`, `<=`, `>`, `<` or `=` (or none)
 and a version: `>=6.0.0 <7.0.0`. A module has to be installed and enabled. A module that reports no
-version satisfies only an empty range. A prerelease satisfies a range only when the range names a
-prerelease.
+version satisfies only an empty range. Versions compare by semver precedence, so `6.0.0-rc.1` does
+not satisfy `>=6.0.0`, and `7.0.0-rc.1` does satisfy `<7.0.0`. To keep the prereleases of the next
+major out, end the range at its lowest prerelease: `>=6.0.0 <7.0.0-0`.
 
 The header holds those keys and nothing that runs. A key it does not know, such as `scripts` or
 `postInstall`, is refused by name. Nothing in a package is fetched by URL, and the server never reaches
@@ -103,13 +104,35 @@ The answer is the plan the config routes give, with the package beside it:
 | `other-content` | The same version with another hash. | 409. |
 | `other-package` | Another package. | 409. A tenant runs one. |
 
+## What a file that leaves something out does
+
+A section the file does not have is not touched. For a section it does have, the plan follows the rule
+of that section, which is the one `apply` follows. Install never takes `allowDestructive`, so a plan
+with a destructive change answers 409 and nothing is applied.
+
+| Section | The file leaves out | Destructive in a plan |
+| --- | --- | --- |
+| `contentTypes` | A type the tenant has is kept. | A type that loses a field, or changes a field's type or reference. |
+| `numbering` | A type's rule is kept. | Nothing. |
+| `roles` | A role the tenant has is kept. | A role that loses a capability. |
+| `permissionRules` | A rule a role holds on one of the tenant's own content types is removed, whichever role holds it. A rule on a type of another tenant is left alone. | The removal of such a rule. |
+| `workflows` | A workflow the tenant has is deleted (a module's own workflow is not). | The deletion, and a change that drops a stored credential. |
+| `connectors` | A connector the tenant has is deleted. | The deletion, and a change that clears its secrets. |
+| `siteSettings` | The entry is never removed. | A field the file clears. |
+
+So a package converges a tenant to "exactly these" for workflows, connectors and permission rules.
+For content types, numbering rules and roles it only adds and changes.
+
 Install is all or nothing. The configuration, the record and the audit entry commit together, and a
 failure in any section, a requirement that is not met or a write that races another install leaves
 none of them. A race answers 409 and says to plan again. An install whose plan is empty, because the
 tenant already matches, still records the package.
 
 Install writes `package.installed` to the audit log, with the name, version and hash. Removing the
-record writes `package.removed`, unless there was none.
+record writes `package.removed`, unless there was none. An install that is refused, whether by the
+engine or before it (a wrong `expectHash`, another package, an unmet requirement, a bad header), writes
+`config.refused`, the entry a refused apply writes: the status and counts, and no value from the file.
+A plan writes nothing.
 
 ## What is recorded
 
