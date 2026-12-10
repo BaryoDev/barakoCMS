@@ -211,29 +211,103 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
     }
 
     [Fact]
-    public async Task Two_requests_at_once_never_leave_two_jobs_running_for_one_tenant()
+    public async Task A_start_waits_for_the_tenants_start_lock_so_two_requests_cannot_both_start_a_job()
     {
         var (_, store, admin) = await ReadyHostAsync();
         var type = NewType();
-        await SeedAsync(store, StorageConstants.DefaultTenantId, type, Enumerable.Range(0, 20).Select(i => ($"e-{i}", Words)).ToArray());
+        await SeedAsync(store, StorageConstants.DefaultTenantId, type, ("one", Words));
+        var held = await HoldAdvisoryLockAsync(factory.ConnectionString, $"ai-reindex-start:{StorageConstants.DefaultTenantId}");
+        Task<HttpResponseMessage> post;
+        try
+        {
+            post = admin.PostAsync("/api/ai/reindex", Json(new { type }), Ct);
+
+            var first = await Task.WhenAny(post, Task.Delay(TimeSpan.FromSeconds(1), Ct));
+
+            first.Should().NotBeSameAs(post, "the check for a running job and the start sit behind the tenant's lock");
+            await using var session = store.QuerySession();
+            (await session.Query<ReindexJob>().CountAsync(Ct)).Should().Be(0);
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        (await post).StatusCode.Should().Be(HttpStatusCode.Accepted);
+    }
+
+    [Fact]
+    public async Task Two_requests_at_once_while_a_job_runs_both_join_it_and_start_nothing()
+    {
+        var (_, store, admin) = await ReadyHostAsync();
+        var type = NewType();
+        await SeedAsync(store, StorageConstants.DefaultTenantId, type, ("one", Words));
+        var running = await InsertJobAsync(store, StorageConstants.DefaultTenantId, type, ReindexJobState.Running, TimeSpan.FromMinutes(1));
 
         var both = await Task.WhenAll(
             admin.PostAsync("/api/ai/reindex", Json(new { type }), Ct),
             admin.PostAsync("/api/ai/reindex", Json(new { type }), Ct));
 
-        both.Select(r => r.StatusCode).Should().OnlyContain(c => c == HttpStatusCode.Accepted || c == HttpStatusCode.OK);
-        var started = new List<Guid>();
-        var joined = new List<Guid>();
+        both.Select(r => r.StatusCode).Should().Equal(HttpStatusCode.OK, HttpStatusCode.OK);
         foreach (var response in both)
         {
-            var id = (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
-            (response.StatusCode == HttpStatusCode.Accepted ? started : joined).Add(id);
+            (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid().Should().Be(running);
         }
 
-        started.Should().NotBeEmpty();
-        joined.Should().OnlyContain(id => started.Contains(id), "a request that did not start a job was answered with the one that was started");
         await using var session = store.QuerySession();
-        (await session.Query<ReindexJob>().ToListAsync(Ct)).Select(j => j.Id).Should().BeEquivalentTo(started);
+        (await session.Query<ReindexJob>().ToListAsync(Ct)).Select(j => j.Id).Should().Equal(running);
+    }
+
+    [Fact]
+    public async Task A_finished_job_does_not_hold_the_tenants_place()
+    {
+        var (_, store, admin) = await ReadyHostAsync();
+        var type = NewType();
+        await SeedAsync(store, StorageConstants.DefaultTenantId, type, ("one", Words));
+        var completed = await InsertJobAsync(store, StorageConstants.DefaultTenantId, null, ReindexJobState.Completed, TimeSpan.FromMinutes(1));
+        var failed = await InsertJobAsync(store, StorageConstants.DefaultTenantId, null, ReindexJobState.Failed, TimeSpan.FromMinutes(1));
+
+        var response = await admin.PostAsync("/api/ai/reindex", Json(new { type }), Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid().Should().NotBe(completed).And.NotBe(failed);
+    }
+
+    [Fact]
+    public async Task A_job_that_looks_dead_is_marked_failed_only_under_its_own_lock_and_after_reading_it_again()
+    {
+        var (_, store, admin) = await ReadyHostAsync();
+        var type = NewType();
+        await SeedAsync(store, StorageConstants.DefaultTenantId, type, ("one", Words));
+        var stale = await InsertJobAsync(store, StorageConstants.DefaultTenantId, type, ReindexJobState.Running, TimeSpan.FromHours(3));
+        var held = await HoldAdvisoryLockAsync(factory.ConnectionString, $"ai-reindex:{StorageConstants.DefaultTenantId}:{stale}");
+        Task<HttpResponseMessage> post;
+        try
+        {
+            post = admin.PostAsync("/api/ai/reindex", Json(new { type }), Ct);
+
+            var first = await Task.WhenAny(post, Task.Delay(TimeSpan.FromSeconds(1), Ct));
+
+            first.Should().NotBeSameAs(post, "a run may be writing the job, so the takeover waits for the job's lock");
+            await using var session = store.QuerySession();
+            (await session.LoadAsync<ReindexJob>(stale, Ct))!.State.Should().Be(ReindexJobState.Running);
+            await using var writer = store.LightweightSession();
+
+            // The run that held the lock moved the job on while the request waited.
+            writer.Store(new ReindexJob { Id = stale, ContentType = type, Types = [type], State = ReindexJobState.Running, Model = Model, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            await writer.SaveChangesAsync(Ct);
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        var response = await post;
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the job moved while the request waited, so it is alive and the request joins it");
+        (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid().Should().Be(stale);
+        await using var after = store.QuerySession();
+        (await after.LoadAsync<ReindexJob>(stale, Ct))!.State.Should().Be(ReindexJobState.Running);
     }
 
     [Fact]

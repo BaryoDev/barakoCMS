@@ -600,26 +600,84 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         job.Cursor.Should().Be(Guid.Empty, "nothing was written, so the batch is read again");
     }
 
+    /// <summary>Waits at a barrier on its first call, so two runs that share the barrier have both read their batch before either embeds it.</summary>
+    private sealed class GatedEmbedder(Barrier barrier) : IEmbeddingClient
+    {
+        private readonly FakeEmbeddingClient _inner = new();
+        private int _first = 1;
+
+        public bool IsConfigured => true;
+
+        public Task<float[]?> EmbedAsync(string text, CancellationToken ct)
+        {
+            if (Interlocked.Exchange(ref _first, 0) == 1)
+            {
+                barrier.SignalAndWait(TimeSpan.FromSeconds(30), ct);
+            }
+
+            return _inner.EmbedAsync(text, ct);
+        }
+    }
+
     [Fact]
-    public async Task Two_runs_of_one_job_at_once_write_each_batch_once()
+    public async Task A_run_waits_for_the_jobs_lock_before_it_writes_a_batch()
     {
         var (host, search) = await ReadyAsync();
         var store = host.Services.GetRequiredService<IDocumentStore>();
         var tenant = StorageConstants.DefaultTenantId;
         var type = NewType();
-        await SeedAsync(store, tenant, type, Entries(130));
+        await SeedAsync(store, tenant, type, Entries(60));
         var jobId = await NewJobAsync(store, tenant, type);
-        var embedder = new CountingEmbedder();
+        var held = await HoldAdvisoryLockAsync(factory.ConnectionString, $"ai-reindex:{tenant}:{jobId}");
+        Task<bool> run;
+        try
+        {
+            run = Task.Run(() => ReindexRunner.RunAsync(
+                Context(store, search, new CountingEmbedder()), tenant, jobId, 1, TimeSpan.FromMinutes(5), Ct), Ct);
+
+            var first = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(1), Ct));
+
+            first.Should().NotBeSameAs(run, "the write takes the job's lock, which another connection holds");
+            (await LoadJobAsync(store, tenant, jobId)).Cursor.Should().Be(Guid.Empty);
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        (await run).Should().BeTrue("one batch was run and entries are left");
+        var job = await LoadJobAsync(store, tenant, jobId);
+        job.Indexed.Should().Be(50);
+        job.Cursor.Should().NotBe(Guid.Empty);
+    }
+
+    [Fact]
+    public async Task Two_runs_of_one_job_at_once_write_each_batch_once()
+    {
+        var logger = new CapturingMartenLogger();
+        var (host, search) = await ReadyAsync(logger);
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = StorageConstants.DefaultTenantId;
+        var type = NewType();
+        var seeded = await SeedAsync(store, tenant, type, Entries(130));
+        var jobId = await NewJobAsync(store, tenant, type);
+        var first = seeded.Select(e => e.Id).OrderBy(id => id.ToString("D"), StringComparer.Ordinal).First().ToString("D");
+        using var barrier = new Barrier(2);
+        logger.RawCommands.Clear();
 
         await Task.WhenAll(
-            ReindexRunner.RunAsync(Context(store, search, embedder), tenant, jobId, null, TimeSpan.FromMinutes(5), Ct),
-            ReindexRunner.RunAsync(Context(store, search, embedder), tenant, jobId, null, TimeSpan.FromMinutes(5), Ct));
+            Task.Run(() => ReindexRunner.RunAsync(Context(store, search, new GatedEmbedder(barrier)), tenant, jobId, null, TimeSpan.FromMinutes(5), Ct), Ct),
+            Task.Run(() => ReindexRunner.RunAsync(Context(store, search, new GatedEmbedder(barrier)), tenant, jobId, null, TimeSpan.FromMinutes(5), Ct), Ct));
 
         var job = await LoadJobAsync(store, tenant, jobId);
         job.State.Should().Be(ReindexJobState.Completed);
         job.Indexed.Should().Be(130, "a batch is counted by the run that wrote it, and only one run writes a batch");
         (await RowsAsync(factory.ConnectionString, tenant, type)).Should().Be(130);
         (await DocumentsAsync(store, tenant, type)).Should().Be(130);
+        var writesOfTheFirstEntry = logger.RawCommands.Count(c =>
+            c.Sql.StartsWith("INSERT INTO public.barako_ai_embedding_vectors_", StringComparison.Ordinal)
+            && c.Parameters.Any(p => Equals(p.Value, first)));
+        writesOfTheFirstEntry.Should().Be(1, "both runs read the first batch before either wrote it, and the lock lets one write");
     }
 
     [Fact]
