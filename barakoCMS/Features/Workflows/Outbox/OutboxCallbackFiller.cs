@@ -28,6 +28,11 @@ internal sealed class OutboxCallbackFiller(ISecretProtector? protector)
             return new Filled(message, null);
         }
 
+        if (Malformed(callback))
+        {
+            return Refuse("The callback reference of this message is incomplete, so no address could be made for it.");
+        }
+
         if (callback.ExpiresAt <= now)
         {
             return Refuse("The callback address of this message expired before it was sent.");
@@ -48,6 +53,18 @@ internal sealed class OutboxCallbackFiller(ISecretProtector? protector)
 
         return new Filled(Copy(message, Replace(message.Body, callback, id)), null);
     }
+
+    /// <summary>
+    /// A reference that cannot be filled: a stand-in missing, empty or shared by both holes, or no route,
+    /// nonce or hash. <see cref="OutboxCallback"/> is a public type, so a reference may be built by hand.
+    /// </summary>
+    private static bool Malformed(OutboxCallback callback) =>
+        string.IsNullOrWhiteSpace(callback.UrlHole)
+        || string.IsNullOrWhiteSpace(callback.IdHole)
+        || string.Equals(callback.UrlHole, callback.IdHole, StringComparison.Ordinal)
+        || string.IsNullOrWhiteSpace(callback.Route)
+        || string.IsNullOrWhiteSpace(callback.Nonce)
+        || string.IsNullOrWhiteSpace(callback.Hash);
 
     private static Filled Refuse(string reason) => new(null, reason);
 
