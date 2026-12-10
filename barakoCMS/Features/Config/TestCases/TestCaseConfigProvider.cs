@@ -72,7 +72,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
 
         var lookups = await TestCaseLookups.LoadAsync(session, read.Values, ct);
         var valid = new List<string>();
-        var notes = new List<string>();
+        var notes = new PlanNotes(MaxNotes, left => $"{left} more missing requests are not listed.");
         foreach (var (key, body) in read)
         {
             var problems = TestCaseRules.Check(key, body, lookups, options);
@@ -80,12 +80,15 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
             if (problems.Count == 0)
             {
                 valid.Add(key);
-                notes.AddRange(TestCaseRules.MissingRequestNotes(key, body, lookups));
+                foreach (var slug in TestCaseRules.MissingRequests(body, lookups))
+                {
+                    notes.Add(() => TestCaseRules.MissingRequestNote(key, slug));
+                }
             }
         }
 
         var changes = Changes(valid, read, desired, await StoredAsync(ct));
-        return new ConfigSectionPlan { Section = Section, Changes = changes, Errors = errors, Notes = Capped(notes) };
+        return new ConfigSectionPlan { Section = Section, Changes = changes, Errors = errors, Notes = notes.Lines() };
     }
 
     public async Task<IReadOnlyList<string>> ApplyAsync(ConfigSectionPlan plan, ConfigCaller caller, CancellationToken ct)
@@ -117,11 +120,6 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
 
         return errors;
     }
-
-    /// <summary>The notes, cut to <see cref="MaxNotes"/> with a last line that counts the rest.</summary>
-    private static List<string> Capped(List<string> notes) => notes.Count <= MaxNotes
-        ? notes
-        : [.. notes.Take(MaxNotes), $"{notes.Count - MaxNotes} more missing requests are not listed."];
 
     private async Task<Dictionary<string, ConfigTestCase>> StoredAsync(CancellationToken ct) =>
         (await session.Query<ConfigTestCase>().ToListAsync(ct)).ToDictionary(c => c.Key, StringComparer.Ordinal);

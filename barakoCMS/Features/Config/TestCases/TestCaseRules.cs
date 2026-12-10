@@ -7,7 +7,8 @@ namespace barakoCMS.Features.Config.TestCases;
 
 /// <summary>
 /// What a case is held to once it is read: its names are well formed, and the content types,
-/// workflows and requests it names exist. Every refusal names the case and the field.
+/// workflows and lifecycle states it names exist. A request it names is only noted when the tenant
+/// lacks it, since no config section carries requests. Every refusal names the case and the field.
 /// </summary>
 internal sealed class TestCaseRules
 {
@@ -52,18 +53,20 @@ internal sealed class TestCaseRules
     private const string RequestSlugMessage = "has to name a request by its slug: lowercase letters, digits and hyphens.";
 
     /// <summary>
-    /// The requests a case names that the tenant does not have, or has deleted, as notes. A request is
+    /// The requests a case names that the tenant does not have, or has deleted. A request is
     /// not part of a config document, so a case may name one a tenant lacks, and the run of the case
     /// is what fails it. The names are not checked for shape here, which <see cref="Check"/> does.
     /// </summary>
-    public static List<string> MissingRequestNotes(string key, TestCaseBody body, TestCaseLookups lookups)
-    {
-        var slugs = (body.Given?.Responses?.Keys ?? Enumerable.Empty<string>())
+    public static IEnumerable<string> MissingRequests(TestCaseBody body, TestCaseLookups lookups) =>
+        (body.Given?.Responses?.Keys ?? Enumerable.Empty<string>())
             .Concat((body.Expect?.Requests ?? []).Select(r => r?.Request))
             .Where(s => s is not null && Slugs.IsValid(s) && !lookups.HasRequest(s))
+            .Select(s => s!)
             .Distinct(StringComparer.Ordinal);
-        return slugs.Select(s => $"'{ScreenShape.Quote(key)}': the request '{s}' is not in this tenant, or it is deleted. The case fails when it is run.").ToList();
-    }
+
+    /// <summary>The note for one request of <see cref="MissingRequests"/>.</summary>
+    public static string MissingRequestNote(string key, string slug) =>
+        $"'{ScreenShape.Quote(key)}': the request '{slug}' is not in this tenant, or it is deleted. The case fails when it is run.";
 
     private static string RefMessage =>
         $"a ref is lowercase letters, digits and hyphens, 1 to {ConfigTestOptions.MaxKeyLength} characters, from a letter or digit.";
@@ -359,6 +362,11 @@ internal sealed class TestCaseRules
             {
                 Add($"{path}.ref", $"'{ScreenShape.Quote(expected.Ref)}' is not an entry this case gives or creates.");
                 continue;
+            }
+
+            if (expected.State is null && expected.Status is null)
+            {
+                Add(path, "has to say what to match besides the ref: state or status.");
             }
 
             CheckState(_lookups.Type(typeName), expected.State, $"{path}.state");
