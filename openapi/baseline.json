@@ -6585,6 +6585,46 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesModulesScreensModuleScreensEntry": {
+        "additionalProperties": false,
+        "description": "One module with the screens the caller may see. Nothing else about the module is here, so the\nroute does not tell a caller who may use none of a module that it exists.",
+        "properties": {
+          "consoleRoutePrefix": {
+            "description": "The path prefix every route and action of the module's screens sits at or under, or null when the\nmodule declares none.",
+            "nullable": true,
+            "type": "string"
+          },
+          "glyph": {
+            "description": "An icon name from the console's icon set, or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Name, verbatim.",
+            "type": "string"
+          },
+          "screens": {
+            "description": "The same screens GET /api/modules gives this caller for the module: same filter, same\norder, same renumbering. Never empty.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesListModuleScreenSummary"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesModulesScreensModuleScreensRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BarakoCMSModelsListRequest"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Defaults to the largest page, as the module list does, so a console gets every module in one call.",
+            "type": "object"
+          }
+        ]
+      },
       "BarakoCMSFeaturesMonitoringDescribeDescribeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -14335,6 +14375,48 @@
             "description": "Items for the current page",
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsMembersMemberResponse"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Current page number (1-indexed)",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "Number of items per page",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total number of items across all pages",
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalPages": {
+            "description": "Total number of pages",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSModelsPaginatedResponseOfModuleScreensEntry": {
+        "additionalProperties": false,
+        "description": "Generic paginated response with metadata.",
+        "properties": {
+          "hasNextPage": {
+            "description": "Whether there is a next page",
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "description": "Whether there is a previous page",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Items for the current page",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesModulesScreensModuleScreensEntry"
             },
             "type": "array"
           },
@@ -24948,6 +25030,67 @@
           }
         ],
         "summary": "GET /api/modules, reporting every module this instance saw, whether it runs, and what the\nschema preflight found for it.",
+        "tags": [
+          "Modules"
+        ]
+      }
+    },
+    "/api/modules/screens": {
+      "get": {
+        "description": "GET /api/modules needs view_modules, so a role that may use a module's screens and\nmay not list modules had no way to learn they exist. This route answers that, and the gate on the\nlist does not change. Which screens a caller sees is decided by ModuleScreenAccess,\nthe same class the list asks.\n            \nA module with no visible screen, a disabled module and a module with no screens are absent.\nStored screens are not here, they have their own route, GET /api/screens.\n            \nNo capability and no role. An API key is refused by ApiKeyScopeProcessor,\nas on every route outside the content API, because the route carries no capability a key scope\ncould grant. The answer differs by caller and a grant can be taken away, so it is sent\nCache-Control: no-store.",
+        "operationId": "barakoCMSFeaturesModulesScreensEndpoint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sortOrder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSModelsPaginatedResponseOfModuleScreensEntry"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/modules/screens, the module screens the caller may see, for any signed-in caller.",
         "tags": [
           "Modules"
         ]
