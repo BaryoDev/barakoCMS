@@ -102,7 +102,10 @@ updates:
     # the data directory. Neither is a pin refresh, so both are done by hand. Minor and patch
     # updates, and the barako-cms tag in the k8s manifests, still come through.
     ignore:
-      - dependency-name: "mcr.microsoft.com/dotnet/*"
+      # Dependabot names these images without the registry (dotnet/sdk, dotnet/aspnet), so the
+      # pattern has to as well: with the registry in it the rule matched nothing and a pull
+      # request moved the build image to the next major.
+      - dependency-name: "dotnet/*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
