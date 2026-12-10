@@ -144,7 +144,7 @@ public class PlainTextRuleTests
     }
 
     [Fact]
-    public void A_valid_pair_whole_is_not_cut_or_judged_in_halves()
+    public void A_valid_pair_is_judged_whole_and_half_of_a_pair_is_ill_formed()
     {
         PlainText.HasUnsafe(Cp(0x1F600)).Should().BeFalse();
         PlainText.HasUnsafe(Cp(0xE0041)).Should().BeTrue();
@@ -185,6 +185,18 @@ public class PlainTextRuleTests
         var warning = warnings.Should().ContainSingle(name).Which;
         warning.Should().Contain($"console screen '{cleaned}' dropped", name);
         PlainText.HasUnsafe(warning).Should().BeFalse(name);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cleaned))]
+    public void Strip_takes_out_each_unsafe_code_point_and_each_ill_formed_unit(string name)
+    {
+        var (text, cleaned) = CleanedText[name];
+
+        var stripped = PlainText.Strip(text);
+
+        stripped.Should().Be(cleaned.Replace("?", ""), name);
+        PlainText.HasUnsafe(stripped).Should().BeFalse(name);
     }
 
     [Fact]
