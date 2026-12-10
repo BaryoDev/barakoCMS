@@ -419,9 +419,13 @@ afterwards. This version stores, checks and exports cases. Nothing runs them yet
 - A field a case does not have is refused and named, so a typo is not skipped. A case has no field that
   names a user: it acts as the system.
 - `expect` has to expect something. Each item under `emails`, `sms`, `requests`, `entries` and `runs`
-  says what to match: an email or an sms gives at least one of `to`, `subject` (email only) and
-  `bodyContains`, and an item that is empty or null is refused. A number in `data` has to be one the
-  store can write back, so `1e400` is refused. `none` lists kinds of message that must not be sent
+  says what to match, and an item that is empty or null is refused. An email or an sms gives at least
+  one of `to`, `subject` (email only) and `bodyContains`. An expected entry gives its `ref` and at
+  least one of `state` and `status`, since a ref alone matches nothing a case did not already give. An
+  expected run may give only its `workflow`, which means the workflow ran, with any status. The text
+  of `to`, `subject` and `bodyContains` (and of a request's `bodyContains`) is plain text of 1 to 200
+  characters on one line, so a fragment that spans lines cannot be matched. A number in `data` has to
+  be one the store can write back, so `1e400` is refused, and a blank field name in `data` is refused. `none` lists kinds of message that must not be sent
   (`emails`, `sms`, `requests`). `skipped` lists module actions the case lets be skipped. Nothing reads
   `skipped` yet.
 - A content type, a workflow or a lifecycle state a case names has to exist in the tenant, or for a
