@@ -147,6 +147,13 @@ public class ModuleConsoleStatsScreenTests
     public void A_stat_naming_an_unknown_field_drops_the_screen(string? field)
         => DroppedFor(WithStats(new ModuleScreenStat(field!)), "stat field", "is not one of the screen's fields");
 
+    [Fact]
+    public void A_null_stat_drops_only_its_screen_and_the_modules_other_screens_stay()
+    {
+        DroppedFor(Stats("bad") with { Stats = [null!] }, "a stat must name a field");
+        DroppedFor(Stats("bad") with { Stats = [new ModuleScreenStat("visitors"), null!] }, "a stat must name a field");
+    }
+
     [Theory]
     [InlineData("string")]
     [InlineData("bool")]
@@ -352,6 +359,47 @@ public class ModuleConsoleStatsScreenTests
 
         warnings.Should().BeEmpty();
         screens.Single(s => s.Slug == "sites").Links.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void A_stats_screen_counts_against_the_twelve_screen_cap_the_last_kept_and_the_next_dropped()
+    {
+        ModuleScreen[] Lists(int count) => [.. Enumerable.Range(1, count).Select(i =>
+            new ModuleScreen(ModuleScreenKind.List, $"rows-{i}", $"Rows {i}", "view_reports")
+            {
+                Route = $"/api/reports/rows-{i}",
+                Fields = [new ModuleScreenField("visitors", "int")],
+            })];
+
+        var (kept, warnings) = Run([.. Lists(11), Stats("twelfth")]);
+        warnings.Should().BeEmpty();
+        kept.Should().HaveCount(12);
+        kept.Select(s => s.Slug).Should().Contain("twelfth");
+
+        var (capped, capWarnings) = Run([.. Lists(12), Stats("thirteenth")]);
+        capped.Should().HaveCount(12);
+        capped.Select(s => s.Slug).Should().NotContain("thirteenth");
+        capWarnings.Should().ContainSingle().Which.Should().Contain("Reports").And.Contain("'thirteenth'").And.Contain("at most 12 screens");
+    }
+
+    [Fact]
+    public void A_stats_screen_counts_against_the_two_hundred_option_cap_the_last_kept_and_the_next_dropped()
+    {
+        ModuleScreenField OptionField(string name, int count) => new(name, "string")
+        {
+            Options = [.. Enumerable.Range(1, count).Select(i => new ModuleScreenOption($"v{i}", $"Option {i}"))],
+        };
+        ModuleScreenField[] Fields(params ModuleScreenField[] options) => [new("visitors", "int"), .. options];
+        ModuleScreenField[] Full() => [OptionField("a", 50), OptionField("b", 50), OptionField("c", 50), OptionField("d", 50)];
+        var stat = new ModuleScreenStat("visitors");
+
+        var (kept, warnings) = Run(Stats("two-hundred") with { Fields = Fields(Full()), Stats = [stat] });
+        warnings.Should().BeEmpty();
+        kept.Should().ContainSingle().Which.Fields.Sum(f => f.Options.Count).Should().Be(200);
+
+        DroppedFor(
+            Stats("two-hundred-one") with { Fields = Fields([.. Full(), OptionField("e", 1)]), Stats = [stat] },
+            "at most 200 options");
     }
 
     [Fact]
