@@ -16,7 +16,9 @@ namespace barakoCMS.Features.Config.TestCases;
 /// </para>
 /// <para>
 /// A case is read strictly and checked against the tenant as the sections before this one leave it,
-/// so it may name a content type or a workflow the same document creates. The section runs last. It
+/// so it may name a content type or a workflow the same document creates. A request is not part of
+/// a config document, so a case may name one the tenant lacks: the plan notes it and the run of the
+/// case fails it. The section runs last. It
 /// is not applied when a document leaves it out, and a case the document leaves out of a section it
 /// does carry is removed, destructively, as for the other sections.
 /// </para>
@@ -24,6 +26,8 @@ namespace barakoCMS.Features.Config.TestCases;
 internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfiguration configuration) : IConfigProvider
 {
     public const string SectionName = "tests";
+
+    private const int MaxNotes = 50;
 
     public string Section => SectionName;
 
@@ -68,6 +72,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
 
         var lookups = await TestCaseLookups.LoadAsync(session, read.Values, ct);
         var valid = new List<string>();
+        var notes = new List<string>();
         foreach (var (key, body) in read)
         {
             var problems = TestCaseRules.Check(key, body, lookups, options);
@@ -75,11 +80,12 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
             if (problems.Count == 0)
             {
                 valid.Add(key);
+                notes.AddRange(TestCaseRules.MissingRequestNotes(key, body, lookups));
             }
         }
 
         var changes = Changes(valid, read, desired, await StoredAsync(ct));
-        return new ConfigSectionPlan { Section = Section, Changes = changes, Errors = errors };
+        return new ConfigSectionPlan { Section = Section, Changes = changes, Errors = errors, Notes = Capped(notes) };
     }
 
     public async Task<IReadOnlyList<string>> ApplyAsync(ConfigSectionPlan plan, ConfigCaller caller, CancellationToken ct)
@@ -111,6 +117,11 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
 
         return errors;
     }
+
+    /// <summary>The notes, cut to <see cref="MaxNotes"/> with a last line that counts the rest.</summary>
+    private static List<string> Capped(List<string> notes) => notes.Count <= MaxNotes
+        ? notes
+        : [.. notes.Take(MaxNotes), $"{notes.Count - MaxNotes} more missing requests are not listed."];
 
     private async Task<Dictionary<string, ConfigTestCase>> StoredAsync(CancellationToken ct) =>
         (await session.Query<ConfigTestCase>().ToListAsync(ct)).ToDictionary(c => c.Key, StringComparer.Ordinal);

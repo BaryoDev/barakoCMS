@@ -49,6 +49,22 @@ internal sealed class TestCaseRules
     private static string KeyMessage =>
         $"the key is lowercase letters, digits and hyphens, 1 to {ConfigTestOptions.MaxKeyLength} characters, from a letter or digit.";
 
+    private const string RequestSlugMessage = "has to name a request by its slug: lowercase letters, digits and hyphens.";
+
+    /// <summary>
+    /// The requests a case names that the tenant does not have, or has deleted, as notes. A request is
+    /// not part of a config document, so a case may name one a tenant lacks, and the run of the case
+    /// is what fails it. The names are not checked for shape here, which <see cref="Check"/> does.
+    /// </summary>
+    public static List<string> MissingRequestNotes(string key, TestCaseBody body, TestCaseLookups lookups)
+    {
+        var slugs = (body.Given?.Responses?.Keys ?? Enumerable.Empty<string>())
+            .Concat((body.Expect?.Requests ?? []).Select(r => r?.Request))
+            .Where(s => s is not null && Slugs.IsValid(s) && !lookups.HasRequest(s))
+            .Distinct(StringComparer.Ordinal);
+        return slugs.Select(s => $"'{ScreenShape.Quote(key)}': the request '{s}' is not in this tenant, or it is deleted. The case fails when it is run.").ToList();
+    }
+
     private static string RefMessage =>
         $"a ref is lowercase letters, digits and hyphens, 1 to {ConfigTestOptions.MaxKeyLength} characters, from a letter or digit.";
 
@@ -187,9 +203,9 @@ internal sealed class TestCaseRules
     private void CheckResponse(string slug, TestCaseResponse? response)
     {
         var path = $"given.responses.{ScreenShape.Quote(slug)}";
-        if (!_lookups.HasRequest(slug))
+        if (!Slugs.IsValid(slug))
         {
-            Add(path, "no request with this slug exists in this tenant, or it is deleted.");
+            Add(path, RequestSlugMessage);
         }
 
         if (response?.Status is not { } status || status < 100 || status > 599)
@@ -314,9 +330,9 @@ internal sealed class TestCaseRules
                 continue;
             }
 
-            if (expected.Request is null || !_lookups.HasRequest(expected.Request))
+            if (expected.Request is null || !Slugs.IsValid(expected.Request))
             {
-                Add($"{path}.request", $"no request '{ScreenShape.Quote(expected.Request)}' exists in this tenant, or it is deleted.");
+                Add($"{path}.request", RequestSlugMessage);
             }
 
             if (expected.Method is not null && !RequestRules.Methods.Contains(expected.Method.ToUpperInvariant()))
