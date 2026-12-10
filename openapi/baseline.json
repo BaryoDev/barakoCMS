@@ -20718,7 +20718,7 @@
       },
       "get": {
         "description": "A single object and not a page, since a tenant runs one package. Gated as\nGET /api/config/export is.",
-        "operationId": "barakoCMSFeaturesConfigPackagesListEndpoint",
+        "operationId": "barakoCMSFeaturesConfigPackagesGetEndpoint",
         "responses": {
           "200": {
             "content": {

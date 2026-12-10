@@ -3,7 +3,7 @@ using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
 
-namespace barakoCMS.Features.Config.Packages.List;
+namespace barakoCMS.Features.Config.Packages.Get;
 
 /// <summary>
 /// GET /api/config/packages: the solution package the caller's tenant runs, or <c>installed: null</c>
