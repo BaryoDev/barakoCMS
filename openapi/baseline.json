@@ -3357,6 +3357,10 @@
       "BarakoCMSFeaturesConfigPackagesInstalledPackage": {
         "additionalProperties": false,
         "properties": {
+          "hasBaseline": {
+            "description": "Whether the file that was installed is kept. False for a package installed before the file was\nkept. The file is not returned by any route.",
+            "type": "boolean"
+          },
           "hash": {
             "type": "string"
           },
@@ -21495,7 +21499,7 @@
     },
     "/api/config/packages": {
       "delete": {
-        "description": "Answers 204 whether or not a package was recorded, so a repeat is harmless. The way out of a wrong\ninstall, since a tenant runs one package and a second install is refused.",
+        "description": "Answers 204 whether or not a package was recorded, so a repeat is harmless. The way out of a wrong\ninstall, since a tenant runs one package and a second install is refused. The file kept at install\ngoes with the record, in the same transaction.",
         "operationId": "barakoCMSFeaturesConfigPackagesRemoveEndpoint",
         "responses": {
           "204": {
