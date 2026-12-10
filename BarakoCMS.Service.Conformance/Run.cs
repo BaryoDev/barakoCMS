@@ -54,7 +54,10 @@ internal sealed class Run(HttpClient http, ConformanceOptions options, Cancellat
         }
         catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
         {
-            return new Reply(Answer.None, null, sent, $"no answer within {Options.AttemptTimeout.TotalSeconds.ToString("0.##", CultureInfo.InvariantCulture)} seconds");
+            var seconds = Options.AttemptTimeout.TotalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
+            return new Reply(Answer.None, null, sent, limit.IsCancellationRequested
+                ? $"no answer within {seconds} seconds"
+                : $"the HttpClient's own Timeout ended the wait, and it is shorter than AttemptTimeout ({seconds} seconds). Give the client a Timeout of at least AttemptTimeout");
         }
         catch (HttpRequestException error)
         {
