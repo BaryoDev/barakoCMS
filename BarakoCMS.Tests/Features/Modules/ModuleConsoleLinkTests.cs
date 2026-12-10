@@ -278,4 +278,17 @@ public class ModuleConsoleLinkTests
         kept.Single(s => s.Slug == "s0").Links.Should().BeEmpty("the thirteenth screen was dropped by the cap");
         warnings.Should().HaveCount(2);
     }
+
+    [Fact]
+    public void A_link_whose_values_are_null_is_a_link_with_no_values_and_the_host_is_not_stopped()
+    {
+        var (screens, warnings) = Run(List("all", new ModuleScreenLink("new", "New", "edit") { Values = null! }), Form());
+
+        warnings.Should().BeEmpty();
+        screens.Single(s => s.Slug == "all").Links.Should().ContainSingle().Which.Values.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_null_value_inside_a_link_drops_the_screen_and_does_not_throw()
+        => ScreenDropped(List("bad", new ModuleScreenLink("go", "Go", "edit") { Values = [null!] }), "value target");
 }

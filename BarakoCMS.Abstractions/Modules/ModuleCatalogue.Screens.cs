@@ -67,14 +67,15 @@ internal sealed partial class ModuleCatalogue
                 slugs.Add(screen.Slug);
                 kept.Add(Trimmed(screen, canonicalFieldType));
             }
+
+            // Inside the guard: one module's surprising data costs that module its screens, not the host.
+            return DropBrokenLinks(name, kept, warn).Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
         }
         catch (Exception ex)
         {
             warn?.Invoke($"Module '{name}' console screens ignored: reading them threw {ex.GetType().Name}.");
             return [];
         }
-
-        return DropBrokenLinks(name, kept, warn).Select((s, i) => (s, i)).OrderBy(x => x.s.Order).ThenBy(x => x.i).Select(x => x.s).ToArray();
     }
 
     private static ModuleScreen Trimmed(ModuleScreen screen, Func<string, string?>? canonicalFieldType) => screen with

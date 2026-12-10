@@ -5,7 +5,7 @@ internal sealed partial class ModuleCatalogue
     internal const int MaxScreenLinks = 10;
 
     private static ModuleScreenLink[] TrimmedLinks(IReadOnlyList<ModuleScreenLink>? links) =>
-        (links ?? []).Select(l => l with { Label = l.Label.Trim() }).ToArray();
+        (links ?? []).Select(l => l with { Label = l.Label.Trim(), Values = l.Values ?? [] }).ToArray();
 
     /// <summary>The rules on a link that hold whatever the module's other screens are.</summary>
     private static string? LinksProblem(ModuleScreen screen)
