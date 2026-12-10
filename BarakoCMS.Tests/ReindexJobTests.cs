@@ -7,8 +7,10 @@ using JasperFx;
 using Marten;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit;
 using static BarakoCMS.Tests.VectorTestSupport;
@@ -335,7 +337,7 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         var done = await LoadJobAsync(store, tenant, jobId);
         done.State.Should().Be(ReindexJobState.Completed);
         done.Indexed.Should().Be(130);
-        done.FailedRuns.Should().Be(0, "a batch that commits clears the count");
+        done.FailedRuns.Should().Be(1, "a batch that commits does not clear the count, only a run that queues its successor does");
         healthy.PerText.Should().HaveCount(80, "the resumed run reads only the entries after the cursor");
         (await RowsAsync(factory.ConnectionString, tenant, type)).Should().Be(130);
         var after = await StampsAsync(store, tenant, type);
@@ -476,6 +478,126 @@ public class ReindexJobTests(IntegrationTestFixture factory)
         embedder.TextCalls.Should().Be(5);
         (await RowsAsync(factory.ConnectionString, tenant, blank)).Should().Be(0);
         (await RowsAsync(factory.ConnectionString, tenant, normal)).Should().Be(5);
+    }
+
+    /// <summary>Throws on every <c>every</c>th call, so each run of a job commits a batch and then fails.</summary>
+    private sealed class FlakyEmbedder(int every) : IEmbeddingClient
+    {
+        private readonly FakeEmbeddingClient _inner = new();
+        private int _calls;
+
+        public bool IsConfigured => true;
+
+        public Task<float[]?> EmbedAsync(string text, CancellationToken ct) =>
+            Interlocked.Increment(ref _calls) % every == 0
+                ? throw new HttpRequestException("the backend went away")
+                : _inner.EmbedAsync(text, ct);
+    }
+
+    /// <summary>Cancels a token on its first call and then waits on the cancelled token, as a run past its lease does.</summary>
+    private sealed class CancellingEmbedder(CancellationTokenSource lease) : IEmbeddingClient
+    {
+        public bool IsConfigured => true;
+
+        public async Task<float[]?> EmbedAsync(string text, CancellationToken ct)
+        {
+            await lease.CancelAsync();
+            await Task.Delay(Timeout.Infinite, ct);
+            return null;
+        }
+    }
+
+    /// <summary>Never answers until it is cancelled.</summary>
+    private sealed class HangingEmbedder : IEmbeddingClient
+    {
+        public bool IsConfigured => true;
+
+        public async Task<float[]?> EmbedAsync(string text, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return null;
+        }
+    }
+
+    private static ReindexJobCommandHandler HandlerFor(
+        IDocumentStore store, VectorSearch search, IEmbeddingClient embed, params (string Key, string Value)[] settings)
+    {
+        var scopes = new ServiceCollection().AddSingleton(embed).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value))
+            .Build();
+        return new ReindexJobCommandHandler(
+            scopes, store, configuration, Options.Create(new AiOptions()), search, TimeProvider.System,
+            NullLogger<ReindexJobCommandHandler>.Instance);
+    }
+
+    [Fact]
+    public async Task A_job_whose_runs_each_commit_a_batch_and_then_fail_is_failed_when_the_queue_gives_up()
+    {
+        var (host, search) = await ReadyAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = StorageConstants.DefaultTenantId;
+        var type = NewType();
+        await SeedAsync(store, tenant, type, Entries(300));
+        var jobId = await NewJobAsync(store, tenant, type);
+        var handler = HandlerFor(store, search, new FlakyEmbedder(Batch + 1));
+        var command = new ReindexJobCommand { TenantId = tenant, JobId = jobId };
+
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            var run = async () => await handler.ExecuteAsync(command, Ct);
+            await run.Should().ThrowAsync<HttpRequestException>();
+
+            var job = await LoadJobAsync(store, tenant, jobId);
+            job.Indexed.Should().Be(attempt * Batch, "each run committed one batch before it failed");
+            job.FailedRuns.Should().Be(attempt, "a committed batch does not clear the count the queue is also keeping");
+            job.State.Should().Be(attempt < 5 ? ReindexJobState.Running : ReindexJobState.Failed, "the queue gives up on the fifth failure");
+        }
+
+        var failed = await LoadJobAsync(store, tenant, jobId);
+        failed.Message.Should().Contain("5 tries");
+        failed.FinishedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_run_cancelled_at_the_lease_is_noted_on_the_job_and_the_cancellation_goes_on_to_the_queue()
+    {
+        var (host, search) = await ReadyAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = StorageConstants.DefaultTenantId;
+        var type = NewType();
+        await SeedAsync(store, tenant, type, Entries(10));
+        var jobId = await NewJobAsync(store, tenant, type);
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var handler = HandlerFor(store, search, new CancellingEmbedder(lease));
+
+        var run = async () => await handler.ExecuteAsync(new ReindexJobCommand { TenantId = tenant, JobId = jobId }, lease.Token);
+
+        await run.Should().ThrowAsync<OperationCanceledException>("the queue counts a cancelled run as a failed attempt");
+        var job = await LoadJobAsync(store, tenant, jobId);
+        job.FailedRuns.Should().Be(1, "the job counts the attempt the queue counted");
+        job.Message.Should().Be(ReindexRunner.TimedOutMessage);
+        job.Indexed.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_backend_that_hangs_fails_the_batch_within_the_deadline_and_the_job_says_so()
+    {
+        var (host, search) = await ReadyAsync();
+        var store = host.Services.GetRequiredService<IDocumentStore>();
+        var tenant = StorageConstants.DefaultTenantId;
+        var type = NewType();
+        await SeedAsync(store, tenant, type, Entries(10));
+        var jobId = await NewJobAsync(store, tenant, type);
+        var handler = HandlerFor(store, search, new HangingEmbedder(), ("Jobs:LeaseSeconds", "2"));
+
+        var run = async () => await handler.ExecuteAsync(new ReindexJobCommand { TenantId = tenant, JobId = jobId }, Ct);
+
+        await run.Should().ThrowAsync<TimeoutException>("a batch gets half the lease, one second here, and the run is not cancelled");
+        var job = await LoadJobAsync(store, tenant, jobId);
+        job.FailedRuns.Should().Be(1);
+        job.Message.Should().Be(ReindexRunner.TimedOutMessage);
+        job.Cursor.Should().Be(Guid.Empty, "nothing was written, so the batch is read again");
     }
 
     [Fact]

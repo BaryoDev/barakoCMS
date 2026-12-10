@@ -265,6 +265,28 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         job.Types.Should().Contain(type, "the job walks every type the tenant has");
     }
 
+    [Fact]
+    public async Task A_run_that_queues_its_successor_clears_the_count_of_failed_runs_in_the_same_save()
+    {
+        var (_, store, _) = await ReadyHostAsync();
+        var tenant = StorageConstants.DefaultTenantId;
+        var id = await InsertJobAsync(store, tenant, null, ReindexJobState.Running, TimeSpan.FromMinutes(1));
+        await using (var session = store.LightweightSession(tenant))
+        {
+            var job = (await session.LoadAsync<ReindexJob>(id, Ct))!;
+            job.FailedRuns = 3;
+            session.Store(job);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await ReindexRunner.QueueAsync(store, tenant, id, Ct);
+
+        await using var query = store.QuerySession(tenant);
+        (await query.LoadAsync<ReindexJob>(id, Ct))!.FailedRuns.Should().Be(0, "the queue counts attempts per run, and this is a new one");
+        (await query.Query<JobRecord>().Where(r => r.CommandJson.Contains(id.ToString())).CountAsync(Ct))
+            .Should().BeGreaterThan(0, "the successor was queued in the same save");
+    }
+
     // ---- status ------------------------------------------------------------------------------
 
     private static bool IsNull(JsonElement element, string name) =>

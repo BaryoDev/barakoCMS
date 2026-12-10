@@ -10,9 +10,13 @@ using Microsoft.Extensions.Logging;
 
 namespace BarakoCMS.AI;
 
-/// <summary>What a <see cref="ReindexRunner"/> run needs besides the job: the backend, the table and the clock.</summary>
+/// <summary>
+/// What a <see cref="ReindexRunner"/> run needs besides the job: the backend, the table and the clock.
+/// <paramref name="BatchDeadline"/> is how long the backend may take for one batch, or null for no limit.
+/// </summary>
 internal sealed record ReindexContext(
-    IDocumentStore Store, IEmbeddingClient Embed, VectorSearch Search, string Model, TimeProvider Clock, ILogger Logger, int BatchSize);
+    IDocumentStore Store, IEmbeddingClient Embed, VectorSearch Search, string Model, TimeProvider Clock, ILogger Logger, int BatchSize,
+    TimeSpan? BatchDeadline = null);
 
 /// <summary>
 /// Runs a <see cref="ReindexJob"/>: a batch of entries after the job's cursor is read, embedded with no session open,
@@ -31,6 +35,7 @@ internal static class ReindexRunner
     internal const string RetryMessage = "A batch failed. The reindex will be tried again from where it stopped.";
     internal const string NoVectorsMessage = "The embedding backend gave no vector for any entry of a batch.";
     internal const string NotConfiguredMessage = "No embedding backend is configured.";
+    internal const string TimedOutMessage = "A batch took too long. The reindex will be tried again from where it stopped.";
 
     /// <summary>How long a queued run waits to be picked up before it is dropped.</summary>
     internal static readonly TimeSpan QueueLifetime = TimeSpan.FromHours(24);
@@ -135,10 +140,20 @@ internal static class ReindexRunner
             : await session.Query<Content>().CountAsync(
                 c => types.Contains(c.ContentType) && c.Status == ContentStatus.Published && c.Sensitivity == SensitivityLevel.Public, ct);
 
-    /// <summary>Queues another run of a job that has entries left.</summary>
+    /// <summary>
+    /// Queues another run of a job that has entries left, and clears the count of failed runs in the same save. The
+    /// queue counts attempts per run it holds, and this starts a new one, so the count starts again with it.
+    /// </summary>
     public static async Task QueueAsync(IDocumentStore store, string tenantId, Guid jobId, CancellationToken ct)
     {
         await using var session = store.LightweightSession(tenantId);
+        await LockAsync(session, jobId, ct);
+        if (await session.LoadAsync<ReindexJob>(jobId, ct) is { FailedRuns: > 0 } job)
+        {
+            job.FailedRuns = 0;
+            session.Store(job);
+        }
+
         using (JobEnqueue.On(session))
         {
             await new ReindexJobCommand { TenantId = tenantId, JobId = jobId }
@@ -206,7 +221,7 @@ internal static class ReindexRunner
             return BatchEnd.Finished;
         }
 
-        var made = await EmbeddingWriter.EmbedAsync(context.Embed, plan.Definition, plan.Items, ct);
+        var made = await EmbedWithinDeadlineAsync(context, plan, ct);
         if (made.Any(m => m.Sent) && made.All(m => m.Vector is null))
         {
             // The backend was asked and answered nothing every time. A batch of entries with no text to send is not that.
@@ -214,6 +229,29 @@ internal static class ReindexRunner
         }
 
         return await WriteAsync(context, tenantId, jobId, plan, made, ct);
+    }
+
+    /// <summary>
+    /// Embeds the batch, and gives up on it when the deadline passes, so a backend that hangs ends the attempt before the
+    /// queue's lease does and the failure is noted on the job. The caller's own cancellation is passed on as it is.
+    /// </summary>
+    /// <exception cref="TimeoutException">The backend did not finish the batch within the deadline.</exception>
+    private static async Task<List<Embedded>> EmbedWithinDeadlineAsync(ReindexContext context, Plan plan, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (context.BatchDeadline is { } limit)
+        {
+            deadline.CancelAfter(limit);
+        }
+
+        try
+        {
+            return await EmbeddingWriter.EmbedAsync(context.Embed, plan.Definition!, plan.Items, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException(TimedOutMessage);
+        }
     }
 
     /// <summary>
@@ -291,7 +329,6 @@ internal static class ReindexRunner
         job.Cursor = plan.Items[^1].Id;
         job.State = ReindexJobState.Running;
         job.Message = null;
-        job.FailedRuns = 0;
         job.UpdatedAt = context.Clock.GetUtcNow();
         write.Store(job);
         await write.SaveChangesAsync(ct);
@@ -300,8 +337,9 @@ internal static class ReindexRunner
 
     /// <summary>
     /// Records that a run of the job failed. Before the queue's last attempt it only says so on the job and the queue
-    /// runs it again. On the last it finishes the job as failed, because the queue gives up on the run at the same
-    /// count. True when the job was finished.
+    /// runs it again. On the last it finishes the job as failed, because the queue gives up on the run it holds at the
+    /// same count: the count is cleared only when a run queues its successor, not when a batch commits. True when the
+    /// job was finished.
     /// </summary>
     public static async Task<bool> NoteFailureAsync(
         ReindexContext context, string tenantId, Guid jobId, string message, int maxAttempts, CancellationToken ct)
