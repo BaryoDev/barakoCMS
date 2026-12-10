@@ -281,4 +281,26 @@ public class ModuleConsoleParameterTests
         parameter.Label.Should().Be("Range");
         parameter.Choices.Should().ContainSingle().Which.Label.Should().Be("X");
     }
+
+    [Theory]
+    [InlineData("string", 40, true)]
+    [InlineData("string", 41, false)]
+    [InlineData("int", 9, true)]
+    [InlineData("int", 10, false)]
+    public void A_default_is_kept_at_the_length_limit_and_dropped_one_past_it(string type, int length, bool kept)
+    {
+        var value = type == "int" ? new string('7', length) : new string('a', length);
+        var screen = WithParameters(new ModuleScreenParameter("a", type) { Default = value });
+
+        if (kept)
+        {
+            var (screens, warnings) = Run(screen);
+            warnings.Should().BeEmpty();
+            screens.Should().ContainSingle().Which.Parameters.Single().Default.Should().Be(value);
+        }
+        else
+        {
+            Dropped(screen, "does not fit");
+        }
+    }
 }
