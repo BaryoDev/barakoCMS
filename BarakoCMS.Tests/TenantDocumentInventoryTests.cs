@@ -189,7 +189,8 @@ public class TenantDocumentInventoryTests
         };
 
         inventory.SourcesWithoutExportPolicy.Should().NotContain(first.Name);
-        without.SourcesWithoutExportPolicy.Should().Equal(first.Name, "a source whose policy is missing is what the export refuses on");
+        without.SourcesWithoutExportPolicy.Should().ContainSingle(
+            "a source whose policy is missing is what the export refuses on").Which.Should().Be(first.Name);
     }
 
     /// <summary>
