@@ -20,7 +20,7 @@ internal sealed class ConfigSectionCheck(IServiceScopeFactory scopes) : IHostedS
     internal static void Check(IReadOnlyList<string> sections)
     {
         var problems = sections
-            .Where(s => string.IsNullOrWhiteSpace(s) || ConfigDocument.MetadataKeys.Contains(s) || s == ConfigDocument.TenantsSection)
+            .Where(s => string.IsNullOrWhiteSpace(s) || ConfigDocument.MetadataKeys.Contains(s) || s == ConfigDocument.TenantsSection || s == ConfigDocument.PackageKey)
             .Select(s => $"'{s}' is a reserved key of the config document")
             .Concat(sections.GroupBy(s => s, StringComparer.Ordinal).Where(g => g.Count() > 1)
                 .Select(g => $"'{g.Key}' is registered by {g.Count()} config providers"))

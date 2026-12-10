@@ -451,6 +451,7 @@ internal sealed class WorkflowConfigProvider(
             {
                 Key = name, Kind = ConfigChangeKind.Create, Desired = document,
                 Summary = $"create workflow '{name}' with {workflow.Actions.Count} actions",
+                Details = Targets(workflow),
             };
         }
 
@@ -467,6 +468,11 @@ internal sealed class WorkflowConfigProvider(
         AddIfChanged(details, "dateSchedule", held.DateSchedule, desired.DateSchedule);
         AddIfChanged(details, "schedule", (held.Schedule, held.ScheduleTimeZone, held.ScheduleCatchUp), (desired.Schedule, desired.ScheduleTimeZone, desired.ScheduleCatchUp));
         AddIfChanged(details, "actions", held.Actions, desired.Actions);
+        if (!ConfigJson.Same(held.Actions, desired.Actions))
+        {
+            details.AddRange(Targets(workflow));
+        }
+
         AddIfChanged(details, "the role notified on failure", held.NotifyRoleOnFailure, desired.NotifyRoleOnFailure);
         AddIfChanged(details, held.Enabled ? "is switched off" : "is switched on", held.Enabled, desired.Enabled);
         details.AddRange(lost.Select(i => $"action {i} changes, so the credential its stored copy held is dropped and has to be set again"));
@@ -477,6 +483,13 @@ internal sealed class WorkflowConfigProvider(
             Desired = document, Summary = $"change workflow '{name}'", Details = details,
         };
     }
+
+    /// <summary>The address each action of the workflow sends to, so a plan names where a document would point it.</summary>
+    private static List<string> Targets(WorkflowDefinition workflow) =>
+        [.. workflow.Actions
+            .Select((action, i) => (Index: i, action.Type, Url: action.Parameters.FirstOrDefault(p => string.Equals(p.Key, "Url", StringComparison.OrdinalIgnoreCase)).Value))
+            .Where(a => !string.IsNullOrWhiteSpace(a.Url))
+            .Select(a => $"action {a.Index} ({a.Type}) sends to {a.Url}")];
 
     private static void AddIfChanged<T>(List<string> details, string what, T before, T after)
     {

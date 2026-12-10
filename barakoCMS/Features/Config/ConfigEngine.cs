@@ -82,10 +82,16 @@ internal sealed class ConfigEngine(
     /// Plans <paramref name="document"/>, and with <paramref name="apply"/> commits it when nothing is
     /// refused and every destructive change is allowed by <paramref name="allowDestructive"/>.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="beforeCommit"/> is staged into the same transaction once the document is applied,
+    /// and runs only when the apply commits, even for a document the tenant already matches. A failure
+    /// in it rolls the whole apply back.
+    /// </remarks>
     public async Task<ConfigRunResult> RunAsync(
-        JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, CancellationToken ct)
+        JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, CancellationToken ct,
+        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null)
     {
-        var result = await RunUnauditedAsync(document, caller, apply, allowDestructive, skipDestructive: false, ct);
+        var result = await RunUnauditedAsync(document, caller, apply, allowDestructive, skipDestructive: false, ct, beforeCommit);
         if (apply && !result.Response.Applied)
         {
             await RecordRefusalAsync(caller, result, ct);
@@ -129,7 +135,8 @@ internal sealed class ConfigEngine(
     internal const string SkippedPrefix = "Skipped as destructive: ";
 
     private async Task<ConfigRunResult> RunUnauditedAsync(
-        JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, bool skipDestructive, CancellationToken ct)
+        JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, bool skipDestructive, CancellationToken ct,
+        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null)
     {
         var parsed = ConfigDocument.Parse(document, Sections);
         if (parsed.Errors.Count > 0)
@@ -148,7 +155,7 @@ internal sealed class ConfigEngine(
         try
         {
             response = await runner.RunAsync(
-                (scope, token) => RunInScopeAsync(scope, parsed, writable, caller, (apply, allowDestructive, skipDestructive), token), ct);
+                (scope, token) => RunInScopeAsync(scope, parsed, writable, caller, (apply, allowDestructive, skipDestructive, beforeCommit), token), ct);
         }
         catch (Exception ex) when (IsCommitConflict(ex))
         {
@@ -180,6 +187,7 @@ internal sealed class ConfigEngine(
     /// </summary>
     internal static bool IsCommitConflict(Exception ex) =>
         ex is StaleContentException
+        || (ex is JasperFx.DocumentAlreadyExistsException exists && exists.DocType == typeof(Packages.TenantPackage))
         || ConcurrencyConflict.Is(ex)
         || ex.GetType().Name.Contains("UnexpectedMaxEventId", StringComparison.Ordinal)
         || HasSqlState(ex, UniqueViolation)
@@ -247,9 +255,10 @@ internal sealed class ConfigEngine(
 
     private async Task<ContentBatchOutcome<ConfigPlanResponse>> RunInScopeAsync(
         IServiceProvider scope, ParsedConfig parsed, IReadOnlySet<string> writable, ConfigCaller caller,
-        (bool Apply, bool AllowDestructive, bool SkipDestructive) options, CancellationToken ct)
+        (bool Apply, bool AllowDestructive, bool SkipDestructive, Func<IDocumentSession, CancellationToken, Task>? BeforeCommit) options,
+        CancellationToken ct)
     {
-        var (apply, allowDestructive, skipDestructive) = options;
+        var (apply, allowDestructive, skipDestructive, beforeCommit) = options;
         var scoped = scope.GetRequiredService<IDocumentSession>();
         var before = await PublicDeliveryAudience.PairsAsync(scoped, ct);
         var plans = await PlanAndStageAsync(scope, scoped, parsed, writable, caller, skipDestructive, ct);
@@ -267,6 +276,12 @@ internal sealed class ConfigEngine(
             var slug = scope.GetRequiredService<TenantContext>().Slug;
             await AuditLog.RecordAsync(scoped, slug, "config.applied", UserId(caller), Username(caller),
                 metadata: AuditMetadata(response), ct: ct);
+            await scoped.SaveChangesAsync(ct);
+        }
+
+        if (commit && beforeCommit is not null)
+        {
+            await beforeCommit(scoped, ct);
             await scoped.SaveChangesAsync(ct);
         }
 
