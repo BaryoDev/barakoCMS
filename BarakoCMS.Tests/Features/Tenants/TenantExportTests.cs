@@ -806,6 +806,33 @@ public class TenantExportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_cancel_that_lands_between_the_runners_read_and_its_write_is_not_written_over()
+    {
+        var slug = await SeedAsync(1, Own, secrets: false);
+        var started = await Exports.StartAsync(slug, false, Guid.NewGuid(), "export-test", Ct);
+        var jobId = started.Job!.Id;
+        Runner.BeforeSaveWrite = async () =>
+        {
+            Runner.BeforeSaveWrite = null;
+            var current = (await Exports.FindAsync(slug, jobId, Ct))!;
+            await Exports.ExpireAsync(slug, current, "Removed by an operator.", Ct);
+        };
+
+        try
+        {
+            (await Runner.RunAsync(slug, jobId, TimeSpan.FromMinutes(5), Ct)).Should().BeFalse();
+        }
+        finally
+        {
+            Runner.BeforeSaveWrite = null;
+        }
+
+        var job = (await Exports.FindAsync(slug, jobId, Ct))!;
+        job.State.Should().Be(TenantExportState.Expired, "the cancel was committed first and the runner's write was refused");
+        job.Message.Should().Be("Removed by an operator.");
+    }
+
+    [Fact]
     public async Task A_second_export_is_refused_while_the_deployment_is_at_its_limit_and_the_cap_refuses_before_any_file()
     {
         var first = await SeedAsync(1, Own, secrets: false);

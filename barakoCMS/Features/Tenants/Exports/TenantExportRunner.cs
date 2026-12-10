@@ -435,19 +435,51 @@ internal sealed class TenantExportRunner(
         return await session.LoadAsync<TenantExportJob>(jobId, ct);
     }
 
+    /// <summary>Tests only: runs between the save's read of the stored job and its write, so a test can cancel in that window.</summary>
+    internal Func<Task>? BeforeSaveWrite { get; set; }
+
     private async Task SaveAsync(string slug, TenantExportJob job, CancellationToken ct)
     {
         job.UpdatedAt = clock.GetUtcNow();
-        await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
-
-        // An operator can cancel a running export. What the cancel set is not written over, and the run ends.
-        if (await session.LoadAsync<TenantExportJob>(job.Id, ct) is { State: TenantExportState.Expired } or null)
+        for (var attempt = 0; ; attempt++)
         {
-            throw new TenantExportCancelledException();
-        }
+            await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
 
-        session.Store(job);
-        await session.SaveChangesAsync(ct);
+            // An operator can cancel a running export. What the cancel set is not written over, and the run ends.
+            var stored = await session.LoadAsync<TenantExportJob>(job.Id, ct);
+            if (stored is null or { State: TenantExportState.Expired })
+            {
+                throw new TenantExportCancelledException();
+            }
+
+            // The write names the version it read, so a cancel that lands between the read above and the write below is
+            // refused by the database and not written over. Only this row is checked: the mapping is not made optimistic.
+            session.UpdateExpectedVersion(job, (await session.MetadataForAsync(stored, ct)).CurrentVersion);
+            if (BeforeSaveWrite is { } hook)
+            {
+                await hook();
+            }
+
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return;
+            }
+            catch (Exception e) when (ConcurrencyConflict.Is(e))
+            {
+                // Somebody wrote the job after it was read. A cancel ends the run. Any other write is read again once.
+                await using var query = store.QuerySession(TenantScopes.TenantIdFor(slug));
+                if (await query.LoadAsync<TenantExportJob>(job.Id, ct) is null or { State: TenantExportState.Expired })
+                {
+                    throw new TenantExportCancelledException();
+                }
+
+                if (attempt > 0)
+                {
+                    throw;
+                }
+            }
+        }
     }
 
     private async Task<Tenant?> FindTenantAsync(string slug, CancellationToken ct)
