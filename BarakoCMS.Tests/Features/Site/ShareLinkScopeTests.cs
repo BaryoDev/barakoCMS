@@ -402,8 +402,9 @@ public class ShareLinkScopeTests
             "/a/./b", "/a/../b", "/a/..", "/.", "/a\\b",
             "/a%2f%2fevil.example", "/%2e%2e/b",
             "/a\u202Eb", "/a\u200Bb", "/a\u2066b", "/a\u0000b", "/a\tb",
+            "/a" + char.ConvertFromUtf32(0xE0041) + "b", "/a" + char.ConvertFromUtf32(0x1D173) + "b",
         };
-        refusedPaths.Should().HaveCount(24);
+        refusedPaths.Should().HaveCount(26);
         foreach (var path in refusedPaths)
         {
             (await admin.PostAsJsonAsync(ShareLinkTestHost.EntryLinks(page), new { label = "Bad path", path }, Ct))
