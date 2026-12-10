@@ -3077,6 +3077,10 @@ public static class ServiceCollectionExtensions
 
             // Writes the Status a tenant document stored with only the old flag lacks.
             await barakoCMS.Infrastructure.Services.TenantStatusBackfill.RunAsync(store);
+
+            // After the backfill, so every tenant has its Status. A tenant already holding the scratch prefix
+            // would be left out of every background pass, so the start is refused and names it.
+            await barakoCMS.Infrastructure.Multitenancy.ScratchPrefixCheck.AssertAsync(store);
         }, applyLockConfiguration);
 
         host.Services.GetService<barakoCMS.Infrastructure.Jobs.JobStorageGate>()?.Open();
