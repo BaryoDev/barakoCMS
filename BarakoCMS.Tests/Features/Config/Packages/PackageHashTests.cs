@@ -27,7 +27,7 @@ public class PackageHashTests
 
     /// <summary>A package header, every escape a string has, a surrogate pair, odd numbers, whole number keys and a key twice.</summary>
     private const string Fixed = """"
-        {"version":1,"package":{"name":"blog-starter","version":"1.2.0","title":"Café 😀 \u2028 end","requires":{"core":">=6.0.0 <7.0.0","modules":{"Import":">=2.0.0","Files":""}}},"contentTypes":{"post":{"fields":[{"name":"Title","type":"text","maxLength":120,"min":1.0,"max":1e2,"ratio":0.1,"tiny":1e-7,"six":0.000001,"huge":1e21,"big":123456789012345680000,"neg":-0,"small":5e-324,"third":0.30000000000000004,"exp":1.5E+300,"int":9007199254740993}]},"10":{},"2":{},"b":{},"a":{},"01":{},"4294967295":{},"4294967294":{},"0":{}},"text":"line1\nline2\t\"quoted\" back\\slash \u0001 \u001f \u007f </script> & ' \/ \b\f\r","empty":{},"emptyList":[],"nulls":[null,true,false],"dup":1,"dup":2}
+        {"version":1,"package":{"name":"blog-starter","version":"1.2.0","title":"Café \ud83d\ude00 \u2028 end","requires":{"core":">=6.0.0 <7.0.0","modules":{"Import":">=2.0.0","Files":""}}},"contentTypes":{"post":{"fields":[{"name":"Title","type":"text","maxLength":120,"min":1.0,"max":1e2,"ratio":0.1,"tiny":1e-7,"six":0.000001,"huge":1e21,"big":123456789012345680000,"neg":-0,"small":5e-324,"third":0.30000000000000004,"exp":1.5E+300,"int":9007199254740993}]},"10":{},"2":{},"b":{},"a":{},"01":{},"4294967295":{},"4294967294":{},"0":{}},"text":"line1\nline2\t\"quoted\" back\\slash \u0001 \u001f \u007f </script> & ' \/ \b\f\r","empty":{},"emptyList":[],"nulls":[null,true,false],"dup":1,"dup":2}
         """";
 
     private const string Numbers = """
@@ -35,7 +35,7 @@ public class PackageHashTests
         """;
 
     private const string Unicode = """
-        {"é":1,"e":2,"Z":3,"a":4,"😀":5,"￿":6,"퟿":7,"":8,"ß":9,"key with space":10,"":11}
+        {"é":1,"e":2,"Z":3,"a":4,"\ud83d\ude00":5,"\uffff":6,"\ud7ff":7,"\ue000":8,"ß":9,"key with space":10,"":11}
         """;
 
     private const string Nested = """
