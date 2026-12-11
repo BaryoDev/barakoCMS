@@ -466,7 +466,10 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await callers.InTenantAsync(tenant, q => q.Query<WorkflowDefinition>().AnyAsync(w => w.Name == takenName, Ct))).Should().BeTrue();
     }
 
-    /// <summary>A wait on a type that does not resolve has nothing to judge here, so the save is not refused for it.</summary>
+    /// <summary>
+    /// A wait on a type that does not resolve has nothing to judge here, so the save is not refused for it, as a
+    /// Request's granted fields are not. The run judges the field as the saver, below.
+    /// </summary>
     [Fact]
     public async Task A_wait_on_a_type_that_does_not_resolve_is_not_refused_for_its_field()
     {
@@ -477,35 +480,103 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
-    /// A workflow that fires on no named type and whose step names no entry's type has nothing to probe at
-    /// save, so every name, hidden, undeclared or readable, is accepted alike and the run judges the entry
-    /// it is given. With the types known, the same names are refused.
+    /// A workflow that fires on no named type, with a step that names no entry's type, watches a type the save
+    /// cannot know, so every name, hidden, undeclared or readable, gets one refusal, as an UpdateField with no
+    /// type does. The same step naming its Target and ContentType is judged on that type.
     /// </summary>
     [Fact]
-    public async Task A_wait_whose_watched_types_are_not_known_at_save_is_accepted_for_every_name_and_judged_at_run()
+    public async Task A_wait_whose_watched_types_are_not_known_at_save_is_refused_for_every_name_with_one_sentence()
     {
         var type = await StoreTypeAsync();
-        await StoreTypeAsync();
+        var entry = await CreateAsync(type);
         var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
 
         foreach (var name in new[] { Stage, "Salary", "NotDeclared" })
         {
-            (await MissingAsync(narrow, "", name)).Should().BeEmpty($"'{name}': no type is watched that the save can read");
+            (await MissingAsync(narrow, "", name)).Should().Equal([EntryFieldWaitTrigger.NeedsAType], $"'{name}': no type is watched that the save can read");
         }
 
-        var unknown = new WorkflowDefinition
+        WorkflowDefinition OnTheTarget(string field)
         {
-            Name = $"pay-{Guid.NewGuid():N}"[..16],
-            TriggerEvent = WorkflowEvents.Created,
-            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(Stage, "not a date") }],
-        };
-        await using (var session = _harness.Store.LightweightSession())
-        {
-            (await WorkflowSaveRights.WaitValuesRefusedAsync(session, unknown, Ct)).Should().BeEmpty("there is no field to read the value against");
+            var wait = OnAnother(entry, type);
+            wait["Field"] = field;
+            return new WorkflowDefinition
+            {
+                Name = $"pay-{Guid.NewGuid():N}"[..16],
+                TriggerEvent = WorkflowEvents.Created,
+                Actions = [new WorkflowAction { Type = "Wait", Parameters = wait }],
+            };
         }
 
-        (await MissingAsync(narrow, type, "Salary")).Should().Equal(EntryFieldWaitTrigger.NotAField);
-        (await MissingAsync(narrow, type, "NotDeclared")).Should().Equal(EntryFieldWaitTrigger.NotAField);
+        (await MissingAsync(narrow, OnTheTarget(Stage))).Should().BeEmpty("the step names the type it watches, and the saver may read the field there");
+        (await MissingAsync(narrow, OnTheTarget("Salary"))).Should().Equal(EntryFieldWaitTrigger.NotAField);
+    }
+
+    /// <summary>
+    /// A placeholder in ContentType is a type the save cannot name, so it is refused as any Wait on another entry
+    /// is, and as an UpdateField with a placeholder type is: status 403 and one sentence, whatever the field.
+    /// </summary>
+    [Fact]
+    public async Task A_placeholder_ContentType_is_refused_at_save_with_one_answer_for_every_field()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+
+        foreach (var name in new[] { Stage, "Salary", "NotDeclared" })
+        {
+            var wait = OnAnother(entry, "{{data.kind}}");
+            wait["Field"] = name;
+            var (status, errors) = await CheckAsync(narrow, new WorkflowDefinition
+            {
+                Name = $"pay-{Guid.NewGuid():N}"[..16],
+                TriggerContentType = type,
+                TriggerEvent = WorkflowEvents.Created,
+                Actions = [new WorkflowAction { Type = "Wait", Parameters = wait }],
+            });
+
+            status.Should().Be(403, name);
+            errors.Should().Equal(["You cannot read '{{data.kind}}' entries, so you cannot save a workflow that waits on one."], name);
+        }
+    }
+
+    /// <summary>
+    /// The probe the save check closes, made through saves the route accepts. Two people save a wait for Note to
+    /// equal what the entry holds, and the type then hides Note. A run started by a write of a user who may read
+    /// it is met at once for the saver who may read it too, and for the saver who may not it waits to the
+    /// deadline, so its outcome tells them nothing about the field.
+    /// </summary>
+    [Fact]
+    public async Task A_saver_who_may_not_read_the_field_when_the_run_reads_it_gets_the_deadline_and_not_the_answer()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage, "Note"]));
+        var everything = await StoreUserAsync(SystemRoles.SuperAdminRoleId);
+        var wait = FieldWait("Note", equals: "n");
+
+        var probe = await SavedAsync(narrow, type, wait);
+        var control = await SavedAsync(everything, type, wait);
+        await HideFieldAsync(type, "Note");
+        await WrittenByAsync(entry, everything);
+        WorkflowRun probed = null!, controlled = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            probed = await SeedAsync(entry, type, wait, ByTheWriter, probe);
+            controlled = await SeedAsync(entry, type, wait, ByTheWriter, control);
+            await _harness.DrainAsync(probed.Id, controlled.Id);
+
+            var parked = await _harness.LoadRunAsync(probed.Id);
+            parked.Status.Should().Be(RunStatus.Parked, "the saver may not read the field, so the wait is not met: " + parked.Actions[0].Error);
+
+            await ExpireAsync(probed.Id);
+            await _harness.DrainAsync(probed.Id);
+        });
+
+        var met = await _harness.LoadRunAsync(controlled.Id);
+        met.Actions[0].Outputs.Should().Contain("result", "ConditionMet", "the writer and the saver may read the field, and it holds the value: " + met.Actions[0].Error);
+        (await _harness.LoadRunAsync(probed.Id)).Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
     }
 
     [Fact]
@@ -1526,6 +1597,20 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         return id;
     }
 
+    /// <summary>Makes the user the entry's author and last writer, by hand, so a run with no event sequence reads as them.</summary>
+    private async Task WrittenByAsync(Guid entry, Guid user)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var content = (await session.LoadAsync<Content>(entry, Ct))!;
+        content.CreatedBy = user;
+        content.LastModifiedBy = user;
+        session.Store(content);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>A run with no event sequence, so the user behind it is the entry's last writer.</summary>
+    private static void ByTheWriter(WorkflowRun run) => run.TriggeringEventSequence = 0;
+
     /// <summary>Changes the entry through the update route, from what it holds now.</summary>
     private async Task UpdateAsync(Guid entry, Action<Dictionary<string, object>> change)
     {
@@ -1666,14 +1751,15 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         return parked;
     }
 
-    private async Task<WorkflowRun> SeedAsync(Guid entry, string type, Dictionary<string, string> wait, Action<WorkflowRun>? shape = null)
+    private async Task<WorkflowRun> SeedAsync(
+        Guid entry, string type, Dictionary<string, string> wait, Action<WorkflowRun>? shape = null, Guid? workflow = null)
     {
         var step = WorkflowStopHarness.Waiting("Wait", due: true);
-        step.Parameters = wait;
+        step.Parameters = new(wait);
         step.Capture = ["result"];
 
         return await _harness.SeedRunAsync(
-            Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r =>
+            workflow ?? Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r =>
             {
                 r.ContentType = type;
                 shape?.Invoke(r);
@@ -1753,16 +1839,16 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>What saving a wait on this field of the type needs that the user does not hold.</summary>
-    private async Task<List<string>> MissingAsync(Guid author, string type, string field)
+    private Task<List<string>> MissingAsync(Guid author, string type, string field) => MissingAsync(author, new WorkflowDefinition
     {
-        var workflow = new WorkflowDefinition
-        {
-            Name = $"pay-{Guid.NewGuid():N}"[..16],
-            TriggerContentType = type,
-            TriggerEvent = WorkflowEvents.Created,
-            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field) }],
-        };
+        Name = $"pay-{Guid.NewGuid():N}"[..16],
+        TriggerContentType = type,
+        TriggerEvent = WorkflowEvents.Created,
+        Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field) }],
+    });
 
+    private async Task<List<string>> MissingAsync(Guid author, WorkflowDefinition workflow)
+    {
         using var scope = fixture.Services.CreateScope();
         var sp = scope.ServiceProvider;
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test"));
@@ -1776,17 +1862,19 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     private Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string type, string field) => SaveAsync(author, [type], field);
 
     /// <summary>The same, for a workflow that triggers on each of the types, and a wait for a value when one is given.</summary>
-    private async Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string[] types, string field, string? equals = null)
-    {
-        var workflow = new WorkflowDefinition
+    private Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string[] types, string field, string? equals = null) =>
+        CheckAsync(author, new WorkflowDefinition
         {
             Name = $"pay-{Guid.NewGuid():N}"[..16],
             TriggerContentType = types[0],
             TriggerContentTypes = [.. types],
             TriggerEvent = WorkflowEvents.Created,
             Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field, equals) }],
-        };
+        });
 
+    /// <summary>The status and lines the save route answers this workflow with.</summary>
+    private async Task<(int Status, List<string>? Errors)> CheckAsync(Guid author, WorkflowDefinition workflow)
+    {
         using var scope = fixture.Services.CreateScope();
         var sp = scope.ServiceProvider;
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test"));
@@ -1795,6 +1883,31 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             sp.GetRequiredService<IPermissionResolver>(), sp.GetRequiredService<IWorkflowPluginRegistry>(),
             principal, workflow, Ct, sp.GetRequiredService<ISensitivityService>());
         return (status, errors);
+    }
+
+    /// <summary>
+    /// Saves a workflow with this wait as the route does: checked as the saver, then stored with them recorded as
+    /// its saver. It fires on updates, which this class makes by hand, so the daemon starts no run of it.
+    /// </summary>
+    private async Task<Guid> SavedAsync(Guid author, string type, Dictionary<string, string> wait)
+    {
+        var workflow = new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = $"pay-{Guid.NewGuid():N}"[..16],
+            TriggerContentType = type,
+            TriggerEvent = WorkflowEvents.Updated,
+            Actions = [new WorkflowAction { Type = "Wait", Parameters = new(wait) }],
+        };
+        var (status, errors) = await CheckAsync(author, workflow);
+        status.Should().Be(200, string.Join(" ", errors ?? []));
+
+        await using var session = _harness.Store.LightweightSession();
+        ScheduledRunIdentity.Stamp(workflow, new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test")), session);
+        workflow.LastSavedBy.Should().Be(author);
+        session.Store(workflow);
+        await session.SaveChangesAsync(Ct);
+        return workflow.Id;
     }
 
     private static WorkflowDefinition WaitWorkflow(Dictionary<string, string> parameters) => new()
