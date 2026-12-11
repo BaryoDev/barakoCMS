@@ -1429,6 +1429,25 @@ Not checked, and worth knowing:
 - **Schema changes to existing tables.** Production runs `CreateOnly`. See the known limitation
   under "Choosing which modules run".
 
+### Sending from a module while a config test runs
+
+A test of a configured system runs in a scratch tenant, and nothing a scratch scope does may leave the
+process. At the end of `AddBarakoCMS` core wraps the last registration of `IEmailService`, `ISmsService`,
+`IConnectorSender`, `IConnectorFetcher` and `IFileStore`. In a scratch scope they resolve to an
+implementation that records what it was asked to send. In any other scope they resolve to your
+registration as it was, with the same lifetime.
+
+- Register a seam as scoped, as the Smtp and Files modules do. A singleton cannot see the scope it is asked
+  from, so it is not wrapped: a scratch scope would reach it. Nothing throws, and the host logs a warning at
+  start that names the seam.
+- A registration made by the host after `AddBarakoCMS` wins, and is not wrapped either. The same warning names it.
+- Code that sends in another way, with its own client or an SDK, is not covered. Take `IOutboundCapture`,
+  and when `Active` is true call `Record` instead of sending. Record no credential and no API key. A scope keeps
+  at most `OutboundCaptureLimits.MaxItems` items and `OutboundCaptureLimits.MaxBytes` bytes of text, and
+  `Truncated` says when something was cut.
+- `IFileStore` in a scratch scope throws `InvalidOperationException` ("Files are not available in a test run.")
+  on every read and write, and `EraseAllAsync` answers zero.
+
 ### A module is trusted code
 
 Say it plainly: a module runs in the host's process, as the host's identity, with the host's
