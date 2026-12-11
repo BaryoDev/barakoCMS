@@ -472,6 +472,45 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
+    /// More waits on one entry than a signal resumes itself (50): the first page is resumed by the signal,
+    /// the rest are marked due for the runner, which asks the entry for each, so every one of them resumes.
+    /// </summary>
+    [Fact]
+    public async Task Waits_past_the_signals_page_on_one_entry_resume_through_the_runner()
+    {
+        const int extra = 7;
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var entry = Guid.NewGuid();
+        var field = new FieldDefinition { Name = Stage, DisplayName = Stage, Type = "string" };
+        var runs = new List<WorkflowRun>();
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await SeedTenantEntryAsync(null, type, entry, "B");
+            for (var i = 0; i < WorkflowWaitLimits.MaxSignalFanOut + extra; i++)
+            {
+                runs.Add(await SeedFieldWaitAsync(null, entry, type, EntryFieldValues.Fingerprint(field, "A")));
+            }
+
+            woken = await SignalAsync(entry);
+
+            var after = new List<WorkflowRun>();
+            foreach (var run in runs) after.Add(await _harness.LoadRunAsync(run.Id));
+            after.Count(r => r.Actions[0].Wait!.ResumedBy == WorkflowResume.ConditionMet).Should().Be(WorkflowWaitLimits.MaxSignalFanOut);
+            after.Count(r => r.Actions[0].Status == AttemptStatus.Parked).Should().Be(extra, "the rest wait for the runner");
+
+            await _harness.DrainAsync([.. runs.Select(r => r.Id)]);
+        });
+
+        woken.Should().Be(WorkflowWaitLimits.MaxSignalFanOut);
+        foreach (var run in runs)
+        {
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+        }
+    }
+
+    /// <summary>
     /// Every content update and field job event of every tenant reaches the projection, so a tenant with
     /// no parked wait costs one indexed read and builds no trigger. The double records the tenant of each
     /// scope that builds the triggers a signal could ask.
@@ -1219,6 +1258,8 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     private async Task<WorkflowRun> SeedFieldWaitAsync(string? tenant, Guid entry, string type, string baseline)
     {
         var step = WorkflowStopHarness.Waiting("Wait");
+        step.Parameters = FieldWait(Stage);
+        step.Capture = ["result"];
         step.Status = AttemptStatus.Parked;
         step.Attempts = 1;
         step.Wait = new WorkflowWait

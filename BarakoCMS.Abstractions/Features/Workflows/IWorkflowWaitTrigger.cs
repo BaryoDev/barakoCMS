@@ -83,7 +83,8 @@ public sealed record WorkflowWaitTarget
 
     /// <summary>
     /// What the trigger compares against later, kept on the wait as <see cref="Models.WorkflowWait.Baseline"/>.
-    /// Never served. Null for a trigger that needs none.
+    /// Never served. Null for a trigger that needs none. At most <see cref="Models.WorkflowWait.MaxTextLength"/>
+    /// characters: a longer one fails the step.
     /// </summary>
     public string? Baseline { get; init; }
 
