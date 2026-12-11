@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Infrastructure.Http;
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
 
@@ -30,6 +31,12 @@ internal sealed class SignedHttpOutboxTransport(
     public async Task<OutboxSendResult> SendAsync(OutboxMessage message, CancellationToken ct)
     {
         var redacted = WebhookAction.Redact(message.Url);
+
+        // A message a test run stored is read by the test and never sent, and nothing is looked up for it.
+        if (ScratchTenants.IsScratch(message.Tenant))
+        {
+            return OutboxSendResult.Refused("A message stored by a test run is not sent.");
+        }
 
         if (!Uri.TryCreate(message.Url, UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)

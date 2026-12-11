@@ -66,6 +66,8 @@ internal sealed class ForEachAction(
     /// <summary>Its run ids are made from the run, so doing the step again after a lost attempt stages nothing twice.</summary>
     public bool HonoursIdempotencyKey => true;
 
+    public bool SafeInConfigTest => true;
+
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         Task.FromResult(WorkflowActionResult.PermanentFailure("A ForEach step runs with its context, so it reads as the user behind the run."));
 

@@ -34,6 +34,8 @@ internal class ConditionalAction : IWorkflowAction
     /// <inheritdoc />
     public string Type => "Conditional";
 
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     /// <remarks>
     /// Before this (#572), a failing child was logged and dropped: the conditional reported success
@@ -171,6 +173,7 @@ internal class ConditionalAction : IWorkflowAction
         public int Succeeded;
         public readonly List<string> FailedTypes = [];
         public readonly List<string> CredentialErrors = [];
+        public readonly List<string> NotRunInTest = [];
         public bool AnyPermanentFailure;
     }
 
@@ -198,6 +201,13 @@ internal class ConditionalAction : IWorkflowAction
             _logger.LogWarning("Action type {Type} not found", childAction.Type);
             tally.FailedTypes.Add(childAction.Type);
             tally.AnyPermanentFailure = true;
+            return;
+        }
+
+        // A child is not a step of its own, so the reason goes on the parent's note and the branch goes on.
+        if (ConfigTestGate.SkipReason(_serviceProvider, plugin) is { } notRun)
+        {
+            tally.NotRunInTest.Add(notRun);
             return;
         }
 
@@ -308,7 +318,9 @@ internal class ConditionalAction : IWorkflowAction
     {
         if (tally.FailedTypes.Count == 0)
         {
-            return WorkflowActionResult.Success();
+            return tally.NotRunInTest.Count == 0
+                ? WorkflowActionResult.Success()
+                : WorkflowActionResult.Success() with { Note = string.Join(" ", tally.NotRunInTest) };
         }
 
         var names = string.Join(", ", tally.FailedTypes.Distinct());

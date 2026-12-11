@@ -57,7 +57,8 @@ internal sealed record ScratchScope(string Slug, IServiceProvider Services);
 /// No run is admitted while <see cref="OutboundCaptureCheck"/> names a seam that would send from the run's scope. The check
 /// runs for each run, before anything is written, so a host that changed since it started is read as it is. While the
 /// run is open, <see cref="OutboundCaptureRegistry"/> holds one capture for its slug, shared by every scope the run opens
-/// and removed in <c>finally</c>.
+/// and removed in <c>finally</c>. The delegate also runs with <see cref="ScratchRunMark"/> armed for the slug, so an HTTP
+/// request any work it starts makes is captured, and the mark is put back when it ends.
 ///
 /// No run is admitted under <c>Erasure:Mode=None</c>: that mode has no erasure path, and a clean up deletes what a run
 /// wrote, its events included. The cleaner does not read the mode, so a ledger row written before the mode changed is
@@ -145,6 +146,7 @@ internal sealed class ScratchTenantRun(
             timeout.CancelAfter(options.RunTimeout);
             captures?.Begin(run.Slug);
             using var scope = services.CreateScopeForTenant(run.Slug);
+            using var armed = ScratchRunMark.Arm(run.Slug);
             value = await body(new ScratchScope(run.Slug, scope.ServiceProvider), timeout.Token);
         }
         finally
