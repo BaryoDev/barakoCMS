@@ -1450,7 +1450,8 @@ registration as it was, with the same lifetime.
 - Every client the HTTP factory builds is covered: a named client, a typed client and `CreateClient()` with no
   name, whichever module registered it. Core adds a handler in front of all of them, with
   `ConfigureHttpClientDefaults`. For a call that belongs to a scratch run it records the method, the host, the
-  path, the names of the query parameters (never their values, which is where a key or a token goes), the headers
+  path, the names of the query parameters (never their values, which is where a key or a token goes, and a
+  parameter written with no `=` is recorded as `(no value)`), the headers
   that are not credentials and the start of the body as an item of kind `request`, never the user info of the
   address, answers 200
   with an empty body, and never calls the handlers behind it, so no name is looked up and nothing connects. Any
@@ -1507,8 +1508,8 @@ Answer true only when everything the action or handler does stays behind what a 
 SMS services, the connector sender, the file store, an `HttpClient` from `IHttpClientFactory`, the database of its
 own tenant, or `IOutboundCapture`. An action that opens a socket, builds its own `HttpClient`, calls a vendor SDK
 or starts work it does not await leaves it false. A Conditional runs a child that answers false as a step that is
-not run: the branch succeeds and its note names each child that was not run. A nested Conditional passes its
-note up, so the note names what was not run at every depth. A branch with a child that failed carries the same
+not run: the branch succeeds and its note names each child that was not run. A nested Conditional passes up
+only what the gate did not run, so the note names it at every depth and a condition's own note stays where it was. A branch with a child that failed carries the same
 list in the message of its failure.
 
 The webhook action does not look a name up in a test run, since the lookup leaves the process. Everything the
