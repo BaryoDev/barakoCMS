@@ -292,8 +292,9 @@ holds on a platform role is kept and does not stop the plan.
   different token, and that is the token an install with those resolutions takes.
 - The plan reads the tenant in four steps, each its own snapshot: the tenant's documents, a plan of A, a
   plan of B, and the plan of the effective document. A write between two of them gives a plan that mixes
-  states, and nothing in the plan binds them. An install does not trust a plan: it plans again inside its
-  own transaction, and applies only if that plan has the token it was given.
+  states, and nothing in the plan binds them. An install does not trust a plan: it stages the plan of the effective document again inside its own
+  transaction, and applies only if that plan has the token it was given. The items are not made again there
+  ([below](#expectplan)).
 - A plan that cannot be read for a section (an error, a conflict or a refusal, or a section the engine did
   not reach because a write took a name while it staged) is never read as "no change". A note names the
   section and the file whose plan could not be read. Where it is the plan of A, every document of that
@@ -351,11 +352,16 @@ stays required and is checked first.
 plans what that choice does, so a choice that adds a destructive change, such as an overwrite that drops a
 role capability, is in that plan and in its token. The plan without resolutions does not cover it.
 
-The install builds the plan again inside its own transaction, from the tenant as it is at that moment.
-It commits only when that plan has the token `expectPlan` gives. If anything moved (the tenant edited a
-document, a section changed, other resolutions, another file), the answer is 409, the message says to plan
-again, and nothing is applied. `allowDestructive` therefore covers only the destructive changes the reviewed
-plan holds.
+The install stages the plan of the effective document again inside its own transaction, and commits only
+when the token of that staged plan, with the items and both hashes, is the `expectPlan` it was given. If the
+staged plan differs (the tenant edited a document so that a change reads differently, a section changed,
+other resolutions, another file), the answer is 409, the message says to plan again, and nothing is
+applied. `allowDestructive` therefore covers only the destructive changes the reviewed plan holds.
+
+One limit: the items, and the reading of which documents the tenant edited since install, are made before
+that transaction from the tenant as it was then. An edit by someone else that lands during the install
+request and leaves the text of the staged plan the same (a role's description, for example) is not seen, and
+the new file's value replaces it.
 
 ### Resolutions
 
@@ -363,6 +369,10 @@ An item that needs a decision (`outcome: needs-resolution`) takes `keep`, which 
 version, or `overwrite`, which puts the new file's version in its place. An item for a key the new file
 drops takes `keep` or `remove`. A resolution is not needed for any other item, and one for such an item is
 refused.
+
+In a plan or an answer made with resolutions, an item keeps `needsResolution: true` and `outcome:
+"needs-resolution"`, since it is an item that needs a decision, and carries `resolution`, the decision the
+request made for it. An item is still open only when it has no `resolution`.
 
 A key is matched as the plan matches it (`BlogPost` and `blogpost` are one content type), and two keys for
 one item are refused. An unknown key, a key that is not `section/key`, a value that is not one of the three,
@@ -378,7 +388,10 @@ plan and for the install, and nothing is applied.
 | 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
 | 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
 
-Every 409 and 403 applies nothing and writes `config.refused`. A downgrade (an older version than the
+Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
+read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that
+is not the installed file). A 400 from the request check, before the handler runs (a missing or malformed
+`expectHash` or `expectPlan`, `resolutions` with a bad key, value or count), writes none. A downgrade (an older version than the
 record) is a 409 whatever else the request says. An item that needs a decision and has none is a 409 that
 lists up to 20 of them, and the rest of the upgrade is not applied either: it is all or nothing.
 
@@ -392,7 +405,8 @@ next upgrade compares with it. A failure in any section rolls all of it back.
 
 `package.upgraded` is written with the name, both versions, both hashes and counts (created, changed,
 removed, kept, overwritten, destructive, resolutions). `config.refused` carries the status, the counts, the
-package name, the two versions and the new hash. No file body, no document and no secret is in either.
+package name, the version the tenant runs and the new version and hash. The refusals of an install of
+another version, with or without `upgrade`, carry the same. No file body, no document and no secret is in either.
 
 ### What a connector removal does to secrets
 
@@ -410,7 +424,8 @@ one and answer 409 for the other. A record deleted meanwhile is not written back
 ### What an upgrade needs
 
 The caller needs `manage_config` and, for every section the installed file or the new file names, both the
-read and the write capability of that section, checked before any document of the tenant is read. The two
+read and the write capability of that section, checked before the tenant's configuration is exported or planned. The record, the kept file and the roles
+are read first, to know what the caller holds. The two
 differ only for connectors (`view_connectors` to read, `manage_connectors` to write). A caller who may plan
 may not be allowed to install, and the answer for each missing capability is a 403 that names it.
 

@@ -16,7 +16,13 @@ namespace barakoCMS.Features.Config.Packages;
 /// the choice made for each, and both hashes. A plan asked for with the resolutions an install will send
 /// has the token that install takes as <c>expectPlan</c>. The install computes it again from the plan its
 /// own transaction stages, so a destructive change is allowed only if it is in the plan the caller reviewed,
-/// and a tenant that changed since then gets a 409 and nothing is applied.
+/// and a staged plan that differs from it gets a 409 and nothing is applied.
+/// </para>
+/// <para>
+/// What is compared is the staged plan against the agreed one. The items, and the reading of which
+/// documents the tenant edited since install, are made before the transaction from the tenant as it was
+/// then. An edit that lands in between and leaves the text of the staged plan the same (a role's
+/// description, for example) is not seen, and the new file's value replaces it.
 /// </para>
 /// <para>
 /// Races: the row is versioned by the store, and the hook reads it again inside the transaction and
@@ -24,8 +30,8 @@ namespace barakoCMS.Features.Config.Packages;
 /// row, and the one that writes second fails at the write, which rolls it back. A delete of the record,
 /// or another upgrade, that commits first leaves a row that is not the old one or no row, and the upgrade
 /// is refused. Edits to a document the upgrade changes meet the engine's own checks (a changed document, a
-/// type lock, a name taken) and answer 409 as they do for any apply, and an edit between the plan and the
-/// install changes the staged plan, so it does not match the token.
+/// type lock, a name taken) and answer 409 as they do for any apply, and an edit before the install that
+/// changes the text of the staged plan does not match the token.
 /// </para>
 /// </remarks>
 internal sealed partial class PackageUpgrade
