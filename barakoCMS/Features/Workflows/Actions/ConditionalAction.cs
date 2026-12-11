@@ -269,8 +269,9 @@ internal class ConditionalAction : IWorkflowAction
 
     private void Record(WorkflowActionResult childResult, string type, Tally tally)
     {
-        // A nested Conditional reports what it did not run in a test in its own note, so the list is the same at every depth.
-        if (type == Type && childResult.Note is { Length: > 0 } nested)
+        // A nested Conditional hands up what it did not run in a test, and only that, so the list is the same at every depth
+        // and a real tenant's result is what it always was.
+        if (childResult.NotRunInTest is { Length: > 0 } nested)
         {
             tally.NotRunInTest.Add(nested);
         }
@@ -325,7 +326,7 @@ internal class ConditionalAction : IWorkflowAction
         var notRun = tally.NotRunInTest.Count == 0 ? null : string.Join(" ", tally.NotRunInTest);
         if (tally.FailedTypes.Count == 0)
         {
-            return WorkflowActionResult.Success() with { Note = notRun };
+            return WorkflowActionResult.Success() with { Note = notRun, NotRunInTest = notRun };
         }
 
         var names = string.Join(", ", tally.FailedTypes.Distinct());
@@ -349,7 +350,7 @@ internal class ConditionalAction : IWorkflowAction
         var failed = tally.Succeeded > 0 || tally.AnyPermanentFailure
             ? WorkflowActionResult.PermanentFailure(message)
             : WorkflowActionResult.Failure(message);
-        return failed with { Note = notRun };
+        return failed with { Note = notRun, NotRunInTest = notRun };
     }
 
     /// <summary>

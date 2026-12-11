@@ -340,12 +340,15 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
                 : new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = c.Children },
         }));
 
-    private async Task<WorkflowActionResult> RunConditionalAsync(WebApplicationFactory<Program> host, string slug, string children)
+    private Task<WorkflowActionResult> RunConditionalAsync(WebApplicationFactory<Program> host, string slug, string children) =>
+        RunWithAsync(host, slug, new() { ["Condition"] = "{{status}} == Published", ["ThenActions"] = children });
+
+    private async Task<WorkflowActionResult> RunWithAsync(WebApplicationFactory<Program> host, string slug, Dictionary<string, string> parameters)
     {
         using var scope = host.Services.CreateScopeForTenant(slug);
         await using var actions = WorkflowActionSet.Build(scope.ServiceProvider, NullLogger.Instance);
         return await actions.Find("Conditional")!.RunAsync(
-            new() { ["Condition"] = "{{status}} == Published", ["ThenActions"] = children },
+            parameters,
             new Content { Id = Guid.NewGuid(), ContentType = "article", Status = ContentStatus.Published, Data = new() { ["Title"] = "gate" } }, Ct);
     }
 
@@ -363,6 +366,67 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         calls.Seen.Should().Equal(Safe);
         result.Succeeded.Should().BeTrue(result.Error);
         result.Note.Should().Contain(Unsafe, "the child was not run two levels down and the outer branch says so");
+    }
+
+    private const string Unevaluable = "data.Count >";
+
+    /// <summary>A Conditional child whose condition cannot be evaluated, so its else branch runs.</summary>
+    private static string UnevaluableChild(params (string Type, string? Children)[] elseChildren) => JsonSerializer.Serialize(new[]
+    {
+        new
+        {
+            Type = "Conditional",
+            Parameters = new Dictionary<string, string> { ["Condition"] = Unevaluable, ["ElseActions"] = Branch(elseChildren) },
+        },
+    });
+
+    private static string Both(string first, string second) =>
+        JsonSerializer.Serialize(JsonSerializer.Deserialize<JsonElement[]>(first)!.Concat(JsonSerializer.Deserialize<JsonElement[]>(second)!));
+
+    [Fact]
+    public async Task A_real_tenant_s_nested_conditional_with_a_condition_that_cannot_be_evaluated_leaves_the_outer_result_as_it_always_was()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var real = NewReal();
+
+        var alone = await RunWithAsync(host, real, new() { ["Condition"] = Unevaluable, ["ElseActions"] = Branch((Safe, null)) });
+        var outer = await RunConditionalAsync(host, real, UnevaluableChild((Safe, null)));
+
+        alone.Note.Should().NotBeNullOrEmpty("the condition cannot be evaluated, so the Conditional itself says so");
+        outer.Succeeded.Should().BeTrue(outer.Error);
+        outer.Error.Should().BeNull("master returns a plain success for the outer branch");
+        outer.Note.Should().BeNull("the nested condition's note is not passed up in a real tenant");
+        calls.Seen.Should().Equal(Safe, Safe);
+    }
+
+    [Fact]
+    public async Task A_real_tenant_s_failing_branch_with_a_nested_conditional_that_cannot_be_evaluated_has_the_message_master_has()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var children = Both(UnevaluableChild((Safe, null)), Branch(("NoSuchAction", null)));
+
+        var result = await RunConditionalAsync(host, NewReal(), children);
+
+        result.Succeeded.Should().BeFalse();
+        result.Retryable.Should().BeFalse("one child succeeded, so a retry would send it again");
+        result.Error.Should().Be("1 of 2 child action(s) failed in the then branch: NoSuchAction.");
+        result.Note.Should().BeNull();
+        calls.Seen.Should().Equal(Safe);
+    }
+
+    [Fact]
+    public async Task A_scratch_nested_conditional_passes_up_only_what_the_gate_did_not_run_and_not_its_condition_note()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+
+        var result = await RunConditionalAsync(host, NewScratch(), UnevaluableChild((Unsafe, null)));
+
+        calls.Seen.Should().BeEmpty();
+        result.Succeeded.Should().BeTrue(result.Error);
+        result.Note.Should().Contain(Unsafe).And.NotContain("could not be evaluated");
     }
 
     [Fact]
