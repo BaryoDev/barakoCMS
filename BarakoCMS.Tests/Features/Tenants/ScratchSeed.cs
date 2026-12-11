@@ -109,6 +109,19 @@ internal static class ScratchSeed
         return await query.Query<ScratchRun>().Where(r => r.Slug == slug).ToListAsync(ct);
     }
 
+    /// <summary>
+    /// Takes the host's own scratch janitor out of a host a test derives only for its cleaner. That janitor does a pass when
+    /// the host starts, in the background, and it would clean a row the test had already made due, with the same cleaner,
+    /// before or while the test's own pass runs.
+    /// </summary>
+    public static void WithoutJanitor(IServiceCollection services)
+    {
+        foreach (var janitor in services.Where(d => d.ImplementationType == typeof(ScratchTenantJanitor)).ToList())
+        {
+            services.Remove(janitor);
+        }
+    }
+
     /// <summary>Removes what a failed test left under the slugs, the walker's sources and the ledger, so the next test starts clean.</summary>
     public static async Task ForgetAsync(IDocumentStore store, IEnumerable<string> slugs)
     {
@@ -169,7 +182,10 @@ internal sealed class LateRowCleanup(IDocumentStore store) : barakoCMS.Modules.I
     /// <summary>A host like the fixture's with <see cref="LateRowCleanup"/> registered, so the cleaner it builds runs it last.</summary>
     public static Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> HostOf(IntegrationTestFixture fixture) =>
         fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-            services.AddScoped<barakoCMS.Modules.ITenantEraseCleanup>(sp => new LateRowCleanup(sp.GetRequiredService<IDocumentStore>()))));
+        {
+            ScratchSeed.WithoutJanitor(services);
+            services.AddScoped<barakoCMS.Modules.ITenantEraseCleanup>(sp => new LateRowCleanup(sp.GetRequiredService<IDocumentStore>()));
+        }));
 }
 
 /// <summary>A logger that keeps what it was given, formatted, so a test can read what an operator would.</summary>
