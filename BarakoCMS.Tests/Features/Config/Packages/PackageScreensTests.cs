@@ -131,7 +131,7 @@ public class PackageScreensTests(IntegrationTestFixture fixture)
         installed.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
         var stored = (await _kit.StoredAsync(tenant)).Should().ContainSingle().Subject;
         stored.Kind.Should().Be(ScreenKinds.Dashboard);
-        stored.Tiles.Select(t => t.Query).Should().Equal(held);
+        stored.Tiles!.Select(t => t.Query).Should().Equal(held);
         stored.RoleIds.Should().Equal((await _callers.InTenantAsync(null, s => s.Query<Role>().SingleAsync(r => r.Name == role && r.TenantSlug == tenant, Ct)))!.Id.ToString());
     }
 

@@ -225,8 +225,8 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
         var stored = (await _kit.StoredAsync(w.Tenant)).Single();
         stored.Kind.Should().Be("dashboard");
         stored.ContentType.Should().BeEmpty();
-        stored.Tiles.Select(t => t.Name).Should().Equal("paid", "by-title");
-        stored.Parameters.Select(p => p.Name).Should().Equal("start", "end");
+        stored.Tiles!.Select(t => t.Name).Should().Equal("paid", "by-title");
+        stored.Parameters!.Select(p => p.Name).Should().Equal("start", "end");
         (await _kit.AuditAsync(w.Tenant)).Single().Metadata!["tiles"].ToString().Should().Be("2");
     }
 
@@ -310,7 +310,7 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
             $$"""{"title":"A form","kind":"form","contentType":"{{w.Type.Name}}","fields":[{"name":"Title"}],"actions":[],"roles":["{{w.Clerk.Name}}"],"order":2}""");
         var stored = await _kit.StoredAsync(w.Tenant);
         stored.Select(s => s.Slug).Should().BeEquivalentTo(listSlug, formSlug);
-        stored.Should().OnlyContain(s => s.Tiles.Count == 0 && s.Parameters.Count == 0);
+        stored.Should().OnlyContain(s => s.Tiles == null && s.Parameters == null);
         (await _kit.AuditAsync(w.Tenant)).Select(e => e.Action).Should().Equal("screen.created", "screen.created");
     }
 

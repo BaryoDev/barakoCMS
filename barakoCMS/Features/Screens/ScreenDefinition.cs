@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Features.Screens;
 
 /// <summary>
@@ -29,11 +31,16 @@ internal sealed class ScreenDefinition
 
     public List<ScreenAction> Actions { get; set; } = [];
 
-    /// <summary>The tiles of a dashboard. Empty for a list or form, and for a row stored before dashboards.</summary>
-    public List<ScreenTile> Tiles { get; set; } = [];
+    /// <summary>
+    /// The tiles of a dashboard. Null for a list or form, and for a row stored before dashboards: the member is then not
+    /// written, so a list or form row holds exactly the members it held before.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ScreenTile>? Tiles { get; set; }
 
-    /// <summary>The date parameters of a dashboard, which its tiles move their saved range with.</summary>
-    public List<ScreenParameter> Parameters { get; set; } = [];
+    /// <summary>The date parameters of a dashboard, which its tiles move their saved range with. Null when there are none, as <see cref="Tiles"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ScreenParameter>? Parameters { get; set; }
 
     /// <summary>Ids of the roles the screen is for, as text. A caller sees the screen when any of their roles is listed.</summary>
     public List<string> RoleIds { get; set; } = [];

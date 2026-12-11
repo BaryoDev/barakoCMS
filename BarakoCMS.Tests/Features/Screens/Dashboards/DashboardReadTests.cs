@@ -153,9 +153,10 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         var parameters = screen.GetProperty("parameters").EnumerateArray().ToList();
         parameters[0].GetProperty("required").GetBoolean().Should().BeTrue();
         parameters[1].GetProperty("required").GetBoolean().Should().BeFalse("the control: the other parameter is not required");
+        stored.Tiles!.Should().HaveCount(2);
         stored.Tiles[0].Unit.Should().Be("PHP");
         stored.Tiles[1].Series[0].Unit.Should().Be("PHP");
-        stored.Parameters.Select(p => p.Required).Should().Equal(true, false);
+        stored.Parameters!.Select(p => p.Required).Should().Equal(true, false);
     }
 
     [Fact]

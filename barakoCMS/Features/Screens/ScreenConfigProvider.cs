@@ -379,8 +379,8 @@ internal sealed class ScreenConfigProvider(
             ("content type", string.Equals(held.ContentType, wanted.Check.ContentType, StringComparison.Ordinal)),
             ("fields", ConfigJson.Same(held.Fields, wanted.Check.Fields)),
             ("actions", ConfigJson.Same(held.Actions, wanted.Check.Actions)),
-            ("tiles", ConfigJson.Same(held.Tiles, wanted.Check.Tiles)),
-            ("parameters", ConfigJson.Same(held.Parameters, wanted.Check.Parameters)),
+            ("tiles", ConfigJson.Same(held.Tiles ?? [], wanted.Check.Tiles)),
+            ("parameters", ConfigJson.Same(held.Parameters ?? [], wanted.Check.Parameters)),
             ("roles", RoleSet(held.RoleIds.Where(id => live.Contains(id, StringComparer.OrdinalIgnoreCase))).SequenceEqual(RoleSet(wanted.Check.RoleIds), StringComparer.Ordinal)),
             ("order", held.Order == wanted.Body.Order),
         };
@@ -399,8 +399,8 @@ internal sealed class ScreenConfigProvider(
         ContentType = screen.ContentType.Length == 0 ? null : screen.ContentType,
         Fields = [.. screen.Fields.Select(f => new ScreenFieldBody { Name = f.Name, Label = f.Label })],
         Actions = [.. screen.Actions.Select(a => new ScreenActionBody { Name = a.Name, Label = a.Label, Kind = a.Kind, Target = a.Target })],
-        Tiles = screen.Tiles.Count == 0 ? null : [.. screen.Tiles.Select(ScreenDashboardDocument.TileOf)],
-        Parameters = screen.Parameters.Count == 0 ? null : [.. screen.Parameters.Select(ScreenDashboardDocument.ParameterOf)],
+        Tiles = screen.Tiles is { Count: > 0 } tiles ? [.. tiles.Select(ScreenDashboardDocument.TileOf)] : null,
+        Parameters = screen.Parameters is { Count: > 0 } parameters ? [.. parameters.Select(ScreenDashboardDocument.ParameterOf)] : null,
         Roles = roles,
         Order = screen.Order,
     };

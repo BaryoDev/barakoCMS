@@ -56,8 +56,8 @@ internal static class ScreenSave
         screen.ContentType = check.ContentType;
         screen.Fields = check.Fields;
         screen.Actions = check.Actions;
-        screen.Tiles = check.Tiles;
-        screen.Parameters = check.Parameters;
+        screen.Tiles = check.Tiles.Count == 0 ? null : check.Tiles;
+        screen.Parameters = check.Parameters.Count == 0 ? null : check.Parameters;
         screen.RoleIds = check.RoleIds;
         screen.Order = body.Order;
         screen.UpdatedAt = DateTime.UtcNow;
@@ -78,7 +78,7 @@ internal static class ScreenSave
         // The count only: the slug of a saved query a tile names stays out of the audit row.
         if (screen.Kind == ScreenKinds.Dashboard)
         {
-            metadata["tiles"] = screen.Tiles.Count;
+            metadata["tiles"] = screen.Tiles?.Count ?? 0;
         }
 
         return AuditLog.RecordAsync(session, tenantSlug, action, ActingCaller.IdOf(caller), caller.FindFirst("Username")?.Value,

@@ -45,11 +45,11 @@ internal static class ScreenDashboardView
         new(screen.Kind, screen.Slug, screen.Title, null, null, [], [], order, null, null, [], [], [], ParametersOf(screen), [])
         {
             Roles = roleNames is null ? null : screen.RoleIds.Select(id => roleNames.GetValueOrDefault(id, id)).ToList(),
-            Tiles = [.. screen.Tiles.Select(t => TileOf(t, queries))],
+            Tiles = [.. (screen.Tiles ?? []).Select(t => TileOf(t, queries))],
         };
 
     private static List<ScreenParameterResponse> ParametersOf(ScreenDefinition screen) =>
-        [.. screen.Parameters.Select(p => new ScreenParameterResponse(p.Name, p.Type, p.Label, p.Default, p.Required, [], null))];
+        [.. (screen.Parameters ?? []).Select(p => new ScreenParameterResponse(p.Name, p.Type, p.Label, p.Default, p.Required, [], null))];
 
     private static ScreenTileResponse TileOf(ScreenTile tile, Dictionary<string, QueryDefinition>? queries) =>
         new(tile.Name, tile.Kind, tile.Title, tile.Measure, tile.Unit, tile.ChartType,
@@ -83,7 +83,7 @@ internal static class ScreenDashboardView
     public static async Task<Dictionary<string, QueryDefinition>> QueriesAsync(
         IQuerySession session, IEnumerable<ScreenDefinition> screens, CancellationToken ct)
     {
-        var slugs = screens.Where(s => s.Kind == ScreenKinds.Dashboard).SelectMany(s => s.Tiles).Select(t => t.Query)
+        var slugs = screens.Where(s => s.Kind == ScreenKinds.Dashboard).SelectMany(s => s.Tiles ?? []).Select(t => t.Query)
             .Distinct(StringComparer.Ordinal).ToList();
         var found = new Dictionary<string, QueryDefinition>(StringComparer.Ordinal);
         foreach (var chunk in slugs.Chunk(500))
