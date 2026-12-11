@@ -97,13 +97,23 @@ internal sealed class OutboundCaptureCheck(IServiceProvider services)
         return found;
     }
 
-    /// <summary>Every name a client is registered under, the default name, and one nothing registered.</summary>
+    /// <summary>
+    /// The one name the check asks for that nothing registered. It is fixed because the factory keeps the options of every
+    /// name it is asked for for the life of the process, so a name made for each run would grow the cache without bound.
+    /// </summary>
+    internal const string ProbeName = "barako-capture-check";
+
+    /// <summary>
+    /// Every name a client is registered with settings under, the default name, and the probe name. A client registered with no
+    /// settings has the chain of the default name, so it is covered by that one. A module that writes the factory's options
+    /// by hand is not listed here.
+    /// </summary>
     private IEnumerable<string> HttpClientNames() =>
         services.GetServices<IConfigureOptions<HttpClientFactoryOptions>>()
             .OfType<ConfigureNamedOptions<HttpClientFactoryOptions>>()
             .Select(o => o.Name ?? string.Empty)
             .Append(Options.DefaultName)
-            .Append("capture-check-" + Guid.NewGuid().ToString("N"))
+            .Append(ProbeName)
             .Distinct(StringComparer.Ordinal);
 
     /// <summary>Whether the first handler that is not one of the factory's own is the capture handler.</summary>
