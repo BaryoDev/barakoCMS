@@ -8,6 +8,7 @@ using BarakoCMS.Diagnostics;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -230,7 +231,7 @@ public class OutboundCaptureHandlerTests
     }
 
     [Fact]
-    public async Task The_query_the_user_info_and_the_fragment_of_the_address_are_not_kept()
+    public async Task The_query_values_the_user_info_and_the_fragment_of_the_address_are_not_kept_and_the_query_names_are()
     {
         var transport = new Transport();
         await using var provider = Host(transport);
@@ -245,7 +246,132 @@ public class OutboundCaptureHandlerTests
         var fields = ItemsOf(provider, slug).Single().Fields;
         fields["host"].Should().Be("hooks.example.test:8443");
         fields["path"].Should().Be("/a/b");
+        fields["query"].Should().Be("token");
         string.Concat(fields.Values).Should().NotContain("SECRET");
+    }
+
+    [Theory]
+    [InlineData("https://hooks.example.test/a?api_key=SECRET-ONE&page=2&token=SECRET-TWO", "api_key, page, token")]
+    [InlineData("https://hooks.example.test/a?key%20name=SECRET-ONE&a%2Bb=SECRET-TWO", "key name, a+b")]
+    [InlineData("https://hooks.example.test/a?x=1&x=SECRET-ONE&&flag", "x, x, flag")]
+    [InlineData("https://hooks.example.test/a?", "")]
+    [InlineData("https://hooks.example.test/a", "")]
+    public async Task A_request_keeps_the_names_of_its_query_parameters_and_never_their_values(string url, string names)
+    {
+        var transport = new Transport();
+        await using var provider = Host(transport);
+        var slug = NewRun(provider);
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
+
+        using (ScratchRunMark.Arm(slug))
+        {
+            await SendAsync(client, new HttpRequestMessage(HttpMethod.Get, url));
+        }
+
+        var fields = ItemsOf(provider, slug).Single().Fields;
+        fields["query"].Should().Be(names);
+        fields["path"].Should().Be("/a");
+        string.Concat(fields.Values).Should().NotContain("SECRET");
+    }
+
+    [Fact]
+    public async Task The_user_info_of_the_address_is_never_kept_in_any_field()
+    {
+        var transport = new Transport();
+        await using var provider = Host(transport);
+        var slug = NewRun(provider);
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
+
+        using (ScratchRunMark.Arm(slug))
+        {
+            await SendAsync(client, new HttpRequestMessage(HttpMethod.Get, "https://deploy-user:SECRET-PASSWORD@hooks.example.test/a?x=1"));
+        }
+
+        var fields = ItemsOf(provider, slug).Single().Fields;
+        string.Concat(fields.Values).Should().NotContain("SECRET").And.NotContain("deploy-user");
+        fields["host"].Should().Be("hooks.example.test");
+    }
+
+    private sealed class CollectedWarnings : ILoggerProvider
+    {
+        public List<string> Messages { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new Sink(this);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Sink(CollectedWarnings owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel == LogLevel.Warning)
+                {
+                    lock (owner.Messages)
+                    {
+                        owner.Messages.Add(formatter(state, exception));
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_run_that_ended_gets_one_warning_for_the_refusals_and_one_for_the_pass_through_whatever_the_number_of_calls()
+    {
+        var transport = new Transport();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var logs = new CollectedWarnings();
+        await using var provider = Host(transport, s =>
+        {
+            s.AddSingleton<TimeProvider>(clock);
+            s.AddLogging(b => b.AddProvider(logs));
+        });
+        var (client, slug, registry, _) = OpenRun(provider);
+
+        using (ScratchRunMark.Arm(slug))
+        {
+            registry.End(slug);
+            for (var i = 0; i < 3; i++)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(client, Post("https://real.example.test/x", "{}")));
+            }
+
+            var refusals = logs.Messages.Where(m => m.Contains("which has ended, and was not sent")).ToList();
+            refusals.Should().ContainSingle().Which.Should().Contain(slug).And.Contain("real.example.test");
+
+            clock.Advance(OutboundCaptureHandler.EndedGrace);
+            for (var i = 0; i < 3; i++)
+            {
+                await SendAsync(client, Post("https://real.example.test/x", "{}"));
+            }
+
+            logs.Messages.Where(m => m.Contains("is now treated as ordinary work")).Should().ContainSingle().Which.Should().Contain(slug);
+        }
+
+        logs.Messages.Where(m => m.Contains(slug)).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_run_whose_end_was_not_seen_is_refused_however_long_afterwards()
+    {
+        var transport = new Transport();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var provider = Host(transport, s => s.AddSingleton<TimeProvider>(clock));
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
+
+        using (ScratchRunMark.Arm(ScratchTenants.NewSlug()))
+        {
+            clock.Advance(TimeSpan.FromDays(400));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(client, Post("https://real.example.test/x", "{}")));
+        }
+
+        transport.Calls.Should().Be(0);
     }
 
     [Fact]

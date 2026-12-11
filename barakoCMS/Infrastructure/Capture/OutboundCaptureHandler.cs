@@ -20,8 +20,9 @@ namespace barakoCMS.Infrastructure.Capture;
 /// slug, or for a run that has ended, there is no capture to keep it in: see <see cref="Route"/> for what the call does then.
 /// </para>
 /// <para>
-/// What is kept: the method, the host with a port that is not the default, the path, the headers, and the start of the
-/// body. Not the query, which is where a token goes, and not the user info of the address. A header whose name reads as a
+/// What is kept: the method, the host with a port that is not the default, the path, the names of the query parameters,
+/// the headers, and the start of the body. Not the values of the query, which is where a key or a token goes, and not the
+/// user info or the fragment of the address. A header whose name reads as a
 /// credential (an authorization, a cookie, a signature, an API key) is left out whole. A credential written into the path
 /// itself has no name to be found by and is kept as written, which is what the webhook address of some providers is.
 /// </para>
@@ -93,7 +94,8 @@ internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry, I
             return Outcome.Capture;
         }
 
-        if (run.EndedAt is { } ended && ended != ScratchRunHandle.EndedAtUnknown && registry.Clock.GetUtcNow() - ended >= EndedGrace)
+        // A run whose end was not seen ends at EndedAtUnknown, which is after any clock, so it never reaches the grace.
+        if (run.EndedAt is { } ended && registry.Clock.GetUtcNow() - ended >= EndedGrace)
         {
             if (run.FirstWarning(1))
             {
@@ -142,12 +144,19 @@ internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry, I
             ["method"] = request.Method.Method,
             ["host"] = uri?.Authority,
             ["path"] = uri?.AbsolutePath,
+            ["query"] = uri is null ? null : QueryNames(uri),
             ["headers"] = Headers(request),
             ["body"] = body,
         });
 
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]), RequestMessage = request };
     }
+
+    /// <summary>The names of the query parameters, never their values: a key or a token travels in the query.</summary>
+    private static string QueryNames(Uri uri) =>
+        string.Join(", ", uri.Query.TrimStart('?')
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' '))));
 
     /// <summary>One <c>Name: value</c> line for each header that does not read as a credential.</summary>
     private static string Headers(HttpRequestMessage request)
