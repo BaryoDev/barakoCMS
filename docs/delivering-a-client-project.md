@@ -501,7 +501,7 @@ scoped to the caller's *current* tenant rather than one named in the path, and a
 
 | Method | Route | What it does |
 | --- | --- | --- |
-| GET | `/api/tenants/members` | the roster, newest first, paginated |
+| GET | `/api/tenants/members` | the roster, newest first, paginated; members who joined in the same instant come in id order |
 | POST | `/api/tenants/members` | add a person by email, with roles and an optional profile |
 | PUT | `/api/tenants/members/{userId}` | change their roles, status or profile |
 | DELETE | `/api/tenants/members/{userId}` | mark them removed |
