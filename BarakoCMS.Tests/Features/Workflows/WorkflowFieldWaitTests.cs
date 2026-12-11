@@ -990,6 +990,43 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await _harness.LoadRunAsync(unrelated.Id)).Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("it waits on an entry that was not erased");
     }
 
+    /// <summary>
+    /// A tenant with other open runs, resumed or running, some on another entry's field: the erasure reads
+    /// and changes only the run that waits on the erased entry.
+    /// </summary>
+    [Fact]
+    public async Task The_erasure_changes_only_the_open_run_that_waits_on_the_erased_entry()
+    {
+        var tenant = $"era-{Guid.NewGuid():N}"[..20];
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var erased = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
+
+        var matching = await SeedOpenFieldWaitAsync(tenant, erased, type, began, AttemptStatus.Pending);
+        var others = new[]
+        {
+            await SeedOpenFieldWaitAsync(tenant, other, type, began, AttemptStatus.Pending),
+            await SeedOpenFieldWaitAsync(tenant, other, type, began, AttemptStatus.Running),
+            await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running),
+        };
+
+        await using (var session = _harness.Store.LightweightSession(tenant))
+        {
+            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+            session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should().Equal(matching.Id);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var read = _harness.Store.QuerySession(tenant);
+        (await read.LoadAsync<WorkflowRun>(matching.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
+        others.Should().HaveCount(3);
+        foreach (var run in others)
+        {
+            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
+        }
+    }
+
     // ---- save, and the other kinds ----------------------------------------------------------------
 
     [Fact]
@@ -1370,6 +1407,23 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
 
         return await _harness.SeedRunAsync(
             Guid.NewGuid(), entry, [step], shape: r => r.ContentType = type, tenant: tenant);
+    }
+
+    /// <summary>A run whose field wait was resumed at its deadline and is not over, in the attempt status given.</summary>
+    private async Task<WorkflowRun> SeedOpenFieldWaitAsync(string tenant, Guid entry, string type, string baseline, AttemptStatus status)
+    {
+        var run = await SeedFieldWaitAsync(tenant, entry, type, baseline);
+        await using var session = _harness.Store.LightweightSession(tenant);
+        var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+        stored.Actions[0].Wait!.ResumedBy = WorkflowResume.TimedOut;
+        stored.Actions[0].Wait!.ResumedAt = DateTimeOffset.UtcNow;
+        stored.Actions[0].Status = status;
+        stored.Recompute();
+        session.Update(stored);
+        await session.SaveChangesAsync(Ct);
+
+        stored.ParkedKey.Should().BeNull("the run is resumed and not parked");
+        return stored;
     }
 
     private async Task SeedTenantEntryAsync(string? tenant, string type, Guid entry, string stage)
