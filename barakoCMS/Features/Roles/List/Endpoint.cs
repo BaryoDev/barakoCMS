@@ -35,8 +35,8 @@ internal class Endpoint(
         }
 
         query = req.SortOrder.ToLower() == "asc"
-            ? query.OrderBy(r => r.Name)
-            : query.OrderByDescending(r => r.Name);
+            ? query.OrderBy(r => r.Name).ThenBy(r => r.Id)
+            : query.OrderByDescending(r => r.Name).ThenBy(r => r.Id);
 
         var page = await query.ToPagedResponseAsync(req, ct);
 

@@ -28,7 +28,7 @@ internal class Endpoint(
             query = RoleScope.Reach(query, tenant.Slug);
         }
 
-        var page = await query.OrderBy(r => r.Name).ToPagedResponseAsync(req, ct);
+        var page = await query.OrderBy(r => r.Name).ThenBy(r => r.Id).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(barakoCMS.Features.Roles.RoleResponse.From), cancellation: ct);
     }

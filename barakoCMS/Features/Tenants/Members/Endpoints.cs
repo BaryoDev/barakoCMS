@@ -433,6 +433,7 @@ internal sealed class ListMembersEndpoint(
         // cannot express, the same shape /api/me/tenants uses.
         var rows = memberships
             .OrderByDescending(m => m.JoinedAt)
+            .ThenBy(m => m.Id)
             .Select(m => Members.ToResponse(m, users.GetValueOrDefault(m.UserId)))
             .ToList();
 
@@ -736,7 +737,7 @@ internal sealed class AssignableRolesEndpoint(
     public override async Task HandleAsync(ListRequest req, CancellationToken ct)
     {
         var roles = await barakoCMS.Features.Roles.RoleScope.In(session.Query<Role>(), tenant.Slug)
-            .OrderBy(r => r.Name).ToListAsync(ct);
+            .OrderBy(r => r.Name).ThenBy(r => r.Id).ToListAsync(ct);
         var superAdmin = await barakoCMS.Features.Users.PlatformRoles.IsSuperAdminAsync(session, User, ct);
 
         // Filtered by the predicates the write paths refuse on: platform roles, and for anyone but a

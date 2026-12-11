@@ -20,6 +20,7 @@ internal class Endpoint(
         var page = await session.Query<UserGroup>()
             .Where(g => g.DeletedAt != null)
             .OrderBy(g => g.Name)
+            .ThenBy(g => g.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.OkAsync(page.Map(barakoCMS.Features.UserGroups.UserGroupResponse.From), ct);

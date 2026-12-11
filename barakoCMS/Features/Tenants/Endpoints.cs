@@ -78,6 +78,7 @@ internal class ListTenantsEndpoint(IQuerySession session, IConfiguration configu
 
         var page = await reach.Tenants(session)
             .OrderBy(t => t.Name)
+            .ThenBy(t => t.Id)
             .ToPagedResponseAsync(req, ct);
 
         var slugs = page.Items.Select(t => t.Slug).ToList();
