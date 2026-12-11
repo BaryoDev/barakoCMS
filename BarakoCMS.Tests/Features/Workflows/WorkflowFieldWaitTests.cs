@@ -357,8 +357,38 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await MissingAsync(narrow, type, "Note")).Should().Equal(EntryFieldWaitTrigger.NotAField);
         (await MissingAsync(narrow, type, "Salary")).Should().Equal(EntryFieldWaitTrigger.NotAField);
         (await MissingAsync(narrow, type, Stage)).Should().BeEmpty("they may read it");
-        (await MissingAsync(narrow, type, "NotDeclared")).Should().BeEmpty("a type that does not declare the field says nothing");
         (await MissingAsync(everything, type, "Salary")).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A field the saver may not read and a name the type does not declare get one response, status and
+    /// sentence, or the save would say which hidden field names exist. A field the saver may read saves.
+    /// </summary>
+    [Fact]
+    public async Task A_hidden_field_and_an_undeclared_one_get_the_same_answer_at_save()
+    {
+        var type = await StoreTypeAsync();
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+
+        var readable = await SaveAsync(narrow, type, Stage);
+        var hidden = await SaveAsync(narrow, type, "Salary");
+        var undeclared = await SaveAsync(narrow, type, "Salry");
+
+        readable.Status.Should().Be(200);
+        readable.Errors.Should().BeNull();
+        hidden.Status.Should().Be(403);
+        hidden.Errors.Should().Equal(EntryFieldWaitTrigger.NotAField);
+        undeclared.Should().BeEquivalentTo(hidden, "the response does not tell which of the two it was");
+    }
+
+    /// <summary>A wait on a type that does not resolve has nothing to judge here, so the save is not refused for it.</summary>
+    [Fact]
+    public async Task A_wait_on_a_type_that_does_not_resolve_is_not_refused_for_its_field()
+    {
+        var type = await StoreTypeAsync();
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+
+        (await MissingAsync(narrow, "nosuchtype" + Guid.NewGuid().ToString("n")[..8], "NotDeclared")).Should().BeEmpty();
     }
 
     [Fact]
@@ -1125,6 +1155,27 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             sp.GetRequiredService<IDocumentSession>(), sp.GetRequiredService<IPermissionResolver>(),
             sp.GetRequiredService<IWorkflowPluginRegistry>(), principal, workflow, Ct,
             sp.GetRequiredService<ISensitivityService>());
+    }
+
+    /// <summary>The status and lines a save of a wait on this field answers a saver with, as the route sends them.</summary>
+    private async Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string type, string field)
+    {
+        var workflow = new WorkflowDefinition
+        {
+            Name = $"pay-{Guid.NewGuid():N}"[..16],
+            TriggerContentType = type,
+            TriggerEvent = WorkflowEvents.Created,
+            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field) }],
+        };
+
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test"));
+        var (_, errors, status) = await WorkflowSave.CheckAsync(
+            sp.GetRequiredService<IDocumentSession>(), sp.GetRequiredService<IWorkflowSchemaValidator>(),
+            sp.GetRequiredService<IPermissionResolver>(), sp.GetRequiredService<IWorkflowPluginRegistry>(),
+            principal, workflow, Ct, sp.GetRequiredService<ISensitivityService>());
+        return (status, errors);
     }
 
     private static WorkflowDefinition WaitWorkflow(Dictionary<string, string> parameters) => new()

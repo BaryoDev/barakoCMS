@@ -458,7 +458,10 @@ internal static class WorkflowSaveRights
     /// <summary>
     /// A Wait on a field tells its author that the field changed, and when. So the saver has to be able
     /// to read the field on every type the wait can watch that declares it, or the save is refused with
-    /// the one answer the step gives at run time. A type that does not declare the field says nothing.
+    /// the one answer the step gives at run time. The same answer goes for a field none of the types
+    /// declares, since a different one would tell the saver which hidden field names exist. When no type
+    /// resolves (a placeholder, a name that is not a type) there is nothing to judge here, and the
+    /// validator owns that.
     /// </summary>
     private static async Task<List<string>> WaitFieldsMissingAsync(
         IDocumentSession session, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity, ClaimsPrincipal principal, User? user,
@@ -467,18 +470,30 @@ internal static class WorkflowSaveRights
         var missing = new List<string>();
         foreach (var (types, field) in waits)
         {
-            foreach (var definition in await DefinitionsOfAsync(session, types, ct))
+            var definitions = await DefinitionsOfAsync(session, types, ct);
+            var declaredSomewhere = false;
+            var refused = false;
+
+            foreach (var definition in definitions)
             {
                 var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
-                if (declared is null
-                    || (user is not null && await barakoCMS.Infrastructure.Connectors.FieldReadRule.MayReadAsync(
-                        user, principal, sensitivity, definition.Name, declared, null, ct)))
+                if (declared is null)
                 {
                     continue;
                 }
 
+                declaredSomewhere = true;
+                if (user is null || !await barakoCMS.Infrastructure.Connectors.FieldReadRule.MayReadAsync(
+                        user, principal, sensitivity, definition.Name, declared, null, ct))
+                {
+                    refused = true;
+                    break;
+                }
+            }
+
+            if (refused || (definitions.Count > 0 && !declaredSomewhere))
+            {
                 missing.Add(EntryFieldWaitTrigger.NotAField);
-                break;
             }
         }
 
