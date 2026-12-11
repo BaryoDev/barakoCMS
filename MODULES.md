@@ -1450,11 +1450,16 @@ registration as it was, with the same lifetime.
 - Every client the HTTP factory builds is covered: a named client, a typed client and `CreateClient()` with no
   name, whichever module registered it. Core adds a handler in front of all of them, with
   `ConfigureHttpClientDefaults`. For a call that belongs to a scratch run it records the method, the host, the
-  path, the headers that are not credentials and the start of the body as an item of kind `request`, answers 200
+  path, the names of the query parameters (never their values, which is where a key or a token goes), the headers
+  that are not credentials and the start of the body as an item of kind `request`, never the user info of the
+  address, answers 200
   with an empty body, and never calls the handlers behind it, so no name is looked up and nothing connects. Any
   other call goes through unchanged. Do not register a default handler of your own before `AddBarakoCMS` that
   stands in front of it: the check reads the handler chain of every client name, and a scratch run is refused,
-  with the client named, when core's handler is not first.
+  with the client named, when core's handler is not first. Configure a client through its builder
+  (`AddHttpClient(...).ConfigureHttpClient(...)`), not by writing `HttpClientFactoryOptions` directly: the check
+  finds a client by the options the builder registers, and a client written only into the factory's options is not
+  named by it.
 - The handler knows a call belongs to a scratch run from the execution context, which the run arms and the
   workflow runner arms for each step and each failure handler of a scratch tenant. What a call does depends on
   the run its context names. With no run named, it goes through. While the run is live, it is captured, and so
@@ -1502,7 +1507,18 @@ Answer true only when everything the action or handler does stays behind what a 
 SMS services, the connector sender, the file store, an `HttpClient` from `IHttpClientFactory`, the database of its
 own tenant, or `IOutboundCapture`. An action that opens a socket, builds its own `HttpClient`, calls a vendor SDK
 or starts work it does not await leaves it false. A Conditional runs a child that answers false as a step that is
-not run: the branch succeeds and its note names each child that was not run.
+not run: the branch succeeds and its note names each child that was not run. A nested Conditional passes its
+note up, so the note names what was not run at every depth. A branch with a child that failed carries the same
+list in the message of its failure.
+
+The webhook action does not look a name up in a test run, since the lookup leaves the process. Everything the
+address guard decides without a lookup still applies, so a webhook to an address in a blocked range, or to
+`localhost` or a name under it, fails the step with the same message as in production. What an ordinary name
+resolves to is not checked in a test run.
+
+A compensation that answers false is not run either. It is stored as `NotDeclared` with a reason that starts with
+"Not run in a configuration test." in `Error`, no status or enum member is new, and it does not make the run's
+`Compensation` read as `Incomplete`.
 
 ### A module is trusted code
 
