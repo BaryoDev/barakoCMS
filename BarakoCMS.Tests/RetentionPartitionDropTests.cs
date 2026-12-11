@@ -86,10 +86,10 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
     private static Task<Guid> SeedAsync(Scratch scratch, string tenant, DateTimeOffset createdAt) =>
         PartitionTestSupport.SeedAsync(scratch.Store, tenant, createdAt);
 
-    private static PartitionedRetentionDeclaration<WebhookDelivery> Declaration(Func<string, TimeSpan?> windowFor, TimeSpan? detachTimeout = null) =>
+    private static PartitionedRetentionDeclaration<WebhookDelivery> Declaration(Func<string, TimeSpan?> windowFor) =>
         new(new RetentionDeclaration<WebhookDelivery>(
                 "partition drop test", cutoff => d => d.CreatedAt < cutoff, windowFor),
-            Table, new PartitionDropper(Table, detachTimeout));
+            Table, new PartitionDropper(Table));
 
     private static string PartitionsSql(params string[] tenants) =>
         "select unnest(array[" + string.Join(",", tenants.Select(t => $"'{t}'")) + "])";
@@ -454,7 +454,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
         first.Removed.Should().Be(1, "the partition stayed, so its expired row is deleted by row");
         (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
         (await DayPartitionsAsync(scratch.ConnectionString)).Should().Contain(Window(10));
-        log.Has(LogLevel.Warning, "could not lock the table").Should().BeTrue();
+        log.Has(LogLevel.Warning, "could not detach and drop a partition").Should().BeTrue();
         log.Lines.Where(l => l.Level >= LogLevel.Error).Should().BeEmpty();
 
         var second = await SweepAsync(scratch.Store, Declaration(_ => SevenDays), log, TenantA);
@@ -514,40 +514,128 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
         ran.WindowsDropped.Should().Be(5);
     }
 
+    /// <summary>
+    /// One drop pass as the sweeper runs it, then the row delete for <see cref="TenantA"/>, the tenant
+    /// on the longest window. The result is null when the pass threw.
+    /// </summary>
+    private static async Task<(PartitionDropResult? Result, int Removed)> PassAsync(
+        Scratch scratch, PartitionedRetentionDeclaration<WebhookDelivery> declaration)
+    {
+        PartitionDropResult? result = null;
+        try
+        {
+            result = await declaration.DropEligibleAsync(scratch.Store, [TenantA], Now, Ct);
+        }
+        catch (InvalidOperationException)
+        {
+            // The sweeper logs a pass that threw and goes on to the row delete.
+        }
+
+        await using var session = scratch.Store.LightweightSession(TenantA);
+        return (result, await declaration.SweepAsync(session, TenantA, Now, Ct));
+    }
+
     [Fact]
-    public async Task A_cancelled_concurrent_detach_leaves_the_partition_pending_and_the_next_pass_finishes_it_even_when_it_is_no_longer_due()
+    public async Task A_pass_stopped_by_a_lock_timeout_is_not_complete_and_the_longest_window_tenant_is_row_deleted()
     {
         await using var scratch = await NewAsync();
         await MakeWindowsAsync(scratch, oldestAge: 12, newestAge: -1);
-        await ExecuteAsync(scratch.ConnectionString, $"drop table public.{WebhookDeliveryPartitioning.DefaultPartitionName}");
-        var log = new ListLogger();
-        await using var reader = new NpgsqlConnection(scratch.ConnectionString);
-        await reader.OpenAsync(Ct);
-        var snapshot = await reader.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, Ct);
-        await using (var read = new NpgsqlCommand($"select count(*) from public.{DeliveryTable}", reader, snapshot))
+        var expired = await SeedAsync(scratch, TenantA, Now.AddDays(-10));
+        await using var holder = new NpgsqlConnection(scratch.ConnectionString);
+        await holder.OpenAsync(Ct);
+        var open = await holder.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand($"lock table public.{DeliveryTable} in row exclusive mode", holder, open))
         {
-            await read.ExecuteScalarAsync(Ct);
+            await hold.ExecuteNonQueryAsync(Ct);
         }
 
-        // Longer than the lock timeout of the drop transaction: the concurrent detach is ended by its own timeout.
-        var first = await SweepAsync(scratch.Store, Declaration(_ => SevenDays, TimeSpan.FromSeconds(3)), log, TenantA);
+        (PartitionDropResult? Result, int Removed) pass;
+        try
+        {
+            pass = await PassAsync(scratch, Declaration(_ => SevenDays));
+        }
+        finally
+        {
+            await open.RollbackAsync(Ct);
+        }
 
-        first.WindowsDropped.Should().Be(0);
-        (await ScalarAsync<long>(
-            scratch.ConnectionString,
-            $"select count(*) from pg_inherits where inhparent = 'public.{DeliveryTable}'::regclass and inhdetachpending"))
-            .Should().Be(1, "the cancelled detach is left pending");
-        log.Has(LogLevel.Warning, "pending").Should().BeTrue();
-        log.Has(LogLevel.Warning, "could not detach and drop").Should().BeFalse("a concurrent detach has no lock timeout, so the statement timeout ends it");
-        await snapshot.RollbackAsync(Ct);
+        pass.Result!.LockTimedOut.Should().BeTrue();
+        pass.Result.IsComplete.Should().BeFalse();
+        pass.Removed.Should().Be(1);
+        (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
+    }
 
-        var second = await SweepAsync(scratch.Store, Declaration(_ => TimeSpan.FromDays(20)), log, TenantA);
+    [Fact]
+    public async Task A_pass_stopped_by_the_bound_is_not_complete_and_the_longest_window_tenant_is_row_deleted()
+    {
+        await using var scratch = await NewAsync();
+        var oldest = 8 + PartitionDropper.MaxWindowsPerPass + 3;
+        await MakeWindowsAsync(scratch, oldestAge: oldest, newestAge: -1);
+        var waiting = await SeedAsync(scratch, TenantA, Now.AddDays(-9));
 
-        second.WindowsDropped.Should().Be(1, "the pending detach is finished although a 20 day window no longer makes it due");
-        (await ScalarAsync<long>(
-            scratch.ConnectionString,
-            $"select count(*) from pg_inherits where inhparent = 'public.{DeliveryTable}'::regclass and inhdetachpending")).Should().Be(0);
-        (await DayPartitionsAsync(scratch.ConnectionString)).Should().HaveCount(13).And.NotContain(Window(12));
+        var pass = await PassAsync(scratch, Declaration(_ => SevenDays));
+
+        pass.Result!.Dropped.Should().HaveCount(PartitionDropper.MaxWindowsPerPass);
+        pass.Result.Remaining.Should().Be(4);
+        pass.Result.IsComplete.Should().BeFalse();
+        pass.Removed.Should().Be(1);
+        (await ExistsAsync(scratch.ConnectionString, waiting)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_pass_stopped_by_a_lost_lease_is_not_complete_and_the_longest_window_tenant_is_row_deleted()
+    {
+        await using var scratch = await NewAsync();
+        await MakeWindowsAsync(scratch, oldestAge: 12, newestAge: -1);
+        var expired = await SeedAsync(scratch, TenantA, Now.AddDays(-10));
+        var declaration = Declaration(_ => SevenDays);
+        var asked = 0;
+        declaration.BindLease(_ => Task.FromResult(++asked != 3));
+
+        var pass = await PassAsync(scratch, declaration);
+
+        pass.Result!.Dropped.Should().HaveCount(2, "the lease held for two drops and was gone at the third check");
+        pass.Result.LeaseLost.Should().BeTrue();
+        pass.Result.IsComplete.Should().BeFalse();
+        pass.Removed.Should().Be(1);
+        (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_pass_stopped_by_a_failed_drop_is_not_complete_and_the_longest_window_tenant_is_row_deleted()
+    {
+        await using var scratch = await NewAsync();
+        await MakeWindowsAsync(scratch, oldestAge: 12, newestAge: -1);
+        await ExecuteAsync(scratch.ConnectionString, $"create view public.drop_blocker as select id from public.{Window(12)}");
+        var expired = await SeedAsync(scratch, TenantA, Now.AddDays(-10));
+
+        var pass = await PassAsync(scratch, Declaration(_ => SevenDays));
+
+        pass.Result!.Failure.Should().NotBeNull();
+        pass.Result.Dropped.Should().BeEmpty();
+        pass.Result.IsComplete.Should().BeFalse();
+        pass.Removed.Should().Be(1);
+        (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_pass_that_threw_leaves_the_longest_window_tenant_to_the_row_delete()
+    {
+        await using var scratch = await NewAsync();
+        await MakeWindowsAsync(scratch, oldestAge: 12, newestAge: -1);
+        var expired = await SeedAsync(scratch, TenantA, Now.AddDays(-10));
+        var declaration = Declaration(_ => SevenDays);
+        var asked = 0;
+        declaration.BindLease(_ => ++asked == 1
+            ? throw new InvalidOperationException("the lease check failed")
+            : Task.FromResult(true));
+
+        var pass = await PassAsync(scratch, declaration);
+
+        pass.Result.Should().BeNull("the exception ended the pass, so there is no result to call complete");
+        pass.Removed.Should().Be(1);
+        (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
+        (await DayPartitionsAsync(scratch.ConnectionString)).Should().HaveCount(14);
     }
 
     [Fact]
@@ -584,29 +672,6 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
         results.Sum(r => r.WindowsDropped).Should().Be(5, "each partition is dropped once between them");
         (await DayPartitionsAsync(scratch.ConnectionString)).Should().HaveCount(9);
         first.Lines.Concat(second.Lines).Where(l => l.Level >= LogLevel.Error).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task A_partition_another_node_dropped_after_the_listing_is_reported_gone_and_not_as_a_failure()
-    {
-        await using var scratch = await NewAsync();
-        await MakeWindowsAsync(scratch, oldestAge: 12, newestAge: -1);
-        var request = new PartitionDropRequest(Now - SevenDays, Today, _ => Now - SevenDays);
-        var other = new PartitionDropper(Table);
-        PartitionDropResult? otherResult = null;
-        var slow = new PartitionDropper(Table)
-        {
-            // The other node lists, then this one drops everything, then this one acts on its stale list.
-            AfterListing = async ct => otherResult = await other.RunAsync(scratch.Store, request, null, ct),
-        };
-
-        var stale = await slow.RunAsync(scratch.Store, request, null, Ct);
-
-        otherResult.Should().NotBeNull();
-        otherResult!.Dropped.Should().HaveCount(5);
-        stale.Failure.Should().BeNull("a partition that is already gone is not a failure");
-        stale.Dropped.Should().BeEmpty();
-        (await DayPartitionsAsync(scratch.ConnectionString)).Should().HaveCount(9);
     }
 
     [Fact]

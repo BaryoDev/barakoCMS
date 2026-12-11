@@ -67,7 +67,7 @@ internal sealed class PartitionedRetentionDeclaration<T>(
 
         var result = await dropper.RunAsync(store, request, _isHeld, ct);
         // Only a complete pass leaves nothing past retention behind. After a partial one (a lock that
-        // timed out, a bound reached, a detach cancelled, a partition kept, a lost lease) rows past
+        // timed out, a bound reached, a failed drop, a partition kept, a lost lease, an unread child) rows past
         // retention sit in partitions that are still there, so the row delete runs for every tenant.
         if (result.IsComplete)
         {

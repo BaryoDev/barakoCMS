@@ -1,4 +1,5 @@
 using barakoCMS.Features.WebhookDeliveries;
+using barakoCMS.Infrastructure.Partitioning;
 using barakoCMS.Infrastructure.Retention;
 using barakoCMS.Models;
 using FluentAssertions;
@@ -81,34 +82,71 @@ public class RetentionPartitionNamesTests
     }
 
     [Fact]
-    public void A_pass_with_nothing_left_behind_is_complete()
+    public void A_pass_that_dropped_every_window_due_and_read_every_child_is_complete()
     {
-        new PartitionDropResult(true, ["a"]).IsComplete.Should().BeTrue();
+        new PartitionDropResult(true, ["a", "b"], Due: 2).IsComplete.Should().BeTrue();
+        new PartitionDropResult(true, [], Due: 0).IsComplete.Should().BeTrue("nothing was due");
     }
 
     [Theory]
-    [InlineData("not partitioned")]
+    [InlineData("a window short, nothing else says why")]
     [InlineData("lock timed out")]
     [InlineData("remaining")]
-    [InlineData("retained")]
-    [InlineData("interrupted")]
     [InlineData("lease lost")]
-    [InlineData("unknown child")]
+    [InlineData("refused")]
     [InlineData("failure")]
-    public void A_pass_that_left_something_behind_is_not_complete(string what)
+    public void A_pass_that_dropped_fewer_windows_than_were_due_is_not_complete_whatever_stopped_it(string what)
     {
         var result = what switch
         {
-            "not partitioned" => new PartitionDropResult(false, []),
-            "lock timed out" => new PartitionDropResult(true, [], LockTimedOut: true),
-            "remaining" => new PartitionDropResult(true, [], Remaining: 1),
-            "retained" => new PartitionDropResult(true, [], Retained: 1),
-            "interrupted" => new PartitionDropResult(true, [], Interrupted: 1),
-            "lease lost" => new PartitionDropResult(true, [], LeaseLost: true),
-            "unknown child" => new PartitionDropResult(true, [], Unknown: 1),
-            _ => new PartitionDropResult(true, [], Failure: new InvalidOperationException()),
+            "a window short, nothing else says why" => new PartitionDropResult(true, ["a"], Due: 2),
+            "lock timed out" => new PartitionDropResult(true, ["a"], Due: 2, LockTimedOut: true),
+            "remaining" => new PartitionDropResult(true, ["a"], Due: 2, Remaining: 1),
+            "lease lost" => new PartitionDropResult(true, ["a"], Due: 2, LeaseLost: true),
+            "refused" => new PartitionDropResult(true, ["a"], Due: 2, Refused: true),
+            _ => new PartitionDropResult(true, ["a"], Due: 2, Failure: new InvalidOperationException()),
         };
 
         result.IsComplete.Should().BeFalse("the row delete has to run for what the drop did not reach");
+    }
+
+    [Fact]
+    public void A_pass_that_left_a_child_unread_or_did_not_engage_is_not_complete()
+    {
+        new PartitionDropResult(true, ["a"], Due: 1, UnknownNames: ["public.other"]).IsComplete.Should().BeFalse();
+        PartitionDropResult.NotEngaged.IsComplete.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_detach_another_session_left_pending_is_unknown_and_named_and_not_a_window()
+    {
+        var day = new DateOnly(2026, 12, 1);
+        var name = WebhookDeliveryPartitioning.WindowName("mt_doc_webhook_deliveries", day);
+        var children = new[]
+        {
+            new PartitionChild("public", name, Pending: true, IsDefault: false, PartitionDropper.StartOf(day), PartitionDropper.EndOf(day)),
+            new PartitionChild("public", "mt_doc_webhook_deliveries_default", Pending: false, IsDefault: true, null, null),
+        };
+
+        var (windows, unknown) = PartitionDropper.Classify(Table, children);
+
+        windows.Should().BeEmpty("a pending detach is not ours to finish");
+        unknown.Should().Equal($"public.{name}");
+    }
+
+    [Theory]
+    [InlineData("55P03", "TimedOut")]
+    [InlineData("57014", "TimedOut")]
+    [InlineData("55000", "Refused")]
+    [InlineData("42P01", "Gone")]
+    public void The_errors_a_drop_expects_map_to_an_outcome_that_stops_or_skips_the_window(string sqlState, string expected)
+    {
+        PartitionDropper.OutcomeFor(sqlState)?.ToString().Should().Be(expected);
+    }
+
+    [Fact]
+    public void Any_other_error_is_not_mapped_so_it_fails_the_pass()
+    {
+        PartitionDropper.OutcomeFor("2BP01").Should().BeNull();
     }
 }

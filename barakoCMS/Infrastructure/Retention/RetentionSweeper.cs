@@ -150,16 +150,9 @@ internal static class RetentionSweeper
         if (result.Unknown > 0)
         {
             logger.LogWarning(
-                "The {Label} table has {Count} partition(s) that are not day partitions this sweep made, or a DEFAULT partition under another name. "
-                + "They are never dropped, and their expired rows are deleted by row",
-                label, result.Unknown);
-        }
-
-        if (result.Orphaned is { Count: > 0 } orphaned)
-        {
-            logger.LogWarning(
-                "The {Label} retention sweep detached {Names} but could not drop it; nothing reads it, drop it by hand",
-                label, string.Join(", ", orphaned));
+                "The {Label} table has {Count} partition(s) this sweep does not touch: {Names}. They are not day partitions it made, "
+                + "a DEFAULT partition under another name, or a detach left pending. Their expired rows are deleted by row",
+                label, result.Unknown, string.Join(", ", result.UnknownNames ?? []));
         }
 
         if (result.Failure is not null)
@@ -167,10 +160,12 @@ internal static class RetentionSweeper
             logger.LogError(result.Failure, "The {Label} retention sweep failed while dropping partitions; the row delete goes on", label);
         }
 
-        if (result.Interrupted > 0)
+        if (result.Refused)
         {
             logger.LogWarning(
-                "The {Label} retention sweep left {Count} detach(es) pending; the next pass finishes them", label, result.Interrupted);
+                "The {Label} retention sweep was refused a detach: PostgreSQL answers 55000 while a detach of another partition of the table is pending. "
+                + "It finishes no detach it did not start, so finish or cancel the pending one by hand. Every tenant's rows are deleted by row until then",
+                label);
         }
 
         if (result.Remaining > 0)
