@@ -205,7 +205,7 @@ public class PackageUpgradeInstallTests
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
         body.GetProperty("package").GetProperty("state").GetString().Should().Be("other-version");
-        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("1.0.0").And.Contain("1.1.0").And.Contain("Upgrading is not supported");
+        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("1.0.0").And.Contain("1.1.0").And.Contain("the plan says whether it can be installed as an upgrade");
         (await DescriptionOfAsync(tenant, role)).Should().Be("first");
         (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.0");
         (await AuditAsync(_callers, tenant, "package.upgraded")).Should().BeEmpty();

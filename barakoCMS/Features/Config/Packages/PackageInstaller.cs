@@ -42,7 +42,7 @@ internal sealed class PackageInstaller(
     public const int MaxBytes = 2 * 1024 * 1024;
 
     private const string UpgradeNote =
-        "To install it as an upgrade, plan this file, then send the upgrade object (expectPlan is the plan's token) with the install.";
+        "Plan this file: the plan says whether it can be installed as an upgrade, and if it can, send the upgrade object with the plan's token.";
 
     /// <summary>
     /// Plans <paramref name="document"/>. For another version of the package the tenant runs, the answer
@@ -291,6 +291,7 @@ internal sealed class PackageInstaller(
         };
         if (prepared.Stored is not null)
         {
+            context["fromPackage"] = prepared.Stored.Name;
             context["fromVersion"] = prepared.Stored.Version;
         }
 

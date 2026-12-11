@@ -187,7 +187,7 @@ public class PackageInstallTests
     }
 
     [Fact]
-    public async Task Another_version_of_the_installed_package_answers_409_saying_upgrading_is_not_supported()
+    public async Task Another_version_of_the_installed_package_without_upgrade_answers_409_saying_how_to_plan_it()
     {
         var (tenant, client) = await NewTenantAsync();
         var (document, _, _) = Sample(version: "1.0.0");
@@ -198,7 +198,7 @@ public class PackageInstallTests
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
         body.GetProperty("package").GetProperty("state").GetString().Should().Be("other-version");
-        Errors(body).Should().ContainSingle().Which.Should().Contain("blog-starter").And.Contain("1.0.0").And.Contain("1.1.0").And.Contain("Upgrading is not supported");
+        Errors(body).Should().ContainSingle().Which.Should().Contain("blog-starter").And.Contain("1.0.0").And.Contain("1.1.0").And.Contain("the plan says whether it can be installed as an upgrade");
         (await HasTypeAsync(tenant, nextType)).Should().BeFalse("the second file applied nothing");
         (await InstalledAsync(client))!.Value.GetProperty("version").GetString().Should().Be("1.0.0");
     }
@@ -585,7 +585,7 @@ public class PackageInstallTests
         var (response, _) = await PlanThenInstallAsync(client, Sample(name: "shop-starter").Document);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        await AssertRefusalAuditedAsync(tenant, 409, package: "shop-starter", fromVersion: "1.0.0");
+        await AssertRefusalAuditedAsync(tenant, 409, package: "shop-starter", fromPackage: "blog-starter", fromVersion: "1.0.0");
     }
 
     [Fact]
@@ -615,14 +615,14 @@ public class PackageInstallTests
     }
 
     /// <summary>One entry in the shape the engine writes for a refused apply, holding counts and no value from the file.</summary>
-    private async Task AssertRefusalAuditedAsync(string tenant, int status, string? package = null, string? fromVersion = null)
+    private async Task AssertRefusalAuditedAsync(string tenant, int status, string? package = null, string? fromPackage = null, string? fromVersion = null)
     {
         string[] counts = ["status", "sections", "errors", "refusals", "conflicts", "destructive"];
         var audit = await AuditAsync(tenant, "config.refused");
         audit.Should().ContainSingle();
         audit[0].Metadata!["status"].ToString().Should().Be(status.ToString());
         audit[0].Metadata!.Keys.Should().Contain(counts);
-        audit[0].Metadata!.Keys.Except(counts).Should().BeEquivalentTo(package is null ? Array.Empty<string>() : new[] { "package", "version", "hash" }.Concat(fromVersion is null ? Array.Empty<string>() : ["fromVersion"]),
+        audit[0].Metadata!.Keys.Except(counts).Should().BeEquivalentTo(package is null ? Array.Empty<string>() : new[] { "package", "version", "hash" }.Concat(fromVersion is null ? Array.Empty<string>() : ["fromPackage", "fromVersion"]),
             "a refusal of a file that was read names the package, and nothing from the file");
         if (package is not null)
         {
@@ -631,6 +631,7 @@ public class PackageInstallTests
 
         if (fromVersion is not null)
         {
+            audit[0].Metadata!["fromPackage"].ToString().Should().Be(fromPackage);
             audit[0].Metadata!["fromVersion"].ToString().Should().Be(fromVersion);
         }
 

@@ -90,7 +90,7 @@ public class PackageBaselineTests
         var (newer, _, _) = Sample(version: "1.1.0");
         var (other, otherBody) = await PackageInstallAsync(client, newer, HashOf(newer));
         other.StatusCode.Should().Be(HttpStatusCode.Conflict, otherBody.ToString());
-        otherBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("Upgrading is not supported");
+        otherBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("the plan says whether it can be installed as an upgrade");
         (await FileAsync(tenant)).Should().BeNull("a refused install stores nothing");
         (await RecordAsync(tenant))!.Version.Should().Be("1.0.0");
     }
