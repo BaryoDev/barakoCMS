@@ -218,6 +218,24 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_tenant_that_keeps_its_rows_forever_stops_every_drop_and_the_others_are_deleted_by_row()
+    {
+        await using var scratch = await NewAsync();
+        await MakeWindowsAsync(scratch, oldestAge: 25, newestAge: -1);
+        TimeSpan? WindowFor(string tenant) => tenant == TenantB ? null : SevenDays;
+        var a20 = await SeedAsync(scratch, TenantA, Now.AddDays(-20));
+        var b20 = await SeedAsync(scratch, TenantB, Now.AddDays(-20));
+
+        var result = await SweepAsync(scratch.Store, Declaration(WindowFor), NullLogger.Instance, TenantA, TenantB);
+
+        result.WindowsDropped.Should().Be(0);
+        (await DayPartitionsAsync(scratch.ConnectionString)).Should().HaveCount(27, "no partition is dropped while one tenant keeps rows forever");
+        (await ExistsAsync(scratch.ConnectionString, b20)).Should().BeTrue();
+        (await ExistsAsync(scratch.ConnectionString, a20)).Should().BeFalse("the tenant with a window is deleted by row, as it always was");
+        result.Removed.Should().Be(1);
+    }
+
+    [Fact]
     public async Task The_newest_windows_are_never_dropped_whatever_the_window_is()
     {
         await using var scratch = await NewAsync();
