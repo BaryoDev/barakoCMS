@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using barakoCMS.Features.Config.Test;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Tenants;
@@ -154,6 +155,62 @@ public class ConfigTestRouteRulesTests
         unknownBody.GetProperty("errors").EnumerateArray().Select(e => e.GetString()).Should().Contain(e => e!.Contains("nothing"));
         badOnly.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         host.Slugs.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Bodies a plan refuses whole: not JSON, a document that is not an object, no version, a section that is not an
+    /// object, a section this server does not know.
+    /// </summary>
+    [Theory]
+    [InlineData("this is not json")]
+    [InlineData("{\"document\":\"nope\"}")]
+    [InlineData("{\"document\":[]}")]
+    [InlineData("{\"document\":{\"contentTypes\":{}}}")]
+    [InlineData("{\"document\":{\"version\":1,\"contentTypes\":5}}")]
+    [InlineData("{\"document\":{\"version\":1,\"nothing\":{}}}")]
+    public async Task A_body_a_plan_refuses_whole_is_the_same_400_with_the_same_errors_and_makes_no_scratch_tenant(string body)
+    {
+        await using var host = NewHost();
+        var (_, client) = await host.TenantAsync();
+
+        var plan = await client.PostAsync("/api/config/plan", new StringContent(body, System.Text.Encoding.UTF8, "application/json"), Ct);
+        var test = await client.PostAsync("/api/config/test", new StringContent(body, System.Text.Encoding.UTF8, "application/json"), Ct);
+        var planErrors = JsonDocument.Parse(await plan.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("errors");
+
+        plan.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        test.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        planErrors.GetArrayLength().Should().BeGreaterThan(0);
+        JsonDocument.Parse(await test.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("errors").GetRawText()
+            .Should().Be(planErrors.GetRawText(), "the test route reads the document as a plan does and says the same");
+        host.Slugs.Should().BeEmpty();
+    }
+
+    /// <summary>A document a plan reports section errors for: a value of the wrong type, and a step type that is not there.</summary>
+    [Theory]
+    [InlineData("contentTypes", "{\"ticket\":{\"displayName\":\"ticket\",\"fields\":5}}")]
+    [InlineData("workflows", "{\"ticket-notify\":{\"triggerContentTypes\":[\"ticket\"],\"triggerEvents\":[\"Created\"],\"actions\":[{\"type\":\"Nope\",\"parameters\":{}}]}}")]
+    public async Task A_document_a_plan_reports_section_errors_for_is_400_with_each_error_led_by_its_section_and_runs_no_case(string section, string documents)
+    {
+        await using var host = NewHost();
+        var (_, client) = await host.TenantAsync();
+        var document = Quiet();
+        document[section] = JsonDocument.Parse(documents).RootElement.Clone();
+
+        var (plan, planBody) = await ConfigCallers.PlanAsync(client, document);
+        var (apply, _) = await ConfigCallers.ApplyAsync(client, document);
+        var (test, testBody) = await PostAsync(client, document);
+
+        plan.StatusCode.Should().Be(HttpStatusCode.OK, "a plan answers 200 and lists what would fail");
+        var reported = planBody.GetProperty("sections").EnumerateArray()
+            .Where(s => s.GetProperty("section").GetString() == section)
+            .SelectMany(s => s.GetProperty("errors").EnumerateArray().Select(e => $"{section}: {e.GetString()}"))
+            .ToList();
+        reported.Should().NotBeEmpty(planBody.ToString());
+        apply.StatusCode.Should().Be(HttpStatusCode.BadRequest, "an apply of the same document is refused");
+        test.StatusCode.Should().Be(HttpStatusCode.BadRequest, testBody.ToString());
+        testBody.GetProperty("errors").EnumerateArray().Select(e => e.GetString()).Should().Contain(reported);
+        testBody.GetProperty("cases").GetArrayLength().Should().Be(0, "nothing ran");
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
     }
 
     [Fact]

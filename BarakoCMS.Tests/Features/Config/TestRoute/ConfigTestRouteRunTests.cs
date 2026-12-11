@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
@@ -9,6 +10,8 @@ using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Serilog.Core;
+using Serilog.Events;
 using static BarakoCMS.Tests.Features.Config.TestRoute.ConfigTestHost;
 
 namespace BarakoCMS.Tests.Features.Config.TestRoute;
@@ -445,28 +448,53 @@ public class ConfigTestRouteRunTests
     }
 
     [Theory]
-    [InlineData(typeof(System.Text.Json.JsonException))]
+    [InlineData(typeof(JsonException))]
     [InlineData(typeof(FormatException))]
     [InlineData(typeof(ArgumentException))]
     [InlineData(typeof(KeyNotFoundException))]
-    public async Task An_exception_that_a_value_of_the_document_can_cause_is_400_with_a_line_in_errors_and_a_document_that_does_not_apply_is_400(Type kind)
+    [InlineData(typeof(InvalidCastException))]
+    [InlineData(typeof(OverflowException))]
+    public async Task A_stored_section_that_throws_while_it_is_applied_is_500_as_a_plan_of_it_is_and_never_the_callers_400(Type kind)
     {
-        await using var host = NewHost();
+        await using var host = new ConfigTestHost(_fixture, configure: services => services.AddScoped<IConfigProvider>(_ => new ThrowingSection(kind)));
         var (tenant, client) = await host.TenantAsync();
-        host.Runner.BeforeOverlay = (_, _) => throw (Exception)Activator.CreateInstance(kind, "the words the log may not repeat")!;
 
-        var (caused, causedBody) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
+        var (fault, faultBody) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
+        var (plan, _) = await ConfigCallers.PlanAsync(client, new Dictionary<string, object>
+        {
+            ["version"] = 1,
+            [ThrowingSection.Name] = new Dictionary<string, object> { ["stored"] = new { } },
+        });
 
-        caused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        Texts(causedBody.GetProperty("errors")).Should().ContainSingle().Which.Should().Contain(kind.Name).And.NotContain("the words the log may not repeat");
+        fault.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "the section came from the tenant, not the document, and an exception is the host's 500");
+        faultBody.ToString().Should().NotContain(ThrowingSection.Words);
+        plan.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "a plan of the same section lets the same exception through");
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle("a fault ends the run as any other does").Subject);
+        var entry = (await AuditRowsAsync(tenant)).Should().ContainSingle("the run happened, so its entry is written, once").Subject;
+        entry.Metadata!["faulted"].ToString().Should().BeOneOf("True", "true");
+    }
+
+    [Fact]
+    public async Task An_audit_entry_that_cannot_be_written_after_a_fault_does_not_take_the_place_of_the_fault()
+    {
+        var lines = new ConcurrentQueue<string>();
+        await using var host = new ConfigTestHost(_fixture, configure: services =>
+        {
+            services.AddSingleton<ILogEventSink>(new LogLines(lines));
+            services.ConfigureMarten(options => options.Listeners.Add(new RefusesTheTestedEntry()));
+        });
+        var (tenant, client) = await host.TenantAsync();
+        const string theFault = "the fault of the run itself";
+        host.Runner.BeforeOverlay = (_, _) => throw new InvalidOperationException(theFault);
+
+        var (fault, _) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
+
+        fault.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        lines.Should().Contain(l => l.Contains(theFault), "the host's handler logs the fault of the run");
+        lines.Should().NotContain(l => l.Contains(RefusesTheTestedEntry.Words), "the audit write's exception is logged by type only and never reaches the handler");
+        lines.Should().Contain(l => l.Contains("faulted was not written"));
+        (await AuditRowsAsync(tenant)).Should().BeEmpty();
         await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
-        (await AuditRowsAsync(tenant)).Should().ContainSingle("a run that did not apply is written once, with no cases");
-
-        host.Runner.BeforeOverlay = null;
-        var (bad, badBody) = await PostAsync(client, Document(Flows(Step("Nope")), ("quiet", Case(None("emails")))));
-
-        bad.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a workflow with a type that is not there is the document's fault");
-        Texts(badBody.GetProperty("errors")).Should().Contain(e => e!.Contains("Unknown action type 'Nope'"));
     }
 
     [Fact]
@@ -543,11 +571,22 @@ public class ConfigTestRouteRunTests
             return number.Formatted;
         }
 
+        // HiLo serves the next number from its block in memory, so only the row itself shows a delete that took it.
+        async Task<List<long>> RowsAsync()
+        {
+            await using var session = store.QuerySession(TenantScopes.TenantIdFor(tenant));
+            return [.. await session.QueryAsync<long>(
+                $"select last_value from {store.Options.DatabaseSchemaName}.barako_number_counters where tenant_id = ? order by series, period", Ct, session.TenantId)];
+        }
+
         (await NextAsync()).Should().Be("INV-0001");
+        var seeded = await RowsAsync();
+        seeded.Should().ContainSingle("the real tenant's counter row is what a delete without its tenant would take");
 
         var (_, body) = await PostAsync(client, Numbered(strategy, ("case-a", "A"), ("case-b", "B")));
 
         body.GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        (await RowsAsync()).Should().Equal(seeded, "the real tenant's counter row is where it was");
         (await NextAsync()).Should().Be("INV-0002", "the cases took numbers in a scratch tenant, and the real tenant's counter and block were not touched");
     }
 
@@ -596,5 +635,50 @@ public class ConfigTestRouteRunTests
         allocator.Invoking(a => a.Forget(ScratchTenants.NewSlug())).Should().NotThrow();
         allocator.Invoking(a => a.Forget("acme")).Should().Throw<ArgumentException>();
         allocator.Invoking(a => a.Forget(Tenant.DefaultSlug)).Should().Throw<ArgumentException>();
+    }
+
+    /// <summary>A section the tenant stores whose plan throws, as a bug of the server or a stored value nobody expected would.</summary>
+    private sealed class ThrowingSection(Type kind) : IConfigProvider
+    {
+        public const string Name = "zzthrows";
+
+        public const string Words = "words of the server the answer may not repeat";
+
+        public string Section => Name;
+
+        public int Order => 900;
+
+        public string ReadCapability => SystemCapabilities.ManageConfig;
+
+        public string WriteCapability => SystemCapabilities.ManageConfig;
+
+        public Task<ConfigSectionExport?> ExportAsync(ConfigCaller caller, CancellationToken cancellationToken) =>
+            Task.FromResult<ConfigSectionExport?>(new ConfigSectionExport
+            {
+                Documents = new Dictionary<string, JsonElement> { ["stored"] = JsonSerializer.SerializeToElement(new { }) },
+            });
+
+        public Task<ConfigSectionPlan> PlanAsync(
+            IReadOnlyDictionary<string, JsonElement> desired, ConfigCaller caller, CancellationToken cancellationToken) =>
+            throw (Exception)Activator.CreateInstance(kind, Words)!;
+
+        public Task<IReadOnlyList<string>> ApplyAsync(ConfigSectionPlan plan, ConfigCaller caller, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+    }
+
+    /// <summary>Refuses every save that holds a <c>config.tested</c> entry, as a database that is down would.</summary>
+    private sealed class RefusesTheTestedEntry : DocumentSessionListenerBase
+    {
+        public const string Words = "the audit store refused the entry";
+
+        public override Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token) =>
+            session.PendingChanges.AllChangedFor<AuditEvent>().Any(a => a.Action == "config.tested")
+                ? throw new TimeoutException(Words)
+                : Task.CompletedTask;
+    }
+
+    private sealed class LogLines(ConcurrentQueue<string> lines) : ILogEventSink
+    {
+        public void Emit(LogEvent logEvent) => lines.Enqueue($"{logEvent.RenderMessage()} {logEvent.Exception}");
     }
 }

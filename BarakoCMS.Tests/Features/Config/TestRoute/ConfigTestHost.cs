@@ -207,7 +207,8 @@ internal sealed class ConfigTestHost : IAsyncDisposable
     private readonly IntegrationTestFixture _fixture;
     private readonly List<string> _slugs = [];
 
-    public ConfigTestHost(IntegrationTestFixture fixture, IReadOnlyDictionary<string, string?>? settings = null)
+    public ConfigTestHost(
+        IntegrationTestFixture fixture, IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? configure = null)
     {
         _fixture = fixture;
         Callers = new ConfigCallers(fixture);
@@ -236,6 +237,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
                 services.AddScoped<IWorkflowAction, ParkAction>();
                 services.AddSingleton<IStartupFilter, CompletionFilter>();
                 OutboundCaptureSwap.Add(services);
+                configure?.Invoke(services);
             });
         });
         Runner.Ended = slug =>
