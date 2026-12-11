@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
 using FluentAssertions;
 using Marten;
@@ -18,8 +19,9 @@ namespace BarakoCMS.Tests.Features.Screens.Dashboards;
 /// Counts are exact, not ceilings. A save of n queries for r roles is taken to cost F + rR + nQ + nrP commands: F the fixed
 /// reads and writes, R the reading of one role, Q the lookup of one query, P one plan of one query for one role. The four are
 /// worked out from saves of 1 and 2 queries for 1 and 2 roles, and the larger saves must cost exactly what the formula gives,
-/// so a run that breaks it states the real count. Only commands that name the tenant are counted, so the host's own background
-/// work in other tenants is not, and every count is taken after a first save has filled whatever the host keeps between requests.
+/// so a run that breaks it states the real count. Counted are the commands that name the tenant or the saving person's id:
+/// the second takes in the loads of the user and its membership, which are not kept per tenant and so carry only the id. The
+/// host's background work names neither, and every count is taken after a first save has filled what the host keeps between requests.
 /// </remarks>
 [Collection("Integration1")]
 public class DashboardCostTests
@@ -41,7 +43,7 @@ public class DashboardCostTests
             builder.ConfigureServices(services => services.ConfigureMarten(options => options.Logger(_logger))));
     }
 
-    private sealed record Tenant12(string Tenant, string[] Roles, string[] Queries, HttpClient Admin);
+    private sealed record Tenant12(string Tenant, string[] Roles, string[] Queries, HttpClient Admin, string UserId);
 
     private sealed record Cost(int Total, int AfterLock);
 
@@ -62,14 +64,25 @@ public class DashboardCostTests
             queries.Add(await _kit.QueryAsync(tenant, type.Name, [new QueryMeasure { Fn = "count", As = "n" }]));
         }
 
-        return new Tenant12(tenant, [.. roles], [.. queries], await _callers.SuperAdminAsync(tenant, _host));
+        var admin = await _callers.SuperAdminAsync(tenant, _host);
+        return new Tenant12(tenant, [.. roles], [.. queries], admin, UserIdOf(admin));
     }
 
     private static object[] Tiles(IEnumerable<string> queries) => [.. queries.Select((q, i) => Number($"t{i}", q, "n"))];
 
-    /// <summary>The text of each command since the last clear that names the tenant, in the order they were sent.</summary>
-    private List<string> SentFor(string tenant) =>
-        [.. _logger.Commands.Where(c => c.Parameters.Any(p => p.Contains(tenant, StringComparison.Ordinal))).Select(c => c.Sql)];
+    /// <summary>The text of each command since the last clear that names the tenant or the saving person, in the order they were sent.</summary>
+    private List<string> SentFor(Tenant12 t) =>
+        [.. _logger.Commands
+            .Where(c => c.Parameters.Any(p => p.Contains(t.Tenant, StringComparison.Ordinal) || p.Contains(t.UserId, StringComparison.OrdinalIgnoreCase)))
+            .Select(c => c.Sql)];
+
+    /// <summary>The <c>UserId</c> claim of the caller's token, the id the person's own documents are loaded by.</summary>
+    private static string UserIdOf(HttpClient client)
+    {
+        var payload = client.DefaultRequestHeaders.Authorization!.Parameter!.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        using var claims = JsonDocument.Parse(Convert.FromBase64String(payload.PadRight(payload.Length + ((4 - (payload.Length % 4)) % 4), '=')));
+        return claims.RootElement.GetProperty("UserId").GetString()!;
+    }
 
     /// <summary>The commands of one save, and how many of them came after the one that takes the screens lock.</summary>
     private async Task<Cost> CommandsOfSaveAsync(Tenant12 t, IEnumerable<string> queries, int roles)
@@ -77,7 +90,7 @@ public class DashboardCostTests
         _logger.Commands.Clear();
         var (status, text) = await TrySaveAsync(t.Admin, Dashboard(NewSlug(), t.Roles[..roles], Tiles(queries)));
         status.Should().Be(HttpStatusCode.OK, text);
-        var sent = SentFor(t.Tenant);
+        var sent = SentFor(t);
         var lockAt = sent.FindIndex(sql => sql.Contains("pg_advisory_xact_lock", StringComparison.Ordinal));
         lockAt.Should().BeGreaterThanOrEqualTo(0, "the save takes the tenant's screens lock");
         return new Cost(sent.Count, sent.Count - lockAt - 1);
@@ -127,7 +140,7 @@ public class DashboardCostTests
             response.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
             Errors(plan).Should().BeEmpty();
             Changes(plan).Should().HaveCount(count);
-            return SentFor(t.Tenant).Count;
+            return SentFor(t).Count;
         }
 
         await CommandsOfPlanAsync(1);
@@ -151,7 +164,7 @@ public class DashboardCostTests
         {
             _logger.Commands.Clear();
             var (status, _) = await send();
-            return (status, SentFor(t.Tenant));
+            return (status, SentFor(t));
         }
 
         var saved = await SentAsync(() => TrySaveAsync(t.Admin, Dashboard(slug, t.Roles, Tiles(t.Queries))));
