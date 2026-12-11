@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Erasure;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -22,12 +23,19 @@ internal enum ScratchAdmission
     /// <c>Erasure:Mode=None</c>, so nothing was written. <see cref="ScratchRunResult{T}.Reason"/> says what.
     /// </summary>
     Unsupported,
+
+    /// <summary>
+    /// A seam that sends (email, SMS, connectors, files) would not be captured in the run's scope, such as one the host
+    /// registered as a singleton or after <c>AddBarakoCMS</c>. Nothing was written, and
+    /// <see cref="ScratchRunResult{T}.Reason"/> names each seam.
+    /// </summary>
+    NotCapturing,
 }
 
 /// <param name="Admission">Whether the delegate ran.</param>
 /// <param name="Value">What the delegate returned, when it ran.</param>
 /// <param name="Cleaned">True when every row was removed and the ledger row is gone. False leaves it for the janitor.</param>
-/// <param name="Reason">Why the run was not admitted, when <see cref="ScratchAdmission.Unsupported"/>.</param>
+/// <param name="Reason">Why the run was not admitted, when <see cref="ScratchAdmission.Unsupported"/> or <see cref="ScratchAdmission.NotCapturing"/>.</param>
 internal sealed record ScratchRunResult<T>(ScratchAdmission Admission, T? Value, bool Cleaned, string? Reason = null);
 
 /// <summary>What a run's delegate is given: the scratch slug and a scope whose sessions all name it.</summary>
@@ -46,6 +54,11 @@ internal sealed record ScratchScope(string Slug, IServiceProvider Services);
 /// <see cref="ScratchTenantJanitor"/>, and so does a host that dies. This never writes under a real
 /// tenant's slug: the scratch slug is made here, and the cleaner refuses any other.
 ///
+/// No run is admitted while <see cref="OutboundCaptureCheck"/> names a seam that would send from the run's scope. The check
+/// runs for each run, before anything is written, so a host that changed since it started is read as it is. While the
+/// run is open, <see cref="OutboundCaptureRegistry"/> holds one capture for its slug, shared by every scope the run opens
+/// and removed in <c>finally</c>.
+///
 /// No run is admitted under <c>Erasure:Mode=None</c>: that mode has no erasure path, and a clean up deletes what a run
 /// wrote, its events included. The cleaner does not read the mode, so a ledger row written before the mode changed is
 /// still cleaned.
@@ -63,9 +76,13 @@ internal sealed class ScratchTenantRun(
     ErasureOptions erasure,
     TimeProvider clock,
     ILogger<ScratchTenantRun> logger,
-    IConfiguration? configuration = null)
+    IConfiguration? configuration = null,
+    OutboundCaptureCheck? sendersCheck = null)
 {
     private static readonly TimeSpan AdmitRetry = TimeSpan.FromMilliseconds(25);
+
+    private readonly OutboundCaptureRegistry? captures = services.GetService(typeof(OutboundCaptureRegistry)) as OutboundCaptureRegistry;
+    private readonly OutboundCaptureCheck senders = sendersCheck ?? new OutboundCaptureCheck(services);
 
     /// <summary>How long a request waits for the admission lock before it is told the deployment is busy.</summary>
     internal TimeSpan AdmitWait { get; set; } = TimeSpan.FromSeconds(5);
@@ -87,6 +104,11 @@ internal sealed class ScratchTenantRun(
         if (ScratchTenants.IsScratch(realTenant) || (realTenant != Tenant.DefaultSlug && !TenantHandles.IsValidHandle(realTenant)))
         {
             throw new ArgumentException($"'{realTenant}' is not a real tenant's slug.", nameof(realTenant));
+        }
+
+        if (UncapturedSeams() is { } uncaptured)
+        {
+            return new(ScratchAdmission.NotCapturing, default, false, uncaptured);
         }
 
         if (erasure.Mode == ErasureMode.None)
@@ -121,16 +143,27 @@ internal sealed class ScratchTenantRun(
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(options.RunTimeout);
+            captures?.Begin(run.Slug);
             using var scope = services.CreateScopeForTenant(run.Slug);
             value = await body(new ScratchScope(run.Slug, scope.ServiceProvider), timeout.Token);
         }
         finally
         {
-            cleaned = await FinishAsync(run, lease);
+            try
+            {
+                cleaned = await FinishAsync(run, lease);
+            }
+            finally
+            {
+                captures?.End(run.Slug);
+            }
         }
 
         return new(ScratchAdmission.Admitted, value, cleaned);
     }
+
+    /// <summary>What the check says would send from a scratch scope, or null when every seam captures.</summary>
+    private string? UncapturedSeams() => senders.Run() is { Ok: false } report ? report.Describe() : null;
 
     /// <summary>
     /// Counts the ledger and writes the new row in one hold of the admission lock, so two requests cannot

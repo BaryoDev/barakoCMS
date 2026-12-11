@@ -257,8 +257,13 @@ internal sealed class SendTestEmailEndpoint(
 /// <summary>Whether the registered provider actually delivers anything.</summary>
 internal static class EmailProvider
 {
+    /// <summary>
+    /// True for core's own default, which sends nothing. A scratch scope's capturing service counts when it stands in
+    /// for that default, so a test run reads a host with no provider as the host does.
+    /// </summary>
     internal static bool IsMock(IEmailService email) =>
-        email is barakoCMS.Infrastructure.Services.MockEmailService;
+        email is barakoCMS.Infrastructure.Services.MockEmailService
+        or barakoCMS.Infrastructure.Capture.IStandsInForDefault { StandsInForDefault: true };
 
     /// <summary>Outside Development, a sign-in code cannot be sent when only the mock is registered.</summary>
     internal static bool CannotSendCodes(IEmailService email, IHostEnvironment env) =>

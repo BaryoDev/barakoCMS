@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -43,7 +44,7 @@ public class FileStoreRegistrationTests
             foreach (var module in modules) m.Add(module);
         });
 
-        return services.Where(d => d.ServiceType == typeof(IFileStore)).ToList();
+        return OutboundCaptureSwap.Registered(services, typeof(IFileStore)).ToList();
     }
 
     [Fact]

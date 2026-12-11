@@ -1,5 +1,6 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Extensions;
+using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Services;
 using BarakoCMS.Email.Smtp;
 using FluentAssertions;
@@ -40,7 +41,7 @@ public class SmtpEmailModuleTests
         // other provider module this project references.
         services.AsDevelopmentHost().AddBarakoCMS(config, m => { m.Discover = false; m.Add(new SmtpEmailModule()); });
 
-        var registrations = services.Where(d => d.ServiceType == typeof(IEmailService)).ToList();
+        var registrations = OutboundCaptureSwap.Registered(services, typeof(IEmailService)).ToList();
 
         registrations.Should().ContainSingle(
             "two registrations would make which provider sends depend on resolution order");
