@@ -101,7 +101,7 @@ internal static class OutboundCaptureSwap
             return;
         }
 
-        var standsIn = seam.Default is not null && original.ImplementationType == seam.Default;
+        var standsIn = seam.Default is not null && original.ImplementationType?.IsAssignableTo(seam.Default) == true;
         services[index] = new SwapDescriptor(seam.Service, provider => Choose(provider, seam, standsIn), original.Lifetime);
         services.Add(moved);
     }

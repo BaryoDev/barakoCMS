@@ -81,7 +81,8 @@ internal sealed class ScratchFileStore(IOutboundCapture capture) : IFileStore, I
 {
     internal const string Message = "Files are not available in a test run.";
 
-    private static readonly IReadOnlyDictionary<Guid, StoredFileInfo> NoFiles = new Dictionary<Guid, StoredFileInfo>();
+    private static readonly IReadOnlyDictionary<Guid, StoredFileInfo> NoFiles =
+        System.Collections.Frozen.FrozenDictionary<Guid, StoredFileInfo>.Empty;
 
     public bool CanEraseAll => true;
 
