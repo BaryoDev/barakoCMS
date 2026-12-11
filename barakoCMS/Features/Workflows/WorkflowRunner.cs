@@ -58,7 +58,7 @@ internal static class WorkflowRetryPolicy
 /// node. Actions of one run never are: the next one cannot be claimed until the one before it has
 /// recorded its outcome or lost its lease.
 /// </remarks>
-internal sealed class WorkflowRunner(
+internal sealed partial class WorkflowRunner(
     IServiceProvider services,
     ILogger<WorkflowRunner> logger,
     IConfiguration config,
@@ -554,7 +554,8 @@ internal sealed class WorkflowRunner(
 
     /// <summary>Claims the next due attempt of one run, or cancels what a stopped run has left.</summary>
     /// <returns>Null when nothing was written, which leaves the slot for the next run.</returns>
-    private async Task<Claim?> TryClaimAsync(IDocumentStore store, Guid runId, string tenantId, CancellationToken ct)
+    private async Task<Claim?> TryClaimAsync(
+        IDocumentStore store, Guid runId, string tenantId, CancellationToken ct, bool ignoreBackoff = false)
     {
         // The claim is its own transaction. Optimistic concurrency on the run is what stops two
         // nodes taking the same attempt: both load it, both write, and the second is refused. A lock
@@ -568,6 +569,11 @@ internal sealed class WorkflowRunner(
             if (run.CancelledAt is not null || await IsSwitchedOffAsync(session, run.WorkflowDefinitionId, ct))
             {
                 return await CancelRemainingAsync(session, run, ct) ? new Claim(run, null) : null;
+            }
+
+            if (ignoreBackoff)
+            {
+                ForgetBackoff(run);
             }
 
             var claimed = NextDue(run) ?? await WokenAsync(session, run, tenantId, ct);
@@ -836,9 +842,14 @@ internal sealed class WorkflowRunner(
     private async Task ExecuteAndRecordAsync(
         IDocumentStore store, WorkflowRun run, WorkflowActionAttempt claimed, bool undo, string tenantId, CancellationToken ct)
     {
-        var runId = run.Id;
         var outcome = await ExecuteAsync(store, run, claimed, undo, tenantId, ct);
+        await RecordTwiceAsync(store, run.Id, tenantId, claimed, undo, outcome, ct);
+    }
 
+    /// <summary>Writes one attempt's outcome, and reads the run again once when the first save was refused.</summary>
+    private async Task RecordTwiceAsync(
+        IDocumentStore store, Guid runId, string tenantId, WorkflowActionAttempt claimed, bool undo, Outcome outcome, CancellationToken ct)
+    {
         // Twice, because a cancel or a delete may write the run between the read and the save here.
         // Either leaves this attempt Running under this node's lease, so a second read can still
         // record what happened. Left unrecorded on a stopped run, the attempt is never run again,
