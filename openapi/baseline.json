@@ -3347,6 +3347,15 @@
             "minLength": 1,
             "nullable": false,
             "type": "string"
+          },
+          "upgrade": {
+            "description": "Asks for an upgrade when the tenant runs another version of this package. Without it, another\nversion is refused as it always was.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesConfigPackagesUpgradeOptions"
+              }
+            ]
           }
         },
         "required": [
@@ -3375,6 +3384,11 @@
           "name": {
             "type": "string"
           },
+          "previousVersion": {
+            "description": "The version the tenant ran before its last upgrade, or null when it was never upgraded.",
+            "nullable": true,
+            "type": "string"
+          },
           "sections": {
             "items": {
               "type": "string"
@@ -3382,6 +3396,16 @@
             "type": "array"
           },
           "title": {
+            "nullable": true,
+            "type": "string"
+          },
+          "upgradedAt": {
+            "description": "When the last upgrade was applied, or null. installedAt and installedBy stay the first install's.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "upgradedBy": {
             "nullable": true,
             "type": "string"
           },
@@ -3468,6 +3492,14 @@
           },
           "from": {
             "description": "The solution package the tenant runs now, for a plan of another version when the record keeps no\nfile of it. Its hash has to be the one the record holds. Optional."
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The choices an install would send for the items that need one, by section/key. The plan\nis then of the upgrade with those choices made, and its token is the one that install\ntakes as expectPlan. Optional, and only for a plan of another version.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"
@@ -3551,6 +3583,11 @@
             "description": "created, changed, removed, orphaned or needs-resolution.",
             "type": "string"
           },
+          "resolution": {
+            "description": "What the request chose for an item that needs a decision: keep, overwrite or\nremove. Absent when the request chose nothing for it, and for an item that needs no decision.",
+            "nullable": true,
+            "type": "string"
+          },
           "section": {
             "type": "string"
           },
@@ -3558,6 +3595,37 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigPackagesUpgradeOptions": {
+        "additionalProperties": false,
+        "description": "What an install of another version of the installed package is told: the plan it covers, and what to do with each item that needs a decision.",
+        "properties": {
+          "allowDestructive": {
+            "description": "Allows the destructive changes of the plan ExpectPlan names, and no others.",
+            "type": "boolean"
+          },
+          "expectPlan": {
+            "description": "The token a plan returned, for the same file and the same Resolutions.",
+            "minLength": 1,
+            "nullable": false,
+            "type": "string"
+          },
+          "from": {
+            "description": "The file of the installed version, for a record that keeps no file. Its hash has to be the record's."
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "A choice for each item that needs one, by section/key: keep the tenant's version,\noverwrite it with the new file's, or remove what the new file no longer has.",
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "expectPlan"
+        ],
         "type": "object"
       },
       "BarakoCMSFeaturesConfigPlanRequest": {
@@ -21656,7 +21724,7 @@
     },
     "/api/config/packages/install": {
       "post": {
-        "description": "The same gate as POST /api/config/apply, and the same engine: 400 when the file or a\nsection cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict\nor a destructive change (a package never allows one), and nothing is written in each.\n409 as well when expectHash is not the hash of this file, and when the tenant already runs\nanother package or another version. The same file again answers 200 with state: same and\nwrites nothing.",
+        "description": "The same gate as POST /api/config/apply, and the same engine: 400 when the file or a\nsection cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict\nor a destructive change, and nothing is written in each. A first install never allows a destructive change.\n409 as well when expectHash is not the hash of this file, and when the tenant already runs\nanother package, or another version of this one and the request has no upgrade. The same file\nagain answers 200 with state: same and writes nothing.\nA request that sends upgrade for another version of the installed package is an upgrade. It\ncarries expectPlan, the token of a plan of this file, and may allow the destructive changes of that\nplan. It answers 409 for a downgrade, for an item that needs a decision and has none, for destructive\nchanges it does not allow, and for a plan that is not the one expectPlan names.",
         "operationId": "barakoCMSFeaturesConfigPackagesInstallEndpoint",
         "requestBody": {
           "content": {

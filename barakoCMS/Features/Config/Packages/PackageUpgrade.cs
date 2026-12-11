@@ -6,9 +6,9 @@ using Marten;
 
 namespace barakoCMS.Features.Config.Packages;
 
-/// <summary>The file a plan of another version is asked about, already read and checked.</summary>
+/// <summary>The file a plan or an install of another version is asked about, already read and checked, with the text its hash was taken over.</summary>
 internal sealed record UpgradeTarget(
-    PackageIdentity Identity, TenantPackage Stored, PackageManifest Manifest, ParsedConfig Parsed, JsonElement Body);
+    PackageIdentity Identity, TenantPackage Stored, PackageManifest Manifest, ParsedConfig Parsed, JsonElement Body, string Canonical);
 
 /// <summary>
 /// The read only plan of an upgrade: a three way view of the file the tenant installed (A), the file in
@@ -25,7 +25,7 @@ internal sealed record UpgradeTarget(
 /// is trusted with nothing but a file whose hash is the one the record holds.
 /// </para>
 /// </remarks>
-internal sealed class PackageUpgrade(
+internal sealed partial class PackageUpgrade(
     ConfigEngine engine,
     IEnumerable<IConfigProvider> providers,
     IContentBatchRunner runner,
@@ -35,7 +35,8 @@ internal sealed class PackageUpgrade(
     /// <summary>The most notes an answer holds. Anything past it is counted in one last line.</summary>
     public const int MaxNotes = 50;
 
-    public async Task<PackageRunResult> PlanAsync(UpgradeTarget to, JsonElement from, ConfigCaller caller, CancellationToken ct)
+    public async Task<PackageRunResult> PlanAsync(
+        UpgradeTarget to, JsonElement from, IReadOnlyDictionary<string, string>? resolutions, ConfigCaller caller, CancellationToken ct)
     {
         var loaded = await LoadInstalledAsync(to, from, ct);
         if (loaded.Refusal is not null)
@@ -43,39 +44,58 @@ internal sealed class PackageUpgrade(
             return loaded.Refusal;
         }
 
-        var block = new UpgradeBlock
-        {
-            FromVersion = to.Stored.Version,
-            FromHash = to.Stored.Hash,
-            ToVersion = to.Manifest.Version,
-            Direction = DirectionOf(to.Stored.Version, to.Manifest.Version),
-            Baseline = loaded.Source,
-        };
-        var notes = new List<string>(loaded.Notes);
-
         if (loaded.Installed is null)
         {
             // Nothing to compare with: the plan is the plain diff of the file, and an upgrade is not offered.
+            if (resolutions is { Count: > 0 })
+            {
+                return Answer(to.Identity, 400, new ConfigPlanResponse { Errors = [NoBaselineForResolutions] }, null);
+            }
+
             var plain = await engine.RunAsync(to.Body, caller, apply: false, allowDestructive: false, ct);
-            block.Notes = Bounded(notes);
-            return Answer(to.Identity, plain.StatusCode, plain.Response, plain.StatusCode == 200 ? block : null);
+            var bare = new UpgradeBlock { FromVersion = to.Stored.Version, FromHash = to.Stored.Hash, ToVersion = to.Manifest.Version, Baseline = loaded.Source };
+            bare.Direction = DirectionOf(to.Stored.Version, to.Manifest.Version);
+            bare.Notes = Bounded([.. loaded.Notes]);
+            return Answer(to.Identity, plain.StatusCode, plain.Response, plain.StatusCode == 200 ? bare : null);
         }
 
-        return await ThreeWayAsync(to, loaded.Installed, block, notes, caller, ct);
-    }
-
-    private async Task<PackageRunResult> ThreeWayAsync(
-        UpgradeTarget to, InstalledFile installed, UpgradeBlock block, List<string> notes, ConfigCaller caller, CancellationToken ct)
-    {
-        if (await MissingReadAsync(installed.Parsed, to.Parsed, caller, ct) is { Count: > 0 } missing)
+        if (await MissingAsync(loaded.Installed.Parsed, to.Parsed, caller, write: false, ct) is { Count: > 0 } missing)
         {
             return Answer(to.Identity, 403, new ConfigPlanResponse { Refusals = missing }, null);
         }
 
+        var built = await BuildAsync(to, loaded, resolutions, caller, ct);
+        return built.Failed ?? Answer(to.Identity, 200, built.Plan, BlockOf(to, loaded.Source, built));
+    }
+
+    private const string NoBaselineForResolutions =
+        "resolutions is for the plan of an upgrade, and this tenant's record keeps no file of the installed version to compare with. Send it as from.";
+
+    /// <summary>
+    /// What the upgrade is, worked out from the three files and the tenant: the effective document with the
+    /// request's resolutions put in, the items, and the engine's plan of that document. Writes nothing.
+    /// </summary>
+    private sealed record Built(
+        PackageRunResult? Failed,
+        Dictionary<string, IReadOnlyDictionary<string, JsonElement>> Effective,
+        List<UpgradeItem> Items,
+        ConfigPlanResponse Plan,
+        List<string> Notes,
+        SortedDictionary<string, int> Kept)
+    {
+        public static Built Fail(PackageRunResult failed) => new(failed, [], [], new ConfigPlanResponse(), [], []);
+    }
+
+    private async Task<Built> BuildAsync(
+        UpgradeTarget to, LoadedFile loaded, IReadOnlyDictionary<string, string>? resolutions, ConfigCaller caller, CancellationToken ct)
+    {
+        var installed = loaded.Installed!;
+        var notes = new List<string>(loaded.Notes);
+
         // Four reads, each its own snapshot (the tenant's documents, then a plan of each of the two files, then
         // the plan of the effective document), after the record and its file on the request session. A write
-        // between two of them gives a plan that mixes states, and nothing binds them here. The install side,
-        // which this plan does not include, has to plan again inside its own transaction before it applies.
+        // between two of them gives a plan that mixes states, and nothing binds them here. An install plans
+        // again inside its own transaction and commits only when that plan is the one the caller was shown.
         var from = Respelled(installed.Parsed, to.Parsed);
         var held = AlignHeld(
             await ExportAsync(caller, to.Parsed.Sections.Keys.ToHashSet(StringComparer.Ordinal), ct), from, to.Parsed.Sections);
@@ -85,47 +105,62 @@ internal sealed class PackageUpgrade(
         notes.AddRange(drift.Notes);
         notes.AddRange(target.Notes);
 
-        var effective = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.Ordinal);
-        var items = new List<UpgradeItem>();
+        var kept = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var classified = new Dictionary<string, ClassifiedSection>(StringComparer.Ordinal);
         foreach (var section in InOrder(to.Parsed.Sections.Keys))
         {
-            var classified = UpgradeClassifier.Classify(
+            classified[section] = UpgradeClassifier.Classify(
                 section,
                 from.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
                 to.Parsed.Sections[section],
                 held.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
                 drift.View,
                 target.View);
-            effective[section] = classified.Effective;
-            items.AddRange(classified.Items);
-            block.Kept[section] = classified.Kept;
+            kept[section] = classified[section].Kept;
         }
 
+        if (UpgradeResolutions.Apply(resolutions, classified, to.Parsed.Sections) is { Count: > 0 } wrong)
+        {
+            return Built.Fail(Answer(to.Identity, 400, new ConfigPlanResponse { Errors = wrong }, null));
+        }
+
+        var effective = classified.ToDictionary(c => c.Key, c => (IReadOnlyDictionary<string, JsonElement>)c.Value.Effective, StringComparer.Ordinal);
+        var items = classified.Values.SelectMany(c => c.Items).ToList();
         var run = await engine.RunAsync(UpgradeBody.Of(effective), caller, apply: false, allowDestructive: false, ct);
         if (run.StatusCode != 200)
         {
-            return Answer(to.Identity, run.StatusCode, run.Response, null);
+            return Built.Fail(Answer(to.Identity, run.StatusCode, run.Response, null));
         }
 
         var described = Describe(items, run.Response, target.Changes, drift.Changes, to.Stored.Version);
         foreach (var dropped in items.Except(described))
         {
-            block.Kept[dropped.Section]++;
+            kept[dropped.Section]++;
         }
 
         notes.AddRange(Notes(to, installed, run.Response, described));
-        block.Items = described;
-        block.Notes = Bounded(notes);
-        block.Token = PackageUpgradeToken.Compute(run.Response.Sections, described, block.FromHash, to.Identity.Hash);
-        return Answer(to.Identity, 200, run.Response, block);
+        return new Built(null, effective, described, run.Response, notes, kept);
     }
+
+    private static UpgradeBlock BlockOf(UpgradeTarget to, string baseline, Built built) => new()
+    {
+        FromVersion = to.Stored.Version,
+        FromHash = to.Stored.Hash,
+        ToVersion = to.Manifest.Version,
+        Direction = DirectionOf(to.Stored.Version, to.Manifest.Version),
+        Baseline = baseline,
+        Items = built.Items,
+        Kept = built.Kept,
+        Notes = Bounded(built.Notes),
+        Token = PackageUpgradeToken.Compute(built.Plan.Sections, built.Items, to.Stored.Hash, to.Identity.Hash),
+    };
 
     /// <summary>
     /// The installed file, from this tenant's record or from the caller. A file the caller supplies is
     /// untrusted: it counts against the package limit, its hash has to be the one this tenant's record
     /// holds, and it is read by the code that reads <c>document</c>.
     /// </summary>
-    private async Task<LoadedFile> LoadInstalledAsync(UpgradeTarget to, JsonElement from, CancellationToken ct)
+    private async Task<LoadedFile> LoadInstalledAsync(UpgradeTarget to, JsonElement from, CancellationToken ct, string field = "from")
     {
         var file = await session.LoadAsync<TenantPackageFile>(TenantPackageFile.SingletonId, ct);
         var recorded = file is not null && file.Sha256 == to.Stored.Hash && PackageHash.Of(file.Json) == to.Stored.Hash;
@@ -133,7 +168,7 @@ internal sealed class PackageUpgrade(
 
         if (recorded && supplied)
         {
-            return LoadedFile.Refused(to, "from is for a record that keeps no file. This tenant's record keeps the file it installed, so leave from out.");
+            return LoadedFile.Refused(to, $"{field} is for a record that keeps no file. This tenant's record keeps the file it installed, so leave {field} out.");
         }
 
         if (recorded)
@@ -151,25 +186,25 @@ internal sealed class PackageUpgrade(
 
         if (!PackageHash.TryCanonical(from, out var canonical))
         {
-            return LoadedFile.Refused(to, "from holds text that is not valid Unicode.");
+            return LoadedFile.Refused(to, $"{field} holds text that is not valid Unicode.");
         }
 
         var size = Encoding.UTF8.GetByteCount(canonical);
         if (size > PackageInstaller.MaxBytes)
         {
-            return LoadedFile.Refused(to, $"from is at most {PackageInstaller.MaxBytes / (1024 * 1024)} MiB as compact JSON, and this one is {size} bytes.");
+            return LoadedFile.Refused(to, $"{field} is at most {PackageInstaller.MaxBytes / (1024 * 1024)} MiB as compact JSON, and this one is {size} bytes.");
         }
 
         var hash = PackageHash.Of(canonical);
         if (!string.Equals(hash, to.Stored.Hash, StringComparison.Ordinal))
         {
-            return LoadedFile.Refused(to, $"from is not the file this tenant installed. Its hash is {hash}, and the record holds {to.Stored.Hash}.");
+            return LoadedFile.Refused(to, $"{field} is not the file this tenant installed. Its hash is {hash}, and the record holds {to.Stored.Hash}.");
         }
 
         var (parsed, suppliedNotes) = Read(from);
         return parsed.Errors.Count == 0
             ? new LoadedFile(null, UpgradeBaselines.Supplied, parsed.File, suppliedNotes)
-            : LoadedFile.Refused(to, [.. parsed.Errors.Select(e => $"from cannot be read: {e}")]);
+            : LoadedFile.Refused(to, [.. parsed.Errors.Select(e => $"{field} cannot be read: {e}")]);
     }
 
     /// <summary>The installed file as the engine reads a document, without a section this server no longer knows.</summary>
@@ -207,19 +242,24 @@ internal sealed class PackageUpgrade(
     }
 
     /// <summary>
-    /// The read capability each section of either file asks for, said for the ones this caller is missing.
+    /// The capability each section of either file asks for, said for the ones this caller is missing: read
+    /// for a plan, and read and write for an install, which exports what it compares and then changes it.
     /// Checked before anything of the tenant is read: the engine checks a section only when it plans it, and
     /// by then the tenant's documents of every section the new file names have been exported.
     /// </summary>
-    private async Task<List<string>> MissingReadAsync(ParsedConfig installed, ParsedConfig incoming, ConfigCaller caller, CancellationToken ct)
+    private async Task<List<string>> MissingAsync(ParsedConfig installed, ParsedConfig incoming, ConfigCaller caller, bool write, CancellationToken ct)
     {
         var named = installed.Sections.Keys.Concat(incoming.Sections.Keys).ToHashSet(StringComparer.Ordinal);
         var missing = new List<string>();
         foreach (var provider in providers.Where(p => named.Contains(p.Section)).OrderBy(p => p.Order).ThenBy(p => p.Section, StringComparer.Ordinal))
         {
-            if (caller.Principal is { } principal && !await capabilities.HoldsAsync(principal, provider.ReadCapability, ct))
+            string[] needed = write ? [provider.ReadCapability, provider.WriteCapability] : [provider.ReadCapability];
+            foreach (var capability in needed.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                missing.Add($"The '{provider.Section}' section needs the '{provider.ReadCapability}' capability, which this caller is missing.");
+                if (caller.Principal is { } principal && !await capabilities.HoldsAsync(principal, capability, ct))
+                {
+                    missing.Add($"The '{provider.Section}' section needs the '{capability}' capability, which this caller is missing.");
+                }
             }
         }
 
@@ -312,7 +352,7 @@ internal sealed class PackageUpgrade(
             else if (effective.Find(item.Section, item.Key) is { } change)
             {
                 item.Summary = change.Summary;
-                item.Details = [.. change.Details];
+                item.Details = [.. change.Details, .. RemovalDetails(item)];
             }
             else if (item.Outcome == UpgradeOutcomes.Changed && plan.Sections.FirstOrDefault(s => s.Section == item.Section) is { Errors.Count: 0, Conflicts.Count: 0 })
             {
@@ -321,6 +361,7 @@ internal sealed class PackageUpgrade(
             else
             {
                 item.Summary = Sentence(item);
+                item.Details = [.. RemovalDetails(item)];
             }
 
             described.Add(item);
@@ -340,7 +381,7 @@ internal sealed class PackageUpgrade(
         item.Summary = Sentence(item);
         if (item.Change == UpgradeChanges.Removed)
         {
-            item.Details = [$"Removing it deletes the tenant's document, with what was changed here since {fromVersion}."];
+            item.Details = [$"Removing it deletes the tenant's document, with what was changed here since {fromVersion}.", .. RemovalDetails(item)];
         }
         else if (replace is null)
         {
@@ -359,6 +400,18 @@ internal sealed class PackageUpgrade(
                 : $"Changed here since {fromVersion}: this tenant's copy no longer matches what {fromVersion} installed."];
         }
     }
+
+    /// <summary>
+    /// What a removal does that the plan's own words leave out. A connector is removed as
+    /// <c>DELETE /api/connectors/{slug}</c> removes it, and consent is given to this text.
+    /// </summary>
+    private static string[] RemovalDetails(UpgradeItem item) =>
+        item.Section == "connectors" && (item.Outcome == UpgradeOutcomes.Removed || item.Change == UpgradeChanges.Removed)
+            ? [ConnectorRemoval]
+            : [];
+
+    internal const string ConnectorRemoval =
+        "The connector is marked deleted, as DELETE /api/connectors/{slug} does it. Its stored secrets stay, encrypted and unused, until the connector is erased or restored. Nothing here erases them.";
 
     private static string Sentence(UpgradeItem item) => item.Outcome switch
     {
@@ -415,7 +468,8 @@ internal sealed class PackageUpgrade(
     /// </summary>
     internal static List<string> AnomalyNotes(ConfigPlanResponse plan, IEnumerable<UpgradeItem> items)
     {
-        var listed = items.Where(i => i.Outcome is UpgradeOutcomes.Created or UpgradeOutcomes.Changed or UpgradeOutcomes.Removed)
+        var listed = items.Where(i => i.Outcome is UpgradeOutcomes.Created or UpgradeOutcomes.Changed or UpgradeOutcomes.Removed
+                || i.Resolution is ResolutionRules.Overwrite or ResolutionRules.Remove)
             .Select(i => (i.Section, Key: UpgradeKeys.Canonical(i.Section, i.Key))).ToHashSet();
         return [.. plan.Sections.SelectMany(s => s.Changes.Where(c => !listed.Contains((s.Section, UpgradeKeys.Canonical(s.Section, c.Key))))
             .Select(c => $"The plan also changes '{s.Section}/{c.Key}', which neither file names: {c.Summary}. It could not be kept as it is.")),];

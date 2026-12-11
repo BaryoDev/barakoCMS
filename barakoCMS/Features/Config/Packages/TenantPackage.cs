@@ -5,10 +5,16 @@ namespace barakoCMS.Features.Config.Packages;
 /// <see cref="SingletonId"/>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A label and nothing more. The configuration the package carried is stored as it always is, and no
 /// route reads this row to decide what a caller may do. Dropping the row leaves the tenant exactly as
 /// it is, and a tenant that was configured by hand has none. The store keeps it per tenant, so it
 /// has no tenant member of its own.
+/// </para>
+/// <para>
+/// The row is versioned by the store (optimistic concurrency), so an upgrade that read it and finds
+/// it written by another request in the meantime fails at the write and rolls back.
+/// </para>
 /// </remarks>
 internal sealed class TenantPackage
 {
@@ -39,6 +45,16 @@ internal sealed class TenantPackage
     public Guid? InstalledById { get; set; }
 
     public string? InstalledBy { get; set; }
+
+    /// <summary>The version the tenant ran before its last upgrade. Null for a record that was never upgraded.</summary>
+    public string? PreviousVersion { get; set; }
+
+    /// <summary>When the last upgrade was applied. The fields above that say who installed and when stay the first install's.</summary>
+    public DateTime? UpgradedAt { get; set; }
+
+    public Guid? UpgradedById { get; set; }
+
+    public string? UpgradedBy { get; set; }
 }
 
 /// <summary>What a solution package needs: a range of server versions, and a range for each module.</summary>

@@ -83,18 +83,28 @@ internal sealed class ConfigEngine(
     /// refused and every destructive change is allowed by <paramref name="allowDestructive"/>.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <paramref name="beforeCommit"/> is staged into the same transaction once the document is applied,
     /// and runs only when the apply commits, even for a document the tenant already matches. A failure
     /// in it rolls the whole apply back.
+    /// </para>
+    /// <para>
+    /// <paramref name="stagedCheck"/> sees the plan the apply staged, once nothing else stands in its way,
+    /// and answers why it must not commit, or null. Then nothing is committed and the answer is 409.
+    /// <paramref name="refusalContext"/> is written into the <c>config.refused</c> entry of an apply that
+    /// was not committed.
+    /// </para>
     /// </remarks>
     public async Task<ConfigRunResult> RunAsync(
         JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null)
+        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null,
+        Func<ConfigPlanResponse, string?>? stagedCheck = null,
+        IReadOnlyDictionary<string, object>? refusalContext = null)
     {
-        var result = await RunUnauditedAsync(document, caller, apply, allowDestructive, skipDestructive: false, ct, beforeCommit);
+        var result = await RunUnauditedAsync(document, caller, apply, allowDestructive, skipDestructive: false, ct, beforeCommit, stagedCheck);
         if (apply && !result.Response.Applied)
         {
-            await RecordRefusalAsync(caller, result, ct);
+            await RecordRefusalAsync(caller, result, refusalContext, ct);
         }
 
         return result;
@@ -124,7 +134,7 @@ internal sealed class ConfigEngine(
             JsonSerializer.SerializeToElement(hostOnly), ConfigCaller.System, apply: true, allowDestructive: false, skipDestructive: true, ct);
         if (!result.Response.Applied)
         {
-            await RecordRefusalAsync(ConfigCaller.System, result, ct);
+            await RecordRefusalAsync(ConfigCaller.System, result, null, ct);
         }
 
         skipped.AddRange(result.Response.Sections.SelectMany(s => s.Notes.Where(n => n.StartsWith(SkippedPrefix, StringComparison.Ordinal))
@@ -136,7 +146,8 @@ internal sealed class ConfigEngine(
 
     private async Task<ConfigRunResult> RunUnauditedAsync(
         JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, bool skipDestructive, CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null)
+        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null,
+        Func<ConfigPlanResponse, string?>? stagedCheck = null)
     {
         var parsed = ConfigDocument.Parse(document, Sections);
         if (parsed.Errors.Count > 0)
@@ -155,7 +166,7 @@ internal sealed class ConfigEngine(
         try
         {
             response = await runner.RunAsync(
-                (scope, token) => RunInScopeAsync(scope, parsed, writable, caller, (apply, allowDestructive, skipDestructive, beforeCommit), token), ct);
+                (scope, token) => RunInScopeAsync(scope, parsed, writable, caller, (apply, allowDestructive, skipDestructive, beforeCommit, stagedCheck), token), ct);
         }
         catch (Exception ex) when (IsCommitConflict(ex))
         {
@@ -188,25 +199,32 @@ internal sealed class ConfigEngine(
     internal static bool IsCommitConflict(Exception ex) =>
         ex is StaleContentException
         || (ex is JasperFx.DocumentAlreadyExistsException exists && exists.DocType == typeof(Packages.TenantPackage))
+        || ex is Packages.PackageMovedException
         || ConcurrencyConflict.Is(ex)
         || ex.GetType().Name.Contains("UnexpectedMaxEventId", StringComparison.Ordinal)
         || HasSqlState(ex, UniqueViolation)
         || HasSqlState(ex, DeadlockDetected);
 
     /// <summary>An apply that wrote nothing is recorded too, with why, the way a refused route call shows in the log.</summary>
-    private async Task RecordRefusalAsync(ConfigCaller caller, ConfigRunResult result, CancellationToken ct)
+    private async Task RecordRefusalAsync(
+        ConfigCaller caller, ConfigRunResult result, IReadOnlyDictionary<string, object>? context, CancellationToken ct)
     {
         var response = result.Response;
-        await AuditLog.RecordAsync(session, tenant.Slug, "config.refused", UserId(caller), Username(caller),
-            metadata: new Dictionary<string, object>
-            {
-                ["status"] = result.StatusCode,
-                ["sections"] = string.Join(", ", response.Sections.Select(s => s.Section)),
-                ["errors"] = response.Errors.Count + response.Sections.Sum(s => s.Errors.Count),
-                ["refusals"] = response.Refusals.Count + response.Sections.Sum(s => s.Refusals.Count),
-                ["conflicts"] = response.Sections.Sum(s => s.Conflicts.Count),
-                ["destructive"] = response.Sections.Sum(s => s.Changes.Count(c => c.Kind == ConfigChangeResponse.DestructiveKind)),
-            }, ct: ct);
+        var metadata = new Dictionary<string, object>
+        {
+            ["status"] = result.StatusCode,
+            ["sections"] = string.Join(", ", response.Sections.Select(s => s.Section)),
+            ["errors"] = response.Errors.Count + response.Sections.Sum(s => s.Errors.Count),
+            ["refusals"] = response.Refusals.Count + response.Sections.Sum(s => s.Refusals.Count),
+            ["conflicts"] = response.Sections.Sum(s => s.Conflicts.Count),
+            ["destructive"] = response.Sections.Sum(s => s.Changes.Count(c => c.Kind == ConfigChangeResponse.DestructiveKind)),
+        };
+        foreach (var (key, value) in context ?? new Dictionary<string, object>())
+        {
+            metadata[key] = value;
+        }
+
+        await AuditLog.RecordAsync(session, tenant.Slug, "config.refused", UserId(caller), Username(caller), metadata: metadata, ct: ct);
         await session.SaveChangesAsync(ct);
     }
 
@@ -250,15 +268,22 @@ internal sealed class ConfigEngine(
             return 400;
         }
 
+        if (response.Errors.Count > 0)
+        {
+            // Nothing else stood in the way, so a check of the staged plan declined it.
+            return 409;
+        }
+
         return response.HasDestructiveChanges && !allowDestructive ? 409 : 200;
     }
 
     private async Task<ContentBatchOutcome<ConfigPlanResponse>> RunInScopeAsync(
         IServiceProvider scope, ParsedConfig parsed, IReadOnlySet<string> writable, ConfigCaller caller,
-        (bool Apply, bool AllowDestructive, bool SkipDestructive, Func<IDocumentSession, CancellationToken, Task>? BeforeCommit) options,
+        (bool Apply, bool AllowDestructive, bool SkipDestructive, Func<IDocumentSession, CancellationToken, Task>? BeforeCommit,
+            Func<ConfigPlanResponse, string?>? StagedCheck) options,
         CancellationToken ct)
     {
-        var (apply, allowDestructive, skipDestructive, beforeCommit) = options;
+        var (apply, allowDestructive, skipDestructive, beforeCommit, stagedCheck) = options;
         var scoped = scope.GetRequiredService<IDocumentSession>();
         var before = await PublicDeliveryAudience.PairsAsync(scoped, ct);
         var plans = await PlanAndStageAsync(scope, scoped, parsed, writable, caller, skipDestructive, ct);
@@ -270,6 +295,11 @@ internal sealed class ConfigEngine(
                      && !response.HasSectionErrors
                      && !response.HasConflicts
                      && (allowDestructive || !response.HasDestructiveChanges);
+        if (commit && stagedCheck?.Invoke(response) is { } declined)
+        {
+            response.Errors.Add(declined);
+            commit = false;
+        }
 
         if (commit && !response.IsEmpty)
         {

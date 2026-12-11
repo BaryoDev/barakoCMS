@@ -71,15 +71,15 @@ own routes ask for, as for `apply`. They are in the Config group of the OpenAPI 
 | Route | What it does |
 | --- | --- |
 | `POST /api/config/packages/plan` | Reads the file, checks it, and answers the plan, the file's hash and the state. For another version of the package the tenant runs, it also answers an `upgrade` block ([below](#planning-an-upgrade)). Writes nothing. |
-| `POST /api/config/packages/install` | Applies the file and records the package. |
+| `POST /api/config/packages/install` | Applies the file and records the package. With `upgrade`, it upgrades the package the tenant runs to another version ([below](#installing-an-upgrade)). |
 | `GET /api/config/packages` | The package the tenant runs, or `{ "installed": null }`. `hasBaseline` says whether the installed file is kept. |
 | `DELETE /api/config/packages` | Forgets the record and the file kept with it. The configuration the package applied stays. Answers 204 even when there was nothing to forget. |
 
-Plan and install take `{ "document": { ... } }`. Plan also takes an optional `from`, the file of the version the tenant runs, for [planning an upgrade](#planning-an-upgrade) when the record keeps no file. Install also takes `expectHash`, which is required:
+Plan and install take `{ "document": { ... } }`. Plan also takes an optional `from`, the file of the version the tenant runs, and an optional `resolutions`, both for [planning an upgrade](#planning-an-upgrade). Install also takes `expectHash`, which is required:
 the 64 hex characters of the hash the plan returned. A missing or malformed one is a 400. One that does
 not match the file is a 409, and nothing is applied, so the plan you read is the file that runs.
-`allowDestructive` is not accepted. A plan that would remove something answers 409 with the plan, and
-nothing is applied.
+`allowDestructive` is not accepted at the top level. A plan that would remove something answers 409 with the plan, and
+nothing is applied. An upgrade has its own `allowDestructive`, inside `upgrade`.
 
 The hash is the SHA-256 of the file as canonical JSON: object keys sorted, no spaces, numbers and
 string escapes as JavaScript writes them. The `barako` command line computes the same hash, and
@@ -100,14 +100,14 @@ The answer is the plan the config routes give, with the package beside it:
 | --- | --- | --- |
 | `none` | The tenant has no record. | Applies and records. |
 | `same` | The same package, version and hash. | 200, nothing applied, nothing written. |
-| `other-version` | The same package, another version. | 409. Upgrading is not supported yet. A plan answers the `upgrade` block. |
+| `other-version` | The same package, another version. | 409 without `upgrade`. With `upgrade`, an [upgrade](#installing-an-upgrade). A plan answers the `upgrade` block. |
 | `other-content` | The same version with another hash. | 409. |
 | `other-package` | Another package. | 409. A tenant runs one. |
 
 ## What a file that leaves something out does
 
 A section the file does not have is not touched. For a section it does have, the plan follows the rule
-of that section, which is the one `apply` follows. Install never takes `allowDestructive`, so a plan
+of that section, which is the one `apply` follows. A first install never takes `allowDestructive`, so a plan
 with a destructive change answers 409 and nothing is applied.
 
 | Section | The file leaves out | Destructive in a plan |
@@ -130,7 +130,7 @@ failure in any section, a requirement that is not met or a write that races anot
 none of them. A race answers 409 and says to plan again. An install whose plan is empty, because the
 tenant already matches, still records the package.
 
-Install writes `package.installed` to the audit log, with the name, version and hash. Removing the
+Install writes `package.installed` to the audit log, with the name, version and hash. An upgrade writes `package.upgraded`. Removing the
 record writes `package.removed`, unless there was none. An install that is refused, whether by the
 engine or before it (a wrong `expectHash`, another package, an unmet requirement, a bad header), writes
 `config.refused`, the entry a refused apply writes: the status and counts, and no value from the file.
@@ -139,7 +139,9 @@ A plan writes nothing.
 ## What is recorded
 
 One record per tenant: the name, version, title, hash, what the header required, the core version at
-install, the sections the file held, when, and by whom. It is a label, not a lock. Editing the
+install, the sections the file held, when, and by whom. An upgrade updates the record and keeps who
+installed it and when. It sets the version, title, hash, requirements, core version and sections to the
+new file's, and adds `previousVersion`, `upgradedAt` and `upgradedBy`. It is a label, not a lock. Editing the
 configuration afterwards does not change it. A plan of another version [does detect the edit](#planning-an-upgrade),
 by comparing what the tenant holds with the file that was installed. A tenant erase deletes the record with the rest
 of the tenant.
@@ -174,9 +176,9 @@ configuration stays and only the label and the kept file go.
 
 ## Planning an upgrade
 
-Install of another version of the package is still refused with 409, and its message is unchanged:
-upgrading is not supported yet. That stays so until the install side of upgrades ships. What exists now
-is the plan, so a reviewer can see what an upgrade would do.
+Install of another version of the package without `upgrade` is refused with 409, as it always was.
+The plan shows a reviewer what an upgrade would do, and [installing an upgrade](#installing-an-upgrade)
+applies it.
 
 `POST /api/config/packages/plan` with a file whose name is the installed package and whose version is
 another one (state `other-version`) answers `package`, `plan` and an `upgrade` block. For this state
@@ -285,14 +287,14 @@ holds on a platform role is kept and does not stop the plan.
 
 ### What a plan cannot tell
 
-- A reviewer who sees `needs-resolution` decides outside the plan today: nothing can resolve it until the
-  install side ships. The token covers the plan with every undecided item kept. Choosing the new file's
-  version stages a different plan, and the install slice has to bind consent to what that adds, a
-  destructive change included.
+- Without `resolutions`, the token covers the plan with every undecided item kept. Choosing the new
+  file's version stages a different plan, so a plan asked for [with the resolutions](#resolutions) has a
+  different token, and that is the token an install with those resolutions takes.
 - The plan reads the tenant in four steps, each its own snapshot: the tenant's documents, a plan of A, a
   plan of B, and the plan of the effective document. A write between two of them gives a plan that mixes
-  states, and nothing in the plan binds them. The install side of upgrades is not built yet, and it has to
-  plan again inside its own transaction before it applies anything.
+  states, and nothing in the plan binds them. An install does not trust a plan: it stages the plan of the effective document again inside its own
+  transaction, and applies only if that plan has the token it was given. The items are not made again there
+  ([below](#expectplan)).
 - A plan that cannot be read for a section (an error, a conflict or a refusal, or a section the engine did
   not reach because a write took a name while it staged) is never read as "no change". A note names the
   section and the file whose plan could not be read. Where it is the plan of A, every document of that
@@ -316,8 +318,118 @@ holds on a platform role is kept and does not stop the plan.
   gets a 400 that names the count, as a plain export brought back does.
 - The plan cannot say who changed a document, or when.
 
+## Installing an upgrade
+
+`POST /api/config/packages/install` with an `upgrade` object upgrades the package the tenant runs to the
+file in `document`. Without `upgrade` the call is what it was: another version answers 409. `expectHash`
+stays required and is checked first.
+
+```json
+{
+  "document": { },
+  "expectHash": "9f2c...",
+  "upgrade": {
+    "expectPlan": "4be1...",
+    "allowDestructive": false,
+    "resolutions": { "contentTypes/post": "keep", "workflows/digest": "remove" },
+    "from": { }
+  }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `expectPlan` | Required, 64 hex characters: the `token` of a plan of this file asked for with these `resolutions` ([below](#expectplan)). |
+| `allowDestructive` | Optional, `false` when left out. Allows the destructive changes of the plan `expectPlan` names, and no others. |
+| `resolutions` | Optional. An object from `section/key` to `keep`, `overwrite` or `remove`, at most 1000 entries. |
+| `from` | Optional. The file of the installed version, for a record that keeps none. Its hash has to be the record's. |
+
+### expectPlan
+
+`expectPlan` is the `token` a plan answers for the same file and the same resolutions. Ask for it with
+`POST /api/config/packages/plan`, which takes the same `resolutions` (and `from`), and read
+`upgrade.token`. A plan asked for with resolutions lists the choice made on each item (`resolution`) and
+plans what that choice does, so a choice that adds a destructive change, such as an overwrite that drops a
+role capability, is in that plan and in its token. The plan without resolutions does not cover it.
+
+The install stages the plan of the effective document again inside its own transaction, and commits only
+when the token of that staged plan, with the items and both hashes, is the `expectPlan` it was given. If the
+staged plan differs (the tenant edited a document so that a change reads differently, a section changed,
+other resolutions, another file), the answer is 409, the message says to plan again, and nothing is
+applied. `allowDestructive` therefore covers only the destructive changes the reviewed plan holds.
+
+One limit: the items, and the reading of which documents the tenant edited since install, are made before
+that transaction from the tenant as it was then. An edit by someone else that lands during the install
+request and leaves the text of the staged plan the same (a role's description, for example) is not seen, and
+the new file's value replaces it.
+
+### Resolutions
+
+An item that needs a decision (`outcome: needs-resolution`) takes `keep`, which leaves the tenant's
+version, or `overwrite`, which puts the new file's version in its place. An item for a key the new file
+drops takes `keep` or `remove`. A resolution is not needed for any other item, and one for such an item is
+refused.
+
+In a plan or an answer made with resolutions, an item keeps `needsResolution: true` and `outcome:
+"needs-resolution"`, since it is an item that needs a decision, and carries `resolution`, the decision the
+request made for it. An item is still open only when it has no `resolution`.
+
+A key is matched as the plan matches it (`BlogPost` and `blogpost` are one content type), and two keys for
+one item are refused. An unknown key, a key that is not `section/key`, a value that is not one of the three,
+a value the item does not take, and more than 1000 entries are each a 400 that names the problem, for the
+plan and for the install, and nothing is applied.
+
+### What an upgrade answers
+
+| Status | When | Applied |
+| --- | --- | --- |
+| 200 | The upgrade was applied and recorded, or the same file is already installed (the no-op, nothing written). | Yes, or nothing to do |
+| 400 | A bad body, `resolutions` that cannot be read, a requirement of the file that is not met, a platform role or rule, `upgrade.from` that is not the installed file. | No |
+| 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
+| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
+
+Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
+read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that
+is not the installed file). A 400 from the request check, before the handler runs (a missing or malformed
+`expectHash` or `expectPlan`, `resolutions` with a bad key, value or count), writes none. A downgrade (an older version than the
+record) is a 409 whatever else the request says. An item that needs a decision and has none is a 409 that
+lists up to 20 of them, and the rest of the upgrade is not applied either: it is all or nothing.
+
+### What is recorded
+
+The configuration, the record, the kept file and the audit entry commit in one transaction. The record is
+updated, not replaced: who installed it and when, and the first install's name, stay. The version, title,
+hash, requirements, core version and sections become the new file's, and `previousVersion`, `upgradedAt` and
+`upgradedBy` are added (`GET /api/config/packages` answers them). The kept file becomes the new file, so the
+next upgrade compares with it. A failure in any section rolls all of it back.
+
+`package.upgraded` is written with the name, both versions, both hashes and counts (created, changed,
+removed, kept, overwritten, destructive, resolutions). `config.refused` carries the status, the counts, the
+package name, the new version and hash, and the name and version of the package the tenant runs. The refusals of an install of
+another version, with or without `upgrade`, carry the same. No file body, no document and no secret is in either.
+
+### What a connector removal does to secrets
+
+A connector the new file drops is removed as `DELETE /api/connectors/{slug}` removes it: it is marked
+deleted. Its stored secrets are not erased. They stay, encrypted and unused, until the connector is erased
+or restored. The item says so in its `details`, so consent to the removal is consent to that text. Erase the
+connector to remove the secrets.
+
+### Races
+
+The record is versioned by the store. The upgrade reads it again inside its transaction and requires it to
+be the record the upgrade started from, and it updates that row. Two upgrades of one tenant at once apply
+one and answer 409 for the other. A record deleted meanwhile is not written back, and answers 409.
+
+### What an upgrade needs
+
+The caller needs `manage_config` and, for every section the installed file or the new file names, both the
+read and the write capability of that section, checked before the tenant's configuration is exported or planned. The record, the kept file and the roles
+are read first, to know what the caller holds. The two
+differ only for connectors (`view_connectors` to read, `manage_connectors` to write). A caller who may plan
+may not be allowed to install, and the answer for each missing capability is a 403 that names it.
+
 ## Not in this version
 
-Installing an upgrade (resolutions, consent to destructive changes, the token taken back by install),
-steps that write data, a directory of packages, licensing and a YAML form on the server. The command
+A downgrade, steps that write data, a directory of packages, licensing and a YAML form on the server. The command
 line reads YAML and sends JSON.
