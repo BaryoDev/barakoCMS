@@ -139,11 +139,8 @@ public class QueryDeleteTests
         return client;
     }
 
-    private static async Task<List<string>> ListSlugsAsync(HttpClient client, string url)
-    {
-        var page = await client.GetFromJsonAsync<JsonElement>(url + (url.Contains('?') ? "&" : "?") + "pageSize=100", TestContext.Current.CancellationToken);
-        return page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("slug").GetString()!).ToList();
-    }
+    private static Task<List<string>> ListSlugsAsync(HttpClient client, string url) =>
+        ListKit.AllSlugsAsync(client, url, TestContext.Current.CancellationToken);
 
     private async Task<string> SaveAsync(HttpClient client, string? slug = null, string name = "Subscribers")
     {
