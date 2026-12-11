@@ -316,7 +316,7 @@ public class PackageUpgradeResolutionTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
         var after = (await _callers.InTenantAsync(tenant, s => s.Query<ContentTypeDefinition>().SingleAsync(t => t.Name == lower, Ct)))!;
         after.DisplayName.Should().Be("Posts");
-        after.Fields.Select(f => f.Name).Should().Equal("Title", "the field the tenant added goes with the overwrite");
+        after.Fields.Select(f => f.Name).Should().Equal(["Title"], "the field the tenant added goes with the overwrite");
     }
 
     [Fact]

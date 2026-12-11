@@ -301,7 +301,7 @@ public class PackageBaselineTests
         read.Should().NotContain(Marker);
         using var parsed = JsonDocument.Parse(read);
         parsed.RootElement.GetProperty("installed").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            ["name", "version", "title", "hash", "installedAt", "installedBy", "sections", "hasBaseline"]);
+            ["name", "version", "title", "hash", "installedAt", "installedBy", "sections", "hasBaseline", "previousVersion", "upgradedAt", "upgradedBy"]);
 
         var entries = (await _callers.InTenantAsync(null, s => s.Query<AuditEvent>().Where(e => e.TenantSlug == tenant).ToListAsync(Ct)))!;
         entries.Should().NotBeEmpty();
