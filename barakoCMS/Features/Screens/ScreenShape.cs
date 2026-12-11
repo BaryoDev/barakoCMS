@@ -47,11 +47,22 @@ internal static partial class ScreenShape
         if (!IsPlainText(body.Title))
             errors.Add(("title", $"The title must be 1 to {ScreenLimits.TextLength} characters with no control or format characters."));
 
-        if (body.ContentType is null || !ContentTypePattern().IsMatch(body.ContentType))
-            errors.Add(("contentType", "The content type must be letters, digits, hyphens and underscores, 1 to 64 characters."));
+        if (body.Kind == ScreenKinds.Dashboard)
+        {
+            ScreenTileShape.DashboardErrors(body, errors);
+        }
+        else
+        {
+            if (body.ContentType is null || !ContentTypePattern().IsMatch(body.ContentType))
+            {
+                errors.Add(("contentType", "The content type must be letters, digits, hyphens and underscores, 1 to 64 characters."));
+            }
 
-        FieldErrors(body.Fields, errors);
-        ActionErrors(body.Actions, errors);
+            FieldErrors(body.Fields, errors);
+            ActionErrors(body.Actions, errors);
+            ScreenTileShape.ForeignErrors(body, errors);
+        }
+
         RoleErrors(body.Roles, errors);
 
         if (body.Order < 0)
@@ -67,8 +78,8 @@ internal static partial class ScreenShape
 
         // A kind module screens have is named. Anything else is not echoed back.
         errors.Add(("kind", kind is not null && ModuleScreenKind.All.Contains(kind, StringComparer.Ordinal)
-            ? $"A stored screen is a list or a form for now. '{kind}' is not available yet."
-            : "The kind must be 'list' or 'form'."));
+            ? $"A stored screen is a list, a form or a dashboard for now. '{kind}' is not available yet."
+            : "The kind must be 'list', 'form' or 'dashboard'."));
     }
 
     private static void FieldErrors(List<ScreenFieldBody>? fields, List<(string, string)> errors)

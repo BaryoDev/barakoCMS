@@ -1,7 +1,7 @@
 namespace barakoCMS.Features.Screens;
 
 /// <summary>
-/// A list or form screen a tenant's admin stores, drawn by the console from the same shape a
+/// A list, form or dashboard screen a tenant's admin stores, drawn by the console from the same shape a
 /// module's screen has (<c>ModuleScreenSummary</c>).
 /// </summary>
 /// <remarks>
@@ -19,14 +19,21 @@ internal sealed class ScreenDefinition
 
     public string Title { get; set; } = string.Empty;
 
-    /// <summary><see cref="ScreenKinds.List"/> or <see cref="ScreenKinds.Form"/>.</summary>
+    /// <summary><see cref="ScreenKinds.List"/>, <see cref="ScreenKinds.Form"/> or <see cref="ScreenKinds.Dashboard"/>.</summary>
     public string Kind { get; set; } = string.Empty;
 
+    /// <summary>The content type of a list or form. Empty for a dashboard, whose tiles read saved queries.</summary>
     public string ContentType { get; set; } = string.Empty;
 
     public List<ScreenField> Fields { get; set; } = [];
 
     public List<ScreenAction> Actions { get; set; } = [];
+
+    /// <summary>The tiles of a dashboard. Empty for a list or form, and for a row stored before dashboards.</summary>
+    public List<ScreenTile> Tiles { get; set; } = [];
+
+    /// <summary>The date parameters of a dashboard, which its tiles move their saved range with.</summary>
+    public List<ScreenParameter> Parameters { get; set; } = [];
 
     /// <summary>Ids of the roles the screen is for, as text. A caller sees the screen when any of their roles is listed.</summary>
     public List<string> RoleIds { get; set; } = [];
@@ -64,8 +71,9 @@ internal static class ScreenKinds
 {
     public const string List = "list";
     public const string Form = "form";
+    public const string Dashboard = "dashboard";
 
-    public static readonly IReadOnlyList<string> Stored = [List, Form];
+    public static readonly IReadOnlyList<string> Stored = [List, Form, Dashboard];
 }
 
 internal static class ScreenActionKinds
@@ -89,4 +97,8 @@ internal static class ScreenLimits
     public const int ActionTargetLength = 120;
     public const int RoleEntryLength = 100;
     public const int ErrorsReported = 20;
+
+    public const int TilesPerDashboard = 12;
+    public const int ParametersPerDashboard = barakoCMS.Modules.ModuleCatalogue.MaxScreenParameters;
+    public const int SeriesPerChart = barakoCMS.Modules.ModuleCatalogue.MaxChartSeries;
 }

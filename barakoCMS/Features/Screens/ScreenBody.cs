@@ -6,17 +6,23 @@ internal class ScreenBody
     /// <summary>1 to 60 characters, no control or format characters.</summary>
     public string Title { get; set; } = string.Empty;
 
-    /// <summary><c>list</c> or <c>form</c>. A form creates an entry of the content type.</summary>
+    /// <summary><c>list</c>, <c>form</c> or <c>dashboard</c>. A form creates an entry of the content type.</summary>
     public string Kind { get; set; } = string.Empty;
 
-    /// <summary>The content type whose entries the screen shows, read through <c>GET /api/contents</c>.</summary>
-    public string ContentType { get; set; } = string.Empty;
+    /// <summary>The content type whose entries a list or form shows, read through <c>GET /api/contents</c>. A dashboard names none.</summary>
+    public string? ContentType { get; set; }
 
     /// <summary>1 to 50 fields of the content type. Each must be readable by every role the screen is for.</summary>
     public List<ScreenFieldBody> Fields { get; set; } = [];
 
     /// <summary>Up to 10 actions, each a lifecycle transition or a workflow that exists.</summary>
     public List<ScreenActionBody> Actions { get; set; } = [];
+
+    /// <summary>A dashboard's tiles, 1 to 12. A list or form names none.</summary>
+    public List<ScreenTileBody>? Tiles { get; set; }
+
+    /// <summary>A dashboard's date parameters, up to 8. A list or form names none.</summary>
+    public List<ScreenParameterBody>? Parameters { get; set; }
 
     /// <summary>
     /// 1 to 20 roles the screen is for, by name or by id. They are stored by id, so a rename keeps

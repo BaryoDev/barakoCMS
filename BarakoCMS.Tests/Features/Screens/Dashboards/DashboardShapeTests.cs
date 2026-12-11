@@ -1,0 +1,230 @@
+using barakoCMS.Features.Screens;
+using barakoCMS.Modules;
+using FluentAssertions;
+
+namespace BarakoCMS.Tests.Features.Screens.Dashboards;
+
+/// <summary>What a dashboard body must look like before any lookup is made. Each case starts from a body that has no error.</summary>
+public class DashboardShapeTests
+{
+    private static ScreenTileBody Number(string name = "paid", string query = "orders", string measure = "total") =>
+        new() { Name = name, Kind = "number", Title = name, Query = query, Measure = measure };
+
+    private static ScreenTileBody Chart(string chartType = "bar", params string[] series) => new()
+    {
+        Name = "by-month", Kind = "chart", Title = "By month", Query = "orders-by-month", ChartType = chartType,
+        Series = [.. (series.Length == 0 ? ["total"] : series).Select(s => new ScreenSeriesBody { Field = s })],
+    };
+
+    private static ScreenBody Dashboard(Action<ScreenBody>? change = null)
+    {
+        var body = new ScreenBody { Title = "Sales", Kind = "dashboard", Roles = ["Manager"], Tiles = [Number()] };
+        change?.Invoke(body);
+        return body;
+    }
+
+    private static List<string> Errors(ScreenBody body) => [.. ScreenShape.Errors(body).Select(e => $"{e.Property}: {e.Message}")];
+
+    private static ScreenBody Listed(Action<ScreenBody> change)
+    {
+        var body = new ScreenBody
+        {
+            Title = "Front desk", Kind = "list", ContentType = "visit", Fields = [new ScreenFieldBody { Name = "Name" }], Roles = ["Clerk"],
+        };
+        change(body);
+        return body;
+    }
+
+    [Fact]
+    public void A_dashboard_with_a_number_tile_has_no_error_and_a_list_with_tiles_or_a_dashboard_with_fields_is_refused_by_name()
+    {
+        Errors(Dashboard()).Should().BeEmpty("the control: every case below changes one thing in this body");
+        Errors(Listed(_ => { })).Should().BeEmpty("the control for a list");
+
+        Errors(Listed(b => b.Tiles = [Number()])).Should().ContainSingle().Which.Should().StartWith("tiles: ");
+        Errors(Listed(b => b.Parameters = [new ScreenParameterBody { Name = "start", Type = "date" }])).Should().ContainSingle().Which.Should().StartWith("parameters: ");
+        Errors(Dashboard(b => b.ContentType = "visit")).Should().ContainSingle().Which.Should().StartWith("contentType: ");
+        Errors(Dashboard(b => b.Fields = [new ScreenFieldBody { Name = "Name" }])).Should().ContainSingle().Which.Should().StartWith("fields: ");
+        Errors(Dashboard(b => b.Actions = [new ScreenActionBody { Name = "go", Label = "Go", Kind = "workflow", Target = "x" }]))
+            .Should().ContainSingle().Which.Should().StartWith("actions: ");
+    }
+
+    [Fact]
+    public void A_list_or_form_that_names_no_tiles_is_checked_as_it_was_and_an_empty_tiles_array_is_not_a_tile()
+    {
+        Errors(Listed(b => b.Tiles = [])).Should().BeEmpty();
+        Errors(Listed(b => b.ContentType = null)).Should().ContainSingle().Which.Should().Contain("The content type must be");
+        Errors(Dashboard(b => { b.ContentType = null; b.Fields = []; b.Actions = []; })).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_dashboard_takes_at_most_12_tiles_and_the_13th_is_refused_with_12_in_the_message()
+    {
+        List<ScreenTileBody> Many(int count) => [.. Enumerable.Range(0, count).Select(i => Number($"tile-{i}"))];
+
+        Errors(Dashboard(b => b.Tiles = Many(12))).Should().BeEmpty("12 is within the cap");
+        var over = Errors(Dashboard(b => b.Tiles = Many(13)));
+        var none = Errors(Dashboard(b => b.Tiles = []));
+
+        over.Should().ContainSingle().Which.Should().Contain("at most 12 tiles");
+        none.Should().ContainSingle().Which.Should().Contain("at least one tile");
+        ScreenLimits.TilesPerDashboard.Should().Be(12);
+    }
+
+    [Fact]
+    public void A_tile_name_is_a_slug_unique_in_the_dashboard_and_a_title_is_plain_text()
+    {
+        Errors(Dashboard(b => b.Tiles = [Number("Bad Name")])).Should().ContainSingle().Which.Should().Contain("A tile name must be");
+        Errors(Dashboard(b => b.Tiles = [Number("paid"), Number("paid")])).Should().ContainSingle().Which.Should().Contain("'paid' appears twice");
+
+        var control = Number("shown");
+        var bell = Number("rung");
+        bell.Title = "Paid\u0007";
+        var blank = Number("blank");
+        blank.Title = "  ";
+        control.Title = "Paid";
+
+        Errors(Dashboard(b => b.Tiles = [control])).Should().BeEmpty();
+        Errors(Dashboard(b => b.Tiles = [bell])).Should().ContainSingle().Which.Should().Contain("Tile 'rung': the title");
+        Errors(Dashboard(b => b.Tiles = [blank])).Should().ContainSingle().Which.Should().Contain("Tile 'blank': the title");
+    }
+
+    [Fact]
+    public void A_tile_has_one_of_three_kinds_and_a_member_of_another_kind_is_refused_by_name()
+    {
+        var odd = Number();
+        odd.Kind = "gauge";
+        var numberWithChart = Number();
+        numberWithChart.ChartType = "bar";
+        var tableWithMeasure = new ScreenTileBody { Name = "top", Kind = "table", Title = "Top", Query = "orders", Measure = "total" };
+        var chartWithMeasure = Chart();
+        chartWithMeasure.Measure = "total";
+        var chartWithUnit = Chart();
+        chartWithUnit.Unit = "PHP";
+
+        Errors(Dashboard(b => b.Tiles = [new ScreenTileBody { Name = "top", Kind = "table", Title = "Top", Query = "orders" }])).Should().BeEmpty("a table needs nothing more");
+        Errors(Dashboard(b => b.Tiles = [odd])).Should().ContainSingle().Which.Should().Contain("must be 'number', 'table' or 'chart'");
+        Errors(Dashboard(b => b.Tiles = [numberWithChart])).Should().ContainSingle().Which.Should().Contain("a number tile takes no 'chartType'");
+        Errors(Dashboard(b => b.Tiles = [tableWithMeasure])).Should().ContainSingle().Which.Should().Contain("a table tile takes no 'measure'");
+        Errors(Dashboard(b => b.Tiles = [chartWithMeasure])).Should().ContainSingle().Which.Should().Contain("a chart tile takes no 'measure'");
+        Errors(Dashboard(b => b.Tiles = [chartWithUnit])).Should().ContainSingle().Which.Should().Contain("a chart tile takes no 'unit'");
+    }
+
+    [Fact]
+    public void A_number_tile_needs_a_measure_name_and_a_plain_unit_and_every_tile_a_query_slug()
+    {
+        var noMeasure = Number();
+        noMeasure.Measure = null;
+        var badMeasure = Number(measure: "1total");
+        var unit = Number();
+        unit.Unit = "PHP‎";
+        var badQuery = Number(query: "Orders Total");
+
+        Errors(Dashboard(b => b.Tiles = [noMeasure])).Should().ContainSingle().Which.Should().Contain("needs a measure");
+        Errors(Dashboard(b => b.Tiles = [badMeasure])).Should().ContainSingle().Which.Should().Contain("needs a measure");
+        Errors(Dashboard(b => b.Tiles = [unit])).Should().ContainSingle().Which.Should().Contain("the unit");
+        Errors(Dashboard(b => b.Tiles = [badQuery])).Should().ContainSingle().Which.Should().Contain("the query must be the slug");
+    }
+
+    [Fact]
+    public void A_chart_tile_needs_a_known_type_one_to_eight_series_and_a_pie_takes_one()
+    {
+        var odd = Chart("radar");
+        var none = Chart();
+        none.Series = [];
+        var nine = Chart("bar", [.. Enumerable.Range(0, 9).Select(i => $"m{i}")]);
+        var eight = Chart("line", [.. Enumerable.Range(0, 8).Select(i => $"m{i}")]);
+        var pie = Chart("pie", "a", "b");
+        var labelled = Chart();
+        labelled.Series![0].Label = "Total\u0007";
+
+        Errors(Dashboard(b => b.Tiles = [Chart("donut", "a")])).Should().BeEmpty("a donut takes one series");
+        Errors(Dashboard(b => b.Tiles = [eight])).Should().BeEmpty("8 series is the module cap");
+        Errors(Dashboard(b => b.Tiles = [odd])).Should().ContainSingle().Which.Should().Contain("chart type must be one of line, bar, pie, donut");
+        Errors(Dashboard(b => b.Tiles = [none])).Should().ContainSingle().Which.Should().Contain("at least one series");
+        Errors(Dashboard(b => b.Tiles = [nine])).Should().ContainSingle().Which.Should().Contain("at most 8 series");
+        Errors(Dashboard(b => b.Tiles = [pie])).Should().ContainSingle().Which.Should().Contain("a pie chart takes one series");
+        Errors(Dashboard(b => b.Tiles = [labelled])).Should().ContainSingle().Which.Should().Contain("label and unit of series 'total'");
+        ScreenLimits.SeriesPerChart.Should().Be(8);
+    }
+
+    [Fact]
+    public void A_tile_binds_only_a_declared_parameter_by_its_exact_name()
+    {
+        var bound = Number();
+        bound.From = "start";
+        bound.To = "end";
+        var undeclared = Number();
+        undeclared.From = "begin";
+        var cased = Number();
+        cased.To = "END";
+        ScreenParameterBody Day(string name) => new() { Name = name, Type = "date" };
+
+        Errors(Dashboard(b => { b.Parameters = [Day("start"), Day("end")]; b.Tiles = [bound]; })).Should().BeEmpty();
+        Errors(Dashboard(b => { b.Parameters = [Day("start"), Day("end")]; b.Tiles = [undeclared]; })).Should().ContainSingle().Which.Should().Contain("'from' names no parameter");
+        Errors(Dashboard(b => { b.Parameters = [Day("start"), Day("end")]; b.Tiles = [cased]; })).Should().ContainSingle().Which.Should().Contain("'to' names no parameter");
+        Errors(Dashboard(b => b.Tiles = [bound])).Should().HaveCount(2, "no parameter is declared");
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("PageSize")]
+    [InlineData("access_token")]
+    public void A_reserved_parameter_name_is_refused_in_any_case(string name)
+    {
+        Errors(Dashboard(b => b.Parameters = [new ScreenParameterBody { Name = name, Type = "date" }]))
+            .Should().ContainSingle().Which.Should().Contain("is reserved");
+    }
+
+    [Fact]
+    public void A_dashboard_parameter_is_a_date_with_a_legal_name_and_at_most_8()
+    {
+        ScreenParameterBody Day(string name, Action<ScreenParameterBody>? change = null)
+        {
+            var parameter = new ScreenParameterBody { Name = name, Type = "date", Default = "2026-12-31", Label = "From" };
+            change?.Invoke(parameter);
+            return parameter;
+        }
+
+        List<string> With(params ScreenParameterBody[] parameters) => Errors(Dashboard(b => b.Parameters = [.. parameters]));
+
+        With(Day("start"), Day("end", p => { p.Required = true; p.Default = null; })).Should().BeEmpty("the control");
+        With(Day("1start")).Should().ContainSingle().Which.Should().Contain("must start with a letter");
+        With(Day("start"), Day("START")).Should().ContainSingle().Which.Should().Contain("appears twice");
+        With(Day("start", p => p.Type = "string")).Should().ContainSingle().Which.Should().Contain("the type must be 'date'");
+        With(Day("start", p => p.Label = "From\u0007")).Should().ContainSingle().Which.Should().Contain("the label");
+        With(Day("start", p => p.Choices = [new ScreenOptionBody { Value = "2026-01-01" }])).Should().ContainSingle().Which.Should().Contain("no choices");
+        With(Day("start", p => p.ChoicesRoute = "/api/x")).Should().ContainSingle().Which.Should().Contain("no choices");
+        With(Day("start", p => p.Choices = [])).Should().BeEmpty("an empty choices array, as a read answers it, is not a choice");
+        With(Day("start", p => p.Default = "2026-02-30")).Should().ContainSingle().Which.Should().Contain("real day");
+        With(Day("start", p => p.Default = "0001-01-01")).Should().ContainSingle().Which.Should().Contain("real day");
+        With(Day("start", p => p.Default = "9999-12-31")).Should().ContainSingle().Which.Should().Contain("real day");
+        With(Day("start", p => p.Default = "2026-1-5")).Should().ContainSingle().Which.Should().Contain("real day");
+
+        var eight = Enumerable.Range(0, 8).Select(i => Day($"p{i}")).ToArray();
+        With(eight).Should().BeEmpty("8 parameters is the cap");
+        With([.. eight, Day("p8")]).Should().ContainSingle().Which.Should().Contain("at most 8 parameters");
+        ScreenLimits.ParametersPerDashboard.Should().Be(ModuleCatalogue.MaxScreenParameters).And.Be(8);
+    }
+
+    [Fact]
+    public void A_dashboard_is_a_kind_a_module_kind_is_still_not_available_and_roles_are_still_one_to_twenty()
+    {
+        Errors(Dashboard(b => b.Kind = "gauge")).Should().Contain(e => e.Contains("'list', 'form' or 'dashboard'"));
+        Errors(Dashboard(b => b.Kind = "chart")).Should().Contain(e => e.Contains("'chart' is not available yet"));
+        Errors(Dashboard(b => b.Roles = [])).Should().ContainSingle().Which.Should().Contain("at least one role");
+        Errors(Dashboard(b => b.Roles = [.. Enumerable.Range(0, 21).Select(i => $"role-{i}")])).Should().ContainSingle().Which.Should().Contain("at most 20 roles");
+        Errors(Dashboard(b => b.Roles = [.. Enumerable.Range(0, 20).Select(i => $"role-{i}")])).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_row_stored_before_dashboards_has_no_tiles_and_no_parameters()
+    {
+        var old = System.Text.Json.JsonSerializer.Deserialize<ScreenDefinition>(
+            """{"Slug":"front-desk","Kind":"list","ContentType":"visit","RoleIds":["a"]}""");
+
+        old.Should().NotBeNull();
+        old!.Tiles.Should().NotBeNull().And.BeEmpty();
+        old.Parameters.Should().NotBeNull().And.BeEmpty();
+    }
+}
