@@ -239,6 +239,15 @@
     ]
   },
   {
+    "id": "CVE-2026-116591",
+    "package": "github.com/klauspost/compress",
+    "reason": "klauspost/compress v1.20.1 in /usr/bin/caddy of the newest caddy:alpine image (2.11.9, digest 003a9780, scanned with trivy on 2026-12-12); fixed in 1.20.2. Upstream has not released it: caddy 2.11.9 is the newest release and its go.mod still names 1.20.1, and master names 1.20.3 but is untagged. Watch the next caddy release and move the pin when its image ships it.",
+    "expires": "2026-12-26",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
     "id": "CVE-2026-78667",
     "package": "stdlib",
     "reason": "Go stdlib 1.24.6 inside the gosu helper binary of the newest postgres 16 and pgvector pg16 images (postgres:16-alpine, pgvector/pgvector:pg16); no newer image of that line rebuilds gosu. Move the pin when one does.",

@@ -48,6 +48,8 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
     public string Type => "Wait";
 
+    public bool SafeInConfigTest => true;
+
     /// <summary>
     /// What a run does after this step fails: what the definition says, and Halt for a Wait or a
     /// Decision that does not say, Continue for any other action. A step that timed out or could not wait has not got

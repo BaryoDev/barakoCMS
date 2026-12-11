@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Models;
 
 /// <summary>
@@ -691,6 +693,15 @@ public class CompensationState
     public DateTimeOffset? CompletedAt { get; set; }
 
     public long? DurationMs { get; set; }
+
+    /// <summary>
+    /// True when a configuration test did not run the compensation, because its action does not say it is safe in
+    /// one. The status is NotDeclared, <see cref="Error"/> says why, and the run's compensation reads Incomplete, as
+    /// the action it would undo was not undone. False for every compensation of a real tenant, and left out of the
+    /// stored compensation then.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SkippedInTest { get; set; }
 }
 
 /// <summary>One action of a run, and every attempt at it collapsed into its current state.</summary>
@@ -719,6 +730,14 @@ public class WorkflowActionAttempt
     /// again, and this one cannot be retried on its own while that one has not succeeded.
     /// </remarks>
     public int? HaltedBy { get; set; }
+
+    /// <summary>
+    /// True when a configuration test did not run the step, because its action does not say it is safe
+    /// in one. The status is Skipped and <see cref="Error"/> names the action. False for every step of a
+    /// real tenant, and left out of the stored attempt then.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SkippedInTest { get; set; }
 
     public AttemptStatus Status { get; set; } = AttemptStatus.Pending;
 

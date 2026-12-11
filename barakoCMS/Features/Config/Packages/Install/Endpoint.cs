@@ -13,12 +13,18 @@ namespace barakoCMS.Features.Config.Packages.Install;
 /// <para>
 /// The same gate as <c>POST /api/config/apply</c>, and the same engine: 400 when the file or a
 /// section cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict
-/// or a destructive change (a package never allows one), and nothing is written in each.
+/// or a destructive change, and nothing is written in each. A first install never allows a destructive change.
 /// </para>
 /// <para>
 /// 409 as well when <c>expectHash</c> is not the hash of this file, and when the tenant already runs
-/// another package or another version. The same file again answers 200 with <c>state: same</c> and
-/// writes nothing.
+/// another package, or another version of this one and the request has no <c>upgrade</c>. The same file
+/// again answers 200 with <c>state: same</c> and writes nothing.
+/// </para>
+/// <para>
+/// A request that sends <c>upgrade</c> for another version of the installed package is an upgrade. It
+/// carries <c>expectPlan</c>, the token of a plan of this file, and may allow the destructive changes of that
+/// plan. It answers 409 for a downgrade, for an item that needs a decision and has none, for destructive
+/// changes it does not allow, and for a plan that is not the one <c>expectPlan</c> names.
 /// </para>
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
@@ -33,7 +39,7 @@ internal sealed class Endpoint(PackageInstaller installer) : Endpoint<Request, P
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        var result = await installer.InstallAsync(req.Document, req.ExpectHash!, ConfigCaller.ForUser(User), ct);
+        var result = await installer.InstallAsync(req.Document, req.ExpectHash!, ConfigCaller.ForUser(User), ct, req.Upgrade);
         await Send.ResponseAsync(result.Body, result.StatusCode, ct);
     }
 }

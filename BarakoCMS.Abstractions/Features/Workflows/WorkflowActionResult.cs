@@ -77,6 +77,12 @@ public sealed record WorkflowActionResult
     /// </summary>
     public string? Note { get; init; }
 
+    /// <summary>
+    /// What a Conditional did not run because a configuration test did not say the action was safe, for the Conditional
+    /// above it. Only the gate's text, never a condition's note. Null in a real tenant.
+    /// </summary>
+    internal string? NotRunInTest { get; init; }
+
     /// <summary>How many produced files one action may declare.</summary>
     public const int MaxProducedFiles = 20;
     /// <summary>The entries the action created, or null when it reported none.</summary>

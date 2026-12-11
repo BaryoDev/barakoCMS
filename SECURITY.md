@@ -171,7 +171,9 @@ When deploying BarakoCMS:
 Until 2027-01-15: Go stdlib findings in the gosu helper of the postgres and pgvector images, an
 x/net finding in caddy, libxml2 in postgres, openssl and busybox in postgres and caddy, and PAM,
 zstd and zlib in pgvector. A rescan on 2026-12-08 found no rebuilt image upstream, so the
-exceptions run to 2027-01-15. The accepted advisories live in `.github/vuln-allowlist.json`, one entry each with the
+exceptions run to 2027-01-15. One caddy finding, zstd in the klauspost/compress library
+(CVE-2026-116591), is accepted only until 2026-12-26: it is fixed in compress 1.20.2 and no caddy
+release carries it yet. The accepted advisories live in `.github/vuln-allowlist.json`, one entry each with the
 advisory id, the package, the reason, an expiry date and optionally `images`, the image
 repositories (such as `postgres`) the entry applies to. An entry without `images` applies to every
 image. CI and the nightly run read the same file for NuGet packages and container images. A Critical or High finding that has a fix fails the

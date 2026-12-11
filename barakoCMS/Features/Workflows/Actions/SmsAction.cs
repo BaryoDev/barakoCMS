@@ -31,6 +31,9 @@ internal class SmsAction : IWorkflowAction
     /// <inheritdoc />
     public string Type => "SMS";
 
+    // The SMS service is the capturing one in a test run.
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     /// <remarks>
     /// The mock provider sends nothing and never throws, so before this the action reported success

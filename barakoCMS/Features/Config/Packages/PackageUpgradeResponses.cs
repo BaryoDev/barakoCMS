@@ -55,6 +55,13 @@ internal sealed class UpgradeItem
 
     public bool NeedsResolution { get; set; }
 
+    /// <summary>
+    /// What the request chose for an item that needs a decision: <c>keep</c>, <c>overwrite</c> or
+    /// <c>remove</c>. Absent when the request chose nothing for it, and for an item that needs no decision.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Resolution { get; set; }
+
     public string Summary { get; set; } = string.Empty;
 
     public List<string> Details { get; set; } = [];

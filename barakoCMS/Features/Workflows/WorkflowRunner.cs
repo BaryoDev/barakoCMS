@@ -979,6 +979,7 @@ internal sealed partial class WorkflowRunner(
 
         try
         {
+            using var armed = barakoCMS.Infrastructure.Capture.ScratchRunMark.Arm(TenantScopes.SlugFor(tenantId));
             using var scope = services.CreateScopeForTenant(tenantId);
             var handlers = scope.ServiceProvider.GetServices<barakoCMS.Modules.IWorkflowRunFailureHandler>().ToList();
             if (handlers.Count == 0) return;
@@ -987,6 +988,12 @@ internal sealed partial class WorkflowRunner(
             var failure = new barakoCMS.Modules.WorkflowRunFailure(run, definition?.NotifyRoleOnFailure);
             foreach (var handler in handlers)
             {
+                if (!handler.SafeInConfigTest && ConfigTestGate.InTest(scope.ServiceProvider))
+                {
+                    logger.LogInformation("Failure handler {Handler} was not run for run {RunId}: it does not say it is safe in a configuration test", handler.GetType().Name, run.Id);
+                    continue;
+                }
+
                 try
                 {
                     await handler.OnRunFailedAsync(failure, ct);
@@ -1248,6 +1255,8 @@ internal sealed partial class WorkflowRunner(
     private async Task<Outcome> ExecuteAsync(
         IDocumentStore store, WorkflowRun run, WorkflowActionAttempt attempt, bool undo, string tenantId, CancellationToken ct)
     {
+        // A scratch tenant's attempt is marked for its own slug, so a request it makes is captured whichever flow started it.
+        using var armed = barakoCMS.Infrastructure.Capture.ScratchRunMark.Arm(TenantScopes.SlugFor(tenantId));
         using var span = barakoCMS.Infrastructure.Tracing.BarakoTracing.StartWorkflowAction(
             run, attempt, TenantScopes.SlugFor(tenantId));
         using var correlation = barakoCMS.Infrastructure.Tracing.Correlation.BeginFrom(
@@ -1271,10 +1280,8 @@ internal sealed partial class WorkflowRunner(
         using var scope = services.CreateScopeForTenant(tenantId);
         await using var handlers = WorkflowActionSet.Build(scope.ServiceProvider, logger);
         var handler = handlers.Find(actionType);
-        if (handler is null)
-        {
-            return NoHandler(handlers, actionType);
-        }
+        if (handler is null) return NoHandler(handlers, actionType);
+        if (ConfigTestGate.SkipReason(scope.ServiceProvider, handler) is { } notRun) return NotRunInTest(notRun);
 
         if (await RefusedAsRunAsAsync(scope.ServiceProvider, run, ct) is { } refused)
         {
@@ -1551,6 +1558,9 @@ internal sealed partial class WorkflowRunner(
             Created: result.Created?.ToList());
     }
 
+    /// <summary>A step a configuration test did not run, for an action that does not say it is safe in one.</summary>
+    private static Outcome NotRunInTest(string reason) => new(AttemptStatus.Skipped, reason, 0, SkippedInTest: true);
+
     private static Outcome NoHandler(WorkflowActionSet handlers, string actionType) =>
         handlers.NotBuiltError(actionType) is { } notBuilt
             // Retryable, so the normal attempt limit ends it: the action that could not be built may
@@ -1658,6 +1668,7 @@ internal sealed partial class WorkflowRunner(
         }
 
         attempt.Status = outcome.Status;
+        attempt.SkippedInTest = outcome.SkippedInTest;
         attempt.Outputs = outcome.Status == AttemptStatus.Succeeded ? outcome.Outputs : null;
         attempt.ProducedFiles = outcome.Status == AttemptStatus.Succeeded ? outcome.ProducedFiles : null;
         attempt.Created = outcome.Status == AttemptStatus.Succeeded ? outcome.Created : null;
@@ -1673,6 +1684,18 @@ internal sealed partial class WorkflowRunner(
         undo.LeaseExpiresAt = null;
         undo.DurationMs = outcome.ElapsedMs;
         undo.Error = Clean(outcome.Error);
+
+        // A compensation the gate did not run in a test did not fail. It is not retried, and the action it would
+        // undo stays done, so the run reads Incomplete.
+        if (outcome.SkippedInTest)
+        {
+            undo.Error = Clean("Not run in a configuration test. " + outcome.Error);
+            undo.Status = CompensationStatus.NotDeclared;
+            undo.SkippedInTest = true;
+            undo.NextAttemptAt = null;
+            undo.CompletedAt = DateTimeOffset.UtcNow;
+            return;
+        }
 
         if (outcome.Status == AttemptStatus.Failed
             && outcome.Retryable
@@ -1715,8 +1738,10 @@ internal sealed partial class WorkflowRunner(
     /// <param name="Created">On a success, the entries the action reported it created.</param>
     /// <param name="Registered">Whether a handler was found for the action type. Only then is the type used as a metric label.</param>
     /// <param name="Wait">For a Parked status, what the step waits for.</param>
+    /// <param name="SkippedInTest">For a Skipped status, whether a configuration test did not run the step.</param>
     private readonly record struct Outcome(
         AttemptStatus Status, string? Error, long ElapsedMs, bool Retryable = true, bool Registered = true,
         Dictionary<string, string>? Outputs = null, int? ResponseStatus = null, IReadOnlyList<OutboxMessage>? Outbox = null,
-        List<Guid>? ProducedFiles = null, List<barakoCMS.Models.CreatedRef>? Created = null, WorkflowWait? Wait = null);
+        List<Guid>? ProducedFiles = null, List<barakoCMS.Models.CreatedRef>? Created = null, WorkflowWait? Wait = null,
+        bool SkippedInTest = false);
 }
