@@ -235,6 +235,26 @@ public class ScratchRunSweepTests : IAsyncLifetime
         (await check.Query<PendingCdnPurge>().SingleAsync(Ct)).ClaimedAt.Should().BeNull("the row was never claimed, so it was never read for sending");
     }
 
+    [Fact]
+    public async Task A_whole_tenant_purge_for_a_scratch_tenant_answers_nothing_and_never_calls_the_provider()
+    {
+        var handler = new CountingHandler();
+        var sender = new CdnPurgeSender(
+            Store, new ConfigurationBuilder().Build(), new FixedClientFactory(handler),
+            _fixture.Services.GetRequiredService<ISecretProtector>(), NullLoggerFactory.Instance);
+        var scratch = NewScratch();
+        var scratchZone = await ArrangePurgeAsync(scratch);
+        var real = NewReal();
+        var realZone = await ArrangePurgeAsync(real);
+
+        (await sender.PurgeWholeTenantAsync(scratch, Ct)).Should().BeNull();
+        handler.Seen.Should().NotContain(u => u.Contains(scratchZone, StringComparison.Ordinal));
+        await sender.PurgeWholeTenantAsync(real, Ct);
+
+        handler.Seen.Should().Contain(u => u.Contains(realZone, StringComparison.Ordinal), "the same sender calls the provider for a real tenant, so a null for the scratch one could have been a miss");
+        handler.Seen.Should().NotContain(u => u.Contains(scratchZone, StringComparison.Ordinal));
+    }
+
     private async Task<string> ArrangePurgeAsync(string tenant)
     {
         var zone = "zone" + Guid.NewGuid().ToString("N")[..16];
