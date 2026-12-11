@@ -40,6 +40,26 @@ internal sealed class ConfigEngine(
     public async Task<ConfigExportResponse> ExportAsync(
         ConfigCaller caller, IReadOnlyCollection<string>? only, CancellationToken ct)
     {
+        var response = await ReadAsync(caller, only, ct);
+
+        await AuditLog.RecordAsync(session, tenant.Slug, "config.exported", UserId(caller), Username(caller),
+            metadata: new Dictionary<string, object>
+            {
+                ["sections"] = string.Join(", ", response.Sections.Keys),
+                ["withheld"] = string.Join(", ", response.Withheld),
+            }, ct: ct);
+        await session.SaveChangesAsync(ct);
+
+        return response;
+    }
+
+    /// <summary>
+    /// What <see cref="ExportAsync"/> returns, read in the caller's scope and with no audit entry, for a caller that
+    /// writes its own (a configuration test copies the tenant's configuration and records one entry for the test).
+    /// </summary>
+    internal async Task<ConfigExportResponse> ReadAsync(
+        ConfigCaller caller, IReadOnlyCollection<string>? only, CancellationToken ct)
+    {
         var response = new ConfigExportResponse { ExportedAt = DateTime.UtcNow };
 
         foreach (var provider in Ordered(providers))
@@ -67,16 +87,28 @@ internal sealed class ConfigEngine(
             }
         }
 
-        await AuditLog.RecordAsync(session, tenant.Slug, "config.exported", UserId(caller), Username(caller),
-            metadata: new Dictionary<string, object>
-            {
-                ["sections"] = string.Join(", ", response.Sections.Keys),
-                ["withheld"] = string.Join(", ", response.Withheld),
-            }, ct: ct);
-        await session.SaveChangesAsync(ct);
-
         return response;
     }
+
+    /// <summary>The sections this host knows, in the order they run.</summary>
+    internal IReadOnlyList<IConfigProvider> Providers => Ordered(providers).ToList();
+
+    /// <summary>The document read as this server reads it, with the sections this host knows.</summary>
+    internal ParsedConfig Parse(JsonElement document) => ConfigDocument.Parse(document, Sections);
+
+    /// <summary>
+    /// What a plan of <paramref name="parsed"/> would refuse this caller: each section asks for the capability a plan
+    /// asks for. Nothing is staged.
+    /// </summary>
+    internal Task<List<string>> PlanRefusalsAsync(ParsedConfig parsed, ConfigCaller caller, CancellationToken ct) =>
+        MissingCapabilitiesAsync(parsed, caller, apply: false, ct);
+
+    /// <summary>
+    /// Applies <paramref name="document"/> as the host, every change allowed, in the scope of a scratch tenant, where it is
+    /// committed with the tenant and removed with it. Writes no entry to the audit log of the caller.
+    /// </summary>
+    internal Task<ConfigRunResult> ApplyOverlayAsync(JsonElement document, CancellationToken ct) =>
+        RunUnauditedAsync(document, ConfigCaller.System, apply: true, allowDestructive: true, skipDestructive: false, ct);
 
     /// <summary>
     /// Plans <paramref name="document"/>, and with <paramref name="apply"/> commits it when nothing is
@@ -180,7 +212,12 @@ internal sealed class ConfigEngine(
             // they were staged would keep granting what was never stored.
             if (response is null || response.Sections.Any(s => s.Changes.Count > 0))
             {
-                permissions.InvalidateAllPermissions();
+                // Deployment wide, and a scratch tenant has no user whose decision could be cached under its slug.
+                if (!ScratchTenants.IsScratch(tenant.Slug))
+                {
+                    permissions.InvalidateAllPermissions();
+                }
+
                 deliveryDocuments.Invalidate(tenant.Slug);
             }
         }
