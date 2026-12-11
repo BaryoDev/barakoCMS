@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Erasure;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -17,7 +18,8 @@ internal enum ScratchAdmission
 
     /// <summary>
     /// The host cannot promise that a clean up removes everything a run could write (a place the tenant erase would refuse on,
-    /// or a pooler it was told to refuse), so nothing was written. <see cref="ScratchRunResult{T}.Reason"/> says what.
+    /// such as a file store that cannot erase a tenant's files, or a pooler it was told to refuse), or it runs
+    /// <c>Erasure:Mode=None</c>, so nothing was written. <see cref="ScratchRunResult{T}.Reason"/> says what.
     /// </summary>
     Unsupported,
 }
@@ -44,6 +46,10 @@ internal sealed record ScratchScope(string Slug, IServiceProvider Services);
 /// <see cref="ScratchTenantJanitor"/>, and so does a host that dies. This never writes under a real
 /// tenant's slug: the scratch slug is made here, and the cleaner refuses any other.
 ///
+/// No run is admitted under <c>Erasure:Mode=None</c>: that mode has no erasure path, and a clean up deletes what a run
+/// wrote, its events included. The cleaner does not read the mode, so a ledger row written before the mode changed is
+/// still cleaned.
+///
 /// The delegate has to honour the token it is given. The timeout only signals: a delegate that never returns holds
 /// its lease, its ledger row and its place in the cap, and nothing here can stop it. Its lease is a session lock
 /// on its own connection, and nothing tells this the database dropped it, so a delegate that runs on well past its
@@ -54,6 +60,7 @@ internal sealed class ScratchTenantRun(
     IServiceProvider services,
     ScratchCleaner cleaner,
     ScratchOptions options,
+    ErasureOptions erasure,
     TimeProvider clock,
     ILogger<ScratchTenantRun> logger,
     IConfiguration? configuration = null)
@@ -82,8 +89,13 @@ internal sealed class ScratchTenantRun(
             throw new ArgumentException($"'{realTenant}' is not a real tenant's slug.", nameof(realTenant));
         }
 
+        if (erasure.Mode == ErasureMode.None)
+        {
+            return new(ScratchAdmission.Unsupported, default, false, NoErasureReason);
+        }
+
         // Before anything is written: a recount of zero cannot be believed when a place that can hold rows is unknown.
-        if (cleaner.UnknownPlaces() is { Count: > 0 } unknown)
+        if (cleaner.UnknownPlaces(realTenant) is { Count: > 0 } unknown)
         {
             return new(ScratchAdmission.Unsupported, default, false,
                 "A clean up could not be shown complete here, because a place that can hold a tenant's rows is unknown: " + string.Join("; ", unknown) + ".");
@@ -168,6 +180,9 @@ internal sealed class ScratchTenantRun(
         await session.SaveChangesAsync(ct);
         return (ScratchAdmission.Admitted, run);
     }
+
+    private const string NoErasureReason =
+        "This deployment runs Erasure:Mode=None, which has no erasure path, and a clean up deletes what a run wrote, its events included. See DECISIONS.md D9.";
 
     private static readonly string PoolerReason =
         $"A pooler in transaction mode sits between this host and the database, and {AdvisoryLease.RefuseBehindPoolerKey} is on, so the locks that admit a run do not hold.";

@@ -1,9 +1,13 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Infrastructure.Erasure;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,10 +38,12 @@ public class ScratchTenantRunTests : IAsyncLifetime
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
     private WebApplicationFactory<Program>? _late;
+    private WebApplicationFactory<Program>? _files;
 
     public async ValueTask DisposeAsync()
     {
         _late?.Dispose();
+        _files?.Dispose();
         await ScratchSeed.ForgetAsync(Store, _slugs);
         await using var session = Store.LightweightSession();
         session.DeleteWhere<ScratchRun>(_ => true);
@@ -57,10 +63,45 @@ public class ScratchTenantRunTests : IAsyncLifetime
     private ScratchCleaner LateCleaner() =>
         ActivatorUtilities.CreateInstance<ScratchCleaner>((_late ??= LateRowCleanup.HostOf(_fixture)).Services);
 
-    private ScratchTenantRun NewRun(ScratchCleaner? cleaner = null, int maxRunning = 4, int runSeconds = 60) =>
+    private ScratchTenantRun NewRun(
+        ScratchCleaner? cleaner = null, int maxRunning = 4, int runSeconds = 60, ErasureOptions? erasure = null, IConfiguration? configuration = null) =>
         new(Store, _fixture.Services, cleaner ?? NewCleaner(),
             new ScratchOptions(maxRunning, TimeSpan.FromSeconds(runSeconds), TimeSpan.FromHours(1), 5),
-            TimeProvider.System, NullLogger<ScratchTenantRun>.Instance);
+            erasure ?? new ErasureOptions(), TimeProvider.System, NullLogger<ScratchTenantRun>.Instance, configuration);
+
+    /// <summary>The file store a test registered for a slug, in the host <see cref="FilesCleaner"/> builds. Any other slug has none.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SpyFiles> Spies = new();
+
+    /// <summary>A cleaner of a host whose file store, for a slug, is the one in <see cref="Spies"/>.</summary>
+    private ScratchCleaner FilesCleaner() =>
+        ActivatorUtilities.CreateInstance<ScratchCleaner>((_files ??= _fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            ScratchSeed.WithoutJanitor(services);
+            services.AddScoped<IFileStore>(sp =>
+                Spies.TryGetValue(sp.GetRequiredService<TenantContext>().Slug, out var spy) ? spy : new NoFileStore());
+        }))).Services);
+
+    private sealed class SpyFiles(bool canErase, Func<IReadOnlyCollection<Guid>, FileEraseResult> erase) : IFileStore
+    {
+        /// <summary>The ids each call was told to skip, in call order.</summary>
+        public List<Guid[]> Calls { get; } = [];
+
+        public bool CanEraseAll => canErase;
+
+        public Task<StoredFileInfo?> FindPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<StoredFileInfo?>(null);
+
+        public Task<Stream?> OpenPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
+
+        public Task<FileEraseResult> EraseAllAsync(int batchSize, IReadOnlyCollection<Guid> skip, CancellationToken cancellationToken = default)
+        {
+            lock (Calls)
+            {
+                Calls.Add([.. skip]);
+            }
+
+            return Task.FromResult(erase(skip));
+        }
+    }
 
     private async Task<string> WriteAsync(ScratchScope scope, int scale)
     {
@@ -461,5 +502,101 @@ public class ScratchTenantRunTests : IAsyncLifetime
         {
             (await ScratchSeed.TotalAsync(_fixture.Services, Store, slug, Ct)).Should().Be(before[slug], $"{slug} was refused");
         }
+    }
+
+    [Fact]
+    public async Task A_runs_files_are_erased_through_the_file_store_of_its_scope_until_none_is_left()
+    {
+        var calls = 0;
+        var spy = new SpyFiles(true, _ => new FileEraseResult(Interlocked.Increment(ref calls) == 1 ? 2 : 0, []));
+
+        var result = await NewRun(FilesCleaner()).RunAsync(RealHandle(), null, async (scope, _) =>
+        {
+            Spies[scope.Slug] = spy;
+            return await WriteAsync(scope, 1);
+        }, Ct);
+
+        result.Cleaned.Should().BeTrue();
+        spy.Calls.Should().HaveCount(2, "the file store is asked again until it answers that no file is left");
+        spy.Calls[0].Should().BeEmpty("nothing is skipped at first");
+        (await ScratchSeed.LedgerRowsAsync(Store, result.Value!, Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_file_whose_bytes_could_not_be_removed_keeps_the_ledger_row_marked_for_the_janitor()
+    {
+        var stuck = Guid.NewGuid();
+        var spy = new SpyFiles(true, skip => skip.Contains(stuck) ? new FileEraseResult(0, []) : new FileEraseResult(0, [stuck]));
+
+        var result = await NewRun(FilesCleaner()).RunAsync(RealHandle(), null, async (scope, _) =>
+        {
+            Spies[scope.Slug] = spy;
+            return await WriteAsync(scope, 1);
+        }, Ct);
+
+        result.Cleaned.Should().BeFalse("a file's bytes may still be there");
+        spy.Calls.Should().HaveCount(2);
+        spy.Calls[1].Should().Equal([stuck], "the failed id is passed back so the call goes on past it");
+        (await ScratchSeed.LedgerRowsAsync(Store, result.Value!, Ct)).Should().ContainSingle("the clean up is not complete")
+            .Which.State.Should().Be(ScratchRunState.Cleaning);
+    }
+
+    [Fact]
+    public async Task A_host_whose_file_store_cannot_erase_a_tenants_files_admits_no_run_and_writes_nothing()
+    {
+        var real = RealHandle();
+        Spies[real] = new SpyFiles(false, _ => new FileEraseResult(0, []));
+        var ran = false;
+
+        var result = await NewRun(FilesCleaner()).RunAsync(real, null, (_, _) =>
+        {
+            ran = true;
+            return Task.FromResult(1);
+        }, Ct);
+
+        result.Admission.Should().Be(ScratchAdmission.Unsupported);
+        result.Reason.Should().Contain("does not implement EraseAllAsync");
+        ran.Should().BeFalse();
+        await using var query = Store.QuerySession();
+        (await query.Query<ScratchRun>().CountAsync(Ct)).Should().Be(0, "no ledger row is written for a run that is refused");
+    }
+
+    [Fact]
+    public async Task The_cleaner_removes_nothing_and_never_calls_a_clean_up_complete_while_the_file_store_cannot_erase()
+    {
+        var slug = ScratchTenants.NewSlug();
+        _slugs.Add(slug);
+        await ScratchSeed.WriteAsync(Store, slug, 1, Ct);
+        await ScratchSeed.LedgerAsync(Store, slug, RealHandle(), DateTimeOffset.UtcNow.AddHours(1), ScratchRunState.Running, Ct);
+        var spy = Spies[slug] = new SpyFiles(false, _ => new FileEraseResult(0, []));
+        var cleaner = FilesCleaner();
+        var before = await ScratchSeed.TotalAsync(_fixture.Services, Store, slug, Ct);
+
+        var result = await cleaner.CleanAsync(slug, Ct);
+
+        result.Kind.Should().Be(ScratchCleanKind.Incomplete);
+        result.Remaining.Should().Contain(r => r.Contains("does not implement EraseAllAsync"));
+        spy.Calls.Should().BeEmpty();
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, slug, Ct)).Should().Be(before,
+            "a file record is the only way to find its bytes, so nothing goes while they cannot");
+    }
+
+    [Fact]
+    public async Task Under_erasure_mode_none_no_run_is_admitted_and_nothing_is_written()
+    {
+        var ran = false;
+
+        var result = await NewRun(erasure: new ErasureOptions { Mode = ErasureMode.None, AcknowledgeNoErasure = true })
+            .RunAsync(RealHandle(), null, (_, _) =>
+            {
+                ran = true;
+                return Task.FromResult(1);
+            }, Ct);
+
+        result.Admission.Should().Be(ScratchAdmission.Unsupported);
+        result.Reason.Should().Contain("Erasure:Mode=None");
+        ran.Should().BeFalse();
+        await using var query = Store.QuerySession();
+        (await query.Query<ScratchRun>().CountAsync(Ct)).Should().Be(0);
     }
 }

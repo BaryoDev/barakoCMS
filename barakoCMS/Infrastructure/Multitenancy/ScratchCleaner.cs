@@ -11,7 +11,7 @@ internal enum ScratchCleanKind
     /// <summary>Every source counts zero for the slug. The ledger row may go.</summary>
     Cleaned,
 
-    /// <summary>The call stopped, rows were left, or a place the inventory cannot see could hold some. The ledger row stays for the janitor.</summary>
+    /// <summary>The call stopped, rows or files were left, or a place no step reaches could hold some. The ledger row stays for the janitor.</summary>
     Incomplete,
 
     /// <summary>The slug does not pass <see cref="ScratchTenants.IsScratch"/>. Nothing was removed.</summary>
@@ -25,7 +25,7 @@ internal enum ScratchCleanKind
 }
 
 /// <param name="Kind">How the call ended.</param>
-/// <param name="Remaining">The sources that still held rows after an incomplete call.</param>
+/// <param name="Remaining">The sources that still held rows after an incomplete call, or the places no step reaches.</param>
 internal sealed record ScratchCleanResult(ScratchCleanKind Kind, IReadOnlyList<string> Remaining)
 {
     /// <summary>True for the answers that say the slug is not one this may clean, whatever the ledger says.</summary>
@@ -33,8 +33,9 @@ internal sealed record ScratchCleanResult(ScratchCleanKind Kind, IReadOnlyList<s
 }
 
 /// <summary>
-/// Removes every row a scratch tenant has, with the steps the tenant erase uses (<see cref="TenantRowCleaner"/>),
-/// and nothing else: no tombstone, no audit row, no deployment wide cache expiry.
+/// Removes every row a scratch tenant has, and the bytes of its files through the file store, with the steps the
+/// tenant erase uses (<see cref="TenantRowCleaner"/>), and nothing else: no tombstone, no audit row, no deployment
+/// wide cache expiry.
 /// </summary>
 /// <remarks>
 /// The one place that decides a slug may be cleaned. It must pass <see cref="ScratchTenants.IsScratch"/>,
@@ -63,37 +64,41 @@ internal sealed class ScratchCleaner(
             return refused;
         }
 
-        var sources = walker.Inventory().Sources.Where(s => s.DocumentType != typeof(Tenant)).ToList();
         using var scope = services.CreateScopeForTenant(slug);
-        var run = new CleanRun(TenantEraseLimits.From(configuration).BatchSize, slug, this);
-        foreach (var step in TenantRowCleaner.StepsFor(store, slug, sources, [], scope.ServiceProvider))
+
+        // A recount says zero for a place no step reaches, so with one known nothing is removed, as the tenant erase
+        // refuses, and the clean up is never called complete: the ledger row stays.
+        if (TenantRowCleaner.UnknownPlaces(walker.Inventory(), scope.ServiceProvider) is { Count: > 0 } unknown)
         {
-            await TenantRowCleaner.DrainAsync(run, step, ct);
+            return new(ScratchCleanKind.Incomplete, unknown);
         }
+
+        var sources = walker.Inventory().Sources.Where(s => s.DocumentType != typeof(Tenant)).ToList();
+        var run = new CleanRun(TenantEraseLimits.From(configuration).BatchSize, slug, this);
+        var left = await TenantRowCleaner.RunAsync(
+            run, store, slug, sources, TenantRowCleaner.FileStoreOf(scope.ServiceProvider), run.FailedFiles, scope.ServiceProvider, ct);
 
         privateSite.Invalidate(slug);
         deliveryDocuments.Invalidate(slug);
 
-        var left = (await walker.CountAsync(slug, ct)).Counts
+        left.AddRange((await walker.CountAsync(slug, ct)).Counts
             .Where(c => c.Rows > 0 && c.DocumentType != typeof(Tenant))
-            .Select(c => c.Name)
-            .ToList();
-
-        // A recount of the inventory says zero for a place the inventory does not hold, so with one known the clean up is
-        // never called complete, and the ledger row stays.
-        left.AddRange(UnknownPlaces());
+            .Select(c => c.Name));
         return new(left.Count == 0 ? ScratchCleanKind.Cleaned : ScratchCleanKind.Incomplete, left);
     }
 
     /// <summary>
     /// The places that can hold a tenant's rows and that neither the recount nor the steps reach, as the tenant erase
-    /// would refuse on them: an undeclared document, a disabled module, a skipped library, an uncounted store. File
-    /// bytes and projection floors are dealt with, as in the erase (a scratch run never writes file bytes, which the
-    /// capture of the file store holds). Empty means a recount of zero can be believed.
+    /// refuses on them: an undeclared document, a disabled module, a skipped library, an uncounted store, a file store
+    /// that cannot erase a tenant's files. The projection floors and file bytes are not among them: the steps remove
+    /// both, file bytes through the file store as the erase does. Empty means a recount of zero can be believed.
     /// </summary>
-    public IReadOnlyList<string> UnknownPlaces() => TenantRowCleaner.UnknownPlaces(walker.Inventory(), Handled);
-
-    private static readonly HashSet<string> Handled = [CoreTenantDocuments.ProjectionFloorsStore, CoreTenantDocuments.FileBytesStore];
+    /// <param name="slug">The tenant whose scope supplies the file store that is asked.</param>
+    public IReadOnlyList<string> UnknownPlaces(string slug)
+    {
+        using var scope = services.CreateScopeForTenant(slug);
+        return TenantRowCleaner.UnknownPlaces(walker.Inventory(), scope.ServiceProvider);
+    }
 
     private async Task<ScratchCleanResult?> RefusalAsync(string slug, CancellationToken ct)
     {
@@ -120,7 +125,10 @@ internal sealed class ScratchCleaner(
 
         public int BatchSize => batchSize;
 
-        public int Unresolved => 0;
+        /// <summary>Files whose bytes could not be removed in this call, skipped for the rest of it.</summary>
+        public HashSet<Guid> FailedFiles { get; } = [];
+
+        public int Unresolved => FailedFiles.Count;
 
         public Task BeforeBatchAsync(CancellationToken ct) => Task.CompletedTask;
 

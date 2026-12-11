@@ -19,9 +19,11 @@ internal enum ScratchRunState
 /// <remarks>
 /// Not a tenant's document. It sits in the one table every tenant shares, because the janitor has to
 /// find the rows of a run whose process died, and the counts that admit a run are deployment wide.
-/// A crash can leave a ledger row with rows behind it. A row can still sit in a place the inventory cannot
-/// see (an undeclared table, a disabled module, file bytes), which is why a run is not admitted and a clean
-/// up is not called complete while one is known (<see cref="ScratchCleaner.UnknownPlaces"/>).
+/// A crash can leave a ledger row with rows behind it. A row can still sit in a place no clean up step reaches
+/// (an undeclared table, a disabled module, a file store that cannot erase a tenant's files), which is why a run
+/// is not admitted and a clean up is not called complete while one is known (<see cref="ScratchCleaner.UnknownPlaces"/>).
+/// File bytes are removed through the file store, as the tenant erase removes them, and a file whose bytes could
+/// not be removed keeps the clean up incomplete.
 /// </remarks>
 internal sealed class ScratchRun
 {
