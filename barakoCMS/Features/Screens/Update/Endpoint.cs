@@ -36,6 +36,14 @@ internal sealed class Endpoint(
             return;
         }
 
+        // A dashboard is planned before the lock, so a screen that is not there is answered first and spares the plans.
+        // The read under the lock below is the answer that counts. A list or form keeps the order it always had.
+        if (req.Kind == ScreenKinds.Dashboard && !await session.Query<ScreenDefinition>().AnyAsync(s => s.Slug == req.Slug, ct))
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
         var early = await ScreenSave.CheckBeforeLockAsync(rules, req, person, ct);
         await ScreenSave.LockAsync(session, ct);
 

@@ -41,14 +41,16 @@ internal sealed class Endpoint(
             return;
         }
 
+        // A dashboard is planned before the lock, so the two cheap refusals come first and spare the plans. They are
+        // asked again under the lock, which is the answer that counts. A list or form keeps the order it always had.
+        if (req.Kind == ScreenKinds.Dashboard)
+        {
+            await RefuseTakenAsync(req.Slug, ct);
+        }
+
         var early = await ScreenSave.CheckBeforeLockAsync(rules, req, person, ct);
         await ScreenSave.LockAsync(session, ct);
-
-        if (await session.Query<ScreenDefinition>().AnyAsync(s => s.Slug == req.Slug, ct))
-            ThrowError($"A screen with the slug '{req.Slug}' already exists.", 409);
-
-        if (await session.Query<ScreenDefinition>().CountAsync(ct) >= ScreenLimits.ScreensPerTenant)
-            ThrowError($"A tenant holds at most {ScreenLimits.ScreensPerTenant} screens. Delete one first.", 409);
+        await RefuseTakenAsync(req.Slug, ct);
 
         var check = early ?? await rules.CheckAsync(req, person, ct);
         ValidationFailures.AddRange(ScreenSave.Failures(check));
@@ -62,5 +64,18 @@ internal sealed class Endpoint(
 
         var shown = (await reader.RenderAsync([screen], ScreenViewer.Admin, ct))[0];
         await Send.OkAsync(shown with { Order = screen.Order }, ct);
+    }
+
+    private async Task RefuseTakenAsync(string slug, CancellationToken ct)
+    {
+        if (await session.Query<ScreenDefinition>().AnyAsync(s => s.Slug == slug, ct))
+        {
+            ThrowError($"A screen with the slug '{slug}' already exists.", 409);
+        }
+
+        if (await session.Query<ScreenDefinition>().CountAsync(ct) >= ScreenLimits.ScreensPerTenant)
+        {
+            ThrowError($"A tenant holds at most {ScreenLimits.ScreensPerTenant} screens. Delete one first.", 409);
+        }
     }
 }
