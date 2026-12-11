@@ -17,8 +17,9 @@ internal sealed record UpgradeTarget(
 /// </summary>
 /// <remarks>
 /// <para>
-/// Two engine runs, both rolled back: A planned against the tenant says which of A's documents the
-/// tenant changed, and the effective document planned says what the upgrade would do. The tenant's own
+/// Three engine runs, all rolled back: A planned against the tenant says which of A's documents the
+/// tenant changed, B planned against the tenant says which the tenant already holds as B has them and
+/// what replacing one would do, and the effective document planned says what the upgrade would do. The tenant's own
 /// documents are read through the batch runner's scoped sessions, for the caller's tenant, and nothing
 /// here takes a tenant as input. The file of A comes from this tenant's record, or from the caller, who
 /// is trusted with nothing but a file whose hash is the one the record holds.
@@ -73,15 +74,16 @@ internal sealed class PackageUpgrade(
 
         // Four reads, each its own snapshot (the tenant's documents, then a plan of each of the two files, then
         // the plan of the effective document), after the record and its file on the request session. A write
-        // between two of them gives a plan that mixes states, and nothing binds them here. Install, in the next
-        // slice, plans again inside its own transaction and takes the token of that plan, so a tenant that moved
-        // under a plan answers 409 there and is never applied from a stale one.
+        // between two of them gives a plan that mixes states, and nothing binds them here. The install side,
+        // which this plan does not include, has to plan again inside its own transaction before it applies.
+        var from = Respelled(installed.Parsed, to.Parsed);
         var held = AlignHeld(
-            await ExportAsync(caller, to.Parsed.Sections.Keys.ToHashSet(StringComparer.Ordinal), ct), installed.Parsed, to.Parsed);
+            await ExportAsync(caller, to.Parsed.Sections.Keys.ToHashSet(StringComparer.Ordinal), ct), from, to.Parsed.Sections);
         var drift = await ReadPlanAsync(
-            installed.Parsed.Sections.Keys.Where(to.Parsed.Sections.ContainsKey).ToList(), installed.Parsed.Sections, held, "installed file", caller, ct);
-        var target = await ReadPlanAsync(to.Parsed.Sections.Keys.ToList(), to.Parsed.Sections, held, "new file", caller, ct);
+            from.Keys.Where(to.Parsed.Sections.ContainsKey).ToList(), from, held, "installed file", DriftEffect, caller, ct);
+        var target = await ReadPlanAsync(to.Parsed.Sections.Keys.ToList(), to.Parsed.Sections, held, "new file", TargetEffect, caller, ct);
         notes.AddRange(drift.Notes);
+        notes.AddRange(target.Notes);
 
         var effective = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.Ordinal);
         var items = new List<UpgradeItem>();
@@ -89,7 +91,7 @@ internal sealed class PackageUpgrade(
         {
             var classified = UpgradeClassifier.Classify(
                 section,
-                installed.Parsed.Sections.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
+                from.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
                 to.Parsed.Sections[section],
                 held.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
                 drift.View,
@@ -242,14 +244,27 @@ internal sealed class PackageUpgrade(
 
     /// <summary>The tenant's documents of each section a file names, under the keys the two files use.</summary>
     private static Dictionary<string, IReadOnlyDictionary<string, JsonElement>> AlignHeld(
-        Dictionary<string, IReadOnlyDictionary<string, JsonElement>> exported, ParsedConfig installed, ParsedConfig incoming) =>
+        Dictionary<string, IReadOnlyDictionary<string, JsonElement>> exported,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> installed,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> incoming) =>
         exported.ToDictionary(
             e => e.Key,
             e => UpgradeKeys.Align(
                 e.Key,
-                (installed.Sections.GetValueOrDefault(e.Key)?.Keys ?? []).Concat(incoming.Sections.GetValueOrDefault(e.Key)?.Keys ?? []),
+                (installed.GetValueOrDefault(e.Key)?.Keys ?? []).Concat(incoming.GetValueOrDefault(e.Key)?.Keys ?? []),
                 e.Value),
             StringComparer.Ordinal);
+
+    /// <summary>The installed file's sections, with a key the new file spells another way for the same document under the new file's spelling.</summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, JsonElement>> Respelled(ParsedConfig installed, ParsedConfig incoming) =>
+        installed.Sections.ToDictionary(
+            s => s.Key,
+            s => UpgradeKeys.Respell(s.Key, s.Value, incoming.Sections.GetValueOrDefault(s.Key)?.Keys ?? []),
+            StringComparer.Ordinal);
+
+    private const string DriftEffect = "every document there is treated as changed here";
+
+    private const string TargetEffect = "an item there that needs a decision cannot say what replacing the tenant's document would do";
 
     /// <summary>
     /// A plan of one file's documents against the tenant, rolled back, for the given sections. In a section
@@ -260,7 +275,7 @@ internal sealed class PackageUpgrade(
     /// </summary>
     private async Task<UpgradeRead> ReadPlanAsync(
         IReadOnlyCollection<string> sections, IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> documents,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> held, string against, ConfigCaller caller, CancellationToken ct)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> held, string against, string effect, ConfigCaller caller, CancellationToken ct)
     {
         if (sections.Count == 0)
         {
@@ -270,7 +285,7 @@ internal sealed class PackageUpgrade(
         var body = sections.ToDictionary(
             s => s, s => UpgradeBody.WithOwn(s, documents[s], held.GetValueOrDefault(s) ?? new Dictionary<string, JsonElement>()), StringComparer.Ordinal);
         var run = await engine.RunAsync(UpgradeBody.Of(body), caller, apply: false, allowDestructive: false, ct);
-        return UpgradeDrift.Read(sections, run.StatusCode, run.Response, against);
+        return UpgradeDrift.Read(sections, run.StatusCode, run.Response, against, effect);
     }
 
     /// <summary>
@@ -310,15 +325,34 @@ internal sealed class PackageUpgrade(
         return described;
     }
 
+    /// <summary>
+    /// What each choice for an item that needs a decision would do, said only from what was read: removing a
+    /// key the new file drops, replacing a key it changes or adds (the plan of the new file against the
+    /// tenant), and once, that the tenant changed it since install. The plan of the installed file's own
+    /// details say what going back would do, which reads inverted here, so they are not repeated.
+    /// </summary>
     private static void Decide(UpgradeItem item, ConfigChangeResponse? replace, ConfigChangeResponse? edit, string fromVersion)
     {
-        item.Summary = replace is null ? Sentence(item) : $"{Sentence(item)} Replacing it would {replace.Summary}.";
-        item.Details = replace is null
-            ? [$"Removing it deletes the tenant's document, with what was changed here since {fromVersion}."]
-            : [.. replace.Details];
+        item.Summary = Sentence(item);
+        if (item.Change == UpgradeChanges.Removed)
+        {
+            item.Details = [$"Removing it deletes the tenant's document, with what was changed here since {fromVersion}."];
+        }
+        else if (replace is null)
+        {
+            item.Details = [$"What replacing it would do could not be read, because the new file could not be planned against this tenant's '{item.Section}' section."];
+        }
+        else
+        {
+            item.Summary = $"{item.Summary} Replacing it would {replace.Summary}.";
+            item.Details = [.. replace.Details];
+        }
+
         if (edit is not null)
         {
-            item.Details = [.. item.Details, $"Changed here since {fromVersion}: {edit.Summary}", .. edit.Details];
+            item.Details = [.. item.Details, string.Equals(edit.Kind, "create", StringComparison.Ordinal)
+                ? $"Changed here since {fromVersion}: this tenant no longer holds the copy {fromVersion} installed."
+                : $"Changed here since {fromVersion}: this tenant's copy no longer matches what {fromVersion} installed."];
         }
     }
 

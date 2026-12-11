@@ -95,6 +95,23 @@ public class PackageUpgradeKeyTests
         ChangesIn(body).Should().Equal([$"numbering/{name} change"]);
     }
 
+    [Fact]
+    public async Task A_content_type_the_new_file_spells_with_other_capitals_is_one_item_and_not_a_drop_and_an_add()
+    {
+        var (_, client) = await NewTenantAsync();
+        var name = Mixed("post");
+        var lower = name.ToLowerInvariant();
+        await InstallOkAsync(client, Manifest("typed-pack", "1.0.0", null, ("contentTypes", new Dictionary<string, object> { [name] = TypeDoc("Post", "Title") })));
+
+        var body = await PlanUpgradeAsync(client, Manifest("typed-pack", "1.1.0", null, ("contentTypes", new Dictionary<string, object> { [lower] = TypeDoc("Posts", "Title") })));
+
+        ItemsOf(body).Should().ContainSingle("the provider stores both spellings as one type");
+        var item = ItemFor(body, "contentTypes", lower)!.Value;
+        Outcome(item).Should().Be("changed");
+        item.GetProperty("change").GetString().Should().Be("changed");
+        ChangesIn(body).Should().Equal([$"contentTypes/{lower} change"]);
+    }
+
     // ----- permission rules -----
 
     private static Dictionary<string, object> RulesFile(string version, string role, string type, bool create) => Manifest("rules-pack", version, null,

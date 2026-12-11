@@ -452,7 +452,35 @@ public class PackageUpgradePlanTests
         ChangesOf(body).Should().BeEmpty("a section with an error plans nothing for the workflows");
         ItemFor(body, "workflows", twin).Should().BeNull("neither file names it");
         Outcome(ItemFor(body, "workflows", packaged)!.Value).Should().Be("needs-resolution", "the installed file could not be compared with the tenant's workflows");
+        Details(ItemFor(body, "workflows", packaged)!.Value).Should().ContainSingle()
+            .Which.Should().StartWith("What replacing it would do could not be read", "the item changes a workflow, so it says nothing of removing one");
         NotesOf(body).Should().Contain(n => n.Contains("'workflows' could not be compared with the installed file"));
+        NotesOf(body).Should().Contain(n => n.Contains("'workflows' could not be compared with the new file"));
+    }
+
+    [Fact]
+    public async Task An_edited_item_in_a_section_the_new_file_cannot_be_planned_for_says_its_effect_was_not_read_and_a_note_names_the_section()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var type = await WatchedTypeAsync(tenant);
+        var packaged = TestNames.Compact("packaged-");
+        var broken = TestNames.Compact("broken-");
+        await InstallAsync(client, Pack("1.0.0", workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+        await EditWorkflowAsync(_callers, tenant, packaged, w => w.Actions[0].Parameters["Url"] = "https://hooks.example.com/mine");
+        // A workflow with no action is refused wherever a workflow is checked, so the new file cannot be planned for the section.
+        var brokenDoc = new { triggerContentTypes = new[] { type }, triggerEvents = new[] { "Created" }, actions = Array.Empty<object>() };
+
+        var body = await PlanOkAsync(client, Pack("1.1.0", workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/two"), [broken] = brokenDoc }));
+
+        var item = ItemFor(body, "workflows", packaged)!.Value;
+        Outcome(item).Should().Be("needs-resolution");
+        item.GetProperty("change").GetString().Should().Be("changed");
+        item.GetProperty("summary").GetString().Should().NotContain("Replacing it would");
+        Details(item).Should().Equal(
+            "What replacing it would do could not be read, because the new file could not be planned against this tenant's 'workflows' section.",
+            "Changed here since 1.0.0: this tenant's copy no longer matches what 1.0.0 installed.");
+        NotesOf(body).Should().Contain(n => n.StartsWith("'workflows' could not be compared with the new file") && n.Contains("At least one action is required"));
+        NotesOf(body).Should().NotContain(n => n.Contains("could not be compared with the installed file"), "the control: the installed file was planned, so the edit is known");
     }
 
     [Fact]

@@ -27,7 +27,14 @@ internal sealed record UpgradeDrift(
     /// nothing. The engine leaves later sections out of a plan that answers 200 when a write takes a
     /// name while it stages (its unique violation stop), so a missing section is not an empty one.
     /// </summary>
-    public static UpgradeRead Read(IReadOnlyCollection<string> sections, int status, ConfigPlanResponse plan, string against)
+    /// <param name="sections">The sections the plan was asked for.</param>
+    /// <param name="status">The status the plan answered.</param>
+    /// <param name="plan">The plan.</param>
+    /// <param name="against">The file the plan is of, as a note names it.</param>
+    /// <param name="effect">What a section that cannot be read means for its items, as a note says it.</param>
+    public static UpgradeRead Read(
+        IReadOnlyCollection<string> sections, int status, ConfigPlanResponse plan, string against,
+        string effect = "every document there is treated as changed here")
     {
         var notes = new List<string>();
         var changed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
@@ -36,7 +43,7 @@ internal sealed record UpgradeDrift(
         if (status != 200)
         {
             untrusted.UnionWith(sections);
-            notes.Add($"The {against} could not be planned against this tenant, so each document in the sections it carries is treated as changed here.");
+            notes.Add($"The {against} could not be planned against this tenant ({string.Join(", ", sections.Order(StringComparer.Ordinal))}), so {effect}.");
             return new UpgradeRead(new UpgradeDrift(changed, untrusted), ChangeIndex.Empty, notes);
         }
 
@@ -50,7 +57,7 @@ internal sealed record UpgradeDrift(
             if (problem is not null)
             {
                 untrusted.Add(section);
-                notes.Add($"'{section}' could not be compared with the {against} ({problem}), so each document in it is treated as changed here.");
+                notes.Add($"'{section}' could not be compared with the {against} ({problem}), so {effect}.");
                 continue;
             }
 
