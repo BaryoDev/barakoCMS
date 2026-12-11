@@ -7,8 +7,8 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// <remarks>
 /// A scratch tenant has no <see cref="Models.Tenant"/> row. Its rows sit in the partition and the slug
 /// keyed tables under its slug, for as long as a run lasts. A slug has an underscore, and a tenant handle
-/// is lowercase letters, digits and hyphens only (<c>TenantHandles.IsValidHandle</c>, whose format has not
-/// changed since it was written), so no tenant has ever been able to hold one and nothing a caller can
+/// is lowercase letters, digits and hyphens only (<c>TenantHandles.IsValidHandle</c>, which has never
+/// accepted an underscore), so no tenant has ever been able to hold one and nothing a caller can
 /// register is refused for it. Background passes that list tenants leave a scratch slug out, and a module
 /// that keeps its own list of tenant slugs should do the same.
 /// </remarks>
