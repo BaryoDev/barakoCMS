@@ -174,4 +174,20 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         beside.GetProperty("parameters").GetArrayLength().Should().Be(0);
         beside.GetRawText().Should().Be(alone.Replace("\"order\":0", $"\"order\":{beside.GetProperty("order").GetInt32()}"));
     }
+
+    [Fact]
+    public async Task The_openapi_document_shows_tiles_and_parameters_of_a_save_as_arrays_of_their_objects()
+    {
+        using var document = await BarakoCMS.Tests.OpenApiTagTests.FetchDocumentAsync(fixture);
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        var body = schemas.GetProperty("BarakoCMSFeaturesScreensScreenBody").GetProperty("properties");
+
+        foreach (var (member, item) in new[] { ("tiles", "BarakoCMSFeaturesScreensScreenTileBody"), ("parameters", "BarakoCMSFeaturesScreensScreenParameterBody") })
+        {
+            var property = body.GetProperty(member);
+            property.GetProperty("type").GetString().Should().Be("array", $"the converter reads '{member}' leniently, and the document still says what to send");
+            property.GetProperty("items").GetRawText().Should().Contain($"#/components/schemas/{item}");
+            schemas.GetProperty(item).GetProperty("properties").EnumerateObject().Should().NotBeEmpty();
+        }
+    }
 }
