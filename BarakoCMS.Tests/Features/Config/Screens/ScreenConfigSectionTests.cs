@@ -519,14 +519,12 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
     // ----- what a plan writes, and what an apply writes -----
 
     [Fact]
-    public async Task A_plan_writes_no_screen_and_no_screen_audit_row()
+    public async Task A_plan_lists_a_change_a_removal_and_a_creation()
     {
         var w = await _kit.WorldAsync();
         var (changed, removed, added) = (NewSlug(), NewSlug(), NewSlug());
         await SaveByRouteAsync(w, changed, Standard(w, "Before"));
         await SaveByRouteAsync(w, removed, Standard(w));
-        var before = await _kit.StoredAsync(w.Tenant);
-        var rows = (await _kit.AuditAsync(w.Tenant)).Count;
         var document = new
         {
             version = 1,
@@ -536,9 +534,42 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         var (_, plan) = await PlanAsync(w.Admin, document);
 
         Changes(plan).Should().BeEquivalentTo([$"screens/{changed} change", $"screens/{removed} destructive", $"screens/{added} create"]);
-        var after = await _kit.StoredAsync(w.Tenant);
-        after.Select(s => (s.Slug, s.Title, s.UpdatedAt)).Should().Equal(before.Select(s => (s.Slug, s.Title, s.UpdatedAt)));
-        (await _kit.AuditAsync(w.Tenant)).Should().HaveCount(rows);
+    }
+
+    [Fact]
+    public async Task A_plan_of_a_document_an_apply_would_commit_writes_no_screen_and_no_screen_audit_row()
+    {
+        var w = await _kit.WorldAsync();
+        var (changed, kept, added) = (NewSlug(), NewSlug(), NewSlug());
+        await SaveByRouteAsync(w, changed, Standard(w, "Before"));
+        await SaveByRouteAsync(w, kept, Standard(w));
+        var before = await _kit.StoredAsync(w.Tenant);
+        var rows = (await _kit.AuditAsync(w.Tenant)).Count;
+        var document = new
+        {
+            version = 1,
+            screens = new Dictionary<string, object> { [changed] = Standard(w, "After"), [kept] = Standard(w), [added] = Standard(w) },
+        };
+
+        var (planned, plan) = await PlanAsync(w.Admin, document);
+        var plannedWrites = (await _kit.StoredAsync(w.Tenant), (await _kit.AuditAsync(w.Tenant)).Count);
+        var (applied, body) = await ApplyAsync(w.Admin, document);
+
+        // Nothing but being a plan keeps this document from being written: no removal, no error, no refusal.
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        Changes(plan).Should().BeEquivalentTo([$"screens/{changed} change", $"screens/{added} create"]);
+        plan.GetProperty("hasDestructiveChanges").GetBoolean().Should().BeFalse();
+        Errors(plan).Should().BeEmpty();
+        Lines(plan, "refusals").Should().BeEmpty();
+        plannedWrites.Item1.Select(s => (s.Slug, s.Title, s.UpdatedAt)).Should().Equal(before.Select(s => (s.Slug, s.Title, s.UpdatedAt)));
+        plannedWrites.Item1.Should().HaveCount(before.Count);
+        plannedWrites.Item2.Should().Be(rows);
+        // The control: the same document, applied, is written, so the plan above was the only thing holding it back.
+        applied.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var stored = await _kit.StoredAsync(w.Tenant);
+        stored.Should().HaveCount(3);
+        stored.Single(s => s.Slug == changed).Title.Should().Be("After");
+        (await _kit.AuditAsync(w.Tenant)).Should().HaveCount(rows + 2);
     }
 
     [Fact]
