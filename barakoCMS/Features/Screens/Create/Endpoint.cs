@@ -41,6 +41,7 @@ internal sealed class Endpoint(
             return;
         }
 
+        var early = await ScreenSave.CheckBeforeLockAsync(rules, req, person, ct);
         await ScreenSave.LockAsync(session, ct);
 
         if (await session.Query<ScreenDefinition>().AnyAsync(s => s.Slug == req.Slug, ct))
@@ -49,7 +50,7 @@ internal sealed class Endpoint(
         if (await session.Query<ScreenDefinition>().CountAsync(ct) >= ScreenLimits.ScreensPerTenant)
             ThrowError($"A tenant holds at most {ScreenLimits.ScreensPerTenant} screens. Delete one first.", 409);
 
-        var check = await rules.CheckAsync(req, person, ct);
+        var check = early ?? await rules.CheckAsync(req, person, ct);
         ValidationFailures.AddRange(ScreenSave.Failures(check));
         ThrowIfAnyErrors();
 

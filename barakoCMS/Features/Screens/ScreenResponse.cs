@@ -141,8 +141,7 @@ internal sealed class ScreenReader(
     public async Task<List<ScreenResponse>> RenderAsync(
         IReadOnlyList<ScreenDefinition> screens, ScreenViewer viewer, CancellationToken ct)
     {
-        var types = await AccountContentTypes.ResolveManyAsync(
-            session, screens.Where(s => s.Kind != ScreenKinds.Dashboard).Select(s => s.ContentType), ct);
+        var types = await AccountContentTypes.ResolveManyAsync(session, screens.Select(s => s.ContentType), ct);
         var workflows = await WorkflowIdsAsync(screens, viewer.Caller is not null, ct);
         var roleNames = viewer.Caller is null ? await RoleNamesAsync(session, screens, ct) : null;
         var queries = viewer.Caller is null ? await ScreenDashboardView.QueriesAsync(session, screens, ct) : null;

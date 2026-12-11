@@ -33,7 +33,15 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
 
         foreach (var (tile, query) in runnable)
         {
-            await JudgeRolesAsync(tile, query, roles, carrier, result, context, ct);
+            // The content type is one answer for every role, so a query whose type is gone is reported once, not once a role.
+            var (type, problem) = await rules.LookupTypeAsync(query.ContentType, context, ct);
+            if (type is null)
+            {
+                ScreenRules.Add(result, "tiles", $"Tile '{tile.Name}': the saved query cannot run. {ScreenShape.Quote(problem, 300)}");
+                continue;
+            }
+
+            await JudgeRolesAsync(tile, (query, type), roles, carrier, result, context, ct);
         }
     }
 
@@ -54,7 +62,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
     }
 
     private async Task JudgeRolesAsync(
-        ScreenTile tile, QueryDefinition query, List<Role> roles, User carrier, ScreenChecked result,
+        ScreenTile tile, (QueryDefinition Query, ContentTypeDefinition Type) read, List<Role> roles, User carrier, ScreenChecked result,
         ScreenCheckContext context, CancellationToken ct)
     {
         foreach (var role in roles)
@@ -64,7 +72,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
                 return;
             }
 
-            if (await RefusalAsync(role, query, carrier, context, ct) is { } refusal)
+            if (await RefusalAsync(role, read, carrier, context, ct) is { } refusal)
             {
                 ScreenRules.Add(result, "tiles", $"Tile '{tile.Name}': the role '{role.Name}' cannot run the saved query. {refusal}");
             }
@@ -72,24 +80,20 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
     }
 
     /// <summary>Why the role cannot run the query, or null. Asked once for each role and query of a document.</summary>
-    private async Task<string?> RefusalAsync(Role role, QueryDefinition query, User carrier, ScreenCheckContext context, CancellationToken ct)
+    private async Task<string?> RefusalAsync(
+        Role role, (QueryDefinition Query, ContentTypeDefinition Type) read, User carrier, ScreenCheckContext context, CancellationToken ct)
     {
-        if (!context.Plans.TryGetValue((role.Id, query.Slug), out var refusal))
+        if (!context.Plans.TryGetValue((role.Id, read.Query.Slug), out var refusal))
         {
-            context.Plans[(role.Id, query.Slug)] = refusal = await PlanAsync(role, query, carrier, context, ct);
+            context.Plans[(role.Id, read.Query.Slug)] = refusal = await PlanAsync(role, read.Query, read.Type, carrier, context, ct);
         }
 
         return refusal;
     }
 
-    private async Task<string?> PlanAsync(Role role, QueryDefinition query, User carrier, ScreenCheckContext context, CancellationToken ct)
+    private async Task<string?> PlanAsync(
+        Role role, QueryDefinition query, ContentTypeDefinition type, User carrier, ScreenCheckContext context, CancellationToken ct)
     {
-        var (type, problem) = await rules.LookupTypeAsync(query.ContentType, context, ct);
-        if (type is null)
-        {
-            return ScreenShape.Quote(problem, 300);
-        }
-
         // A role with no Read rule on the type makes the plan read nothing, which may still plan cleanly.
         var reading = await rules.ReadingOfAsync(role, carrier, context, ct);
         if (!await ScreenRules.CanReadAsync(reading, type, carrier, ct))

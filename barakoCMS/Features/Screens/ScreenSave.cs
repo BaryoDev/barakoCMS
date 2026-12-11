@@ -16,6 +16,14 @@ internal static class ScreenSave
     public const string QueriesMessage =
         "Saving a dashboard needs the 'manage_queries' capability too, since a tile names a saved query.";
 
+    /// <summary>
+    /// A dashboard's check, made before the screens lock is taken. It only reads, and it is the costly part of a save (one plan for
+    /// each role and query), so the lock is held for the writes and not for it. Null for a list or form, whose check is cheap
+    /// and runs after the lock and the slug and count checks, in the order it always did.
+    /// </summary>
+    public static async Task<ScreenChecked?> CheckBeforeLockAsync(ScreenRules rules, ScreenBody body, User person, CancellationToken ct) =>
+        body.Kind == ScreenKinds.Dashboard ? await rules.CheckAsync(body, person, ct) : null;
+
     /// <summary>Whether the save is of a dashboard by a caller who does not hold <c>manage_queries</c>.</summary>
     public static async Task<bool> LacksQueriesAsync(HttpContext http, string? kind, CancellationToken ct) =>
         string.Equals(kind, ScreenKinds.Dashboard, StringComparison.Ordinal)

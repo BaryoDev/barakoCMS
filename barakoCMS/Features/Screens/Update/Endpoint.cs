@@ -36,6 +36,7 @@ internal sealed class Endpoint(
             return;
         }
 
+        var early = await ScreenSave.CheckBeforeLockAsync(rules, req, person, ct);
         await ScreenSave.LockAsync(session, ct);
 
         var screen = await session.Query<ScreenDefinition>().FirstOrDefaultAsync(s => s.Slug == req.Slug, ct);
@@ -45,7 +46,7 @@ internal sealed class Endpoint(
             return;
         }
 
-        var check = await rules.CheckAsync(req, person, ct);
+        var check = early ?? await rules.CheckAsync(req, person, ct);
         ValidationFailures.AddRange(ScreenSave.Failures(check));
         ThrowIfAnyErrors();
 
