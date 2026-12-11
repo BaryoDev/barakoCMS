@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Config;
+using barakoCMS.Features.Roles;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using Marten;
@@ -41,6 +42,9 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
 
     private User? person;
 
+    /// <summary>What the checks of one plan share between its screens.</summary>
+    private ScreenCheckContext shared = new();
+
     public string Section => SectionName;
 
     public int Order => 450;
@@ -60,11 +64,14 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         }
 
         var names = await ScreenReader.RoleNamesAsync(session, stored, ct);
+        var reachable = await RoleScope.ByNameAsync(session, tenant.Slug, ct);
         var documents = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var gaps = new List<string>();
         foreach (var screen in stored)
         {
-            var held = screen.RoleIds.Where(names.ContainsKey).Select(id => names[id]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            var held = screen.RoleIds.Where(names.ContainsKey).Select(id => WrittenAs(id, names[id], reachable)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            gaps.AddRange(screen.RoleIds.Where(names.ContainsKey).Where(id => WrittenAs(id, names[id], reachable) != names[id])
+                .Select(id => $"'{screen.Slug}': the role '{names[id]}' shares its name with another role this tenant reaches, so it is written as its id, which only this tenant can place."));
             var gone = screen.RoleIds.Count(id => !names.ContainsKey(id));
             if (held.Count == 0)
             {
@@ -83,10 +90,20 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         return new ConfigSectionExport { Documents = documents, Gaps = gaps };
     }
 
+    /// <summary>
+    /// How a role is written in a document: by name, unless an apply would find another role under that name
+    /// (a tenant role comes before a platform role of the same name), and then by its id.
+    /// </summary>
+    private static string WrittenAs(string id, string name, IReadOnlyDictionary<string, Role> reachable) =>
+        reachable.TryGetValue(name, out var found) && string.Equals(found.Id.ToString(), id, StringComparison.OrdinalIgnoreCase)
+            ? name
+            : id.ToLowerInvariant();
+
     public async Task<ConfigSectionPlan> PlanAsync(
         IReadOnlyDictionary<string, JsonElement> desired, ConfigCaller caller, CancellationToken ct)
     {
         planned.Clear();
+        shared = new ScreenCheckContext();
         if (desired.Count > ScreenLimits.ScreensPerTenant)
         {
             return new ConfigSectionPlan
@@ -104,7 +121,6 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
             return new ConfigSectionPlan { Section = Section, Refusals = [ScreenSave.PersonOnlyMessage] };
         }
 
-        await ScreenSave.LockAsync(session, ct);
         var stored = await StoredAsync(ct);
         var (valid, errors) = await CheckAllAsync(desired, carrier, ct);
         var live = (await ScreenReader.RoleNamesAsync(session, stored.Values, ct)).Keys;
@@ -120,9 +136,17 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
             return [ScreenSave.PersonOnlyMessage];
         }
 
+        // Taken here and not in the plan: a plan with nothing to write, or with errors, never gets this far,
+        // and the checks above hold nothing. The engine runs a plan that has changes as a write it rolls back,
+        // so that plan takes the lock too, until the run ends.
+        await ScreenSave.LockAsync(session, ct);
         var errors = new List<string>();
         var actor = caller.Principal ?? new ClaimsPrincipal();
         var stored = await StoredAsync(ct);
+        if (CountAfter(plan, stored) is var count && count > ScreenLimits.ScreensPerTenant)
+        {
+            return [$"A tenant holds at most {ScreenLimits.ScreensPerTenant} screens, and this document would leave {count}."];
+        }
 
         foreach (var change in plan.Changes)
         {
@@ -140,6 +164,25 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         return errors;
     }
 
+    /// <summary>How many screens the tenant holds once the plan is written, counted again under the lock.</summary>
+    private static int CountAfter(ConfigSectionPlan plan, Dictionary<string, ScreenDefinition> stored)
+    {
+        var keys = new HashSet<string>(stored.Keys, StringComparer.Ordinal);
+        foreach (var change in plan.Changes)
+        {
+            if (change.Desired is null)
+            {
+                keys.Remove(change.Key);
+            }
+            else
+            {
+                keys.Add(change.Key);
+            }
+        }
+
+        return keys.Count;
+    }
+
     private async Task<User?> PersonOfAsync(ClaimsPrincipal? principal, CancellationToken ct) =>
         person ??= principal is null ? null : await ScreenSave.PersonAsync(session, principal, ct);
 
@@ -148,7 +191,8 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
 
     /// <summary>
     /// Every screen of the document read and checked, in key order. The screens that pass, and the errors
-    /// of the ones that do not: at most <see cref="MaxErrors"/>, with a last line counting what is left.
+    /// of the ones that do not: <see cref="MaxErrors"/> at most, then up to two lines that count the errors
+    /// and the screens left out, so a list holds at most <see cref="MaxErrors"/> plus 2 lines.
     /// </summary>
     private async Task<(List<string> Valid, List<string> Errors)> CheckAllAsync(
         IReadOnlyDictionary<string, JsonElement> desired, User? carrier, CancellationToken ct)
@@ -201,7 +245,7 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
             found.AddRange(ShapeErrors(key, body).Select(e => Line(key, e.Property, e.Message)));
             if (found.Count == 0)
             {
-                var check = await rules.CheckAsync(body, carrier, ct);
+                var check = await rules.CheckAsync(body, carrier, ct, shared);
                 found.AddRange(check.Errors.Select(e => Line(key, e.Property, e.Message)));
                 if (check.Ok)
                 {
