@@ -15,11 +15,13 @@ namespace barakoCMS.Features.Config.Test;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 404 when <c>Config:Tests:Enabled</c> is off. 400 when the document is not one, a section fails, a case named in
-/// <c>only</c> is missing, or more cases would run than a call allows. 403 when the caller lacks run_workflows or the
-/// capability a section of the document asks for. 409 when a test run for the tenant, or as many as the deployment
-/// allows, is going already. 503 when this server cannot promise the run is captured and cleaned. A case that fails is a
-/// 200 with the failure in the answer.
+/// 404 when <c>Config:Tests:Enabled</c> is off, before anything about the body is judged. 400 when the document is not
+/// one, a section of it fails to apply, a case named in <c>only</c> is missing, or more cases would run than a call
+/// allows. The case checks run before a run is admitted, so a refused call takes no place and makes no scratch tenant.
+/// 403 when the caller lacks run_workflows or the capability a section of the document asks for. 409 when a test run for
+/// the tenant, or as many as the deployment allows, is going already. 503 when this server cannot promise the run is
+/// captured and cleaned, or fails while it applies the configuration, which is not the caller's document being wrong.
+/// A case that fails is a 200 with the failure in the answer.
 /// </para>
 /// <para>
 /// The caller is ManageConfig at the gate. In the handler it also needs run_workflows, since the cases run the tenant's
@@ -36,12 +38,18 @@ internal sealed class Endpoint(
     IDocumentSession session,
     ILogger<Endpoint> logger) : Endpoint<Request, Response>
 {
+    /// <summary>How long the audit entry of a run may take to write once the run has ended.</summary>
+    private static readonly TimeSpan AuditBudget = TimeSpan.FromSeconds(10);
+
     public override void Configure()
     {
         Post("/api/config/test");
         Definition.RequireCapability(SystemCapabilities.ManageConfig, CapabilityGate.AdminLegacyRoles);
         Claims("UserId");
         Options(x => x.RequireRateLimiting(RateLimitSetup.ConfigTestPolicy));
+
+        // Left to the handler, so a route that is off answers 404 whatever the body is.
+        DontThrowIfValidationFails();
     }
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
@@ -49,6 +57,12 @@ internal sealed class Endpoint(
         if (!options.Enabled)
         {
             await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        if (ValidationFailures.Count > 0)
+        {
+            await Send.ErrorsAsync(400, ct);
             return;
         }
 
@@ -85,8 +99,16 @@ internal sealed class Endpoint(
     {
         var real = await engine.ReadAsync(caller, null, ct);
         var (overlay, notes) = ConfigTestOverlay.Build(real, parsed, engine.Providers);
-        _ = Guid.TryParse(User.FindFirst("UserId")?.Value, out var userId);
 
+        // Judged on the keys of the cases alone, so a call that is refused for them makes no scratch tenant and takes no place.
+        ConfigTestChoice.Choose(ConfigTestChoice.KeysIn(overlay), req.Only, options, out var refused, out var omitted);
+        if (refused.Count > 0)
+        {
+            await Send.ResponseAsync(new Response { Errors = refused, ErrorsOmitted = omitted, Notes = notes }, 400, ct);
+            return;
+        }
+
+        _ = Guid.TryParse(User.FindFirst("UserId")?.Value, out var userId);
         var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, req.Only, ct);
         if (outcome.Admission != Infrastructure.Multitenancy.ScratchAdmission.Admitted)
         {
@@ -94,9 +116,15 @@ internal sealed class Endpoint(
             return;
         }
 
-        var response = outcome.Response ?? new Response { Errors = [.. outcome.Errors] };
+        if (outcome.Fault)
+        {
+            await Refuse(503, "The test could not be run, because this server failed while it applied the configuration. The server log says why.", ct);
+            return;
+        }
+
+        var response = outcome.Response ?? new Response { Errors = [.. outcome.Errors], ErrorsOmitted = outcome.ErrorsOmitted };
         response.Notes.InsertRange(0, notes);
-        await RecordAsync(response, userId, ct);
+        await RecordAsync(response, userId);
         await Send.ResponseAsync(response, outcome.Response is null ? 400 : 200, ct);
     }
 
@@ -120,9 +148,13 @@ internal sealed class Endpoint(
     private Task Refuse(int status, string message, CancellationToken ct) =>
         Send.ResponseAsync(new Response { Errors = [message] }, status, ct);
 
-    /// <summary>The one audit entry of a test: who ran it and how many cases, and nothing a case said.</summary>
-    private async Task RecordAsync(Response response, Guid userId, CancellationToken ct)
+    /// <summary>
+    /// The one audit entry of a test: who ran it and how many cases, and nothing a case said. Written under a token of its
+    /// own, with a short bound, so a client that went away while the run was going does not lose the entry of a run that happened.
+    /// </summary>
+    private async Task RecordAsync(Response response, Guid userId)
     {
+        using var budget = new CancellationTokenSource(AuditBudget);
         await AuditLog.RecordAsync(session, tenant.Slug, "config.tested", userId == Guid.Empty ? null : userId, User.FindFirst("Username")?.Value,
             metadata: new Dictionary<string, object>
             {
@@ -131,7 +163,7 @@ internal sealed class Endpoint(
                 ["failed"] = response.Failed,
                 ["notRun"] = response.NotRun,
                 ["passed"] = response.Passed,
-            }, ct: ct);
-        await session.SaveChangesAsync(ct);
+            }, ct: budget.Token);
+        await session.SaveChangesAsync(budget.Token);
     }
 }

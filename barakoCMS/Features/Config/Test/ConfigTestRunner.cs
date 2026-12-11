@@ -5,6 +5,7 @@ using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Numbering;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -18,7 +19,10 @@ namespace barakoCMS.Features.Config.Test;
 /// <param name="Reason">Why a scratch tenant was not made, for the log and never for the caller.</param>
 /// <param name="Response">The answer, when the run reached the cases.</param>
 /// <param name="Errors">Why nothing ran, when the document or the cases are refused.</param>
-internal sealed record ConfigTestOutcome(ScratchAdmission Admission, string? Reason, Response? Response, IReadOnlyList<string> Errors);
+/// <param name="ErrorsOmitted">Errors beyond the ones listed.</param>
+/// <param name="Fault">True when the server could not apply the configuration, which is not the caller's document being wrong.</param>
+internal sealed record ConfigTestOutcome(
+    ScratchAdmission Admission, string? Reason, Response? Response, IReadOnlyList<string> Errors, int ErrorsOmitted = 0, bool Fault = false);
 
 /// <summary>
 /// Runs the stored test cases of a configuration in a scratch tenant: applies the overlay, fires each case's event,
@@ -47,12 +51,18 @@ internal sealed class ConfigTestRunner(
 
     private const int MaxStepsPerRun = 20;
 
-    private const int MaxErrors = 20;
-
     private const int Shown = 500;
+
+    private const int MaxRefusals = 10;
+
+    /// <summary>Tests only: runs in the scratch tenant just before the overlay is applied. What it throws is a fault of the server.</summary>
+    internal Func<ScratchScope, CancellationToken, Task>? BeforeOverlay { get; set; }
 
     /// <summary>Tests only: runs once the overlay is applied, before the first case.</summary>
     internal Func<ScratchScope, CancellationToken, Task>? AfterOverlay { get; set; }
+
+    /// <summary>Tests only: runs with the case's key once a case has ended and what it made has been removed.</summary>
+    internal Func<ScratchScope, string, CancellationToken, Task>? AfterCase { get; set; }
 
     /// <summary>Tests only: runs with the scratch slug once a run has ended and its tenant has been removed, however it ended.</summary>
     internal Action<string>? Ended { get; set; }
@@ -100,9 +110,14 @@ internal sealed class ConfigTestRunner(
         ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, CancellationToken ct)
     {
         var applied = await ApplyAsync(scope, overlay, ct);
-        if (applied.Count > 0)
+        if (applied.Fault)
         {
-            return new ConfigTestOutcome(ScratchAdmission.Admitted, null, null, applied);
+            return new ConfigTestOutcome(ScratchAdmission.Admitted, null, null, [], Fault: true);
+        }
+
+        if (applied.Errors.Count > 0)
+        {
+            return new ConfigTestOutcome(ScratchAdmission.Admitted, null, null, applied.Errors, applied.Omitted);
         }
 
         if (AfterOverlay is { } hook)
@@ -112,70 +127,62 @@ internal sealed class ConfigTestRunner(
 
         var session = scope.Services.GetRequiredService<IDocumentSession>();
         var stored = (await session.Query<ConfigTestCase>().ToListAsync(ct)).OrderBy(c => c.Key, StringComparer.Ordinal).ToList();
-        var chosen = Choose(stored, only, out var errors);
+        var keys = ConfigTestChoice.Choose([.. stored.Select(c => c.Key)], only, options, out var errors, out var omitted).ToHashSet(StringComparer.Ordinal);
         if (errors.Count > 0)
         {
-            return new ConfigTestOutcome(ScratchAdmission.Admitted, null, null, errors);
+            return new ConfigTestOutcome(ScratchAdmission.Admitted, null, null, errors, omitted);
         }
 
         var response = new Response();
-        if (chosen.Count == 0)
+        if (keys.Count == 0)
         {
             response.Passed = true;
             response.Notes.Add("There are no test cases to run.");
             return new ConfigTestOutcome(ScratchAdmission.Admitted, null, response, []);
         }
 
-        await RunCasesAsync(scope, chosen, response, ct);
+        await RunCasesAsync(scope, [.. stored.Where(c => keys.Contains(c.Key))], response, ct);
         return new ConfigTestOutcome(ScratchAdmission.Admitted, null, response, []);
     }
 
-    /// <summary>Applies the overlay as the host. Returns why it could not be, or an empty list.</summary>
-    private async Task<IReadOnlyList<string>> ApplyAsync(ScratchScope scope, JsonElement overlay, CancellationToken ct)
+    /// <summary>What applying the overlay left to say: why it did not apply, how many reasons were left out, or that the server failed.</summary>
+    private sealed record Applied(IReadOnlyList<string> Errors, int Omitted, bool Fault);
+
+    /// <summary>
+    /// Applies the overlay as the host. A document that does not apply is the caller's, and its reasons come back. An
+    /// exception is not: it is a fault of the server or of what the tenant stores, and comes back as a fault.
+    /// </summary>
+    private async Task<Applied> ApplyAsync(ScratchScope scope, JsonElement overlay, CancellationToken ct)
     {
         ConfigRunResult applied;
         try
         {
+            if (BeforeOverlay is { } before)
+            {
+                await before(scope, ct);
+            }
+
             applied = await scope.Services.GetRequiredService<ConfigEngine>().ApplyOverlayAsync(overlay, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning("Applying the configuration of a test failed with {ExceptionType}", ex.GetType().Name);
-            return ["The configuration could not be applied in a test run."];
+            return new Applied([], 0, true);
         }
 
         if (applied.StatusCode == 200 && applied.Response.Applied)
         {
-            return [];
+            return new Applied([], 0, false);
         }
 
         var response = applied.Response;
         var reasons = response.Errors.Concat(response.Refusals)
             .Concat(response.Sections.SelectMany(s => s.Errors.Concat(s.Refusals).Concat(s.Conflicts).Select(e => $"{s.Section}: {e}")))
             .Select(e => ConfigTestText.Clean(e, Shown)!)
-            .Take(MaxErrors)
             .ToList();
-        return reasons.Count > 0 ? reasons : ["The configuration could not be applied in a test run."];
-    }
-
-    private List<ConfigTestCase> Choose(List<ConfigTestCase> stored, IReadOnlyList<string>? only, out List<string> errors)
-    {
-        errors = [];
-        var chosen = stored;
-        if (only is not null)
-        {
-            var keys = stored.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
-            errors.AddRange(only.Distinct(StringComparer.Ordinal).Where(k => !keys.Contains(k)).Take(MaxErrors)
-                .Select(k => $"only names the case '{ConfigTestText.Clean(k, 60)}', and neither the document nor the tenant has it."));
-            chosen = stored.Where(c => only.Contains(c.Key, StringComparer.Ordinal)).ToList();
-        }
-
-        if (chosen.Count > options.MaxCasesPerRun)
-        {
-            errors.Add($"{chosen.Count} cases is more than one call runs ({options.MaxCasesPerRun}). Name some of them in only.");
-        }
-
-        return chosen;
+        return reasons.Count == 0
+            ? new Applied(["The configuration could not be applied in a test run."], 0, false)
+            : new Applied([.. reasons.Take(ConfigTestChoice.MaxErrors)], Math.Max(0, reasons.Count - ConfigTestChoice.MaxErrors), false);
     }
 
     private async Task RunCasesAsync(ScratchScope scope, List<ConfigTestCase> cases, Response response, CancellationToken ct)
@@ -186,23 +193,30 @@ internal sealed class ConfigTestRunner(
         using var runner = new WorkflowRunner(
             root, root.GetRequiredService<ILogger<WorkflowRunner>>(), root.GetRequiredService<IConfiguration>(), root.GetRequiredService<WorkflowMetrics>());
         var cancelled = false;
-        foreach (var stored in cases)
+        try
         {
-            if (cancelled)
+            foreach (var stored in cases)
             {
-                response.Cases.Add(NotRun(stored.Key, "The run was stopped before this case."));
-                continue;
-            }
+                if (cancelled)
+                {
+                    response.Cases.Add(NotRun(stored.Key, "The run was stopped before this case."));
+                    continue;
+                }
 
-            try
-            {
-                response.Cases.Add(await RunCaseAsync(scope, stored, capture, runner, ct));
+                try
+                {
+                    response.Cases.Add(await RunCaseAsync(scope, stored, capture, runner, ct));
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    response.Cases.Add(NotRun(stored.Key, "The run was stopped before this case finished: the request ended or the run's time ran out."));
+                }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                cancelled = true;
-                response.Cases.Add(NotRun(stored.Key, "The run was stopped before this case finished."));
-            }
+        }
+        finally
+        {
+            ForgetNumberBlocks(scope);
         }
 
         response.Ran = response.Cases.Count(c => !c.NotRun);
@@ -229,7 +243,7 @@ internal sealed class ConfigTestRunner(
         {
             await FireAsync(scope, stored.Body, capture, runner, result, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning("A configuration test case ended with {ExceptionType}", ex.GetType().Name);
             result.Failures.Add(new CaseFailure("case", "the case to run", $"it ended with {ex.GetType().Name}"));
@@ -239,10 +253,15 @@ internal sealed class ConfigTestRunner(
         {
             await ForgetAsync(scope, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning("Clearing a configuration test case ended with {ExceptionType}", ex.GetType().Name);
             result.Failures.Add(new CaseFailure("case", "the case cleared", $"clearing it ended with {ex.GetType().Name}"));
+        }
+
+        if (AfterCase is { } hook)
+        {
+            await hook(scope, stored.Key, ct);
         }
 
         result.Passed = result.Failures.Count == 0 && !result.Truncated;
@@ -265,10 +284,10 @@ internal sealed class ConfigTestRunner(
             return;
         }
 
-        var created = await SaveEntryAsync(scope, type, body.When.Data, ct);
+        var (created, refusals) = await SaveEntryAsync(scope, type, body.When.Data, ct);
         if (created is null)
         {
-            result.Failures.Add(new CaseFailure("when", "the entry saved", "the save was refused"));
+            result.Failures.Add(new CaseFailure("when", "the entry saved", RefusalText(refusals)));
             return;
         }
 
@@ -277,6 +296,12 @@ internal sealed class ConfigTestRunner(
         await scope.Services.GetRequiredService<IWorkflowRunQueue>().EnqueueAsync(created, WorkflowEvents.Created, sequence, ct);
 
         var drain = await runner.DrainAsync(scope.Slug, new WorkflowDrainLimits { MaxAttempts = options.MaxActionsPerCase, Deadline = options.CaseTimeout }, ct);
+        if (drain.Stopped == DrainStop.Cancelled)
+        {
+            // Only the caller's token ends a drain as Cancelled. The case is not reported on: the run was stopped.
+            throw new OperationCanceledException(ct);
+        }
+
         if (drain.Stopped is DrainStop.AttemptCap or DrainStop.Deadline or DrainStop.Held)
         {
             result.Truncated = drain.Stopped == DrainStop.AttemptCap;
@@ -286,8 +311,9 @@ internal sealed class ConfigTestRunner(
         await ReportAsync(scope, body, capture, result, ct);
     }
 
-    /// <summary>Saves the entry as the system actor, through the checks a save faces. Null when they refuse it.</summary>
-    private async Task<barakoCMS.Models.Content?> SaveEntryAsync(ScratchScope scope, string type, Dictionary<string, object>? data, CancellationToken ct)
+    /// <summary>Saves the entry as the system actor, through the checks a save faces. No entry, and why, when they refuse it.</summary>
+    private async Task<(barakoCMS.Models.Content? Created, IReadOnlyList<string> Refusals)> SaveEntryAsync(
+        ScratchScope scope, string type, Dictionary<string, object>? data, CancellationToken ct)
     {
         var request = new ContentCreateRequest
         {
@@ -297,15 +323,21 @@ internal sealed class ConfigTestRunner(
         var creator = scope.Services.GetRequiredService<IContentCreator>();
         var session = scope.Services.GetRequiredService<IDocumentSession>();
         var caller = new DefaultHttpContext { User = ScheduledRunIdentity.PrincipalOf(null) };
-        if ((await creator.CheckAsync(request, Guid.Empty, caller, batch: null, ct)).Count > 0)
+        var refusals = await creator.CheckAsync(request, Guid.Empty, caller, batch: null, ct);
+        if (refusals.Count > 0)
         {
-            return null;
+            return (null, refusals);
         }
 
         var created = await creator.StageAsync(request, Guid.Empty, batch: null, ct);
         await session.SaveChangesAsync(ct);
-        return created;
+        return (created, []);
     }
+
+    /// <summary>Why a save was refused, in the checks' own words, cleaned and cut, with how many were left out.</summary>
+    private static string RefusalText(IReadOnlyList<string> refusals) =>
+        "the save was refused: " + string.Join(" ", refusals.Take(MaxRefusals).Select(r => ConfigTestText.Clean(r, 200)))
+        + (refusals.Count > MaxRefusals ? $" And {refusals.Count - MaxRefusals} more." : string.Empty);
 
     /// <summary>The values as a request body would carry them, so a save sees what an API call makes.</summary>
     private static Dictionary<string, object> Normalised(Dictionary<string, object>? data) =>
@@ -375,15 +407,31 @@ internal sealed class ConfigTestRunner(
         ConfigTestText.Clean(run.WorkflowName, 100) ?? string.Empty,
         run.Status.ToString(),
         [.. run.Actions.OrderBy(a => a.Ordinal).Take(MaxStepsPerRun).Select(a => new StepResult(
-            ConfigTestText.Clean(a.ActionType, 100) ?? string.Empty, a.Status.ToString(), a.SkippedInTest, ConfigTestText.Clean(a.Error, Shown)))]);
+            ConfigTestText.Clean(a.ActionType, 100) ?? string.Empty, a.Status.ToString(), a.SkippedInTest, ConfigTestText.Clean(a.Error, Shown)))],
+        Math.Max(0, run.Actions.Count - MaxStepsPerRun));
 
-    /// <summary>Removes the entries and runs a case made, so the next case starts from the configuration alone.</summary>
-    private static async Task ForgetAsync(ScratchScope scope, CancellationToken ct)
+    /// <summary>
+    /// Removes what a case made, so the next case starts from the configuration alone: its entries and runs, and the
+    /// numbers it took (the counter rows, and the block of numbers this instance holds in memory). Only ever for a
+    /// scratch tenant, since the deletes name no tenant of their own.
+    /// </summary>
+    private async Task ForgetAsync(ScratchScope scope, CancellationToken ct)
     {
         var session = scope.Services.GetRequiredService<IDocumentSession>();
+        if (!ScratchTenants.IsScratch(scope.Slug) || !ScratchTenants.IsScratch(TenantScopes.SlugFor(session.TenantId)))
+        {
+            throw new InvalidOperationException("Only a scratch tenant is cleared between cases.");
+        }
+
         session.EjectAllPendingChanges();
         session.DeleteWhere<barakoCMS.Models.Content>(_ => true);
         session.DeleteWhere<WorkflowRun>(_ => true);
+        session.QueueSqlCommand($"delete from {session.DocumentStore.Options.DatabaseSchemaName}.{NumberCounterTable.Name} where tenant_id = ?", session.TenantId);
         await session.SaveChangesAsync(ct);
+        ForgetNumberBlocks(scope);
     }
+
+    /// <summary>Drops the numbers this instance holds ready for the scratch tenant, so the next one comes from the counter.</summary>
+    private void ForgetNumberBlocks(ScratchScope scope) =>
+        root.GetRequiredService<HiLoNumberAllocator>().Forget(scope.Services.GetRequiredService<IDocumentSession>().TenantId);
 }

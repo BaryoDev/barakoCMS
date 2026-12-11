@@ -52,6 +52,10 @@ internal sealed class Response
     /// <summary>Why nothing ran: the document or a case is refused, or an <c>only</c> name has no case.</summary>
     public List<string> Errors { get; set; } = [];
 
+    /// <summary>Errors beyond the first 20, which are not listed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ErrorsOmitted { get; set; }
+
     /// <summary>What this caller may not do that the run needs.</summary>
     public List<string> Refusals { get; set; } = [];
 
@@ -113,7 +117,13 @@ internal sealed record CapturedEmail(string? To, string? Subject, string? Body, 
 
 internal sealed record CapturedSms(string? To, string? Message);
 
-internal sealed record RunResult(string Workflow, string Status, List<StepResult> Actions);
+/// <param name="Workflow">The workflow's name.</param>
+/// <param name="Status">How the run ended.</param>
+/// <param name="Actions">The first 20 steps of the run.</param>
+/// <param name="StepsOmitted">Steps beyond the first 20, which are not listed.</param>
+internal sealed record RunResult(
+    string Workflow, string Status, List<StepResult> Actions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int StepsOmitted = 0);
 
 /// <param name="Type">The action's type.</param>
 /// <param name="Status">How the step ended.</param>
