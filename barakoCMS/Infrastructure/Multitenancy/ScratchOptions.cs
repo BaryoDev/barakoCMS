@@ -34,8 +34,8 @@ internal sealed record ScratchOptions(
 
     public static ScratchOptions From(IConfiguration configuration)
     {
-        var maxRunning = Read(configuration, MaxRunningKey, 1, 1, MaxRunningLimit);
-        var batch = Read(configuration, JanitorBatchKey, Math.Max(5, maxRunning), 1, JanitorBatchLimit);
+        var maxRunning = Within(MaxRunningKey, configuration.GetValue(MaxRunningKey, 1), 1, MaxRunningLimit);
+        var batch = Within(JanitorBatchKey, configuration.GetValue(JanitorBatchKey, Math.Max(5, maxRunning)), 1, JanitorBatchLimit);
 
         // A pass that cleans fewer rows than the ledger can hold could leave a row waiting behind a stuck one for good.
         if (batch < maxRunning)
@@ -46,15 +46,16 @@ internal sealed record ScratchOptions(
 
         return new(
             maxRunning,
-            TimeSpan.FromSeconds(Read(configuration, RunTimeoutSecondsKey, 120, 1, RunTimeoutSecondsLimit)),
-            TimeSpan.FromSeconds(Read(configuration, JanitorSecondsKey, 60, JanitorSecondsLeast, JanitorSecondsLimit)),
+            TimeSpan.FromSeconds(Within(RunTimeoutSecondsKey, configuration.GetValue(RunTimeoutSecondsKey, 120), 1, RunTimeoutSecondsLimit)),
+            TimeSpan.FromSeconds(Within(
+                JanitorSecondsKey, configuration.GetValue(JanitorSecondsKey, 60), JanitorSecondsLeast, JanitorSecondsLimit)),
             batch,
-            Read(configuration, StuckAfterPassesKey, StuckAfterPassesDefault, 1, StuckAfterPassesLimit));
+            Within(StuckAfterPassesKey, configuration.GetValue(StuckAfterPassesKey, StuckAfterPassesDefault), 1, StuckAfterPassesLimit));
     }
 
-    private static int Read(IConfiguration configuration, string key, int fallback, int least, int most)
+    /// <summary>The value, or a throw naming <paramref name="key"/> when it is outside its bound. The caller reads the key by its constant, so the settings page check can see it.</summary>
+    private static int Within(string key, int value, int least, int most)
     {
-        var value = configuration.GetValue(key, fallback);
         if (value < least || value > most)
         {
             throw new InvalidOperationException($"{key} must be between {least} and {most}, and is {value}.");
