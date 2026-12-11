@@ -61,6 +61,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private readonly WorkflowTriggerRegistry _triggers;
     private readonly WorkflowExecutors _executors;
     private readonly IReadOnlyList<IWorkflowWaitTrigger> _waitTriggers;
+    private readonly bool _linksOn;
+    private readonly TimeSpan _linkLifetime;
 
     /// <summary>The validator the host builds, which also accepts the triggers modules registered.</summary>
     /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the one core ships.</param>
@@ -68,7 +70,10 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         IWorkflowPluginRegistry pluginRegistry, IQuerySession session, IConfiguration? configuration, WorkflowTriggerRegistry triggers,
         WorkflowExecutors executors, IEnumerable<IWorkflowWaitTrigger>? waitTriggers = null)
     {
-        _waitTriggers = waitTriggers?.ToList() ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session)];
+        _waitTriggers = waitTriggers?.ToList()
+            ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session), new ActionLinkWaitTrigger(session)];
+        _linksOn = ActionLinkTokenIssuer.IsSet(configuration);
+        _linkLifetime = ActionLinkTokenIssuer.LifetimeIn(configuration);
         _executors = executors;
         _pluginRegistry = pluginRegistry;
         _session = session;
@@ -258,6 +263,42 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         }
 
         AddOutputWarnings(workflow.Actions, result, _pluginRegistry);
+        AddLinkWaitWarnings(workflow, result);
+    }
+
+    /// <summary>
+    /// Warns about a Wait on ActionLink when links are off here, and when its timeout is longer than a link
+    /// lives. Warnings and not errors: the setting can differ between where a workflow is written and where
+    /// it runs, and a link that lapses leaves the run waiting for its deadline, which is a choice.
+    /// </summary>
+    private void AddLinkWaitWarnings(WorkflowDefinition workflow, WorkflowValidationResult result)
+    {
+        for (var i = 0; i < workflow.Actions.Count; i++)
+        {
+            var action = workflow.Actions[i];
+            if (action?.Type != "Wait" || action.Parameters is null
+                || action.Parameters.GetValueOrDefault("Until")?.Trim() != ActionLinkWaitTrigger.KindName)
+            {
+                continue;
+            }
+
+            var field = $"actions[{i}].parameters.Until";
+            if (!_linksOn && !TryAddWarning(result, field,
+                    "Action links are not turned on here (Workflows:ActionLinks:Enabled), so a run that reaches this step fails. "
+                    + "The setting can differ where the workflow runs."))
+            {
+                return;
+            }
+
+            if (WorkflowWaitLimits.TryParseTimeout(action.Parameters.GetValueOrDefault("Timeout"), out var timeout, out _)
+                && timeout > _linkLifetime
+                && !TryAddWarning(result, field,
+                    $"Timeout is longer than the {_linkLifetime.TotalHours:0} hours a link lives (Workflows:ActionLinks:ExpiryHours). "
+                    + "A link that lapses is not told to the step, which then waits for its deadline."))
+            {
+                return;
+            }
+        }
     }
 
     /// <summary>
@@ -1273,7 +1314,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// A workflow started only by a clock has no entry. A Wait on EntryState or EntryField with no Target would
+    /// A workflow started only by a clock has no entry. A Wait on EntryState, EntryField or ActionLink with no Target would
     /// park on nothing and wait to its deadline, so it is refused here. A workflow with another event
     /// as well is left to the run, which refuses it for a run that has no entry.
     /// </summary>
@@ -1289,7 +1330,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
             var target = action.Parameters.GetValueOrDefault("Target");
             var until = action.Parameters.GetValueOrDefault("Until")?.Trim();
-            if (until is EntryStateWaitTrigger.KindName or EntryFieldWaitTrigger.KindName
+            if (until is EntryStateWaitTrigger.KindName or EntryFieldWaitTrigger.KindName or ActionLinkWaitTrigger.KindName
                 && (string.IsNullOrWhiteSpace(target) || string.Equals(target.Trim(), "subject", StringComparison.OrdinalIgnoreCase)))
             {
                 result.Errors.Add(new ValidationError

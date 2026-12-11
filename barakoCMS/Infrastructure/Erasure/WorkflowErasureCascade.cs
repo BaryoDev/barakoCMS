@@ -8,14 +8,16 @@ namespace barakoCMS.Infrastructure.Erasure;
 
 /// <summary>
 /// Removes what workflows copied out of an erased entry: its outbox messages, the captured
-/// outputs and error text on its runs, and the baseline of any run waiting on one of its fields.
+/// outputs and error text on its runs, the baseline of any run waiting on one of its fields or for one
+/// of its links, and the marks of its confirmed links.
 /// </summary>
 /// <remarks>
 /// An outbox message body is the exact JSON that was or would be sent, so the row goes, and a
 /// pending one cannot send afterwards. A run stays as history with its values blanked, and so do the
-/// response bodies of its webhook deliveries. A baseline is a hash of the entry's data, so it goes from
-/// the runs of the entry and from the runs of other entries that wait on one of its fields, whether
-/// they are parked on it or resumed and waiting to be called again. Execution
+/// response bodies of its webhook deliveries. A baseline is a hash of the entry's data or, for a link, the
+/// start of a run, so it goes from the runs of the entry and from the runs of other entries that wait on
+/// one of its fields or links, whether they are parked on it or resumed and waiting to be called again.
+/// A run keeps the key of its wait, as it does for a field, and a wait on an erased entry is never met. Execution
 /// logs and missed triggers hold only ids and event names and are left alone.
 /// </remarks>
 internal sealed class WorkflowErasureCascade : IContentErasureCascade
@@ -29,6 +31,10 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
     public async Task QueueAsync(IDocumentSession session, Guid contentId, string contentType, CancellationToken ct)
     {
         session.DeleteWhere<OutboxMessage>(m => m.ContentId == contentId);
+
+        // A confirmed link's mark names the entry. The link cannot be used once the entry is gone, so the
+        // mark's work as a replay guard is over.
+        session.DeleteWhere<ActionLinkUse>(u => u.ContentId == contentId);
 
         var runs = await RunsOfAsync(session, contentId, ct);
         foreach (var run in runs)
@@ -80,7 +86,9 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
     private static async Task<List<WorkflowRun>> RunsOfAsync(IDocumentSession session, Guid contentId, CancellationToken ct)
     {
         var fieldKey = barakoCMS.Features.Workflows.EntryFieldWaitTrigger.KeyOf(contentId);
-        var waitsOn = JsonSerializer.Serialize(new[] { new { Wait = new { Key = fieldKey } } });
+        var linkKey = barakoCMS.Features.Workflows.ActionLinkWaitTrigger.KeyOf(contentId);
+        var waitsOnField = JsonSerializer.Serialize(new[] { new { Wait = new { Key = fieldKey } } });
+        var waitsOnLink = JsonSerializer.Serialize(new[] { new { Wait = new { Key = linkKey } } });
 
         // A run resumed and waiting to be called again has no parked key, and its wait still holds the
         // baseline until the step ends, which can be hours when a timeout branch keeps failing. So a run
@@ -92,8 +100,9 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
         while (true)
         {
             var page = await session.Query<WorkflowRun>()
-                .Where(r => r.ContentId == contentId || r.ParkedKey == fieldKey
-                    || ((r.Status == RunStatus.Pending || r.Status == RunStatus.Running) && r.MatchesSql(WaitsOnSql, waitsOn)))
+                .Where(r => r.ContentId == contentId || r.ParkedKey == fieldKey || r.ParkedKey == linkKey
+                    || ((r.Status == RunStatus.Pending || r.Status == RunStatus.Running)
+                        && (r.MatchesSql(WaitsOnSql, waitsOnField) || r.MatchesSql(WaitsOnSql, waitsOnLink))))
                 .Where(r => r.MatchesSql("d.id > ?", after))
                 .OrderBy(r => r.Id)
                 .Take(Page)
