@@ -6,6 +6,7 @@ using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.WorkflowRuns;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Capture;
+using barakoCMS.Infrastructure.Http;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using barakoCMS.Modules;
@@ -127,7 +128,24 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         }
     }
 
-    private WebApplicationFactory<Program> HostWith(Calls calls, RecordingEmailProvider? mail = null)
+    private sealed class HttpProbe(IHttpClientFactory clients, Calls calls) : IWorkflowAction
+    {
+        public string Type => "ProbeHttp";
+
+        public bool HonoursIdempotencyKey => true;
+
+        public bool SafeInConfigTest => true;
+
+        public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+        {
+            calls.Add("http");
+            using var response = await clients.CreateClient(HttpClientNames.ExternalApi)
+                .PostAsync("https://drain.example.test/in?token=SECRET", new StringContent("{}"), ct);
+            return WorkflowActionResult.Success();
+        }
+    }
+
+    private WebApplicationFactory<Program> HostWith(Calls calls, RecordingEmailProvider? mail = null, OutboundCaptureHandlerTests.Transport? transport = null)
     {
         var host = _fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
@@ -140,6 +158,12 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
             if (mail is not null)
             {
                 services.AddScoped<IEmailService>(_ => mail);
+            }
+
+            if (transport is not null)
+            {
+                services.AddScoped<IWorkflowAction>(sp => new HttpProbe(sp.GetRequiredService<IHttpClientFactory>(), calls));
+                services.AddHttpClient(HttpClientNames.ExternalApi).ConfigurePrimaryHttpMessageHandler(() => transport);
             }
 
             OutboundCaptureSwap.Add(services);
@@ -686,5 +710,108 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         undo.CompletedAt.Should().NotBeNull();
         run.Compensation.Should().Be(RunCompensation.Incomplete);
         ShouldBeStoredAndServedAsOnMaster(run);
+    }
+
+    private static readonly WorkflowDrainLimits Roomy = new() { Deadline = WorkflowDrainLimits.DeadlineCeiling };
+
+    [Fact]
+    public async Task A_drain_of_a_scratch_tenant_runs_an_action_that_opted_in_skips_one_that_did_not_and_counts_every_attempt()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var slug = NewScratch();
+        var id = await SeedAsync(slug, Safe, Unsafe, Safe);
+        WorkflowDrainResult result = null!;
+
+        await _fixture.WithWorkflowRunnersPausedAsync(async () => result = await RunnerOf(host).DrainAsync(slug, Roomy, Ct), Ct);
+
+        calls.Seen.Should().Equal(Safe, Safe);
+        var run = await LoadAsync(slug, id);
+        run.Actions.Select(a => a.Status).Should().Equal(AttemptStatus.Succeeded, AttemptStatus.Skipped, AttemptStatus.Succeeded);
+        run.Actions[1].SkippedInTest.Should().BeTrue();
+        run.Actions[1].Error.Should().Contain(Unsafe);
+        run.Status.Should().Be(RunStatus.Succeeded);
+        result.Attempts.Should().Be(3, "the skipped step is an attempt the drain made, and it went on to the step after it");
+        result.Stopped.Should().Be(DrainStop.Idle);
+    }
+
+    [Fact]
+    public async Task A_drain_of_a_real_tenant_run_runs_an_action_that_has_not_opted_in()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var tenant = NewReal();
+        var id = await SeedAsync(tenant, Unsafe);
+
+        await _fixture.WithWorkflowRunnersPausedAsync(async () => await RunnerOf(host).DrainAsync(tenant, Roomy, Ct), Ct);
+
+        calls.Seen.Should().Equal(Unsafe);
+        (await LoadAsync(tenant, id)).Actions[0].SkippedInTest.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_http_call_made_by_an_action_during_a_drain_with_no_run_open_is_refused_and_never_sent()
+    {
+        var calls = new Calls();
+        var transport = new OutboundCaptureHandlerTests.Transport();
+        var host = HostWith(calls, transport: transport);
+        var slug = NewScratch();
+        var id = await SeedAsync(slug, "ProbeHttp");
+
+        await _fixture.WithWorkflowRunnersPausedAsync(async () => await RunnerOf(host).DrainAsync(slug, Roomy, Ct), Ct);
+
+        calls.Seen.Should().Contain("http", "the action ran and tried to send");
+        transport.Calls.Should().Be(0);
+        (await LoadAsync(slug, id)).Actions[0].Status.Should().Be(AttemptStatus.Failed);
+    }
+
+    [Fact]
+    public async Task An_http_call_made_by_an_action_during_a_drain_inside_an_open_run_is_captured_with_its_query_names_and_never_sent()
+    {
+        var calls = new Calls();
+        var transport = new OutboundCaptureHandlerTests.Transport();
+        var host = HostWith(calls, transport: transport);
+        var slug = NewScratch();
+        var registry = host.Services.GetRequiredService<OutboundCaptureRegistry>();
+        registry.Begin(slug);
+        var id = await SeedAsync(slug, "ProbeHttp");
+
+        try
+        {
+            await _fixture.WithWorkflowRunnersPausedAsync(async () => await RunnerOf(host).DrainAsync(slug, Roomy, Ct), Ct);
+
+            transport.Calls.Should().Be(0);
+            (await LoadAsync(slug, id)).Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+            var item = registry.Find(slug)!.Items.Should().ContainSingle(i => i.Kind == "request").Subject;
+            item.Fields["host"].Should().Be("drain.example.test");
+            item.Fields["query"].Should().Be("token");
+            string.Concat(item.Fields.Values).Should().NotContain("SECRET");
+        }
+        finally
+        {
+            registry.End(slug);
+        }
+    }
+
+    [Fact]
+    public async Task A_drain_of_a_failed_scratch_run_calls_the_failure_handler_that_opted_in_and_not_the_one_that_did_not()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls, new RecordingEmailProvider());
+        var slug = NewScratch();
+        host.Services.GetRequiredService<OutboundCaptureRegistry>().Begin(slug);
+        var id = await SeedAsync(slug, "NoSuchAction");
+
+        try
+        {
+            await _fixture.WithWorkflowRunnersPausedAsync(async () => await RunnerOf(host).DrainAsync(slug, Roomy, Ct), Ct);
+
+            calls.Seen.Should().Contain("opted-in-handler:" + id);
+            calls.Seen.Should().NotContain(c => c.StartsWith("handler:", StringComparison.Ordinal));
+        }
+        finally
+        {
+            host.Services.GetRequiredService<OutboundCaptureRegistry>().End(slug);
+        }
     }
 }

@@ -25,6 +25,9 @@ internal sealed class DrainProbeAction : barakoCMS.Features.Workflows.IWorkflowA
 
     public bool HonoursIdempotencyKey => true;
 
+    /// <summary>It sends nothing, so a scratch tenant runs it. Without this the gate skips every step the drain claims.</summary>
+    public bool SafeInConfigTest => true;
+
     public static int TimesRun(string idempotencyKey) => RunsByKey.GetValueOrDefault(idempotencyKey);
 
     public async Task<barakoCMS.Features.Workflows.WorkflowActionResult> RunAsync(
