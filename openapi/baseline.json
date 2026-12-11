@@ -3447,6 +3447,15 @@
                 "$ref": "#/components/schemas/BarakoCMSFeaturesConfigConfigPlanResponse"
               }
             ]
+          },
+          "upgrade": {
+            "description": "How the file differs from the version the tenant runs, for a plan of another version of the\ninstalled package. Left out of every other answer, so those are written as they always were.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesConfigPackagesUpgradeBlock"
+              }
+            ]
           }
         },
         "type": "object"
@@ -3456,6 +3465,97 @@
         "properties": {
           "document": {
             "description": "A solution package: a configuration document with a package header."
+          },
+          "from": {
+            "description": "The solution package the tenant runs now, for a plan of another version when the record keeps no\nfile of it. Its hash has to be the one the record holds. Optional."
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigPackagesUpgradeBlock": {
+        "additionalProperties": false,
+        "description": "What a plan of another version of the installed package adds to its answer: how the file differs\nfrom the one the tenant runs, and what the tenant changed since it was installed.",
+        "properties": {
+          "baseline": {
+            "description": "Where the installed file came from: recorded, supplied or missing.",
+            "type": "string"
+          },
+          "direction": {
+            "description": "upgrade or downgrade, by semver precedence of the two versions.",
+            "type": "string"
+          },
+          "fromHash": {
+            "description": "The hash the tenant's record holds, which is the hash of the file it runs.",
+            "type": "string"
+          },
+          "fromVersion": {
+            "type": "string"
+          },
+          "items": {
+            "description": "Only the keys that change something or need a decision, never more than the two files hold.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesConfigPackagesUpgradeItem"
+            },
+            "type": "array"
+          },
+          "kept": {
+            "additionalProperties": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "description": "Per section, how many documents the tenant holds that no item lists.",
+            "type": "object"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toVersion": {
+            "type": "string"
+          },
+          "token": {
+            "description": "A digest of the plan's changes, the items and both hashes, for the install that will take it\nback. Absent when the baseline is missing, since there is nothing to bind.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigPackagesUpgradeItem": {
+        "additionalProperties": false,
+        "description": "One key of one section: how the new file differs from the installed one, and what that does here.",
+        "properties": {
+          "change": {
+            "description": "How the new file differs from the installed one for this key: added, changed or removed. A key it does not differ for is not listed.",
+            "type": "string"
+          },
+          "changedSinceInstall": {
+            "description": "The tenant's document is not what the installed file made, or the tenant removed it.",
+            "type": "boolean"
+          },
+          "details": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "needsResolution": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "description": "created, changed, removed, orphaned or needs-resolution.",
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
           }
         },
         "type": "object"

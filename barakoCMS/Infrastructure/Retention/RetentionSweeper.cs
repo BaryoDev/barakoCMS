@@ -9,7 +9,13 @@ namespace barakoCMS.Infrastructure.Retention;
 /// <param name="Removed">Rows deleted across all declarations and tenants.</param>
 /// <param name="TenantsSwept">Partitions that held something to look at.</param>
 /// <param name="TenantsSkipped">Partitions listed but empty, left unopened beyond one existence check.</param>
-internal readonly record struct RetentionSweepResult(bool LockHeld, int Removed, int TenantsSwept, int TenantsSkipped);
+/// <param name="WindowsDropped">
+/// Table partitions dropped whole. The rows in them are not in <paramref name="Removed"/>: counting
+/// them takes a scan of the partition, and with the tenant filter enforced a read of it that names a
+/// tenant, so a drop is reported as the partitions it removed.
+/// </param>
+internal readonly record struct RetentionSweepResult(
+    bool LockHeld, int Removed, int TenantsSwept, int TenantsSkipped, int WindowsDropped = 0);
 
 /// <summary>
 /// The one place that holds a retention advisory lock, walks the tenant partitions, deletes what
@@ -19,7 +25,9 @@ internal readonly record struct RetentionSweepResult(bool LockHeld, int Removed,
 /// Three services used to carry their own copy of this. What each now supplies is a list of
 /// <see cref="RetentionDeclaration"/> and, if it needs one, a step to run in a partition before the
 /// deletes. Deleting by predicate is what lets a later change swap a declaration for a partition
-/// drop without touching the services (#622).
+/// drop without touching the services (#622). A declaration that is also an
+/// <see cref="IPartitionDropping"/> drops whole partitions first, in the same pass and under the same
+/// lock, and the row delete follows for what a drop cannot reach.
 /// </remarks>
 internal static class RetentionSweeper
 {
@@ -48,12 +56,15 @@ internal static class RetentionSweeper
 
         BindLease(declarations, lease);
 
+        var tenants = await TenantPartitions.ListAsync(store, config, partitionsSql, ct);
+        var windowsDropped = await DropWholeWindowsAsync(store, declarations, tenants, nowUtc, logger, label, ct);
+
         var removed = 0;
         var swept = 0;
         var skipped = 0;
         var held = true;
 
-        foreach (var tenantId in await TenantPartitions.ListAsync(store, config, partitionsSql, ct))
+        foreach (var tenantId in tenants)
         {
             if (!await lease.IsHeldAsync(ct))
             {
@@ -89,7 +100,80 @@ internal static class RetentionSweeper
             logger.LogInformation("{Label} retention removed {Count} row(s)", label, removed);
         }
 
-        return new RetentionSweepResult(held, removed, swept, skipped);
+        return new RetentionSweepResult(held, removed, swept, skipped, windowsDropped);
+    }
+
+    /// <summary>
+    /// Lets each partitioned declaration drop the partitions that are wholly past retention, before
+    /// the row delete. A failure is logged and the row delete runs anyway: it is the same rule over
+    /// the rows, only slower.
+    /// </summary>
+    private static async Task<int> DropWholeWindowsAsync(
+        IDocumentStore store, IReadOnlyList<RetentionDeclaration> declarations, IReadOnlyList<string> tenants,
+        DateTimeOffset nowUtc, ILogger logger, string label, CancellationToken ct)
+    {
+        var dropped = 0;
+        foreach (var declaration in declarations.OfType<IPartitionDropping>())
+        {
+            try
+            {
+                var result = await declaration.DropEligibleAsync(store, tenants, nowUtc, ct);
+                LogDrop(logger, label, result);
+                dropped += result.Dropped.Count;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "The {Label} retention sweep failed to drop partitions; the row delete goes on", label);
+            }
+        }
+
+        return dropped;
+    }
+
+    private static void LogDrop(ILogger logger, string label, PartitionDropResult result)
+    {
+        if (result.Dropped.Count > 0)
+        {
+            logger.LogInformation(
+                "{Label} retention dropped {Count} partition(s): {Names}. Their rows are not in the removed row count",
+                label, result.Dropped.Count, string.Join(", ", result.Dropped));
+        }
+
+        if (result.LockTimedOut)
+        {
+            logger.LogWarning(
+                "The {Label} retention sweep could not detach and drop a partition within {Lock}s for the lock or {Statement}s for the statement; "
+                + "the partition stays and the next pass tries again",
+                label, (int)PartitionDropper.LockTimeout.TotalSeconds, (int)PartitionDropper.DropStatementTimeout.TotalSeconds);
+        }
+
+        if (result.Unknown > 0)
+        {
+            logger.LogWarning(
+                "The {Label} table has {Count} partition(s) this sweep does not touch: {Names}. They are not day partitions it made, "
+                + "a DEFAULT partition under another name, or a detach left pending. Their expired rows are deleted by row",
+                label, result.Unknown, string.Join(", ", result.UnknownNames ?? []));
+        }
+
+        if (result.Failure is not null)
+        {
+            logger.LogError(result.Failure, "The {Label} retention sweep failed while dropping partitions; the row delete goes on", label);
+        }
+
+        if (result.Refused)
+        {
+            logger.LogWarning(
+                "The {Label} retention sweep was refused a detach: PostgreSQL answers 55000 while a detach of another partition of the table is pending. "
+                + "It finishes no detach it did not start, so finish or cancel the pending one by hand. Every tenant's rows are deleted by row until then",
+                label);
+        }
+
+        if (result.Remaining > 0)
+        {
+            logger.LogInformation(
+                "{Label} retention has {Count} more partition(s) to drop, past the limit of {Limit} a pass; the next pass drops them and the row delete covers their expired rows now",
+                label, result.Remaining, PartitionDropper.MaxWindowsPerPass);
+        }
     }
 
     /// <summary>
