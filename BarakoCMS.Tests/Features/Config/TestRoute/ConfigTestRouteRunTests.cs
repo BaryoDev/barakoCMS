@@ -530,8 +530,8 @@ public class ConfigTestRouteRunTests
     }
 
     /// <summary>
-    /// A <see cref="JsonException"/> is answered 400 on a plan and on an apply. The route lets it through as it lets
-    /// any exception through, so it answers what a plan answers.
+    /// A <see cref="JsonException"/> is answered 400 on a plan and on an apply, with a fixed sentence and none of its text.
+    /// The route lets it through as it lets any exception through, so it answers what a plan answers.
     /// </summary>
     [Fact]
     public async Task A_stored_section_that_throws_a_json_exception_is_answered_as_a_plan_of_it_is_and_the_run_is_recorded_as_faulted()
@@ -549,6 +549,10 @@ public class ConfigTestRouteRunTests
         plan.StatusCode.Should().Be(HttpStatusCode.BadRequest, planBody.ToString());
         test.StatusCode.Should().Be(plan.StatusCode);
         testBody.GetProperty("errors").GetRawText().Should().Be(planBody.GetProperty("errors").GetRawText());
+        testBody.ToString().Should().NotContain(ThrowingSection.Words);
+        planBody.ToString().Should().NotContain(ThrowingSection.Words);
+        planBody.GetProperty("errors").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("reason").GetString().Should().Be(barakoCMS.Infrastructure.Http.JsonFaultAnswer.Sentence);
         await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
         var entry = (await AuditRowsAsync(tenant)).Should().ContainSingle().Subject;
         entry.Metadata!["faulted"].ToString().Should().BeOneOf("True", "true");
