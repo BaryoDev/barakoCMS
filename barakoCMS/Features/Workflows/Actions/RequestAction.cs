@@ -48,6 +48,9 @@ internal sealed class RequestAction(
 
     public bool HonoursIdempotencyKey => true;
 
+    // The connector sender is the capturing one in a test run.
+    public bool SafeInConfigTest => true;
+
     public Task<WorkflowActionResult> RunAsync(
         Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         CallbackSteps.RefuseOutsideARun(Type, parameters) is { } refused

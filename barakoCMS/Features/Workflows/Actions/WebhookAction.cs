@@ -90,6 +90,9 @@ internal class WebhookAction : IWorkflowAction
 
     public bool HonoursIdempotencyKey => true;
 
+    // The request goes through the capture handler, and the address check does not look the name up.
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     /// <remarks>
     /// Every way a delivery can fail here is an expected outcome of a configured target rather than
@@ -192,7 +195,7 @@ internal class WebhookAction : IWorkflowAction
             // Headers only. The default completion option holds the whole body in memory before
             // returning, so the 4 KB cut below would apply after a receiver's 100 MB answer had
             // already been buffered.
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await SendCapturedAsync(client, request, tenant, ct);
 
             delivery.ResponseStatus = (int)response.StatusCode;
             var late = await ReadBodyWithinAllowanceAsync(response, delivery, url, secrets, timer, ct);
@@ -652,7 +655,30 @@ internal class WebhookAction : IWorkflowAction
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
             return false;
 
+        // A scratch tenant's name is not looked up, because the lookup leaves the process and the capture answers the request.
+        // Everything the guard decides without a lookup still applies, so an address in a blocked range and localhost fail
+        // the step as they do for a real tenant. What a name resolves to is not checked in a test run.
+        if (ScratchTenants.IsScratch(TenantScopes.SlugFor(_session.TenantId)))
+        {
+            return _addressGuard.IsHostAllowedWithoutLookup(uri.Host, uri.Port);
+        }
+
         return await _addressGuard.IsHostAllowedAsync(uri.Host, uri.Port, ct);
+    }
+
+    /// <summary>
+    /// Sends the request. For a scratch tenant the capture is marked for the tenant's own slug here, so the request is
+    /// captured whether or not the work that called this carried the run's mark.
+    /// </summary>
+    /// <remarks>
+    /// Not async: the mark is read where the request enters the handlers, in the part of the call that runs before its
+    /// first await, and what runs after that carries the context it was started under. Putting the mark back as the
+    /// call returns leaves the caller's own context as it was.
+    /// </remarks>
+    private static Task<HttpResponseMessage> SendCapturedAsync(HttpClient client, HttpRequestMessage request, string tenant, CancellationToken ct)
+    {
+        using var armed = barakoCMS.Infrastructure.Capture.ScratchRunMark.Arm(tenant);
+        return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
     }
     /// <summary>
     /// The part of a webhook URL that is safe to write down.

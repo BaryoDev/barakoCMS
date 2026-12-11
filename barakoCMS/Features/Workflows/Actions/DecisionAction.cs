@@ -57,6 +57,8 @@ internal sealed class DecisionAction(
 
     public bool HonoursIdempotencyKey => true;
 
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         Task.FromResult(WorkflowActionResult.PermanentFailure("A Decision step runs only as a step of a run."));

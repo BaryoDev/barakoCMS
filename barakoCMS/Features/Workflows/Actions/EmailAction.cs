@@ -62,6 +62,9 @@ internal class EmailAction : IWorkflowAction
     /// <inheritdoc />
     public string Type => "Email";
 
+    // The email service is the capturing one in a test run.
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     /// <remarks>
     /// The mock provider sends nothing and never throws, so before this the action reported success

@@ -62,6 +62,9 @@ internal class PublishAction : IWorkflowAction
 
     public bool HonoursIdempotencyKey => true;
 
+    // The message is stored and the outbox sender never lists a scratch tenant.
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
         => CallbackSteps.RefuseOutsideARun(Type, parameters) is { } refused

@@ -34,6 +34,8 @@ internal class ConditionalAction : IWorkflowAction
     /// <inheritdoc />
     public string Type => "Conditional";
 
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     /// <remarks>
     /// Before this (#572), a failing child was logged and dropped: the conditional reported success
@@ -84,7 +86,7 @@ internal class ConditionalAction : IWorkflowAction
             parameters, content, verdict.Result ? ThenBranch : ElseBranch, verdict.Result ? thenActionsJson : elseActionsJson, parent, ct);
 
         // The note says why a condition that could not be evaluated is false. It holds no value.
-        return verdict.Note is null ? result : result with { Note = verdict.Note };
+        return verdict.Note is null ? result : result with { Note = string.Join(" ", new[] { verdict.Note, result.Note }.Where(n => !string.IsNullOrEmpty(n))) };
     }
 
     /// <summary>A branch of child actions: what it is called in messages and which parameter holds it.</summary>
@@ -171,6 +173,7 @@ internal class ConditionalAction : IWorkflowAction
         public int Succeeded;
         public readonly List<string> FailedTypes = [];
         public readonly List<string> CredentialErrors = [];
+        public readonly List<string> NotRunInTest = [];
         public bool AnyPermanentFailure;
     }
 
@@ -198,6 +201,13 @@ internal class ConditionalAction : IWorkflowAction
             _logger.LogWarning("Action type {Type} not found", childAction.Type);
             tally.FailedTypes.Add(childAction.Type);
             tally.AnyPermanentFailure = true;
+            return;
+        }
+
+        // A child is not a step of its own, so the reason goes on the parent's note and the branch goes on.
+        if (ConfigTestGate.SkipReason(_serviceProvider, plugin) is { } notRun)
+        {
+            tally.NotRunInTest.Add(notRun);
             return;
         }
 
@@ -259,6 +269,13 @@ internal class ConditionalAction : IWorkflowAction
 
     private void Record(WorkflowActionResult childResult, string type, Tally tally)
     {
+        // A nested Conditional hands up what it did not run in a test, and only that, so the list is the same at every depth
+        // and a real tenant's result is what it always was.
+        if (childResult.NotRunInTest is { Length: > 0 } nested)
+        {
+            tally.NotRunInTest.Add(nested);
+        }
+
         if (childResult.Succeeded)
         {
             tally.Succeeded++;
@@ -306,9 +323,10 @@ internal class ConditionalAction : IWorkflowAction
 
     private static WorkflowActionResult Summarise(Tally tally, string branch, int count)
     {
+        var notRun = tally.NotRunInTest.Count == 0 ? null : string.Join(" ", tally.NotRunInTest);
         if (tally.FailedTypes.Count == 0)
         {
-            return WorkflowActionResult.Success();
+            return WorkflowActionResult.Success() with { Note = notRun, NotRunInTest = notRun };
         }
 
         var names = string.Join(", ", tally.FailedTypes.Distinct());
@@ -321,15 +339,18 @@ internal class ConditionalAction : IWorkflowAction
             message += " " + string.Join(" ", tally.CredentialErrors);
         }
 
+        if (notRun is not null)
+        {
+            message += " " + notRun;
+        }
+
         // A retry re-runs every child from the top, so it is only safe when nothing has succeeded
         // yet. Once one child has succeeded alongside a failure, retrying would resend what that
         // child already sent, which is its own defect (see the remarks above).
-        if (tally.Succeeded > 0 || tally.AnyPermanentFailure)
-        {
-            return WorkflowActionResult.PermanentFailure(message);
-        }
-
-        return WorkflowActionResult.Failure(message);
+        var failed = tally.Succeeded > 0 || tally.AnyPermanentFailure
+            ? WorkflowActionResult.PermanentFailure(message)
+            : WorkflowActionResult.Failure(message);
+        return failed with { Note = notRun, NotRunInTest = notRun };
     }
 
     /// <summary>

@@ -60,4 +60,20 @@ public interface IWorkflowAction
     /// that ignores the key may still act twice.
     /// </remarks>
     bool HonoursIdempotencyKey => false;
+
+    /// <summary>
+    /// Whether the action may run in a configuration test, which runs workflows in a scratch tenant
+    /// before a configuration change applies.
+    /// </summary>
+    /// <remarks>
+    /// False by default, so an action written before this member existed is not run in a test: the
+    /// step is recorded as skipped, with a reason that names the action, and the steps after it go on.
+    /// Return true only when everything the action does stays behind what a test run captures: the
+    /// email and SMS services, the connector sender, the file store, an <c>HttpClient</c> made by
+    /// <c>IHttpClientFactory</c>, or <see cref="barakoCMS.Core.Interfaces.IOutboundCapture"/>, which an action
+    /// asks before it sends from its own code. An action that opens a socket, builds its own
+    /// <c>HttpClient</c> or calls a vendor SDK is not covered and must leave this false, or ask
+    /// <see cref="barakoCMS.Core.Interfaces.IOutboundCapture.Active"/> and record in place of sending.
+    /// </remarks>
+    bool SafeInConfigTest => false;
 }

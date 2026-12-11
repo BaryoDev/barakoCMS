@@ -76,13 +76,31 @@ internal static class OutboundCaptureSwap
     public static void Add(IServiceCollection services)
     {
         services.TryAddScoped<IOutboundCapture>(OutboundCapture.For);
-        services.TryAddSingleton<OutboundCaptureRegistry>();
+        services.TryAddSingleton(sp => new OutboundCaptureRegistry(sp.GetService<TimeProvider>()));
         services.TryAddSingleton<RootOf>();
 
         foreach (var seam in Seams)
         {
             Swap(services, seam);
         }
+
+        AddHttpHandler(services);
+    }
+
+    /// <summary>
+    /// Puts <see cref="OutboundCaptureHandler"/> in front of every client the HTTP factory builds. A default is applied
+    /// before the configuration of a named or typed client whatever the order they were registered in, so it is the
+    /// outermost handler of each, unless a host registered a default of its own before this call. A second call adds nothing.
+    /// </summary>
+    private static void AddHttpHandler(IServiceCollection services)
+    {
+        if (services.Any(d => d.ServiceType == typeof(OutboundCaptureHandler)))
+        {
+            return;
+        }
+
+        services.AddTransient<OutboundCaptureHandler>();
+        services.ConfigureHttpClientDefaults(builder => builder.AddHttpMessageHandler<OutboundCaptureHandler>());
     }
 
     private static void Swap(IServiceCollection services, Seam seam)
