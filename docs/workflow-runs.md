@@ -478,8 +478,8 @@ A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional
 
 | Parameter | |
 | --- | --- |
-| `Field` | Required. A field name of letters, digits and underscore, at most 64 characters, written out. Whether the entry's type declares it is checked when the step runs. |
-| `Equals` | Optional, at most 100 characters, written out. A placeholder is refused at save, because `expect` is shown on the run and a resolved placeholder would put entry data in the answer. With it the wait is "the field equals this". Without it the wait is "the field differs from what it held when the step began". |
+| `Field` | Required. A field name of letters, digits and underscore, at most 64 characters, written out. Saving checks that every type the step can watch declares it as a field the saver may read, and the step checks the entry's type again when it begins. |
+| `Equals` | Optional, at most 100 characters, written out. A placeholder is refused at save, because `expect` is shown on the run and a resolved placeholder would put entry data in the answer. With it the wait is "the field equals this". Without it the wait is "the field differs from what it held when the step began". It has to be a value the field itself accepts on a write: one it refuses is refused at save with status 400 and the field's own sentence, such as "Field 'Paid at' expects type 'datetime' but received 'string'". |
 | `Target`, `ContentType`, `Timeout`, `OnTimeout` | As for `EntryState`. A workflow started only by a schedule has to name a `Target`. |
 
 What the step does:
@@ -487,7 +487,7 @@ What the step does:
 - With `Equals`, a field that already holds the value ends the step at once, as `EntryState` does. Without it the step records a baseline when it begins and parks. A change is a stored value that differs from the baseline, so a field that goes from A to B and back to A before anything reads it is not seen, and a value written again as it was is not a change.
 - Every answer is read from the stored entry, never from the event that signalled, so a late, repeated or replayed signal is harmless and one run resumes once, through the same claim as the deadline.
 - On success the step has the output `result` (`ConditionMet` or `TimedOut`) and nothing read from the entry. The run view gives `kind` `EntryField`, a `description` such as "a field 'Status' of an entry of type 'Order' to change", and `expect` as `Field` or `Field=value`. The baseline, the key and the entry's id are not served.
-- A field removed from the type or renamed while a run waits is not a change. The wait ends at its deadline and takes `OnTimeout`.
+- A field removed from the type or renamed while a run waits, or one the run's user may no longer read, is a wait that is not met. The wait ends at its deadline and takes `OnTimeout`. A run that acts as a user is checked before each of its steps, and that check leaves the wait's field to the wait, so such a run takes `OnTimeout` as well.
 - An entry that is erased or missing is not met either, and the wait ends at its deadline.
 
 How values are compared with `Equals`, by the field's declared type:
@@ -497,17 +497,19 @@ How values are compared with `Equals`, by the field's declared type:
 | `string`, `text`, `email`, `url`, `slug`, `markdown`, `choice` (one value) | Exact text, case sensitive. |
 | `uuid` | Parsed, so case and braces do not matter. |
 | `bool` | `true` or `false` in any case. |
-| `int`, `decimal`, `money` | Parsed with the invariant culture and compared as numbers, so `1` equals `1.0`. A `money` amount is stored as a plain number. |
-| `date` | The calendar date as written. |
-| `datetime` | The instant in UTC, so `10:00+02:00` equals `08:00Z`. |
+| `int`, `decimal`, `money` | Parsed with the invariant culture and compared as numbers, so `2` equals `02`, and for a `decimal` `1.5` equals `1.50`. A `money` amount is stored as a plain number. |
+| `date` | The date of the instant in UTC, read as the field reads it. |
+| `datetime` | The instant in UTC, read as the field reads it, so `2026-12-11T10:00:00+02:00` equals `2026-12-11T08:00:00Z`. |
+
+A `date` or `datetime` value, stored or in `Equals`, is read by the check the field makes on a write. It takes ISO 8601 text: `2026-12-11`, `2026-12-11T10:00`, `2026-12-11T10:00:00`, the same with a fraction of any length (more than 7 digits are rounded), and with `Z` or an offset written `+02:00`, `+0200` or `+02`. It also takes any other text .NET's `DateTime.TryParse` reads in the server's culture, such as `2026-12-11 10:00:00`. Text with no offset is UTC. Text with no date, such as `10:00`, is read as the day it is read on, so write the date.
 
 Any other type (`time`, `json`, `object`, `array`, `reference`, `geopoint`, `file`, `inlineimage`, `richtext`, a field holding several values, a rollup) is refused for `Equals` with the type named, and can be waited on for a change. A change is a hash of the canonical value, with object keys in order, so only the hash is kept.
 
 The signal comes from the projection that observes every event that changes entry data: an edit, the restore of a version, a transition that carries data, a bulk or collection push that updates an entry, a collection sync, a workflow step that writes (`UpdateField`, a `Decision` task), and the field jobs (rename, convert, remove, and a rollup recount). A job event wakes the runs and starts no workflow, so a workflow that listens for edits does not run for a rename. That is one more indexed read for every content update, whatever the tenant. A write that raises no event is not signalled: `UpdateField` on an entry with no event stream, a content type with `EventSourcing:DocumentTypesAppend` off, and a module that stores entries through a session. For those the deadline is the net, because the step reads the entry before it takes the timeout, so the wait ends as `ConditionMet` late and is not lost.
 
-A field the run may not read gives no oracle. Saving a workflow with this step needs the read right on the field on every type it can watch that declares it, and a run holds the user it acts as (or the user behind the event, or nobody, who reads only `Public` fields) to the same right when the step begins. A field that is not declared and one that is not readable get one answer, "Field is not one this step can wait on.", so the step does not say which. Saving gives the same answer (status 403) for a name that none of the watched types declares, and accepts the step when no type resolves. An author who may read the type learns from `resumedBy` and the outcome that the field changed.
+A field the run may not read gives no oracle. Saving a workflow with this step needs every type it can watch to declare the field as one the saver may read. A type that hides it and a type that does not declare it get one answer, status 403 and "Field is not one this step can wait on.", so the save does not say which, and a type that does not resolve is not judged. When the step begins, the user the run acts as (or the user behind the event, or nobody, who reads only `Public` fields) is held to the same right with the same answer, and while the run waits a field that user may no longer read is a wait that is not met. An author who may read the type learns from `resumedBy` and the outcome that the field changed.
 
-A change is kept as a baseline of 67 characters (`v1:` and 64 hex digits). A baseline a trigger asks to keep is at most 200 characters, the length of a wait's text, and a longer one is refused: the step fails and does not park.
+The baseline is `v1:` and 64 hex digits of the hash (nothing for `Equals`), then `|` and the id of the user the run reads the field as, at most 100 characters. A baseline a trigger asks to keep is at most 200 characters, the length of a wait's text, and a longer one is refused: the step fails and does not park.
 
 One signal resumes at most 50 runs itself, and the runs on the entry past that are marked due for the runner, which reads the entry again for each. A workflow that waits on a field after every edit parks one run per edit on the same key, so with many parked waits on one entry each edit hands the runner every run past the first 50, up to the tenant's ceiling on waiting runs (1000 by default). Nothing is lost and no cap is applied, but the runner does that work again after every edit until those waits end. Keep a `Timeout` that ends them, or start such a workflow once per entry.
 
