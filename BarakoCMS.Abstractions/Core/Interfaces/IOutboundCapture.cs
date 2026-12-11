@@ -1,7 +1,7 @@
 namespace barakoCMS.Core.Interfaces;
 
 /// <summary>
-/// What a scope records instead of sending, when the scope belongs to a scratch tenant.
+/// What a scratch tenant's scopes record instead of sending.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,17 +19,21 @@ namespace barakoCMS.Core.Interfaces;
 /// of sending.
 /// </para>
 /// <para>
-/// <b>Bounded.</b> A scope holds at most <see cref="OutboundCaptureLimits.MaxItems"/> items and
+/// <b>Bounded.</b> A capture holds at most <see cref="OutboundCaptureLimits.MaxItems"/> items and
 /// <see cref="OutboundCaptureLimits.MaxBytes"/> bytes of text. An item that would pass either is cut or
-/// dropped and <see cref="Truncated"/> turns true. Nothing throws at the bound.
+/// dropped and <see cref="Truncated"/> turns true. Nothing throws at the bound. The canned answers are
+/// counted apart: at most <see cref="OutboundCaptureLimits.MaxResponses"/> of them, each body cut at
+/// <see cref="OutboundCaptureLimits.MaxFieldBytes"/>, and none of it counts against the bytes of the items.
 /// </para>
 /// <para>
 /// <b>Never a secret.</b> Core records no credential, no authorization header and no API key. A module
 /// that records its own items leaves them out as well.
 /// </para>
 /// <para>
-/// <b>Per scope.</b> The items belong to the scope that recorded them. Another scope, and another
-/// tenant, never reads them.
+/// <b>Per run.</b> A run is one scratch tenant. Every scope the run opens for that tenant reads and writes
+/// the same items, answers and bounds, so what an earlier scope of the run recorded is still there for a
+/// later one. A scratch scope opened with no run behind it keeps its own. Another tenant, and another run,
+/// never reads them.
 /// </para>
 /// </remarks>
 public interface IOutboundCapture
@@ -82,18 +86,18 @@ public sealed record CannedResponse(int Status, string? Body)
     public static CannedResponse Default { get; } = new(200, string.Empty);
 }
 
-/// <summary>The bounds of one scope's capture.</summary>
+/// <summary>The bounds of one capture, which is one run's.</summary>
 public static class OutboundCaptureLimits
 {
-    /// <summary>Most items one scope keeps. The next one is dropped and <see cref="IOutboundCapture.Truncated"/> turns true.</summary>
+    /// <summary>Most items one capture keeps. The next one is dropped and <see cref="IOutboundCapture.Truncated"/> turns true.</summary>
     public const int MaxItems = 100;
 
-    /// <summary>Most UTF-8 bytes of text, over every field of every item. A field that would pass it is cut to what is left.</summary>
+    /// <summary>The default most UTF-8 bytes of text, over every field of every item. A field that would pass it is cut to what is left.</summary>
     public const int MaxBytes = 256 * 1024;
 
     /// <summary>Most UTF-8 bytes of one field, so one body cannot use the whole budget. A longer one is cut.</summary>
     public const int MaxFieldBytes = 64 * 1024;
 
-    /// <summary>Most canned answers one scope holds. Another key is ignored.</summary>
+    /// <summary>Most canned answers one capture holds, outside <see cref="MaxBytes"/>. Another key is ignored.</summary>
     public const int MaxResponses = 50;
 }

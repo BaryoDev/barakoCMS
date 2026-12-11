@@ -1,5 +1,6 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace barakoCMS.Infrastructure.Capture;
@@ -19,12 +20,30 @@ namespace barakoCMS.Infrastructure.Capture;
 /// <para>
 /// What it does not swap: a seam registered as a singleton, which cannot see the scope it is asked from, and a
 /// registration made after <c>AddBarakoCMS</c> (the last registration wins, and it is the host's). Nothing throws for
-/// either. <see cref="OutboundCaptureCheck"/> names them.
+/// either. <see cref="OutboundCaptureCheck"/> names them, and a scratch run is not started while one is named.
+/// </para>
+/// <para>
+/// A host that registers no file store leaves <see cref="NoFileStore"/> in place, and a scratch scope gets it as any
+/// scope does, so the sites that test for it behave as on the host. A seam asked of the root provider, which no
+/// scratch scope is, gets the moved registration, so a transient seam a singleton takes resolves as it did.
 /// </para>
 /// </remarks>
 internal static class OutboundCaptureSwap
 {
-    private sealed record Seam(Type Service, Func<IOutboundCapture, object> Capturing);
+    /// <param name="Service">The service.</param>
+    /// <param name="Capturing">Builds the capturing implementation. The flag says the registration it replaced was the core default.</param>
+    /// <param name="Default">The type core registers when no module does, which means no provider is configured.</param>
+    /// <param name="Sentinel">A registered type that stands for nothing to capture, and is left as it is.</param>
+    private sealed record Seam(Type Service, Func<IOutboundCapture, bool, object> Capturing, Type? Default = null, Type? Sentinel = null);
+
+    /// <summary>
+    /// Holds the root provider, so a swapped seam can tell it is asked from there and not from a scope. A singleton is
+    /// given the provider it is built by, which is the root.
+    /// </summary>
+    internal sealed class RootOf(IServiceProvider root)
+    {
+        public bool Is(IServiceProvider provider) => ReferenceEquals(root, provider);
+    }
 
     /// <summary>The key the registration a swap moved sits under.</summary>
     internal sealed class InnerKey
@@ -40,11 +59,11 @@ internal static class OutboundCaptureSwap
 
     private static readonly Seam[] Seams =
     [
-        new(typeof(IEmailService), capture => new CapturingEmailService(capture)),
-        new(typeof(ISmsService), capture => new CapturingSmsService(capture)),
-        new(typeof(IConnectorSender), capture => new CapturingConnectorSender(capture)),
-        new(typeof(IConnectorFetcher), capture => new CapturingConnectorSender(capture)),
-        new(typeof(IFileStore), capture => new ScratchFileStore(capture)),
+        new(typeof(IEmailService), (capture, standsIn) => new CapturingEmailService(capture, standsIn), Default: typeof(MockEmailService)),
+        new(typeof(ISmsService), (capture, standsIn) => new CapturingSmsService(capture, standsIn), Default: typeof(MockSmsService)),
+        new(typeof(IConnectorSender), (capture, _) => new CapturingConnectorSender(capture)),
+        new(typeof(IConnectorFetcher), (capture, _) => new CapturingConnectorSender(capture)),
+        new(typeof(IFileStore), (capture, _) => new ScratchFileStore(capture), Sentinel: typeof(NoFileStore)),
     ];
 
     /// <summary>The services that stand behind a seam: what <see cref="OutboundCaptureCheck"/> resolves and asks.</summary>
@@ -57,6 +76,8 @@ internal static class OutboundCaptureSwap
     public static void Add(IServiceCollection services)
     {
         services.TryAddScoped<IOutboundCapture>(OutboundCapture.For);
+        services.TryAddSingleton<OutboundCaptureRegistry>();
+        services.TryAddSingleton<RootOf>();
 
         foreach (var seam in Seams)
         {
@@ -73,20 +94,29 @@ internal static class OutboundCaptureSwap
         }
 
         var original = services[index];
-        if (original.Lifetime == ServiceLifetime.Singleton || MovedUnderKey(original) is not { } moved)
+        if (original.Lifetime == ServiceLifetime.Singleton
+            || (seam.Sentinel is not null && original.ImplementationType == seam.Sentinel)
+            || MovedUnderKey(original) is not { } moved)
         {
             return;
         }
 
-        services[index] = new SwapDescriptor(seam.Service, provider => Choose(provider, seam), original.Lifetime);
+        var standsIn = seam.Default is not null && original.ImplementationType == seam.Default;
+        services[index] = new SwapDescriptor(seam.Service, provider => Choose(provider, seam, standsIn), original.Lifetime);
         services.Add(moved);
     }
 
-    private static object Choose(IServiceProvider provider, Seam seam)
+    private static object Choose(IServiceProvider provider, Seam seam, bool standsInForDefault)
     {
+        // The root provider is never a scratch scope, and a scoped capture cannot be asked of it.
+        if (provider.GetRequiredService<RootOf>().Is(provider))
+        {
+            return provider.GetRequiredKeyedService(seam.Service, InnerKey.Instance);
+        }
+
         var capture = provider.GetRequiredService<IOutboundCapture>();
 
-        return capture.Active ? seam.Capturing(capture) : provider.GetRequiredKeyedService(seam.Service, InnerKey.Instance);
+        return capture.Active ? seam.Capturing(capture, standsInForDefault) : provider.GetRequiredKeyedService(seam.Service, InnerKey.Instance);
     }
 
     private static int LastIndex(IServiceCollection services, Type serviceType)

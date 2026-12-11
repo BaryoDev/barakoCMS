@@ -5,14 +5,15 @@ using barakoCMS.Infrastructure.Multitenancy;
 namespace barakoCMS.Infrastructure.Capture;
 
 /// <summary>
-/// The capture of one scope. It is on when the scope's tenant is a scratch tenant, and also when the tenant cannot
+/// The capture a scope sees. It is on when the scope's tenant is a scratch tenant, and also when the tenant cannot
 /// be read, so a scope that cannot say whose it is sends nothing.
 /// </summary>
 /// <remarks>
 /// The tenant is read from the scope's <see cref="TenantContext"/>, each time it is asked. Nothing a caller holds
 /// switches it. A scratch scope is made by <c>CreateScopeForTenant</c>, which names the slug before anything else
 /// resolves, and the HTTP edge refuses a scratch slug, so the slug a seam was resolved under is the one it is used
-/// under.
+/// under. What it holds lives in a <see cref="CaptureState"/>: the one <see cref="OutboundCaptureRegistry"/> keeps for
+/// the slug while a run is open, so every scope of the run shares it, and otherwise one this scope owns.
 /// </remarks>
 internal sealed class OutboundCapture : IOutboundCapture
 {
@@ -20,15 +21,18 @@ internal sealed class OutboundCapture : IOutboundCapture
     internal const string UnknownTenant = "unknown";
 
     private readonly TenantContext? _tenant;
-    private readonly object _gate = new();
-    private readonly List<CapturedOutbound> _items = [];
-    private readonly Dictionary<string, CannedResponse> _responses = new(StringComparer.Ordinal);
-    private int _bytes;
-    private bool _truncated;
+    private readonly CaptureState _state;
 
-    internal OutboundCapture(TenantContext? tenant) => _tenant = tenant;
+    internal OutboundCapture(TenantContext? tenant, CaptureState? state = null)
+    {
+        _tenant = tenant;
+        _state = state ?? new CaptureState();
+    }
 
-    /// <summary>The capture for the scope <paramref name="services"/> belongs to. A tenant that cannot be resolved leaves it capturing.</summary>
+    /// <summary>
+    /// The capture for the scope <paramref name="services"/> belongs to. A tenant that cannot be resolved leaves it
+    /// capturing. A scratch slug with a run open takes the run's state, and any other scope keeps its own.
+    /// </summary>
     public static OutboundCapture For(IServiceProvider services)
     {
         TenantContext? tenant;
@@ -42,34 +46,20 @@ internal sealed class OutboundCapture : IOutboundCapture
             tenant = null;
         }
 
-        return new OutboundCapture(tenant);
+        var shared = tenant?.Slug is { } slug && ScratchTenants.IsScratch(slug)
+            ? services.GetService(typeof(OutboundCaptureRegistry)) is OutboundCaptureRegistry registry ? registry.Find(slug) : null
+            : null;
+
+        return new OutboundCapture(tenant, shared);
     }
 
     public bool Active => _tenant?.Slug is not { } slug || ScratchTenants.IsScratch(slug);
 
     public string Tenant => _tenant?.Slug ?? UnknownTenant;
 
-    public IReadOnlyList<CapturedOutbound> Items
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return [.. _items];
-            }
-        }
-    }
+    public IReadOnlyList<CapturedOutbound> Items => _state.Items;
 
-    public bool Truncated
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _truncated;
-            }
-        }
-    }
+    public bool Truncated => _state.Truncated;
 
     public bool Record(string kind, IReadOnlyDictionary<string, string?> fields)
     {
@@ -78,29 +68,7 @@ internal sealed class OutboundCapture : IOutboundCapture
             return false;
         }
 
-        var tenant = Tenant;
-
-        lock (_gate)
-        {
-            if (_items.Count >= OutboundCaptureLimits.MaxItems || _bytes >= OutboundCaptureLimits.MaxBytes)
-            {
-                _truncated = true;
-                return false;
-            }
-
-            var kept = new Dictionary<string, string?>(StringComparer.Ordinal);
-            foreach (var (name, value) in fields ?? new Dictionary<string, string?>())
-            {
-                var room = Math.Min(OutboundCaptureLimits.MaxFieldBytes, OutboundCaptureLimits.MaxBytes - _bytes);
-                var text = value is null ? null : CutTo(value, room);
-                _truncated |= text is not null && text.Length < value!.Length;
-                _bytes += text is null ? 0 : Encoding.UTF8.GetByteCount(text);
-                kept[name] = text;
-            }
-
-            _items.Add(new CapturedOutbound(string.IsNullOrWhiteSpace(kind) ? "unknown" : kind, tenant, kept));
-            return true;
-        }
+        return _state.Add(string.IsNullOrWhiteSpace(kind) ? "unknown" : kind, Tenant, fields);
     }
 
     public void SetResponse(string key, CannedResponse response)
@@ -110,24 +78,13 @@ internal sealed class OutboundCapture : IOutboundCapture
             return;
         }
 
-        lock (_gate)
-        {
-            if (_responses.Count >= OutboundCaptureLimits.MaxResponses && !_responses.ContainsKey(key))
-            {
-                return;
-            }
-
-            _responses[key] = response with { Body = response.Body is null ? null : CutTo(response.Body, OutboundCaptureLimits.MaxFieldBytes) };
-        }
+        _state.SetResponse(key, response);
     }
 
-    public CannedResponse ResponseFor(string key)
-    {
-        lock (_gate)
-        {
-            return key is not null && _responses.TryGetValue(key, out var response) ? response : CannedResponse.Default;
-        }
-    }
+    public CannedResponse ResponseFor(string key) => _state.ResponseFor(key);
+
+    /// <summary>Forgets the items, the answers and the flag, so the next case of a run starts from nothing.</summary>
+    internal void Reset() => _state.Reset();
 
     /// <summary>The longest start of <paramref name="text"/> that is at most <paramref name="maxBytes"/> UTF-8 bytes and splits no character.</summary>
     internal static string CutTo(string text, int maxBytes)

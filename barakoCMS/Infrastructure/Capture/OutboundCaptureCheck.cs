@@ -1,6 +1,7 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 
 namespace barakoCMS.Infrastructure.Capture;
 
@@ -72,7 +73,8 @@ internal sealed class OutboundCaptureCheck(IServiceProvider services)
         }
 
         var found = new List<UncapturedSeam>();
-        if (resolved is not ICapturingSeam)
+        // A file store the host left as core's own refuses everything and holds nothing, so it has nothing to capture.
+        if (resolved is not ICapturingSeam && !(seam == typeof(IFileStore) && resolved is NoFileStore))
         {
             found.Add(new UncapturedSeam(seam.Name, resolved?.GetType().Name ?? "nothing"));
         }

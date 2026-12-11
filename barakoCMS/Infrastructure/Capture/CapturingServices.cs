@@ -8,9 +8,21 @@ namespace barakoCMS.Infrastructure.Capture;
 /// </summary>
 internal interface ICapturingSeam;
 
-/// <summary>An email service that sends nothing and records what it was asked to send.</summary>
-internal sealed class CapturingEmailService(IOutboundCapture capture) : IEmailService, ICapturingSeam
+/// <summary>
+/// A capturing email or SMS service that stands in for core's own default, the one that sends nothing. The actions that
+/// fail a step when no provider is configured read it, so a test run ends as the host would.
+/// </summary>
+internal interface IStandsInForDefault
 {
+    bool StandsInForDefault { get; }
+}
+
+/// <summary>An email service that sends nothing and records what it was asked to send.</summary>
+internal sealed class CapturingEmailService(IOutboundCapture capture, bool standsInForDefault = false)
+    : IEmailService, ICapturingSeam, IStandsInForDefault
+{
+    public bool StandsInForDefault => standsInForDefault;
+
     public Task SendEmailAsync(string to, string subject, string body, CancellationToken cancellationToken = default) =>
         Capture(null, to, subject, body, []);
 
@@ -43,8 +55,11 @@ internal sealed class CapturingEmailService(IOutboundCapture capture) : IEmailSe
 }
 
 /// <summary>An SMS service that sends nothing and records what it was asked to send.</summary>
-internal sealed class CapturingSmsService(IOutboundCapture capture) : ISmsService, ICapturingSeam
+internal sealed class CapturingSmsService(IOutboundCapture capture, bool standsInForDefault = false)
+    : ISmsService, ICapturingSeam, IStandsInForDefault
 {
+    public bool StandsInForDefault => standsInForDefault;
+
     public Task SendSmsAsync(string to, string message, CancellationToken cancellationToken = default)
     {
         capture.Record("sms", new Dictionary<string, string?> { ["to"] = to, ["message"] = message });
@@ -53,12 +68,20 @@ internal sealed class CapturingSmsService(IOutboundCapture capture) : ISmsServic
 }
 
 /// <summary>
-/// The file store of a scratch scope. It keeps nothing and reads nothing: a run has no files, and the real store is
-/// never asked. It reports no file to erase, so the clean up of a scratch tenant finishes without the real store.
+/// The file store of a scratch scope on a host that has a real one. A scratch tenant holds no files, so every read
+/// answers that the file is not found, as the real store does for an id it does not hold, and the real store is never
+/// asked. A write is refused. It reports no file to erase, so the clean up of a scratch tenant finishes without the
+/// real store.
 /// </summary>
+/// <remarks>
+/// A write that is refused is still recorded as an item of kind <c>file</c>, with the name, the type and the size of
+/// the file and never its bytes, so a case can see that a step tried to store one.
+/// </remarks>
 internal sealed class ScratchFileStore(IOutboundCapture capture) : IFileStore, ICapturingSeam
 {
     internal const string Message = "Files are not available in a test run.";
+
+    private static readonly IReadOnlyDictionary<Guid, StoredFileInfo> NoFiles = new Dictionary<Guid, StoredFileInfo>();
 
     public bool CanEraseAll => true;
 
@@ -77,33 +100,33 @@ internal sealed class ScratchFileStore(IOutboundCapture capture) : IFileStore, I
         throw Refused();
     }
 
-    public Task<StoredFileInfo?> FindPublicAsync(Guid id, CancellationToken cancellationToken = default) => throw Refused();
-
-    public Task<Stream?> OpenPublicAsync(Guid id, CancellationToken cancellationToken = default) => throw Refused();
-
-    public Task<string?> PublicUrlAsync(Guid id, CancellationToken cancellationToken = default) => throw Refused();
-
-    public Task<StoredFileInfo?> FindAsync(Guid id, System.Security.Claims.ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
-        throw Refused();
-
-    public Task<Stream?> OpenAsync(Guid id, System.Security.Claims.ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
-        throw Refused();
-
-    public Task<StoredFileInfo?> FindForRunAsync(Guid id, CancellationToken cancellationToken = default) => throw Refused();
-
-    public Task<Stream?> OpenForRunAsync(Guid id, CancellationToken cancellationToken = default) => throw Refused();
-
     public Task<FileDeleteResult> DeleteAsync(
         Guid id, System.Security.Claims.ClaimsPrincipal caller, bool force = false, CancellationToken cancellationToken = default) =>
         throw Refused();
 
+    public Task<StoredFileInfo?> FindPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<StoredFileInfo?>(null);
+
+    public Task<Stream?> OpenPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
+
+    public Task<string?> PublicUrlAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    public Task<StoredFileInfo?> FindAsync(Guid id, System.Security.Claims.ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
+        Task.FromResult<StoredFileInfo?>(null);
+
+    public Task<Stream?> OpenAsync(Guid id, System.Security.Claims.ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
+        Task.FromResult<Stream?>(null);
+
+    public Task<StoredFileInfo?> FindForRunAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<StoredFileInfo?>(null);
+
+    public Task<Stream?> OpenForRunAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
+
     public Task<IReadOnlyDictionary<Guid, StoredFileInfo>> FindPublicManyAsync(
         IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
-        throw Refused();
+        Task.FromResult(NoFiles);
 
     public Task<IReadOnlyDictionary<Guid, StoredFileInfo>> FindManyAsync(
         IReadOnlyCollection<Guid> ids, System.Security.Claims.ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
-        throw Refused();
+        Task.FromResult(NoFiles);
 
     private static InvalidOperationException Refused() => new(Message);
 }
