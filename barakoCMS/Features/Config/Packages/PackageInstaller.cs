@@ -41,7 +41,8 @@ internal sealed class PackageInstaller(
     /// <summary>The most a solution package is, as canonical JSON. The request body cap is larger.</summary>
     public const int MaxBytes = 2 * 1024 * 1024;
 
-    private const string UpgradeNote = "Upgrading is not supported yet.";
+    private const string UpgradeNote =
+        "To install it as an upgrade, plan this file, then send the upgrade object (expectPlan is the plan's token) with the install.";
 
     /// <summary>
     /// Plans <paramref name="document"/>. For another version of the package the tenant runs, the answer
@@ -100,7 +101,7 @@ internal sealed class PackageInstaller(
         if (!string.Equals(expectHash, identity.Hash, StringComparison.OrdinalIgnoreCase))
         {
             return await RecordRefusalAsync(Refuse(409, identity,
-                $"expectHash does not match this file, whose hash is {identity.Hash}. Nothing was applied. Plan it again, review the plan, then install with the hash the plan returned."), caller, ct);
+                $"expectHash does not match this file, whose hash is {identity.Hash}. Nothing was applied. Plan it again, review the plan, then install with the hash the plan returned."), caller, ct, ContextOf(prepared));
         }
 
         if (identity.State == PackageStates.Same)
@@ -115,13 +116,13 @@ internal sealed class PackageInstaller(
 
         if (identity.State != PackageStates.None)
         {
-            return await RecordRefusalAsync(Refuse(409, identity, StateMessage(identity.State, prepared.Stored!, prepared.Manifest!)), caller, ct);
+            return await RecordRefusalAsync(Refuse(409, identity, StateMessage(identity.State, prepared.Stored!, prepared.Manifest!)), caller, ct, ContextOf(prepared));
         }
 
         if (upgradeOptions is not null)
         {
             return await RecordRefusalAsync(Refuse(409, identity,
-                "upgrade is for another version of the package this tenant runs, and this tenant runs none. Install the file without upgrade."), caller, ct);
+                "upgrade is for another version of the package this tenant runs, and this tenant runs none. Install the file without upgrade."), caller, ct, ContextOf(prepared));
         }
 
         return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
@@ -279,6 +280,23 @@ internal sealed class PackageInstaller(
             }, ct: ct);
     }
 
+    /// <summary>Who the refused file is and what the tenant runs, for the refusal entry: a name, versions and a digest, never a value from the file.</summary>
+    private static Dictionary<string, object> ContextOf(Prepared prepared)
+    {
+        var context = new Dictionary<string, object>
+        {
+            ["package"] = prepared.Identity!.Name,
+            ["version"] = prepared.Identity.Version,
+            ["hash"] = prepared.Identity.Hash,
+        };
+        if (prepared.Stored is not null)
+        {
+            context["fromVersion"] = prepared.Stored.Version;
+        }
+
+        return context;
+    }
+
     /// <summary>
     /// An install refused before the engine ran is recorded the way the engine records a refused apply,
     /// with the same fields: its status and how many errors it holds, and no value from the file.
@@ -310,7 +328,7 @@ internal sealed class PackageInstaller(
     private static string StateMessage(string state, TenantPackage stored, PackageManifest manifest) => state switch
     {
         PackageStates.OtherPackage =>
-            $"This tenant runs solution package '{stored.Name}' {stored.Version}, and a tenant runs one. {UpgradeNote}",
+            $"This tenant runs solution package '{stored.Name}' {stored.Version}, and a tenant runs one.",
         PackageStates.OtherVersion =>
             $"This tenant runs '{stored.Name}' {stored.Version}, and this file is {manifest.Version}. {UpgradeNote}",
         _ => $"This tenant runs '{stored.Name}' {stored.Version}, and this file is the same version with other content, which is not the version that was installed.",

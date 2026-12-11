@@ -178,7 +178,7 @@ public class PackageUpgradeSectionTests
 
         var (install, installBody) = await PackageInstallAsync(n.Client, EveryFile(n, "1.1.0", changed: true), HashOf(EveryFile(n, "1.1.0", changed: true)));
         install.StatusCode.Should().Be(HttpStatusCode.Conflict, "install of another version is still refused");
-        installBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("Upgrading is not supported yet.");
+        installBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("send the upgrade object");
         (await SnapshotAsync(n)).Should().NotBe(before, "the control: the refused install writes its refusal record, and the snapshot sees it");
     }
 

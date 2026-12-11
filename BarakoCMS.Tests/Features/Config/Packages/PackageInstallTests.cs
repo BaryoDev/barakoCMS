@@ -572,7 +572,7 @@ public class PackageInstallTests
         var (response, _) = await PackageInstallAsync(client, document, new string('a', 64));
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        await AssertRefusalAuditedAsync(tenant, 409);
+        await AssertRefusalAuditedAsync(tenant, 409, package: "blog-starter");
     }
 
     [Fact]
@@ -585,7 +585,7 @@ public class PackageInstallTests
         var (response, _) = await PlanThenInstallAsync(client, Sample(name: "shop-starter").Document);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        await AssertRefusalAuditedAsync(tenant, 409);
+        await AssertRefusalAuditedAsync(tenant, 409, package: "shop-starter", fromVersion: "1.0.0");
     }
 
     [Fact]
@@ -615,12 +615,25 @@ public class PackageInstallTests
     }
 
     /// <summary>One entry in the shape the engine writes for a refused apply, holding counts and no value from the file.</summary>
-    private async Task AssertRefusalAuditedAsync(string tenant, int status)
+    private async Task AssertRefusalAuditedAsync(string tenant, int status, string? package = null, string? fromVersion = null)
     {
+        string[] counts = ["status", "sections", "errors", "refusals", "conflicts", "destructive"];
         var audit = await AuditAsync(tenant, "config.refused");
         audit.Should().ContainSingle();
         audit[0].Metadata!["status"].ToString().Should().Be(status.ToString());
-        audit[0].Metadata!.Keys.Should().BeEquivalentTo(["status", "sections", "errors", "refusals", "conflicts", "destructive"]);
+        audit[0].Metadata!.Keys.Should().Contain(counts);
+        audit[0].Metadata!.Keys.Except(counts).Should().BeEquivalentTo(package is null ? Array.Empty<string>() : new[] { "package", "version", "hash" }.Concat(fromVersion is null ? Array.Empty<string>() : ["fromVersion"]),
+            "a refusal of a file that was read names the package, and nothing from the file");
+        if (package is not null)
+        {
+            audit[0].Metadata!["package"].ToString().Should().Be(package);
+        }
+
+        if (fromVersion is not null)
+        {
+            audit[0].Metadata!["fromVersion"].ToString().Should().Be(fromVersion);
+        }
+
         audit[0].ActorUsername.Should().StartWith("cfg-");
     }
 
