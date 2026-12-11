@@ -68,7 +68,6 @@
 83 barakoCMS/Infrastructure/Filters/IdempotencyFilter.cs::IdempotencyFilter.AnswerExistingAsync
 81 barakoCMS/Infrastructure/Filters/IdempotencyFilter.cs::IdempotencyFilter.PreProcessAsync
 95 barakoCMS/Infrastructure/Jobs/MartenJobStorageProvider.cs::MartenJobStorageProvider.GetNextBatchAsync
-76 barakoCMS/Infrastructure/Jobs/MartenJobStorageProvider.cs::MartenJobStorageProvider.MeasureAsync
 101 barakoCMS/Infrastructure/Migrations/MigrationLedger.cs::MigrationLedger.ApplyLockedAsync
 74 barakoCMS/Infrastructure/Migrations/ShippedMigration.cs::ShippedMigrations.Parse
 73 barakoCMS/Infrastructure/Services/ConditionEvaluator.cs::ConditionEvaluator.Evaluate

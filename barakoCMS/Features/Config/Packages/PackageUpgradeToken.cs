@@ -9,7 +9,7 @@ namespace barakoCMS.Features.Config.Packages;
 /// <remarks>
 /// <para>
 /// Its input is the changes of each section (key, kind, summary, details) and the errors of the
-/// section, every item, and the hashes of both files. Notes are left out: they say what is worth
+/// section, every item with the choice made for it, and the hashes of both files. Notes are left out: they say what is worth
 /// knowing and change nothing, and a note can name a title, which no decision rests on. The input is
 /// canonical JSON, written in an order that does not depend on how the engine or the classifier
 /// listed things, so a plan that is recomputed from a staged plan has the same token.
@@ -75,6 +75,11 @@ internal static class PackageUpgradeToken
             writer.WriteBoolean("changedSinceInstall", item.ChangedSinceInstall);
             writer.WriteString("outcome", item.Outcome);
             writer.WriteBoolean("needsResolution", item.NeedsResolution);
+            if (item.Resolution is not null)
+            {
+                writer.WriteString("resolution", item.Resolution);
+            }
+
             writer.WriteString("summary", item.Summary);
             WriteStrings(writer, "details", item.Details);
             writer.WriteEndObject();

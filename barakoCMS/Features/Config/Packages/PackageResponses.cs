@@ -86,6 +86,14 @@ internal sealed class InstalledPackage
     /// </summary>
     public bool HasBaseline { get; set; }
 
+    /// <summary>The version the tenant ran before its last upgrade, or null when it was never upgraded.</summary>
+    public string? PreviousVersion { get; set; }
+
+    /// <summary>When the last upgrade was applied, or null. <c>installedAt</c> and <c>installedBy</c> stay the first install's.</summary>
+    public DateTime? UpgradedAt { get; set; }
+
+    public string? UpgradedBy { get; set; }
+
     public static InstalledPackage From(TenantPackage row, bool hasBaseline) => new()
     {
         Name = row.Name,
@@ -96,5 +104,8 @@ internal sealed class InstalledPackage
         InstalledBy = row.InstalledBy,
         Sections = [.. row.Sections],
         HasBaseline = hasBaseline,
+        PreviousVersion = row.PreviousVersion,
+        UpgradedAt = row.UpgradedAt,
+        UpgradedBy = row.UpgradedBy,
     };
 }

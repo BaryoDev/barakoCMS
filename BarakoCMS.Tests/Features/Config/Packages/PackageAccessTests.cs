@@ -165,6 +165,6 @@ public class PackageAccessTests
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
 
         var names = body.GetProperty("installed").EnumerateObject().Select(p => p.Name).ToList();
-        names.Should().BeEquivalentTo(["name", "version", "title", "hash", "sections", "installedAt", "installedBy", "hasBaseline"]);
+        names.Should().BeEquivalentTo(["name", "version", "title", "hash", "sections", "installedAt", "installedBy", "hasBaseline", "previousVersion", "upgradedAt", "upgradedBy"]);
     }
 }
