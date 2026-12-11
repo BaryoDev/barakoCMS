@@ -1433,7 +1433,7 @@ internal sealed partial class WorkflowRunner(
         TriggerEvent = run.TriggerEvent, EventSequence = run.TriggeringEventSequence,
         TenantId = TenantScopes.SlugFor(tenantId),
         Outputs = outputs, ProducedFiles = ActionOutputs.KeptFiles(run), Ordinal = attempt.Ordinal, Undoing = undo,
-        RunAs = run.RunAsUserId,
+        RunAs = run.RunAsUserId, RunStartedAt = run.CreatedAt,
         Resumed = undo ? null : attempt.Wait?.ResumedBy,
         Wait = undo || attempt.Wait?.ResumedBy is null ? null : attempt.Wait,
         Callback = handoff,

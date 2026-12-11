@@ -14,7 +14,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// <c>EntryState</c>: <c>State</c> is the lifecycle state, and <c>Target</c> and <c>ContentType</c>
 /// name another entry as a Transition step does. It also ships <c>EntryField</c>: <c>Field</c> names a
 /// field of the entry and <c>Equals</c> a value it has to hold. Without <c>Equals</c> the step waits
-/// for the field to change from what it held when the step began.
+/// for the field to change from what it held when the step began. And it ships <c>ActionLink</c>:
+/// <c>Transition</c> names a transition, and the step waits for a link for it to be confirmed after the
+/// run began.
 /// </para>
 /// <para>
 /// The first call asks the trigger what to watch. If it already happened the step succeeds at once,
@@ -32,10 +34,10 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// </para>
 /// </remarks>
 [WorkflowActionMetadata(
-    Description = "Waits for an entry to reach a lifecycle state or for one of its fields to change or equal a value, or for a deadline, then carries on or runs the OnTimeout steps",
+    Description = "Waits for an entry to reach a lifecycle state, for one of its fields to change or equal a value, or for an action link for one of its transitions to be confirmed, or for a deadline, then carries on or runs the OnTimeout steps",
     Group = WorkflowActionGroup.Flow,
     RequiredParameters = new[] { "Timeout", "Until" },
-    OptionalParameters = new[] { "State", "Field", "Equals", "Target", "ContentType", "OnTimeout" },
+    OptionalParameters = new[] { "State", "Field", "Equals", "Transition", "Target", "ContentType", "OnTimeout" },
     SelfResolvedParameters = new[] { "OnTimeout" },
     ExampleJson = @"{""Type"":""Wait"",""Parameters"":{""Until"":""EntryState"",""State"":""Approved"",""Timeout"":""48h"",""OnTimeout"":""[{\""Type\"":\""Email\"",\""Parameters\"":{\""To\"":\""admin@example.com\"",\""Subject\"":\""Still waiting\"",\""Body\"":\""No decision yet.\""}}]""}}")]
 internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
