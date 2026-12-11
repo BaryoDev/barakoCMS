@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace BarakoCMS.Tests.Features.Config.TestRoute;
 
@@ -61,6 +62,44 @@ internal sealed class CompletionFilter(Probes probes) : IStartupFilter
         });
         next(app);
     };
+}
+
+/// <summary>Keeps every line the host logs, so a test can say what a run did not log.</summary>
+internal sealed class CapturedLogs : ILoggerProvider
+{
+    private readonly List<(string Category, LogLevel Level, string Message)> _lines = [];
+
+    public IReadOnlyList<(string Category, LogLevel Level, string Message)> Lines
+    {
+        get
+        {
+            lock (_lines)
+            {
+                return [.. _lines];
+            }
+        }
+    }
+
+    public ILogger CreateLogger(string categoryName) => new Sink(this, categoryName);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Sink(CapturedLogs owner, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (owner._lines)
+            {
+                owner._lines.Add((category, logLevel, formatter(state, exception)));
+            }
+        }
+    }
 }
 
 /// <summary>An action that always fails and never retries, so a run ends Failed with a reason a test can read.</summary>
@@ -230,6 +269,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
                 services.AddScoped<ISmsService>(_ => Real.Text);
                 services.AddHttpClient(HttpClientNames.ExternalApi).ConfigurePrimaryHttpMessageHandler(() => Real.Http);
                 services.AddSingleton(Probes);
+                services.AddSingleton<ILoggerProvider>(Logs);
                 services.AddScoped<IWorkflowAction, GateAction>();
                 services.AddScoped<IWorkflowAction, StallAction>();
                 services.AddScoped<IWorkflowAction, UnsafeAction>();
@@ -255,6 +295,8 @@ internal sealed class ConfigTestHost : IAsyncDisposable
     public WebApplicationFactory<Program> Host { get; }
 
     public Probes Probes { get; } = new();
+
+    public CapturedLogs Logs { get; } = new();
 
     public RealSenders Real { get; } = new();
 

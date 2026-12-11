@@ -408,6 +408,57 @@ public class ConfigTestRouteRunTests
     }
 
     [Fact]
+    public async Task A_second_case_does_not_see_the_run_a_first_case_left_behind()
+    {
+        await using var host = NewHost();
+        var (_, client) = await host.TenantAsync();
+        var document = Document(
+            Flows(Step(FailAction.Name)),
+            ("a-first", Case(new { none = new[] { "emails" }, runs = new[] { new { workflow = Flow, status = "Failed" } } })),
+            ("b-second", new Dictionary<string, object>
+            {
+                ["when"] = new { @event = "save", entry = "n1", type = "note", data = new Dictionary<string, string> { ["Title"] = "N" } },
+                ["expect"] = None("emails"),
+            }));
+        document["contentTypes"] = new Dictionary<string, object> { ["ticket"] = TicketType(), ["note"] = TicketType() };
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        CaseOf(body, "a-first").GetProperty("passed").GetBoolean().Should().BeTrue("it names the failure its workflow ends in");
+        var second = CaseOf(body, "b-second");
+        second.GetProperty("passed").GetBoolean().Should().BeTrue("it fires no workflow, and the failed run of the case before it is gone: " + body);
+        second.GetProperty("runs").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_stopped_run_is_reported_as_stopped_and_not_logged_as_a_case_that_failed()
+    {
+        await using var host = NewHost();
+        var (tenant, _) = await host.TenantAsync();
+        var document = Document(Flows(Step(GateAction.Name)), ("a-held", Case(None("sms"))), ("b-after", Case(None("sms"))));
+        document["contentTypes"] = new Dictionary<string, object> { ["ticket"] = TicketType() };
+
+        // The control: this logger and this host do keep the line a server fault writes, so an absent line means it was not written.
+        host.Runner.BeforeOverlay = (_, _) => throw new InvalidOperationException("boom");
+        var faulted = await host.Runner.RunAsync(tenant, null, JsonSerializer.SerializeToElement(document), null, Ct);
+        faulted.Fault.Should().BeOfType<InvalidOperationException>();
+        host.Logs.Lines.Should().Contain(l => l.Message.StartsWith("A configuration test failed with InvalidOperationException"));
+        host.Runner.BeforeOverlay = null;
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var run = host.Runner.RunAsync(tenant, null, JsonSerializer.SerializeToElement(document), null, stop.Token);
+        await host.Probes.Entered.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        await stop.CancelAsync();
+        var outcome = await run;
+
+        outcome.Response!.Cases.Should().OnlyContain(c => c.NotRun && !c.Passed && c.Failures.Count == 0, "a stop is not a failure of the case it cut");
+        host.Logs.Lines.Should().NotContain(
+            l => l.Message.StartsWith("A configuration test case ended with") || l.Message.StartsWith("Clearing a configuration test case"),
+            "the case was cut by the stop, which is not an exception of the case");
+    }
+
+    [Fact]
     public async Task A_client_that_goes_away_during_a_case_leaves_the_audit_entry_of_the_run_and_nothing_else()
     {
         await using var host = NewHost();
