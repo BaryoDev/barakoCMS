@@ -117,4 +117,31 @@ public class ScreenConfigCostTests
         errors[100].Should().Be("2 more errors are not listed.");
         errors[101].Should().Be("66 more screens are not checked, since the errors above fill the list.");
     }
+
+    [Fact]
+    public async Task An_apply_counts_the_tenants_screens_again_under_the_lock_and_refuses_what_would_leave_more_than_100()
+    {
+        var w = await _kit.WorldAsync();
+        var person = ConfigCaller.ForUser(await _kit.PersonAsync(w.Tenant));
+        using var scope = _kit.ScopeFor(w.Tenant);
+        var provider = scope.ServiceProvider.GetServices<IConfigProvider>().OfType<barakoCMS.Features.Screens.ScreenConfigProvider>().Single();
+        var added = ScreenKit.Slug("late");
+        var desired = new Dictionary<string, System.Text.Json.JsonElement> { [added] = Json(Body(w.Type.Name, ["Title"], [w.Clerk.Name])) };
+        var plan = await provider.PlanAsync(desired, person, Ct);
+
+        // While the plan waits to be applied, other saves fill the tenant, as the routes may since a plan holds no lock.
+        var others = Enumerable.Range(0, 100).Select(i => (object)new barakoCMS.Features.Screens.ScreenDefinition
+        {
+            Id = Guid.NewGuid(), Slug = $"other-{i:000}", Title = "Other", Kind = "list", ContentType = w.Type.Name,
+            Fields = [new barakoCMS.Features.Screens.ScreenField { Name = "Title" }], RoleIds = [w.Clerk.Id.ToString()],
+            CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+        }).ToArray();
+        await _kit.Callers.StoreInTenantAsync(w.Tenant, others);
+        var refused = await provider.ApplyAsync(plan, person, Ct);
+
+        plan.Changes.Should().ContainSingle().Which.Key.Should().Be(added);
+        plan.Errors.Should().BeEmpty();
+        refused.Should().ContainSingle().Which.Should().Contain("would leave 101");
+        (await _kit.StoredAsync(w.Tenant)).Should().HaveCount(100).And.NotContain(s => s.Slug == added);
+    }
 }
