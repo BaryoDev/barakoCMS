@@ -88,7 +88,13 @@ internal static class WorkflowSave
         }
 
         var missing = await WorkflowSaveRights.MissingAsync(session, permissions, registry, user, workflow, ct, sensitivity);
-        return missing.Count > 0 ? (validation, missing, 403) : (validation, null, 200);
+        if (missing.Count > 0)
+        {
+            return (validation, missing, 403);
+        }
+
+        var refused = await WorkflowSaveRights.WaitValuesRefusedAsync(session, workflow, ct);
+        return refused.Count > 0 ? (validation, refused, 400) : (validation, null, 200);
     }
 
     /// <summary>Stores the triggers in the form the validator matched them in.</summary>

@@ -38,6 +38,7 @@
     "Features/Tenants/ScratchTenantRunTests.cs": "fills the scratch run ledger, which admission counts for the whole deployment and the janitor of a host starting in another collection would clean",
     "Features/Tenants/TenantExportTests.cs": "queues tenant export job commands through the process-wide JobQueues static, which every host start overwrites",
     "Features/Tenants/TlsAskTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
+    "Features/Workflows/WorkflowFieldWaitDispatchTests.cs": "queues field change and rollup jobs through the process-wide JobQueues static, which every host start overwrites",
     "HostOwnedTokenTests.cs": "disposes a host that FastEndpoints' static service resolver points at, with the repair turned off",
     "ImportBackgroundTests.cs": "queues import job commands through the process-wide JobQueues static, which every host start overwrites",
     "Infrastructure/JobWorkerSchemaOrderTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",

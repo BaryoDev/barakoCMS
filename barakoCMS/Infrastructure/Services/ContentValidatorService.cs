@@ -227,9 +227,9 @@ public class ContentValidatorService(
             return [];
         }
 
-        if (!FieldTypeRegistry.IsValidValue(expectedType, value))
+        if (TypeError(field, value) is { } wrongType)
         {
-            return [$"Field '{field.DisplayName}' expects type '{expectedType}' but received '{GetActualTypeName(value)}'"];
+            return [wrongType];
         }
 
         // The registry checked the shape. Whether the target exists, and is the type this field
@@ -520,7 +520,16 @@ public class ContentValidatorService(
         return null;
     }
 
-    private string GetActualTypeName(object value)
+    /// <summary>What a write is told when a value is not of the field's type, or null when it is.</summary>
+    internal static string? TypeError(FieldDefinition field, object value)
+    {
+        var expectedType = field.Type.ToLower();
+        return FieldTypeRegistry.IsValidValue(expectedType, value)
+            ? null
+            : $"Field '{field.DisplayName}' expects type '{expectedType}' but received '{GetActualTypeName(value)}'";
+    }
+
+    private static string GetActualTypeName(object value)
     {
         if (value is JsonElement je)
         {

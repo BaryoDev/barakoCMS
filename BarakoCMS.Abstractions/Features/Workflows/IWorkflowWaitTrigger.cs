@@ -59,8 +59,8 @@ public interface IWorkflowWaitTrigger
     /// </summary>
     /// <remarks>
     /// A signal for such a trigger resumes the run when <see cref="IsMetAsync"/> says yes, whatever the
-    /// signal's value or time. One signal asks it once per expected value, so the answer has to depend
-    /// on the wait's kind, key and expected value only. That does not depend on a clock the signal and the runner share, and a
+    /// signal's value or time. One signal asks it once per expected value and baseline, so the answer has to
+    /// depend on the wait's kind, key, expected value and <see cref="Models.WorkflowWait.Baseline"/> only. That does not depend on a clock the signal and the runner share, and a
     /// signal that is replayed or late is harmless. A trigger that leaves this false is trusted on the
     /// signal's kind, key and value, and a signal older than the wait is ignored. The deadline asks
     /// <see cref="IsMetAsync"/> too, whatever this says, so a signal that never arrived still ends a
@@ -80,6 +80,13 @@ public sealed record WorkflowWaitTarget
 
     /// <summary>What the run waits for, in a sentence. No personal data and no credential: it is served over the API.</summary>
     public string Description { get; init; } = string.Empty;
+
+    /// <summary>
+    /// What the trigger compares against later, kept on the wait as <see cref="Models.WorkflowWait.Baseline"/>.
+    /// Never served. Null for a trigger that needs none. At most <see cref="Models.WorkflowWait.MaxTextLength"/>
+    /// characters: a longer one fails the step.
+    /// </summary>
+    public string? Baseline { get; init; }
 
     /// <summary>Why the step cannot wait, or null when it can.</summary>
     public string? Problem { get; init; }
