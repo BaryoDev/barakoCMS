@@ -60,7 +60,8 @@ public class ScratchExclusionTests : IAsyncLifetime
     private static IConfiguration Config(params (string Key, string Value)[] settings) =>
         new ConfigurationBuilder().AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value)).Build();
 
-    private string PartitionsSql => $"select distinct tenant_id from {Store.Options.DatabaseSchemaName}.mt_doc_content";
+    // Content is stored under the alias "contents".
+    private string PartitionsSql => $"select distinct tenant_id from {Store.Options.DatabaseSchemaName}.mt_doc_contents";
 
     private async Task StoreTenantRowAsync(string slug)
     {
@@ -80,7 +81,7 @@ public class ScratchExclusionTests : IAsyncLifetime
         var listed = await TenantPartitions.ListAsync(Store, Config(), PartitionsSql, Ct);
 
         listed.Should().NotContain(scratch, "a scratch tenant holds content, and the rows are what this list reads in Single");
-        listed.Should().Contain(real, "the prefix is reserved at the start only");
+        listed.Should().Contain(real, "a handle that only holds the prefix text is a real tenant's");
     }
 
     [Theory]
