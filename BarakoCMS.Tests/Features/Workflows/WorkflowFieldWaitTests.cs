@@ -810,7 +810,11 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
                 break;
 
             case "batch":
-                var batch = await Probe.ClientFor(fixture, await Probe.AdminAsync(fixture)).PostAsJsonAsync("/api/contents/batch", new
+                // The entry was created by the admin of Probe.AdminAsync, and the default policy refuses
+                // a creator moving their own entry on. A stored user with the same roles in the other
+                // order is another user, so the batch move is not a self transition.
+                var mover = Probe.ClientFor(fixture, await fixture.StoredUserTokenAsync("Admin", "SuperAdmin"));
+                var batch = await mover.PostAsJsonAsync("/api/contents/batch", new
                 {
                     steps = new[] { new { op = "transition", id = entry, transition = "Ship", data = new Dictionary<string, object> { [Stage] = "Shipped" } } },
                 }, Ct);
