@@ -1,5 +1,6 @@
 using System.Net;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Workflows;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Erasure;
@@ -13,6 +14,7 @@ using Marten;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -59,6 +61,11 @@ public class ScratchRunHttpTests : IAsyncLifetime
         var host = _fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
             ScratchSeed.WithoutJanitor(services);
+
+            // The fixture's email service is a singleton, which the check refuses a run on, so the run would never be
+            // admitted. A scoped one is wrapped, as on a host with a provider.
+            services.RemoveAll<IEmailService>();
+            services.AddScoped<IEmailService, barakoCMS.Infrastructure.Services.MockEmailService>();
             services.AddHttpClient(HttpClientNames.ExternalApi).ConfigurePrimaryHttpMessageHandler(() => transport);
             OutboundCaptureSwap.Add(services);
         }));
@@ -95,6 +102,7 @@ public class ScratchRunHttpTests : IAsyncLifetime
             return 1;
         }, Ct);
 
+        result.Admission.Should().Be(ScratchAdmission.Admitted, result.Reason);
         result.Cleaned.Should().BeTrue();
         status.Should().Be(HttpStatusCode.OK);
         markInside.Should().Be(slugInside);
@@ -114,6 +122,7 @@ public class ScratchRunHttpTests : IAsyncLifetime
             return Task.FromResult(1);
         }, Ct);
 
+        result.Admission.Should().Be(ScratchAdmission.Admitted, result.Reason);
         result.Cleaned.Should().BeTrue();
         ScratchRunMark.Slug.Should().BeNull();
         var client = host.Services.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
@@ -204,21 +213,85 @@ public class ScratchRunHttpTests : IAsyncLifetime
         result.Should().NotBeNull();
     }
 
-    [Fact]
-    public async Task A_webhook_in_a_scratch_tenant_to_an_address_written_as_a_number_is_still_checked_by_the_guard()
+    private const string NotAllowed = "is not allowed: it must be http or https to a non-internal host.";
+
+    private async Task<(WorkflowActionResult Result, int Calls, int Items)> ScratchWebhookAsync(
+        string url, OutboundAddressGuard? guard = null)
     {
         var transport = new OutboundCaptureHandlerTests.Transport();
         await using var provider = OutboundCaptureHandlerTests.Host(transport);
         var slug = ScratchTenants.NewSlug();
         _slugs.Add(slug);
         provider.GetRequiredService<OutboundCaptureRegistry>().Begin(slug);
-        var (action, session) = Webhook(slug, provider.GetRequiredService<IHttpClientFactory>(), new OutboundAddressGuard());
+        var (action, session) = Webhook(slug, provider.GetRequiredService<IHttpClientFactory>(), guard ?? new OutboundAddressGuard());
         await using var held = session;
 
-        var result = await action.RunAsync(new() { ["Url"] = "http://127.0.0.1/in" }, AnyContent(), Ct);
+        var result = await action.RunAsync(new() { ["Url"] = url }, AnyContent(), Ct);
+
+        return (result, transport.Calls, provider.GetRequiredService<OutboundCaptureRegistry>().Find(slug)!.Items.Count);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1/in")]
+    [InlineData("http://169.254.169.254/latest/meta-data")]
+    [InlineData("http://[::1]/in")]
+    [InlineData("http://10.1.2.3:8080/in")]
+    public async Task A_webhook_in_a_scratch_tenant_to_an_address_in_a_blocked_range_fails_the_step_with_the_production_message(string url)
+    {
+        var (result, calls, items) = await ScratchWebhookAsync(url);
 
         result.Succeeded.Should().BeFalse();
-        transport.Calls.Should().Be(0);
-        provider.GetRequiredService<OutboundCaptureRegistry>().Find(slug)!.Items.Should().BeEmpty();
+        result.Error.Should().Contain(NotAllowed);
+        calls.Should().Be(0);
+        items.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("http://localhost/in")]
+    [InlineData("http://LOCALHOST:8080/in")]
+    [InlineData("https://api.localhost/in")]
+    [InlineData("http://localhost./in")]
+    public async Task A_webhook_in_a_scratch_tenant_to_localhost_fails_the_step_with_the_production_message_and_no_lookup(string url)
+    {
+        var lookups = 0;
+        var guard = new OutboundAddressGuard(
+            resolve: (_, _) => { Interlocked.Increment(ref lookups); return Task.FromResult(new[] { IPAddress.Parse("203.0.113.10") }); },
+            isBlocked: _ => false);
+
+        var (result, calls, items) = await ScratchWebhookAsync(url, guard);
+
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain(NotAllowed);
+        lookups.Should().Be(0, "the refusal is by name, so nothing was looked up");
+        calls.Should().Be(0);
+        items.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_webhook_in_a_scratch_tenant_to_a_scheme_other_than_http_fails_the_step_with_the_production_message()
+    {
+        var (result, calls, _) = await ScratchWebhookAsync("ftp://hooks.example.test/in");
+
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain(NotAllowed);
+        calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task The_guard_decides_without_a_lookup_by_the_address_the_name_and_the_allow_list()
+    {
+        var lookups = 0;
+        var guard = new OutboundAddressGuard(
+            resolve: (_, _) => { Interlocked.Increment(ref lookups); return Task.FromResult(new[] { IPAddress.Parse("10.0.0.1") }); },
+            allowedHosts: ["localhost:8080", "192.168.1.5"]);
+
+        guard.IsHostAllowedWithoutLookup("203.0.113.10", 443).Should().BeTrue();
+        guard.IsHostAllowedWithoutLookup("10.0.0.1", 443).Should().BeFalse();
+        guard.IsHostAllowedWithoutLookup("localhost", 80).Should().BeFalse("only port 8080 of localhost is listed");
+        guard.IsHostAllowedWithoutLookup("localhost", 8080).Should().BeTrue("a listed host is relaxed as it is for a real tenant");
+        guard.IsHostAllowedWithoutLookup("192.168.1.5", 443).Should().BeTrue();
+        guard.IsHostAllowedWithoutLookup("169.254.169.254", 443).Should().BeFalse("the metadata address stays refused even when a range is relaxed");
+        guard.IsHostAllowedWithoutLookup("hooks.example.test", 443).Should().BeTrue("what a name resolves to is not looked at");
+        lookups.Should().Be(0);
     }
 }

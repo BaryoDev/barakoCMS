@@ -655,10 +655,13 @@ internal class WebhookAction : IWorkflowAction
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
             return false;
 
-        // A name is not looked up for a scratch tenant: the lookup leaves the process, and the capture answers the request.
-        // An address written as a number needs no lookup, so it is checked as it is for a real tenant.
-        if (ScratchTenants.IsScratch(TenantScopes.SlugFor(_session.TenantId)) && !System.Net.IPAddress.TryParse(uri.Host, out _))
-            return true;
+        // A scratch tenant's name is not looked up, because the lookup leaves the process and the capture answers the request.
+        // Everything the guard decides without a lookup still applies, so an address in a blocked range and localhost fail
+        // the step as they do for a real tenant. What a name resolves to is not checked in a test run.
+        if (ScratchTenants.IsScratch(TenantScopes.SlugFor(_session.TenantId)))
+        {
+            return _addressGuard.IsHostAllowedWithoutLookup(uri.Host, uri.Port);
+        }
 
         return await _addressGuard.IsHostAllowedAsync(uri.Host, uri.Port, ct);
     }
