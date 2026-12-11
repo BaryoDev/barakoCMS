@@ -37,6 +37,7 @@ internal class GetSettingsEndpoint(
         var page = await session.Query<SystemSetting>()
             .OrderBy(s => s.Category)
             .ThenBy(s => s.Key)
+            .ThenBy(s => s.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(new PaginatedResponse<SystemSettingDto>
