@@ -505,7 +505,7 @@ public class ConnectorOAuthTests : IAsyncLifetime
         _scope.CreatedOverHttp(provider.Slug);
 
         var created = await client.PostAsJsonAsync("/api/connectors",
-            Payload(provider, provider.TokenUrl, new() { [ConnectorSecretKeys.ClientSecret] = Secret }),
+            Payload(provider, provider.TokenUrl, new() { [ConnectorSecretKeys.ClientSecret] = Secret }, "Client credentials " + provider.Slug),
             TestContext.Current.CancellationToken);
         var createdBody = await created.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         created.IsSuccessStatusCode.Should().BeTrue("got {0}: {1}", created.StatusCode, createdBody);
@@ -515,13 +515,15 @@ public class ConnectorOAuthTests : IAsyncLifetime
         provider.TokenCalls.Should().HaveCount(1);
 
         var one = await BodyAsync(client, $"/api/connectors/{provider.Slug}");
-        var list = await BodyAsync(client, "/api/connectors");
+        var listed = await ListKit.AllItemsAsync(client, "/api/connectors", TestContext.Current.CancellationToken);
+        var row = listed.Single(c => c.GetProperty("slug").GetString() == provider.Slug).GetRawText();
+        var list = string.Join(",", listed.Select(c => c.GetRawText()));
         var stored = await StoredAsync(provider.Slug);
         var rows = await RawRowsAsync(stored.Id);
 
         one.Should().Contain("\"secretKeys\":[\"ClientSecret\"]", "the name says a secret is set");
 
-        foreach (var text in new[] { createdBody, tested, one, list, rows })
+        foreach (var text in new[] { createdBody, tested, one, row, list, rows })
         {
             text.Should().NotBeNullOrEmpty();
             text.Should().NotContain(Secret);

@@ -37,7 +37,7 @@ public class ConnectorGrantApiTests(IntegrationTestFixture fixture)
     {
         var body = new JsonObject
         {
-            ["name"] = "Link", ["slug"] = slug, ["baseUrl"] = baseUrl, ["auth"] = "None",
+            ["name"] = "Link " + slug, ["slug"] = slug, ["baseUrl"] = baseUrl, ["auth"] = "None",
             ["settings"] = new JsonObject(), ["enabled"] = true, ["probePath"] = "/",
         };
         if (allowed is not null) body["allowedFields"] = new JsonArray([.. allowed.Select(a => (JsonNode?)JsonValue.Create(a))]);
@@ -372,10 +372,10 @@ public class ConnectorGrantApiTests(IntegrationTestFixture fixture)
         var slug = await CreatedAsync(reader, Home, [$"{type}.Ssn"]);
 
         var one = await (await reader.GetAsync($"/api/connectors/{slug}", Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
-        var list = await (await reader.GetAsync("/api/connectors?pageSize=100", Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var listed = await ListKit.AllItemsAsync(reader, "/api/connectors", Ct);
 
         GrantsIn(one).Should().Equal($"{type}.Ssn");
-        GrantsIn(list.GetProperty("items").EnumerateArray().Single(c => c.GetProperty("slug").GetString() == slug))
+        GrantsIn(listed.Single(c => c.GetProperty("slug").GetString() == slug))
             .Should().Equal($"{type}.Ssn");
     }
 
@@ -388,16 +388,15 @@ public class ConnectorGrantApiTests(IntegrationTestFixture fixture)
         var viewer = await GrantKit.CallerAsync(fixture, [SystemCapabilities.ViewConnectors]);
 
         var oneResponse = await viewer.GetAsync($"/api/connectors/{slug}", Ct);
-        var listResponse = await viewer.GetAsync("/api/connectors?pageSize=100", Ct);
+        var listed = await ListKit.AllItemsAsync(viewer, "/api/connectors", Ct);
 
         oneResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var one = await oneResponse.Content.ReadAsStringAsync(Ct);
-        var list = await listResponse.Content.ReadAsStringAsync(Ct);
+        var list = string.Join(",", listed.Select(c => c.GetRawText()));
         one.Should().NotContain($"{type}.Ssn");
         list.Should().NotContain($"{type}.Ssn");
         GrantsIn(JsonDocument.Parse(one).RootElement).Should().BeNull();
-        GrantsIn(JsonDocument.Parse(list).RootElement.GetProperty("items").EnumerateArray()
-            .Single(c => c.GetProperty("slug").GetString() == slug)).Should().BeNull();
+        GrantsIn(listed.Single(c => c.GetProperty("slug").GetString() == slug)).Should().BeNull();
     }
 
     [Fact]
