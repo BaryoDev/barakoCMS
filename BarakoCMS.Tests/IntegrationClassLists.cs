@@ -290,6 +290,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.ExternalAuth.SocialRateLimitTests"] = "Features/ExternalAuth/SocialRateLimitTests.cs",
         ["BarakoCMS.Tests.Features.ExternalAuth.SocialSignInMfaTests"] = "Features/ExternalAuth/SocialSignInMfaTests.cs",
         ["BarakoCMS.Tests.Features.ExternalAuth.SocialSignInVerifiedEmailTests"] = "Features/ExternalAuth/SocialSignInVerifiedEmailTests.cs",
+        ["BarakoCMS.Tests.Features.ExternalAuth.TwoTenantSignInTests"] = "Features/ExternalAuth/TwoTenantSignInTests.cs",
         ["BarakoCMS.Tests.Features.FeatureFlags.FeatureFlagCallerScopeTests"] = "Features/FeatureFlags/FeatureFlagCallerScopeTests.cs",
         ["BarakoCMS.Tests.Features.FeatureFlags.FeatureFlagLevelTests"] = "Features/FeatureFlags/FeatureFlagLevelTests.cs",
         ["BarakoCMS.Tests.Features.FeatureFlags.FeatureFlagRolloutTests"] = "Features/FeatureFlags/FeatureFlagRolloutTests.cs",
