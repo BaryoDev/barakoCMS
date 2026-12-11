@@ -179,8 +179,10 @@ upgrading is not supported yet. That stays so until the install side of upgrades
 is the plan, so a reviewer can see what an upgrade would do.
 
 `POST /api/config/packages/plan` with a file whose name is the installed package and whose version is
-another one (state `other-version`) answers the plan as before, plus an `upgrade` block. Nothing is
-written: every engine run is rolled back, no document is stored and no audit entry is added.
+another one (state `other-version`) answers `package`, `plan` and an `upgrade` block. For this state
+`plan` is not the plain diff of the file against what is stored: it is the plan of the effective document
+described below. Nothing is written: every engine run is rolled back, no document is stored and no audit
+entry is added.
 
 The upgrade is worked out from three things: the file the tenant installed (A), the file in the request
 (B) and what the tenant holds now. A plan of A against the tenant says which of A's documents the tenant
@@ -189,7 +191,19 @@ effective document: B where B differs from A and the tenant did not touch the do
 own document everywhere else, so the plan does not undo an edit or delete something the package never
 had. `plan` is the engine's plan of that document. Where B changes a document the tenant also changed,
 the plan keeps the tenant's version and the item says a resolution is needed. The plan never picks for
-you.
+you. The item says what choosing the new file's version would do to the tenant's document, in the
+engine's own words for that change (a destructive one names what it would remove), and what was changed
+here since install.
+
+The plan of A and the plan of B each hand back the tenant's own documents in the sections that delete what
+their file leaves out (workflows, connectors, permission rules, test cases), so they change only keys the
+file names. A workflow of the tenant's with a run in flight, or a rule the tenant holds on a shared role,
+neither blocks the comparison nor is refused to a caller without the platform capability.
+
+A file may spell a key in another form than the engine stores it in: `BlogPost` is stored as `blogpost`,
+and a rule key `Editor/BlogPost` is stored with the type half normalised. Keys are matched the way each
+section matches them (content type names and the type half of a rule key as `ContentTypeName.Normalize`
+does, numbering keys without case, every other key exactly), and an item keeps the key the file uses.
 
 ```json
 {
@@ -205,8 +219,8 @@ you.
     "items": [
       { "section": "contentTypes", "key": "post", "change": "changed", "changedSinceInstall": true,
         "outcome": "needs-resolution", "needsResolution": true,
-        "summary": "The package changes 'post', and it was changed here since install. Keep it or replace it.",
-        "details": ["To match 1.0.0 again: change content type 'post'", "field 'notes' is removed, with the values entries hold in it"] }
+        "summary": "The package changes 'post', and it was changed here since install. Keep it or replace it. Replacing it would change content type 'post'.",
+        "details": ["field 'notes' is removed, with the values entries hold in it", "Changed here since 1.0.0: change content type 'post'"] }
     ],
     "kept": { "workflows": 3, "connectors": 0 },
     "notes": [ "The title is 'Blog starter' in 1.0.0 and 'Blog' in 1.1.0. Check this is the same package." ]
@@ -221,7 +235,7 @@ you.
 | `direction` | `upgrade` or `downgrade`, by semver order of the two versions. A downgrade is planned in full, so a reviewer sees what it would change. |
 | `baseline` | Where A came from: `recorded` (the file kept at install), `supplied` (the `from` field), or `missing`. |
 | `token` | SHA-256 over the changes of the plan (section, key, kind, summary, details, and the section's errors, not its notes), the items, and both hashes. It is the same for two plans of an unchanged tenant and file, and it changes when any of those does. Absent when the baseline is missing. |
-| `items` | Only the keys that change something or need a decision, never more than the two files name. |
+| `items` | Only the keys that change something or need a decision, never more than the two files name. A key the file changes in text and the tenant already holds as the file says, in the engine's terms, is not an item. |
 | `kept` | Per section the file carries, how many documents the tenant holds that no item lists: its own, and ones the package does not change. |
 | `notes` | What is worth knowing and is not an item: a title or description that differs, a section the new file leaves out (it is not touched), a section that could not be compared, and a change the plan holds for a document neither file names. |
 
@@ -238,7 +252,7 @@ or removed, and for one B adds that the tenant already holds), and what happens 
 | `needs-resolution` | The tenant changed a document B also changes, B drops one the tenant changed, or B adds one the tenant already holds with other content. The plan keeps the tenant's version. |
 
 A key B leaves as A had it is not listed. A key the tenant removed that B drops is not listed either.
-If the tenant holds a document exactly as B adds it, nothing is listed.
+If the tenant holds a document as B adds it, nothing is listed.
 
 ### The installed file
 
@@ -257,18 +271,36 @@ off) is left out of the comparison, and a note says so.
 ### What a caller needs
 
 The plan reads each section A or B names, so the caller needs the read capability of each, or the answer
-is 403 and says which. The file in the request is held to what an install holds it to: an unmet
-`requires` or a role or rule that names a platform role is 400. That check is on the keys of the file in
+is 403 and says which. A plan of another version could answer only 200 before, so these are new answers
+for this state (a `from` that is refused is a 400 too), and no other state answers differently. The file
+in the request is held to what an install holds it to: an unmet `requires` or a role or rule that names a
+platform role is 400. That check is on the keys of the file in
 the request, and not on the tenant's own documents the plan hands back to the engine. A rule the tenant
 holds on a platform role is kept and does not stop the plan.
 
 ### What a plan cannot tell
 
-A reviewer who sees `needs-resolution` decides outside the plan today: nothing can resolve it until the
-install side ships. A document a section cannot export (two workflows under one name) cannot be handed
-back to the engine, so the plan would remove it, and a note says so. A plan of the installed file that
-cannot be read (an error or a conflict in a section) makes every document of that section count as
-changed. The plan cannot say who changed a document, or when.
+- A reviewer who sees `needs-resolution` decides outside the plan today: nothing can resolve it until the
+  install side ships. The token covers the plan with every undecided item kept. Choosing the new file's
+  version stages a different plan, and the install slice has to bind consent to what that adds, a
+  destructive change included.
+- The plan reads the tenant in four steps, each its own snapshot: the tenant's documents, a plan of A, a
+  plan of B, and the plan of the effective document. A write between two of them gives a plan that mixes
+  states, and nothing in the plan binds them. Install plans again inside its own transaction.
+- A plan of A or of B that cannot be read for a section (an error, a conflict or a refusal, or a section the
+  engine did not reach because a write took a name while it staged) makes every document of that section
+  count as changed here, which asks for a decision and overwrites nothing. A note says which section.
+- The tenant's own documents are handed back to the engine, and the engine checks them again by today's
+  rules. A workflow whose action label holds a character the 6.0 rules refuse (see
+  `docs/upgrading-to-6.0.md`), or one the caller has no right to create, is a section error naming it, and
+  every workflow change in that section then needs a decision. Other sections are not blocked. A plain plan
+  of the new file alone does not do this.
+- Two workflows stored under one name cannot be exported, so the plan answers a section error naming the
+  name, and every workflow change needs a decision until one is renamed or deleted.
+- A section holds at most 5000 documents (`ConfigDocument.MaxDocumentsPerSection`). A tenant that holds more
+  than that in a section the new file names (permission rules, one for each role and type, are the likeliest)
+  gets a 400 that names the count, as a plain export brought back does.
+- The plan cannot say who changed a document, or when.
 
 ## Not in this version
 

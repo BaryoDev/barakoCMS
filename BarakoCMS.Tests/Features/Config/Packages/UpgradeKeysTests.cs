@@ -130,6 +130,10 @@ public class UpgradeKeysTests
         read.View.IsChanged("permissionRules", "Editor/BlogPost").Should().BeTrue();
         read.Changes.Find("permissionRules", "Editor/BlogPost")!.Summary.Should().Be("change Editor/blogpost");
         read.Changes.Find("permissionRules", "Editor/Other").Should().BeNull();
+
+        var written = UpgradeDrift.Read(["permissionRules"], 200, new ConfigPlanResponse { Sections = [Section("permissionRules", "Editor/BlogPost")] }, "installed file");
+        written.Changes.Find("permissionRules", "Editor/blogpost").Should().NotBeNull("the key a plan writes and the key a file writes are one key");
+        written.View.IsChanged("permissionRules", "Editor/blogpost").Should().BeTrue();
     }
 
     private static ClassifiedSection Classify(

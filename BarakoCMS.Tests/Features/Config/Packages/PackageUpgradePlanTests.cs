@@ -141,6 +141,27 @@ public class PackageUpgradePlanTests
     }
 
     [Fact]
+    public async Task A_document_the_new_file_writes_a_default_the_old_file_left_out_is_not_an_item_and_is_counted_as_kept()
+    {
+        var (_, client) = await NewTenantAsync();
+        var same = TestNames.Compact("Same ");
+        var changed = TestNames.Compact("Changed ");
+        await InstallAsync(client, Pack("1.0.0", roles: new() { [same] = RoleDoc("first"), [changed] = RoleDoc("first") }));
+
+        // The flag the new file writes is the one the tenant's role holds, and a plan of it changes nothing.
+        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new()
+        {
+            [same] = new { description = "first", systemCapabilities = new[] { "view_audit_log" }, requireMfa = false, invitable = false },
+            [changed] = RoleDoc("second"),
+        }));
+
+        ItemsOf(body).Should().ContainSingle("the control: the role that changes is listed").Which.GetProperty("key").GetString().Should().Be(changed);
+        ItemFor(body, "roles", same).Should().BeNull("the file differs in text and the engine finds nothing to change, so there is nothing to decide");
+        ChangesOf(body).Should().Equal([$"roles/{changed} change"]);
+        KeptIn(body, "roles").Should().Be(1, "the role with no item is counted as kept");
+    }
+
+    [Fact]
     public async Task A_document_the_package_adds_is_planned_as_created()
     {
         var (_, client) = await NewTenantAsync();
