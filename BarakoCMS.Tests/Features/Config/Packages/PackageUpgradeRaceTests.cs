@@ -36,16 +36,47 @@ public class PackageUpgradeRaceTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
     }
 
-    /// <summary>A tenant that runs 1.0.0 with one role, the 1.1.0 file that changes it, and a token for that file.</summary>
-    private async Task<(string Tenant, HttpClient Client, string Role, Dictionary<string, object> First, Dictionary<string, object> Next, string Token)> ReadyAsync()
+    /// <summary>
+    /// A tenant that runs 1.0.0 with two roles, the 1.1.0 file that changes the first, and a token for that file.
+    /// The second role is one the upgrade never touches, for another writer to change.
+    /// </summary>
+    private async Task<Ready> ReadyAsync(HttpClient? withClient = null, string? tenantName = null)
     {
-        var tenant = await _callers.TenantAsync();
-        var client = await _callers.SuperAdminAsync(tenant);
-        var role = TestNames.Compact("Desk ");
-        var first = Pack("1.0.0", roles: new() { [role] = RoleDoc("first") });
+        var tenant = tenantName ?? await _callers.TenantAsync();
+        var client = withClient ?? await _callers.SuperAdminAsync(tenant);
+        var (role, other) = (TestNames.Compact("Desk "), TestNames.Compact("Other "));
+        var first = Pack("1.0.0", roles: new() { [role] = RoleDoc("first"), [other] = RoleDoc("mine") });
         await InstallAsync(client, first);
-        var next = Pack("1.1.0", roles: new() { [role] = RoleDoc("second") });
-        return (tenant, client, role, first, next, TokenOf(await PlanTokenBodyAsync(client, next)));
+        var next = Pack("1.1.0", roles: new() { [role] = RoleDoc("second"), [other] = RoleDoc("mine") });
+        return new Ready(tenant, client, role, other, first, next, TokenOf(await PlanTokenBodyAsync(client, next)));
+    }
+
+    private sealed record Ready(
+        string Tenant, HttpClient Client, string Role, string Other, Dictionary<string, object> First, Dictionary<string, object> Next, string Token);
+
+    /// <summary>
+    /// What another upgrade of the tenant leaves behind when it commits: the record at another version and
+    /// hash, the kept file to match, and a change to a role this upgrade does not touch. The record is
+    /// loaded first, so the write carries the version the store checks.
+    /// </summary>
+    private async Task<string> AnotherUpgradeCommitsAsync(Ready ready)
+    {
+        var hash = new string('b', 64);
+        var store = _fixture.Services.GetRequiredService<Marten.IDocumentStore>();
+        await using (var session = store.LightweightSession(ready.Tenant))
+        {
+            var row = await session.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct);
+            row!.Version = "1.0.5";
+            row.Hash = hash;
+            row.PreviousVersion = "1.0.0";
+            row.UpgradedAt = DateTime.UtcNow;
+            session.Store(row);
+            session.Store(new TenantPackageFile { Json = "{\"theirs\":true}", Sha256 = hash });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await EditRoleAsync(_callers, ready.Tenant, ready.Other, r => r.Description = "theirs");
+        return hash;
     }
 
     /// <summary>The work the first run of the runner starts with, and not the runs after it.</summary>
@@ -63,45 +94,138 @@ public class PackageUpgradeRaceTests
     }
 
     [Fact]
-    public async Task An_upgrade_whose_record_was_replaced_by_another_upgrade_before_it_commits_answers_409_and_applies_nothing()
+    public async Task A_record_replaced_after_the_plan_was_read_and_before_the_transaction_answers_409_and_applies_nothing()
     {
-        var (tenant, _, role, first, next, token) = await ReadyAsync();
-        var theirs = new TenantPackage
-        {
-            Name = "upgrade-pack", Version = "1.0.5", Hash = new string('b', 64), InstalledAt = DateTime.UtcNow, PreviousVersion = "1.0.0", UpgradedAt = DateTime.UtcNow,
-        };
+        var ready = await ReadyAsync();
 
         var result = await _harness.InstallAsync(
-            tenant, next, new UpgradeOptions { ExpectPlan = token },
-            inner => new InstallHarness.BeforeRunner(inner, Once(() => _callers.StoreInTenantAsync(tenant, theirs))));
+            ready.Tenant, ready.Next, new UpgradeOptions { ExpectPlan = ready.Token },
+            inner => new InstallHarness.BeforeRunner(inner, Once(() => AnotherUpgradeCommitsAsync(ready))));
 
         result.StatusCode.Should().Be(409, System.Text.Json.JsonSerializer.Serialize(result.Body));
         result.Body.Plan.Errors.Should().ContainSingle().Which.Should().Contain("Plan again");
-        (await RoleAsync(_callers, tenant, role)).Description.Should().Be("first", "the role was staged in the transaction the lost race rolled back");
-        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.5", "the record that won stays");
-        (await FileAsync(_callers, tenant))!.Sha256.Should().Be(HashOf(first), "the file was staged in the same transaction");
+        (await RoleAsync(_callers, ready.Tenant, ready.Role)).Description.Should().Be("first");
+        (await RowAsync(_callers, ready.Tenant))!.Version.Should().Be("1.0.5", "the record that won stays");
+        (await AuditAsync(_callers, ready.Tenant, "package.upgraded")).Should().BeEmpty();
+        (await AuditAsync(_callers, ready.Tenant, "config.refused")).Single().Metadata!["status"].ToString().Should().Be("409");
+    }
+
+    [Fact]
+    public async Task A_record_deleted_after_the_plan_was_read_and_before_the_transaction_answers_409_and_is_not_written_back()
+    {
+        var ready = await ReadyAsync();
+
+        var result = await _harness.InstallAsync(
+            ready.Tenant, ready.Next, new UpgradeOptions { ExpectPlan = ready.Token },
+            inner => new InstallHarness.BeforeRunner(inner, Once(() => DeleteAsync<TenantPackage>(_fixture, ready.Tenant, TenantPackage.SingletonId))));
+
+        result.StatusCode.Should().Be(409, System.Text.Json.JsonSerializer.Serialize(result.Body));
+        result.Body.Plan.Errors.Should().ContainSingle().Which.Should().Contain("Plan again");
+        (await RoleAsync(_callers, ready.Tenant, ready.Role)).Description.Should().Be("first");
+        (await RowAsync(_callers, ready.Tenant)).Should().BeNull("the delete won, and the upgrade does not bring the record back");
+    }
+
+    [Fact]
+    public async Task Another_upgrade_that_commits_between_this_ones_load_of_the_record_and_its_save_makes_this_one_answer_409_and_apply_nothing()
+    {
+        var window = SaveWindow.Host(_fixture);
+        var tenant = await _callers.TenantAsync();
+        var ready = await ReadyAsync(await _callers.SuperAdminAsync(tenant, window.Factory), tenant);
+        string? theirHash = null;
+        window.Arm(tenant, async () => theirHash = await AnotherUpgradeCommitsAsync(ready));
+
+        var (response, body) = await UpgradeAsync(ready.Client, ready.Next, ready.Token);
+
+        window.Fired.Should().BeTrue("the control: the other writer committed in the window, with the record already loaded and the changes pending");
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("Plan again");
+        (await RoleAsync(_callers, tenant, ready.Role)).Description.Should().Be("first", "this upgrade's change rolled back with its record");
+        (await RoleAsync(_callers, tenant, ready.Other)).Description.Should().Be("theirs", "the other writer's change stays");
+        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.5", "the record is the other writer's");
+        (await FileAsync(_callers, tenant))!.Sha256.Should().Be(theirHash, "the kept file is the other writer's");
         (await AuditAsync(_callers, tenant, "package.upgraded")).Should().BeEmpty();
         (await AuditAsync(_callers, tenant, "config.refused")).Single().Metadata!["status"].ToString().Should().Be("409");
     }
 
     [Fact]
-    public async Task An_upgrade_whose_record_was_deleted_before_it_commits_answers_409_and_does_not_write_the_record_back()
+    public async Task A_delete_of_the_record_between_this_ones_load_of_it_and_its_save_makes_this_one_answer_409_and_apply_nothing()
     {
-        var (tenant, _, role, first, next, token) = await ReadyAsync();
+        var window = SaveWindow.Host(_fixture);
+        var tenant = await _callers.TenantAsync();
+        var ready = await ReadyAsync(await _callers.SuperAdminAsync(tenant, window.Factory), tenant);
+        window.Arm(tenant, async () =>
+        {
+            await DeleteAsync<TenantPackage>(_fixture, tenant, TenantPackage.SingletonId);
+            await DeleteAsync<TenantPackageFile>(_fixture, tenant, TenantPackageFile.SingletonId);
+        });
 
-        var result = await _harness.InstallAsync(
-            tenant, next, new UpgradeOptions { ExpectPlan = token },
-            inner => new InstallHarness.BeforeRunner(inner, Once(() => DeleteAsync<TenantPackage>(_fixture, tenant, TenantPackage.SingletonId))));
+        var (response, body) = await UpgradeAsync(ready.Client, ready.Next, ready.Token);
 
-        result.StatusCode.Should().Be(409, System.Text.Json.JsonSerializer.Serialize(result.Body));
-        result.Body.Plan.Errors.Should().ContainSingle().Which.Should().Contain("Plan again");
-        (await RoleAsync(_callers, tenant, role)).Description.Should().Be("first");
-        (await RowAsync(_callers, tenant)).Should().BeNull("the delete won, and the upgrade does not bring the record back");
-        (await FileAsync(_callers, tenant))!.Sha256.Should().Be(HashOf(first));
+        window.Fired.Should().BeTrue("the control: the record was deleted in the window");
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("Plan again");
+        (await RoleAsync(_callers, tenant, ready.Role)).Description.Should().Be("first");
+        (await RowAsync(_callers, tenant)).Should().BeNull("the upgrade does not write back a record that was deleted");
+        (await FileAsync(_callers, tenant)).Should().BeNull("nor the file kept with it");
+        (await AuditAsync(_callers, tenant, "package.upgraded")).Should().BeEmpty();
+        (await AuditAsync(_callers, tenant, "config.refused")).Single().Metadata!["status"].ToString().Should().Be("409");
+    }
+
+    /// <summary>
+    /// A host that runs one function of the test when a save is about to write the tenant's package
+    /// record as an update, which is the point where the upgrade has loaded the record and has its
+    /// changes pending. It runs once, then disarms, so the other writer's own save does not run it again.
+    /// </summary>
+    private sealed class SaveWindow : Marten.DocumentSessionListenerBase
+    {
+        private static readonly Lock Gate = new();
+        private static SaveWindow? _shared;
+        private string? _tenant;
+        private Func<Task>? _action;
+
+        public WebApplicationFactory<Program> Factory { get; private set; } = null!;
+
+        public bool Fired { get; private set; }
+
+        public static SaveWindow Host(IntegrationTestFixture fixture)
+        {
+            lock (Gate)
+            {
+                if (_shared is null)
+                {
+                    var listener = new SaveWindow();
+                    listener.Factory = fixture.WithWebHostBuilder(builder =>
+                        builder.ConfigureServices(services => Marten.MartenServiceCollectionExtensions.ConfigureMarten(services, options => options.Listeners.Add(listener))));
+                    _shared = listener;
+                }
+
+                return _shared;
+            }
+        }
+
+        public void Arm(string tenant, Func<Task> action)
+        {
+            Fired = false;
+            _tenant = tenant;
+            _action = action;
+        }
+
+        public override async Task BeforeSaveChangesAsync(Marten.IDocumentSession session, CancellationToken token)
+        {
+            var action = _action;
+            if (action is null || session.TenantId != _tenant || !session.PendingChanges.Updates().OfType<TenantPackage>().Any())
+            {
+                return;
+            }
+
+            _action = null;
+            Fired = true;
+            await action();
+        }
     }
 
     [Fact]
-    public async Task Two_upgrades_of_one_tenant_at_once_apply_one_and_refuse_the_other_with_nothing_half_applied()
+    public async Task Smoke_two_upgrades_of_one_tenant_at_once_apply_one_and_refuse_the_other()
     {
         var tenant = await _callers.TenantAsync();
         var client = await _callers.SuperAdminAsync(tenant);
