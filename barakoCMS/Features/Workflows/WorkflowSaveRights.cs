@@ -462,6 +462,35 @@ internal static class WorkflowSaveRights
     }
 
     /// <summary>
+    /// What is wrong with the <c>Equals</c> of each Wait on a field, for each watched type that declares
+    /// the field, said as the field says it on a write. Asked after the rights, so a person is told the
+    /// type of a field only when they may read it on every type the wait can watch.
+    /// </summary>
+    public static async Task<List<string>> WaitValuesRefusedAsync(IDocumentSession session, WorkflowDefinition workflow, CancellationToken ct)
+    {
+        var refused = new List<string>();
+        foreach (var (types, field, equals) in FieldWaits(workflow))
+        {
+            if (equals is null || equals.Contains("{{", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (var definition in await DefinitionsOfAsync(session, types, ct))
+            {
+                var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
+                if (declared is not null && EntryFieldValues.RefusalOf(declared, equals) is { } why)
+                {
+                    refused.Add(why);
+                    break;
+                }
+            }
+        }
+
+        return refused;
+    }
+
+    /// <summary>
     /// A Wait on a field tells its author that the field changed, and when. So every type the wait can
     /// watch has to declare the field as one the saver may read, or the save is refused with the one
     /// answer the step gives at run time. A type that does not declare it gets the same answer as one

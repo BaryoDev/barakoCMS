@@ -133,19 +133,9 @@ internal sealed partial class EntryFieldWaitTrigger(
             return WorkflowWaitTarget.Refused(NotAField);
         }
 
-        if (literal is not null)
+        if (literal is not null && EntryFieldValues.RefusalOf(declared, literal) is { } refused)
         {
-            var how = EntryFieldValues.ComparisonOf(declared);
-            if (how is null)
-            {
-                return WorkflowWaitTarget.Refused(
-                    $"Equals cannot compare a field of type '{declared.Type}'. Leave it out to wait for the field to change.");
-            }
-
-            if (EntryFieldValues.Canonical(how.Value, literal) is null)
-            {
-                return WorkflowWaitTarget.Refused($"Equals is not a value of type '{declared.Type}'.");
-            }
+            return WorkflowWaitTarget.Refused(refused);
         }
 
         var stored = await session.LoadAsync<barakoCMS.Models.Content>(target.Id, ct);

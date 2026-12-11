@@ -147,7 +147,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            run = await ParkAsync(entry, type, FieldWait("Qty", equals: "2.0"));
+            run = await ParkAsync(entry, type, FieldWait("Qty", equals: "02"));
 
             var before = await VersionAsync(entry);
             await UpdateAsync(entry, d => d["Qty"] = 3);
@@ -407,6 +407,25 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await SaveAsync(narrow, [second], "Extra")).Status.Should().Be(200, "the control: the saver may read it on the type that declares it");
     }
 
+    /// <summary>
+    /// An Equals is held at save to the forms the field accepts on a write: a datetime the field reads with
+    /// nine fraction digits or a short offset saves, and text it refuses is refused with the field's own
+    /// sentence, as a 400.
+    /// </summary>
+    [Fact]
+    public async Task An_Equals_the_field_refuses_is_refused_at_save_in_the_fields_words()
+    {
+        var type = await StoreTypeAsync();
+        var everything = await StoreUserAsync(SystemRoles.SuperAdminRoleId);
+
+        (await SaveAsync(everything, [type], "When", "2026-12-11T10:00:00.123456789Z")).Status.Should().Be(200);
+        (await SaveAsync(everything, [type], "When", "2026-12-11T12:00:00+02")).Status.Should().Be(200);
+
+        var refused = await SaveAsync(everything, [type], "When", "not a date");
+        refused.Status.Should().Be(400);
+        refused.Errors.Should().Equal("Field 'When' expects type 'datetime' but received 'string'");
+    }
+
     /// <summary>A wait on a type that does not resolve has nothing to judge here, so the save is not refused for it.</summary>
     [Fact]
     public async Task A_wait_on_a_type_that_does_not_resolve_is_not_refused_for_its_field()
@@ -432,7 +451,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         var change = await trigger.OpenAsync(Context("At", subject, type, entry, null), Ct);
 
         time.Problem.Should().Contain("cannot compare a field of type 'time'");
-        notANumber.Problem.Should().Contain("not a value of type 'int'");
+        notANumber.Problem.Should().Be("Field 'Qty' expects type 'int' but received 'string'", "the field's own words for a value it refuses");
         number.Problem.Should().BeNull();
         change.Problem.Should().BeNull("a field with no written form can be waited on for a change");
     }
@@ -1288,7 +1307,11 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             Id = Guid.NewGuid(),
             Name = type,
             DisplayName = type,
-            Fields = [slug, Text(Stage), Text("Note"), Text("Qty", type: "int"), Text("Salary", SensitivityLevel.Hidden), Text("At", type: "time")],
+            Fields =
+            [
+                slug, Text(Stage), Text("Note"), Text("Qty", type: "int"), Text("Salary", SensitivityLevel.Hidden), Text("At", type: "time"),
+                Text("When", type: "datetime"),
+            ],
             Lifecycle = lifecycle
                 ? new LifecycleDefinition
                 {
@@ -1573,8 +1596,8 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     /// <summary>The status and lines a save of a wait on this field answers a saver with, as the route sends them.</summary>
     private Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string type, string field) => SaveAsync(author, [type], field);
 
-    /// <summary>The same, for a workflow that triggers on each of the types.</summary>
-    private async Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string[] types, string field)
+    /// <summary>The same, for a workflow that triggers on each of the types, and a wait for a value when one is given.</summary>
+    private async Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string[] types, string field, string? equals = null)
     {
         var workflow = new WorkflowDefinition
         {
@@ -1582,7 +1605,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             TriggerContentType = types[0],
             TriggerContentTypes = [.. types],
             TriggerEvent = WorkflowEvents.Created,
-            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field) }],
+            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field, equals) }],
         };
 
         using var scope = fixture.Services.CreateScope();

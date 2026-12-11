@@ -22,10 +22,10 @@ internal enum FieldComparison
     /// <summary>A number, parsed with the invariant culture, so 1 and 1.0 are one value.</summary>
     Number,
 
-    /// <summary>The calendar date as written.</summary>
+    /// <summary>The date of the instant, in UTC, as the field reads it.</summary>
     Date,
 
-    /// <summary>The instant, in UTC.</summary>
+    /// <summary>The instant, in UTC, as the field reads it.</summary>
     DateTime,
 }
 
@@ -106,10 +106,29 @@ internal static class EntryFieldValues
             FieldComparison.Number => NumberOf(value),
             FieldComparison.Date => InstantOf(value) is { } at ? at.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
             FieldComparison.DateTime => InstantOf(value) is { } moment
-                ? moment.UtcTicks.ToString(CultureInfo.InvariantCulture)
+                ? moment.Ticks.ToString(CultureInfo.InvariantCulture)
                 : null,
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// Why a step's <c>Equals</c> cannot be compared with this field, or null when it can. A value the
+    /// field itself would refuse on a write is refused in the field's own words, by its own check.
+    /// </summary>
+    public static string? RefusalOf(FieldDefinition field, string literal)
+    {
+        if (ComparisonOf(field) is not { } how)
+        {
+            return $"Equals cannot compare a field of type '{field.Type}'. Leave it out to wait for the field to change.";
+        }
+
+        if (barakoCMS.Infrastructure.Services.ContentValidatorService.TypeError(field, literal) is { } wrongType)
+        {
+            return wrongType;
+        }
+
+        return Canonical(how, literal) is null ? $"Equals is not a value of type '{field.Type}'." : null;
     }
 
     /// <summary>Whether the stored value equals the literal a step wrote, by the field's own type.</summary>
@@ -174,31 +193,9 @@ internal static class EntryFieldValues
     private static string Normalize(decimal number) =>
         number.ToString("0.############################", CultureInfo.InvariantCulture);
 
-    private static DateTimeOffset? InstantOf(object value) => value switch
-    {
-        DateTimeOffset moment => moment,
-        DateTime time => new DateTimeOffset(DateTime.SpecifyKind(time, time.Kind == DateTimeKind.Unspecified ? DateTimeKind.Utc : time.Kind)),
-        JsonElement { ValueKind: JsonValueKind.String } element => ParseInstant(element.GetString()),
-        string text => ParseInstant(text),
-        _ => null,
-    };
-
-    // The ISO 8601 forms a date or datetime field is written in, and nothing else. A lenient parse reads
-    // "10:00" as today at ten and "12/11" by the culture, so the same literal would mean another instant
-    // tomorrow or on another server. Text with no offset is read as UTC, so a value written the same way
-    // twice is the same instant on any server.
-    private static readonly string[] InstantFormats =
-    [
-        "yyyy-MM-dd",
-        "yyyy-MM-dd'T'HH:mmK",
-        "yyyy-MM-dd'T'HH:mm:ssK",
-        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
-    ];
-
-    private static DateTimeOffset? ParseInstant(string? text) =>
-        DateTimeOffset.TryParseExact(text, InstantFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)
-            ? moment
-            : null;
+    // Read by the field's own reader, so a value the field accepted on a write is one this compares.
+    private static DateTime? InstantOf(object value) =>
+        FieldTypeRegistry.TryReadDateTime(value, out var utc) ? utc : null;
 
     /// <summary>JSON with object keys in order and numbers without trailing zeros, so one value has one text.</summary>
     internal static string CanonicalJson(object? value)

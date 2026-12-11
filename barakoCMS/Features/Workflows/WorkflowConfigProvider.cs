@@ -123,6 +123,10 @@ internal sealed class WorkflowConfigProvider(
                 }
             }
 
+            var refused = await WorkflowSaveRights.WaitValuesRefusedAsync(session, workflow, ct);
+            errors.AddRange(refused.Select(m => $"'{name}': {m}"));
+            if (refused.Count > 0) continue;
+
             var change = Plan(name, workflow, held?.Single(), document);
             if (held?.Single() is { OwnerModule: { } owner })
             {

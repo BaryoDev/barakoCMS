@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
+using barakoCMS.Core.Validation;
 using barakoCMS.Features.Workflows;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 
@@ -58,38 +60,72 @@ public class EntryFieldValuesTests
     }
 
     /// <summary>
-    /// A date or a datetime is written out in ISO 8601 and nothing the clock or the culture could fill
-    /// in: "10:00" would otherwise be today at ten, and "12/11" a day that depends on the culture. Run
-    /// under two cultures, one with another calendar.
+    /// Forms a date or datetime field accepts on a write, each with the same instant written another way.
+    /// Each row is first put to the field's own type check, so the list cannot hold a form the field
+    /// refuses.
+    /// </summary>
+    public static TheoryData<string, string, string> AcceptedForms => new()
+    {
+        { "datetime", "2026-12-11T10:00:00Z", "2026-12-11T12:00:00+02:00" },
+        { "datetime", "2026-12-11T10:00", "2026-12-11T10:00:00Z" },
+        { "datetime", "2026-12-11T10:00:00", "2026-12-11T10:00:00Z" },
+        { "datetime", "2026-12-11T10:00:00.5Z", "2026-12-11T12:00:00.5+02:00" },
+        { "datetime", "2026-12-11T10:00:00.123456789Z", "2026-12-11T12:00:00.123456789+02:00" },
+        { "datetime", "2026-12-11T12:00:00+0200", "2026-12-11T10:00:00Z" },
+        { "datetime", "2026-12-11T12:00:00+02", "2026-12-11T10:00:00Z" },
+        { "datetime", "2026-12-11T10:00:00-00:00", "2026-12-11T10:00:00Z" },
+        { "datetime", "2026-12-11 10:00:00", "2026-12-11T10:00:00Z" },
+        { "datetime", "2026-12-11", "2026-12-11T00:00:00Z" },
+        { "date", "2026-12-11", "2026-12-11T00:00:00Z" },
+        { "date", "2026-12-11T10:00:00Z", "2026-12-11" },
+    };
+
+    /// <summary>
+    /// A value the field accepted and stored, and the same text as an Equals, are one value, under
+    /// cultures with another calendar and other separators too, since the wait reads both with the
+    /// field's own reader. The same instant written another way is equal as well.
     /// </summary>
     [Theory]
-    [InlineData("en-US")]
-    [InlineData("th-TH")]
-    [InlineData("de-DE")]
-    public void A_literal_that_is_not_ISO_8601_is_no_value_of_a_date_or_datetime_in_any_culture(string culture)
+    [MemberData(nameof(AcceptedForms))]
+    public void Every_form_the_field_accepts_round_trips_through_an_Equals(string type, string form, string another)
     {
+        var field = Field(type);
+        FieldTypeRegistry.IsValidValue(type, form).Should().BeTrue("the row is a form the field accepts");
+        FieldTypeRegistry.IsValidValue(type, another).Should().BeTrue("the row is a form the field accepts");
+
         var before = CultureInfo.CurrentCulture;
-        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
         try
         {
-            foreach (var type in new[] { "date", "datetime" })
+            foreach (var culture in new[] { "", "en-US", "th-TH", "de-DE" })
             {
-                foreach (var literal in new[] { "10:00", "12/11", "11.12.2026", "Dec 11 2026", "tomorrow", "" })
-                {
-                    EntryFieldValues.Canonical(EntryFieldValues.ComparisonOf(Field(type))!.Value, literal)
-                        .Should().BeNull($"'{literal}' is not a {type} under {culture}");
-                }
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                EntryFieldValues.RefusalOf(field, form).Should().BeNull($"'{form}' is a {type} under '{culture}'");
+                EntryFieldValues.Holds(field, form, form).Should().BeTrue($"'{form}' stored and as Equals under '{culture}'");
             }
 
-            var datetime = EntryFieldValues.ComparisonOf(Field("datetime"))!.Value;
-            EntryFieldValues.Canonical(datetime, "2026-12-11T10:00:00+02:00")
-                .Should().Be(EntryFieldValues.Canonical(datetime, "2026-12-11T08:00:00Z"));
-            EntryFieldValues.Canonical(EntryFieldValues.ComparisonOf(Field("date"))!.Value, "2026-12-11").Should().Be("2026-12-11");
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            EntryFieldValues.Holds(field, form, another).Should().BeTrue($"'{form}' and '{another}' are one instant");
+            EntryFieldValues.Holds(field, another, form).Should().BeTrue();
         }
         finally
         {
             CultureInfo.CurrentCulture = before;
         }
+    }
+
+    /// <summary>A form the field refuses on a write is refused for Equals in the field's own words.</summary>
+    [Theory]
+    [InlineData("datetime", "not a date")]
+    [InlineData("datetime", "2026-13-11")]
+    [InlineData("date", "2026-12-11T24:00:00")]
+    [InlineData("int", "2.0")]
+    public void A_form_the_field_refuses_is_refused_for_Equals_with_the_fields_message(string type, string literal)
+    {
+        var field = Field(type);
+        FieldTypeRegistry.IsValidValue(type, literal).Should().BeFalse("the row is a form the field refuses");
+
+        EntryFieldValues.RefusalOf(field, literal).Should().Be(ContentValidatorService.TypeError(field, literal))
+            .And.Be($"Field 'F' expects type '{type}' but received 'string'");
     }
 
     [Fact]
