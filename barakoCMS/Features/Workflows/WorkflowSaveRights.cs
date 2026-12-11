@@ -471,7 +471,7 @@ internal static class WorkflowSaveRights
         var refused = new List<string>();
         foreach (var (types, field, equals) in FieldWaits(workflow))
         {
-            if (equals is null || equals.Contains("{{", StringComparison.Ordinal) || types.Count == 0)
+            if (equals is null || equals.Contains("{{", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -505,14 +505,6 @@ internal static class WorkflowSaveRights
         var missing = new List<string>();
         foreach (var (types, field, _) in waits)
         {
-            // No type to watch is known here (the workflow fires on no named type, and the step names no
-            // entry's type), so there is nothing to probe and every name is accepted alike. The step
-            // judges the field of the entry it is given when it begins.
-            if (types.Count == 0)
-            {
-                continue;
-            }
-
             foreach (var definition in await DefinitionsOfAsync(session, types, ct))
             {
                 var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
@@ -528,7 +520,12 @@ internal static class WorkflowSaveRights
         return missing;
     }
 
-    /// <summary>The definitions the names resolve to. A name that is blank, a placeholder or no type is dropped.</summary>
+    /// <summary>
+    /// The definitions the names resolve to. A name that is blank, a placeholder or no type is dropped. With
+    /// no name at all (the workflow fires on no named type, and the step names no entry's type) nothing is
+    /// known to be watched, so there is nothing to probe and every field name is accepted alike. The step
+    /// judges the field of the entry it is given when it begins.
+    /// </summary>
     private static async Task<List<ContentTypeDefinition>> DefinitionsOfAsync(IDocumentSession session, List<string> names, CancellationToken ct)
     {
         var named = new List<ContentTypeDefinition>();
