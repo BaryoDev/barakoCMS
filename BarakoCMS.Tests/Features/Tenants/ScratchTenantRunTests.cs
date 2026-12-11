@@ -103,6 +103,10 @@ public class ScratchTenantRunTests : IAsyncLifetime
         }
     }
 
+    private static IConfiguration RefuseBehindPooler() => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { [AdvisoryLease.RefuseBehindPoolerKey] = "true" })
+        .Build();
+
     private async Task<string> WriteAsync(ScratchScope scope, int scale)
     {
         _slugs.Add(scope.Slug);
@@ -598,5 +602,55 @@ public class ScratchTenantRunTests : IAsyncLifetime
         ran.Should().BeFalse();
         await using var query = Store.QuerySession();
         (await query.Query<ScratchRun>().CountAsync(Ct)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task With_the_flag_on_a_suspected_pooler_admits_no_run_and_leaves_the_admission_lock_free()
+    {
+        var ran = false;
+        ScratchRunResult<int> result;
+        AdvisoryLease.ForcePoolerSuspected = true;
+        try
+        {
+            result = await NewRun(configuration: RefuseBehindPooler()).RunAsync(RealHandle(), null, (_, _) =>
+            {
+                ran = true;
+                return Task.FromResult(1);
+            }, Ct);
+        }
+        finally
+        {
+            AdvisoryLease.ForcePoolerSuspected = null;
+        }
+
+        result.Admission.Should().Be(ScratchAdmission.Unsupported);
+        result.Reason.Should().Contain(AdvisoryLease.RefuseBehindPoolerKey);
+        ran.Should().BeFalse();
+        await using (var query = Store.QuerySession())
+        {
+            (await query.Query<ScratchRun>().CountAsync(Ct)).Should().Be(0);
+        }
+
+        await using var admit = await AdvisoryLease.AcquireAsync(Store, ScratchLocks.Admit, Ct);
+        admit.Should().NotBeNull("the refused request released the admission lock");
+    }
+
+    [Fact]
+    public async Task With_the_flag_on_a_host_with_no_pooler_is_admitted_and_cleaned()
+    {
+        ScratchRunResult<string> result;
+        AdvisoryLease.ForcePoolerSuspected = false;
+        try
+        {
+            result = await NewRun(configuration: RefuseBehindPooler()).RunAsync(RealHandle(), null, async (scope, _) => await WriteAsync(scope, 1), Ct);
+        }
+        finally
+        {
+            AdvisoryLease.ForcePoolerSuspected = null;
+        }
+
+        result.Admission.Should().Be(ScratchAdmission.Admitted);
+        result.Cleaned.Should().BeTrue();
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, result.Value!, Ct)).Should().Be(0);
     }
 }
