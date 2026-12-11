@@ -152,11 +152,22 @@ internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry, I
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]), RequestMessage = request };
     }
 
-    /// <summary>The names of the query parameters, never their values: a key or a token travels in the query.</summary>
+    /// <summary>What stands for a query parameter written with no <c>=</c>, whose text can be the secret itself.</summary>
+    internal const string ValuelessParameter = "(no value)";
+
+    /// <summary>What stands for a query parameter with an empty name.</summary>
+    internal const string UnnamedParameter = "(no name)";
+
+    /// <summary>
+    /// The names of the query parameters, never their values: a key or a token travels in the query. A parameter with no
+    /// <c>=</c> is a bare token and is counted by <see cref="ValuelessParameter"/>, with none of its text.
+    /// </summary>
     private static string QueryNames(Uri uri) =>
         string.Join(", ", uri.Query.TrimStart('?')
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(pair => Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' '))));
+            .Select(pair => pair.Split('=', 2) is [var name, _]
+                ? Uri.UnescapeDataString(name.Replace('+', ' ')) is { Length: > 0 } decoded ? decoded : UnnamedParameter
+                : ValuelessParameter));
 
     /// <summary>One <c>Name: value</c> line for each header that does not read as a credential.</summary>
     private static string Headers(HttpRequestMessage request)

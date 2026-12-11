@@ -253,7 +253,12 @@ public class OutboundCaptureHandlerTests
     [Theory]
     [InlineData("https://hooks.example.test/a?api_key=SECRET-ONE&page=2&token=SECRET-TWO", "api_key, page, token")]
     [InlineData("https://hooks.example.test/a?key%20name=SECRET-ONE&a%2Bb=SECRET-TWO", "key name, a+b")]
-    [InlineData("https://hooks.example.test/a?x=1&x=SECRET-ONE&&flag", "x, x, flag")]
+    [InlineData("https://hooks.example.test/a?x=1&x=SECRET-ONE&&flag", "x, x, (no value)")]
+    [InlineData("https://hooks.example.test/a?abc123SECRET", "(no value)")]
+    [InlineData("https://hooks.example.test/a?abc123SECRET&key=1&SECRET-TWO", "(no value), key, (no value)")]
+    [InlineData("https://hooks.example.test/a?=SECRET&a=1&=", "(no name), a, (no name)")]
+    [InlineData("https://hooks.example.test/a?a=1#SECRET-FRAGMENT", "a")]
+    [InlineData("https://hooks.example.test/a?a=1&a=2&a=3", "a, a, a")]
     [InlineData("https://hooks.example.test/a?", "")]
     [InlineData("https://hooks.example.test/a", "")]
     public async Task A_request_keeps_the_names_of_its_query_parameters_and_never_their_values(string url, string names)
