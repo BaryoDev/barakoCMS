@@ -15,7 +15,7 @@ namespace BarakoCMS.Tests;
 /// Every row in each test carries the same sort value, so the sort alone leaves their order to the
 /// database, and it may differ from one page read to the next. The id is the last key, so the pages
 /// read end to end are the rows in id order. Each test runs in a tenant of its own, so the list
-/// holds only the rows the test saved. Fourteen rows at three a page is five reads.
+/// holds only the rows the test saved. Fourteen rows at three a page fill five pages.
 /// </remarks>
 [Collection("Integration2")]
 public class PagedListTieBreakTests(IntegrationTestFixture factory)
@@ -97,6 +97,33 @@ public class PagedListTieBreakTests(IntegrationTestFixture factory)
         await AssertEveryRowOnceAsync(client, "/api/collection-syncs", saved);
     }
 
+    [Fact]
+    public async Task The_job_list_shows_every_job_with_one_creation_time_once()
+    {
+        var (tenant, client) = await TenantClientAsync();
+        var created = DateTime.UtcNow.AddMinutes(-5);
+
+        // Finished and not yet expired, so no worker takes one and no purge removes one.
+        var saved = await SaveAsync(tenant, id => new JobRecord
+        {
+            TrackingID = id,
+            TenantId = tenant,
+            QueueID = "tie-break",
+            CommandType = "tie-break",
+            CommandJson = "{}",
+            CreatedAt = created,
+            ExecuteAfter = created,
+            ExpireOn = created.AddDays(7),
+            DequeueAfter = created,
+            MaxAttempts = 5,
+            IsComplete = true,
+            State = JobState.Completed,
+            CompletedAt = created,
+        });
+
+        await AssertEveryRowOnceAsync(client, "/api/jobs", saved);
+    }
+
     private async Task<(string Tenant, HttpClient Client)> TenantClientAsync()
     {
         var tenant = await _callers.TenantAsync();
@@ -136,7 +163,7 @@ public class PagedListTieBreakTests(IntegrationTestFixture factory)
         }
 
         total.Should().Be(Rows, "the tenant holds only the rows this test saved");
-        read.Should().HaveCount(Rows, "five pages of three, and nothing past them");
+        read.Should().HaveCount(Rows, "four pages of three, one of two, and nothing past them");
         read.Should().OnlyHaveUniqueItems("a row on two pages means another was skipped");
         read.Should().BeEquivalentTo(saved);
         read.Should().Equal(saved.OrderBy(id => id), "rows with one sort value come in id order");
