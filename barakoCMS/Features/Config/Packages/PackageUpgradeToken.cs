@@ -32,8 +32,9 @@ internal static class PackageUpgradeToken
         }
 
         var written = JsonSerializer.Deserialize<JsonElement>(stream.ToArray());
-        PackageHash.TryCanonical(written, out var canonical);
-        return PackageHash.Of(canonical);
+        return PackageHash.TryCanonical(written, out var canonical)
+            ? PackageHash.Of(canonical)
+            : throw new InvalidOperationException("The token input holds text that is not valid Unicode.");
     }
 
     private static void WriteSections(Utf8JsonWriter writer, IEnumerable<ConfigSectionPlanResponse> sections)

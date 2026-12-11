@@ -71,8 +71,16 @@ internal sealed class PackageUpgrade(
             return Answer(to.Identity, 403, new ConfigPlanResponse { Refusals = missing }, null);
         }
 
-        var held = await ExportAsync(caller, to.Parsed.Sections.Keys.ToHashSet(StringComparer.Ordinal), ct);
-        var drift = await DriftAsync(installed.Parsed, to.Parsed, caller, ct);
+        // Four reads, each its own snapshot (the tenant's documents, then a plan of each of the two files, then
+        // the plan of the effective document), after the record and its file on the request session. A write
+        // between two of them gives a plan that mixes states, and nothing binds them here. Install, in the next
+        // slice, plans again inside its own transaction and takes the token of that plan, so a tenant that moved
+        // under a plan answers 409 there and is never applied from a stale one.
+        var held = AlignHeld(
+            await ExportAsync(caller, to.Parsed.Sections.Keys.ToHashSet(StringComparer.Ordinal), ct), installed.Parsed, to.Parsed);
+        var drift = await ReadPlanAsync(
+            installed.Parsed.Sections.Keys.Where(to.Parsed.Sections.ContainsKey).ToList(), installed.Parsed.Sections, held, "installed file", caller, ct);
+        var target = await ReadPlanAsync(to.Parsed.Sections.Keys.ToList(), to.Parsed.Sections, held, "new file", caller, ct);
         notes.AddRange(drift.Notes);
 
         var effective = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.Ordinal);
@@ -84,7 +92,8 @@ internal sealed class PackageUpgrade(
                 installed.Parsed.Sections.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
                 to.Parsed.Sections[section],
                 held.GetValueOrDefault(section) ?? new Dictionary<string, JsonElement>(),
-                drift.View);
+                drift.View,
+                target.View);
             effective[section] = classified.Effective;
             items.AddRange(classified.Items);
             block.Kept[section] = classified.Kept;
@@ -96,11 +105,16 @@ internal sealed class PackageUpgrade(
             return Answer(to.Identity, run.StatusCode, run.Response, null);
         }
 
-        Describe(items, run.Response, drift.Changes, to.Stored.Version);
-        notes.AddRange(Notes(to, installed, run.Response, items));
-        block.Items = items;
+        var described = Describe(items, run.Response, target.Changes, drift.Changes, to.Stored.Version);
+        foreach (var dropped in items.Except(described))
+        {
+            block.Kept[dropped.Section]++;
+        }
+
+        notes.AddRange(Notes(to, installed, run.Response, described));
+        block.Items = described;
         block.Notes = Bounded(notes);
-        block.Token = PackageUpgradeToken.Compute(run.Response.Sections, items, block.FromHash, to.Identity.Hash);
+        block.Token = PackageUpgradeToken.Compute(run.Response.Sections, described, block.FromHash, to.Identity.Hash);
         return Answer(to.Identity, 200, run.Response, block);
     }
 
@@ -226,71 +240,85 @@ internal sealed class PackageUpgrade(
             return new ContentBatchOutcome<Dictionary<string, IReadOnlyDictionary<string, JsonElement>>>(exported, Commit: false);
         }, ct);
 
+    /// <summary>The tenant's documents of each section a file names, under the keys the two files use.</summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, JsonElement>> AlignHeld(
+        Dictionary<string, IReadOnlyDictionary<string, JsonElement>> exported, ParsedConfig installed, ParsedConfig incoming) =>
+        exported.ToDictionary(
+            e => e.Key,
+            e => UpgradeKeys.Align(
+                e.Key,
+                (installed.Sections.GetValueOrDefault(e.Key)?.Keys ?? []).Concat(incoming.Sections.GetValueOrDefault(e.Key)?.Keys ?? []),
+                e.Value),
+            StringComparer.Ordinal);
+
     /// <summary>
-    /// A plan of the installed file against the tenant, for the sections both files carry: a document
-    /// of it that the plan would change is one the tenant changed, or removed, since install.
+    /// A plan of one file's documents against the tenant, rolled back, for the given sections. In a section
+    /// that deletes what its document leaves out, the tenant's own documents are handed back, as the
+    /// effective document does, so the plan changes only keys the file names: it stages no delete of the
+    /// tenant's own workflow (which a queued run refuses, marking the whole section) and no removal of a
+    /// rule on a shared role (which a caller without the platform capability is refused).
     /// </summary>
-    private async Task<DriftRun> DriftAsync(ParsedConfig installed, ParsedConfig incoming, ConfigCaller caller, CancellationToken ct)
+    private async Task<UpgradeRead> ReadPlanAsync(
+        IReadOnlyCollection<string> sections, IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> documents,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> held, string against, ConfigCaller caller, CancellationToken ct)
     {
-        var shared = installed.Sections.Keys.Where(incoming.Sections.ContainsKey).ToList();
-        if (shared.Count == 0)
+        if (sections.Count == 0)
         {
-            return new DriftRun(UpgradeDrift.None, new Dictionary<(string Section, string Key), ConfigChangeResponse>(), []);
+            return new UpgradeRead(UpgradeDrift.None, ChangeIndex.Empty, []);
         }
 
-        var run = await engine.RunAsync(
-            UpgradeBody.Of(shared.ToDictionary(s => s, s => installed.Sections[s], StringComparer.Ordinal)),
-            caller, apply: false, allowDestructive: false, ct);
-
-        var notes = new List<string>();
-        var changed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
-        var untrusted = new HashSet<string>(StringComparer.Ordinal);
-        var changes = new Dictionary<(string Section, string Key), ConfigChangeResponse>();
-
-        if (run.StatusCode != 200)
-        {
-            untrusted.UnionWith(shared);
-            notes.Add("The installed file could not be planned against this tenant, so each document in the sections both files carry is treated as changed here.");
-        }
-        else
-        {
-            foreach (var section in run.Response.Sections.Where(s => shared.Contains(s.Section)))
-            {
-                var problem = section.Errors.Concat(section.Conflicts).Concat(section.Refusals).FirstOrDefault();
-                if (problem is not null)
-                {
-                    untrusted.Add(section.Section);
-                    notes.Add($"'{section.Section}' could not be compared with the installed file ({problem}), so each document in it is treated as changed here.");
-                    continue;
-                }
-
-                changed[section.Section] = section.Changes.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
-                foreach (var change in section.Changes)
-                {
-                    changes[(section.Section, change.Key)] = change;
-                }
-            }
-        }
-
-        return new DriftRun(new UpgradeDrift(changed, untrusted), changes, notes);
+        var body = sections.ToDictionary(
+            s => s, s => UpgradeBody.WithOwn(s, documents[s], held.GetValueOrDefault(s) ?? new Dictionary<string, JsonElement>()), StringComparer.Ordinal);
+        var run = await engine.RunAsync(UpgradeBody.Of(body), caller, apply: false, allowDestructive: false, ct);
+        return UpgradeDrift.Read(sections, run.StatusCode, run.Response, against);
     }
 
-    /// <summary>Gives each item the words of the plan's own change for it, or says what is to be decided.</summary>
-    private static void Describe(
-        List<UpgradeItem> items, ConfigPlanResponse plan,
-        IReadOnlyDictionary<(string Section, string Key), ConfigChangeResponse> drift, string fromVersion)
+    /// <summary>
+    /// Gives each item the words of the plan's own change for it. An item that needs a decision says what
+    /// choosing the new file's version would do (the plan of the new file against the tenant), and what was
+    /// changed here since install. An item the plan changes nothing for, in a section with no error, is not
+    /// one: the tenant already holds what the file says in the engine's own terms, so it is left out and counted as kept.
+    /// </summary>
+    private static List<UpgradeItem> Describe(
+        List<UpgradeItem> items, ConfigPlanResponse plan, ChangeIndex overwrite, ChangeIndex drift, string fromVersion)
     {
+        var effective = new ChangeIndex(plan.Sections);
+        var described = new List<UpgradeItem>();
         foreach (var item in items)
         {
-            var change = plan.Sections.Where(s => s.Section == item.Section).SelectMany(s => s.Changes)
-                .FirstOrDefault(c => string.Equals(c.Key, item.Key, StringComparison.OrdinalIgnoreCase));
-            item.Summary = change?.Summary ?? Sentence(item);
-            item.Details = [.. change?.Details ?? []];
-
-            if (item.NeedsResolution && drift.TryGetValue((item.Section, item.Key), out var edit))
+            if (item.NeedsResolution)
             {
-                item.Details = [$"To match {fromVersion} again: {edit.Summary}", .. edit.Details];
+                Decide(item, overwrite.Find(item.Section, item.Key), drift.Find(item.Section, item.Key), fromVersion);
             }
+            else if (effective.Find(item.Section, item.Key) is { } change)
+            {
+                item.Summary = change.Summary;
+                item.Details = [.. change.Details];
+            }
+            else if (item.Outcome == UpgradeOutcomes.Changed && plan.Sections.FirstOrDefault(s => s.Section == item.Section) is { Errors.Count: 0, Conflicts.Count: 0 })
+            {
+                continue;
+            }
+            else
+            {
+                item.Summary = Sentence(item);
+            }
+
+            described.Add(item);
+        }
+
+        return described;
+    }
+
+    private static void Decide(UpgradeItem item, ConfigChangeResponse? replace, ConfigChangeResponse? edit, string fromVersion)
+    {
+        item.Summary = replace is null ? Sentence(item) : $"{Sentence(item)} Replacing it would {replace.Summary}.";
+        item.Details = replace is null
+            ? [$"Removing it deletes the tenant's document, with what was changed here since {fromVersion}."]
+            : [.. replace.Details];
+        if (edit is not null)
+        {
+            item.Details = [.. item.Details, $"Changed here since {fromVersion}: {edit.Summary}", .. edit.Details];
         }
     }
 
@@ -339,12 +367,20 @@ internal sealed class PackageUpgrade(
             notes.Add("A workflow this upgrade creates or changes is saved as the person who applies it, so a scheduled one runs as them afterwards.");
         }
 
-        // A change the plan holds for a key no item stands behind: something the tenant holds that a section could not hand back.
-        var listed = items.Where(i => i.Outcome is UpgradeOutcomes.Created or UpgradeOutcomes.Changed or UpgradeOutcomes.Removed)
-            .Select(i => (i.Section, Key: i.Key.ToUpperInvariant())).ToHashSet();
-        notes.AddRange(plan.Sections.SelectMany(s => s.Changes.Where(c => !listed.Contains((s.Section, c.Key.ToUpperInvariant())))
-                .Select(c => $"The plan also changes '{s.Section}/{c.Key}', which neither file names: {c.Summary}. It could not be kept as it is.")));
+        notes.AddRange(AnomalyNotes(plan, items));
         return notes;
+    }
+
+    /// <summary>
+    /// A change the plan holds for a key no item stands behind: something the tenant holds that a section
+    /// could not hand back. Keys are matched under <see cref="UpgradeKeys.Canonical"/>, as the engine writes them.
+    /// </summary>
+    internal static List<string> AnomalyNotes(ConfigPlanResponse plan, IEnumerable<UpgradeItem> items)
+    {
+        var listed = items.Where(i => i.Outcome is UpgradeOutcomes.Created or UpgradeOutcomes.Changed or UpgradeOutcomes.Removed)
+            .Select(i => (i.Section, Key: UpgradeKeys.Canonical(i.Section, i.Key))).ToHashSet();
+        return [.. plan.Sections.SelectMany(s => s.Changes.Where(c => !listed.Contains((s.Section, UpgradeKeys.Canonical(s.Section, c.Key))))
+            .Select(c => $"The plan also changes '{s.Section}/{c.Key}', which neither file names: {c.Summary}. It could not be kept as it is.")),];
     }
 
     private static List<string> Bounded(List<string> notes) => notes.Count <= MaxNotes
@@ -369,9 +405,6 @@ internal sealed class PackageUpgrade(
 
     private sealed record ReadFile(InstalledFile? File, List<string> Errors);
 
-    private sealed record DriftRun(
-        UpgradeDrift View, IReadOnlyDictionary<(string Section, string Key), ConfigChangeResponse> Changes, List<string> Notes);
-
     private sealed record LoadedFile(PackageRunResult? Refusal, string Source, InstalledFile? Installed, List<string> Notes)
     {
         public static LoadedFile Missing(List<string> notes) => new(null, UpgradeBaselines.Missing, null, notes);
@@ -384,6 +417,27 @@ internal sealed class PackageUpgrade(
 /// <summary>A configuration document written from sections, as the engine reads one.</summary>
 internal static class UpgradeBody
 {
+    /// <summary>
+    /// The documents of a section, and in a section that deletes what its document leaves out, the tenant's
+    /// own documents the file does not name, handed back as they are. The file's version wins on a shared key.
+    /// </summary>
+    public static IReadOnlyDictionary<string, JsonElement> WithOwn(
+        string section, IReadOnlyDictionary<string, JsonElement> documents, IReadOnlyDictionary<string, JsonElement> held)
+    {
+        if (!UpgradeClassifier.Converges(section))
+        {
+            return documents;
+        }
+
+        var merged = new Dictionary<string, JsonElement>(documents, StringComparer.Ordinal);
+        foreach (var (key, document) in held)
+        {
+            merged.TryAdd(key, document);
+        }
+
+        return merged;
+    }
+
     public static JsonElement Of(IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> sections)
     {
         using var stream = new MemoryStream();

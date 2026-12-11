@@ -2,18 +2,6 @@ using System.Text.Json;
 
 namespace barakoCMS.Features.Config.Packages;
 
-/// <summary>What the tenant changed since the installed file was applied, as a plan of that file says.</summary>
-/// <param name="Changed">Per section, the keys of the installed file that a plan of it would change here.</param>
-/// <param name="Untrusted">Sections where that plan could not be read, so every key counts as changed.</param>
-internal sealed record UpgradeDrift(
-    IReadOnlyDictionary<string, IReadOnlySet<string>> Changed, IReadOnlySet<string> Untrusted)
-{
-    public static UpgradeDrift None { get; } = new(new Dictionary<string, IReadOnlySet<string>>(), new HashSet<string>());
-
-    public bool IsChanged(string section, string key) =>
-        Untrusted.Contains(section) || (Changed.TryGetValue(section, out var keys) && keys.Contains(key));
-}
-
 /// <summary>One section of the effective document, the items it needs, and how many documents it leaves be.</summary>
 internal sealed record ClassifiedSection(
     Dictionary<string, JsonElement> Effective, List<UpgradeItem> Items, int Kept);
@@ -29,6 +17,10 @@ internal sealed record ClassifiedSection(
 /// differs from A. So in a converging section every document the package does not change is handed
 /// to the engine as the tenant holds it, and the engine sees nothing to do. Where a decision is
 /// needed the tenant's own version is kept, never overwritten: the plan does not choose for the admin.
+/// </para>
+/// <para>
+/// Keys: the tenant's documents are read under the key the files use (see <see cref="UpgradeKeys.Align"/>),
+/// so a file that writes <c>BlogPost</c> finds the tenant's <c>blogpost</c>.
 /// </para>
 /// <para>
 /// Bound: a section of a file holds at most <see cref="ConfigDocument.MaxDocumentsPerSection"/>
@@ -55,7 +47,8 @@ internal static class UpgradeClassifier
         IReadOnlyDictionary<string, JsonElement> installed,
         IReadOnlyDictionary<string, JsonElement> incoming,
         IReadOnlyDictionary<string, JsonElement> held,
-        UpgradeDrift drift)
+        UpgradeDrift drift,
+        UpgradeDrift target)
     {
         var converges = Converges(section);
         var effective = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -68,7 +61,7 @@ internal static class UpgradeClassifier
                 installed.TryGetValue(key, out var a) ? a : null,
                 incoming.TryGetValue(key, out var b) ? b : null,
                 held.TryGetValue(key, out var current) ? current : null,
-                drift);
+                drift, target);
 
             if (facts.InIncoming && !facts.InInstalled)
             {
@@ -188,7 +181,7 @@ internal static class UpgradeClassifier
 
     /// <summary>What is known about one key, and the questions the rules ask of it.</summary>
     private sealed record KeyFacts(
-        string Section, string Key, bool Converges, JsonElement? Installed, JsonElement? Incoming, JsonElement? Current, UpgradeDrift Drift)
+        string Section, string Key, bool Converges, JsonElement? Installed, JsonElement? Incoming, JsonElement? Current, UpgradeDrift Drift, UpgradeDrift Target)
     {
         public bool InInstalled => Installed is not null;
 
@@ -196,7 +189,14 @@ internal static class UpgradeClassifier
 
         public bool SameInBoth => Same(Installed!.Value, Incoming!.Value);
 
-        public bool HeldAsIncoming => Current is { } current && Same(current, Incoming!.Value);
+        /// <summary>
+        /// The tenant already holds the document as the new file has it. The engine says so when a plan of
+        /// the new file changes nothing for the key, since a file may leave out what the tenant's export
+        /// writes (a default, or a flag that keeps what is stored). Where that plan could not be read, the
+        /// two documents have to be the same text.
+        /// </summary>
+        public bool HeldAsIncoming =>
+            Current is { } current && (Same(current, Incoming!.Value) || (Target.Knows(Section) && !Target.IsChanged(Section, Key)));
 
         /// <summary>
         /// The tenant's document is not what the installed file made: a plan of that file would change it,
