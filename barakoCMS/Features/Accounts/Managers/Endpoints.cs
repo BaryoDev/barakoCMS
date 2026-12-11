@@ -66,6 +66,7 @@ internal class ListEndpoint(IQuerySession session) : Endpoint<Request, Paginated
         var page = await session.Query<TenantAccountManager>()
             .Where(m => m.AccountId == account.Id)
             .OrderBy(m => m.GrantedAt)
+            .ThenBy(m => m.Id)
             .ToPagedResponseAsync(req, ct);
 
         var ids = page.Items.Select(m => m.UserId).ToList();

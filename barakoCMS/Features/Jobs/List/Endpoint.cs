@@ -77,7 +77,7 @@ internal sealed class Endpoint(IQuerySession session) : Endpoint<ListJobsRequest
             query = query.Where(r => r.State == state);
         }
 
-        var page = await query.OrderByDescending(r => r.CreatedAt).ToPagedResponseAsync(req, ct);
+        var page = await query.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.TrackingID).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(JobResponse.From), cancellation: ct);
     }

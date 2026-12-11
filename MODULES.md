@@ -786,6 +786,13 @@ batch size, until it answers zero, so it removes what is there and answers zero 
 and the erase takes the erased slug out of its tenant list. A flag that listed only that slug is
 switched off and not left with an empty list, which means every tenant.
 
+The host calls every `ITenantEraseCleanup` when it cleans up a scratch tenant too: a short lived tenant it
+makes to run something in isolation, whose slug is `cfgtest_` and 20 lowercase hexadecimal characters. The slug
+has an underscore, so it is never a tenant handle, and the call comes after every run and from a janitor, so a
+cleanup that acts outside the database runs once for each run. A cleanup must not throw for a slug that is not a
+handle, because a throw leaves the scratch tenant uncleaned and it is tried again every pass. Do nothing when
+`ScratchTenants.IsScratch(slug)` is true unless you hold rows for it, and answer zero.
+
 #### What a tenant export does with a module's documents
 
 A full tenant export (`docs/tenant-export-import.md`) writes each document type of a tenant as it is stored, so

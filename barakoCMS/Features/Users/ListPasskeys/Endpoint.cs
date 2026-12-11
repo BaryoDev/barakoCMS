@@ -51,6 +51,7 @@ internal class Endpoint(
         var page = await session.Query<PasskeyCredential>()
             .Where(c => c.UserId == req.UserId)
             .OrderByDescending(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(c => new Response

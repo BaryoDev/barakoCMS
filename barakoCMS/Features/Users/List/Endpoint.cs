@@ -33,6 +33,7 @@ internal class Endpoint(IDocumentSession session) : Endpoint<Request, PaginatedR
     {
         var page = await session.Query<User>()
             .OrderByDescending(u => u.CreatedAt)
+            .ThenBy(u => u.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(u => new UserResponse

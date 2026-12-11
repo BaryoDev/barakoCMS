@@ -56,7 +56,7 @@ internal class MyTenantsEndpoint(IQuerySession session, IDocumentStore store) : 
 
         // Paged in memory: the tenants are already filtered by the caller's memberships, which is
         // a join the query cannot express, so the set is small and known by this point.
-        var page = tenants.OrderBy(t => t.Name).ToList().ToPagedResponse(req);
+        var page = tenants.OrderBy(t => t.Name).ThenBy(t => t.Id).ToList().ToPagedResponse(req);
 
         var user = await session.LoadAsync<User>(userId, ct);
         var global = user?.RoleIds ?? [];

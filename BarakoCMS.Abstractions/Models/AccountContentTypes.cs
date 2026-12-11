@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using Marten;
 
@@ -17,8 +18,17 @@ public static class AccountContentTypes
     public static string TenantSlugOf(IQuerySession session) =>
         session.TenantId == JasperFx.StorageConstants.DefaultTenantId ? Tenant.DefaultSlug : session.TenantId;
 
+    /// <summary>The account of a scratch tenant. It owns no content type, so a scratch tenant never meets the default account's.</summary>
+    private static readonly Guid ScratchAccountId = new("00000000-0000-0000-0000-0000000a0f01");
+
     public static async Task<Guid> AccountOfAsync(IQuerySession session, string tenantSlug, CancellationToken ct = default)
     {
+        // A scratch tenant has no registry row, so the lookup below would fall back to the default account.
+        if (ScratchTenants.IsScratch(tenantSlug))
+        {
+            return ScratchAccountId;
+        }
+
         var accountId = await session.Query<Tenant>()
             .Where(t => t.Slug == tenantSlug)
             .Select(t => t.AccountId)
