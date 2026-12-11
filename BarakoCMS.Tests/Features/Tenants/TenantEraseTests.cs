@@ -118,13 +118,18 @@ public class TenantEraseTests : IAsyncLifetime
                 var key = $"private/{Guid.NewGuid():N}.pdf";
                 perTenant.Store(new StoredFile { FileName = $"erase-{i}.pdf", StorageKey = key });
                 perTenant.Store(new FileBlob { Id = key, Data = [1, 2, 3] });
-                perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackage { Name = "erase-package", Version = "1.0.0", Hash = new string('a', 64) });
-                perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackageFile { Json = "{\"package\":{\"name\":\"erase-package\"}}", Sha256 = new string('a', 64) });
                 perTenant.Store(new barakoCMS.Features.Config.TestCases.ConfigTestCase { Id = Guid.NewGuid(), Key = $"erase-case-{i}" });
                 perTenant.Store(new barakoCMS.Features.Tenants.Exports.TenantExportJob
                 {
                     Id = Guid.NewGuid(), State = barakoCMS.Features.Tenants.Exports.TenantExportState.Completed, FinishedAt = DateTimeOffset.UtcNow,
                 });
+            }
+
+            if (scale > 0)
+            {
+                // One record and one file per tenant, whatever the scale: both have one fixed id, and the record is version checked.
+                perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackage { Name = "erase-package", Version = "1.0.0", Hash = new string('a', 64) });
+                perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackageFile { Json = "{\"package\":{\"name\":\"erase-package\"}}", Sha256 = new string('a', 64) });
             }
 
             await perTenant.SaveChangesAsync(Ct);
