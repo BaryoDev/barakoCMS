@@ -89,6 +89,14 @@ public sealed class WorkflowWait
     /// Null for every other wait. Plain text: core never renders it as HTML.
     /// </summary>
     public string? Title { get; set; }
+
+    /// <summary>
+    /// What a trigger that compares against a past moment took when the step began, so two waits on the
+    /// same key can hold different answers. The entry field trigger keeps a fingerprint of the field's
+    /// value here, which is a hash of entry data. Null for every other wait. Never served over the API,
+    /// blanked in a tenant export, and cleared when the step ends.
+    /// </summary>
+    public string? Baseline { get; set; }
 }
 
 /// <summary>Why a parked step was resumed.</summary>

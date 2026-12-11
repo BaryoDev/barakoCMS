@@ -1474,6 +1474,11 @@ internal sealed partial class WorkflowRunner(
             return Refused($"A wait needs a kind and a key of at most {WorkflowWait.MaxTextLength} characters each.");
         }
 
+        if (asked.Baseline?.Length > WorkflowWait.MaxTextLength)
+        {
+            return Refused($"A wait's baseline is at most {WorkflowWait.MaxTextLength} characters.");
+        }
+
         var now = DateTimeOffset.UtcNow;
         if (asked.Deadline <= now || asked.Deadline > now + WorkflowWaitLimits.MaxTimeout + TimeSpan.FromMinutes(5))
         {
@@ -1493,6 +1498,7 @@ internal sealed partial class WorkflowRunner(
             Assignee = asked.Assignee,
             Nonce = asked.Nonce,
             Title = asked.Title,
+            Baseline = asked.Baseline,
         });
     }
 
