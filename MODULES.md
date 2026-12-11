@@ -1437,16 +1437,36 @@ process. At the end of `AddBarakoCMS` core wraps the last registration of `IEmai
 implementation that records what it was asked to send. In any other scope they resolve to your
 registration as it was, with the same lifetime.
 
-- Register a seam as scoped, as the Smtp and Files modules do. A singleton cannot see the scope it is asked
-  from, so it is not wrapped: a scratch scope would reach it. Nothing throws, and the host logs a warning at
-  start that names the seam.
-- A registration made by the host after `AddBarakoCMS` wins, and is not wrapped either. The same warning names it.
+- Register a seam as scoped, as the Smtp and Files modules do (core registers its own defaults and the connector
+  sender and fetcher as scoped too). A singleton, or an instance, cannot see the scope it is asked from, so it is
+  not wrapped: a scratch scope would reach it. Nothing throws, the host logs a warning at start that names the
+  seam, and a test run is not started on that host until the seam is fixed. The run is refused with a reason that
+  names each seam.
+- A registration made by the host after `AddBarakoCMS` wins, and is not wrapped either. The same warning and the
+  same refusal name it.
+- A transient seam, such as a typed `HttpClient` registration, is wrapped like a scoped one. Asked of the root
+  provider, which is never a scratch scope, or taken by a singleton, it resolves to your registration as it did
+  before. A singleton that took a seam this way keeps it for good, so it is outside what a test run captures.
 - Code that sends in another way, with its own client or an SDK, is not covered. Take `IOutboundCapture`,
-  and when `Active` is true call `Record` instead of sending. Record no credential and no API key. A scope keeps
+  and when `Active` is true call `Record` instead of sending. Record no credential and no API key. A run keeps
   at most `OutboundCaptureLimits.MaxItems` items and `OutboundCaptureLimits.MaxBytes` bytes of text, and
-  `Truncated` says when something was cut.
-- `IFileStore` in a scratch scope throws `InvalidOperationException` ("Files are not available in a test run.")
-  on every read and write, and `EraseAllAsync` answers zero.
+  `Truncated` says when something was cut. Every scope a run opens for its scratch tenant shares those items. The
+  canned answers a case sets are bounded on their own, by `OutboundCaptureLimits.MaxResponses` and by the size
+  of each body, and do not count against the bytes of the items.
+- The email and SMS services of a host with no provider are core's defaults, which send nothing, and the actions
+  that send fail a step on them. The capturing service in a scratch scope stands in for that default when it
+  replaced it, so a step that fails in production fails in a test run.
+- `IFileStore` in a scratch scope depends on the host. With no module that stores files, core's own store is
+  left as it is, so every site that tests for it behaves as on the host. With a store, a scratch scope gets one
+  that answers "not found" to every read (a scratch tenant holds no files), refuses every write with
+  `InvalidOperationException` ("Files are not available in a test run."), and answers zero to `EraseAllAsync` so
+  the clean up finishes. A refused write is still recorded as an item of kind `file`, with the name, the type and
+  the size of the file.
+- A real tenant's service is built by the container once, as before, and the scope disposes it. A scoped seam that
+  is disposable is disposed twice at the end of the scope, and a transient one twice for each time it was resolved:
+  the moved registration and the wrapper both track it. `Dispose` has to be safe to call again, as .NET asks.
+  What you read from `IServiceCollection` after `AddBarakoCMS` for these five services is a factory, with a keyed
+  copy of your registration beside it.
 
 ### A module is trusted code
 
