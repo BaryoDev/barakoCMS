@@ -66,13 +66,14 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         var names = await ScreenReader.RoleNamesAsync(session, stored, ct);
         var reachable = await RoleScope.In(session.Query<Role>(), tenant.Slug).ToListAsync(ct);
         var written = names.ToDictionary(n => n.Key, n => WrittenAs(n.Key, n.Value, reachable), StringComparer.OrdinalIgnoreCase);
+        var platform = reachable.Where(r => r.IsPlatform).Select(r => r.Id.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var documents = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var gaps = new List<string>();
         foreach (var screen in stored)
         {
             var held = screen.RoleIds.Where(names.ContainsKey).Select(id => written[id]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
             gaps.AddRange(screen.RoleIds.Where(names.ContainsKey).Where(id => written[id] != names[id])
-                .Select(id => $"'{screen.Slug}': the role '{names[id]}' is written as its id, because its name does not find this role when the document is applied. The id is valid on this server only, so the document cannot be applied to another server without editing that role."));
+                .Select(id => IdGap(screen.Slug, names[id], platform.Contains(id))));
             var gone = screen.RoleIds.Count(id => !names.ContainsKey(id));
             if (held.Count == 0)
             {
@@ -100,6 +101,16 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         ScreenRules.RoleFor(name, reachable) is { } found && string.Equals(found.Id.ToString(), id, StringComparison.OrdinalIgnoreCase)
             ? name
             : id.ToLowerInvariant();
+
+    /// <summary>
+    /// The gap line for a role written as its id. A platform role's id holds on this server, and a tenant
+    /// role's only in this tenant, since an apply reaches the tenant's own roles and the platform roles.
+    /// </summary>
+    private static string IdGap(string slug, string name, bool platform) =>
+        $"'{slug}': the role '{ScreenShape.Quote(name, ScreenLimits.RoleEntryLength)}' is written as its id, because its name does not find this role when the document is applied. "
+        + (platform
+            ? "The id is valid on this server only, so the document cannot be applied to another server without editing that role."
+            : "The id is valid in this tenant only, so the document cannot be applied to another tenant without editing that role.");
 
     public async Task<ConfigSectionPlan> PlanAsync(
         IReadOnlyDictionary<string, JsonElement> desired, ConfigCaller caller, CancellationToken ct)

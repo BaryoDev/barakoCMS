@@ -146,7 +146,7 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         RolesOf(plain).Should().Equal(w.Clerk.Name);
         var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
         gaps.Should().ContainSingle().Which.Should().StartWith($"'{viaPlatform}':").And.Contain("does not find this role").And.Contain("valid on this server only")
-            .And.NotContain("only this tenant");
+            .And.NotContain("this tenant", "the id of a platform role holds in every tenant of this server");
         Errors(plan).Should().BeEmpty();
         Changes(plan).Should().BeEmpty("an export applied back to the same tenant changes nothing, for the platform role and for the tenant's own");
     }
@@ -171,8 +171,8 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         RolesOf(plain).Should().Equal([w.Clerk.Name], "the control: an ordinary name is still written as a name");
         var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
         gaps.Should().HaveCount(2);
-        gaps.Should().ContainSingle(g => g.StartsWith($"'{viaPadded}':") && g.Contains("valid on this server only"));
-        gaps.Should().ContainSingle(g => g.StartsWith($"'{viaIdLike}':") && g.Contains("valid on this server only"));
+        gaps.Should().ContainSingle(g => g.StartsWith($"'{viaPadded}':") && g.Contains("valid in this tenant only") && !g.Contains("server only"));
+        gaps.Should().ContainSingle(g => g.StartsWith($"'{viaIdLike}':") && g.Contains("valid in this tenant only") && !g.Contains("server only"));
         Errors(plan).Should().BeEmpty();
         Changes(plan).Should().BeEmpty("an export applied back to the same tenant changes nothing");
     }
