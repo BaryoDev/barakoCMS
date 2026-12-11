@@ -85,7 +85,14 @@ internal sealed partial class WorkflowRunner
         var store = services.GetRequiredService<IDocumentStore>();
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(limits.Deadline);
+        if (limits.Deadline == TimeSpan.Zero)
+        {
+            deadline.Cancel();
+        }
+        else
+        {
+            deadline.CancelAfter(limits.Deadline);
+        }
 
         var progress = new DrainProgress();
         var stopped = await DrainLoopAsync(store, tenantId, limits, progress, ct, deadline.Token);
