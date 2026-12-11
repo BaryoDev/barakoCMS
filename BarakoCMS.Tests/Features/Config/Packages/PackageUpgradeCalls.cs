@@ -34,6 +34,44 @@ internal static class PackageUpgradeCalls
     public static object RoleDoc(string description, string capability = "view_audit_log") =>
         new { description, systemCapabilities = new[] { capability }, requireMfa = false };
 
+    /// <summary>A content type document with a text field for each name.</summary>
+    public static object TypeDoc(string displayName, params string[] fields) => new
+    {
+        displayName,
+        fields = fields.Select(f => new { name = f, displayName = f, type = "string" }).ToArray(),
+    };
+
+    public static object NumberDoc(string prefix, string field = "Number") =>
+        new { field, prefix, padding = 4, reset = "Never", strategy = "Gapless" };
+
+    /// <summary>A permission rule document that reads, and creates when <paramref name="create"/> is true.</summary>
+    public static object RuleDoc(bool create) => new { read = new { enabled = true }, create = new { enabled = create } };
+
+    public static object ConnectorDoc(string baseUrl) => new { name = "Out", baseUrl, auth = "None" };
+
+    /// <summary>A name with capital letters, so it differs from the form the engine stores it in.</summary>
+    public static string Mixed(string prefix) => "Blog" + TestNames.Compact(prefix);
+
+    public static async Task InstallOkAsync(HttpClient client, object document)
+    {
+        var (response, body) = await PlanThenInstallAsync(client, document);
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, body.ToString());
+    }
+
+    /// <summary>The answer to a plan of another version of the installed package.</summary>
+    public static async Task<JsonElement> PlanUpgradeAsync(HttpClient client, object document)
+    {
+        var (response, body) = await PackagePlanAsync(client, document);
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, body.ToString());
+        body.GetProperty("package").GetProperty("state").GetString().Should().Be("other-version");
+        return body;
+    }
+
+    public static List<string> ChangesIn(JsonElement body) => Changes(body.GetProperty("plan"));
+
+    public static List<string> SectionErrors(JsonElement body) =>
+        [.. body.GetProperty("plan").GetProperty("sections").EnumerateArray().SelectMany(s => s.GetProperty("errors").EnumerateArray()).Select(e => e.GetString()!)];
+
     public static object WorkflowDoc(string type, string url) => new
     {
         triggerContentTypes = new[] { type },

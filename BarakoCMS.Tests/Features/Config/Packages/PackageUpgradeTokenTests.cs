@@ -172,6 +172,17 @@ public class PackageUpgradeTokenTests
     }
 
     [Fact]
+    public void The_needs_resolution_flag_alone_changes_the_token()
+    {
+        var flagged = Item(outcome: "needs-resolution");
+        var cleared = Item(outcome: "needs-resolution");
+        cleared.NeedsResolution = false;
+
+        flagged.NeedsResolution.Should().BeTrue("the control: the two items differ in the flag and nothing else");
+        Token(item: cleared).Should().NotBe(Token(item: flagged));
+    }
+
+    [Fact]
     public void A_section_with_no_changes_and_a_missing_one_are_not_the_same_plan()
     {
         var empty = new ConfigSectionPlanResponse { Section = "roles" };

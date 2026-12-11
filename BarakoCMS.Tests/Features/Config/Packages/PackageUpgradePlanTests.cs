@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Features.Config.Packages;
-using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -105,10 +104,11 @@ public class PackageUpgradePlanTests
     {
         var (tenant, client) = await NewTenantAsync();
         var role = TestNames.Compact("Desk ");
+        var added = TestNames.Compact("Added ");
         await InstallAsync(client, Pack("1.0.0", roles: new() { [role] = RoleDoc("first") }));
         await EditRoleAsync(_callers, tenant, role, r => r.Description = "edited here");
 
-        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }));
+        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second"), [added] = RoleDoc("new") }));
 
         ItemsOf(body).Should().NotBeEmpty();
         var item = ItemFor(body, "roles", role)!.Value;
@@ -116,9 +116,10 @@ public class PackageUpgradePlanTests
         item.GetProperty("changedSinceInstall").GetBoolean().Should().BeTrue();
         Outcome(item).Should().Be("needs-resolution");
         item.GetProperty("needsResolution").GetBoolean().Should().BeTrue();
-        Details(item).Should().NotBeEmpty();
-        Details(item)[0].Should().StartWith("To match 1.0.0 again");
-        ChangesOf(body).Should().NotContain(c => c.StartsWith($"roles/{role} "), "the plan does not pick overwrite for the admin");
+        item.GetProperty("summary").GetString().Should().Contain($"Replacing it would change role '{role}'", "the admin decides on what the new file does");
+        Details(item).Should().Contain("description changes", "what choosing the new file's version does to the tenant's role");
+        Details(item).Should().Contain(d => d.StartsWith("Changed here since 1.0.0:"));
+        ChangesOf(body).Should().Equal([$"roles/{added} create"], "the plan does not pick overwrite for the admin");
         (await _callers.InTenantAsync(null, s => s.Query<Role>().SingleAsync(r => r.Name == role && r.TenantSlug == tenant, Ct)))!
             .Description.Should().Be("edited here");
     }
@@ -163,20 +164,23 @@ public class PackageUpgradePlanTests
         var (tenant, client) = await NewTenantAsync();
         var kept = TestNames.Compact("Desk ");
         var held = TestNames.Compact("Held ");
+        var added = TestNames.Compact("Added ");
         await InstallAsync(client, Pack("1.0.0", roles: new() { [kept] = RoleDoc("first") }));
         await _callers.StoreInTenantAsync(null, new Role
         {
             Id = Guid.NewGuid(), Name = held, TenantSlug = tenant, Description = "mine", SystemCapabilities = ["view_audit_log"],
         });
 
-        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [kept] = RoleDoc("first"), [held] = RoleDoc("theirs") }));
+        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [kept] = RoleDoc("first"), [held] = RoleDoc("theirs"), [added] = RoleDoc("new") }));
 
-        ItemsOf(body).Should().NotBeEmpty();
+        ItemsOf(body).Should().HaveCount(2);
         var item = ItemFor(body, "roles", held)!.Value;
         item.GetProperty("change").GetString().Should().Be("added");
         item.GetProperty("changedSinceInstall").GetBoolean().Should().BeTrue("the tenant holds the key already, so it is treated as edited");
         Outcome(item).Should().Be("needs-resolution");
-        ChangesOf(body).Should().NotContain(c => c.StartsWith($"roles/{held} "), "the plan does not replace what the tenant holds");
+        item.GetProperty("summary").GetString().Should().Contain($"Replacing it would change role '{held}'");
+        Details(item).Should().Contain("description changes", "an added key the tenant holds says what taking the file's version does to it");
+        ChangesOf(body).Should().Equal([$"roles/{added} create"], "the plan does not replace what the tenant holds");
     }
 
     [Fact]
@@ -215,7 +219,7 @@ public class PackageUpgradePlanTests
         ChangesOf(body).Should().Contain($"roles/{added} create", "the control: the plan holds the added role");
         ChangesOf(body).Should().NotContain(c => c.StartsWith($"roles/{same} "), "the package does not change it, so the plan does not put it back");
         ItemFor(body, "roles", same).Should().BeNull();
-        KeptIn(body, "roles").Should().BeGreaterThanOrEqualTo(1);
+        KeptIn(body, "roles").Should().Be(1, "the edited role the package does not change");
     }
 
     [Fact]
@@ -407,23 +411,51 @@ public class PackageUpgradePlanTests
     }
 
     [Fact]
-    public async Task A_change_the_plan_holds_for_a_document_neither_file_names_is_said_in_a_note()
+    public async Task Two_workflows_stored_under_one_name_are_a_section_error_naming_it_and_every_workflow_change_needs_a_decision()
     {
         var (tenant, client) = await NewTenantAsync();
         var type = await WatchedTypeAsync(tenant);
         var packaged = TestNames.Compact("packaged-");
         var twin = TestNames.Compact("twin-");
         await InstallAsync(client, Pack("1.0.0", workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
-        // Two workflows under one name cannot be exported, so the section cannot hand either back and would delete both.
+        // Two workflows under one name cannot be told apart, so the section cannot hand either back to a plan.
         await _callers.StoreInTenantAsync(tenant,
             new WorkflowDefinition { Id = Guid.NewGuid(), Name = twin, TriggerContentType = type, TriggerContentTypes = [type], TriggerEvents = ["Created"] },
             new WorkflowDefinition { Id = Guid.NewGuid(), Name = twin, TriggerContentType = type, TriggerContentTypes = [type], TriggerEvents = ["Created"] });
 
         var body = await PlanOkAsync(client, Pack("1.1.0", workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/two") }));
 
-        ChangesOf(body).Should().Contain($"workflows/{twin} destructive", "the control: the section plans the removal");
+        var errors = body.GetProperty("plan").GetProperty("sections").EnumerateArray()
+            .Single(s => s.GetProperty("section").GetString() == "workflows").GetProperty("errors").EnumerateArray().Select(e => e.GetString()!).ToList();
+        errors.Should().ContainSingle().Which.Should().Contain($"'{twin}': 2 workflows are stored under this name");
+        ChangesOf(body).Should().BeEmpty("a section with an error plans nothing for the workflows");
         ItemFor(body, "workflows", twin).Should().BeNull("neither file names it");
-        NotesOf(body).Should().Contain(n => n.Contains($"'workflows/{twin}'") && n.Contains("neither file names"));
+        Outcome(ItemFor(body, "workflows", packaged)!.Value).Should().Be("needs-resolution", "the installed file could not be compared with the tenant's workflows");
+        NotesOf(body).Should().Contain(n => n.Contains("'workflows' could not be compared with the installed file"));
+    }
+
+    [Fact]
+    public async Task A_workflow_the_tenant_made_that_todays_rules_refuse_is_a_section_error_naming_it_and_nothing_else_is_blocked()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var type = await WatchedTypeAsync(tenant);
+        var packaged = TestNames.Compact("packaged-");
+        var role = TestNames.Compact("Desk ");
+        var mine = TestNames.Compact("mine-");
+        await InstallAsync(client, Pack("1.0.0", roles: new() { [role] = RoleDoc("first") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+        // A label with a format character outside the basic plane was accepted before 6.0 and is refused wherever a workflow is checked now.
+        await _callers.StoreInTenantAsync(tenant, new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(), Name = mine, TriggerContentType = type, TriggerContentTypes = [type], TriggerEvents = ["Created"],
+            Actions = [new WorkflowAction { Type = "Webhook", Label = "Notify \U000E0041", Parameters = new() { ["Url"] = "https://hooks.example.com/mine" } }],
+        });
+
+        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/two") }));
+
+        var workflows = body.GetProperty("plan").GetProperty("sections").EnumerateArray().Single(s => s.GetProperty("section").GetString() == "workflows");
+        workflows.GetProperty("errors").EnumerateArray().Select(e => e.GetString()!).Should().ContainSingle().Which.Should().Contain($"'{mine}'");
+        ChangesOf(body).Should().Contain($"roles/{role} change", "a section with an error does not block the others");
+        Outcome(ItemFor(body, "roles", role)!.Value).Should().Be("changed");
     }
 
     [Fact]
@@ -436,11 +468,14 @@ public class PackageUpgradePlanTests
         await InstallAsync(client, Pack("1.0.0", roles: new() { [role] = RoleDoc("first") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
 
         var withWorkflow = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("first") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/two") }));
-        var withoutWorkflow = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+        var unchanged = Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") });
+        ((Dictionary<string, object>)unchanged["package"])["description"] = "A note to hold the list open";
+        var withoutWorkflow = await PlanOkAsync(client, unchanged);
 
         ChangesOf(withWorkflow).Should().Contain($"workflows/{packaged} change");
         NotesOf(withWorkflow).Should().Contain(n => n.Contains("saved as the person who applies it"));
         ChangesOf(withoutWorkflow).Should().NotContain(c => c.StartsWith("workflows/"));
+        NotesOf(withoutWorkflow).Should().Contain(n => n.StartsWith("The description is not the same"), "the control: the notes are not empty");
         NotesOf(withoutWorkflow).Should().NotContain(n => n.Contains("saved as the person who applies it"), "no workflow changes, so nothing is re-saved");
     }
 
@@ -496,76 +531,5 @@ public class PackageUpgradePlanTests
         var bare = document.Where(p => p.Key != "package").ToDictionary(p => p.Key, p => p.Value);
         var (_, plain) = await ConfigCallers.PlanAsync(client, bare);
         JsonElement.DeepEquals(body.GetProperty("plan"), plain).Should().BeTrue($"{state}: {body.GetProperty("plan")} against {plain}");
-    }
-
-    [Fact]
-    public async Task A_plan_of_another_version_that_holds_destructive_and_edited_items_writes_nothing()
-    {
-        var (tenant, client) = await NewTenantAsync();
-        var type = await WatchedTypeAsync(tenant);
-        var (same, edited, dropped, added) = (TestNames.Compact("Same "), TestNames.Compact("Edited "), TestNames.Compact("Dropped "), TestNames.Compact("Added "));
-        var (wSame, wDropped, wChanged, wNew) = (TestNames.Compact("same-"), TestNames.Compact("dropped-"), TestNames.Compact("changed-"), TestNames.Compact("new-"));
-        await InstallAsync(client, Pack("1.0.0",
-            roles: new() { [same] = RoleDoc("a"), [edited] = RoleDoc("a"), [dropped] = RoleDoc("a") },
-            workflows: new()
-            {
-                [wSame] = WorkflowDoc(type, "https://hooks.example.com/same"),
-                [wDropped] = WorkflowDoc(type, "https://hooks.example.com/dropped"),
-                [wChanged] = WorkflowDoc(type, "https://hooks.example.com/changed"),
-            }));
-        await EditRoleAsync(_callers, tenant, edited, r => r.Description = "edited here");
-        await EditWorkflowAsync(_callers, tenant, wSame, w => w.Enabled = false);
-        var before = await SnapshotAsync(tenant);
-
-        var body = await PlanOkAsync(client, Pack("1.1.0",
-            roles: new() { [same] = RoleDoc("a"), [edited] = RoleDoc("b"), [added] = RoleDoc("a") },
-            workflows: new()
-            {
-                [wSame] = WorkflowDoc(type, "https://hooks.example.com/same"),
-                [wChanged] = WorkflowDoc(type, "https://hooks.example.com/changed-again"),
-                [wNew] = WorkflowDoc(type, "https://hooks.example.com/new"),
-            }));
-
-        ItemsOf(body).Select(Outcome).Should().BeEquivalentTo(["needs-resolution", "created", "orphaned", "removed", "changed", "created"]);
-        body.GetProperty("plan").GetProperty("hasDestructiveChanges").GetBoolean().Should().BeTrue("the control: a workflow is planned for removal");
-        (await SnapshotAsync(tenant)).Should().Be(before, "a plan stores no document, adds no row and writes no audit entry");
-
-        var (install, installBody) = await PackageInstallAsync(client, Pack("1.1.0"), HashOf(Pack("1.1.0")));
-        install.StatusCode.Should().Be(HttpStatusCode.Conflict, "install of another version is still refused");
-        installBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Single().GetString().Should().Contain("Upgrading is not supported yet.");
-    }
-
-    [Fact]
-    public async Task A_plan_of_another_version_that_could_be_applied_without_consent_writes_nothing_either()
-    {
-        var (tenant, client) = await NewTenantAsync();
-        var role = TestNames.Compact("Desk ");
-        await InstallAsync(client, Pack("1.0.0", roles: new() { [role] = RoleDoc("first") }));
-        var before = await SnapshotAsync(tenant);
-
-        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }));
-
-        ChangesOf(body).Should().Equal($"roles/{role} change");
-        body.GetProperty("plan").GetProperty("hasDestructiveChanges").GetBoolean().Should().BeFalse("the control: nothing here needs consent, so an apply would commit");
-        (await SnapshotAsync(tenant)).Should().Be(before);
-        (await _callers.InTenantAsync(null, s => s.Query<Role>().SingleAsync(r => r.Name == role && r.TenantSlug == tenant, Ct)))!
-            .Description.Should().Be("first");
-    }
-
-    /// <summary>What the tenant stores that a plan could touch: documents, the record and its file, and the audit log.</summary>
-    private async Task<string> SnapshotAsync(string tenant)
-    {
-        var types = await _callers.InTenantAsync(tenant, s => s.Query<ContentTypeDefinition>().OrderBy(t => t.Name).ToListAsync(Ct));
-        var workflows = await _callers.InTenantAsync(tenant, s => s.Query<WorkflowDefinition>().OrderBy(w => w.Name).ToListAsync(Ct));
-        var roles = await _callers.InTenantAsync(null, s => s.Query<Role>().Where(r => r.TenantSlug == tenant).OrderBy(r => r.Name).ToListAsync(Ct));
-        var audit = await _callers.InTenantAsync(null, s => s.Query<AuditEvent>().Where(e => e.TenantSlug == tenant).OrderBy(e => e.Id).ToListAsync(Ct));
-        var record = await _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct));
-        var file = await _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackageFile>(TenantPackageFile.SingletonId, Ct));
-        var test = await _callers.InTenantAsync(tenant, s => s.Query<ConfigTestCase>().CountAsync(Ct));
-
-        types!.Should().NotBeEmpty("the snapshot has something to compare");
-        roles!.Should().NotBeEmpty();
-        audit!.Should().NotBeEmpty();
-        return JsonSerializer.Serialize(new { types, workflows, roles, auditIds = audit.Select(e => e.Id), record, file, test });
     }
 }
