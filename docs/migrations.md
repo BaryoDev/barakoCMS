@@ -513,54 +513,70 @@ one node at a time) first drops the day partitions that are past retention, then
 always did for whatever a drop cannot reach. Nothing new is scheduled and nothing is added to
 configuration: `Webhooks:DeliveryLogRetentionDays` is still the window.
 
-When a partition is dropped:
+A partition is dropped only when all of these hold:
 
-- Its day has ended before `now` minus the longest window of any tenant the sweep visits, so a
-  delivery is kept at least its window and up to one day longer, never shorter. With 7 days at 12:00 on
-  the 10th, the partitions up to the 2nd go and the 3rd stays, including its rows from before the cutoff.
-- No tenant keeps its rows forever (`Webhooks:DeliveryLogRetentionDays` 0 or less). Then nothing is
-  dropped and every row is deleted by row.
-- Every tenant that has a row in it is past its own window at the end of that day. This is read just
-  before the drop, so a tenant the sweep was not told about, with a
-  longer window, keeps the partition. With `Tenancy:DatabaseEnforcement` on the partition cannot be
-  read without a tenant, so this check is left out and the tenants the registry lists decide. Rows of
-  a tenant the registry does not list are dropped with their partition on the longest window of the
-  listed ones.
-- It is not the DEFAULT partition, and its day is before yesterday. The newest partitions are never dropped.
+- Its day has ended at or before `now` minus the longest window of any tenant the sweep visits. A
+  delivery in a dropped partition is therefore older than its window, and one in the partition that
+  ends after the cutoff stays until that day ends: a delivery is kept at least its window and, in a
+  complete pass, up to one day longer, never shorter. The sweep runs hourly, so add up to an hour. With
+  7 days at 12:00 on the 10th, the partitions up to the 2nd go and the 3rd stays, with its rows from
+  before the cutoff.
+- No tenant keeps its rows forever. When one does (`Webhooks:DeliveryLogRetentionDays` 0 or less) nothing
+  is dropped, and the row delete does what it always did, which for that tenant is nothing.
+- Every tenant that has a row in it is past its own window at the end of that day. This is read before
+  the detach, so a tenant the sweep was not told about, with a longer window, keeps the partition.
+  With `Tenancy:DatabaseEnforcement` on, a partition cannot be read without naming a tenant, so this
+  check is left out and the tenants the registry lists decide: rows of a tenant the registry does not
+  list go with their partition once it is past the longest listed window.
+- It is a day partition this code made: in the table's schema, named `mt_doc_webhook_deliveries_p` and
+  eight digits, with bounds that are exactly that UTC day. Any other child of the table (a partition
+  made by hand, one with wider bounds, one in another schema, a DEFAULT partition under another name)
+  is never dropped, and the sweep logs that it exists. The DEFAULT partition Marten makes is never
+  dropped either.
+- Its day is before yesterday. The newest partitions are never dropped.
+
+In multi tenant mode the row delete only visits the tenants the registry lists, and never the default
+tenant. A drop removes every row in the partition. So rows under the default tenant, or under a slug
+that is no longer registered, now go with their partition once it is past the longest window, which
+the row delete on a table that is not partitioned leaves in place.
 
 How it is dropped. With the DEFAULT partition on the table, which is the shipped shape, PostgreSQL
-refuses `DETACH PARTITION ... CONCURRENTLY`, so the detach and the drop run in one transaction with
-`lock_timeout` set to 2 seconds. Readers and writers of the table wait behind the detach for at most
-that long, once per partition dropped. If the lock is not had, the transaction is rolled back, the
-partition stays attached and the pass ends with a warning. The next pass tries again. If the DEFAULT
-partition was dropped by hand, the detach is `CONCURRENTLY`, which does not block anyone. A cancelled
-one leaves the partition marked as pending detach, and the next pass finishes it (`DETACH PARTITION
-... FINALIZE`) before anything else, because PostgreSQL refuses other detaches meanwhile.
+refuses `DETACH PARTITION ... CONCURRENTLY`, so the detach and the drop run in one transaction. The
+tenants are read before the transaction starts, so a partition that is kept takes no lock on the table.
+In the transaction `lock_timeout` is 2 seconds and `statement_timeout` is 10 seconds. Readers and
+writers of the table wait behind the detach for at most 2 seconds to get the lock. Once it is held,
+they wait until the commit: normally milliseconds, and no statement of the transaction can run longer
+than 10 seconds. If a timeout is hit, the transaction is rolled back, the partition stays attached and
+the pass ends with a warning. The next pass tries again.
 
-How much a pass drops. At most 10 partitions, oldest first. A table that kept years of days drains
-over a few passes. The partitions left over are logged as waiting. A pass that did not drop everything
-that is past retention (the lock timed out, the limit was reached, a partition was kept for a tenant
-still inside its window, a detach was cancelled, the node lost the lock) deletes rows by row, for
-every tenant, in the partitions still there. A complete pass deletes by row only in the DEFAULT
-partition, and for tenants with a window shorter than the longest. Rows past retention are never
-left waiting for a drop.
+If the DEFAULT partition was dropped by hand, the detach is `CONCURRENTLY`. While it waits for older
+transactions it holds only `SHARE UPDATE EXCLUSIVE` on the table, which no read or write conflicts
+with, so it has no lock timeout and is cancelled after 30 seconds instead. A cancelled one leaves the
+partition marked as pending detach. PostgreSQL then refuses every other detach on the table, so the
+next pass finishes a pending detach first (`DETACH PARTITION ... FINALIZE`), whether or not the
+partition is still due. If the drop after a finished concurrent detach fails, or the node stops
+between them, an ordinary table named `mt_doc_webhook_deliveries_pYYYYMMDD` is left that nothing
+reads. The sweep logs its name when the drop fails. A stop leaves no log. Drop it with `DROP TABLE`.
+
+How much a pass drops. At most 10 partitions, oldest first. The partitions left over are logged as
+waiting. A pass that left something behind (a timeout, the limit reached, a partition kept
+for a tenant still inside its window, a detach cancelled, an error, the node losing the lock, or a
+child of the table the sweep does not recognise) deletes rows by row for every tenant, in the
+partitions still there, so rows past retention do not wait for a drop that did not happen. A complete
+pass deletes by row only in the DEFAULT partition, and for tenants with a window shorter than the
+longest. The one exception is the day that ends after the cutoff, which is kept by design.
 
 What the sweep reports. `Webhook delivery retention removed N row(s)` counts rows deleted by row.
 Rows that leave with a partition are not in it: counting them needs a scan of the partition and, with
 the tenant filter enforced, a read that names a tenant. A drop is logged as
-`Webhook delivery retention dropped N partition(s): <names>`, and the sweep's result carries the same
-count as `WindowsDropped`.
+`Webhook delivery retention dropped N partition(s): <names>`, also when the pass then failed, and the
+sweep's result carries the same count as `WindowsDropped`.
 
-What it costs. A drop frees the partition's disk at once and writes no WAL for the rows, where a
-row delete writes every row and leaves dead tuples for autovacuum. The price is the detach: the
-brief lock above, and the rule that a delivery can be kept up to one day past its window. A host
-that needs the exact window should leave partitioning off. The kept table
-`mt_doc_webhook_deliveries_pre622` is not part of any of this.
-
-A detach that was interrupted by a crash between the detach and the drop cannot happen with a DEFAULT
-partition (it is one transaction). Without one, a crash after a finished concurrent detach and before
-the drop leaves an ordinary table named `mt_doc_webhook_deliveries_pYYYYMMDD` that nothing reads. Drop
-it with `DROP TABLE`.
+What it costs. A drop frees the partition's disk at once and does not delete the rows one by one, where
+a row delete removes every row and leaves dead tuples for autovacuum. The price is the detach: the lock
+above, and the rule that a delivery can be kept up to one day past its window. A host that needs the
+exact window should leave partitioning off. The kept table `mt_doc_webhook_deliveries_pre622` is not
+part of any of this.
 
 ### Rows in the DEFAULT partition
 
