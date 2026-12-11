@@ -1,5 +1,5 @@
-using System.Net.Http.Json;
 using System.Text.Json;
+using FluentAssertions;
 using Xunit.Sdk;
 
 namespace BarakoCMS.Tests.Features.Connectors;
@@ -16,8 +16,12 @@ internal static class ListKit
         for (var page = 1; page <= MaxPages; page++)
         {
             var separator = url.Contains('?') ? "&" : "?";
-            var body = await client.GetFromJsonAsync<JsonElement>($"{url}{separator}pageSize=100&page={page}", ct);
-            items.AddRange(body.GetProperty("items").EnumerateArray());
+            var response = await client.GetAsync($"{url}{separator}pageSize=100&page={page}", ct);
+            var text = await response.Content.ReadAsStringAsync(ct);
+            response.IsSuccessStatusCode.Should().BeTrue("{0} answered {1}: {2}", url, response.StatusCode, text);
+            using var document = JsonDocument.Parse(text);
+            var body = document.RootElement;
+            items.AddRange(body.GetProperty("items").EnumerateArray().Select(i => i.Clone()));
             if (!body.GetProperty("hasNextPage").GetBoolean())
             {
                 return items;
