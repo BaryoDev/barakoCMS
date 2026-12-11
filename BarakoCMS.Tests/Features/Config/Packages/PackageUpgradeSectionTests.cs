@@ -80,7 +80,7 @@ public class PackageUpgradeSectionTests
     // ----- a package with every section -----
 
     private sealed record Every(
-        string Tenant, HttpClient Client, string Type, string Role, string Workflow, string Dropped, string Connector, string Shared, string Case);
+        string Tenant, HttpClient Client, string Type, string Role, string Workflow, string Dropped, string Connector, string Shared, string Case, string Screen);
 
     private static Dictionary<string, object> EveryFile(Every n, string version, bool changed, bool dropWorkflow = false)
     {
@@ -101,8 +101,13 @@ public class PackageUpgradeSectionTests
             ("workflows", workflows),
             ("connectors", new Dictionary<string, object> { [n.Connector] = ConnectorDoc(changed ? "https://out.example.com/v2" : "https://out.example.com") }),
             ("siteSettings", new Dictionary<string, object> { ["site"] = SiteDoc(changed ? "Open daily" : "Open") }),
+            ("screens", new Dictionary<string, object> { [n.Screen] = ScreenDoc(n, changed ? "Posts desk" : "Post desk") }),
             ("tests", new Dictionary<string, object> { [n.Case] = CaseDoc(n.Type, changed ? "Saving a post, second" : "Saving a post") }));
     }
+
+    /// <summary>A list screen of the package's type for the package's role.</summary>
+    private static object ScreenDoc(Every n, string title) =>
+        new { title, kind = "list", contentType = n.Type, fields = new[] { new { name = "Number" } }, actions = Array.Empty<object>(), roles = new[] { n.Role }, order = 0 };
 
     /// <summary>A tenant that runs version 1.0.0 of a package with every section, and a platform role that holds a rule on its type.</summary>
     private async Task<Every> EveryInstalledAsync()
@@ -111,7 +116,7 @@ public class PackageUpgradeSectionTests
         await StoreSiteTypeAsync(tenant);
         var every = new Every(
             tenant, client, TestNames.Compact("post"), TestNames.Compact("Desk "), TestNames.Compact("notify-"),
-            TestNames.Compact("dropped-"), TestNames.Slug("conn"), TestNames.Compact("Shared"), TestNames.Slug("case"));
+            TestNames.Compact("dropped-"), TestNames.Slug("conn"), TestNames.Compact("Shared"), TestNames.Slug("case"), TestNames.Slug("scr"));
         var file = EveryFile(every, "1.0.0", changed: false);
         file.Keys.Where(k => k is not "version" and not "package").Order(StringComparer.Ordinal).Should().Equal(
             PackageSections(), "the package names every section the engine has a provider for, so a new one is not left out of these tests");
@@ -146,7 +151,7 @@ public class PackageUpgradeSectionTests
 
         var body = await PlanUpgradeAsync(n.Client, EveryFile(n, "1.1.0", changed: true, dropWorkflow: true));
 
-        ItemsOf(body).Should().HaveCount(9);
+        ItemsOf(body).Should().HaveCount(10);
         Outcome(body, "contentTypes", n.Type).Should().Be("changed");
         Outcome(body, "numbering", n.Type).Should().Be("changed");
         Outcome(body, "roles", n.Role).Should().Be("needs-resolution");
@@ -155,9 +160,10 @@ public class PackageUpgradeSectionTests
         Outcome(body, "workflows", n.Dropped).Should().Be("removed");
         Outcome(body, "connectors", n.Connector).Should().Be("needs-resolution");
         Outcome(body, "siteSettings", "site").Should().Be("needs-resolution");
+        Outcome(body, "screens", n.Screen).Should().Be("changed", "a screen converges, so a file that changes it is planned as a change and the tenant has not edited it");
         Outcome(body, "tests", n.Case).Should().Be("changed");
         ChangesOf(body).Should().BeEquivalentTo(
-            [$"contentTypes/{n.Type} change", $"numbering/{n.Type} change", $"workflows/{n.Workflow} change", $"workflows/{n.Dropped} destructive", $"tests/{n.Case} change"]);
+            [$"contentTypes/{n.Type} change", $"numbering/{n.Type} change", $"workflows/{n.Workflow} change", $"workflows/{n.Dropped} destructive", $"screens/{n.Screen} change", $"tests/{n.Case} change"]);
         UpgradeOf(body).GetProperty("notes").EnumerateArray().Select(x => x.GetString()).Should().NotContain(x => x!.Contains("could not be compared"));
         Details(ItemFor(body, "connectors", n.Connector)!.Value).Should().NotBeEmpty("a connector says what the new file's version would do to it");
         Details(ItemFor(body, "siteSettings", "site")!.Value).Should().NotBeEmpty();
@@ -213,6 +219,7 @@ public class PackageUpgradeSectionTests
         var record = await _callers.InTenantAsync(n.Tenant, s => s.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct));
         var file = await _callers.InTenantAsync(n.Tenant, s => s.LoadAsync<TenantPackageFile>(TenantPackageFile.SingletonId, Ct));
         var tests = await _callers.InTenantAsync(n.Tenant, s => s.Query<ConfigTestCase>().ToListAsync(Ct));
+        var screens = await _callers.InTenantAsync(n.Tenant, s => s.Query<barakoCMS.Features.Screens.ScreenDefinition>().OrderBy(x => x.Slug).ToListAsync(Ct));
 
         types!.Should().NotBeEmpty("the snapshot has something to compare");
         workflows!.Should().HaveCountGreaterThan(1);
@@ -223,7 +230,8 @@ public class PackageUpgradeSectionTests
         record.Should().NotBeNull();
         file.Should().NotBeNull();
         tests!.Should().NotBeEmpty("the package's test case");
-        return JsonSerializer.Serialize(new { types, workflows, connectors, secrets, entries, runs, jobs, roles, auditIds = audit.Select(e => e.Id), record, file, tests });
+        screens!.Should().NotBeEmpty("the package's screen");
+        return JsonSerializer.Serialize(new { types, workflows, connectors, secrets, entries, runs, jobs, roles, auditIds = audit.Select(e => e.Id), record, file, tests, screens });
     }
 
     // ----- one section at a time -----
