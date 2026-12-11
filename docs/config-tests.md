@@ -11,6 +11,9 @@ runs each case there. For a case it saves the entry the event is about, queues t
 them to the end, and checks what the run would have sent. Then it removes the scratch tenant, whether the cases
 passed, failed, threw or the request was cancelled.
 
+Between two cases the entries, the workflow runs and the numbers the first case took are removed, so each case starts
+from the same state. A numbered value does not depend on the order of the cases or on `only`.
+
 Email, SMS, requests and file writes of a case never leave the server. The scratch tenant has its own capture, which
 holds what each would have sent, and a case checks that. A server where a sender cannot be captured, or where the
 removal cannot be shown complete, answers 503 and runs nothing.
@@ -40,12 +43,19 @@ The answer has `passed`, the counts `ran`, `failed` and `notRun`, `notes`, and o
 
 A case that fails is a 200 with the failure in it. `passed` is false when any case failed or did not run.
 
+A run that is stopped, because the client went away or the call ran out of time, ends the case it was in and the cases
+after it as `notRun`, each with a reason. The scratch tenant is removed all the same.
+
 ## What a run checks
 
 `emails`, `none` and `runs`. An `emails` list has to match the emails the case sent, in any order, and the count has
 to match: an extra email fails the case. `to` ignores case, `subject` has to match exactly and `bodyContains` is a
 plain substring. `none` fails for a kind that sent anything. A `runs` item passes when a run of that workflow exists
 and, if it names a `status`, one run has it.
+
+A run a case started that ends `Failed` or `PartiallyFailed` fails the case, even when nothing else was expected of it,
+unless `expect.runs` names that workflow with the status it ended in. The failure is `failed.<workflow>`, and it names
+the step and the reason. A case that wants a run to fail says so under `expect.runs`.
 
 The event is `save` of a new entry: the entry named by `when.entry`, of type `when.type`, with `when.data`. It is saved
 as the system, so a case does not test who may do what.
@@ -57,9 +67,11 @@ is reported with `notRun` and a reason naming the kind, and it does not pass. No
 
 The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document.
 
-It does not have requests, entries, users or files, so a Request step fails in a test. It does not have the `site` section or the `contents` section. It does not
-have `roles` or `permissionRules` either: a case runs as the system, so they would only be read. Each section that is
-left out is named in `notes`. A section you cannot read is left out too, and noted.
+It does not have requests, email templates, other entries, users or files, so a Request step, or an Email step that names
+a template, fails in a test, and the failure says the test tenant lacks it. It does not have the workflows a module
+seeds. It does not have the `siteSettings` section. It does not have `roles` or `permissionRules` either: a case runs as
+the system, so they would only be read. Each section that is left out is named in `notes`, as is a section you cannot
+read, and anything the export says it could not carry, such as two workflows with one name.
 
 ## Who may run it
 
@@ -79,7 +91,8 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | Runs at once | `Config:Tests:MaxRunning` (1, up to 8), and one for each tenant | 409 |
 | The document | 2 MiB | 400 |
 | Calls from one user | 6 a minute | 429 |
-| Items listed for a case | 20 of each kind, 50 runs, 20 steps for a run | the rest are counted, not listed |
+| Items listed for a case | 20 of each kind (`captured.omitted`), 50 runs (`runsOmitted`), 20 steps for a run (`stepsOmitted`) | the rest are counted, not listed |
+| Errors listed | 20 (`errorsOmitted`) | the rest are counted, not listed |
 | What a case captures | 100 items and 256 KiB | the case fails and says the rest were dropped |
 
 Every returned text has credentials and tokens masked and is cut at 2000 characters. Nothing a case produced is written
@@ -88,16 +101,21 @@ to a log: a case that throws is reported with the name of the exception and noth
 ## Audit
 
 Each run that starts writes one `config.tested` entry in the audit log: who ran it and how many cases ran, failed and
-did not run. It holds no case key, address or text.
+did not run. It holds no case key, address or text. It is written even when the client has gone away, under its own
+token with a bound of 10 seconds. A call refused before a run starts writes none.
 
 ## Status codes
+
+A route that is off answers 404 before anything about the body is judged. The cases are judged before a run is admitted
+(the count, and the names in `only`), so a call refused for them takes no place and makes no scratch tenant, and
+answers 400 even while another run holds the place.
 
 | Status | When |
 |---|---|
 | 200 | The cases ran, passed or not |
-| 400 | The document is not one, a section fails, `only` names a case nobody has, there are too many cases, or the document is over 2 MiB |
+| 400 | The caller's document or cases are wrong: it is not a document, a section of it fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB |
 | 403 | The caller lacks `run_workflows` or a capability a section needs |
 | 404 | `Config:Tests:Enabled` is false |
 | 409 | A run for this tenant, or as many runs as the server allows, is going |
 | 429 | Over 6 calls a minute |
-| 503 | This server cannot promise a run is captured and removed. The log says why |
+| 503 | This server cannot promise a run is captured and removed, or it failed while it applied the configuration. The log says why |
