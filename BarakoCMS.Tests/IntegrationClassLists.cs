@@ -160,6 +160,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Config.PermissionRuleDuplicateSlugTests"] = "Features/Config/PermissionRuleDuplicateSlugTests.cs",
         ["BarakoCMS.Tests.Features.Config.RoleConfigInvitableTests"] = "Features/Config/RoleConfigInvitableTests.cs",
         ["BarakoCMS.Tests.Features.Config.RollupLockOrderTests"] = "Features/Config/RollupLockOrderTests.cs",
+        ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigAmbiguousTypeTests"] = "Features/Config/Screens/ScreenConfigAmbiguousTypeTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigBundleTests"] = "Features/Config/Screens/ScreenConfigBundleTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigCallerTests"] = "Features/Config/Screens/ScreenConfigCallerTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigCostTests"] = "Features/Config/Screens/ScreenConfigCostTests.cs",
