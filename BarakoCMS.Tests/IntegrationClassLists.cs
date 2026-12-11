@@ -10,6 +10,7 @@ internal static class IntegrationClassLists
     public static readonly IReadOnlyDictionary<string, string> Files = new Dictionary<string, string>
     {
         ["BarakoCMS.Tests.ActionLinkTests"] = "ActionLinkTests.cs",
+        ["BarakoCMS.Tests.ActionLinkUseIndexTests"] = "ActionLinkUseIndexTests.cs",
         ["BarakoCMS.Tests.AdminContractTests"] = "AdminContractTests.cs",
         ["BarakoCMS.Tests.AdminPasswordResetGuardTests"] = "AdminPasswordResetGuardTests.cs",
         ["BarakoCMS.Tests.AdvisoryLeaseTests"] = "AdvisoryLeaseTests.cs",
@@ -483,6 +484,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Workflows.WorkflowHaltTests"] = "Features/Workflows/WorkflowHaltTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowHealthCheckTests"] = "Features/Workflows/WorkflowHealthCheckTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowHealthTests"] = "Features/Workflows/WorkflowHealthTests.cs",
+        ["BarakoCMS.Tests.Features.Workflows.WorkflowLinkWaitTests"] = "Features/Workflows/WorkflowLinkWaitTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowMissedTriggerMigrationTests"] = "Features/Workflows/WorkflowMissedTriggerMigrationTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowMissedTriggerReplayTests"] = "Features/Workflows/WorkflowMissedTriggerReplayTests.cs",
         ["BarakoCMS.Tests.Features.Workflows.WorkflowMissedTriggerTests"] = "Features/Workflows/WorkflowMissedTriggerTests.cs",
