@@ -61,8 +61,11 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         screen.GetProperty("contentType").ValueKind.Should().Be(JsonValueKind.Null);
         screen.GetProperty("fields").GetArrayLength().Should().Be(0);
         screen.GetProperty("actions").GetArrayLength().Should().Be(0);
-        screen.GetProperty("tiles").EnumerateArray().Should().OnlyContain(
-            t => !t.TryGetProperty("query", out _) && !t.TryGetProperty("problem", out _), "both are the manager's view");
+        foreach (var tile in screen.GetProperty("tiles").EnumerateArray())
+        {
+            tile.TryGetProperty("query", out _).Should().BeFalse("the query slug is the manager's view");
+            tile.TryGetProperty("problem", out _).Should().BeFalse("the problem is the manager's view");
+        }
         foreach (var secret in new[] { filtered, w.Totals, w.Type.Name, "Notes", "Amount" })
         {
             text.Should().NotContain(secret);
