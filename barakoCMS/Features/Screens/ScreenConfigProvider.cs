@@ -161,6 +161,11 @@ internal sealed class ScreenConfigProvider(
             return [ScreenSave.PersonOnlyMessage];
         }
 
+        if (plan.Changes.Any(c => c.Desired is { } d && IsDashboard(d)) && !await HoldsQueriesAsync(caller, ct))
+        {
+            return [ScreenSave.QueriesMessage];
+        }
+
         // Taken here and not in the plan: a plan with nothing to write, or with errors, never gets this far,
         // and the checks above hold nothing. The engine runs a plan that has changes as a write it rolls back,
         // so that plan takes the lock too, until the run ends.
