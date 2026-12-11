@@ -22,18 +22,17 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Not driven here: a field removal (a removed field is not a change, so no wait can be met by it, which
-/// <c>WorkflowFieldWaitTests</c> pins), a collection sync and site settings. A sync needs a derived host
-/// with a stubbed outbound source and a site settings write needs a managed tenant, and both raise the
-/// same <c>ContentUpdated</c> as the update case here, which the shard routes by event type and not by
-/// the write that raised it.
+/// Not driven here: a field removal, since a removed field is not a change and no wait can be met by
+/// it, which <c>WorkflowFieldWaitTests</c> pins. A collection sync runs on the derived host of
+/// <c>CollectionSyncTests</c>, whose outbound source is stubbed, and a site settings apply in a tenant
+/// of its own.
 /// </para>
 /// <para>
 /// A run is seeded as parked, on a wait written for the state the write leaves, so that the signal is
 /// the only thing that can end it while the hosted runner is stopped.
 /// </para>
 /// </remarks>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class WorkflowFieldWaitDispatchTests
 {
     private readonly IntegrationTestFixture _fixture;
@@ -155,7 +154,66 @@ public class WorkflowFieldWaitDispatchTests
         });
     }
 
+    /// <summary>A sync that brings a new value for an entry it made before writes it with an event the daemon routes.</summary>
+    [Fact]
+    public async Task A_collection_sync_resumes_the_wait()
+    {
+        var syncs = new BarakoCMS.Tests.Features.Collections.CollectionSyncTests(_fixture);
+        var downloads = 1200;
+        var setup = await syncs.ArrangeAsync(() => (HttpStatusCode.OK, Packages(downloads)));
+        (await syncs.RunAsync(setup)).GetProperty("created").GetInt32().Should().Be(1);
+        var entry = (await syncs.EntriesAsync(setup.Type)).Single().Id;
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, setup.Type, "downloads=1500", baseline: null);
+            (await ResumedByAsync(run)).Should().BeNull();
+
+            downloads = 1500;
+            (await syncs.RunAsync(setup)).GetProperty("updated").GetInt32().Should().Be(1);
+
+            (await ResumedAfterDispatchAsync(run)).Should().Be(WorkflowResume.ConditionMet);
+        });
+    }
+
+    /// <summary>A site settings apply writes the tenant's site entry with an event the daemon routes, in that tenant.</summary>
+    [Fact]
+    public async Task A_site_settings_apply_resumes_the_wait()
+    {
+        var callers = new BarakoCMS.Tests.Features.Config.ConfigCallers(_fixture);
+        var tenant = await callers.TenantAsync();
+        var site = BarakoCMS.Tests.Features.Config.ConfigCallers.Type("site", ("Name", "string"), ("Tagline", "string"));
+        site.IsSingleton = true;
+        await callers.StoreInTenantAsync(tenant, site);
+        var client = await callers.SuperAdminAsync(tenant);
+        (await client.PostAsJsonAsync("/api/contents", new { contentType = "site", status = "Published", data = new Dictionary<string, object> { ["Name"] = "Shop", ["Tagline"] = "Before" } }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var entry = (await callers.InTenantAsync(tenant, s => s.Query<Content>().SingleAsync(c => c.ContentType == "site", Ct)))!.Id;
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, "site", "Tagline=After", baseline: null, tenant);
+
+            var (applied, body) = await BarakoCMS.Tests.Features.Config.ConfigCallers.ApplyAsync(client, new
+            {
+                version = 1,
+                siteSettings = new Dictionary<string, object> { ["site"] = new { status = "Published", data = new Dictionary<string, object> { ["Name"] = "Shop", ["Tagline"] = "After" } } },
+            });
+            applied.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+
+            await WorkflowProjectionProgress.WaitAsync(_fixture.Services);
+            var stored = await callers.InTenantAsync(tenant, s => s.LoadAsync<WorkflowRun>(run.Id, Ct));
+            stored!.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+        });
+    }
+
     // ---- helpers ----------------------------------------------------------------------------------
+
+    /// <summary>A registry answer with one package, so a sync makes one entry.</summary>
+    private static string Packages(int downloads) =>
+        $$"""{ "data": [ { "id": "BarakoCMS", "totalDownloads": {{downloads}}, "description": "Headless CMS" } ] }""";
 
     private async Task<string> StoreTypeAsync(params FieldDefinition[] fields) =>
         await Probe.StoreTypeAsync(_fixture, "wd", false, fields);
@@ -164,7 +222,7 @@ public class WorkflowFieldWaitDispatchTests
         await Probe.CreateAsync(_fixture, await Probe.AdminAsync(_fixture), type, data, ContentStatus.Published);
 
     /// <summary>A parked run of the field wait, as the runner leaves one.</summary>
-    private async Task<WorkflowRun> ParkAsync(Guid entry, string type, string expect, string? baseline)
+    private async Task<WorkflowRun> ParkAsync(Guid entry, string type, string expect, string? baseline, string? tenant = null)
     {
         var step = WorkflowStopHarness.Waiting("Wait");
         step.Status = AttemptStatus.Parked;
@@ -180,7 +238,7 @@ public class WorkflowFieldWaitDispatchTests
             ParkedAt = DateTimeOffset.UtcNow,
         };
 
-        return await _harness.SeedRunAsync(Guid.NewGuid(), entry, [step], shape: r => r.ContentType = type);
+        return await _harness.SeedRunAsync(Guid.NewGuid(), entry, [step], shape: r => r.ContentType = type, tenant: tenant);
     }
 
     /// <summary>The fingerprint the wait takes as its baseline for the entry's stored value, as a step that began now would.</summary>
@@ -203,6 +261,7 @@ public class WorkflowFieldWaitDispatchTests
         return await ResumedByAsync(run);
     }
 
+    /// <summary>Starts a field change through the route and runs its job to the end here, as the rollup tests do.</summary>
     private async Task ChangeFieldAsync(string type, string field, object body)
     {
         var client = Probe.ClientFor(_fixture, await Probe.AdminAsync(_fixture));
@@ -212,17 +271,6 @@ public class WorkflowFieldWaitDispatchTests
         res.StatusCode.Should().Be(HttpStatusCode.Accepted, await res.Content.ReadAsStringAsync(Ct));
         var id = (await res.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("change").GetProperty("id").GetGuid();
 
-        for (var i = 0; i < 600; i++)
-        {
-            var status = await client.GetFromJsonAsync<JsonElement>($"/api/content-types/field-changes/{id}", Ct);
-            if (status.GetProperty("state").GetString() == "completed")
-            {
-                return;
-            }
-
-            await Task.Delay(50, Ct);
-        }
-
-        throw new Xunit.Sdk.XunitException($"Field change {id} did not complete.");
+        await R.RunToEndAsync(_fixture, id);
     }
 }

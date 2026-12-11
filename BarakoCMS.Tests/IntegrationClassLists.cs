@@ -814,6 +814,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.Features.Tenants.ScratchTenantRunTests",
         "BarakoCMS.Tests.Features.Tenants.TenantExportTests",
         "BarakoCMS.Tests.Features.Tenants.TlsAskTests",
+        "BarakoCMS.Tests.Features.Workflows.WorkflowFieldWaitDispatchTests",
         "BarakoCMS.Tests.HostOwnedTokenTests",
         "BarakoCMS.Tests.ImportBackgroundTests",
         "BarakoCMS.Tests.Infrastructure.JobWorkerSchemaOrderTests",
