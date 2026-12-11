@@ -142,8 +142,9 @@ internal sealed partial class EntryFieldWaitTrigger(
         // Not declared and not readable are one answer, by the actor or by the saver, and the read is asked
         // before anything about the field is said, its type included. Both users are loaded and the read rule
         // is asked for each, in this order, before anything is decided, and for a name the type does not
-        // declare it is asked of a stand-in, so a branch skips none of these steps. What the rule itself reads
-        // still depends on the field and the user.
+        // declare it is asked of a stand-in, so a branch skips none of these steps. A user who no longer exists
+        // is not asked, since the load returns nothing first. What the rule itself reads still depends on the
+        // field and the user.
         var asked = declared ?? new FieldDefinition { Name = name, DisplayName = name, Type = "string" };
         var typeName = definition?.Name ?? target.ContentType;
         var actorReads = await MayReadAsync(actor, target, typeName, asked, ct);

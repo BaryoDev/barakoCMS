@@ -353,15 +353,18 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     /// <summary>
     /// Before the step answers, it loads both users and asks the read rule of each, the actor and then the saver,
     /// for a name the type does not declare as for a field it hides, so neither branch skips a step the other
-    /// makes. The run acts as one user here, so that user is both.
+    /// makes. The actor is the entry's last writer and the saver is another user, so the order is told apart.
     /// </summary>
     [Fact]
     public async Task The_step_asks_the_read_rule_of_the_actor_and_the_saver_for_an_undeclared_name_as_for_a_hidden_field()
     {
         var type = await StoreTypeAsync();
         var entry = await CreateAsync(type);
-        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
-        var subject = new Content { Id = Guid.NewGuid(), ContentType = type };
+        var actor = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        var saver = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        actor.Should().NotBe(saver);
+        var workflow = await StoredAsync(saver, type, FieldWait("Salary"));
+        var subject = new Content { Id = Guid.NewGuid(), ContentType = type, LastModifiedBy = actor };
         using var scope = fixture.Services.CreateScope();
         var sp = scope.ServiceProvider;
 
@@ -370,14 +373,16 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             var sensitivity = ActivatorUtilities.CreateInstance<RecordingSensitivity>(sp);
             var trigger = new EntryFieldWaitTrigger(
                 sp.GetRequiredService<IQuerySession>(), sp.GetRequiredService<IPermissionResolver>(), new SwappedSensitivity(sp, sensitivity));
-            (await trigger.OpenAsync(Context(field, subject, type, entry, narrow), Ct)).Problem.Should().Be(EntryFieldWaitTrigger.NotAField, field);
+            var context = Context(field, subject, type, entry, null);
+            context.Parameters["WorkflowId"] = workflow.ToString();
+            (await trigger.OpenAsync(context, Ct)).Problem.Should().Be(EntryFieldWaitTrigger.NotAField, field);
             return sensitivity.Asked;
         }
 
         var hidden = await AskedAsync("Salary");
         var undeclared = await AskedAsync("NotDeclared");
 
-        hidden.Should().Equal([narrow.ToString(), narrow.ToString()], "the actor and then the saver are asked");
+        hidden.Should().Equal([actor.ToString(), saver.ToString()], "the actor is asked, and then the saver");
         undeclared.Should().Equal(hidden, "a name the type does not declare is asked about as a hidden field is");
     }
 
@@ -1516,6 +1521,47 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
     }
 
+    /// <summary>
+    /// A run of another entry that waits on a field of the erased one is found by the status of the run, and
+    /// not by its entry: one parked on the key, one not started and one running, each with the key in its steps,
+    /// lose the baseline, and a running run that waits on a third entry keeps it.
+    /// </summary>
+    [Fact]
+    public async Task The_erasure_reaches_each_open_run_of_another_entry_that_waits_on_the_erased_one()
+    {
+        var tenant = $"era-{Guid.NewGuid():N}"[..20];
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var erased = Guid.NewGuid();
+        var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
+
+        var parked = await SeedFieldWaitAsync(tenant, Guid.NewGuid(), type, began, waitsOn: erased);
+        var pending = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: erased);
+        var running = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running, waitsOn: erased);
+        var elsewhere = Guid.NewGuid();
+        var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running, waitsOn: elsewhere);
+
+        parked.Status.Should().Be(RunStatus.Parked);
+        pending.Status.Should().Be(RunStatus.Pending);
+        running.Status.Should().Be(RunStatus.Running);
+        bystander.Status.Should().Be(RunStatus.Running);
+
+        await using (var session = _harness.Store.LightweightSession(tenant))
+        {
+            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+            session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should()
+                .BeEquivalentTo([parked.Id, pending.Id, running.Id]);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var read = _harness.Store.QuerySession(tenant);
+        foreach (var run in new[] { parked, pending, running })
+        {
+            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull($"a run that is {run.Status} waits on the erased entry");
+        }
+
+        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
+    }
+
     // ---- save, and the other kinds ----------------------------------------------------------------
 
     [Fact]
@@ -1914,7 +1960,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>A parked run of the field wait, as the runner leaves one, in a tenant of the test's choosing.</summary>
-    private async Task<WorkflowRun> SeedFieldWaitAsync(string? tenant, Guid entry, string type, string baseline)
+    private async Task<WorkflowRun> SeedFieldWaitAsync(string? tenant, Guid entry, string type, string baseline, Guid? waitsOn = null)
     {
         var step = WorkflowStopHarness.Waiting("Wait");
         step.Parameters = FieldWait(Stage);
@@ -1924,7 +1970,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         step.Wait = new WorkflowWait
         {
             Kind = EntryFieldWaitTrigger.KindName,
-            Key = EntryFieldWaitTrigger.KeyOf(entry),
+            Key = EntryFieldWaitTrigger.KeyOf(waitsOn ?? entry),
             Expect = Stage,
             Baseline = baseline,
             Description = "a field to change",
@@ -1937,9 +1983,10 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>A run whose field wait was resumed at its deadline and is not over, in the attempt status given.</summary>
-    private async Task<WorkflowRun> SeedOpenFieldWaitAsync(string tenant, Guid entry, string type, string baseline, AttemptStatus status)
+    private async Task<WorkflowRun> SeedOpenFieldWaitAsync(
+        string tenant, Guid entry, string type, string baseline, AttemptStatus status, Guid? waitsOn = null)
     {
-        var run = await SeedFieldWaitAsync(tenant, entry, type, baseline);
+        var run = await SeedFieldWaitAsync(tenant, entry, type, baseline, waitsOn);
         await using var session = _harness.Store.LightweightSession(tenant);
         var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
         stored.Actions[0].Wait!.ResumedBy = WorkflowResume.TimedOut;
