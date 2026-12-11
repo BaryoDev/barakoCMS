@@ -64,4 +64,51 @@ public class RetentionPartitionNamesTests
         offExplicit.Should().ContainSingle().Which.Should().BeOfType<RetentionDeclaration<WebhookDelivery>>();
         on.Should().ContainSingle().Which.Should().BeAssignableTo<IPartitionDropping>();
     }
+
+    [Fact]
+    public void A_child_is_one_day_only_when_both_bounds_are_that_utc_day_as_instants()
+    {
+        var day = new DateOnly(2026, 12, 2);
+        var start = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+
+        PartitionDropper.IsExactlyOneDay(day, start, start.AddDays(1)).Should().BeTrue();
+        PartitionDropper.IsExactlyOneDay(day, start.ToOffset(TimeSpan.FromHours(8)), start.AddDays(1).ToOffset(TimeSpan.FromHours(8)))
+            .Should().BeTrue("the same instants written in another zone are the same day");
+        PartitionDropper.IsExactlyOneDay(day, start, start.AddDays(7)).Should().BeFalse("a week is not a day");
+        PartitionDropper.IsExactlyOneDay(day, start.AddDays(-1), start).Should().BeFalse("the day before is another day");
+        PartitionDropper.IsExactlyOneDay(day, null, null).Should().BeFalse("a bound that is not a timestamp pair is not a day");
+        PartitionDropper.IsExactlyOneDay(DateOnly.MaxValue, start, start).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_pass_with_nothing_left_behind_is_complete()
+    {
+        new PartitionDropResult(true, ["a"]).IsComplete.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("not partitioned")]
+    [InlineData("lock timed out")]
+    [InlineData("remaining")]
+    [InlineData("retained")]
+    [InlineData("interrupted")]
+    [InlineData("lease lost")]
+    [InlineData("unknown child")]
+    [InlineData("failure")]
+    public void A_pass_that_left_something_behind_is_not_complete(string what)
+    {
+        var result = what switch
+        {
+            "not partitioned" => new PartitionDropResult(false, []),
+            "lock timed out" => new PartitionDropResult(true, [], LockTimedOut: true),
+            "remaining" => new PartitionDropResult(true, [], Remaining: 1),
+            "retained" => new PartitionDropResult(true, [], Retained: 1),
+            "interrupted" => new PartitionDropResult(true, [], Interrupted: 1),
+            "lease lost" => new PartitionDropResult(true, [], LeaseLost: true),
+            "unknown child" => new PartitionDropResult(true, [], Unknown: 1),
+            _ => new PartitionDropResult(true, [], Failure: new InvalidOperationException()),
+        };
+
+        result.IsComplete.Should().BeFalse("the row delete has to run for what the drop did not reach");
+    }
 }
