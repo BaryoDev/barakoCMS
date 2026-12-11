@@ -25,6 +25,7 @@ internal class Endpoint(IQuerySession session) : Endpoint<PaginatedRequest, Pagi
         var page = await session.Query<AccountContentType>()
             .Where(t => t.AccountId == account.Id)
             .OrderBy(t => t.Name)
+            .ThenBy(t => t.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.OkAsync(new PaginatedResponse<ContentTypeResponse>

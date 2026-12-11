@@ -216,6 +216,7 @@ internal class ListApiKeysEndpoint(IQuerySession session) : Endpoint<ListRequest
         var page = await session.Query<ApiKey>()
             .Where(k => k.TenantSlug == tenant)
             .OrderByDescending(k => k.CreatedAt)
+            .ThenBy(k => k.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.OkAsync(page.Map(k => new ApiKeyListItem(

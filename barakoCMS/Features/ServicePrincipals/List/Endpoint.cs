@@ -27,6 +27,7 @@ internal class ListServicePrincipalsEndpoint(IQuerySession session)
         var page = await session.Query<ServicePrincipal>()
             .Where(p => p.TenantSlug == tenant)
             .OrderByDescending(p => p.CreatedAt)
+            .ThenBy(p => p.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.OkAsync(page.Map(ServicePrincipalResponse.Of), ct);

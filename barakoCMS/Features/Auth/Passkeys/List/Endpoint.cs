@@ -35,6 +35,7 @@ internal class Endpoint(
         var page = await session.Query<PasskeyCredential>()
             .Where(c => c.UserId == user.Id && c.TenantSlug == slug)
             .OrderByDescending(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(PasskeyViews.Of), cancellation: ct);

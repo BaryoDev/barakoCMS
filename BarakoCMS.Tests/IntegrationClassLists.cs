@@ -593,6 +593,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.OwnerHiddenSurfaceTests"] = "OwnerHiddenSurfaceTests.cs",
         ["BarakoCMS.Tests.OwnerMigrationSearchPathTests"] = "OwnerMigrationSearchPathTests.cs",
         ["BarakoCMS.Tests.PageTreeHookSlugRuleTests"] = "PageTreeHookSlugRuleTests.cs",
+        ["BarakoCMS.Tests.PagedListTieBreakTests"] = "PagedListTieBreakTests.cs",
         ["BarakoCMS.Tests.PagesBlockSchemaTests"] = "PagesBlockSchemaTests.cs",
         ["BarakoCMS.Tests.PagesDataSourceTests"] = "PagesDataSourceTests.cs",
         ["BarakoCMS.Tests.PagesFileFieldTests"] = "PagesFileFieldTests.cs",
