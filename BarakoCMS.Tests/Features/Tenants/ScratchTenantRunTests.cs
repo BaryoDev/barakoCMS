@@ -636,6 +636,27 @@ public class ScratchTenantRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task With_the_flag_off_a_suspected_pooler_does_not_refuse_admission()
+    {
+        ScratchRunResult<string> result;
+        AdvisoryLease.ForcePoolerSuspected = true;
+        try
+        {
+            var flagOff = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [AdvisoryLease.RefuseBehindPoolerKey] = "false" })
+                .Build();
+            result = await NewRun(configuration: flagOff).RunAsync(RealHandle(), null, async (scope, _) => await WriteAsync(scope, 1), Ct);
+        }
+        finally
+        {
+            AdvisoryLease.ForcePoolerSuspected = null;
+        }
+
+        result.Admission.Should().Be(ScratchAdmission.Admitted, "the flag is what refuses, and a pooler is only suspected");
+        result.Cleaned.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task With_the_flag_on_a_host_with_no_pooler_is_admitted_and_cleaned()
     {
         ScratchRunResult<string> result;

@@ -68,4 +68,21 @@ public class ScratchOptionsTests
     [InlineData(ScratchOptions.StuckAfterPassesKey, "1000")]
     public void A_value_on_the_bound_is_accepted(string key, string value) =>
         ((Action)(() => ScratchOptions.From(Config((key, value))))).Should().NotThrow();
+
+    [Fact]
+    public void The_scratch_options_and_the_test_case_options_do_not_read_each_others_keys()
+    {
+        var scratchOnly = Config((ScratchOptions.MaxRunningKey, "99"), (ScratchOptions.StuckAfterPassesKey, "0"));
+        var casesOnly = Config(
+            (barakoCMS.Features.Config.TestCases.ConfigTestOptions.MaxCasesStoredKey, "0"),
+            (barakoCMS.Features.Config.TestCases.ConfigTestOptions.MaxEntriesPerCaseKey, "5000"));
+
+        var cases = () => barakoCMS.Features.Config.TestCases.ConfigTestOptions.From(scratchOnly);
+        var scratch = () => ScratchOptions.From(casesOnly);
+
+        cases.Should().NotThrow("a bad scratch setting is not a test case setting");
+        scratch.Should().NotThrow("a bad test case setting is not a scratch setting");
+        scratch().MaxRunning.Should().Be(1);
+        cases().MaxCasesStored.Should().Be(barakoCMS.Features.Config.TestCases.ConfigTestOptions.DefaultMaxCasesStored);
+    }
 }

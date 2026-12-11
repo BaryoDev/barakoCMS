@@ -33,6 +33,7 @@ internal static class ScratchSeed
                     stream, $"scratch_{i}", new Dictionary<string, object> { ["v"] = "scratch-seed" },
                     ContentStatus.Draft, Guid.NewGuid(), null, SensitivityLevel.Public, DateTime.UtcNow));
                 perTenant.Store(new WorkflowDefinition { Id = Guid.NewGuid(), Name = $"scratch-flow-{i}", TriggerContentType = $"scratch_{i}", TriggerEvent = "Created" });
+                perTenant.Store(new barakoCMS.Features.Config.TestCases.ConfigTestCase { Id = Guid.NewGuid(), Key = $"scratch-case-{i}" });
             }
 
             await perTenant.SaveChangesAsync(ct);
@@ -80,7 +81,7 @@ internal static class ScratchSeed
         {
             typeof(Content).FullName!, typeof(UrlRedirect).FullName!, "events", typeof(WorkflowDefinition).FullName!,
             typeof(Role).FullName!, typeof(Membership).FullName!, typeof(ApiKey).FullName!, typeof(AuditEvent).FullName!,
-            typeof(TenantDomain).FullName!,
+            typeof(TenantDomain).FullName!, typeof(barakoCMS.Features.Config.TestCases.ConfigTestCase).FullName!,
         })
         {
             counts.Should().ContainKey(name);

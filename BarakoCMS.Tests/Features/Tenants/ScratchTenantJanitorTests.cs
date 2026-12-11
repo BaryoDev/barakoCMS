@@ -1,10 +1,12 @@
 using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Infrastructure.Erasure;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -307,6 +309,26 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         await janitor.TickAsync(Ct);
 
         logger.Entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle("a table the migration has not made fails every pass the same way");
+    }
+
+    [Fact]
+    public async Task A_row_written_before_erasure_mode_became_none_is_still_cleaned_under_that_mode()
+    {
+        var slug = await LeftBehindAsync(Past, scale: 2);
+        using var none = _fixture.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Erasure:Mode", "None");
+            b.UseSetting("Erasure:AcknowledgeNoErasure", "true");
+            b.ConfigureTestServices(ScratchSeed.WithoutJanitor);
+        });
+        none.Services.GetRequiredService<ErasureOptions>().Mode.Should().Be(ErasureMode.None, "the host under test runs the mode");
+        var janitor = NewJanitor(cleaner: ActivatorUtilities.CreateInstance<ScratchCleaner>(none.Services));
+
+        var pass = await janitor.PassAsync(Ct);
+
+        pass.Cleaned.Should().Be(1, "the clean up does not read the mode: what a run wrote before it changed is still removed");
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, slug, Ct)).Should().Be(0);
+        (await ScratchSeed.LedgerRowsAsync(Store, slug, Ct)).Should().BeEmpty();
     }
 
     [Fact]
