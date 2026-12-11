@@ -287,6 +287,6 @@ in the DEFAULT partition and listed like any other. The setting is off by defaul
 already holds deliveries is moved by `db-partition webhook-deliveries`, which copies while the API
 serves and swaps in one transaction. [migrations.md](migrations.md#partitioning-the-webhook-delivery-table)
 has the steps, what is kept (the old table, as `mt_doc_webhook_deliveries_pre622`, for one release) and
-how to go back. The retention sweep drops whole day partitions that are past the window, up to 10 an hour, and deletes by row only what a drop cannot reach. A delivery is kept at least `Webhooks:DeliveryLogRetentionDays` and up to one day longer. See [Retention on the partitioned table](migrations.md#retention-on-the-partitioned-table).
+how to go back. The retention sweep drops whole day partitions that are past the window, up to 10 an hour, and deletes by row only what a drop cannot reach. The drop takes an `ACCESS EXCLUSIVE` lock on the table, waits at most 2 seconds for it and holds it at most 10 seconds. A delivery is kept at least `Webhooks:DeliveryLogRetentionDays` and up to one day longer. See [Retention on the partitioned table](migrations.md#retention-on-the-partitioned-table).
 While the kept table exists it is outside retention and the body clear, so response bodies and expired rows
 stay in it until you drop it. A tenant erase deletes that tenant's rows from it.

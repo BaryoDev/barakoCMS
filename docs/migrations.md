@@ -540,31 +540,34 @@ tenant. A drop removes every row in the partition. So rows under the default ten
 that is no longer registered, now go with their partition once it is past the longest window, which
 the row delete on a table that is not partitioned leaves in place.
 
-How it is dropped. With the DEFAULT partition on the table, which is the shipped shape, PostgreSQL
-refuses `DETACH PARTITION ... CONCURRENTLY`, so the detach and the drop run in one transaction. The
-tenants are read before the transaction starts, so a partition that is kept takes no lock on the table.
-In the transaction `lock_timeout` is 2 seconds and `statement_timeout` is 10 seconds. Readers and
-writers of the table wait behind the detach for at most 2 seconds to get the lock. Once it is held,
-they wait until the commit: normally milliseconds, and no statement of the transaction can run longer
-than 10 seconds. If a timeout is hit, the transaction is rolled back, the partition stays attached and
-the pass ends with a warning. The next pass tries again.
+How it is dropped. There is one path. The detach and the drop run in one transaction, so they
+happen together or not at all, and a failure rolls back and leaves the partition attached. The
+transaction takes an `ACCESS EXCLUSIVE` lock on the delivery table for the drop. It waits at most 2
+seconds for the lock (`lock_timeout`) and holds it at most 10 seconds (`statement_timeout` on each of
+its two statements), and a pass takes it for at most 10 partitions. Readers and writers of the table
+queue behind the lock while it waits and while it is held, which is normally milliseconds. The tenants
+are read before the transaction starts, so a partition that is kept takes no lock on the table.
+`DETACH PARTITION ... CONCURRENTLY` is not used: PostgreSQL refuses it on a table with a DEFAULT
+partition, which Marten makes with the table and which stays. If a timeout is hit, the pass ends with a
+warning and the next pass tries again.
 
-If the DEFAULT partition was dropped by hand, the detach is `CONCURRENTLY`. While it waits for older
-transactions it holds only `SHARE UPDATE EXCLUSIVE` on the table, which no read or write conflicts
-with, so it has no lock timeout and is cancelled after 30 seconds instead. A cancelled one leaves the
-partition marked as pending detach. PostgreSQL then refuses every other detach on the table, so the
-next pass finishes a pending detach first (`DETACH PARTITION ... FINALIZE`), whether or not the
-partition is still due. If the drop after a finished concurrent detach fails, or the node stops
-between them, an ordinary table named `mt_doc_webhook_deliveries_pYYYYMMDD` is left that nothing
-reads. The sweep logs its name when the drop fails. A stop leaves no log. Drop it with `DROP TABLE`.
+A detach another session left pending (a `CONCURRENTLY` detach cancelled by hand) is not finished by
+the sweep. The pass does not touch it, counts it as a child it cannot read, so the pass is not
+complete, and the log names it. PostgreSQL answers 55000 (`object_not_in_prerequisite_state`) to a
+detach of another partition of the same table while one is pending. The sweep stops the pass on that
+answer, logs it, and deletes rows by row for every tenant until the pending detach is finished or
+cancelled by hand.
 
 How much a pass drops. At most 10 partitions, oldest first. The partitions left over are logged as
-waiting. A pass that left something behind (a timeout, the limit reached, a partition kept
-for a tenant still inside its window, a detach cancelled, an error, the node losing the lock, or a
-child of the table the sweep does not recognise) deletes rows by row for every tenant, in the
-partitions still there, so rows past retention do not wait for a drop that did not happen. A complete
-pass deletes by row only in the DEFAULT partition, and for tenants with a window shorter than the
-longest. The one exception is the day that ends after the cutoff, which is kept by design.
+waiting. A pass is complete only when it dropped every partition that was past the cutoff and it could
+read every child of the table. It is counted, not flagged: the partitions due minus the partitions
+dropped is zero and no child is unknown. Any early stop (a timeout, the limit reached, a partition
+kept for a tenant still inside its window, an error, the node losing the lock, a child the sweep does
+not recognise) leaves the dropped count short, so the pass is not complete. Then the sweep deletes
+rows by row for every tenant, in the partitions still there, so rows past retention do not wait for a
+drop that did not happen. A complete pass deletes by row only in the DEFAULT partition, and for
+tenants with a window shorter than the longest. The one exception is the day that ends after the
+cutoff, which is kept by design.
 
 What the sweep reports. `Webhook delivery retention removed N row(s)` counts rows deleted by row.
 Rows that leave with a partition are not in it: counting them needs a scan of the partition and, with
