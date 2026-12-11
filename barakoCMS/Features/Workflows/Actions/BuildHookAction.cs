@@ -50,6 +50,9 @@ internal sealed class BuildHookAction : IWorkflowAction
 
     public bool HonoursIdempotencyKey => true;
 
+    // The build is stored and the build hook sweep never lists a scratch tenant.
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct)
     {

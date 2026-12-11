@@ -50,6 +50,8 @@ internal sealed class QueryAction(
 
     public string Type => "Query";
 
+    public bool SafeInConfigTest => true;
+
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         Task.FromResult(WorkflowActionResult.PermanentFailure("A Query step runs with its context, so it reads as the user behind the run."));
 

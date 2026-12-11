@@ -79,6 +79,23 @@ internal sealed class OutboundAddressGuard
         return addresses[0];
     }
 
+    /// <summary>
+    /// What the guard decides about a host with no lookup: an address written as a number goes through the same ranges, and
+    /// <c>localhost</c> and the names under it are refused unless an operator listed them. Any other name is taken as allowed,
+    /// because what it resolves to is not looked at. Used where a lookup would leave the process, as in a test run.
+    /// </summary>
+    public bool IsHostAllowedWithoutLookup(string host, int port)
+    {
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            return !(IsListed(host, port) ? (Func<IPAddress, bool>)IsBlockedEvenWhenListed : _isBlocked)(literal);
+        }
+
+        var name = host.TrimEnd('.');
+        var local = name.Equals("localhost", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        return !local || IsListed(host, port);
+    }
+
     /// <summary>Whether a host is reachable under this guard. Used for an early, logged refusal.</summary>
     public async Task<bool> IsHostAllowedAsync(string host, int port, CancellationToken ct)
     {

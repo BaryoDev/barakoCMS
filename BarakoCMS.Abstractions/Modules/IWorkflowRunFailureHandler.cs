@@ -21,4 +21,17 @@ public sealed record WorkflowRunFailure(WorkflowRun Run, string? NotifyRole);
 public interface IWorkflowRunFailureHandler
 {
     Task OnRunFailedAsync(WorkflowRunFailure failure, CancellationToken ct);
+
+    /// <summary>
+    /// Whether the handler may run when the run that failed is a configuration test, which is a run in a scratch tenant.
+    /// </summary>
+    /// <remarks>
+    /// False by default, and then the handler is not called in a test run: core logs one line that names the handler type
+    /// and the run, and goes on with the next handler. Return true only when everything the handler does stays behind what
+    /// a test run captures: the email and SMS services, the connector sender, the file store, an <c>HttpClient</c> made by
+    /// <c>IHttpClientFactory</c>, or <see cref="barakoCMS.Core.Interfaces.IOutboundCapture"/>. A handler that opens a socket,
+    /// builds its own <c>HttpClient</c> or calls a vendor SDK is not covered and must leave this false. A real tenant's
+    /// failure reaches the handler whatever this says.
+    /// </remarks>
+    bool SafeInConfigTest => false;
 }

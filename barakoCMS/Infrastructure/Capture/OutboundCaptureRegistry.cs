@@ -107,11 +107,14 @@ internal sealed class CaptureState
 /// </summary>
 /// <remarks>
 /// A state is made by <see cref="Begin"/> and only for a scratch slug, and it is removed by <see cref="End"/> when the
-/// run ends, so nothing stays after it. A scope of a slug nobody began keeps a state of its own.
+/// run ends, so nothing stays after it but the end time on the run's mark. A scope of a slug nobody began keeps a state of its own.
 /// </remarks>
-internal sealed class OutboundCaptureRegistry
+internal sealed class OutboundCaptureRegistry(TimeProvider? clock = null)
 {
     private readonly ConcurrentDictionary<string, CaptureState> _runs = new(StringComparer.Ordinal);
+
+    /// <summary>The clock a run's end is read from, so the HTTP handler and the end of a run agree on the time.</summary>
+    public TimeProvider Clock { get; } = clock ?? TimeProvider.System;
 
     /// <summary>How many runs are open.</summary>
     internal int Open => _runs.Count;
@@ -124,6 +127,7 @@ internal sealed class OutboundCaptureRegistry
             throw new ArgumentException("Only a scratch tenant's run has a capture to keep.", nameof(slug));
         }
 
+        ScratchRunMark.Open(slug);
         return _runs.GetOrAdd(slug, _ => new CaptureState());
     }
 
@@ -133,5 +137,10 @@ internal sealed class OutboundCaptureRegistry
     /// <summary>Empties the capture of the run, for the next case. Does nothing when no run is open for the slug.</summary>
     public void Reset(string slug) => Find(slug)?.Reset();
 
-    public void End(string slug) => _runs.TryRemove(slug, out _);
+    /// <summary>Removes the capture and tells every copy of the run's mark that the run ended, at the time of <see cref="Clock"/>.</summary>
+    public void End(string slug)
+    {
+        _runs.TryRemove(slug, out _);
+        ScratchRunMark.Close(slug, Clock.GetUtcNow());
+    }
 }

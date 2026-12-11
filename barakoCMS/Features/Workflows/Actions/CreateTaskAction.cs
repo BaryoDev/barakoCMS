@@ -58,6 +58,8 @@ internal class CreateTaskAction : IWorkflowAction
     /// <inheritdoc />
     public bool HonoursIdempotencyKey => true;
 
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         RunAsync(parameters, content, null, ct);

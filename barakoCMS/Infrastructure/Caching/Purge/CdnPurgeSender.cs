@@ -116,6 +116,11 @@ internal sealed class CdnPurgeSender(
     /// <returns>The provider's answer, or null when the tenant has no usable purge setup, so nothing was cached through one.</returns>
     internal async Task<CdnPurgeResult?> PurgeWholeTenantAsync(string tenant, CancellationToken ct)
     {
+        if (ScratchTenants.IsScratch(tenant))
+        {
+            return null;
+        }
+
         var options = CdnPurgeOptions.From(configuration);
         await using var query = store.QuerySession();
         var resolver = new CdnPurgeResolver(query, protector, configuration, httpClientFactory, loggerFactory);
@@ -146,6 +151,12 @@ internal sealed class CdnPurgeSender(
     /// <summary>Sends one tenant's due rows as one flush. A test drives it without the timer.</summary>
     public async Task<int> SweepTenantAsync(string tenantId, DateTimeOffset now, CancellationToken ct)
     {
+        // A scratch tenant's rows are read by the test that made them and never sent.
+        if (ScratchTenants.IsScratch(tenantId))
+        {
+            return 0;
+        }
+
         var options = CdnPurgeOptions.From(configuration);
         await using var session = store.LightweightSession(tenantId);
         var due = await ClaimDueAsync(session, now, options, ct);

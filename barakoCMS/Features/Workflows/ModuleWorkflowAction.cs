@@ -15,4 +15,6 @@ internal sealed class ModuleWorkflowAction(IWorkflowAction inner, string type) :
         Inner.RunAsync(context, ct);
 
     public bool HonoursIdempotencyKey => Inner.HonoursIdempotencyKey;
+
+    public bool SafeInConfigTest => Inner.SafeInConfigTest;
 }

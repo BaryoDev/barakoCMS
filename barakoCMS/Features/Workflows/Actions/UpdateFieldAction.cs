@@ -82,6 +82,9 @@ internal class UpdateFieldAction : IWorkflowAction
 
     public bool HonoursIdempotencyKey => true;
 
+    // A file is read through the file store, which is the scratch one in a test run.
+    public bool SafeInConfigTest => true;
+
     /// <inheritdoc />
     public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, barakoCMS.Models.Content content, CancellationToken ct) =>
         RunAsync(parameters, content, null, ct);

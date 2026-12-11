@@ -43,6 +43,8 @@ internal partial class CreateEntryAction(
 
     public bool HonoursIdempotencyKey => true;
 
+    public bool SafeInConfigTest => true;
+
     /// <summary>The parameter that counts an entry a uniqueness rule refuses as done.</summary>
     public const string SkipIfExistsParameter = "SkipIfExists";
 
