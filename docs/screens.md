@@ -93,6 +93,85 @@ A screen a caller may not see is a 404 on get and absent from the list, the same
 that is not there. `order` is renumbered from 0 among the screens the caller sees. `roles` is in
 the answer for a manager only.
 
-Screens are not yet part of a config document. Slice 3 adds a config section for them; until then
-save them with these routes. The table `mt_doc_screens` is created by `migrations/6.0.0/screens.sql`
-on an existing database, and `rollback-screens.sql` drops it.
+## In a config document
+
+A stored screen is a section of a config document, `screens`, so `GET /api/config/export`,
+`POST /api/config/plan` and `POST /api/config/apply` carry it, and so do a tenant bundle and a
+solution package.
+
+```json
+{
+  "version": 1,
+  "screens": {
+    "front-desk": {
+      "title": "Front desk",
+      "kind": "list",
+      "contentType": "visit",
+      "fields": [ { "name": "Name" }, { "name": "Reason", "label": "Why" } ],
+      "actions": [ { "name": "start", "label": "Start", "kind": "transition", "target": "Start" } ],
+      "roles": [ "Receptionist" ],
+      "order": 0
+    }
+  }
+}
+```
+
+- The key is the slug. A `slug` property is allowed only when it equals the key. A property a screen
+  does not have is refused and named, so a typo is not skipped.
+- `roles` holds role names, never ids. An export writes names, and an apply finds each role among the
+  tenant's own roles and then the platform roles. A role the tenant does not have is an error that names
+  the role, and nothing is written. A GUID is accepted, as the save route accepts it, but an export
+  never writes one, except where the name would not find the same role when the document is applied (the
+  apply trims an entry, takes one that reads as a GUID for an id, and finds the tenant's own role before a
+  platform role of the same name, and refuses an entry over 100 characters or with a control or format
+  character). That covers a platform role that shares its name with a tenant role, a name with spaces at its
+  ends, a name that is itself a GUID, and a name the save route refuses. Such a role is written as its id and
+  a line under `gaps` says so. A platform role's id is valid on this server only, so a document that holds one
+  cannot be applied to another server without editing that role. A tenant role's id is valid in this tenant
+  only, so a document that holds one cannot be applied to another tenant, on this server or another, without
+  editing that role. A screen with no role cannot exist, so a screen whose roles are all deleted is
+  not exported and is named under `gaps`. Because it is not in the export, a document that carries the
+  export back plans the screen's deletion, which an apply makes only with `allowDestructive` (without it the
+  answer is 409 and the screen stays). A package upgrade shows it in its notes as a change neither file
+  names, "delete screen 'x'", and it needs the same consent. A screen with some roles deleted is
+  exported with the rest.
+- The section is checked by the code the save route uses, so a screen the route refuses is refused by
+  a plan with the same words, in the form `'front-desk': roles: No role 'Receptionist' exists in this tenant.`
+  Every screen in the document is checked on every plan and apply, up to 100 of them, whether or not it
+  differs from the stored one. The type, role and workflow lookups and what each role may read are asked
+  once per document, not once per screen. A document with more than 100 screens is refused before any is
+  read. A plan lists 100 errors at most, then up to two more lines that count the errors and the screens
+  left out. A plan answers 200 and carries a screen's errors in the `screens` section of its answer; an
+  apply answers 400 for the same.
+- The section runs after `contentTypes`, `roles`, `permissionRules` and `workflows`, so a screen may
+  name a type, a role, a rule and a workflow the same document creates.
+- An API key, a service principal's key included, gets 403 from export, plan and apply whatever the
+  document holds: the config routes take a person's sign-in, and a key reaches the content API only.
+  The section itself also judges a document that holds a screen for a stored person, as a save does. A
+  caller that is not one gets the save route's message as a refusal in the `screens` section of a plan,
+  and 403 from an apply. An empty section only removes screens and needs no person.
+- `manage_screens` is the capability for export, plan and apply. A caller with `manage_config` and
+  without it gets the section named under `withheld` on export, and 403 on plan and apply for a
+  document that names it. A document without `screens` is not held to it.
+- A stored screen the document leaves out is a destructive change: it is deleted when the apply is
+  sent with `allowDestructive`, and a plan without it answers 409. A document that does not have the
+  section leaves every screen alone. An export has the section only when the tenant holds a screen.
+- An apply writes `screen.created`, `screen.updated` and `screen.deleted` entries to the audit log, as
+  the routes do, and takes the per tenant lock a save takes before it writes, which it holds until the
+  run ends. A plan that finds an error, or has nothing to write, does not take it. The engine runs a plan
+  that has changes as a write it rolls back, so that plan takes the lock too.
+- A seed file skips the section and says so, since it has no person to judge the roles against. Apply
+  it afterwards with `POST /api/config/apply`.
+- A solution package may carry `screens`. Its upgrade key is `screens/<slug>`, and the section
+  converges: a package that has the section holds exactly its screens, and one that does not leaves
+  the tenant's alone.
+
+Two things to know when carrying screens between servers. A server older than this section refuses
+an export that has `screens` and names the section. And a stored screen that has gone stale, for
+example one that names a field since removed from its type, is exported as stored and then refused by
+a plan of the same document, with the field named. A tenant bundle import, an apply of the export and
+an upgrade that carries it back are refused until the screen is fixed or removed. The apply route does
+not fix a stored screen for you.
+
+The table `mt_doc_screens` is created by `migrations/6.0.0/screens.sql` on an existing database, and
+`rollback-screens.sql` drops it. The section adds no table or column.

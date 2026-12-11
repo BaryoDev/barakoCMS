@@ -118,11 +118,14 @@ with a destructive change answers 409 and nothing is applied.
 | `permissionRules` | A rule a role holds on one of the tenant's own content types is removed, whichever role holds it. A rule on a type of another tenant is left alone. | The removal of such a rule. |
 | `workflows` | A workflow the tenant has is deleted (a module's own workflow is not). | The deletion, and a change that drops a stored credential. |
 | `connectors` | A connector the tenant has is deleted. | The deletion, and a change that clears its secrets. |
+| `screens` | A screen the tenant has is deleted. | The deletion. |
 | `siteSettings` | The entry is never removed. | A field the file clears. |
 | `tests` | A test case the tenant has is deleted. | The deletion. |
 
-So a package converges a tenant to "exactly these" for workflows, connectors, test cases and permission rules.
+So a package converges a tenant to "exactly these" for workflows, connectors, screens, test cases and permission rules.
 For content types, numbering rules and roles it only adds and changes.
+A screen names its roles by name, so a package may name a platform role without carrying it. A stored screen that has gone stale
+blocks a package that carries it back, a screen whose roles are all deleted is not in an export, so a package made from that export plans its deletion and an upgrade notes it as a change neither file names (consent needed), and a server older than the `screens` section refuses a package that has one, naming the section.
 A request is not part of a package, so a test case may name one the tenant does not have. It installs, and the plan notes the request.
 
 Install is all or nothing. The configuration, the record and the audit entry commit together, and a

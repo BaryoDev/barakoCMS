@@ -85,7 +85,7 @@ In a container, mount the file into it and set `Seed__File` on the API service:
 It is the document `GET /api/config/export` writes, plus a `tenants` section only the seeder reads.
 The top-level sections apply to the `default` tenant. Each tenant is keyed by its handle and carries
 its name, its domains, its first members, and under `config` the sections applied inside it:
-`roles`, `contentTypes`, `permissionRules`, `workflows`, `connectors`, `tests` and, with the Forms module,
+`roles`, `contentTypes`, `permissionRules`, `workflows`, `screens`, `connectors`, `tests` and, with the Forms module,
 `forms`. A role is owned by the tenant whose `config` creates it, so a client's roles go under that
 client. Members are added the way step 5 describes: by email, with no password, holding the roles
 named, each found among that tenant's own roles and then the platform roles.
@@ -130,12 +130,10 @@ What the seeder does with it:
 - **No secrets.** A connector names its secrets and never carries a value, and a document carrying
   one is refused. Set them after the first start with `PUT /api/connectors/{slug}`.
 
-`siteSettings`, and with the Portability module `contents`, are skipped with a warning in the log:
-both are written as entries for a signed-in caller, the way the content routes write them. Apply them
+`siteSettings`, `screens`, and with the Portability module `contents`, are skipped with a warning in the log:
+`siteSettings` and `contents` are written as entries for a signed-in caller, the way the content routes
+write them, and a screen's roles are judged against a signed-in person. Apply them
 afterwards with `POST /api/config/apply`, described in step 4.
-
-Stored console screens are not a config section yet, so a config file does not carry them. Save them
-with `POST /api/screens` after the first start ([screens.md](screens.md)).
 
 Several replicas starting on an empty database each run the seeder. More than one can apply the file
 at the same time: the apply converges, so a replica that finds the work done changes nothing, and one
@@ -450,6 +448,16 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
   tenant holds a case, with the keys in order. A solution package and a tenant export carry cases the
   same way, and erasing a tenant removes them. An existing database needs
   `migrations/6.0.0/config-test-cases.sql`, and `rollback-config-test-cases.sql` drops the table.
+
+### Console screens in the document
+
+The stored list and form screens of the console are the `screens` section, keyed by slug, with
+their roles by name. It needs the `manage_screens` capability as well as `manage_config`, it is
+checked by the same code as `POST /api/screens`, and a screen the document leaves out is a
+destructive change. An export that has `screens` applied to a server older than this section is
+refused, with the section named. A stored screen that has gone stale, say one that names a field
+removed from its type, blocks any document that carries it back until it is fixed. The rules are in
+[screens.md](screens.md#in-a-config-document).
 
 ### Reusing a model across clients
 
