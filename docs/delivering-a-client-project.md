@@ -451,8 +451,9 @@ afterwards. This version stores, checks and exports cases. Nothing runs them yet
 
 ### Console screens in the document
 
-The stored list and form screens of the console are the `screens` section, keyed by slug, with
-their roles by name. It needs the `manage_screens` capability as well as `manage_config`, it is
+The stored list, form and dashboard screens of the console are the `screens` section, keyed by slug, with
+their roles by name. A dashboard names saved queries, which no config document carries yet, so create them
+in the tenant first. It needs the `manage_screens` capability as well as `manage_config`, it is
 checked by the same code as `POST /api/screens`, and a screen the document leaves out is a
 destructive change. An export that has `screens` applied to a server older than this section is
 refused, with the section named. A stored screen that has gone stale, say one that names a field
