@@ -62,7 +62,7 @@ internal class SmsAction : IWorkflowAction
             throw SendOutcomeUnknownException.After("SMS", ex.GetType().Name);
         }
 
-        if (_smsService is MockSmsService)
+        if (SmsProvider.IsMock(_smsService))
         {
             return WorkflowActionResult.PermanentFailure(
                 "No SMS provider is configured, so nothing was sent. Register a real ISmsService and restart.");
@@ -72,3 +72,14 @@ internal class SmsAction : IWorkflowAction
     }
 }
 
+
+/// <summary>Whether the registered SMS provider actually delivers anything.</summary>
+internal static class SmsProvider
+{
+    /// <summary>
+    /// True for core's own default, which sends nothing. A scratch scope's capturing service counts when it stands in
+    /// for that default, so a test run reads a host with no provider as the host does.
+    /// </summary>
+    internal static bool IsMock(ISmsService sms) =>
+        sms is MockSmsService or barakoCMS.Infrastructure.Capture.IStandsInForDefault { StandsInForDefault: true };
+}

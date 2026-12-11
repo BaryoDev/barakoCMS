@@ -465,7 +465,7 @@ internal static class ConnectorDeliveryRedaction
     /// A header's value, and when it is a scheme and a token, the token alone and both halves of a
     /// Basic pair, so an answer that quotes any of those forms is still caught.
     /// </summary>
-    private static void AddCredentialValue(ISet<string> secrets, string value)
+    internal static void AddCredentialValue(ISet<string> secrets, string value)
     {
         AddSecret(secrets, value);
 

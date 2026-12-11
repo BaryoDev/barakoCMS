@@ -1,5 +1,6 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Erasure;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -39,6 +41,30 @@ public class ScratchTenantRunTests : IAsyncLifetime
 
     private WebApplicationFactory<Program>? _late;
     private WebApplicationFactory<Program>? _files;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IntegrationTestFixture, WebApplicationFactory<Program>> SendersHosts = new();
+    private static readonly object SendersGate = new();
+
+    /// <summary>
+    /// The fixture's host with its recording email service registered as a scoped one, which the swap can wrap. The
+    /// fixture registers it as a singleton, so a run on the fixture's own host is refused, as it is on any host that
+    /// does. One host serves every test of the fixture, and the fixture disposes it with the hosts derived from it.
+    /// </summary>
+    private WebApplicationFactory<Program> Senders
+    {
+        get
+        {
+            lock (SendersGate)
+            {
+                return SendersHosts.GetValue(_fixture, fixture => fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+                {
+                    ScratchSeed.WithoutJanitor(services);
+                    services.RemoveAll<IEmailService>();
+                    services.AddScoped<IEmailService>(sp => sp.GetRequiredService<RecordingEmailService>());
+                    OutboundCaptureSwap.Add(services);
+                })));
+            }
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -65,7 +91,7 @@ public class ScratchTenantRunTests : IAsyncLifetime
 
     private ScratchTenantRun NewRun(
         ScratchCleaner? cleaner = null, int maxRunning = 4, int runSeconds = 60, ErasureOptions? erasure = null, IConfiguration? configuration = null) =>
-        new(Store, _fixture.Services, cleaner ?? NewCleaner(),
+        new(Store, Senders.Services, cleaner ?? NewCleaner(),
             new ScratchOptions(maxRunning, TimeSpan.FromSeconds(runSeconds), TimeSpan.FromHours(1), 5),
             erasure ?? new ErasureOptions(), TimeProvider.System, NullLogger<ScratchTenantRun>.Instance, configuration);
 

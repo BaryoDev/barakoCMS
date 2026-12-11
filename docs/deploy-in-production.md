@@ -550,6 +550,9 @@ The database service runs `pgvector/pgvector:pg16` in `docker-compose.yml`, `doc
 `docker-compose.hub.yml` and `k8s/03-postgres.yaml`. It is stock Postgres 16 with the pgvector
 extension available, which the AI module uses to rank semantic search in the database.
 
+`quickstart/docker-compose.yml` runs stock `postgres:16-alpine`, which has no pgvector. A quickstart
+install ranks semantic search in the application, with the same routes and the same results.
+
 The `postgres-extensions` job installs `vector` as the owner, so the extension exists after the first
 start. It goes in schema `extensions`, which the job creates and owns, not in `public`: from the first
 run `public` belongs to the app role, and an install script run by the owner should not resolve names
