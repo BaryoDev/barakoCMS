@@ -426,6 +426,46 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         refused.Errors.Should().Equal("Field 'When' expects type 'datetime' but received 'string'");
     }
 
+    /// <summary>
+    /// A configuration apply holds a wait's Equals to the field as a save does, with the same sentence, and
+    /// stores nothing for the workflow it refuses. The same step with a value the field takes is stored.
+    /// </summary>
+    [Fact]
+    public async Task A_config_apply_refuses_an_Equals_the_field_refuses_and_stores_one_it_takes()
+    {
+        var callers = new BarakoCMS.Tests.Features.Config.ConfigCallers(fixture);
+        var tenant = await callers.TenantAsync();
+        var type = "order" + Guid.NewGuid().ToString("n")[..10];
+        await callers.StoreInTenantAsync(tenant, BarakoCMS.Tests.Features.Config.ConfigCallers.Type(type, ("When", "datetime")));
+        var client = await callers.SuperAdminAsync(tenant);
+        var refusedName = "wait-no-" + Guid.NewGuid().ToString("n")[..8];
+        var takenName = "wait-ok-" + Guid.NewGuid().ToString("n")[..8];
+
+        object Workflow(string equals) => new
+        {
+            triggerContentType = type,
+            triggerEvents = new[] { "Created" },
+            actions = new[] { new { type = "Wait", parameters = FieldWait("When", equals) } },
+        };
+
+        var (refused, refusedBody) = await BarakoCMS.Tests.Features.Config.ConfigCallers.ApplyAsync(client, new
+        {
+            version = 1,
+            workflows = new Dictionary<string, object> { [refusedName] = Workflow("not a date") },
+        });
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refusedBody.ToString());
+        refusedBody.ToString().Should().Contain(refusedName).And.Contain("Field 'When' expects type 'datetime' but received 'string'");
+        (await callers.InTenantAsync(tenant, q => q.Query<WorkflowDefinition>().AnyAsync(w => w.Name == refusedName, Ct))).Should().BeFalse();
+
+        var (taken, takenBody) = await BarakoCMS.Tests.Features.Config.ConfigCallers.ApplyAsync(client, new
+        {
+            version = 1,
+            workflows = new Dictionary<string, object> { [takenName] = Workflow("2026-12-11T10:00:00Z") },
+        });
+        taken.StatusCode.Should().Be(HttpStatusCode.OK, takenBody.ToString());
+        (await callers.InTenantAsync(tenant, q => q.Query<WorkflowDefinition>().AnyAsync(w => w.Name == takenName, Ct))).Should().BeTrue();
+    }
+
     /// <summary>A wait on a type that does not resolve has nothing to judge here, so the save is not refused for it.</summary>
     [Fact]
     public async Task A_wait_on_a_type_that_does_not_resolve_is_not_refused_for_its_field()
@@ -559,6 +599,50 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         });
 
         woken.Should().Be(0, "a field the run can no longer read is not a change");
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "TimedOut");
+        fixture.Email.Messages.Should().Contain(m => m.To == address, "the OnTimeout branch ran");
+    }
+
+    /// <summary>
+    /// The user kept in the baseline no longer exists, so the wait reads nothing: a change is not met, the
+    /// signal wakes no one, and the deadline takes the OnTimeout branch.
+    /// </summary>
+    [Fact]
+    public async Task A_wait_whose_baseline_user_no_longer_exists_is_not_met_until_the_deadline_and_then_takes_the_timeout_branch()
+    {
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var entry = Guid.NewGuid();
+        var address = $"gone-{Guid.NewGuid():N}@example.com";
+        var began = EntryFieldValues.Fingerprint(Text(Stage), "A") + "|" + Guid.NewGuid().ToString("N");
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await SeedTenantEntryAsync(null, type, entry, "B");
+            run = await SeedFieldWaitAsync(null, entry, type, began);
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+                stored.Actions[0].Parameters["OnTimeout"] = JsonSerializer.Serialize(new[]
+                {
+                    new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
+                });
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            woken = await SignalAsync(entry);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the field changed, but nobody that exists reads it");
+
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        woken.Should().Be(0);
         var done = await _harness.LoadRunAsync(run.Id);
         done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
         done.Actions[0].Outputs.Should().Contain("result", "TimedOut");
@@ -1173,6 +1257,45 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         {
             (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
         }
+    }
+
+    /// <summary>
+    /// More runs wait on the erased entry's field than one page of the cascade holds (50): every one is read,
+    /// each is changed once, and a run on another entry is left alone.
+    /// </summary>
+    [Fact]
+    public async Task The_erasure_reads_every_page_of_the_runs_that_wait_on_the_erased_entry()
+    {
+        const int count = WorkflowWaitLimits.MaxSignalFanOut + 3;
+        var tenant = $"era-{Guid.NewGuid():N}"[..20];
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var erased = Guid.NewGuid();
+        var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
+
+        var matching = new List<WorkflowRun>();
+        for (var i = 0; i < count; i++)
+        {
+            matching.Add(await SeedOpenFieldWaitAsync(tenant, erased, type, began, i % 2 == 0 ? AttemptStatus.Pending : AttemptStatus.Running));
+        }
+
+        var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending);
+
+        await using (var session = _harness.Store.LightweightSession(tenant))
+        {
+            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+            session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should()
+                .BeEquivalentTo(matching.Select(r => r.Id), "every run once, none twice, over two pages")
+                .And.OnlyHaveUniqueItems();
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var read = _harness.Store.QuerySession(tenant);
+        foreach (var run in matching)
+        {
+            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
+        }
+
+        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
     }
 
     // ---- save, and the other kinds ----------------------------------------------------------------
