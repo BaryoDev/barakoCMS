@@ -23,6 +23,7 @@ internal sealed class ModuleWorkflowWaitRegistry
     private readonly Dictionary<string, string> _owners = new(StringComparer.Ordinal)
     {
         [EntryStateWaitTrigger.KindName] = string.Empty,
+        [EntryFieldWaitTrigger.KindName] = string.Empty,
     };
 
     public IModuleWorkflowWaits For(IServiceCollection services, IBarakoModule module) =>

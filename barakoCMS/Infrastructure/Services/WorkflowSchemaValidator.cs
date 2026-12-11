@@ -68,7 +68,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         IWorkflowPluginRegistry pluginRegistry, IQuerySession session, IConfiguration? configuration, WorkflowTriggerRegistry triggers,
         WorkflowExecutors executors, IEnumerable<IWorkflowWaitTrigger>? waitTriggers = null)
     {
-        _waitTriggers = waitTriggers?.ToList() ?? [new EntryStateWaitTrigger(session)];
+        _waitTriggers = waitTriggers?.ToList() ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session)];
         _executors = executors;
         _pluginRegistry = pluginRegistry;
         _session = session;
@@ -1273,7 +1273,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     }
 
     /// <summary>
-    /// A workflow started only by a clock has no entry. A Wait on EntryState with no Target would
+    /// A workflow started only by a clock has no entry. A Wait on EntryState or EntryField with no Target would
     /// park on nothing and wait to its deadline, so it is refused here. A workflow with another event
     /// as well is left to the run, which refuses it for a run that has no entry.
     /// </summary>
@@ -1289,13 +1289,13 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
 
             var target = action.Parameters.GetValueOrDefault("Target");
             var until = action.Parameters.GetValueOrDefault("Until")?.Trim();
-            if (until == EntryStateWaitTrigger.KindName
+            if (until is EntryStateWaitTrigger.KindName or EntryFieldWaitTrigger.KindName
                 && (string.IsNullOrWhiteSpace(target) || string.Equals(target.Trim(), "subject", StringComparison.OrdinalIgnoreCase)))
             {
                 result.Errors.Add(new ValidationError
                 {
                     Field = $"actions[{i}].parameters.Target",
-                    Message = "A workflow on a schedule has no entry, so a Wait on EntryState has to name one in Target"
+                    Message = $"A workflow on a schedule has no entry, so a Wait on {until} has to name one in Target"
                 });
                 result.IsValid = false;
             }

@@ -142,10 +142,8 @@ internal sealed partial class QueryRunner(
         /// an entry applies) and the fields the reader's read rules grant on every entry. With nobody
         /// to read as, only a Public field that no owner can hide.
         /// </summary>
-        public async Task<bool> MayReadFieldAsync(string type, FieldDefinition field, CancellationToken ct) =>
-            User is null
-                ? field.Sensitivity == SensitivityLevel.Public && !barakoCMS.Core.Validation.PublicFields.IsOwnerHidden(field)
-                : await sensitivity.MayReadFieldAsync(type, field, null, Principal, ct);
+        public Task<bool> MayReadFieldAsync(string type, FieldDefinition field, CancellationToken ct) =>
+            FieldReadRule.MayReadAsync(User, Principal, sensitivity, type, field, null, ct);
 
         /// <summary>
         /// The levels of document this reader may see, asked of the same service the read of an entry

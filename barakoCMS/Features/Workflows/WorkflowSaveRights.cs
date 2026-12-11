@@ -86,8 +86,10 @@ internal static class WorkflowSaveRights
             .Distinct(StringComparer.Ordinal)
             .ToList();
         var requests = RequestSlugs(workflow);
+        var fieldWaits = FieldWaits(workflow).ToList();
         var missing = new List<string>();
-        if (needs.Count == 0 && capabilities.Count == 0 && queries.Count == 0 && visitorQueries.Count == 0 && templates.Count == 0 && requests.Count == 0 && !HasTemplatedRequest(workflow))
+        if (needs.Count == 0 && capabilities.Count == 0 && queries.Count == 0 && visitorQueries.Count == 0 && templates.Count == 0 && requests.Count == 0
+            && fieldWaits.Count == 0 && !HasTemplatedRequest(workflow))
             return missing;
 
         User? user = null;
@@ -109,6 +111,7 @@ internal static class WorkflowSaveRights
                 missing.Add(label);
         }
 
+        missing.AddRange(await WaitFieldsMissingAsync(session, sensitivity, principal, user, fieldWaits, ct));
         missing.AddRange(await QueriesMissingAsync(session, permissions, sensitivity, user, queries, ct));
         missing.AddRange(await VisitorQueriesMissingAsync(session, permissions, sensitivity, visitorQueries, ct));
 
@@ -424,6 +427,80 @@ internal static class WorkflowSaveRights
                     $"You cannot make the '{name}' transition on '{type}' entries, so you cannot save a workflow that does.");
             }
         }
+    }
+
+    /// <summary>
+    /// The fields a Wait on EntryField names, each with the types it can watch: the ContentType of its
+    /// Target, else each type the workflow triggers on, read as <see cref="UpdateNeeds"/> reads them. No
+    /// type at all means every type of the tenant.
+    /// </summary>
+    internal static IEnumerable<(List<string> Types, string Field)> FieldWaits(WorkflowDefinition workflow)
+    {
+        foreach (var action in Flatten(workflow))
+        {
+            if (!string.Equals(action.Type, "Wait", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(action.Parameters.GetValueOrDefault("Until")?.Trim(), EntryFieldWaitTrigger.KindName, StringComparison.Ordinal)
+                || action.Parameters.GetValueOrDefault(EntryFieldWaitTrigger.FieldParameter)?.Trim() is not { Length: > 0 } field)
+            {
+                continue;
+            }
+
+            var target = action.Parameters.GetValueOrDefault("Target");
+            var types = !string.IsNullOrWhiteSpace(target) && !string.Equals(target.Trim(), "subject", StringComparison.OrdinalIgnoreCase)
+                ? [action.Parameters.GetValueOrDefault("ContentType")?.Trim() ?? ""]
+                : workflow.TriggerContentTypes.Append(workflow.TriggerContentType)
+                    .Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            yield return (types, field);
+        }
+    }
+
+    /// <summary>
+    /// A Wait on a field tells its author that the field changed, and when. So the saver has to be able
+    /// to read the field on every type the wait can watch that declares it, or the save is refused with
+    /// the one answer the step gives at run time. A type that does not declare the field says nothing.
+    /// </summary>
+    private static async Task<List<string>> WaitFieldsMissingAsync(
+        IDocumentSession session, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity, ClaimsPrincipal principal, User? user,
+        List<(List<string> Types, string Field)> waits, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        foreach (var (types, field) in waits)
+        {
+            foreach (var definition in await DefinitionsOfAsync(session, types, ct))
+            {
+                var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
+                if (declared is null
+                    || (user is not null && await barakoCMS.Infrastructure.Connectors.FieldReadRule.MayReadAsync(
+                        user, principal, sensitivity, definition.Name, declared, null, ct)))
+                {
+                    continue;
+                }
+
+                missing.Add(EntryFieldWaitTrigger.NotAField);
+                break;
+            }
+        }
+
+        return missing;
+    }
+
+    private static async Task<List<ContentTypeDefinition>> DefinitionsOfAsync(IDocumentSession session, List<string> names, CancellationToken ct)
+    {
+        if (names.Count > 0)
+        {
+            var named = new List<ContentTypeDefinition>();
+            foreach (var name in names.Where(n => n.Length > 0 && !n.Contains("{{")))
+            {
+                if (await AccountContentTypes.ResolveAsync(session, name, ct) is { } found) named.Add(found);
+            }
+
+            return named;
+        }
+
+        var all = new List<ContentTypeDefinition>(await session.Query<ContentTypeDefinition>().ToListAsync(ct));
+        all.AddRange((await AccountContentTypes.ForTenantAsync(session, ct)).Types.Select(t => t.Definition));
+        return all;
     }
 
     /// <summary>
