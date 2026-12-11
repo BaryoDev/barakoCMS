@@ -680,6 +680,29 @@ public class WorkflowDrainTests(IntegrationTestFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_step_waiting_on_a_retry_keeps_its_wait_in_the_record_when_the_drain_stops_before_it()
+    {
+        var tenant = Scratch();
+        var entry = await EntryAsync(tenant);
+        var waiting = Probe();
+        waiting.NextAttemptAt = DateTimeOffset.UtcNow.AddHours(1);
+        WorkflowRun run = null!;
+        WorkflowDrainResult result = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(tenant, entry, Probe(), waiting);
+            result = await DrainAsync(tenant, new WorkflowDrainLimits { MaxAttempts = 1, Deadline = WorkflowDrainLimits.DeadlineCeiling });
+        });
+
+        result.Stopped.Should().Be(DrainStop.AttemptCap, "the second step would be taken, backoff or not");
+        var stored = await LoadAsync(tenant, run.Id);
+        stored.Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+        stored.Actions[1].NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(30), "only the step the claim took forgets its wait");
+        TimesRun(run, 1).Should().Be(0);
+    }
+
+    [Fact]
     public async Task Draining_one_tenant_leaves_the_due_runs_of_every_other_tenant_untouched()
     {
         var drained = Scratch();
