@@ -67,6 +67,7 @@ internal static class CoreTenantExportPolicies
         Include<QueryDefinition>(catalog);
         IncludeRedacted<RequestDefinition>(catalog, TenantExportRedactors.RequestDefinition);
         Include<TenantPackage>(catalog);
+        Include<TenantPackageFile>(catalog);
         Include<ConfigTestCase>(catalog);
     }
 

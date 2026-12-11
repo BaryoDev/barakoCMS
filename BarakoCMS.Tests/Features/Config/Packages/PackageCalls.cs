@@ -46,10 +46,13 @@ internal static class PackageCalls
     }
 
     /// <summary>The hash a document has, worked out here the way the command line works it out.</summary>
-    public static string HashOf(object document)
+    public static string HashOf(object document) => PackageHash.Of(CanonicalOf(document));
+
+    /// <summary>The canonical JSON a document has, the text its hash is taken over.</summary>
+    public static string CanonicalOf(object document)
     {
         PackageHash.TryCanonical(JsonSerializer.SerializeToElement(document, Web), out var canonical).Should().BeTrue();
-        return PackageHash.Of(canonical);
+        return canonical;
     }
 
     public static async Task<(HttpResponseMessage Response, JsonElement Body)> PackagePlanAsync(HttpClient client, object document)

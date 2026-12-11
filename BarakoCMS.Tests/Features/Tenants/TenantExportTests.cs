@@ -42,6 +42,9 @@ public class TenantExportTests : IAsyncLifetime
     private const string Own = "own-sentinel-4417";
     private const string Foreign = "foreign-sentinel-9082";
 
+    /// <summary>The text of the package file the seeded tenant installed, which the archive holds as stored.</summary>
+    private const string PackageFileJson = "{\"package\":{\"name\":\"export-package\",\"version\":\"1.0.0\"}}";
+
     /// <summary>Everywhere a secret can sit, in its protected form too. None may be in any entry of the archive.</summary>
     private static readonly string[] Secrets =
     [
@@ -219,6 +222,7 @@ public class TenantExportTests : IAsyncLifetime
             }
 
             perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackage { Name = "export-package", Version = "1.0.0", Hash = new string('a', 64) });
+            perTenant.Store(new barakoCMS.Features.Config.Packages.TenantPackageFile { Json = PackageFileJson, Sha256 = new string('a', 64) });
             if (secrets)
             {
                 SeedSecrets(perTenant, slug);
@@ -578,6 +582,28 @@ public class TenantExportTests : IAsyncLifetime
         var path = ArchivePath(slug, job);
         job.ArchiveSha256.Should().Be(Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(path, Ct))));
         job.ArchiveBytes.Should().Be(new FileInfo(path).Length);
+    }
+
+    [Fact]
+    public async Task The_archive_carries_the_package_file_a_tenant_installed_and_not_another_tenants()
+    {
+        var other = NewHandle();
+        var slug = await SeedAsync(1, Own, handle: $"{other}-a");
+        await SeedAsync(1, Foreign, handle: other);
+        await using (var write = Store.LightweightSession(other))
+        {
+            write.Store(new barakoCMS.Features.Config.Packages.TenantPackageFile { Json = "{\"foreign-package-file\":true}", Sha256 = new string('b', 64) });
+            await write.SaveChangesAsync(Ct);
+        }
+
+        var job = await RunToEndAsync(slug);
+        var entries = Unzip(ArchivePath(slug, job));
+
+        var lines = entries.Where(e => e.Key.StartsWith($"data/{typeof(barakoCMS.Features.Config.Packages.TenantPackageFile).FullName}/"))
+            .SelectMany(e => Lines(e.Value)).ToList();
+        lines.Should().HaveCount(1, "the tenant installed one package");
+        JsonDocument.Parse(lines[0]).RootElement.GetProperty("Json").GetString().Should().Be(PackageFileJson);
+        string.Join('\n', entries.Where(e => e.Key != "manifest.json").Select(e => Text(e.Value))).Should().NotContain("foreign-package-file");
     }
 
     [Fact]

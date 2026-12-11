@@ -8,10 +8,10 @@ start, then use the headings as a checklist.
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
 The files under `migrations/6.0.0/` follow it, among them the rollup marks table, the rollup sweep
-state table, an index on `createdAt` for rollup windows, the workflow execution log table and the
-table of each tenant's installed solution package ([solution-packages.md](solution-packages.md))
-and the table of stored test cases (`tests` in [delivering-a-client-project.md](delivering-a-client-project.md)),
-which are core's, and the Import module's
+state table, an index on `createdAt` for rollup windows, the workflow execution log table, the
+table of each tenant's installed solution package, the table of the file it installed
+([solution-packages.md](solution-packages.md)) and the table of stored test cases (`tests` in
+[delivering-a-client-project.md](delivering-a-client-project.md)), which are core's, and the Import module's
 table of kept sheets and its table of background import jobs. `db-migrate` applies them in the upgrade below. A host that does not
 run the Import module skips the last two. 5.10.0 ships no file, so a 5.10.0 database has the same
 schema as a 5.9.0 one. CI does not start from 5.10.0 or any other 5.x release. For any other 5.x
@@ -449,7 +449,7 @@ docker compose -f docker-compose.prod.yml run --rm --no-deps app db-assert
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-From 5.9.0 `--status` lists the six 6.0.0 files. `db-migrate` applies them, records them and
+From 5.9.0 `--status` lists the 6.0.0 files. `db-migrate` applies them, records them and
 creates any table the 6.0 modules declare that is missing. The index file builds `CONCURRENTLY`,
 outside a transaction, and waits for every transaction older than itself, which with 5.9 stopped is
 none. A build that is interrupted leaves an invalid index and `db-migrate` exits 1;
@@ -474,15 +474,15 @@ the release the database is on:
 FROM_VERSION=5.8.0 scripts/upgrade-check.sh --list
 ```
 
-From 5.9.0 the list is the six 6.0.0 files and their rollback files, and so it is from 5.10.0.
+From 5.9.0 the list is the 6.0.0 files and their rollback files, and so it is from 5.10.0.
 `--list` builds nothing and starts nothing.
 
 ## Going back to 5.9
 
-With 6.0 stopped, run the six 6.0.0 rollback files newest first, in the order `--list` prints
+With 6.0 stopped, run the 6.0.0 rollback files newest first, in the order `--list` prints
 them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
-where the owner is `core` for the first four and `Import` for the Import module's two files
-([migrations.md](migrations.md#rolling-back)). The two rollup files and the workflow log file leave their tables in place,
+where the owner is `core` for core's files and `Import` for the Import module's two files
+([migrations.md](migrations.md#rolling-back)). The two rollup files, the workflow log file and the two solution package files (the record and the installed file) leave their tables in place,
 since 5.9 never reads them, the index file drops the `createdAt` index, and the Import files drop
 the table of kept sheets and the files in it, and the table of background import jobs. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
