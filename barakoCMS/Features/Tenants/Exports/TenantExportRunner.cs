@@ -231,7 +231,6 @@ internal sealed class TenantExportRunner(
         }
 
         run.Job.BytesWritten += closed.Bytes;
-        run.Job.FailedRuns = 0;
         if (AfterPartFile is { } between)
         {
             await between(run.Job.Sources.Sum(p => p.Parts.Count));
@@ -387,6 +386,12 @@ internal sealed class TenantExportRunner(
     /// Records that a run failed. Before the queue's last attempt it says so on the job and the queue runs it
     /// again. On the last it finishes the job as failed, because the queue gives up at the same count.
     /// </summary>
+    /// <remarks>
+    /// The count matches the queue's count for the record that is failing. A queued run stays one record, retried in
+    /// place, until it queues its successor, so the count goes back to zero there
+    /// (<see cref="TenantExportService.QueueAsync"/>) and not when a part closes: a run that closes a part and then
+    /// fails is still the same record, and the queue counts that failure against it.
+    /// </remarks>
     public async Task<bool> NoteFailureAsync(string slug, Guid jobId, int maxAttempts, CancellationToken ct)
     {
         var job = await LoadAsync(slug, jobId, ct);
@@ -438,6 +443,9 @@ internal sealed class TenantExportRunner(
     /// <summary>Tests only: runs between the save's read of the stored job and its write, so a test can cancel in that window.</summary>
     internal Func<Task>? BeforeSaveWrite { get; set; }
 
+    /// <summary>Tests only: runs before the save reads the stored job, so a test can cancel in that window.</summary>
+    internal Func<Task>? BeforeSaveRead { get; set; }
+
     private async Task SaveAsync(string slug, TenantExportJob job, CancellationToken ct)
     {
         job.UpdatedAt = clock.GetUtcNow();
@@ -445,16 +453,21 @@ internal sealed class TenantExportRunner(
         {
             await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
 
-            // An operator can cancel a running export. What the cancel set is not written over, and the run ends.
+            // An operator can cancel a running export. What the cancel set is not written over, and the run ends. The
+            // job is stored after this session loaded the stored one, so the write is checked against the version
+            // that load saw and is refused when a cancel (or anything else) landed after it.
+            if (BeforeSaveRead is { } before)
+            {
+                await before();
+            }
+
             var stored = await session.LoadAsync<TenantExportJob>(job.Id, ct);
             if (stored is null or { State: TenantExportState.Expired })
             {
                 throw new TenantExportCancelledException();
             }
 
-            // The write names the version it read, so a cancel that lands between the read above and the write below is
-            // refused by the database and not written over. Only this row is checked: the mapping is not made optimistic.
-            session.UpdateExpectedVersion(job, (await session.MetadataForAsync(stored, ct)).CurrentVersion);
+            session.Store(job);
             if (BeforeSaveWrite is { } hook)
             {
                 await hook();

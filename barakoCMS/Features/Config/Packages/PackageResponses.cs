@@ -69,7 +69,15 @@ internal sealed class InstalledPackage
 
     public List<string> Sections { get; set; } = [];
 
-    public static InstalledPackage From(TenantPackage row) => new()
+    /// <summary>
+    /// True when the file that was installed is kept: a file is stored for this tenant and its digest
+    /// is this record's hash. False for a record with no file, or whose stored file is another one.
+    /// No package route returns the file. A tenant export archive, which only a platform administrator
+    /// can start and download, carries it as stored.
+    /// </summary>
+    public bool HasBaseline { get; set; }
+
+    public static InstalledPackage From(TenantPackage row, bool hasBaseline) => new()
     {
         Name = row.Name,
         Version = row.Version,
@@ -78,5 +86,6 @@ internal sealed class InstalledPackage
         InstalledAt = row.InstalledAt,
         InstalledBy = row.InstalledBy,
         Sections = [.. row.Sections],
+        HasBaseline = hasBaseline,
     };
 }

@@ -3357,6 +3357,10 @@
       "BarakoCMSFeaturesConfigPackagesInstalledPackage": {
         "additionalProperties": false,
         "properties": {
+          "hasBaseline": {
+            "description": "True when the file that was installed is kept: a file is stored for this tenant and its digest\nis this record's hash. False for a record with no file, or whose stored file is another one.\nNo package route returns the file. A tenant export archive, which only a platform administrator\ncan start and download, carries it as stored.",
+            "type": "boolean"
+          },
           "hash": {
             "type": "string"
           },
@@ -21495,7 +21499,7 @@
     },
     "/api/config/packages": {
       "delete": {
-        "description": "Answers 204 whether or not a package was recorded, so a repeat is harmless. The way out of a wrong\ninstall, since a tenant runs one package and a second install is refused.",
+        "description": "Answers 204 whether or not a package was recorded, so a repeat is harmless. The way out of a wrong\ninstall, since a tenant runs one package and a second install is refused. The file kept at install\ngoes with the record, in the same transaction.",
         "operationId": "barakoCMSFeaturesConfigPackagesRemoveEndpoint",
         "responses": {
           "204": {

@@ -43,6 +43,8 @@ public class MembershipWriterTests
             "reads memberships to refuse erasing a last administrator, and stores the user and groups it edits",
         ["barakoCMS/Features/Tenants/Erase/TenantEraser.cs"] =
             "reads memberships to count the people an erase keeps, and stores the tenant row it keeps its progress on",
+        ["barakoCMS/Features/Tenants/Exports/TenantExportRunner.cs"] =
+            "reads memberships to write the members file of the archive, and stores the export job it keeps its progress on",
     };
 
     private static readonly Regex Constructs = new(

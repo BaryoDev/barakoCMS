@@ -212,12 +212,54 @@ internal sealed class TenantExportService(
             : null;
     }
 
-    /// <summary>Queues another run of a job that has work left.</summary>
+    /// <summary>Tests only: runs after the write of <see cref="QueueAsync"/> is staged and before it is saved, so a test can cancel in that window.</summary>
+    internal Func<Task>? BeforeQueueWrite { get; set; }
+
+    /// <summary>
+    /// Queues another run of a job that has work left, and clears the count of failed runs in the same save. The queue
+    /// counts attempts per run it holds, and this starts a new one, so the count starts again with it.
+    /// </summary>
+    /// <remarks>
+    /// The job mapping is optimistic and a session remembers the version of each document it loads, so storing the job
+    /// that this session loaded is refused when the job was written after the load. The load has to be in the session
+    /// that writes. A refused save holds neither the clearing nor the queued run. The job is read again, and a job
+    /// that is cancelled, finished or gone is left as it is and nothing is queued. A cancel that lands after the job
+    /// was read and with no count to clear (so nothing stored and nothing checked) can still leave a queued run
+    /// behind. It ends at once, because the run reads the job first and stops on a final one.
+    /// </remarks>
     public async Task QueueAsync(string slug, Guid jobId, TimeSpan? delay, CancellationToken ct)
     {
-        await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
-        await QueueOnAsync(session, slug, jobId, delay, ct);
-        await session.SaveChangesAsync(ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
+            var job = await session.LoadAsync<TenantExportJob>(jobId, ct);
+            if (job is null || job.IsFinal())
+            {
+                return;
+            }
+
+            if (job.FailedRuns > 0)
+            {
+                job.FailedRuns = 0;
+                session.Store(job);
+            }
+
+            await QueueOnAsync(session, slug, jobId, delay, ct);
+            if (BeforeQueueWrite is { } hook)
+            {
+                await hook();
+            }
+
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return;
+            }
+            catch (Exception e) when (ConcurrencyConflict.Is(e) && attempt < 2)
+            {
+                // The job was written after it was read. Read it again: a cancel ends this, anything else is retried.
+            }
+        }
     }
 
     private static async Task QueueOnAsync(IDocumentSession session, string slug, Guid jobId, TimeSpan? delay, CancellationToken ct)

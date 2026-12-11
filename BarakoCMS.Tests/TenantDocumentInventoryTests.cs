@@ -179,6 +179,21 @@ public class TenantDocumentInventoryTests
     }
 
     [Fact]
+    public void The_installed_package_file_is_a_per_tenant_source_and_an_export_writes_it_as_stored()
+    {
+        var inventory = Built.Value.Inventory;
+
+        var source = inventory.Sources.Should().ContainSingle(s => s.DocumentType == typeof(barakoCMS.Features.Config.Packages.TenantPackageFile),
+            "the file a tenant installed is a document the store lists, so an erase counts and removes it").Which;
+        source.Key.Should().Be(TenantKey.Conjoined, "one fixed id in a shared table would be one file for every tenant");
+        var policy = inventory.ExportPolicyOf(source);
+        policy.Should().NotBeNull("an export refuses a source with no policy");
+        policy!.Mode.Should().Be(TenantExportMode.Include, "the file travels in a tenant export");
+        policy.DropFields.Should().BeEmpty("the file holds no credential, since a package may not carry one");
+        inventory.SourcesWithoutExportPolicy.Should().NotContain(source.Name);
+    }
+
+    [Fact]
     public void A_source_with_no_export_policy_is_listed_so_the_test_above_would_fail()
     {
         var inventory = Built.Value.Inventory;
