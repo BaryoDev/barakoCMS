@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Marten;
+using barakoCMS.Features.Screens;
 using barakoCMS.Models;
 using static BarakoCMS.Tests.Features.Screens.Dashboards.DashboardKit;
 using static BarakoCMS.Tests.Features.Screens.ScreenKit;
@@ -86,7 +88,7 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         var slug = NewSlug();
         await _kit.StoreAsync(w.Tenant, slug, [w.Clerk.Id],
             NumberTile("fine", w.Totals), NumberTile("rows", rows), NumberTile("deleted", deleted), NumberTile("missing", "no-such-query"),
-            NumberTile("alias", w.Totals, "gone"), NumberTile("grouping", w.ByTitle), NumberTile("range", w.Totals, bindFrom: "start"), NumberTile("elsewhere", theirs));
+            NumberTile("alias", w.Totals, "gone"), NumberTile("grouping", w.ByTitle), NumberTile("range", w.Totals, bindFrom: "start"), NumberTile("rangeEnd", w.Totals, bindTo: "end"), NumberTile("elsewhere", theirs));
 
         string? Problem(JsonElement screen, string tile) => screen.GetProperty("tiles").EnumerateArray()
             .Single(t => t.GetProperty("name").GetString() == tile).TryGetProperty("problem", out var p) ? p.GetString() : null;
@@ -95,7 +97,7 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         await _kit.RestoreAsync(w.Tenant, deleted);
         var after = Find(await JsonAsync(w.Manager, "/api/screens?all=true"), slug);
 
-        before.GetProperty("tiles").GetArrayLength().Should().Be(8);
+        before.GetProperty("tiles").GetArrayLength().Should().Be(9);
         Problem(before, "fine").Should().BeNull();
         Problem(before, "rows").Should().Contain("returns rows");
         Problem(before, "deleted").Should().Contain("is deleted");
@@ -103,6 +105,7 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         Problem(before, "alias").Should().Contain("no measure 'gone'");
         Problem(before, "grouping").Should().Contain("no group by");
         Problem(before, "range").Should().Contain("no range");
+        Problem(before, "rangeEnd").Should().Contain("no range");
         Problem(before, "elsewhere").Should().Contain("does not exist", "a query of another tenant is not this tenant's query");
         Problem(after, "deleted").Should().BeNull("a restored query heals the tile");
     }
@@ -127,6 +130,32 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         var tile = screen.GetProperty("tiles")[0];
         tile.GetProperty("from").GetString().Should().Be("start");
         tile.GetProperty("to").GetString().Should().Be("end");
+    }
+
+    [Fact]
+    public async Task A_unit_a_series_unit_and_a_required_parameter_are_stored_and_answered_as_saved()
+    {
+        var w = await _kit.WorldAsync();
+        var slug = NewSlug();
+        var saved = await TrySaveAsync(w.Manager, Dashboard(slug, [w.Clerk.Name],
+            [Number("paid", w.Totals, "n", unit: "PHP"), Chart("by-title", w.ByTitle, "n", seriesUnit: "PHP")],
+            [Day("start", required: true), Day("end")]));
+        var clerk = await _kit.Screens.ClientAsync(w.Tenant, w.Clerk);
+
+        var screen = await JsonAsync(clerk, $"/api/screens/{slug}");
+        var stored = (await _kit.Screens.ReadAsync(w.Tenant, s => s.Query<ScreenDefinition>().SingleAsync(d => d.Slug == slug, Ct)))!;
+
+        saved.Status.Should().Be(HttpStatusCode.OK, saved.Text);
+        var tiles = screen.GetProperty("tiles").EnumerateArray().ToList();
+        tiles[0].GetProperty("unit").GetString().Should().Be("PHP", "the unit is stored and answered");
+        tiles[1].GetProperty("series")[0].GetProperty("unit").GetString().Should().Be("PHP");
+        tiles[1].GetProperty("series")[0].GetProperty("label").GetString().Should().Be("n");
+        var parameters = screen.GetProperty("parameters").EnumerateArray().ToList();
+        parameters[0].GetProperty("required").GetBoolean().Should().BeTrue();
+        parameters[1].GetProperty("required").GetBoolean().Should().BeFalse("the control: the other parameter is not required");
+        stored.Tiles[0].Unit.Should().Be("PHP");
+        stored.Tiles[1].Series[0].Unit.Should().Be("PHP");
+        stored.Parameters.Select(p => p.Required).Should().Equal(true, false);
     }
 
     [Fact]

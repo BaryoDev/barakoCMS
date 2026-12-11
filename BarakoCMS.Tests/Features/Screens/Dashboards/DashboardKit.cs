@@ -39,8 +39,14 @@ internal sealed class DashboardKit(IntegrationTestFixture fixture)
     /// <summary>Stores a saved query in the tenant, as a person with <c>manage_queries</c> would have, and returns its slug.</summary>
     public async Task<string> QueryAsync(
         string tenant, string type, List<QueryMeasure>? measures, string? groupBy = null, QueryRange? range = null,
-        List<QueryFilter>? filters = null, bool deleted = false, string? slug = null)
+        List<QueryFilter>? filters = null, bool deleted = false, string? slug = null, string? thenBy = null)
     {
+        var groups = groupBy is null ? null : new List<QueryGroup> { new() { Field = groupBy } };
+        if (thenBy is not null)
+        {
+            groups?.Add(new QueryGroup { Field = thenBy });
+        }
+
         var query = new QueryDefinition
         {
             Id = Guid.NewGuid(),
@@ -48,7 +54,7 @@ internal sealed class DashboardKit(IntegrationTestFixture fixture)
             Name = "A query",
             ContentType = type,
             Measures = measures,
-            GroupBy = groupBy is null ? null : [new QueryGroup { Field = groupBy }],
+            GroupBy = groups,
             Range = range,
             Filters = filters ?? [],
             Fields = measures is null ? ["Title"] : [],
@@ -56,6 +62,13 @@ internal sealed class DashboardKit(IntegrationTestFixture fixture)
         };
         await Screens.StoreAsync(tenant, query);
         return query.Slug;
+    }
+
+    /// <summary>The audit rows of a tenant, read as the platform reads them.</summary>
+    public async Task<List<AuditEvent>> AuditAsync(string tenant)
+    {
+        await using var session = fixture.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        return [.. await session.Query<AuditEvent>().Where(e => e.TenantSlug == tenant).ToListAsync(ScreenKit.Ct)];
     }
 
     /// <summary>Takes a deleted saved query back, as the restore route does.</summary>
@@ -68,15 +81,17 @@ internal sealed class DashboardKit(IntegrationTestFixture fixture)
         await session.SaveChangesAsync(ScreenKit.Ct);
     }
 
-    public static object Number(string name, string query, string measure = "total", string? bindFrom = null, string? bindTo = null) =>
-        new { name, kind = "number", title = name, query, measure, from = bindFrom, to = bindTo };
+    public static object Number(
+        string name, string query, string measure = "total", string? bindFrom = null, string? bindTo = null, string? unit = null) =>
+        new { name, kind = "number", title = name, query, measure, unit, from = bindFrom, to = bindTo };
 
-    public static object Chart(string name, string query, string series = "n") =>
-        new { name, kind = "chart", title = name, query, chartType = "bar", series = new[] { new { field = series, label = series } } };
+    public static object Chart(string name, string query, string series = "n", string? seriesUnit = null) =>
+        new { name, kind = "chart", title = name, query, chartType = "bar", series = new[] { new { field = series, label = series, unit = seriesUnit } } };
 
     public static object Table(string name, string query) => new { name, kind = "table", title = name, query };
 
-    public static object Day(string name, string? @default = null) => new { name, type = "date", label = name, @default };
+    public static object Day(string name, string? @default = null, bool required = false) =>
+        new { name, type = "date", label = name, @default, required };
 
     public static object Dashboard(string slug, string[] roles, object[] tiles, object[]? parameters = null) => new
     {
@@ -92,6 +107,19 @@ internal sealed class DashboardKit(IntegrationTestFixture fixture)
         return (response.StatusCode, await response.Content.ReadAsStringAsync(ScreenKit.Ct));
     }
 
+    /// <summary>
+    /// What a refusal says, as text two refusals can be compared by: the status, title, detail, message and errors of the problem
+    /// document, and not the request or trace id the host writes into each answer.
+    /// </summary>
+    public static string Meaning(string text)
+    {
+        using var document = JsonDocument.Parse(text);
+        string[] kept = ["status", "statusCode", "title", "detail", "message", "errors"];
+        var parts = document.RootElement.EnumerateObject().Where(p => kept.Contains(p.Name)).Select(p => $"{p.Name}={p.Value.GetRawText()}").ToList();
+        parts.Should().NotBeEmpty("the answer is a problem document: " + text);
+        return string.Join(";", parts);
+    }
+
     /// <summary>Stores a dashboard as a save would have, bypassing every check, so a test can start from one a later change broke.</summary>
     public async Task<ScreenDefinition> StoreAsync(string tenant, string slug, IEnumerable<Guid> roleIds, params ScreenTile[] tiles)
     {
@@ -104,9 +132,9 @@ internal sealed class DashboardKit(IntegrationTestFixture fixture)
         return screen;
     }
 
-    public static ScreenTile NumberTile(string name, string query, string measure = "total", string? bindFrom = null) => new()
+    public static ScreenTile NumberTile(string name, string query, string measure = "total", string? bindFrom = null, string? bindTo = null) => new()
     {
-        Name = name, Kind = ScreenTileKinds.Number, Title = name, Query = query, Measure = measure, From = bindFrom,
+        Name = name, Kind = ScreenTileKinds.Number, Title = name, Query = query, Measure = measure, From = bindFrom, To = bindTo,
     };
 
     public static async Task<JsonElement> JsonAsync(HttpClient client, string url)

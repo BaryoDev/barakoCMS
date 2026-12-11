@@ -36,17 +36,37 @@ public class DashboardShapeTests
     }
 
     [Fact]
-    public void A_dashboard_with_a_number_tile_has_no_error_and_a_list_with_tiles_or_a_dashboard_with_fields_is_refused_by_name()
+    public void A_dashboard_with_a_number_tile_has_no_error_and_a_dashboard_with_a_content_type_fields_or_actions_is_refused_by_name()
     {
         Errors(Dashboard()).Should().BeEmpty("the control: every case below changes one thing in this body");
         Errors(Listed(_ => { })).Should().BeEmpty("the control for a list");
 
-        Errors(Listed(b => b.Tiles = [Number()])).Should().ContainSingle().Which.Should().StartWith("tiles: ");
-        Errors(Listed(b => b.Parameters = [new ScreenParameterBody { Name = "start", Type = "date" }])).Should().ContainSingle().Which.Should().StartWith("parameters: ");
         Errors(Dashboard(b => b.ContentType = "visit")).Should().ContainSingle().Which.Should().StartWith("contentType: ");
         Errors(Dashboard(b => b.Fields = [new ScreenFieldBody { Name = "Name" }])).Should().ContainSingle().Which.Should().StartWith("fields: ");
         Errors(Dashboard(b => b.Actions = [new ScreenActionBody { Name = "go", Label = "Go", Kind = "workflow", Target = "x" }]))
             .Should().ContainSingle().Which.Should().StartWith("actions: ");
+    }
+
+    [Fact]
+    public void A_list_with_tiles_or_parameters_is_no_error_for_the_save_routes_and_is_named_for_a_config_document()
+    {
+        var parameters = new List<ScreenParameterBody> { new() { Name = "start", Type = "date" } };
+        var withTiles = Listed(b => b.Tiles = [Number()]);
+        var withParameters = Listed(b => b.Parameters = parameters);
+        var found = new List<(string, string)>();
+
+        Errors(withTiles).Should().BeEmpty("the routes ignored a member they did not know, and still do");
+        Errors(withParameters).Should().BeEmpty();
+        ScreenTileShape.ForeignErrors(withTiles, found);
+        ScreenTileShape.ForeignErrors(withParameters, found);
+        found.Should().Equal(("tiles", "a screen has no such property."), ("parameters", "a screen has no such property."));
+    }
+
+    [Fact]
+    public void A_series_that_names_the_same_field_twice_is_refused_as_the_module_rule_does()
+    {
+        Errors(Dashboard(b => b.Tiles = [Chart("bar", "total", "n")])).Should().BeEmpty("the control: two different fields");
+        Errors(Dashboard(b => b.Tiles = [Chart("bar", "total", "total")])).Should().ContainSingle().Which.Should().Contain("the series field 'total' appears twice");
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Net;
 using FluentAssertions;
+using Marten;
 using barakoCMS.Features.Screens;
 using barakoCMS.Models;
 using static BarakoCMS.Tests.Features.Screens.Dashboards.DashboardKit;
@@ -40,12 +41,16 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         var good = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Chart("by-title", w.ByTitle), Table("all", w.Totals)]));
         var noGroup = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Chart("by-title", w.Totals)]));
         var gone = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Chart("by-title", w.ByTitle, "zzz")]));
+        var twoGroups = await _kit.QueryAsync(w.Tenant, w.Type.Name, Measures(), groupBy: "Title", thenBy: "Notes");
+        var two = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Chart("by-two", twoGroups)]));
 
         good.Status.Should().Be(HttpStatusCode.OK, good.Text);
         noGroup.Status.Should().Be(HttpStatusCode.BadRequest, noGroup.Text);
         noGroup.Text.Should().Contain("exactly one group by");
         gone.Status.Should().Be(HttpStatusCode.BadRequest, gone.Text);
         gone.Text.Should().Contain("no measure 'zzz'");
+        two.Status.Should().Be(HttpStatusCode.BadRequest, two.Text);
+        two.Text.Should().Contain("exactly one group by", "a chart over two groups is as refused as one over none");
     }
 
     [Fact]
@@ -70,7 +75,8 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         missing.Status.Should().Be(HttpStatusCode.BadRequest, missing.Text);
         missing.Text.Should().Contain("no saved query 'no-such-query'");
         noType.Status.Should().Be(HttpStatusCode.BadRequest, noType.Text);
-        noType.Text.Should().Contain("the role '").And.Contain("'ghost-type' does not exist");
+        noType.Text.Should().Contain("the saved query cannot run").And.Contain("'ghost-type' does not exist");
+        noType.Text.Should().NotContain("the role '", "the type is gone for every role, so no role is blamed");
     }
 
     [Fact]
@@ -82,12 +88,17 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         var good = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Ranged, bindFrom: "start", bindTo: "end")], days));
         var noRange = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Totals, bindFrom: "start")], days));
         var undeclared = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Ranged, bindFrom: "begin")], days));
+        var onlyTo = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Totals, bindTo: "end")], days));
+        var onlyToControl = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Ranged, bindTo: "end")], days));
 
         good.Status.Should().Be(HttpStatusCode.OK, good.Text);
         noRange.Status.Should().Be(HttpStatusCode.BadRequest, noRange.Text);
         noRange.Text.Should().Contain("has no range");
         undeclared.Status.Should().Be(HttpStatusCode.BadRequest, undeclared.Text);
         undeclared.Text.Should().Contain("names no parameter");
+        onlyTo.Status.Should().Be(HttpStatusCode.BadRequest, "a bound end alone has no range to move either: " + onlyTo.Text);
+        onlyTo.Text.Should().Contain("has no range");
+        onlyToControl.Status.Should().Be(HttpStatusCode.OK, onlyToControl.Text);
     }
 
     [Fact]
@@ -128,10 +139,14 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         var measure = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [titleOnly.Name], [Number("paid", summed)]));
         var range = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [titleOnly.Name], [Number("today", dated, "n")]));
         var none = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [noRule.Name], [Number("paid", w.Totals)]));
+        var filteredControl = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Table("filtered", filtered)]));
+        var datedControl = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("today", dated, "n")]));
         var oneOfTwo = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name, titleOnly.Name], [Number("paid", w.Totals)]));
 
         saved.Status.Should().Be(HttpStatusCode.OK, "two roles that can run the query: " + saved.Text);
         control.Status.Should().Be(HttpStatusCode.OK, "a role that holds view_sensitive can run the query on Secret: " + control.Text);
+        filteredControl.Status.Should().Be(HttpStatusCode.OK, "the role that reads Notes can run the filtered query: " + filteredControl.Text);
+        datedControl.Status.Should().Be(HttpStatusCode.OK, "the role that reads Day can run the ranged query: " + datedControl.Text);
         foreach (var (refused, role) in new[] { (sensitive, w.Clerk), (filter, titleOnly), (measure, titleOnly), (range, titleOnly), (none, noRule), (oneOfTwo, titleOnly) })
         {
             refused.Status.Should().Be(HttpStatusCode.BadRequest, refused.Text);
@@ -165,8 +180,8 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         present.Text.Should().Contain("manage_queries");
         absent.Status.Should().Be(HttpStatusCode.Forbidden);
         unrunnable.Status.Should().Be(HttpStatusCode.Forbidden);
-        absent.Text.Should().Be(present.Text, "a query that exists and one that does not, or one a role cannot run, are answered by the same body");
-        unrunnable.Text.Should().Be(present.Text);
+        Meaning(absent.Text).Should().Be(Meaning(present.Text), "a query that exists and one that does not, or one a role cannot run, are answered by the same words");
+        Meaning(unrunnable.Text).Should().Be(Meaning(present.Text));
         present.Text.Should().NotContain(w.Totals).And.NotContain("Amount").And.NotContain(w.Type.Name);
         list.Status.Should().Be(HttpStatusCode.OK, "a list needs manage_screens only: " + list.Text);
         replaced.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a dashboard over a list is still a dashboard save");
@@ -209,5 +224,63 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         hundredth.Status.Should().Be(HttpStatusCode.OK, hundredth.Text);
         over.Status.Should().Be(HttpStatusCode.Conflict, over.Text);
         over.Text.Should().Contain("at most 100 screens");
+    }
+
+    [Fact]
+    public async Task A_list_saved_with_tiles_or_parameters_is_accepted_as_before_and_stores_none_of_them()
+    {
+        var w = await _kit.WorldAsync();
+        var (created, updated) = (NewSlug(), NewSlug());
+        Dictionary<string, object?> Body(string slug) => new()
+        {
+            ["slug"] = slug, ["title"] = slug, ["kind"] = "list", ["contentType"] = w.Type.Name, ["fields"] = new[] { new { name = "Title" } },
+            ["actions"] = Array.Empty<object>(), ["roles"] = new[] { w.Clerk.Name }, ["order"] = 0,
+            ["tiles"] = new[] { Number("paid", w.Totals) }, ["parameters"] = new[] { Day("start") },
+        };
+
+        var create = await TrySaveAsync(w.Manager, Body(created));
+        (await TrySaveAsync(w.Manager, Body(updated))).Status.Should().Be(HttpStatusCode.OK);
+        var replace = await ReplaceAsync(w.Manager, updated, Body(updated));
+
+        create.Status.Should().Be(HttpStatusCode.OK, "master ignored members it did not know, so a list with them saved: " + create.Text);
+        replace.StatusCode.Should().Be(HttpStatusCode.OK, await replace.Content.ReadAsStringAsync(Ct));
+        var stored = await _kit.Screens.ReadAsync(w.Tenant, s => s.Query<ScreenDefinition>().ToListAsync(Ct));
+        stored.Should().HaveCount(2);
+        stored.Should().OnlyContain(d => d.Kind == ScreenKinds.List && d.Tiles.Count == 0 && d.Parameters.Count == 0, "nothing of those members is kept");
+        (await BodyAsync(replace)).TryGetProperty("tiles", out _).Should().BeFalse("the answer of a list is the one it was");
+    }
+
+    [Fact]
+    public async Task A_cause_that_does_not_depend_on_the_role_is_reported_once_and_the_other_tiles_are_still_judged()
+    {
+        var w = await _kit.WorldAsync();
+        var roles = new List<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            roles.Add((await _kit.Screens.RoleAsync(w.Tenant, [Reads(w.Type.Name)])).Name);
+        }
+
+        var ghost = await _kit.QueryAsync(w.Tenant, "ghost-type", Measures());
+        var refused = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), roles.ToArray(), [Number("lost", ghost), Number("grouped", w.ByTitle)]));
+
+        refused.Status.Should().Be(HttpStatusCode.BadRequest, refused.Text);
+        System.Text.RegularExpressions.Regex.Matches(refused.Text, "Tile 'lost'").Should().HaveCount(1, "the missing type is one cause for 20 roles");
+        refused.Text.Should().Contain("Tile 'grouped': a number tile needs a query with no group by", "a second tile is judged, since the 20 errors cap is not filled");
+    }
+
+    [Fact]
+    public async Task The_audit_row_of_a_dashboard_save_holds_the_tile_count_and_no_saved_query()
+    {
+        var w = await _kit.WorldAsync();
+        var slug = NewSlug();
+
+        var saved = await TrySaveAsync(w.Manager, Dashboard(slug, [w.Clerk.Name], [Number("paid", w.Totals), Chart("by-title", w.ByTitle)]));
+
+        saved.Status.Should().Be(HttpStatusCode.OK, saved.Text);
+        var rows = await _kit.AuditAsync(w.Tenant);
+        var row = rows.Where(e => e.Action == "screen.created").Should().ContainSingle().Subject;
+        row.Metadata!["tiles"].ToString().Should().Be("2");
+        row.Metadata.Keys.Should().NotContain(k => k.Contains("quer", StringComparison.OrdinalIgnoreCase));
+        row.Metadata.Values.Select(v => v?.ToString() ?? "").Should().NotContain(v => v.Contains(w.Totals) || v.Contains(w.ByTitle));
     }
 }

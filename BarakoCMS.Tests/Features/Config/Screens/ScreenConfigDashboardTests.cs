@@ -42,8 +42,8 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
         ["kind"] = "dashboard",
         ["roles"] = new[] { w.Clerk.Name },
         ["order"] = 0,
-        ["parameters"] = parameters ?? [DashboardKit.Day("start"), DashboardKit.Day("end", "2026-12-31")],
-        ["tiles"] = tiles ?? [DashboardKit.Number("paid", q.Totals, "n"), DashboardKit.Chart("by-title", q.ByTitle)],
+        ["parameters"] = parameters ?? [DashboardKit.Day("start", required: true), DashboardKit.Day("end", "2026-12-31")],
+        ["tiles"] = tiles ?? [DashboardKit.Number("paid", q.Totals, "n", unit: "PHP"), DashboardKit.Chart("by-title", q.ByTitle, seriesUnit: "PHP")],
     };
 
     private static object Doc(string slug, Dictionary<string, object?> body) =>
@@ -78,6 +78,9 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
         var dashboard = screens.GetProperty(dashSlug);
         dashboard.GetProperty("tiles").GetArrayLength().Should().Be(2);
         dashboard.GetProperty("parameters").GetArrayLength().Should().Be(2);
+        dashboard.GetProperty("tiles")[0].GetProperty("unit").GetString().Should().Be("PHP");
+        dashboard.GetProperty("tiles")[1].GetProperty("series")[0].GetProperty("unit").GetString().Should().Be("PHP");
+        dashboard.GetProperty("parameters")[0].GetProperty("required").GetBoolean().Should().BeTrue();
         dashboard.TryGetProperty("contentType", out _).Should().BeFalse("a dashboard has no content type to write");
         screens.GetProperty(listSlug).TryGetProperty("tiles", out _).Should().BeFalse();
         Errors(same).Should().BeEmpty();
@@ -109,7 +112,7 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
     [
         "no-tiles", "13-tiles", "repeated-tile", "number-with-chart-type", "missing-measure", "grouped-number", "missing-query",
         "rows-query", "unbound-range", "reserved-parameter", "9-parameters", "choices", "content-type-named", "role-cannot-run",
-        "unknown-role", "list-with-tiles",
+        "unknown-role",
     ];
 
     private async Task<(Dictionary<string, object?> Bad, Dictionary<string, object?> Good)> BuildAsync(string name, World w, Queries q)
@@ -141,7 +144,6 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
             "content-type-named" => (With("contentType", w.Type.Name), good),
             "role-cannot-run" => (With("roles", new[] { noRule.Name }), good),
             "unknown-role" => (With("roles", new[] { "No such role" }), good),
-            "list-with-tiles" => (Body(w.Type.Name, ["Title"], [w.Clerk.Name]).With("tiles", new[] { One(q.Totals) }), Body(w.Type.Name, ["Title"], [w.Clerk.Name])),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such case"),
         };
     }
@@ -226,6 +228,31 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
         stored.Tiles.Select(t => t.Name).Should().Equal("paid", "by-title");
         stored.Parameters.Select(p => p.Name).Should().Equal("start", "end");
         (await _kit.AuditAsync(w.Tenant)).Single().Metadata!["tiles"].ToString().Should().Be("2");
+    }
+
+    [Fact]
+    public async Task A_list_with_tiles_or_parameters_is_refused_by_a_plan_as_master_did_and_with_empty_arrays_it_is_not()
+    {
+        var w = await _kit.WorldAsync();
+        var q = await QueriesAsync(w);
+        var (withTiles, withParameters, empty) = (ScreenKit.Slug("lt"), ScreenKit.Slug("lp"), ScreenKit.Slug("le"));
+        var list = Body(w.Type.Name, ["Title"], [w.Clerk.Name]);
+        var document = new
+        {
+            version = 1,
+            screens = new Dictionary<string, object>
+            {
+                [withTiles] = list.With("tiles", new[] { DashboardKit.Number("paid", q.Totals, "n") }),
+                [withParameters] = list.With("parameters", new[] { DashboardKit.Day("start") }),
+                [empty] = list.With("tiles", Array.Empty<object>()).With("parameters", Array.Empty<object>()),
+            },
+        };
+
+        var (_, plan) = await PlanAsync(w.Admin, document);
+
+        Errors(plan).Should().BeEquivalentTo(
+            [$"'{withTiles}': tiles: a screen has no such property.", $"'{withParameters}': parameters: a screen has no such property."],
+            "master's strict reader said exactly this for a member a screen did not have, and the screen with empty arrays has no error");
     }
 
     [Fact]
