@@ -135,13 +135,15 @@ solution package.
   differs from the stored one. The type, role and workflow lookups and what each role may read are asked
   once per document, not once per screen. A document with more than 100 screens is refused before any is
   read. A plan lists 100 errors at most, then up to two more lines that count the errors and the screens
-  left out. A plan answers 200 and carries a screen's errors, and a refusal for a service principal key, in
-  the `screens` section of its answer; an apply answers 400 or 403 for the same.
+  left out. A plan answers 200 and carries a screen's errors in the `screens` section of its answer; an
+  apply answers 400 for the same.
 - The section runs after `contentTypes`, `roles`, `permissionRules` and `workflows`, so a screen may
   name a type, a role, a rule and a workflow the same document creates.
-- A document that holds a screen is judged for a signed-in person, as a save is, so a service
-  principal key is refused it with the message the save route gives. The same key may send
-  `"screens": {}` to remove screens.
+- An API key, a service principal's key included, gets 403 from export, plan and apply whatever the
+  document holds: the config routes take a person's sign-in, and a key reaches the content API only.
+  The section itself also judges a document that holds a screen for a stored person, as a save does. A
+  caller that is not one gets the save route's message as a refusal in the `screens` section of a plan,
+  and 403 from an apply. An empty section only removes screens and needs no person.
 - `manage_screens` is the capability for export, plan and apply. A caller with `manage_config` and
   without it gets the section named under `withheld` on export, and 403 on plan and apply for a
   document that names it. A document without `screens` is not held to it.
