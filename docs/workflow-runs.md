@@ -424,7 +424,7 @@ cancel answers 409 and can be sent again for what is left.
 
 ## Waiting for an entry
 
-A `Wait` step parks the run until an entry reaches a lifecycle state, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
+A `Wait` step parks the run until an entry reaches a lifecycle state, until a field of an entry changes or equals a value, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
 
 A `Webhook` step can do the same, with the address in its body: see [A `Webhook` step](#a-webhook-step).
 
@@ -437,8 +437,9 @@ A `Webhook` step can do the same, with the address in its body: see [A `Webhook`
 | Parameter | |
 | --- | --- |
 | `Timeout` | Required. A whole number and `m`, `h` or `d`: `30m`, `48h`, `7d`. At least 1 minute and at most 30 days. A save naming more is refused with a 400, and so is one with no unit. |
-| `Until` | Required. The trigger. Core ships one, `EntryState`. `GET /api/workflows/actions` lists the step with these parameters. |
+| `Until` | Required. The trigger. Core ships `EntryState` and `EntryField`. `GET /api/workflows/actions` lists the step with these parameters. |
 | `State` | Required for `EntryState`. A state the entry's content type declares. |
+| `Field`, `Equals` | `Field` is required for `EntryField`, and `Equals` is optional. See [Waiting for a field](#waiting-for-a-field). |
 | `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. Saving a workflow that names another entry needs the read right on that `ContentType`, and a run that acts as a person is held to that person's read right. A target that is missing, of another type, in another branch or unreadable gets one answer, so the step tells its author nothing about an entry they cannot read. A workflow started only by a schedule has no entry, so it has to name a `Target`, and a save without one is refused. |
 | `OnTimeout` | Optional. A list of child actions as a `Conditional` branch holds, run when the deadline passes first. Without it the step fails when the deadline passes. |
 
@@ -467,16 +468,57 @@ A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-r
 
 A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional` branch, an `OnTimeout` or a `Decision` branch, since a branch runs inside one attempt and cannot park it. Both are refused at save. To wait for a person rather than an entry, see [Asking a person to decide](#asking-a-person-to-decide). Put the `Wait` among the workflow's own steps. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
 
+### Waiting for a field
+
+`Until: EntryField` parks the run until a named field of an entry changes, or equals a value. `Target` and `ContentType` name the entry as they do for `EntryState`, with the same single answer for a target the step cannot wait on.
+
+```json
+{ "Type": "Wait", "Parameters": { "Until": "EntryField", "Field": "Status", "Equals": "Paid", "Timeout": "7d" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `Field` | Required. A field name of letters, digits and underscore, at most 64 characters, written out. Whether the entry's type declares it is checked when the step runs. |
+| `Equals` | Optional, at most 100 characters, written out. A placeholder is refused at save, because `expect` is shown on the run and a resolved placeholder would put entry data in the answer. With it the wait is "the field equals this". Without it the wait is "the field differs from what it held when the step began". |
+| `Target`, `ContentType`, `Timeout`, `OnTimeout` | As for `EntryState`. A workflow started only by a schedule has to name a `Target`. |
+
+What the step does:
+
+- With `Equals`, a field that already holds the value ends the step at once, as `EntryState` does. Without it the step records a baseline when it begins and parks. A change is a stored value that differs from the baseline, so a field that goes from A to B and back to A before anything reads it is not seen, and a value written again as it was is not a change.
+- Every answer is read from the stored entry, never from the event that signalled, so a late, repeated or replayed signal is harmless and one run resumes once, through the same claim as the deadline.
+- On success the step has the output `result` (`ConditionMet` or `TimedOut`) and nothing read from the entry. The run view gives `kind` `EntryField`, a `description` such as "a field 'Status' of an entry of type 'Order' to change", and `expect` as `Field` or `Field=value`. The baseline, the key and the entry's id are not served.
+- A field removed from the type or renamed while a run waits is not a change. The wait ends at its deadline and takes `OnTimeout`.
+- An entry that is erased or missing is not met either, and the wait ends at its deadline.
+
+How values are compared with `Equals`, by the field's declared type:
+
+| Type | Comparison |
+| --- | --- |
+| `string`, `text`, `email`, `url`, `slug`, `markdown`, `choice` (one value) | Exact text, case sensitive. |
+| `uuid` | Parsed, so case and braces do not matter. |
+| `bool` | `true` or `false` in any case. |
+| `int`, `decimal`, `money` | Parsed with the invariant culture and compared as numbers, so `1` equals `1.0`. A `money` amount is stored as a plain number. |
+| `date` | The calendar date as written. |
+| `datetime` | The instant in UTC, so `10:00+02:00` equals `08:00Z`. |
+
+Any other type (`time`, `json`, `object`, `array`, `reference`, `geopoint`, `file`, `inlineimage`, `richtext`, a field holding several values, a rollup) is refused for `Equals` with the type named, and can be waited on for a change. A change is a hash of the canonical value, with object keys in order, so only the hash is kept.
+
+The signal comes from the projection that observes every event that changes entry data: an edit, the restore of a version, a transition that carries data, a bulk or collection push that updates an entry, a collection sync, a workflow step that writes (`UpdateField`, a `Decision` task), and the field jobs (rename, convert, remove, and a rollup recount). A job event wakes the runs and starts no workflow, so a workflow that listens for edits does not run for a rename. That is one more indexed read for every content update, whatever the tenant. A write that raises no event is not signalled: `UpdateField` on an entry with no event stream, a content type with `EventSourcing:DocumentTypesAppend` off, and a module that stores entries through a session. For those the deadline is the net, because the step reads the entry before it takes the timeout, so the wait ends as `ConditionMet` late and is not lost.
+
+A field the run may not read gives no oracle. Saving a workflow with this step needs the read right on the field on every type it can watch that declares it, and a run holds the user it acts as (or the user behind the event, or nobody, who reads only `Public` fields) to the same right when the step begins. A field that is not declared and one that is not readable get one answer, "Field is not one this step can wait on.", so the step does not say which. An author who may read the type learns from `resumedBy` and the outcome that the field changed.
+
+Upgrade every node before a workflow with an `EntryField` wait is saved. A node from a release without it fails the step with "No wait trigger is registered for Until".
+
 ### Writing a trigger in a module
 
-`EntryState` is one `IWorkflowWaitTrigger`. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
+`EntryState` and `EntryField` are `IWorkflowWaitTrigger`s. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
 
 ```csharp
 public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
     waits.Add<PaymentSettledTrigger>("Payments.Settled");
 ```
 
-The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed. A trigger whose `ChecksCurrentState` is true is asked once per expected value for one signal, and the call resumes at most 50 runs and hands the rest to the runner as above, so it is safe to call from a projection. A trigger trusted on the value cannot be asked later, so the call resumes every run that matches, a page at a time, in the caller's time.
+The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed. A trigger whose `ChecksCurrentState` is true is asked once per expected value and baseline for one signal, so the answer may depend on the wait's kind, key, `Expect` and `Baseline` and nothing else. `WorkflowWaitTarget.Baseline` is copied onto the wait, is never served, and is cleared when the step ends. A signal for such a trigger resumes at most 50 runs and hands the rest to the runner as above, so it is safe to call from a projection. A trigger trusted on the value cannot be asked later, so the call resumes every run that matches, a page at a time, in the caller's time.
 
 ## Asking a person to decide
 
