@@ -3347,6 +3347,15 @@
             "minLength": 1,
             "nullable": false,
             "type": "string"
+          },
+          "upgrade": {
+            "description": "Asks for an upgrade when the tenant runs another version of this package. Without it, another\nversion is refused as it always was.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesConfigPackagesUpgradeOptions"
+              }
+            ]
           }
         },
         "required": [
@@ -3375,6 +3384,11 @@
           "name": {
             "type": "string"
           },
+          "previousVersion": {
+            "description": "The version the tenant ran before its last upgrade, or null when it was never upgraded.",
+            "nullable": true,
+            "type": "string"
+          },
           "sections": {
             "items": {
               "type": "string"
@@ -3382,6 +3396,16 @@
             "type": "array"
           },
           "title": {
+            "nullable": true,
+            "type": "string"
+          },
+          "upgradedAt": {
+            "description": "When the last upgrade was applied, or null. installedAt and installedBy stay the first install's.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "upgradedBy": {
             "nullable": true,
             "type": "string"
           },
@@ -3468,6 +3492,14 @@
           },
           "from": {
             "description": "The solution package the tenant runs now, for a plan of another version when the record keeps no\nfile of it. Its hash has to be the one the record holds. Optional."
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The choices an install would send for the items that need one, by section/key. The plan\nis then of the upgrade with those choices made, and its token is the one that install\ntakes as expectPlan. Optional, and only for a plan of another version.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"
@@ -3551,11 +3583,43 @@
             "description": "created, changed, removed, orphaned or needs-resolution.",
             "type": "string"
           },
+          "resolution": {
+            "description": "What the request chose for an item that needs a decision: keep, overwrite or\nremove. Absent when the request chose nothing for it, and for an item that needs no decision.",
+            "nullable": true,
+            "type": "string"
+          },
           "section": {
             "type": "string"
           },
           "summary": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigPackagesUpgradeOptions": {
+        "additionalProperties": false,
+        "description": "What an install of another version of the installed package is told: the plan it covers, and what to do with each item that needs a decision.",
+        "properties": {
+          "allowDestructive": {
+            "description": "Allows the destructive changes of the plan expectPlan names, and no others.",
+            "type": "boolean"
+          },
+          "expectPlan": {
+            "description": "The token a plan returned, for the same file and the same resolutions.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "The file of the installed version, for a record that keeps no file. Its hash has to be the record's."
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "A choice for each item that needs one, by section/key: keep the tenant's version,\noverwrite it with the new file's, or remove what the new file no longer has.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"
