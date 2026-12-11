@@ -328,8 +328,8 @@ internal sealed class PackageUpgrade(
     /// <summary>
     /// What each choice for an item that needs a decision would do, said only from what was read: removing a
     /// key the new file drops, replacing a key it changes or adds (the plan of the new file against the
-    /// tenant), and once, that the tenant changed it since install. The plan of the installed file's own
-    /// details say what going back would do, which reads inverted here, so they are not repeated.
+    /// tenant), and once, that the tenant changed it since install. The details of the installed file's
+    /// plan say what going back would do, which reads inverted here, so they are left out.
     /// </summary>
     private static void Decide(UpgradeItem item, ConfigChangeResponse? replace, ConfigChangeResponse? edit, string fromVersion)
     {
