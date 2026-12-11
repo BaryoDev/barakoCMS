@@ -123,6 +123,7 @@ internal sealed partial class PackageUpgrade
         return new Dictionary<string, object>
         {
             ["name"] = to.Identity.Name,
+            ["fromPackage"] = to.Stored.Name,
             ["fromVersion"] = to.Stored.Version,
             ["toVersion"] = to.Identity.Version,
             ["fromHash"] = to.Stored.Hash,
@@ -168,21 +169,15 @@ internal sealed partial class PackageUpgrade
         row.UpgradedById = userId;
         row.UpgradedBy = username;
 
-        // Update, not Store: a record that was deleted meanwhile is not written back.
+        // Update, not Store: a record that was deleted meanwhile is not written back. The store reports it,
+        // like a changed version, as a concurrency failure, which the engine answers as 409.
         inTransaction.Update(row);
         inTransaction.Store(new TenantPackageFile { Json = to.Canonical, Sha256 = to.Identity.Hash });
         await AuditLog.RecordAsync(inTransaction, tenantSlug, "package.upgraded", userId, username,
             targetType: nameof(TenantPackage), targetId: TenantPackage.SingletonId.ToString(),
             metadata: UpgradedMetadata(to, built), ct: ct);
 
-        try
-        {
-            await inTransaction.SaveChangesAsync(ct);
-        }
-        catch (Exception ex) when (ex.GetType().Name.Contains("NonExistentDocument", StringComparison.Ordinal))
-        {
-            throw new PackageMovedException();
-        }
+        await inTransaction.SaveChangesAsync(ct);
     }
 }
 
@@ -202,6 +197,7 @@ internal static class UpgradeAudit
         ["package"] = to.Identity.Name,
         ["version"] = to.Identity.Version,
         ["hash"] = to.Identity.Hash,
+        ["fromPackage"] = to.Stored.Name,
         ["fromVersion"] = to.Stored.Version,
     };
 

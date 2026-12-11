@@ -405,7 +405,7 @@ next upgrade compares with it. A failure in any section rolls all of it back.
 
 `package.upgraded` is written with the name, both versions, both hashes and counts (created, changed,
 removed, kept, overwritten, destructive, resolutions). `config.refused` carries the status, the counts, the
-package name, the version the tenant runs and the new version and hash. The refusals of an install of
+package name, the new version and hash, and the name and version of the package the tenant runs. The refusals of an install of
 another version, with or without `upgrade`, carry the same. No file body, no document and no secret is in either.
 
 ### What a connector removal does to secrets
