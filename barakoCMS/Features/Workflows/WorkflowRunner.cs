@@ -1672,11 +1672,13 @@ internal sealed class WorkflowRunner(
         undo.DurationMs = outcome.ElapsedMs;
         undo.Error = Clean(outcome.Error);
 
-        // A compensation the gate did not run in a test did not fail: nothing was sent, so nothing is left to undo.
+        // A compensation the gate did not run in a test did not fail. It is not retried, and the action it would
+        // undo stays done, so the run reads Incomplete.
         if (outcome.SkippedInTest)
         {
-            undo.Error = Clean(CompensationState.NotRunInTestPrefix + outcome.Error);
+            undo.Error = Clean("Not run in a configuration test. " + outcome.Error);
             undo.Status = CompensationStatus.NotDeclared;
+            undo.SkippedInTest = true;
             undo.NextAttemptAt = null;
             undo.CompletedAt = DateTimeOffset.UtcNow;
             return;

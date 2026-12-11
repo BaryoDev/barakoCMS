@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.WorkflowRuns;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -37,6 +38,8 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
 {
     private const string Safe = "ProbeSafe";
     private const string Unsafe = "ProbeUnsafe";
+    private const string Failing = "ProbeFailing";
+    private const string FailingError = "The probe failed on purpose.";
 
     private readonly IntegrationTestFixture _fixture;
     private readonly List<string> _slugs = [];
@@ -88,6 +91,22 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         }
     }
 
+    /// <summary>An action that has opted in and always fails for good.</summary>
+    private sealed class FailingProbe(Calls calls) : IWorkflowAction
+    {
+        public string Type => Failing;
+
+        public bool HonoursIdempotencyKey => true;
+
+        public bool SafeInConfigTest => true;
+
+        public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+        {
+            calls.Add(Failing);
+            return Task.FromResult(WorkflowActionResult.PermanentFailure(FailingError));
+        }
+    }
+
     private sealed class EmailingHandler(IEmailService mail, Calls calls) : IWorkflowRunFailureHandler
     {
         public bool SafeInConfigTest => true;
@@ -115,6 +134,7 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
             ScratchSeed.WithoutJanitor(services);
             services.AddScoped<IWorkflowAction>(_ => new Probe(Safe, true, calls));
             services.AddScoped<IWorkflowAction>(_ => new Probe(Unsafe, false, calls));
+            services.AddScoped<IWorkflowAction>(_ => new FailingProbe(calls));
             services.AddScoped<IWorkflowRunFailureHandler>(sp => new EmailingHandler(sp.GetRequiredService<IEmailService>(), calls));
             services.AddScoped<IWorkflowRunFailureHandler>(_ => new CountingHandler(calls));
             if (mail is not null)
@@ -499,26 +519,92 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         calls.Seen.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// Runs a step whose compensation is <paramref name="compensateType"/>, then a step that fails for good and halts, so
+    /// the run rolls back.
+    /// </summary>
+    private async Task<WorkflowRun> RollBackAsync(WebApplicationFactory<Program> host, string tenant, string compensateType)
+    {
+        var first = new WorkflowActionAttempt { ActionType = Safe, Compensate = new WorkflowCompensation { Type = compensateType } };
+        var failing = new WorkflowActionAttempt { ActionType = "NoSuchAction", OnFailure = WorkflowFailurePolicy.Halt };
+        var id = await SeedAttemptsAsync(tenant, [first, failing]);
+
+        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
+
+        return await LoadAsync(tenant, id);
+    }
+
+    /// <summary>The fields master serves for a compensation, in order.</summary>
+    private static readonly string[] MasterCompensationFields =
+        ["ActionType", "Status", "Attempts", "NextAttemptAt", "Error", "CompletedAt", "DurationMs"];
+
+    /// <summary>
+    /// A real tenant's run is stored with no SkippedInTest anywhere, and each compensation is served with master's fields.
+    /// </summary>
+    private void ShouldBeStoredAndServedAsOnMaster(WorkflowRun run)
+    {
+        Store.Options.Serializer().ToJson(run).Should().NotContainEquivalentOf("SkippedInTest", "a real tenant's stored run is the shape it always had");
+        foreach (var step in run.Actions.Where(a => a.Compensation is not null))
+        {
+            step.Compensation!.SkippedInTest.Should().BeFalse();
+            using var served = JsonDocument.Parse(JsonSerializer.Serialize(CompensationResponse.From(step.Compensation, step.Compensate?.Type)));
+            served.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(MasterCompensationFields);
+        }
+    }
+
     [Fact]
-    public async Task A_compensation_the_gate_does_not_run_is_stored_as_not_run_and_the_run_is_not_incomplete()
+    public async Task A_compensation_the_gate_does_not_run_is_stored_as_not_declared_with_the_flag_and_the_run_reads_incomplete()
     {
         var calls = new Calls();
         var host = HostWith(calls);
-        var slug = NewScratch();
-        var first = new WorkflowActionAttempt { ActionType = Safe, Compensate = new WorkflowCompensation { Type = Unsafe } };
-        var failing = new WorkflowActionAttempt { ActionType = "NoSuchAction", OnFailure = WorkflowFailurePolicy.Halt };
-        var id = await SeedAttemptsAsync(slug, [first, failing]);
 
-        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), slug), Ct);
+        var run = await RollBackAsync(host, NewScratch(), Unsafe);
 
         calls.Seen.Should().Equal([Safe], "the forward action ran and its compensation did not");
-        var run = await LoadAsync(slug, id);
         run.Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
-        run.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.NotDeclared);
-        run.Actions[0].Compensation!.Error.Should().StartWith("Not run in a configuration test.").And.Contain(Unsafe);
-        run.Actions[0].Compensation!.CompletedAt.Should().NotBeNull();
-        run.Compensation.Should().Be(RunCompensation.Compensated, "nothing was sent in a test, so nothing is left to undo");
-        run.Compensation.Should().NotBe(RunCompensation.Incomplete);
+        var undo = run.Actions[0].Compensation!;
+        undo.Status.Should().Be(CompensationStatus.NotDeclared);
+        undo.SkippedInTest.Should().BeTrue("a later reader tells a compensation not run in a test by the flag, not by the message");
+        undo.Error.Should().StartWith("Not run in a configuration test.").And.Contain(Unsafe);
+        undo.Attempts.Should().Be(1);
+        undo.NextAttemptAt.Should().BeNull("it is not retried");
+        undo.CompletedAt.Should().NotBeNull();
+        run.Compensation.Should().Be(RunCompensation.Incomplete, "the forward action ran and nothing undid it");
+    }
+
+    [Fact]
+    public async Task In_a_scratch_tenant_a_compensation_whose_action_has_opted_in_runs_and_the_run_reads_compensated()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+
+        var run = await RollBackAsync(host, NewScratch(), Safe);
+
+        calls.Seen.Should().Equal([Safe, Safe], "the forward action and its compensation both ran");
+        var undo = run.Actions[0].Compensation!;
+        undo.Status.Should().Be(CompensationStatus.Succeeded);
+        undo.SkippedInTest.Should().BeFalse();
+        undo.Error.Should().BeNull();
+        run.Compensation.Should().Be(RunCompensation.Compensated);
+    }
+
+    [Fact]
+    public void A_run_s_compensation_is_decided_on_the_status_and_never_on_the_flag_or_the_words_of_the_error()
+    {
+        static WorkflowRun Undone(CompensationState undo)
+        {
+            var run = new WorkflowRun { CompensationStartedAt = DateTimeOffset.UtcNow };
+            run.Actions.Add(new WorkflowActionAttempt { Status = AttemptStatus.Succeeded, Compensation = undo });
+            run.Recompute();
+            return run;
+        }
+
+        const string Reason = "Not run in a configuration test. The ProbeUnsafe action does not say it is safe in a configuration test, so the step was not run.";
+        var byText = Undone(new CompensationState { Status = CompensationStatus.NotDeclared, Error = Reason, CompletedAt = DateTimeOffset.UtcNow });
+        var byFlag = Undone(new CompensationState { Status = CompensationStatus.NotDeclared, Error = Reason, SkippedInTest = true, CompletedAt = DateTimeOffset.UtcNow });
+
+        byText.Compensation.Should().Be(RunCompensation.Incomplete);
+        byFlag.Compensation.Should().Be(RunCompensation.Incomplete);
     }
 
     [Fact]
@@ -536,8 +622,69 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
 
         var run = await LoadAsync(tenant, id);
         run.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.Succeeded, "a real tenant runs the compensation whatever it says");
-        run.Actions[1].Compensation!.Status.Should().Be(CompensationStatus.NotDeclared);
-        run.Actions[1].Compensation!.Error.Should().BeNull();
+        var undo = run.Actions[1].Compensation!;
+        undo.Status.Should().Be(CompensationStatus.NotDeclared);
+        undo.Error.Should().BeNull();
+        undo.Attempts.Should().Be(0);
+        undo.CompletedAt.Should().NotBeNull();
         run.Compensation.Should().Be(RunCompensation.Incomplete);
+        ShouldBeStoredAndServedAsOnMaster(run);
+    }
+
+    [Fact]
+    public async Task A_real_tenant_s_compensation_that_succeeds_is_stored_and_served_as_on_master_and_the_run_reads_compensated()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+
+        var run = await RollBackAsync(host, NewReal(), Unsafe);
+
+        calls.Seen.Should().Equal([Safe, Unsafe], "a real tenant runs the compensation whatever it says");
+        var undo = run.Actions[0].Compensation!;
+        undo.Status.Should().Be(CompensationStatus.Succeeded);
+        undo.Attempts.Should().Be(1);
+        undo.Error.Should().BeNull();
+        undo.NextAttemptAt.Should().BeNull();
+        undo.CompletedAt.Should().NotBeNull();
+        run.Compensation.Should().Be(RunCompensation.Compensated);
+        ShouldBeStoredAndServedAsOnMaster(run);
+    }
+
+    [Fact]
+    public async Task A_real_tenant_s_compensation_that_fails_is_stored_and_served_as_on_master_and_the_run_reads_incomplete()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+
+        var run = await RollBackAsync(host, NewReal(), Failing);
+
+        calls.Seen.Should().Equal([Safe, Failing]);
+        var undo = run.Actions[0].Compensation!;
+        undo.Status.Should().Be(CompensationStatus.Failed);
+        undo.Attempts.Should().Be(1);
+        undo.Error.Should().Be(FailingError);
+        undo.NextAttemptAt.Should().BeNull();
+        undo.CompletedAt.Should().NotBeNull();
+        run.Compensation.Should().Be(RunCompensation.Incomplete);
+        ShouldBeStoredAndServedAsOnMaster(run);
+    }
+
+    [Fact]
+    public async Task A_real_tenant_s_compensation_whose_action_is_missing_is_stored_and_served_as_on_master_and_the_run_reads_incomplete()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+
+        var run = await RollBackAsync(host, NewReal(), "NoSuchAction");
+
+        calls.Seen.Should().Equal([Safe]);
+        var undo = run.Actions[0].Compensation!;
+        undo.Status.Should().Be(CompensationStatus.Failed);
+        undo.Attempts.Should().Be(1);
+        undo.Error.Should().Be("No handler is registered for action type 'NoSuchAction'.");
+        undo.NextAttemptAt.Should().BeNull();
+        undo.CompletedAt.Should().NotBeNull();
+        run.Compensation.Should().Be(RunCompensation.Incomplete);
+        ShouldBeStoredAndServedAsOnMaster(run);
     }
 }

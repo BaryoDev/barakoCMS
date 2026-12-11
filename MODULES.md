@@ -1517,9 +1517,12 @@ address guard decides without a lookup still applies, so a webhook to an address
 `localhost` or a name under it, fails the step with the same message as in production. What an ordinary name
 resolves to is not checked in a test run.
 
-A compensation that answers false is not run either. It is stored as `NotDeclared` with a reason that starts with
-"Not run in a configuration test." in `Error`, no status or enum member is new, and it does not make the run's
-`Compensation` read as `Incomplete`.
+A compensation that answers false is not run either. It is stored as `NotDeclared` with `SkippedInTest` true and a
+reason that starts with "Not run in a configuration test." in `Error`, and no status or enum member is new. The
+action it would undo stays done, so the run's `Compensation` reads `Incomplete`, as it does in a real tenant for an
+action that nothing undid. A test that expects a rollback sees it did not happen. `SkippedInTest` is left out of a
+stored compensation when it is false, and the API does not serve it. A compensation that answers true runs in a
+test run, and the run reads `Compensated` when it succeeds.
 
 ### A module is trusted code
 
