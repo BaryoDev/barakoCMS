@@ -80,6 +80,27 @@ internal sealed class FailAction : IWorkflowAction
         Task.FromResult(WorkflowActionResult.PermanentFailure(Reason));
 }
 
+/// <summary>An action that parks its run on a wait nothing answers, as a wait, a decision or a callback does.</summary>
+internal sealed class ParkAction : IWorkflowAction
+{
+    public const string Name = "TestPark";
+
+    public string Type => Name;
+
+    public bool HonoursIdempotencyKey => true;
+
+    public bool SafeInConfigTest => true;
+
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+        Task.FromResult(WorkflowActionResult.Park(new WorkflowWait
+        {
+            Kind = Name,
+            Key = "test-park",
+            Description = "a wait nothing answers",
+            Deadline = DateTimeOffset.UtcNow.AddHours(1),
+        }));
+}
+
 /// <summary>An action that waits for <see cref="Probes.Release"/>, so a test can hold a run open without a sleep.</summary>
 internal sealed class GateAction(Probes probes) : IWorkflowAction
 {
@@ -212,6 +233,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
                 services.AddScoped<IWorkflowAction, StallAction>();
                 services.AddScoped<IWorkflowAction, UnsafeAction>();
                 services.AddScoped<IWorkflowAction, FailAction>();
+                services.AddScoped<IWorkflowAction, ParkAction>();
                 services.AddSingleton<IStartupFilter, CompletionFilter>();
                 OutboundCaptureSwap.Add(services);
             });
@@ -290,7 +312,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
     /// <summary>A case that saves a new entry of <paramref name="type"/> with this title and expects what is given.</summary>
     public static Dictionary<string, object> CaseFor(string type, string title, object expect) => new()
     {
-        ["when"] = new { @event = "save", entry = "e1", type, data = new { Title = title } },
+        ["when"] = new { @event = "save", entry = "e1", type, data = new Dictionary<string, string> { ["Title"] = title } },
         ["expect"] = expect,
     };
 

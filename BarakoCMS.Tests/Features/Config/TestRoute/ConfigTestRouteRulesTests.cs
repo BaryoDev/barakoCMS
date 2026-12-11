@@ -50,11 +50,13 @@ public class ConfigTestRouteRulesTests
 
         var (test, _) = await PostAsync(client, Quiet());
         var notAnObject = await client.PostAsJsonAsync("/api/config/test", new { document = "nope" }, Ct);
+        var notJson = await client.PostAsync("/api/config/test", new StringContent("this is not json", System.Text.Encoding.UTF8, "application/json"), Ct);
         var (plan, _) = await ConfigCallers.PlanAsync(client, new { version = 1 });
         var (export, _) = await ConfigCallers.ExportAsync(client);
 
         test.StatusCode.Should().Be(HttpStatusCode.NotFound);
         notAnObject.StatusCode.Should().Be(HttpStatusCode.NotFound, "a route that is off answers 404 before the body is judged");
+        notJson.StatusCode.Should().Be(HttpStatusCode.NotFound, "and before the body is read, so a body that is not JSON gets the same answer");
         plan.StatusCode.Should().Be(HttpStatusCode.OK);
         export.StatusCode.Should().Be(HttpStatusCode.OK);
         host.Slugs.Should().BeEmpty("a disabled route makes no scratch tenant");

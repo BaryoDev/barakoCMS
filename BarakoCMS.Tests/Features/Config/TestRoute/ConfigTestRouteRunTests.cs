@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Numbering;
 using barakoCMS.Infrastructure.Services;
@@ -43,16 +44,22 @@ public class ConfigTestRouteRunTests
     private static JsonElement Failure(JsonElement result, string path) =>
         result.GetProperty("failures").EnumerateArray().Single(f => f.GetProperty("expect").GetString() == path);
 
+    private async Task<List<AuditEvent>> AuditRowsAsync(string tenant)
+    {
+        await using var session = _fixture.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        return [.. await session.Query<AuditEvent>().Where(a => a.TenantSlug == tenant && a.Action == "config.tested").ToListAsync(Ct)];
+    }
+
     /// <summary>An <c>invoice</c> type that numbers its <c>Number</c> field, a workflow that mails the number, and one case for each title.</summary>
     private static Dictionary<string, object> Numbered(string strategy, params (string Key, string Title)[] cases)
     {
         var workflows = new Dictionary<string, object>
         {
-            ["invoice-mail"] = WorkflowFor("invoice", Mail("ops@example.test", "Invoice", "{{data.Title}} {{data.Number}}")),
+            ["invoice-mail"] = WorkflowFor("invoice", Mail("ops@example.test", "Invoice", "{{data.Number}}")),
         };
         var document = Document(
             workflows,
-            [.. cases.Select(c => (c.Key, (object)CaseFor("invoice", c.Title, new { emails = new[] { new { bodyContains = $"{c.Title} INV-0001" } } })))]);
+            [.. cases.Select(c => (c.Key, (object)CaseFor("invoice", c.Title, new { emails = new[] { new { bodyContains = "INV-0001" } } })))]);
         document["contentTypes"] = new Dictionary<string, object>
         {
             ["invoice"] = new
@@ -99,29 +106,65 @@ public class ConfigTestRouteRunTests
             .Should().BeEquivalentTo([$"failed.{Flow}", "runs[0].status"]);
     }
 
-    [Fact]
-    public async Task A_step_that_fails_because_the_test_tenant_lacks_a_request_or_a_template_says_so()
+    [Theory]
+    [InlineData("request")]
+    [InlineData("template")]
+    public async Task A_step_that_fails_because_the_test_tenant_lacks_a_request_or_a_template_is_not_run_and_no_expectation_makes_it_pass(string lacks)
     {
         await using var host = NewHost();
         var (_, client) = await host.TenantAsync();
-        var flows = new Dictionary<string, object>
-        {
-            ["needs-request"] = Workflow(Step("Request", new() { ["Request"] = "no-such-request" })),
-            ["needs-template"] = Workflow(new
-            {
-                type = "Email",
-                parameters = new Dictionary<string, string> { ["To"] = "ops@example.test", ["Subject"] = "S", ["Body"] = "B", ["Template"] = "welcome" },
-            }),
-        };
+        var step = lacks == "request"
+            ? Step("Request", new() { ["Request"] = "no-such-request" })
+            : Step("Email", new() { ["To"] = "ops@example.test", ["Template"] = "welcome" });
+        var document = Document(
+            Flows(step),
+            ("sends-nothing", Case(None("emails"))),
+            ("names-the-failure", Case(new { none = new[] { "emails" }, runs = new[] { new { workflow = Flow, status = "Failed" } } })));
 
-        var (response, body) = await PostAsync(client, Document(flows, ("sends-nothing", Case(None("emails")))));
+        var (response, body) = await PostAsync(client, document);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
-        var result = CaseOf(body, "sends-nothing");
-        Failure(result, "failed.needs-request").GetProperty("actual").GetString()
-            .Should().Contain("No request definition with the slug 'no-such-request'").And.Contain("The test tenant holds no requests");
-        Failure(result, "failed.needs-template").GetProperty("actual").GetString()
-            .Should().Contain("No email template 'welcome'").And.Contain("The test tenant holds no email templates");
+        body.GetProperty("passed").GetBoolean().Should().BeFalse();
+        body.GetProperty("notRun").GetInt32().Should().Be(2);
+        foreach (var key in new[] { "sends-nothing", "names-the-failure" })
+        {
+            var result = CaseOf(body, key);
+            result.GetProperty("notRun").GetBoolean().Should().BeTrue(key);
+            result.GetProperty("passed").GetBoolean().Should().BeFalse(key);
+            var reason = result.GetProperty("reason").GetString();
+            reason.Should().Contain("The test tenant lacks something this case needs").And.Contain(Flow);
+            if (lacks == "request")
+            {
+                reason.Should().Contain("No request definition with the slug 'no-such-request'").And.Contain("no section carries them");
+            }
+            else
+            {
+                reason.Should().Contain("No email template 'welcome'").And.Contain("the contents section is not applied");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_run_left_parked_fails_a_case_that_expects_nothing_of_it_and_passes_one_that_names_the_status()
+    {
+        await using var host = NewHost();
+        var (_, client) = await host.TenantAsync();
+        var document = Document(
+            Flows(Step(ParkAction.Name), Mail("ops@example.test", "After the wait")),
+            ("sends-nothing", Case(None("emails"))),
+            ("names-parked", Case(new { none = new[] { "emails" }, runs = new[] { new { workflow = Flow, status = "Parked" } } })),
+            ("names-failed", Case(new { none = new[] { "emails" }, runs = new[] { new { workflow = Flow, status = "Failed" } } })));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var unnamed = CaseOf(body, "sends-nothing");
+        unnamed.GetProperty("passed").GetBoolean().Should().BeFalse("the step after the wait never ran");
+        var failure = unnamed.GetProperty("failures").EnumerateArray().Should().ContainSingle().Subject;
+        failure.GetProperty("expect").GetString().Should().Be($"parked.{Flow}");
+        failure.GetProperty("actual").GetString().Should().Contain($"step 1 ({ParkAction.Name}) is waiting for a wait ({ParkAction.Name})");
+        CaseOf(body, "names-parked").GetProperty("passed").GetBoolean().Should().BeTrue("the case says the run is to stay parked");
+        CaseOf(body, "names-failed").GetProperty("passed").GetBoolean().Should().BeFalse("it names a status the run is not in");
     }
 
     [Fact]
@@ -385,23 +428,163 @@ public class ConfigTestRouteRunTests
     }
 
     [Fact]
-    public async Task A_fault_of_the_server_while_the_configuration_is_applied_is_503_and_a_document_that_does_not_apply_is_400()
+    public async Task A_fault_of_the_server_while_the_configuration_is_applied_is_500_with_the_audit_entry_written_once()
     {
         await using var host = NewHost();
-        var (_, client) = await host.TenantAsync();
+        var (tenant, client) = await host.TenantAsync();
         host.Runner.BeforeOverlay = (_, _) => throw new InvalidOperationException("boom with the words the log may not repeat");
 
         var (fault, faultBody) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
 
-        fault.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        faultBody.ToString().Should().Contain("failed while it applied").And.NotContain("boom").And.NotContain("the log may not repeat");
+        fault.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "an exception of the server's own is the host's 500, as a plan or an apply gives");
+        faultBody.ToString().Should().NotContain("boom").And.NotContain("the log may not repeat");
         await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle("a fault ends the run as any other does").Subject);
+        var entry = (await AuditRowsAsync(tenant)).Should().ContainSingle("the run happened, so its entry is written, once").Subject;
+        entry.Metadata!["faulted"].ToString().Should().BeOneOf("True", "true");
+        entry.Metadata["ran"].ToString().Should().Be("0");
+    }
+
+    [Theory]
+    [InlineData(typeof(System.Text.Json.JsonException))]
+    [InlineData(typeof(FormatException))]
+    [InlineData(typeof(ArgumentException))]
+    [InlineData(typeof(KeyNotFoundException))]
+    public async Task An_exception_that_a_value_of_the_document_can_cause_is_400_with_a_line_in_errors_and_a_document_that_does_not_apply_is_400(Type kind)
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        host.Runner.BeforeOverlay = (_, _) => throw (Exception)Activator.CreateInstance(kind, "the words the log may not repeat")!;
+
+        var (caused, causedBody) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
+
+        caused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        Texts(causedBody.GetProperty("errors")).Should().ContainSingle().Which.Should().Contain(kind.Name).And.NotContain("the words the log may not repeat");
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+        (await AuditRowsAsync(tenant)).Should().ContainSingle("a run that did not apply is written once, with no cases");
 
         host.Runner.BeforeOverlay = null;
         var (bad, badBody) = await PostAsync(client, Document(Flows(Step("Nope")), ("quiet", Case(None("emails")))));
 
         bad.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a workflow with a type that is not there is the document's fault");
         Texts(badBody.GetProperty("errors")).Should().Contain(e => e!.Contains("Unknown action type 'Nope'"));
+    }
+
+    [Fact]
+    public async Task A_run_stopped_while_the_configuration_is_applied_reports_every_case_as_not_run_and_writes_its_entry()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Runner.BeforeOverlay = async (_, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+        };
+        var document = Document(null, ("a-case", Case(None("emails"))), ("b-case", Case(None("emails"))));
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var run = host.Runner.RunAsync(tenant, null, JsonSerializer.SerializeToElement(document), null, stop.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        await stop.CancelAsync();
+        var outcome = await run;
+
+        outcome.Admission.Should().Be(ScratchAdmission.Admitted);
+        outcome.Fault.Should().BeNull();
+        var cases = outcome.Response!.Cases;
+        cases.Select(c => c.Key).Should().Equal("a-case", "b-case");
+        cases.Should().OnlyContain(c => c.NotRun && !c.Passed && c.Reason!.Contains("before its first case"));
+        outcome.Response.NotRun.Should().Be(2);
+        outcome.Response.Passed.Should().BeFalse();
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+    }
+
+    [Fact]
+    public async Task A_client_that_goes_away_while_the_configuration_is_applied_still_leaves_the_entry_with_the_cases_as_not_run()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        host.Runner.BeforeOverlay = async (_, token) =>
+        {
+            host.Probes.Entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+        };
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var call = PostAsync(client, Document(null, ("held", Case(None("sms")))), token: cancel.Token);
+        await host.Probes.Entered.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        await cancel.CancelAsync();
+        var failure = await Record.ExceptionAsync(() => call);
+        (await host.Probes.Finished.WaitAsync(TimeSpan.FromSeconds(60), Ct)).Should().BeTrue("the server finishes the request after its client has gone");
+
+        failure.Should().BeAssignableTo<OperationCanceledException>();
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+        var entry = (await AuditRowsAsync(tenant)).Should().ContainSingle("the run happened, so its entry is kept").Subject;
+        entry.Metadata!["ran"].ToString().Should().Be("0");
+        entry.Metadata["notRun"].ToString().Should().Be("1");
+    }
+
+    [Theory]
+    [InlineData("Gapless")]
+    [InlineData("Sequence")]
+    [InlineData("HiLo")]
+    public async Task A_run_leaves_the_numbers_of_a_real_tenant_where_they_were(string strategy)
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var allocator = host.Host.Services.GetRequiredService<INumberStrategies>().For(Enum.Parse<NumberStrategy>(strategy));
+        var series = new NumberSeries("invoice", "INV-", 4);
+
+        async Task<string> NextAsync()
+        {
+            await using var session = store.LightweightSession(TenantScopes.TenantIdFor(tenant));
+            var number = await allocator.NextAsync(session, series, DateTimeOffset.UtcNow, Ct);
+            await session.SaveChangesAsync(Ct);
+            return number.Formatted;
+        }
+
+        (await NextAsync()).Should().Be("INV-0001");
+
+        var (_, body) = await PostAsync(client, Numbered(strategy, ("case-a", "A"), ("case-b", "B")));
+
+        body.GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        (await NextAsync()).Should().Be("INV-0002", "the cases took numbers in a scratch tenant, and the real tenant's counter and block were not touched");
+    }
+
+    [Fact]
+    public async Task Outbox_and_delivery_rows_a_case_made_are_removed_with_its_entries_and_a_real_tenants_are_not()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using (var real = store.LightweightSession(TenantScopes.TenantIdFor(tenant)))
+        {
+            real.Store(new OutboxMessage { Id = Guid.NewGuid(), Tenant = tenant, Topic = "kept" });
+            real.Store(new WebhookDelivery { Id = Guid.NewGuid(), WorkflowId = Guid.NewGuid(), Url = "https://kept.example.test" });
+            await real.SaveChangesAsync(Ct);
+        }
+
+        host.Runner.AfterOverlay = async (scope, token) =>
+        {
+            var session = scope.Services.GetRequiredService<IDocumentSession>();
+            session.Store(new OutboxMessage { Id = Guid.NewGuid(), Tenant = scope.Slug, Topic = "scratch" });
+            session.Store(new WebhookDelivery { Id = Guid.NewGuid(), WorkflowId = Guid.NewGuid(), Url = "https://scratch.example.test" });
+            await session.SaveChangesAsync(token);
+        };
+        var left = new List<(long Outbox, long Deliveries)>();
+        host.Runner.AfterCase = async (scope, _, token) =>
+        {
+            var session = scope.Services.GetRequiredService<IDocumentSession>();
+            left.Add((await session.Query<OutboxMessage>().CountAsync(token), await session.Query<WebhookDelivery>().CountAsync(token)));
+        };
+
+        var (response, body) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        left.Should().ContainSingle().Which.Should().Be((0L, 0L), "what the case left in the scratch tenant is gone when it ends");
+        await using var check = store.QuerySession(TenantScopes.TenantIdFor(tenant));
+        (await check.Query<OutboxMessage>().CountAsync(Ct)).Should().Be(1, "the real tenant's row is not the run's to remove");
+        (await check.Query<WebhookDelivery>().CountAsync(Ct)).Should().Be(1);
     }
 
     [Fact]
