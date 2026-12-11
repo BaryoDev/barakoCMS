@@ -13,17 +13,20 @@ namespace BarakoCMS.Tests.Features.Screens.Dashboards;
 /// <summary>
 /// What a dashboard costs the database to check: a save plans each saved query once for each listed role, whatever
 /// the number of tiles that name it, and a plan of a document plans once for each role and query of the whole document (#1202).
-/// The ceilings are worked out from the code (a plan is a handful of reads, 10 at the most) and not measured: the count of a run
-/// is in the failure message when one is broken.
 /// </summary>
+/// <remarks>
+/// Counts are exact, not ceilings. A save of n queries for r roles is taken to cost F + rR + nQ + nrP commands: F the fixed
+/// reads and writes, R the reading of one role, Q the lookup of one query, P one plan of one query for one role. The four are
+/// worked out from saves of 1 and 2 queries for 1 and 2 roles, and the larger saves must cost exactly what the formula gives,
+/// so a run that breaks it states the real count. Only commands that name the tenant are counted, so the host's own background
+/// work in other tenants is not, and every count is taken after a first save has filled whatever the host keeps between requests.
+/// </remarks>
 [Collection("Integration1")]
 public class DashboardCostTests
 {
     private const int Roles = 20;
     private const int TilesPerDashboard = 12;
-
-    /// <summary>The most commands one plan of a query for one role may run: the user, the type, the zone and the lookups of its measures.</summary>
-    private const int PerPlan = 10;
+    private const string QueriesTable = "mt_doc_query_definitions";
 
     private readonly DashboardKit _kit;
     private readonly ConfigCallers _callers;
@@ -39,6 +42,8 @@ public class DashboardCostTests
     }
 
     private sealed record Tenant12(string Tenant, string[] Roles, string[] Queries, HttpClient Admin);
+
+    private sealed record Cost(int Total, int AfterLock);
 
     /// <summary>A tenant with 20 roles that read a type and 12 saved aggregate queries over it.</summary>
     private async Task<Tenant12> TenantAsync()
@@ -62,36 +67,47 @@ public class DashboardCostTests
 
     private static object[] Tiles(IEnumerable<string> queries) => [.. queries.Select((q, i) => Number($"t{i}", q, "n"))];
 
+    /// <summary>The text of each command since the last clear that names the tenant, in the order they were sent.</summary>
+    private List<string> SentFor(string tenant) =>
+        [.. _logger.Commands.Where(c => c.Parameters.Any(p => p.Contains(tenant, StringComparison.Ordinal))).Select(c => c.Sql)];
+
     /// <summary>The commands of one save, and how many of them came after the one that takes the screens lock.</summary>
-    private async Task<(int Total, int AfterLock)> CommandsOfSaveAsync(Tenant12 t, IEnumerable<string> queries)
+    private async Task<Cost> CommandsOfSaveAsync(Tenant12 t, IEnumerable<string> queries, int roles)
     {
-        var slug = NewSlug();
         _logger.Commands.Clear();
-        var (status, text) = await TrySaveAsync(t.Admin, Dashboard(slug, t.Roles, Tiles(queries)));
+        var (status, text) = await TrySaveAsync(t.Admin, Dashboard(NewSlug(), t.Roles[..roles], Tiles(queries)));
         status.Should().Be(HttpStatusCode.OK, text);
-        var sent = _logger.Commands.Select(c => c.Sql).ToList();
+        var sent = SentFor(t.Tenant);
         var lockAt = sent.FindIndex(sql => sql.Contains("pg_advisory_xact_lock", StringComparison.Ordinal));
         lockAt.Should().BeGreaterThanOrEqualTo(0, "the save takes the tenant's screens lock");
-        return (sent.Count, sent.Count - lockAt - 1);
+        return new Cost(sent.Count, sent.Count - lockAt - 1);
     }
 
     [Fact]
-    public async Task A_save_plans_a_query_once_for_each_role_however_many_tiles_name_it_and_the_worst_save_stays_under_its_ceiling()
+    public async Task A_save_plans_a_query_once_for_each_role_however_many_tiles_name_it_and_the_worst_save_costs_what_the_formula_gives()
     {
         var t = await TenantAsync();
+        await CommandsOfSaveAsync(t, t.Queries, Roles);
 
-        var one = await CommandsOfSaveAsync(t, [t.Queries[0]]);
-        var sameQuery = await CommandsOfSaveAsync(t, Enumerable.Repeat(t.Queries[0], TilesPerDashboard));
-        var worst = await CommandsOfSaveAsync(t, t.Queries);
+        var c11 = await CommandsOfSaveAsync(t, t.Queries[..1], 1);
+        var c21 = await CommandsOfSaveAsync(t, t.Queries[..2], 1);
+        var c12 = await CommandsOfSaveAsync(t, t.Queries[..1], 2);
+        var c22 = await CommandsOfSaveAsync(t, t.Queries[..2], 2);
+        var p = c22.Total - c21.Total - c12.Total + c11.Total;
+        var r = c12.Total - c11.Total - p;
+        var q = c21.Total - c11.Total - p;
+        var units = $"F + rR + nQ + nrP with F = {c11.Total - r - q - p}, R = {r}, Q = {q}, P = {p}";
 
-        one.Total.Should().BeGreaterThan(Roles, "the control: the counter sees at least one plan for each of the 20 roles");
-        (sameQuery.Total - one.Total).Should().BeLessThanOrEqualTo(2 * (TilesPerDashboard - 1),
-            $"12 tiles over one query ran {sameQuery.Total} commands and 1 tile ran {one.Total}: a plan for each tile would add 20 plans for each extra tile");
-        worst.Total.Should().BeLessThanOrEqualTo(one.Total + (TilesPerDashboard - 1) * Roles * PerPlan,
-            $"12 tiles over 12 queries for 20 roles ran {worst.Total} commands and 1 tile ran {one.Total}");
-        worst.Total.Should().BeLessThanOrEqualTo(2500, $"the worst legal save ran {worst.Total} commands");
-        worst.AfterLock.Should().BeLessThanOrEqualTo(60,
-            $"the plans run before the lock is taken, so only the slug and count checks, the writes and the answer follow it: {worst.AfterLock} of {worst.Total} did");
+        var sameQuery = await CommandsOfSaveAsync(t, Enumerable.Repeat(t.Queries[0], TilesPerDashboard), Roles);
+        var worst = await CommandsOfSaveAsync(t, t.Queries, Roles);
+
+        p.Should().BeGreaterThan(0, $"the control: one plan of a query for a role costs commands the counter sees ({units})");
+        sameQuery.Total.Should().Be(c11.Total + (Roles - 1) * (r + p),
+            $"12 tiles over one query for 20 roles cost what 1 tile does, {units}, n = 1, r = 20");
+        worst.Total.Should().Be(c11.Total + (Roles - 1) * r + (TilesPerDashboard - 1) * q + (TilesPerDashboard * Roles - 1) * p,
+            $"12 tiles over 12 queries for 20 roles plan 240 times, {units}, n = 12, r = 20");
+        worst.AfterLock.Should().Be(c11.AfterLock,
+            $"the plans run before the lock is taken, so what follows it does not grow with the plans: {worst.AfterLock} of {worst.Total} did");
     }
 
     [Fact]
@@ -111,14 +127,46 @@ public class DashboardCostTests
             response.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
             Errors(plan).Should().BeEmpty();
             Changes(plan).Should().HaveCount(count);
-            return _logger.Commands.Count;
+            return SentFor(t.Tenant).Count;
         }
 
+        await CommandsOfPlanAsync(1);
         var one = await CommandsOfPlanAsync(1);
+        var two = await CommandsOfPlanAsync(2);
         var many = await CommandsOfPlanAsync(100);
+        var each = two - one;
 
-        one.Should().BeGreaterThan(Roles, "the control: the counter sees the plans");
-        (many - one).Should().BeLessThanOrEqualTo(3 * 99,
-            $"100 dashboards ran {many} commands and 1 ran {one}: a plan for each dashboard would add 240 plans each");
+        one.Should().BeGreaterThan(Roles, "the control: the counter sees the plans of one dashboard, one for each of the 20 roles at least");
+        each.Should().BeLessThan(Roles, $"a second dashboard over the same queries and roles ran {each} commands more: a plan again for each role would be 20 or more");
+        many.Should().Be(one + (100 - 1) * each, $"a document of k dashboards costs G + kD with G = {one - each} and D = {each}");
+    }
+
+    [Fact]
+    public async Task A_taken_slug_and_a_missing_screen_are_answered_before_any_saved_query_is_read()
+    {
+        var t = await TenantAsync();
+        var slug = NewSlug();
+
+        async Task<(HttpStatusCode Status, List<string> Sent)> SentAsync(Func<Task<(HttpStatusCode, string)>> send)
+        {
+            _logger.Commands.Clear();
+            var (status, _) = await send();
+            return (status, SentFor(t.Tenant));
+        }
+
+        var saved = await SentAsync(() => TrySaveAsync(t.Admin, Dashboard(slug, t.Roles, Tiles(t.Queries))));
+        var taken = await SentAsync(() => TrySaveAsync(t.Admin, Dashboard(slug, t.Roles, Tiles(t.Queries))));
+        var missing = await SentAsync(async () =>
+        {
+            var response = await ScreenKit.ReplaceAsync(t.Admin, NewSlug(), Dashboard(slug, t.Roles, Tiles(t.Queries)));
+            return (response.StatusCode, await response.Content.ReadAsStringAsync(ScreenKit.Ct));
+        });
+
+        saved.Status.Should().Be(HttpStatusCode.OK);
+        saved.Sent.Should().Contain(sql => sql.Contains(QueriesTable, StringComparison.Ordinal), "the control: a save reads the saved queries");
+        taken.Status.Should().Be(HttpStatusCode.Conflict);
+        taken.Sent.Should().NotBeEmpty().And.NotContain(sql => sql.Contains(QueriesTable, StringComparison.Ordinal), "a taken slug is answered first");
+        missing.Status.Should().Be(HttpStatusCode.NotFound);
+        missing.Sent.Should().NotBeEmpty().And.NotContain(sql => sql.Contains(QueriesTable, StringComparison.Ordinal), "a screen that is not there is answered first");
     }
 }
