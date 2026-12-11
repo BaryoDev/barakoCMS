@@ -110,7 +110,7 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | Errors listed | 20 (`errorsOmitted`) | the rest are counted, not listed |
 | What a case captures | 100 items and 256 KiB | the case fails and says the rest were dropped |
 
-Every returned text has credentials and tokens masked and is cut at 2000 characters. Nothing a case produced is written
+Every returned text has credentials and tokens masked and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. Nothing a case produced is written
 to a log: a case that throws is reported with the name of the exception and nothing else.
 
 ## Audit
@@ -131,20 +131,32 @@ decided.
 The cases are judged before a run is admitted (the count, and the names in `only`), so a call refused for them takes no
 place and makes no scratch tenant, and answers 400 even while another run holds the place.
 
-A document is judged as `POST /api/config/plan` judges it. A body that is not JSON, or a `document` that is not an
+The document is read as `POST /api/config/plan` reads it. A body that is not JSON, or a `document` that is not an
 object, is the same 400 the plan answers. A document the plan refuses (no version, a section that is not an object, a
-section this server does not know) is a 400 with the same lines in `errors`. A document the plan reports section errors
-for (a value of the wrong type, a reference to something that is not there) is a 400 with each error in `errors`, led
-by its section, and no case runs. An exception is never read as the caller's mistake: it is a 500, as on a plan or an
-apply.
+section this server does not know) is a 400 with the same lines in `errors`. A section error the plan reports (a value
+of the wrong type, a reference to something that is not there) is a 400 with the error in `errors`, led by its section
+and cut at 500 characters, and no case runs.
+
+The route checks more than a plan of your document does, because it applies your document merged with the tenant's
+stored configuration. So it can answer 400 where a plan of the document alone reports nothing. Two cases are known. A
+stored numbering rule, or a stored workflow's schedule or transition, that names a content type your document's
+`contentTypes` leaves out fails, and the line names the section and the rule. A stored workflow whose `ForEach` names a
+workflow a module seeds fails, because the test tenant does not get module workflows in this version, so every run for
+that tenant answers 400 naming it.
+
+A write conflict while the test tenant is filled answers 400 with the engine's text that another write got there
+first. Trying again is the fix.
+
+An exception is a 500, as on a plan or an apply. The one exception is a `JsonException`: FastEndpoints answers it 400
+with its message on every route, a plan and an apply included, and this route answers it the same way.
 
 | Status | When |
 |---|---|
 | 200 | The cases ran, passed or not |
-| 400 | The caller's document or cases are wrong: it is not a document, a section of it fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB |
+| 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` |
 | 403 | The caller lacks `run_workflows` or a capability a section needs |
 | 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
 | 409 | A run for this tenant, or as many runs as the server allows, is going |
 | 429 | Over 6 calls a minute |
-| 500 | An exception while the configuration is applied or a case is set up, whatever threw it, as on a plan or an apply. The host logs it in full, and the audit entry of the run is written first |
+| 500 | An exception other than a `JsonException` while the configuration is applied or a case is set up, as on a plan or an apply. The host logs it in full, and the audit entry of the run is written first |
 | 503 | This server cannot promise a run is captured and removed. The log says why |

@@ -17,13 +17,14 @@ namespace barakoCMS.Features.Config.Test;
 /// <remarks>
 /// <para>
 /// 404 when <c>Config:Tests:Enabled</c> is off, to a caller past the gate and the rate limit, before the request is bound.
-/// 400 when the document is not one, a section of it fails to apply, a case named in <c>only</c> is missing, or more
-/// cases would run than a call allows: the errors a plan of the document reports. The case checks run before a run is
+/// 400 when the document is not one, a section of it or of the tenant's configuration merged with it fails to apply, a
+/// case named in <c>only</c> is missing, or more cases would run than a call allows. The case checks run before a run is
 /// admitted, so a refused call takes no place and makes no scratch tenant. 403 when the caller lacks run_workflows or the
 /// capability a section of the document asks for. 409 when a test run for the tenant, or as many as the deployment
 /// allows, is going already. 503 when this server cannot promise the run is captured and cleaned. An exception while the
-/// configuration is applied or a case is set up is logged in full by the host's handler and answers 500, as it does for a
-/// plan or an apply, after the audit entry of the run is written. A case that fails is a 200 with the failure in the
+/// configuration is applied or a case is set up is rethrown after the audit entry of the run is written, so it is
+/// answered as on a plan or an apply: 500 from the host's handler, or 400 for a JsonException, which FastEndpoints answers
+/// itself on every route. A case that fails is a 200 with the failure in the
 /// answer, and one that needs something the test tenant lacks is reported not run.
 /// </para>
 /// <para>
