@@ -43,6 +43,6 @@ public class ScreenConfigBundleTests(IntegrationTestFixture fixture)
         arrived.Title.Should().Be("Front desk");
         newRole!.Id.Should().NotBe(w.Clerk.Id, "the control: the new tenant made its own role");
         arrived.RoleIds.Should().Equal(newRole.Id.ToString());
-        (await _kit.StoredAsync(w.Tenant)).Single().RoleIds.Should().Equal(w.Clerk.Id.ToString(), "the source tenant is read, never changed");
+        (await _kit.StoredAsync(w.Tenant)).Single().RoleIds.Should().Equal([w.Clerk.Id.ToString()], "the source tenant is read, never changed");
     }
 }

@@ -78,9 +78,9 @@ public class PackageScreensTests(IntegrationTestFixture fixture)
         planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
         ChangesIn(plan).Should().Contain($"screens/{kept} destructive");
         refused.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
-        storedAfterRefusal.Select(s => s.Slug).Should().Equal(kept, "the refused install wrote nothing");
+        storedAfterRefusal.Select(s => s.Slug).Should().Equal([kept], "the refused install wrote nothing");
         accepted.StatusCode.Should().Be(HttpStatusCode.OK, controlBody.ToString());
-        (await _kit.StoredAsync(tenant)).Select(s => s.Slug).Should().Equal(kept, "a package that does not name the section leaves the screens alone");
+        (await _kit.StoredAsync(tenant)).Select(s => s.Slug).Should().Equal([kept], "a package that does not name the section leaves the screens alone");
     }
 
     [Fact]

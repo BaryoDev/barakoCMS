@@ -65,7 +65,7 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         var (_, export) = await ExportAsync(w.Admin);
 
         var stored = (await _kit.StoredAsync(w.Tenant)).Single();
-        stored.RoleIds.Should().Equal(w.Clerk.Id.ToString(), "the control: the screen holds the role by id");
+        stored.RoleIds.Should().Equal([w.Clerk.Id.ToString()], "the control: the screen holds the role by id");
         export.GetProperty("screens").GetProperty(slug).GetProperty("roles").EnumerateArray().Select(r => r.GetString()).Should().Equal(w.Clerk.Name);
         export.GetRawText().Should().NotContainEquivalentOf(w.Clerk.Id.ToString());
     }
@@ -141,7 +141,7 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         var (_, plan) = await PlanAsync(w.Admin, new { version = 1, screens = export.GetProperty("screens") });
 
         string[] RolesOf(string slug) => [.. export.GetProperty("screens").GetProperty(slug).GetProperty("roles").EnumerateArray().Select(r => r.GetString()!)];
-        RolesOf(viaPlatform).Should().Equal(platform.Id.ToString(), "the name would resolve to the tenant's own role, so the platform role is written as its id");
+        RolesOf(viaPlatform).Should().Equal([platform.Id.ToString()], "the name would resolve to the tenant's own role, so the platform role is written as its id");
         RolesOf(viaOwn).Should().Equal(name);
         RolesOf(plain).Should().Equal(w.Clerk.Name);
         var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
