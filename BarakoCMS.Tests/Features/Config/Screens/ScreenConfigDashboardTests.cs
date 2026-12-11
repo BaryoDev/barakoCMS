@@ -333,6 +333,44 @@ public partial class ScreenConfigDashboardTests(IntegrationTestFixture fixture)
         (await _kit.StoredAsync(b.Tenant)).Single().Title.Should().Be("From B");
         (await _kit.StoredAsync(b.Tenant)).Single().RoleIds.Should().Equal(b.Clerk.Id.ToString());
     }
+
+    [Fact]
+    public async Task A_row_stored_before_dashboards_is_served_exported_planned_and_saved_again_as_on_master()
+    {
+        var w = await _kit.WorldAsync();
+        var (slug, twin) = (ScreenKit.Slug("old"), ScreenKit.Slug("twin"));
+        var old = await _kit.StoreScreenAsync(w.Tenant, slug, w.Type.Name, ["Title"], [w.Clerk.Id], title: "A screen");
+        (await ScreenKit.SaveAsync(w.Admin, ScreenKit.Screen(twin, w.Type.Name, ["Title"], [w.Clerk.Name], title: "A screen"))).StatusCode.Should().Be(HttpStatusCode.OK);
+        string[] master = ["Id", "Slug", "Title", "Kind", "ContentType", "Fields", "Actions", "RoleIds", "Order", "CreatedAt", "UpdatedAt", "UpdatedBy"];
+        async Task<List<string>> KeysAsync()
+        {
+            var json = await _kit.Callers.InTenantAsync(w.Tenant, s => s.Json.FindByIdAsync<ScreenDefinition>(old.Id, Ct));
+            using var row = JsonDocument.Parse(json!);
+            return [.. row.RootElement.EnumerateObject().Select(p => p.Name)];
+        }
+
+        (await KeysAsync()).Should().BeEquivalentTo(master, "the row is stored as master stored it");
+        var clerk = await _dash.Screens.ClientAsync(w.Tenant, w.Clerk);
+        var served = await DashboardKit.JsonAsync(clerk, $"/api/screens/{slug}");
+        var twinServed = await DashboardKit.JsonAsync(clerk, $"/api/screens/{twin}");
+        served.TryGetProperty("tiles", out _).Should().BeFalse();
+        served.GetProperty("parameters").GetArrayLength().Should().Be(0);
+        served.GetRawText().Should().Be(twinServed.GetRawText().Replace(twin, slug, StringComparison.Ordinal)
+            .Replace($"\"order\":{twinServed.GetProperty("order").GetInt32()}", $"\"order\":{served.GetProperty("order").GetInt32()}", StringComparison.Ordinal),
+            "the old row is served as a list saved through the route is");
+
+        var (_, export) = await ExportAsync(w.Admin, "screens");
+        var screens = export.GetProperty("screens");
+        screens.GetProperty(slug).GetRawText().Should().Be(
+            $$"""{"title":"A screen","kind":"list","contentType":"{{w.Type.Name}}","fields":[{"name":"Title"}],"actions":[],"roles":["{{w.Clerk.Name}}"],"order":0}""");
+        var (_, plan) = await PlanAsync(w.Admin, new { version = 1, screens });
+        Errors(plan).Should().BeEmpty();
+        Changes(plan).Should().BeEmpty("an old row with no tiles member is the same as a document with none");
+
+        var saved = await ScreenKit.ReplaceAsync(w.Admin, slug, ScreenKit.Screen(slug, w.Type.Name, ["Title"], [w.Clerk.Name], title: "A screen"));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Ct));
+        (await KeysAsync()).Should().BeEquivalentTo(master, "saving the row again writes no new member");
+    }
 }
 
 internal static class BodyExtensions

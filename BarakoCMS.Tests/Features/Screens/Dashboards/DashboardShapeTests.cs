@@ -240,11 +240,15 @@ public class DashboardShapeTests
     [Fact]
     public void A_row_stored_before_dashboards_has_no_tiles_and_no_parameters()
     {
-        var old = System.Text.Json.JsonSerializer.Deserialize<ScreenDefinition>(
-            """{"Slug":"front-desk","Kind":"list","ContentType":"visit","RoleIds":["a"]}""");
+        const string Row = """{"Slug":"front-desk","Kind":"list","ContentType":"visit","RoleIds":["a"]}""";
+        var old = System.Text.Json.JsonSerializer.Deserialize<ScreenDefinition>(Row);
 
         old.Should().NotBeNull();
-        old!.Tiles.Should().NotBeNull().And.BeEmpty();
-        old.Parameters.Should().NotBeNull().And.BeEmpty();
+        old!.Tiles.Should().BeNull("a row with no tiles member reads with none, as a list or form stores none");
+        old.Parameters.Should().BeNull();
+        using var written = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(old));
+        var names = written.RootElement.EnumerateObject().Select(p => p.Name).ToList();
+        names.Should().Contain("Slug", "the control: the row is written back");
+        names.Should().NotContain(["Tiles", "Parameters"], "written back, the row gains no member: nulls are written by default and these two are not");
     }
 }
