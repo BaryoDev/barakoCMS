@@ -25,14 +25,14 @@ public class OutboundCaptureCheckTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private sealed class Seams(Action<IServiceCollection> register) : IBarakoModule
+    internal sealed class Seams(Action<IServiceCollection> register) : IBarakoModule
     {
         public string Name => "Seams";
 
         public void ConfigureServices(IServiceCollection services, IConfiguration configuration) => register(services);
     }
 
-    private static IServiceCollection Boot(Action<IServiceCollection>? module = null, Action<IServiceCollection>? host = null)
+    internal static IServiceCollection Boot(Action<IServiceCollection>? module = null, Action<IServiceCollection>? host = null)
     {
         var pairs = new Dictionary<string, string?>
         {
@@ -112,7 +112,37 @@ public class OutboundCaptureCheckTests
         scope.ServiceProvider.GetRequiredService<ISmsService>().Should().BeOfType<CapturingSmsService>();
         scope.ServiceProvider.GetRequiredService<IConnectorSender>().Should().BeOfType<CapturingConnectorSender>();
         scope.ServiceProvider.GetRequiredService<IConnectorFetcher>().Should().BeOfType<CapturingConnectorSender>();
-        scope.ServiceProvider.GetRequiredService<IFileStore>().Should().BeOfType<ScratchFileStore>();
+        scope.ServiceProvider.GetRequiredService<IFileStore>().Should().BeOfType<NoFileStore>(
+            "a host with no file module keeps core's own store, which every site that tests for it handles");
+    }
+
+    [Fact]
+    public async Task A_host_with_a_file_module_gets_the_scratch_file_store_in_a_scratch_scope_and_its_own_for_a_real_tenant()
+    {
+        var services = Boot(module: s => s.AddScoped<IFileStore, HostFiles>());
+        await using var provider = services.BuildServiceProvider();
+
+        new OutboundCaptureCheck(provider).Run().Ok.Should().BeTrue();
+        using (var scratch = provider.CreateScopeForTenant(ScratchTenants.NewSlug()))
+        {
+            scratch.ServiceProvider.GetRequiredService<IFileStore>().Should().BeOfType<ScratchFileStore>();
+        }
+
+        using var real = provider.CreateScopeForTenant("acme");
+        real.ServiceProvider.GetRequiredService<IFileStore>().Should().BeOfType<HostFiles>();
+    }
+
+    [Fact]
+    public async Task A_host_whose_tenant_context_cannot_be_resolved_is_reported_and_not_taken_for_safe()
+    {
+        var services = Boot();
+        services.AddScoped<TenantContext>(_ => throw new InvalidOperationException("no tenant"));
+        await using var provider = services.BuildServiceProvider();
+
+        var report = new OutboundCaptureCheck(provider).Run();
+
+        report.Ok.Should().BeFalse("a check that could not look is not a check that found nothing");
+        report.Uncaptured.Should().ContainSingle().Which.Seam.Should().Be("(all)");
     }
 
     [Fact]

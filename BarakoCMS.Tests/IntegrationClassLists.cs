@@ -125,6 +125,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Auth.SessionTests"] = "Features/Auth/SessionTests.cs",
         ["BarakoCMS.Tests.Features.Auth.SignInMethodsTests"] = "Features/Auth/SignInMethodsTests.cs",
         ["BarakoCMS.Tests.Features.Capture.ScratchRunSendersTests"] = "Features/Capture/ScratchRunSendersTests.cs",
+        ["BarakoCMS.Tests.Features.Capture.ScratchUpdateFieldFileTests"] = "Features/Capture/ScratchUpdateFieldFileTests.cs",
         ["BarakoCMS.Tests.Features.Collections.CollectionPushTests"] = "Features/Collections/CollectionPushTests.cs",
         ["BarakoCMS.Tests.Features.Collections.CollectionPushTokenTests"] = "Features/Collections/CollectionPushTokenTests.cs",
         ["BarakoCMS.Tests.Features.Collections.CollectionSyncFileTests"] = "Features/Collections/CollectionSyncFileTests.cs",

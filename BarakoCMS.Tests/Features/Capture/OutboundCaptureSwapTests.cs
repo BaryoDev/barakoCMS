@@ -288,19 +288,17 @@ public class OutboundCaptureSwapTests
     }
 
     [Fact]
-    public async Task A_scratch_scope_never_reaches_the_real_file_store_and_a_read_or_a_write_is_refused()
+    public async Task A_scratch_scope_never_reaches_the_real_file_store_and_a_read_finds_nothing_and_a_write_is_refused()
     {
         var real = new CountingFiles();
         await using var provider = Build(s => s.AddScoped<IFileStore>(_ => real));
         using var scope = provider.CreateScopeForTenant(Scratch);
         var files = scope.ServiceProvider.GetRequiredService<IFileStore>();
 
-        var read = () => files.FindPublicAsync(Guid.NewGuid(), Ct);
-        var open = () => files.OpenPublicAsync(Guid.NewGuid(), Ct);
         var write = () => files.SaveAsync(new FileToStore { Content = new MemoryStream(new byte[10]), FileName = "a.txt", ContentType = "text/plain" }, Ct);
 
-        await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("Files are not available in a test run.");
-        await open.Should().ThrowAsync<InvalidOperationException>();
+        (await files.FindPublicAsync(Guid.NewGuid(), Ct)).Should().BeNull("a scratch tenant holds no files");
+        (await files.OpenPublicAsync(Guid.NewGuid(), Ct)).Should().BeNull();
         await write.Should().ThrowAsync<InvalidOperationException>().WithMessage("Files are not available in a test run.");
 
         real.Calls.Should().Be(0);
@@ -338,6 +336,15 @@ public class OutboundCaptureSwapTests
         erased.Removed.Should().Be(0, "the real store answers 7 removed, so the call was not its");
         erased.Failed.Should().BeEmpty();
         real.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_host_with_core_s_own_file_store_keeps_it_in_a_scratch_scope_as_there_is_nothing_to_capture()
+    {
+        await using var provider = Build(s => s.AddScoped<IFileStore, barakoCMS.Infrastructure.Services.NoFileStore>());
+        using var scope = provider.CreateScopeForTenant(Scratch);
+
+        scope.ServiceProvider.GetRequiredService<IFileStore>().Should().BeOfType<barakoCMS.Infrastructure.Services.NoFileStore>();
     }
 
     [Fact]
@@ -385,7 +392,23 @@ public class OutboundCaptureSwapTests
             scope.ServiceProvider.GetRequiredService<ISmsService>();
         }
 
-        disposals.Should().NotBeEmpty("the scope disposes what it created");
+        disposals.Should().HaveCount(2, "the moved registration and the wrapper each hand the one instance to the scope, which disposes it for both");
+    }
+
+    [Fact]
+    public async Task A_transient_real_service_is_disposed_twice_for_each_time_it_was_resolved()
+    {
+        var disposals = new List<int>();
+        await using var provider = Build(s => s.AddTransient<ISmsService>(_ => new DisposableSms(disposals)));
+
+        using (var scope = provider.CreateScopeForTenant("acme"))
+        {
+            scope.ServiceProvider.GetRequiredService<ISmsService>();
+            scope.ServiceProvider.GetRequiredService<ISmsService>();
+            disposals.Should().BeEmpty("nothing is disposed before the scope ends");
+        }
+
+        disposals.Should().HaveCount(4);
     }
 
     [Fact]
@@ -451,24 +474,105 @@ public class OutboundCaptureSwapTests
     }
 
     [Fact]
-    public async Task A_seam_resolved_from_the_root_provider_belongs_to_the_default_tenant_unless_the_root_names_a_scratch_tenant()
+    public async Task A_seam_resolved_from_the_root_provider_is_the_registered_service_as_before()
     {
         var real = new CountingSms();
         await using var plain = Build(s => s.AddScoped<ISmsService>(_ => real), validateScopes: false);
 
         plain.GetRequiredService<ISmsService>().Should().BeSameAs(real, "the root's own tenant is the default one, which is not a scratch tenant");
+        plain.GetRequiredService<IServiceScopeFactory>().CreateScope().ServiceProvider.GetRequiredService<ISmsService>()
+            .Should().BeSameAs(real);
+    }
 
-        var services = new ServiceCollection();
-        services.AddScoped(_ => new TenantContext { Slug = Scratch });
-        services.AddScoped<ISmsService>(_ => real);
-        OutboundCaptureSwap.Add(services);
-        await using var scratchRoot = services.BuildServiceProvider();
+    [Fact]
+    public async Task A_transient_seam_resolved_from_the_root_with_scope_validation_on_resolves_as_before_the_swap()
+    {
+        var calls = 0;
+        await using var provider = Build(s => s.AddTransient<ISmsService>(_ => new FactorySms(() => calls++)));
 
-        var rooted = scratchRoot.GetRequiredService<ISmsService>();
+        var rooted = provider.GetRequiredService<ISmsService>();
         await rooted.SendSmsAsync("+1", "m", Ct);
 
-        rooted.Should().BeAssignableTo<ICapturingSeam>();
-        real.Calls.Should().Be(0);
+        rooted.Should().BeOfType<FactorySms>();
+        calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_singleton_that_takes_a_transient_seam_is_built_with_the_real_one()
+    {
+        var calls = 0;
+        await using var provider = Build(s =>
+        {
+            s.AddTransient<ISmsService>(_ => new FactorySms(() => calls++));
+            s.AddSingleton<TakesSms>();
+        });
+
+        var holder = provider.GetRequiredService<TakesSms>();
+        await holder.Sms.SendSmsAsync("+1", "m", Ct);
+
+        holder.Sms.Should().BeOfType<FactorySms>();
+        calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task The_same_transient_seam_in_a_scratch_scope_is_captured_and_in_a_real_scope_is_real()
+    {
+        var calls = 0;
+        await using var provider = Build(s => s.AddTransient<ISmsService>(_ => new FactorySms(() => calls++)));
+
+        using (var scratch = provider.CreateScopeForTenant(Scratch))
+        {
+            await scratch.ServiceProvider.GetRequiredService<ISmsService>().SendSmsAsync("+1", "m", Ct);
+            scratch.ServiceProvider.GetRequiredService<IOutboundCapture>().Items.Should().ContainSingle();
+        }
+
+        using (var real = provider.CreateScopeForTenant("acme"))
+        {
+            await real.ServiceProvider.GetRequiredService<ISmsService>().SendSmsAsync("+1", "m", Ct);
+        }
+
+        calls.Should().Be(1, "only the real tenant's scope reached the registration");
+    }
+
+    [Fact]
+    public async Task A_scoped_seam_asked_of_the_root_fails_as_it_did_before_the_swap()
+    {
+        await using var provider = Build(s => s.AddScoped<ISmsService>(_ => new CountingSms()));
+
+        var root = () => provider.GetRequiredService<ISmsService>();
+
+        root.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task A_scope_whose_tenant_context_throws_is_captured_and_the_real_service_is_not_built()
+    {
+        var built = 0;
+        var services = new ServiceCollection();
+        services.AddScoped<TenantContext>(_ => throw new InvalidOperationException("no tenant"));
+        services.AddTransient<ISmsService>(_ => new FactorySms(() => built++));
+        OutboundCaptureSwap.Add(services);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        var sms = scope.ServiceProvider.GetRequiredService<ISmsService>();
+
+        sms.Should().BeAssignableTo<ICapturingSeam>();
+        built.Should().Be(0);
+    }
+
+    private sealed class FactorySms(Action onSend) : ISmsService
+    {
+        public Task SendSmsAsync(string to, string message, CancellationToken cancellationToken = default)
+        {
+            onSend();
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class TakesSms(ISmsService sms)
+    {
+        public ISmsService Sms => sms;
     }
 
     [Fact]
