@@ -336,7 +336,7 @@ internal static partial class WebhookDeliveryPartitioning
     }
 
     /// <summary>Only the lower case letters, digits and underscores a table name here is made of.</summary>
-    private static void RequireName(string name)
+    internal static void RequireName(string name)
     {
         if (!SafeName().IsMatch(name))
         {
