@@ -105,6 +105,8 @@ internal sealed class Endpoint(
             .Select(g => Group(g.Key.Source, g.Key.Fingerprint, g.Select(o => o.Row).ToList()))
             .Where(g => req.Resolved is not bool resolved || g.Resolved == resolved)
             .OrderByDescending(g => g.LastSeenAt)
+            .ThenBy(g => g.Source, StringComparer.Ordinal)
+            .ThenBy(g => g.Fingerprint, StringComparer.Ordinal)
             .ToList();
 
         // Only the page is redacted: the rules cost time per character, and a caller is never

@@ -99,6 +99,7 @@ internal sealed class ListExternalIdentitiesEndpoint(IQuerySession session)
         var links = await session.Query<ExternalIdentity>()
             .Where(i => i.UserId == req.UserId)
             .OrderBy(i => i.LinkedAt)
+            .ThenBy(i => i.Id)
             .ToListAsync(ct);
         var items = links.Select(i => new ExternalIdentityResponse(i.Id, i.Provider, i.Issuer, i.LinkedAt)).ToList();
         await Send.OkAsync(items.ToPagedResponse(req), ct);
