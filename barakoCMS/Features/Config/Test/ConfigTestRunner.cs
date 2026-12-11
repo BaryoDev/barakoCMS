@@ -51,7 +51,8 @@ internal sealed class ConfigTestRunner(
 
     private const int MaxStepsPerRun = 20;
 
-    private const int Shown = 500;
+    /// <summary>The most characters of one error, step error or request field the answer returns.</summary>
+    internal const int Shown = 500;
 
     private const int MaxRefusals = 10;
 

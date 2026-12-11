@@ -185,7 +185,10 @@ public class ConfigTestRouteRulesTests
         host.Slugs.Should().BeEmpty();
     }
 
-    /// <summary>A document a plan reports section errors for: a value of the wrong type, and a step type that is not there.</summary>
+    /// <summary>
+    /// A document a plan reports section errors for: a value of the wrong type, and a step type that is not there. Both calls
+    /// go to one host, and the route cuts each line as it cuts every error, so the unknown step's list of types is cut alike.
+    /// </summary>
     [Theory]
     [InlineData("contentTypes", "{\"ticket\":{\"displayName\":\"ticket\",\"fields\":5}}")]
     [InlineData("workflows", "{\"ticket-notify\":{\"triggerContentTypes\":[\"ticket\"],\"triggerEvents\":[\"Created\"],\"actions\":[{\"type\":\"Nope\",\"parameters\":{}}]}}")]
@@ -203,7 +206,7 @@ public class ConfigTestRouteRulesTests
         plan.StatusCode.Should().Be(HttpStatusCode.OK, "a plan answers 200 and lists what would fail");
         var reported = planBody.GetProperty("sections").EnumerateArray()
             .Where(s => s.GetProperty("section").GetString() == section)
-            .SelectMany(s => s.GetProperty("errors").EnumerateArray().Select(e => $"{section}: {e.GetString()}"))
+            .SelectMany(s => s.GetProperty("errors").EnumerateArray().Select(e => ConfigTestText.Clean($"{section}: {e.GetString()}", ConfigTestRunner.Shown)))
             .ToList();
         reported.Should().NotBeEmpty(planBody.ToString());
         apply.StatusCode.Should().Be(HttpStatusCode.BadRequest, "an apply of the same document is refused");

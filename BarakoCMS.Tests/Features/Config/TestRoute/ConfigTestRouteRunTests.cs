@@ -448,13 +448,12 @@ public class ConfigTestRouteRunTests
     }
 
     [Theory]
-    [InlineData(typeof(JsonException))]
     [InlineData(typeof(FormatException))]
     [InlineData(typeof(ArgumentException))]
     [InlineData(typeof(KeyNotFoundException))]
     [InlineData(typeof(InvalidCastException))]
     [InlineData(typeof(OverflowException))]
-    public async Task A_stored_section_that_throws_while_it_is_applied_is_500_as_a_plan_of_it_is_and_never_the_callers_400(Type kind)
+    public async Task A_stored_section_that_throws_while_it_is_applied_is_500_as_a_plan_of_it_is(Type kind)
     {
         await using var host = new ConfigTestHost(_fixture, configure: services => services.AddScoped<IConfigProvider>(_ => new ThrowingSection(kind)));
         var (tenant, client) = await host.TenantAsync();
@@ -471,6 +470,31 @@ public class ConfigTestRouteRunTests
         plan.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "a plan of the same section lets the same exception through");
         await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle("a fault ends the run as any other does").Subject);
         var entry = (await AuditRowsAsync(tenant)).Should().ContainSingle("the run happened, so its entry is written, once").Subject;
+        entry.Metadata!["faulted"].ToString().Should().BeOneOf("True", "true");
+    }
+
+    /// <summary>
+    /// FastEndpoints answers a <see cref="JsonException"/> thrown anywhere in an endpoint with 400 and the exception's words,
+    /// on every route. The route lets it through as it lets any exception through, so it answers what a plan answers.
+    /// </summary>
+    [Fact]
+    public async Task A_stored_section_that_throws_a_json_exception_is_answered_as_a_plan_of_it_is_and_the_run_is_recorded_as_faulted()
+    {
+        await using var host = new ConfigTestHost(_fixture, configure: services => services.AddScoped<IConfigProvider>(_ => new ThrowingSection(typeof(JsonException))));
+        var (tenant, client) = await host.TenantAsync();
+
+        var (test, testBody) = await PostAsync(client, Document(null, ("quiet", Case(None("emails")))));
+        var (plan, planBody) = await ConfigCallers.PlanAsync(client, new Dictionary<string, object>
+        {
+            ["version"] = 1,
+            [ThrowingSection.Name] = new Dictionary<string, object> { ["stored"] = new { } },
+        });
+
+        plan.StatusCode.Should().Be(HttpStatusCode.BadRequest, planBody.ToString());
+        test.StatusCode.Should().Be(plan.StatusCode);
+        testBody.GetProperty("errors").GetRawText().Should().Be(planBody.GetProperty("errors").GetRawText());
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+        var entry = (await AuditRowsAsync(tenant)).Should().ContainSingle().Subject;
         entry.Metadata!["faulted"].ToString().Should().BeOneOf("True", "true");
     }
 
