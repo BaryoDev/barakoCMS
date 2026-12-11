@@ -41,7 +41,7 @@ public class ConfigTestRouteTests
         var document = Document(
             Flows(
                 Mail("ops@example.test", "New ticket"),
-                Step("Sms", new() { ["To"] = "+15550001", ["Message"] = "A ticket came in" }),
+                Step("SMS", new() { ["To"] = "+15550001", ["Message"] = "A ticket came in" }),
                 Step("Webhook", new() { ["Url"] = "https://hooks.example.test/in" })),
             ("notifies", Case(new
             {

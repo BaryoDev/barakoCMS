@@ -10,6 +10,8 @@ using BarakoCMS.Tests.Features.Capture;
 using BarakoCMS.Tests.Features.Tenants;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -33,6 +35,49 @@ internal sealed class Probes
 
     /// <summary>The gate action ends when this is set.</summary>
     public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>One count for each call to the route whose request has ended on the server, a cancelled one included.</summary>
+    public SemaphoreSlim Finished { get; } = new(0);
+}
+
+/// <summary>Counts the end of each request to the route on the server, so a test can wait for work that goes on after its client has gone.</summary>
+internal sealed class CompletionFilter(Probes probes) : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use(async (context, run) =>
+        {
+            try
+            {
+                await run();
+            }
+            finally
+            {
+                if (context.Request.Path == "/api/config/test")
+                {
+                    probes.Finished.Release();
+                }
+            }
+        });
+        next(app);
+    };
+}
+
+/// <summary>An action that always fails and never retries, so a run ends Failed with a reason a test can read.</summary>
+internal sealed class FailAction : IWorkflowAction
+{
+    public const string Name = "TestFail";
+
+    public const string Reason = "The test step failed on purpose.";
+
+    public string Type => Name;
+
+    public bool HonoursIdempotencyKey => true;
+
+    public bool SafeInConfigTest => true;
+
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+        Task.FromResult(WorkflowActionResult.PermanentFailure(Reason));
 }
 
 /// <summary>An action that waits for <see cref="Probes.Release"/>, so a test can hold a run open without a sleep.</summary>
@@ -166,6 +211,8 @@ internal sealed class ConfigTestHost : IAsyncDisposable
                 services.AddScoped<IWorkflowAction, GateAction>();
                 services.AddScoped<IWorkflowAction, StallAction>();
                 services.AddScoped<IWorkflowAction, UnsafeAction>();
+                services.AddScoped<IWorkflowAction, FailAction>();
+                services.AddSingleton<IStartupFilter, CompletionFilter>();
                 OutboundCaptureSwap.Add(services);
             });
         });
@@ -219,6 +266,14 @@ internal sealed class ConfigTestHost : IAsyncDisposable
         actions,
     };
 
+    /// <summary>A workflow section entry for entries of <paramref name="type"/>, as <see cref="Workflow"/> does for tickets.</summary>
+    public static object WorkflowFor(string type, params object[] actions) => new
+    {
+        triggerContentTypes = new[] { type },
+        triggerEvents = new[] { "Created" },
+        actions,
+    };
+
     public static object Mail(string to, string subject, string body = "Hello") =>
         new { type = "Email", parameters = new Dictionary<string, string> { ["To"] = to, ["Subject"] = subject, ["Body"] = body } };
 
@@ -230,6 +285,20 @@ internal sealed class ConfigTestHost : IAsyncDisposable
     {
         ["when"] = new { @event = "save", entry = "t1", type = "ticket", data = new { Title = "A" } },
         ["expect"] = expect,
+    };
+
+    /// <summary>A case that saves a new entry of <paramref name="type"/> with this title and expects what is given.</summary>
+    public static Dictionary<string, object> CaseFor(string type, string title, object expect) => new()
+    {
+        ["when"] = new { @event = "save", entry = "e1", type, data = new { Title = title } },
+        ["expect"] = expect,
+    };
+
+    /// <summary>The ticket type of <see cref="TenantAsync"/> as a document, for a run that is given no tenant configuration.</summary>
+    public static object TicketType() => new
+    {
+        displayName = "ticket",
+        fields = new[] { new { name = "Title", displayName = "Title", type = "string" } },
     };
 
     public static Dictionary<string, object> Document(object? workflows, params (string Key, object Body)[] cases)

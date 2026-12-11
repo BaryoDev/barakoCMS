@@ -49,10 +49,12 @@ public class ConfigTestRouteRulesTests
         var (_, client) = await host.TenantAsync();
 
         var (test, _) = await PostAsync(client, Quiet());
+        var notAnObject = await client.PostAsJsonAsync("/api/config/test", new { document = "nope" }, Ct);
         var (plan, _) = await ConfigCallers.PlanAsync(client, new { version = 1 });
         var (export, _) = await ConfigCallers.ExportAsync(client);
 
         test.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        notAnObject.StatusCode.Should().Be(HttpStatusCode.NotFound, "a route that is off answers 404 before the body is judged");
         plan.StatusCode.Should().Be(HttpStatusCode.OK);
         export.StatusCode.Should().Be(HttpStatusCode.OK);
         host.Slugs.Should().BeEmpty("a disabled route makes no scratch tenant");
@@ -79,11 +81,13 @@ public class ConfigTestRouteRulesTests
         var with = await HoldingAsync(host, tenant, SystemCapabilities.ManageConfig, SystemCapabilities.ManageContentTypes, SystemCapabilities.RunWorkflows);
 
         var (refused, refusedBody) = await PostAsync(without, Quiet());
-        var (allowed, allowedBody) = await PostAsync(with, Quiet());
 
         refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         refusedBody.GetProperty("refusals").EnumerateArray().Select(r => r.GetString()).Should().Contain(r => r!.Contains("run_workflows"));
         host.Slugs.Should().BeEmpty("a refused call makes no scratch tenant");
+
+        var (allowed, allowedBody) = await PostAsync(with, Quiet());
+
         allowed.StatusCode.Should().Be(HttpStatusCode.OK, allowedBody.ToString());
         allowedBody.GetProperty("notes").EnumerateArray().Select(n => n.GetString())
             .Should().Contain(n => n!.StartsWith("workflows:") && n.Contains("cannot read"), "a section the caller cannot read is left out and said so");
@@ -199,6 +203,7 @@ public class ConfigTestRouteRulesTests
         twoBody.GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("key").GetString()).Should().Equal(["case-a", "case-c"], "only narrows the run");
         unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         unknownBody.GetProperty("errors").EnumerateArray().Select(e => e.GetString()).Should().Contain(e => e!.Contains("case-z"));
+        host.Slugs.Should().HaveCount(1, "only the call that ran made a scratch tenant, and the two that were refused made none");
     }
 
     [Fact]
@@ -260,6 +265,29 @@ public class ConfigTestRouteRulesTests
         firstBody.GetProperty("passed").GetBoolean().Should().BeTrue(firstBody.ToString());
         var (again, _) = await PostAsync(client, Quiet());
         again.StatusCode.Should().Be(HttpStatusCode.OK, "the place is free again once the first run ends");
+    }
+
+    [Fact]
+    public async Task A_call_refused_for_its_cases_is_400_while_the_place_is_taken_and_takes_no_place_of_its_own()
+    {
+        await using var host = NewHost(("Config:Tests:MaxRunning", "1"), ("Config:Tests:MaxCasesPerRun", "1"));
+        var (_, client) = await host.TenantAsync();
+        var held = Document(Flows(Step(GateAction.Name)), ("held", Case(new { runs = new[] { new { workflow = Flow, status = "Succeeded" } } })));
+        var two = Document(null, ("case-a", Case(new { none = new[] { "emails" } })), ("case-b", Case(new { none = new[] { "emails" } })));
+
+        var first = PostAsync(client, held);
+        await host.Probes.Entered.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        var (tooMany, tooManyBody) = await PostAsync(client, two);
+        var (unknown, unknownBody) = await PostAsync(client, held, only: ["nothing-here"]);
+        host.Probes.Release.SetResult();
+        var (firstResponse, firstBody) = await first;
+
+        tooMany.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the cases are judged before a place is asked for, so the taken place is not what answers");
+        tooManyBody.GetProperty("errors").EnumerateArray().Select(e => e.GetString()).Should().Contain(e => e!.Contains("2 cases"));
+        unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        unknownBody.GetProperty("errors").EnumerateArray().Select(e => e.GetString()).Should().Contain(e => e!.Contains("nothing-here"));
+        firstResponse.StatusCode.Should().Be(HttpStatusCode.OK, firstBody.ToString());
+        host.Slugs.Should().ContainSingle("only the held run made a scratch tenant");
     }
 
     [Fact]
