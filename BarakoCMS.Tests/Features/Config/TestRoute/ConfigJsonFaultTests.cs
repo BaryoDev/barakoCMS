@@ -66,6 +66,7 @@ public class ConfigJsonFaultTests
         var errors = JsonDocument.Parse(text).RootElement.GetProperty("errors").EnumerateArray().ToList();
         errors.Should().ContainSingle();
         errors[0].GetProperty("reason").GetString().Should().Be(JsonFaultAnswer.Sentence);
+        errors[0].GetProperty("name").GetString().Should().BeEquivalentTo("GeneralErrors", "the name FastEndpoints gives an error with no field");
 
         var logged = host.Logs.Lines.Where(l => l.Category == typeof(JsonFaultAnswer).FullName).ToList();
         logged.Should().ContainSingle("the fault is logged once");

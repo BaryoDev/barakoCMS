@@ -67,6 +67,7 @@ public class JsonFaultAnswerTests
     [Fact]
     public void The_sentence_is_one_sentence_with_no_detail_of_an_exception()
     {
+        JsonFaultAnswer.Sentence.Should().Be("The server could not read data it holds to answer this request.");
         JsonFaultAnswer.Sentence.Should().EndWith(".").And.NotContain("Path").And.NotContain("Line").And.NotContain("Exception");
     }
 }
