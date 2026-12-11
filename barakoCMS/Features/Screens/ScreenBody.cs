@@ -1,3 +1,5 @@
+using FastEndpoints;
+
 namespace barakoCMS.Features.Screens;
 
 /// <summary>What a save of a screen carries, apart from its slug (the create takes it in the body, the update in the route).</summary>
@@ -18,10 +20,14 @@ internal class ScreenBody
     /// <summary>Up to 10 actions, each a lifecycle transition or a workflow that exists.</summary>
     public List<ScreenActionBody> Actions { get; set; } = [];
 
-    /// <summary>A dashboard's tiles, 1 to 12. A list or form names none.</summary>
+    /// <summary>A dashboard's tiles, 1 to 12. A list or form names none, and one it sends is not read.</summary>
+    /// <remarks>Read from the JSON body only: a query string or form field of this name was never bound and still is not.</remarks>
+    [DontBind(Source.All)]
     public List<ScreenTileBody>? Tiles { get; set; }
 
-    /// <summary>A dashboard's date parameters, up to 8. A list or form names none.</summary>
+    /// <summary>A dashboard's date parameters, up to 8. A list or form names none, and one it sends is not read.</summary>
+    /// <remarks>Read from the JSON body only, as <see cref="Tiles"/> is.</remarks>
+    [DontBind(Source.All)]
     public List<ScreenParameterBody>? Parameters { get; set; }
 
     /// <summary>

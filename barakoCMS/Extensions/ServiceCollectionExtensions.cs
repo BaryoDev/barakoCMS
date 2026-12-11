@@ -2840,6 +2840,11 @@ public static class ServiceCollectionExtensions
             // change. Reading still accepts a number, so an existing caller keeps working.
             c.Serializer.Options.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
 
+            // A screen save body's tiles and parameters never fail the binding: a list or form saved before dashboards
+            // could carry either member in any shape, and it was skipped. The config reader keeps its own strict options.
+            c.Serializer.Options.Converters.Add(new barakoCMS.Features.Screens.ScreenBodyListConverter<barakoCMS.Features.Screens.ScreenTileBody>());
+            c.Serializer.Options.Converters.Add(new barakoCMS.Features.Screens.ScreenBodyListConverter<barakoCMS.Features.Screens.ScreenParameterBody>());
+
             c.Serializer.RequestDeserializer =
                 barakoCMS.Infrastructure.Serialization.BodilessRequestDeserializer.Create(c.Serializer.Options);
 

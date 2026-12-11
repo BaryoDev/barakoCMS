@@ -89,7 +89,7 @@ internal static partial class ScreenTileShape
     {
         if (tile is null)
         {
-            errors.Add(("tiles", "A tile must be an object."));
+            errors.Add(("tiles", "Each tile must be an object whose members have the types a tile takes."));
             return;
         }
 
@@ -268,7 +268,7 @@ internal static partial class ScreenTileShape
     {
         if (parameter is null)
         {
-            return "A parameter must be an object.";
+            return "Each parameter must be an object whose members have the types a parameter takes.";
         }
 
         if (parameter.Name is null || !ParameterNamePattern().IsMatch(parameter.Name))
