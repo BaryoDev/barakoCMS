@@ -147,8 +147,8 @@ that tenant answers 400 naming it.
 A write conflict while the test tenant is filled answers 400 with the engine's text that another write got there
 first. Trying again is the fix.
 
-An exception is a 500, as on a plan or an apply. The one exception is a `JsonException`: FastEndpoints answers it 400
-with its message on every route, a plan and an apply included, and this route answers it the same way.
+An exception is a 500, as on a plan or an apply. The one exception is a `JsonException`, which this route answers
+400, as a plan or an apply does.
 
 | Status | When |
 |---|---|

@@ -530,8 +530,8 @@ public class ConfigTestRouteRunTests
     }
 
     /// <summary>
-    /// FastEndpoints answers a <see cref="JsonException"/> thrown anywhere in an endpoint with 400 and the exception's words,
-    /// on every route. The route lets it through as it lets any exception through, so it answers what a plan answers.
+    /// A <see cref="JsonException"/> is answered 400 on a plan and on an apply. The route lets it through as it lets
+    /// any exception through, so it answers what a plan answers.
     /// </summary>
     [Fact]
     public async Task A_stored_section_that_throws_a_json_exception_is_answered_as_a_plan_of_it_is_and_the_run_is_recorded_as_faulted()
