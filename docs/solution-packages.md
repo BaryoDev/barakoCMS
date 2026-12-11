@@ -70,12 +70,12 @@ own routes ask for, as for `apply`. They are in the Config group of the OpenAPI 
 
 | Route | What it does |
 | --- | --- |
-| `POST /api/config/packages/plan` | Reads the file, checks it, and answers the plan, the file's hash and the state. Writes nothing. |
+| `POST /api/config/packages/plan` | Reads the file, checks it, and answers the plan, the file's hash and the state. For another version of the package the tenant runs, it also answers an `upgrade` block ([below](#planning-an-upgrade)). Writes nothing. |
 | `POST /api/config/packages/install` | Applies the file and records the package. |
 | `GET /api/config/packages` | The package the tenant runs, or `{ "installed": null }`. `hasBaseline` says whether the installed file is kept. |
 | `DELETE /api/config/packages` | Forgets the record and the file kept with it. The configuration the package applied stays. Answers 204 even when there was nothing to forget. |
 
-Plan and install take `{ "document": { ... } }`. Install also takes `expectHash`, which is required:
+Plan and install take `{ "document": { ... } }`. Plan also takes an optional `from`, the file of the version the tenant runs, for [planning an upgrade](#planning-an-upgrade) when the record keeps no file. Install also takes `expectHash`, which is required:
 the 64 hex characters of the hash the plan returned. A missing or malformed one is a 400. One that does
 not match the file is a 409, and nothing is applied, so the plan you read is the file that runs.
 `allowDestructive` is not accepted. A plan that would remove something answers 409 with the plan, and
@@ -100,7 +100,7 @@ The answer is the plan the config routes give, with the package beside it:
 | --- | --- | --- |
 | `none` | The tenant has no record. | Applies and records. |
 | `same` | The same package, version and hash. | 200, nothing applied, nothing written. |
-| `other-version` | The same package, another version. | 409. Upgrading is not supported yet. |
+| `other-version` | The same package, another version. | 409. Upgrading is not supported yet. A plan answers the `upgrade` block. |
 | `other-content` | The same version with another hash. | 409. |
 | `other-package` | Another package. | 409. A tenant runs one. |
 
@@ -140,8 +140,9 @@ A plan writes nothing.
 
 One record per tenant: the name, version, title, hash, what the header required, the core version at
 install, the sections the file held, when, and by whom. It is a label, not a lock. Editing the
-configuration afterwards does not change it, and the plan of a later install does not detect the edit.
-A tenant erase deletes it with the rest of the tenant.
+configuration afterwards does not change it. A plan of another version [does detect the edit](#planning-an-upgrade),
+by comparing what the tenant holds with the file that was installed. A tenant erase deletes the record with the rest
+of the tenant.
 
 ## The installed file
 
@@ -171,8 +172,106 @@ An existing database needs `migrations/6.0.0/tenant-packages.sql` and
 `rollback-tenant-package-files.sql`) keep the tables, since nothing a host reads is lost: the
 configuration stays and only the label and the kept file go.
 
+## Planning an upgrade
+
+Install of another version of the package is still refused with 409, and its message is unchanged:
+upgrading is not supported yet. That stays so until the install side of upgrades ships. What exists now
+is the plan, so a reviewer can see what an upgrade would do.
+
+`POST /api/config/packages/plan` with a file whose name is the installed package and whose version is
+another one (state `other-version`) answers the plan as before, plus an `upgrade` block. Nothing is
+written: every engine run is rolled back, no document is stored and no audit entry is added.
+
+The upgrade is worked out from three things: the file the tenant installed (A), the file in the request
+(B) and what the tenant holds now. A plan of A against the tenant says which of A's documents the tenant
+changed or removed since install. B is compared with A, key by key. The engine is then asked to plan an
+effective document: B where B differs from A and the tenant did not touch the document, and the tenant's
+own document everywhere else, so the plan does not undo an edit or delete something the package never
+had. `plan` is the engine's plan of that document. Where B changes a document the tenant also changed,
+the plan keeps the tenant's version and the item says a resolution is needed. The plan never picks for
+you.
+
+```json
+{
+  "package": { "name": "blog-starter", "version": "1.1.0", "hash": "...", "state": "other-version" },
+  "plan": { "applied": false, "sections": [ ] },
+  "upgrade": {
+    "fromVersion": "1.0.0",
+    "fromHash": "...",
+    "toVersion": "1.1.0",
+    "direction": "upgrade",
+    "baseline": "recorded",
+    "token": "...",
+    "items": [
+      { "section": "contentTypes", "key": "post", "change": "changed", "changedSinceInstall": true,
+        "outcome": "needs-resolution", "needsResolution": true,
+        "summary": "The package changes 'post', and it was changed here since install. Keep it or replace it.",
+        "details": ["To match 1.0.0 again: change content type 'post'", "field 'notes' is removed, with the values entries hold in it"] }
+    ],
+    "kept": { "workflows": 3, "connectors": 0 },
+    "notes": [ "The title is 'Blog starter' in 1.0.0 and 'Blog' in 1.1.0. Check this is the same package." ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `fromVersion`, `fromHash` | The version and hash of the tenant's record. |
+| `toVersion` | The version of the file in the request. |
+| `direction` | `upgrade` or `downgrade`, by semver order of the two versions. A downgrade is planned in full, so a reviewer sees what it would change. |
+| `baseline` | Where A came from: `recorded` (the file kept at install), `supplied` (the `from` field), or `missing`. |
+| `token` | SHA-256 over the changes of the plan (section, key, kind, summary, details, and the section's errors, not its notes), the items, and both hashes. It is the same for two plans of an unchanged tenant and file, and it changes when any of those does. Absent when the baseline is missing. |
+| `items` | Only the keys that change something or need a decision, never more than the two files name. |
+| `kept` | Per section the file carries, how many documents the tenant holds that no item lists: its own, and ones the package does not change. |
+| `notes` | What is worth knowing and is not an item: a title or description that differs, a section the new file leaves out (it is not touched), a section that could not be compared, and a change the plan holds for a document neither file names. |
+
+Each item says how B differs from A for the key (`change`: `added`, `changed` or `removed`), whether the
+tenant's document is no longer what A made (`changedSinceInstall`, true for a document the tenant edited
+or removed, and for one B adds that the tenant already holds), and what happens (`outcome`):
+
+| Outcome | When |
+| --- | --- |
+| `created` | B adds the key and the tenant does not hold it. |
+| `changed` | B changes the key and the tenant did not touch it. |
+| `removed` | B drops the key, the tenant did not touch it, and the section deletes what its file leaves out (workflows, connectors, permission rules, test cases). The plan holds the removal as a destructive change. |
+| `orphaned` | B drops the key from a section that never removes anything (content types, roles, numbering rules, site settings). It stays. |
+| `needs-resolution` | The tenant changed a document B also changes, B drops one the tenant changed, or B adds one the tenant already holds with other content. The plan keeps the tenant's version. |
+
+A key B leaves as A had it is not listed. A key the tenant removed that B drops is not listed either.
+If the tenant holds a document exactly as B adds it, nothing is listed.
+
+### The installed file
+
+- `recorded`: the record keeps the file it installed, and its text hashes to the record's hash.
+- `supplied`: the record keeps no file (it was installed before files were kept, or a stored file is not
+  the record's), and the request carries it in `from`. `from` counts against the 2 MiB package limit, is
+  read by the code that reads `document`, and its hash has to be the hash the record holds, or the
+  answer is 400. A tenant cannot supply another tenant's file for this reason.
+- `missing`: neither. The answer is 200 with the plain diff of the file against what is stored, as before,
+  `baseline: "missing"`, no items, and no token. Supply the file of the installed version in `from`.
+
+`from` is refused with 400 when the record keeps its file (leave it out), and when the state is not
+`other-version`. A section the installed file names and this server does not know any more (its module is
+off) is left out of the comparison, and a note says so.
+
+### What a caller needs
+
+The plan reads each section A or B names, so the caller needs the read capability of each, or the answer
+is 403 and says which. The file in the request is held to what an install holds it to: an unmet
+`requires` or a role or rule that names a platform role is 400. That check is on the keys of the file in
+the request, and not on the tenant's own documents the plan hands back to the engine. A rule the tenant
+holds on a platform role is kept and does not stop the plan.
+
+### What a plan cannot tell
+
+A reviewer who sees `needs-resolution` decides outside the plan today: nothing can resolve it until the
+install side ships. A document a section cannot export (two workflows under one name) cannot be handed
+back to the engine, so the plan would remove it, and a note says so. A plan of the installed file that
+cannot be read (an error or a conflict in a section) makes every document of that section count as
+changed. The plan cannot say who changed a document, or when.
+
 ## Not in this version
 
-Upgrading from one version to the next, a plan between two versions, detecting a tenant's edits,
+Installing an upgrade (resolutions, consent to destructive changes, the token taken back by install),
 steps that write data, a directory of packages, licensing and a YAML form on the server. The command
 line reads YAML and sends JSON.

@@ -12,9 +12,7 @@ namespace barakoCMS.Features.Config.Packages.Plan;
 /// <remarks>
 /// Gated as <c>POST /api/config/plan</c> is, and answers with the same plan, under <c>plan</c>, next
 /// to the file's name, version and <c>hash</c>. The hash is what <c>install</c> takes as
-/// <c>expectHash</c>. For another version of the package the tenant runs, the answer also holds an
-/// <c>upgrade</c> block: how the file differs from the installed one and what the tenant changed
-/// since. Install of another version is still refused.
+/// <c>expectHash</c>.
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal sealed class Endpoint(PackageInstaller installer) : Endpoint<Request, PackageRunResponse>

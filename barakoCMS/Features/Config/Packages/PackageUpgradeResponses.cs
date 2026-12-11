@@ -44,7 +44,7 @@ internal sealed class UpgradeItem
 
     public string Key { get; set; } = string.Empty;
 
-    /// <summary>How the new file differs from the installed one for this key: <c>added</c>, <c>changed</c>, <c>removed</c> or <c>unchanged</c>.</summary>
+    /// <summary>How the new file differs from the installed one for this key: <c>added</c>, <c>changed</c> or <c>removed</c>. A key it does not differ for is not listed.</summary>
     public string Change { get; set; } = string.Empty;
 
     /// <summary>The tenant's document is not what the installed file made, or the tenant removed it.</summary>
