@@ -423,6 +423,26 @@ public class OutboundCaptureSwapTests
     }
 
     [Fact]
+    public void A_singleton_seam_registered_by_type_or_by_factory_keeps_its_registration_and_gets_no_keyed_copy()
+    {
+        var shared = new CountingSms();
+        var byType = new ServiceCollection();
+        byType.AddSingleton<ISmsService, CountingSms>();
+        var byFactory = new ServiceCollection();
+        byFactory.AddSingleton<ISmsService>(_ => shared);
+
+        foreach (var services in new[] { byType, byFactory })
+        {
+            var registered = services.Single(d => d.ServiceType == typeof(ISmsService));
+
+            OutboundCaptureSwap.Add(services);
+
+            services.Where(d => d.ServiceType == typeof(ISmsService)).Should().ContainSingle().Which.Should().BeSameAs(registered, "a singleton cannot see its scope, so the swap leaves the registration as it was");
+            services.Should().NotContain(d => d.IsKeyedService && d.ServiceType == typeof(ISmsService), "nothing is moved under the private key");
+        }
+    }
+
+    [Fact]
     public async Task A_registration_made_after_the_swap_wins_and_adding_the_swap_again_wraps_it()
     {
         var module = new CountingSms();
