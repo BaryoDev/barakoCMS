@@ -33,12 +33,13 @@ internal sealed record ConfigTestOptions(int MaxCasesStored, int MaxEntriesPerCa
             : throw new InvalidOperationException($"{key} is {value}, and it has to be a whole number from 1 to {ceiling}.");
 }
 
-/// <summary>Refuses to start a host whose test case bounds are out of range.</summary>
+/// <summary>Refuses to start a host whose test case or test route bounds are out of range.</summary>
 internal sealed class ConfigTestOptionsCheck(IConfiguration configuration) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _ = ConfigTestOptions.From(configuration);
+        _ = Test.ConfigTestRouteOptions.From(configuration);
         return Task.CompletedTask;
     }
 

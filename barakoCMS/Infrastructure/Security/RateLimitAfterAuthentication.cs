@@ -23,7 +23,8 @@ namespace barakoCMS.Infrastructure.Security;
 /// </para>
 /// <para>
 /// It also counts the built-in policies partitioned by user, which exist whatever is configured:
-/// the email template preview (<see cref="RateLimitSetup.EmailPreviewPolicy"/>).
+/// the email template preview (<see cref="RateLimitSetup.EmailPreviewPolicy"/>) and the configuration test
+/// (<see cref="RateLimitSetup.ConfigTestPolicy"/>).
 /// </para>
 /// </remarks>
 internal sealed class RateLimitAfterAuthentication
@@ -49,6 +50,8 @@ internal sealed class RateLimitAfterAuthentication
         // A configured policy cannot take a built-in name, so this replaces nothing.
         _policies[RateLimitSetup.EmailPreviewPolicy] = new NamedRateLimit(
             RateLimitSetup.EmailPreviewPolicy, RateLimitSetup.EmailPreview, RateLimitPartitionBy.User);
+        _policies[RateLimitSetup.ConfigTestPolicy] = new NamedRateLimit(
+            RateLimitSetup.ConfigTestPolicy, RateLimitSetup.ConfigTest, RateLimitPartitionBy.User);
 
         var limiter = PartitionedRateLimiter.Create<Bucket, string>(bucket =>
             RateLimitPartition.GetFixedWindowLimiter(bucket.Key, _ => RateLimitSetup.Options(bucket.Window)));

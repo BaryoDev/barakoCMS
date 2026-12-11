@@ -118,6 +118,7 @@ internal static class RateLimitSetup
     public const string TlsAskPolicy = "tls-ask";
     public const string EmailPreviewPolicy = "email-preview";
     public const string DomainVerifyPolicy = "domain-verify";
+    public const string ConfigTestPolicy = "config-test";
 
     /// <summary>The by-host lookup. Not configurable, like <c>tls-ask</c>.</summary>
     public const string ByHostPolicy = "by-host";
@@ -153,6 +154,7 @@ internal static class RateLimitSetup
         [TlsAskPolicy] = null,
         [EmailPreviewPolicy] = null,
         [DomainVerifyPolicy] = null,
+        [ConfigTestPolicy] = null,
         [ByHostPolicy] = null,
         [WorkflowCallbackPolicy] = null,
     };
@@ -213,6 +215,12 @@ internal static class RateLimitSetup
     /// authenticated, so the user is the caller, and one office behind one address is not one bucket.
     /// </summary>
     public static readonly RateLimitWindow EmailPreview = new(30, 60, 0);
+
+    /// <summary>
+    /// Fixed, per signed-in user. A configuration test makes a scratch tenant, writes a case's entries and runs its
+    /// workflows, so it is held far under the global limit: 6 calls a minute for each user.
+    /// </summary>
+    public static readonly RateLimitWindow ConfigTest = new(6, 60, 0);
 
     /// <summary>
     /// Fixed, per client address. Each run of the domain check is two DNS lookups made on the caller's
@@ -319,6 +327,7 @@ internal static class RateLimitSetup
 
         // Counted per user, after authentication, by RateLimitAfterAuthentication.
         options.AddPolicy(EmailPreviewPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
+        options.AddPolicy(ConfigTestPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
 
         options.AddPolicy(DeliveryPolicy, context => DeliveryPartition(context, settings.Delivery, rendererKeyHash));
 
