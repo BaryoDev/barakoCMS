@@ -98,8 +98,10 @@ instead of rows of a content type. It has 1 to 12 tiles and up to 8 date paramet
 - A dashboard names no `contentType`, `fields` or `actions`. Each is refused by name. A list or form sent to
   `POST` or `PUT` with `tiles` or `parameters` is saved and answered as it always was, whatever the JSON of the
   member, and nothing of them is stored: its row holds the same members as before. Both are read from the JSON
-  body only, never from the query string. On a dashboard, a value that is not an array of objects whose members
-  have their types is refused (`Each tile must be an object whose members have the types a tile takes.`). In a
+  body only, never from the query string or a form field. On a dashboard, a value that is not an array of objects
+  of at most 16 KB of JSON whose members have their types is refused (`Each tile must be an object of at most 16 KB
+  of JSON whose members have the types a tile takes.`). The route reads at most one item past each limit (13 tiles,
+  9 parameters) and steps over the rest without reading them, so a longer array is refused as too many. In a
   config document a list or form that carries either, other than null or an empty array, is still refused and the
   member named (`tiles: a screen has no such property.` for an array of tiles).
 - A tile has a `name` (a slug, unique in the dashboard), a `kind`, a plain `title` and the `query` slug of a

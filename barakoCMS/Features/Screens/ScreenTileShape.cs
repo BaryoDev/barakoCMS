@@ -14,6 +14,12 @@ internal static partial class ScreenTileShape
 {
     private const string PlainRule = "1 to 60 characters with no control or format characters";
 
+    public static readonly string TileShapeMessage =
+        $"Each tile must be an object of at most {ScreenLimits.BodyItemBytes / 1024} KB of JSON whose members have the types a tile takes.";
+
+    public static readonly string ParameterShapeMessage =
+        $"Each parameter must be an object of at most {ScreenLimits.BodyItemBytes / 1024} KB of JSON whose members have the types a parameter takes.";
+
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]{0,63}\z", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex AliasPattern();
 
@@ -89,7 +95,7 @@ internal static partial class ScreenTileShape
     {
         if (tile is null)
         {
-            errors.Add(("tiles", "Each tile must be an object whose members have the types a tile takes."));
+            errors.Add(("tiles", TileShapeMessage));
             return;
         }
 
@@ -268,7 +274,7 @@ internal static partial class ScreenTileShape
     {
         if (parameter is null)
         {
-            return "Each parameter must be an object whose members have the types a parameter takes.";
+            return ParameterShapeMessage;
         }
 
         if (parameter.Name is null || !ParameterNamePattern().IsMatch(parameter.Name))

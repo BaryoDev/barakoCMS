@@ -2842,8 +2842,10 @@ public static class ServiceCollectionExtensions
 
             // A screen save body's tiles and parameters never fail the binding: a list or form saved before dashboards
             // could carry either member in any shape, and it was skipped. The config reader keeps its own strict options.
-            c.Serializer.Options.Converters.Add(new barakoCMS.Features.Screens.ScreenBodyListConverter<barakoCMS.Features.Screens.ScreenTileBody>());
-            c.Serializer.Options.Converters.Add(new barakoCMS.Features.Screens.ScreenBodyListConverter<barakoCMS.Features.Screens.ScreenParameterBody>());
+            foreach (var converter in barakoCMS.Features.Screens.ScreenBodyListConverter.All)
+            {
+                c.Serializer.Options.Converters.Add(converter);
+            }
 
             c.Serializer.RequestDeserializer =
                 barakoCMS.Infrastructure.Serialization.BodilessRequestDeserializer.Create(c.Serializer.Options);

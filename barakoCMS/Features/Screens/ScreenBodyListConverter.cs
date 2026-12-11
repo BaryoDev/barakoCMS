@@ -10,21 +10,37 @@ namespace barakoCMS.Features.Screens;
 /// have their types, reads as null. A dashboard's shape check refuses a null item, and a list or form never reads them.
 /// </summary>
 /// <remarks>
-/// Registered on the HTTP serializer only, so the config reader keeps its strict reading and its refusal by name.
+/// <para>Registered on the HTTP serializer only (<c>ScreenBodyListConverter.All</c>), so the config reader keeps its strict reading and its refusal by name.</para>
+/// <para>
+/// What it builds is bounded, since it runs before any permission check and a list or form reads none of it: at most one
+/// item past the dashboard's limit, enough for the check to say there are too many, and an item only from an object of at
+/// most <see cref="ScreenLimits.BodyItemBytes"/> bytes of JSON. Everything else is stepped over without building anything.
+/// </para>
 /// </remarks>
-internal sealed class ScreenBodyListConverter<T> : JsonConverter<List<T>>
+internal sealed class ScreenBodyListConverter<T>(int limit) : JsonConverter<List<T>>
     where T : class
 {
     public override List<T>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        using var document = JsonDocument.ParseValue(ref reader);
-        var value = document.RootElement;
-        if (value.ValueKind != JsonValueKind.Array)
+        if (reader.TokenType != JsonTokenType.StartArray)
         {
+            reader.Skip();
             return [null!];
         }
 
-        return [.. value.EnumerateArray().Select(item => ItemOf(item, options))];
+        var items = new List<T>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (items.Count > limit)
+            {
+                reader.Skip();
+                continue;
+            }
+
+            items.Add(ItemOf(ref reader, options));
+        }
+
+        return items;
     }
 
     public override void Write(Utf8JsonWriter writer, List<T> value, JsonSerializerOptions options)
@@ -38,20 +54,32 @@ internal sealed class ScreenBodyListConverter<T> : JsonConverter<List<T>>
         writer.WriteEndArray();
     }
 
-    private static T ItemOf(JsonElement item, JsonSerializerOptions options)
+    private static T ItemOf(ref Utf8JsonReader reader, JsonSerializerOptions options)
     {
-        if (item.ValueKind != JsonValueKind.Object)
+        var item = reader;
+        reader.Skip();
+        if (item.TokenType != JsonTokenType.StartObject || reader.BytesConsumed - item.TokenStartIndex > ScreenLimits.BodyItemBytes)
         {
             return null!;
         }
 
         try
         {
-            return item.Deserialize<T>(options)!;
+            return JsonSerializer.Deserialize<T>(ref item, options)!;
         }
         catch (JsonException)
         {
             return null!;
         }
     }
+}
+
+/// <summary>The converters the HTTP serializer reads a screen save body's tiles and parameters with.</summary>
+internal static class ScreenBodyListConverter
+{
+    public static JsonConverter[] All =>
+    [
+        new ScreenBodyListConverter<ScreenTileBody>(ScreenLimits.TilesPerDashboard),
+        new ScreenBodyListConverter<ScreenParameterBody>(ScreenLimits.ParametersPerDashboard),
+    ];
 }

@@ -108,4 +108,10 @@ internal static class ScreenLimits
     public const int TilesPerDashboard = 12;
     public const int ParametersPerDashboard = barakoCMS.Modules.ModuleCatalogue.MaxScreenParameters;
     public const int SeriesPerChart = barakoCMS.Modules.ModuleCatalogue.MaxChartSeries;
+
+    /// <summary>
+    /// The most JSON a save body's tile or parameter is read from. The largest legal tile (8 series, every text at its
+    /// limit and written with escapes) is about half of it, so only a tile no check could take is refused by size.
+    /// </summary>
+    public const int BodyItemBytes = 16 * 1024;
 }
