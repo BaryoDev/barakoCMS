@@ -16,15 +16,15 @@ namespace barakoCMS.Features.Config.Test;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 404 when <c>Config:Tests:Enabled</c> is off, before the request is bound or anything about the body is judged. 400 when the document is not
-/// one, a section of it fails to apply, a case named in <c>only</c> is missing, or more cases would run than a call
-/// allows. The case checks run before a run is admitted, so a refused call takes no place and makes no scratch tenant.
-/// 403 when the caller lacks run_workflows or the capability a section of the document asks for. 409 when a test run for
-/// the tenant, or as many as the deployment allows, is going already. 503 when this server cannot promise the run is
-/// captured and cleaned. An exception of the server's own, while the configuration is applied or a case is set up, is
-/// logged in full by the host's handler and answers 500, as it does for a plan or an apply, after the audit entry of the
-/// run is written. A case that fails is a 200 with the failure in the answer, and one that needs something the test
-/// tenant lacks is reported not run.
+/// 404 when <c>Config:Tests:Enabled</c> is off, to a caller past the gate and the rate limit, before the request is bound.
+/// 400 when the document is not one, a section of it fails to apply, a case named in <c>only</c> is missing, or more
+/// cases would run than a call allows: the errors a plan of the document reports. The case checks run before a run is
+/// admitted, so a refused call takes no place and makes no scratch tenant. 403 when the caller lacks run_workflows or the
+/// capability a section of the document asks for. 409 when a test run for the tenant, or as many as the deployment
+/// allows, is going already. 503 when this server cannot promise the run is captured and cleaned. An exception while the
+/// configuration is applied or a case is set up is logged in full by the host's handler and answers 500, as it does for a
+/// plan or an apply, after the audit entry of the run is written. A case that fails is a 200 with the failure in the
+/// answer, and one that needs something the test tenant lacks is reported not run.
 /// </para>
 /// <para>
 /// The caller is ManageConfig at the gate. In the handler it also needs run_workflows, since the cases run the tenant's
@@ -120,8 +120,16 @@ internal sealed class Endpoint(
         if (outcome.Fault is { } fault)
         {
             // The run happened, so its entry is written, and the exception goes where a plan's or an apply's would: to the
-            // host's handler, which logs it in full and answers 500.
-            await RecordAsync(new Response(), userId, faulted: true);
+            // host's handler, which logs it in full and answers 500. An entry that cannot be written does not take its place.
+            try
+            {
+                await RecordAsync(new Response(), userId, faulted: true);
+            }
+            catch (Exception auditFault)
+            {
+                logger.LogError("The audit entry of a configuration test that faulted was not written: {ExceptionType}", auditFault.GetType().Name);
+            }
+
             ExceptionDispatchInfo.Capture(fault).Throw();
         }
 

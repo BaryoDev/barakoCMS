@@ -179,28 +179,17 @@ internal sealed class ConfigTestRunner(
     private sealed record Applied(IReadOnlyList<string> Errors, int Omitted);
 
     /// <summary>
-    /// Applies the overlay as the host. A document that does not apply is the caller's, and its reasons come back. So does
-    /// an exception of a kind a document can cause: a value in the wrong shape or form. Any other exception is a fault of
-    /// the server or of what the tenant stores, and is left to reach the caller of this method.
+    /// Applies the overlay as the host. A document that does not apply comes back with the reasons a plan of it gives.
+    /// An exception is not caught here: as on a plan or an apply, it is a fault of the server, whatever threw it.
     /// </summary>
     private async Task<Applied> ApplyAsync(ScratchScope scope, JsonElement overlay, CancellationToken ct)
     {
-        ConfigRunResult applied;
-        try
+        if (BeforeOverlay is { } before)
         {
-            if (BeforeOverlay is { } before)
-            {
-                await before(scope, ct);
-            }
-
-            applied = await scope.Services.GetRequiredService<ConfigEngine>().ApplyOverlayAsync(overlay, ct);
-        }
-        catch (Exception ex) when (IsFromDocument(ex))
-        {
-            logger.LogWarning("Applying the configuration of a test failed on the document with {ExceptionType}", ex.GetType().Name);
-            return new Applied([$"The configuration could not be applied in a test run: the document made the server fail with {ex.GetType().Name}."], 0);
+            await before(scope, ct);
         }
 
+        var applied = await scope.Services.GetRequiredService<ConfigEngine>().ApplyOverlayAsync(overlay, ct);
         if (applied.StatusCode == 200 && applied.Response.Applied)
         {
             return new Applied([], 0);
@@ -215,10 +204,6 @@ internal sealed class ConfigTestRunner(
             ? new Applied(["The configuration could not be applied in a test run."], 0)
             : new Applied([.. reasons.Take(ConfigTestChoice.MaxErrors)], Math.Max(0, reasons.Count - ConfigTestChoice.MaxErrors));
     }
-
-    /// <summary>Whether the exception is of a kind a value in the caller's document makes: the wrong shape, form, key or range.</summary>
-    private static bool IsFromDocument(Exception ex) =>
-        ex is JsonException or FormatException or ArgumentException or KeyNotFoundException or InvalidCastException or OverflowException;
 
     private async Task RunCasesAsync(ScratchScope scope, List<ConfigTestCase> cases, Response response, CancellationToken ct)
     {
