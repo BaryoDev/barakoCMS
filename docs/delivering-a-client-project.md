@@ -85,7 +85,7 @@ In a container, mount the file into it and set `Seed__File` on the API service:
 It is the document `GET /api/config/export` writes, plus a `tenants` section only the seeder reads.
 The top-level sections apply to the `default` tenant. Each tenant is keyed by its handle and carries
 its name, its domains, its first members, and under `config` the sections applied inside it:
-`roles`, `contentTypes`, `permissionRules`, `workflows`, `connectors` and, with the Forms module,
+`roles`, `contentTypes`, `permissionRules`, `workflows`, `connectors`, `tests` and, with the Forms module,
 `forms`. A role is owned by the tenant whose `config` creates it, so a client's roles go under that
 client. Members are added the way step 5 describes: by email, with no password, holding the roles
 named, each found among that tenant's own roles and then the platform roles.
@@ -378,6 +378,78 @@ the fact is exactly three things: public delivery, one field's sensitivity
 `acknowledgeDisclosure` because it is retroactive), and a search-text rebuild
 (`POST /api/content-types/{name}/rebuild`). Field names, field types and reference targets are
 load-bearing once entries exist. Model as if the shape is close to final, because in practice it is.
+
+### Test cases in the document
+
+A configured system can carry test cases in the `tests` section of the same document. A case says what
+should happen when something is saved: the entries that exist first, the event, and what must be true
+afterwards. This version stores, checks and exports cases. Nothing runs them yet.
+
+```json
+{
+  "version": 1,
+  "tests": {
+    "invoice-approved-emails-supplier": {
+      "description": "Saving an approved invoice emails the supplier once",
+      "given": {
+        "entries": [
+          { "ref": "inv1", "type": "invoice", "state": "Approved", "data": { "supplierEmail": "a@example.com", "total": 120 } }
+        ],
+        "responses": { "notify-erp": { "status": 200, "body": "{}" } }
+      },
+      "when": { "event": "save", "entry": "inv1" },
+      "expect": {
+        "emails": [ { "to": "a@example.com", "subject": "Invoice approved", "bodyContains": "120" } ],
+        "requests": [ { "request": "notify-erp", "method": "POST" } ],
+        "entries": [ { "ref": "inv1", "state": "Approved" } ],
+        "runs": [ { "workflow": "invoice-approved", "status": "Succeeded" } ],
+        "none": [ "sms" ],
+        "skipped": [ "payments-capture" ]
+      }
+    }
+  }
+}
+```
+
+- The key is the case's name across deployments: lowercase letters, digits and hyphens, 1 to 60
+  characters. A `ref` has the same shape and names an entry inside the case.
+- `description` is optional plain text, up to 200 characters, with no control or format characters.
+- `when.event` is `save` for now. An event the server does not know is refused, and the answer lists
+  the ones it knows. An entry in `when.entry` that `given` does not give is a new one, and needs `type`.
+- A field a case does not have is refused and named, so a typo is not skipped. A case has no field that
+  names a user: it acts as the system.
+- `expect` has to expect something. Each item under `emails`, `sms`, `requests`, `entries` and `runs`
+  says what to match, and an item that is empty or null is refused. An email or an sms gives at least
+  one of `to`, `subject` (email only) and `bodyContains`. An expected entry gives its `ref` and at
+  least one of `state` and `status`, since a ref alone matches nothing a case did not already give. An
+  expected run may give only its `workflow`, which means the workflow ran, with any status. The text
+  of `to`, `subject` and `bodyContains` (and of a request's `bodyContains`) is plain text of 1 to 200
+  characters on one line, so a fragment that spans lines cannot be matched. A number in `data` has to
+  be one the store can write back, so `1e400` is refused, and a blank field name in `data` is refused. `none` lists kinds of message that must not be sent
+  (`emails`, `sms`, `requests`). `skipped` lists module actions the case lets be skipped. Nothing reads
+  `skipped` yet.
+- A content type, a workflow or a lifecycle state a case names has to exist in the tenant, or for a
+  type and a workflow in the same document. The section is checked after the others, so a case may
+  name a type or a workflow the same document creates. Content type names match ignoring case. A
+  refusal names the case, the field and what is missing, so a caller who holds `manage_config` can
+  learn which names exist.
+- A request is not part of a config document, so a case may name a request the tenant does not have.
+  The name is checked for shape, the case is stored, and the plan carries a note for each such request
+  that names the case and the request. A request that is deleted counts as missing. The case fails
+  when it is run.
+- Removing a type, a workflow or a lifecycle state that a stored case names does not touch the case.
+  The case stays, and the tenant's own export is then refused when it is applied back, installed as a
+  package or imported as a tenant, with a message that names the case and what is missing. Change the
+  case or remove it (a document without it, with `allowDestructive`), or bring back what it names.
+- A tenant holds at most 200 cases (`Config:Tests:MaxCasesStored`, up to 1000), a case gives at most 20
+  entries (`Config:Tests:MaxEntriesPerCase`, up to 100), and a case is at most 64 KiB as JSON. A
+  setting out of range stops the host at start.
+- Cases are per tenant, and the same key may be used by two tenants. A document that leaves `tests`
+  out does not touch the stored cases. A document that has it holds exactly these: a case it leaves
+  out is a destructive change, so it needs `allowDestructive`. An export has the section only when the
+  tenant holds a case, with the keys in order. A solution package and a tenant export carry cases the
+  same way, and erasing a tenant removes them. An existing database needs
+  `migrations/6.0.0/config-test-cases.sql`, and `rollback-config-test-cases.sql` drops the table.
 
 ### Reusing a model across clients
 

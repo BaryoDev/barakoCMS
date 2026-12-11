@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using barakoCMS.Modules;
 
@@ -24,22 +23,19 @@ internal static partial class ScreenShape
 
     public const string SlugMessage = "The slug must be lowercase letters, digits and hyphens, 1 to 40 characters.";
 
-    private static bool IsUnsafeChar(char c) => char.IsControl(c)
-        || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
-
     /// <summary>Text with no control, format (which holds the bidi marks) or separator characters, once trimmed, within <paramref name="max"/>.</summary>
     public static bool IsPlainText(string? value, int max = ScreenLimits.TextLength)
     {
         var text = value?.Trim();
-        return !string.IsNullOrEmpty(text) && text.Length <= max && !text.Any(IsUnsafeChar);
+        return !string.IsNullOrEmpty(text) && text.Length <= max && !PlainText.HasUnsafe(text);
     }
 
     /// <summary>The text with control and format characters turned to a question mark and cut, for an error that quotes what the caller sent.</summary>
     public static string Quote(string? value, int max = 40)
     {
         var text = value ?? string.Empty;
-        var cut = text.Length > max ? text[..max] + "..." : text;
-        return string.Concat(cut.Select(c => IsUnsafeChar(c) ? '?' : c));
+        var cut = text.Length > max ? PlainText.Cut(text, max) + "..." : text;
+        return PlainText.Clean(cut);
     }
 
     /// <summary>Every way the body breaks the rules that need no lookup, as a property and a sentence.</summary>

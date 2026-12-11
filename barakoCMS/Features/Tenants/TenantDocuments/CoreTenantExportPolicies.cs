@@ -1,4 +1,5 @@
 using barakoCMS.Features.Config.Packages;
+using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Features.Screens;
 using barakoCMS.Features.Tenants.Exports;
 using barakoCMS.Features.Workflows;
@@ -67,6 +68,7 @@ internal static class CoreTenantExportPolicies
         IncludeRedacted<RequestDefinition>(catalog, TenantExportRedactors.RequestDefinition);
         Include<TenantPackage>(catalog);
         Include<TenantPackageFile>(catalog);
+        Include<ConfigTestCase>(catalog);
     }
 
     private static void DeclareAutomation(TenantDocumentCatalog catalog)

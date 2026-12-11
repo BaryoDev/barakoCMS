@@ -8,9 +8,10 @@ start, then use the headings as a checklist.
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
 The files under `migrations/6.0.0/` follow it, among them the rollup marks table, the rollup sweep
-state table, an index on `createdAt` for rollup windows, the workflow execution log table and the
-table of each tenant's installed solution package and the table of the file it installed
-([solution-packages.md](solution-packages.md)), which are core's, and the Import module's
+state table, an index on `createdAt` for rollup windows, the workflow execution log table, the
+table of each tenant's installed solution package, the table of the file it installed
+([solution-packages.md](solution-packages.md)) and the table of stored test cases (`tests` in
+[delivering-a-client-project.md](delivering-a-client-project.md)), which are core's, and the Import module's
 table of kept sheets and its table of background import jobs. `db-migrate` applies them in the upgrade below. A host that does not
 run the Import module skips the last two. 5.10.0 ships no file, so a 5.10.0 database has the same
 schema as a 5.9.0 one. CI does not start from 5.10.0 or any other 5.x release. For any other 5.x
@@ -122,6 +123,29 @@ query or request definition with such a slug can no longer be opened by that slu
 remove it before upgrading. An entry whose slug or email field holds such a value keeps it on an
 edit that sends it back unchanged. The API contract moves from 16 to 17, ExternalAuth's from 1 to
 2 and Files' from 2 to 3. Deploy a barakoBrew that accepts 17 before or with 6.0.
+
+**Check workflow action labels and share link paths for invisible characters.** A share link `path`
+and a workflow action `label` that hold a format character outside the basic plane are refused now,
+as the same kind of character inside the basic plane already was (a zero width joiner, so an emoji
+joined with one, is refused already). That includes the tag characters (U+E0020 to U+E007F) the flags
+of England, Scotland and Wales are built from, so a label or a path that carries one of those flags
+is refused. `POST /api/contents/{id}/share-links` answers 400 for such a path. A workflow whose action
+label holds one is refused wherever a workflow is checked: `POST /api/workflows`,
+`PUT /api/workflows/{id}`, `POST /api/workflows/validate`, `POST /api/config/apply` and
+`POST /api/config/plan`, `POST /api/config/packages/plan` and `POST /api/config/packages/install`,
+`POST /api/tenants/import`, and a `Seed:File` applied at start. One such label refuses the whole
+document, and that includes a tenant's own export or archive brought back unchanged. The answer names
+the workflow and the field, as in `'Name': actions[0].label: A label is plain text, with no markup,
+control, format or separator characters`, under the `workflows` section. Change the label where the
+workflow is stored and export again, or correct the label in the document. A stored link keeps opening
+and a stored workflow keeps running, lists and can be switched on and off.
+
+For a seed file the host does not stop. The seeder logs `[Background] Data Seeder Failed!` with the
+error (`Seed:File could not be applied to the default tenant: workflows: 'Name': actions[0].label: ...`),
+and `/health/ready` stays unhealthy (`Startup seeding failed: InvalidOperationException.`) until the
+file is corrected, which is what any other seed file that cannot be applied does. A JSON body with a
+lone surrogate escape was refused as unreadable before and still is. This is part of the move to 17:
+the number does not move again.
 
 **Send a timestamp with a plain HMAC inbound webhook
 ([#1385](https://github.com/BaryoDev/barakoCMS/issues/1385)).** 5.8.0 deprecated an `Hmac` inbound
