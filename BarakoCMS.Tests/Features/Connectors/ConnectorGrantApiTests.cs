@@ -37,7 +37,7 @@ public class ConnectorGrantApiTests(IntegrationTestFixture fixture)
     {
         var body = new JsonObject
         {
-            ["name"] = "Link", ["slug"] = slug, ["baseUrl"] = baseUrl, ["auth"] = "None",
+            ["name"] = "Link " + slug, ["slug"] = slug, ["baseUrl"] = baseUrl, ["auth"] = "None",
             ["settings"] = new JsonObject(), ["enabled"] = true, ["probePath"] = "/",
         };
         if (allowed is not null) body["allowedFields"] = new JsonArray([.. allowed.Select(a => (JsonNode?)JsonValue.Create(a))]);
