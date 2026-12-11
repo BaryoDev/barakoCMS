@@ -443,7 +443,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
 
         object Workflow(string equals) => new
         {
-            triggerContentType = type,
+            triggerContentTypes = new[] { type },
             triggerEvents = new[] { "Created" },
             actions = new[] { new { type = "Wait", parameters = FieldWait("When", equals) } },
         };
