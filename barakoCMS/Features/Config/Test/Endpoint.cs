@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
@@ -15,13 +16,15 @@ namespace barakoCMS.Features.Config.Test;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 404 when <c>Config:Tests:Enabled</c> is off, before anything about the body is judged. 400 when the document is not
+/// 404 when <c>Config:Tests:Enabled</c> is off, before the request is bound or anything about the body is judged. 400 when the document is not
 /// one, a section of it fails to apply, a case named in <c>only</c> is missing, or more cases would run than a call
 /// allows. The case checks run before a run is admitted, so a refused call takes no place and makes no scratch tenant.
 /// 403 when the caller lacks run_workflows or the capability a section of the document asks for. 409 when a test run for
 /// the tenant, or as many as the deployment allows, is going already. 503 when this server cannot promise the run is
-/// captured and cleaned, or fails while it applies the configuration, which is not the caller's document being wrong.
-/// A case that fails is a 200 with the failure in the answer.
+/// captured and cleaned. An exception of the server's own, while the configuration is applied or a case is set up, is
+/// logged in full by the host's handler and answers 500, as it does for a plan or an apply, after the audit entry of the
+/// run is written. A case that fails is a 200 with the failure in the answer, and one that needs something the test
+/// tenant lacks is reported not run.
 /// </para>
 /// <para>
 /// The caller is ManageConfig at the gate. In the handler it also needs run_workflows, since the cases run the tenant's
@@ -46,26 +49,24 @@ internal sealed class Endpoint(
         Post("/api/config/test");
         Definition.RequireCapability(SystemCapabilities.ManageConfig, CapabilityGate.AdminLegacyRoles);
         Claims("UserId");
-        Options(x => x.RequireRateLimiting(RateLimitSetup.ConfigTestPolicy));
-
-        // Left to the handler, so a route that is off answers 404 whatever the body is.
-        DontThrowIfValidationFails();
+        Options(x =>
+        {
+            x.RequireRateLimiting(RateLimitSetup.ConfigTestPolicy);
+            x.AddEndpointFilter(OffWhenDisabled);
+        });
     }
+
+    /// <summary>
+    /// Answers 404 for a route that is off before the request is bound, so a body that is not even JSON gets the same
+    /// answer as one that is.
+    /// </summary>
+    private static async ValueTask<object?> OffWhenDisabled(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        context.HttpContext.RequestServices.GetRequiredService<ConfigTestRouteOptions>().Enabled
+            ? await next(context)
+            : Microsoft.AspNetCore.Http.Results.NotFound();
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        if (!options.Enabled)
-        {
-            await Send.NotFoundAsync(ct);
-            return;
-        }
-
-        if (ValidationFailures.Count > 0)
-        {
-            await Send.ErrorsAsync(400, ct);
-            return;
-        }
-
         if (System.Text.Encoding.UTF8.GetByteCount(req.Document.GetRawText()) > ConfigTestRouteOptions.MaxDocumentBytes)
         {
             await Refuse(400, $"The document is larger than {ConfigTestRouteOptions.MaxDocumentBytes / (1024 * 1024)} MiB.", ct);
@@ -116,10 +117,12 @@ internal sealed class Endpoint(
             return;
         }
 
-        if (outcome.Fault)
+        if (outcome.Fault is { } fault)
         {
-            await Refuse(503, "The test could not be run, because this server failed while it applied the configuration. The server log says why.", ct);
-            return;
+            // The run happened, so its entry is written, and the exception goes where a plan's or an apply's would: to the
+            // host's handler, which logs it in full and answers 500.
+            await RecordAsync(new Response(), userId, faulted: true);
+            ExceptionDispatchInfo.Capture(fault).Throw();
         }
 
         var response = outcome.Response ?? new Response { Errors = [.. outcome.Errors], ErrorsOmitted = outcome.ErrorsOmitted };
@@ -152,18 +155,24 @@ internal sealed class Endpoint(
     /// The one audit entry of a test: who ran it and how many cases, and nothing a case said. Written under a token of its
     /// own, with a short bound, so a client that went away while the run was going does not lose the entry of a run that happened.
     /// </summary>
-    private async Task RecordAsync(Response response, Guid userId)
+    private async Task RecordAsync(Response response, Guid userId, bool faulted = false)
     {
         using var budget = new CancellationTokenSource(AuditBudget);
+        var counts = new Dictionary<string, object>
+        {
+            ["cases"] = response.Cases.Count,
+            ["ran"] = response.Ran,
+            ["failed"] = response.Failed,
+            ["notRun"] = response.NotRun,
+            ["passed"] = response.Passed,
+        };
+        if (faulted)
+        {
+            counts["faulted"] = true;
+        }
+
         await AuditLog.RecordAsync(session, tenant.Slug, "config.tested", userId == Guid.Empty ? null : userId, User.FindFirst("Username")?.Value,
-            metadata: new Dictionary<string, object>
-            {
-                ["cases"] = response.Cases.Count,
-                ["ran"] = response.Ran,
-                ["failed"] = response.Failed,
-                ["notRun"] = response.NotRun,
-                ["passed"] = response.Passed,
-            }, ct: budget.Token);
+            metadata: counts, ct: budget.Token);
         await session.SaveChangesAsync(budget.Token);
     }
 }
