@@ -106,8 +106,17 @@ public static class ServiceCollectionExtensions
 
         LegacyEmailKeyCheck.WarnIfIgnored(services, configuration);
         KubernetesModuleCheck.WarnIfMissing(services, configuration);
+        AddOutboundCapture(services);
 
         return services;
+    }
+
+    /// <summary>Runs last in <c>AddBarakoCMS</c>, so the swap wraps the registration each module and core left for these seams.</summary>
+    private static void AddOutboundCapture(IServiceCollection services)
+    {
+        barakoCMS.Infrastructure.Capture.OutboundCaptureSwap.Add(services);
+        services.AddSingleton<barakoCMS.Infrastructure.Capture.OutboundCaptureCheck>();
+        services.AddHostedService<barakoCMS.Infrastructure.Capture.OutboundCaptureCheckService>();
     }
 
     private static void AddStartupGuards(IServiceCollection services, IConfiguration configuration)

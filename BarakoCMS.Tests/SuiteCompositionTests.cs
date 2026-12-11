@@ -1,6 +1,7 @@
 // Aliased: Microsoft.Extensions.DependencyInjection also ships a ServiceCollectionExtensions.
 using Host = barakoCMS.Extensions.ServiceCollectionExtensions;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Modules;
 using BarakoCMS.AI;
@@ -42,8 +43,9 @@ public class SuiteCompositionTests
         return services;
     }
 
+    /// <summary>What was registered for the service, read through the swap that wraps the outbound seams.</summary>
     private static IReadOnlyList<ServiceDescriptor> Registrations<TService>(IServiceCollection services) =>
-        services.Where(d => d.ServiceType == typeof(TService)).ToList();
+        OutboundCaptureSwap.Registered(services, typeof(TService));
 
     /// <summary>
     /// The modules this test process references: the Suite's, the Kubernetes module (which the Suite
