@@ -19,7 +19,10 @@ internal static class ConfigTestOverlay
     /// <summary>The most notes one run says. The sections are a short list, so this is never reached by a host.</summary>
     private const int MaxNotes = 20;
 
-    public const string CopiedNote = "Requests, entries, users and files are not copied into a test run.";
+    public const string CopiedNote =
+        "Requests, email templates, entries, users and files are not copied into a test run, so a step that needs one fails there.";
+
+    public const string ModuleNote = "Workflows a module seeds are not copied into a test run.";
 
     public static (JsonElement Document, List<string> Notes) Build(
         ConfigExportResponse real, ParsedConfig candidate, IEnumerable<IConfigProvider> providers)
@@ -55,8 +58,22 @@ internal static class ConfigTestOverlay
 
         notes.AddRange(real.Withheld.Select(s => $"{s}: not copied into the test, since this caller cannot read it."));
         notes.Add(CopiedNote);
+        notes.Add(ModuleNote);
+        notes.AddRange(GapNotes(real, MaxNotes - notes.Count));
         using var parsed = JsonDocument.Parse(stream.ToArray());
-        return (parsed.RootElement.Clone(), [.. notes.Take(MaxNotes)]);
+        return (parsed.RootElement.Clone(), notes);
+    }
+
+    /// <summary>What the export says it could not carry, as notes, cut to <paramref name="room"/> with a last note that counts the rest.</summary>
+    private static List<string> GapNotes(ConfigExportResponse real, int room)
+    {
+        var gaps = real.Gaps.OrderBy(g => g.Key, StringComparer.Ordinal)
+            .SelectMany(g => g.Value.Select(gap => $"{g.Key}: {ConfigTestText.Clean(gap, 300)}"))
+            .ToList();
+        room = Math.Max(room, 1);
+        return gaps.Count <= room
+            ? gaps
+            : [.. gaps.Take(room - 1), $"{gaps.Count - (room - 1)} more things the tenant holds were not copied, and are not listed."];
     }
 
     private static string NotApplied(string section, IConfigProvider provider) =>
