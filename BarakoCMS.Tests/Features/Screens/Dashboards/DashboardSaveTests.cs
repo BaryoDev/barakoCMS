@@ -54,11 +54,13 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         var w = await _kit.WorldAsync();
         var rows = await _kit.QueryAsync(w.Tenant, w.Type.Name, null);
         var deleted = await _kit.QueryAsync(w.Tenant, w.Type.Name, Measures(), deleted: true);
+        var ghost = await _kit.QueryAsync(w.Tenant, "ghost-type", Measures());
 
         var good = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Totals)]));
         var returnsRows = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Table("rows", rows)]));
         var wasDeleted = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", deleted)]));
         var missing = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", "no-such-query")]));
+        var noType = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", ghost)]));
 
         good.Status.Should().Be(HttpStatusCode.OK, good.Text);
         returnsRows.Status.Should().Be(HttpStatusCode.BadRequest, returnsRows.Text);
@@ -67,6 +69,8 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         wasDeleted.Text.Should().Contain($"no saved query '{deleted}'");
         missing.Status.Should().Be(HttpStatusCode.BadRequest, missing.Text);
         missing.Text.Should().Contain("no saved query 'no-such-query'");
+        noType.Status.Should().Be(HttpStatusCode.BadRequest, noType.Text);
+        noType.Text.Should().Contain("the role '").And.Contain("'ghost-type' does not exist");
     }
 
     [Fact]

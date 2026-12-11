@@ -61,6 +61,8 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         screen.GetProperty("contentType").ValueKind.Should().Be(JsonValueKind.Null);
         screen.GetProperty("fields").GetArrayLength().Should().Be(0);
         screen.GetProperty("actions").GetArrayLength().Should().Be(0);
+        screen.GetProperty("tiles").EnumerateArray().Should().OnlyContain(
+            t => !t.TryGetProperty("query", out _) && !t.TryGetProperty("problem", out _), "both are the manager's view");
         foreach (var secret in new[] { filtered, w.Totals, w.Type.Name, "Notes", "Amount" })
         {
             text.Should().NotContain(secret);
@@ -76,10 +78,12 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         var w = await _kit.WorldAsync();
         var rows = await _kit.QueryAsync(w.Tenant, w.Type.Name, null);
         var deleted = await _kit.QueryAsync(w.Tenant, w.Type.Name, Measures(), deleted: true);
+        var otherTenant = await _kit.Screens.TenantAsync();
+        var theirs = await _kit.QueryAsync(otherTenant, (await _kit.Screens.TypeAsync(otherTenant)).Name, Measures());
         var slug = NewSlug();
         await _kit.StoreAsync(w.Tenant, slug, [w.Clerk.Id],
             NumberTile("fine", w.Totals), NumberTile("rows", rows), NumberTile("deleted", deleted), NumberTile("missing", "no-such-query"),
-            NumberTile("alias", w.Totals, "gone"), NumberTile("grouping", w.ByTitle), NumberTile("range", w.Totals, bindFrom: "start"));
+            NumberTile("alias", w.Totals, "gone"), NumberTile("grouping", w.ByTitle), NumberTile("range", w.Totals, bindFrom: "start"), NumberTile("elsewhere", theirs));
 
         string? Problem(JsonElement screen, string tile) => screen.GetProperty("tiles").EnumerateArray()
             .Single(t => t.GetProperty("name").GetString() == tile).TryGetProperty("problem", out var p) ? p.GetString() : null;
@@ -88,7 +92,7 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         await _kit.RestoreAsync(w.Tenant, deleted);
         var after = Find(await JsonAsync(w.Manager, "/api/screens?all=true"), slug);
 
-        before.GetProperty("tiles").GetArrayLength().Should().Be(7);
+        before.GetProperty("tiles").GetArrayLength().Should().Be(8);
         Problem(before, "fine").Should().BeNull();
         Problem(before, "rows").Should().Contain("returns rows");
         Problem(before, "deleted").Should().Contain("is deleted");
@@ -96,6 +100,7 @@ public class DashboardReadTests(IntegrationTestFixture fixture)
         Problem(before, "alias").Should().Contain("no measure 'gone'");
         Problem(before, "grouping").Should().Contain("no group by");
         Problem(before, "range").Should().Contain("no range");
+        Problem(before, "elsewhere").Should().Contain("does not exist", "a query of another tenant is not this tenant's query");
         Problem(after, "deleted").Should().BeNull("a restored query heals the tile");
     }
 
