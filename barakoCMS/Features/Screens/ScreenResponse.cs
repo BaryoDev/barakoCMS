@@ -138,7 +138,7 @@ internal sealed class ScreenReader(
     {
         var types = await AccountContentTypes.ResolveManyAsync(session, screens.Select(s => s.ContentType), ct);
         var workflows = await WorkflowIdsAsync(screens, viewer.Caller is not null, ct);
-        var roleNames = viewer.Caller is null ? await RoleNamesAsync(screens, ct) : null;
+        var roleNames = viewer.Caller is null ? await RoleNamesAsync(session, screens, ct) : null;
 
         var user = viewer.Caller is null ? null : await ActingCaller.LoadAsync(session, viewer.Caller, ct);
         var rendered = new List<ScreenResponse>();
@@ -233,7 +233,8 @@ internal sealed class ScreenReader(
     }
 
     /// <summary>The current name of each role the screens list. A role that is gone is not in the answer, so its id stays.</summary>
-    private async Task<Dictionary<string, string>> RoleNamesAsync(IEnumerable<ScreenDefinition> screens, CancellationToken ct)
+    internal static async Task<Dictionary<string, string>> RoleNamesAsync(
+        IQuerySession session, IEnumerable<ScreenDefinition> screens, CancellationToken ct)
     {
         var ids = screens.SelectMany(s => s.RoleIds).Where(i => Guid.TryParse(i, out _)).Select(Guid.Parse).Distinct().ToList();
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

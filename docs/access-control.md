@@ -1056,7 +1056,7 @@ says.
 | `Features/Jobs/*` | `view_jobs` | `GET /api/jobs` | SuperAdmin, Admin |
 | `BarakoCMS.Files/Features/StorageSettings` | `manage_storage` | `GET` and `PUT /api/settings/storage`, `POST /api/settings/storage/test` | SuperAdmin, Admin |
 | `Features/Collections/Endpoints.cs` | `manage_collection_syncs` | `/api/collection-syncs`, `/api/collection-syncs/{slug}`, `POST /api/collection-syncs/{slug}/run` | SuperAdmin, Admin |
-| `Features/Screens/*` | `manage_screens` | `POST /api/screens`, `PUT` and `DELETE /api/screens/{slug}`, and `GET /api/screens?all=true`. `GET /api/screens` and `GET /api/screens/{slug}` need no capability and answer with the screens the caller's own roles are listed on. A screen is not access control ([screens.md](screens.md)) | SuperAdmin, Admin |
+| `Features/Screens/*` | `manage_screens` | `POST /api/screens`, `PUT` and `DELETE /api/screens/{slug}`, and `GET /api/screens?all=true`, and the `screens` section of `GET /api/config/export`, `POST /api/config/plan` and `POST /api/config/apply`. `GET /api/screens` and `GET /api/screens/{slug}` need no capability and answer with the screens the caller's own roles are listed on. A screen is not access control ([screens.md](screens.md)) | SuperAdmin, Admin |
 | `Infrastructure/Services/SensitivityService.cs` | `view_sensitive` | No route. Sensitive fields that list no roles, and Sensitive entries, wherever content is read or written | SuperAdmin, and HR where it is seeded |
 | `Infrastructure/Services/SensitivityService.cs` | `view_hidden` | No route. Hidden fields that list no roles, and Hidden entries, wherever content is read or written | SuperAdmin |
 
