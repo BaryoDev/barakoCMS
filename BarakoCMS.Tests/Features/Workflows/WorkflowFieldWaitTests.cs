@@ -721,11 +721,12 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
-    /// The wait reads the field as the user it opened as, kept in the baseline: a hidden field that user
-    /// may read is met when it changes, and the same wait with no user in its baseline is not.
+    /// The wait reads the field as the user it opened as and as the saver, both kept in the baseline: a hidden
+    /// field both may read is met when it changes, and the same wait is not when either one is nobody. A run on
+    /// a clock is judged as the saver it was queued under.
     /// </summary>
     [Fact]
-    public async Task A_wait_reads_the_field_as_the_user_it_opened_as()
+    public async Task A_wait_reads_the_field_as_the_user_it_opened_as_and_as_the_saver()
     {
         var type = await StoreTypeAsync();
         var entry = await CreateAsync(type);
@@ -740,8 +741,15 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         var wait = new WorkflowWait { Kind = EntryFieldWaitTrigger.KindName, Key = target.Key, Expect = target.Expect, Baseline = target.Baseline };
         (await trigger.IsMetAsync(wait, Ct)).Should().BeTrue("the user the wait opened as may read the field, and it changed");
 
-        wait.Baseline = EntryFieldWaitTrigger.SplitBaseline(target.Baseline).Fingerprint;
+        EntryFieldWaitTrigger.SplitBaseline(target.Baseline).Saver.Should().Be(everything, "the run acts as the saver it was queued under");
+
+        var fingerprint = EntryFieldWaitTrigger.SplitBaseline(target.Baseline).Fingerprint;
+        wait.Baseline = fingerprint;
         (await trigger.IsMetAsync(wait, Ct)).Should().BeFalse("with no user in the baseline the wait reads as nobody, who may not read it");
+        wait.Baseline = $"{fingerprint}||{everything:N}";
+        (await trigger.IsMetAsync(wait, Ct)).Should().BeFalse("a saver who may read it does not stand in for an actor who may not");
+        wait.Baseline = $"{fingerprint}|{everything:N}|";
+        (await trigger.IsMetAsync(wait, Ct)).Should().BeFalse("nor an actor who may read it for a saver who may not");
     }
 
     [Fact]
