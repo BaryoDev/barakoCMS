@@ -674,6 +674,71 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         done.Actions[0].Wait!.Baseline.Should().BeNull();
     }
 
+    /// <summary>
+    /// A run resumed as met has no parked key until the runner ends the step, so the erasure cascade
+    /// could not find it by key. The baseline goes at the resume instead.
+    /// </summary>
+    [Fact]
+    public async Task A_resume_as_met_clears_the_baseline_before_the_step_is_called_again()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Paid");
+            await ProjectSinceAsync(entry, before);
+
+            var resumed = await _harness.LoadRunAsync(run.Id);
+            resumed.Actions[0].Status.Should().Be(AttemptStatus.Pending, "the runner has not called the step again");
+            resumed.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+            resumed.Actions[0].Wait!.Baseline.Should().BeNull();
+        });
+    }
+
+    /// <summary>
+    /// A run resumed by its deadline keeps the baseline while a timeout branch fails and is retried,
+    /// and has no parked key meanwhile. The cascade finds it by the key of its wait.
+    /// </summary>
+    [Fact]
+    public async Task The_erasure_of_an_entry_clears_the_baseline_of_a_resumed_run_that_waits_to_be_called_again()
+    {
+        var type = await StoreTypeAsync();
+        var erased = await CreateAsync(type);
+        var bystander = await CreateAsync(type);
+        WorkflowRun watching = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            watching = await ParkAsync(bystander, type, OnAnother(erased, type));
+
+            await using var session = _harness.Store.LightweightSession();
+            var run = await session.LoadAsync<WorkflowRun>(watching.Id, Ct);
+            var attempt = run!.Actions[0];
+            attempt.Wait!.ResumedBy = WorkflowResume.TimedOut;
+            attempt.Wait.ResumedAt = DateTimeOffset.UtcNow;
+            attempt.Status = AttemptStatus.Pending;
+            run.Recompute();
+            session.Update(run);
+            await session.SaveChangesAsync(Ct);
+        });
+
+        var waiting = await _harness.LoadRunAsync(watching.Id);
+        waiting.ParkedKey.Should().BeNull("the run is resumed and not parked");
+        waiting.Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("the timeout branch may still ask the trigger again");
+
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await _harness.LoadRunAsync(watching.Id)).Actions[0].Wait!.Baseline.Should().BeNull();
+    }
+
     [Fact]
     public async Task The_baseline_is_blanked_in_the_tenant_export()
     {

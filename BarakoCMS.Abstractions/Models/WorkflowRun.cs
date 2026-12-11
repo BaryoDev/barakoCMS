@@ -526,6 +526,13 @@ public class WorkflowRun
         wait.ResumedBy = reason;
         wait.ResumedAt = now;
 
+        // A met wait is finished with what it compared against: the step does not ask again. A timeout
+        // keeps it, because the step asks the trigger once more before it takes the timeout.
+        if (reason == WorkflowResume.ConditionMet)
+        {
+            wait.Baseline = null;
+        }
+
         // A callback can arrive while the step that sent the request is still recording that it did.
         // That attempt is still Running and stays so: the runner, finding the wait already resumed
         // when it records the send, puts the attempt back to Pending instead of parking it.
