@@ -507,6 +507,7 @@ internal sealed class ListShareLinksEndpoint(
         var page = await session.Query<SiteShareLink>()
             .Where(l => l.EntryId == null)
             .OrderByDescending(l => l.CreatedAt)
+            .ThenBy(l => l.Id)
             .Skip(req.Skip)
             .Take(req.Take)
             .ToListAsync(ct);

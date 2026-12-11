@@ -351,6 +351,11 @@ public class IntegrationTestFixture : WebApplicationFactory<Program>, IAsyncLife
         // fixture does to the environment meanwhile.
         builder.UseSetting("DATABASE_URL", ConnectionString);
 
+        // The host's own scratch janitor does its one pass at start and then sleeps a day, so the tests that drive a
+        // janitor over rows they made are not raced by it. A setting, not a configuration source: the janitor's interval
+        // is read while the services are added, before a source added in ConfigureAppConfiguration exists.
+        builder.UseSetting("Config:Tests:JanitorSeconds", "86400");
+
         builder.ConfigureAppConfiguration((ctx, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>

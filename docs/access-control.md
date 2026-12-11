@@ -1278,7 +1278,7 @@ membership answers 403, a caller who is not a SuperAdmin gets 403 when the targe
 platform role, an unknown user or one with no active membership in the request's tenant answers 404,
 and removing your own passkeys here answers 400 (use `DELETE /api/auth/passkeys/{id}`).
 
-- `GET /api/users/{userId}/passkeys` lists the user's passkeys in every tenant, paged, newest first:
+- `GET /api/users/{userId}/passkeys` lists the user's passkeys in every tenant, paged, newest first (ties in id order):
   `id`, `name`, `tenant`, `createdAt`, `lastUsedAt`, `transports`. Never the credential id or the key.
 - `DELETE /api/users/{userId}/passkeys/{passkeyId}` removes one and answers 204. A passkey that is not
   this user's answers 404.

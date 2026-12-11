@@ -210,6 +210,7 @@ internal sealed class ListQueriesEndpoint(
         var wanted = req.Deleted == true ? all.Where(q => q.DeletedAt != null) : all.Where(q => q.DeletedAt == null);
         var page = await wanted
             .OrderBy(q => q.Name)
+            .ThenBy(q => q.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(QueryResponse.From), cancellation: ct);

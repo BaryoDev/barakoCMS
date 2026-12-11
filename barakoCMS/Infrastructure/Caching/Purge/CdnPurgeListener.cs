@@ -36,6 +36,11 @@ internal sealed class CdnPurgeListener(
             token = own.Token;
             var tenantId = session.TenantId;
             var tenant = TenantScopes.SlugFor(tenantId);
+            if (ScratchTenants.IsScratch(tenant))
+            {
+                return;
+            }
+
             var store = session.DocumentStore;
             if (!await gate.IsOnAsync(store, tenant, token))
             {

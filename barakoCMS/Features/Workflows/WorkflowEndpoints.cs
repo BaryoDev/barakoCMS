@@ -130,6 +130,7 @@ internal class ListWorkflowsEndpoint(
     {
         var page = await session.Query<WorkflowDefinition>()
             .OrderBy(w => w.Name)
+            .ThenBy(w => w.Id)
             .ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(new PaginatedResponse<barakoCMS.Features.Workflows.WorkflowResponse>

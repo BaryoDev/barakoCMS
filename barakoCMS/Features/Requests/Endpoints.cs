@@ -252,7 +252,7 @@ internal sealed class ListRequestsEndpoint(
         // than the live one does.
         var all = session.Query<RequestDefinition>();
         var wanted = req.Deleted == true ? all.Where(r => r.DeletedAt != null) : all.Live();
-        var page = await wanted.OrderBy(r => r.Name).ToPagedResponseAsync(req, ct);
+        var page = await wanted.OrderBy(r => r.Name).ThenBy(r => r.Id).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(RequestResponse.From), cancellation: ct);
     }

@@ -36,7 +36,7 @@ internal class Endpoint(IQuerySession session) : Endpoint<Request, PaginatedResp
         var showsImplicit = reach.Covers(TenantAccount.DefaultId) && !defaultStored;
 
         // The default account leads, stored or not, so paging stays stable when it gets a document.
-        var ordered = stored.Where(a => a.Id != TenantAccount.DefaultId).OrderBy(a => a.Name);
+        var ordered = stored.Where(a => a.Id != TenantAccount.DefaultId).OrderBy(a => a.Name).ThenBy(a => a.Id);
         var items = new List<TenantAccount>();
         var skip = req.Skip;
         var take = req.Take;

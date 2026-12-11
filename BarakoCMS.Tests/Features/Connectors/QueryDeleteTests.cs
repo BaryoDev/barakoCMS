@@ -103,7 +103,7 @@ public class QueryDeleteTests
         await SaveAsync(client, slug: slug, name: "New");
 
         var got = await client.GetFromJsonAsync<JsonElement>($"/api/queries/{slug}", TestContext.Current.CancellationToken);
-        got.GetProperty("name").GetString().Should().Be("New");
+        got.GetProperty("name").GetString().Should().Be($"New {slug}");
         (await ListSlugsAsync(client, "/api/queries?deleted=true")).Should().NotContain(slug);
         (await client.PostAsync($"/api/queries/{slug}/restore", null, TestContext.Current.CancellationToken))
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -139,15 +139,13 @@ public class QueryDeleteTests
         return client;
     }
 
-    private static async Task<List<string>> ListSlugsAsync(HttpClient client, string url)
-    {
-        var page = await client.GetFromJsonAsync<JsonElement>(url + (url.Contains('?') ? "&" : "?") + "pageSize=100", TestContext.Current.CancellationToken);
-        return page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("slug").GetString()!).ToList();
-    }
+    private static Task<List<string>> ListSlugsAsync(HttpClient client, string url) =>
+        ListKit.AllSlugsAsync(client, url, TestContext.Current.CancellationToken);
 
     private async Task<string> SaveAsync(HttpClient client, string? slug = null, string name = "Subscribers")
     {
         slug ??= "q" + Guid.NewGuid().ToString("n")[..10];
+        name = $"{name} {slug}";
         var type = "sub" + Guid.NewGuid().ToString("n")[..10];
 
         using (var scope = _factory.Services.CreateScope())

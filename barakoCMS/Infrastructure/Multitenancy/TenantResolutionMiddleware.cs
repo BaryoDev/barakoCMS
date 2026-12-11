@@ -19,6 +19,10 @@ public readonly record struct TenantResolution(string? Slug, bool Unrecognised);
 /// was minted for the resolved tenant, so the header only ever selects a tenant the caller is
 /// already authorized for (or public data).
 ///
+/// A request that names a scratch tenant (<see cref="ScratchTenants"/>), by header or by host, ends here
+/// with a 404 in either mode, before authentication, so no sign in, key or token reaches one. The body is the
+/// text a request for an unregistered slug gets in Multi, so it does not say what the slug was.
+///
 /// With <see cref="TenancyOptions.ModeKey"/> set to Multi, a request that resolves to the default
 /// tenant, or to a slug with no active <see cref="Models.Tenant"/> document, ends here with a 404
 /// unless its route is one of <see cref="TenantlessRoutes"/>.
@@ -51,6 +55,10 @@ public class TenantResolutionMiddleware(RequestDelegate next)
         if (!string.IsNullOrWhiteSpace(header))
         {
             var named = header.Trim().ToLowerInvariant();
+            if (await RefuseScratchAsync(context, named))
+            {
+                return;
+            }
 
             // A verified domain belongs to one tenant, so a request on it cannot name another. Without
             // this the header would win, and a token for tenant A sent to B's domain with X-Tenant: A
@@ -75,6 +83,10 @@ public class TenantResolutionMiddleware(RequestDelegate next)
 
         var map = await domains.GetAsync(context.RequestAborted);
         var resolved = Resolve(context.Request.Host.Host, map);
+        if (await RefuseScratchAsync(context, resolved.Slug))
+        {
+            return;
+        }
 
         if (resolved.Slug is not null)
             tenant.Slug = resolved.Slug;
@@ -93,6 +105,20 @@ public class TenantResolutionMiddleware(RequestDelegate next)
 
         await MarkRegisteredAsync(context, tenant, domains);
         await next(context);
+    }
+
+    /// <summary>Ends a request that names a scratch tenant with the 404 an unregistered slug gets. True when it did.</summary>
+    private static async Task<bool> RefuseScratchAsync(HttpContext context, string? slug)
+    {
+        if (!ScratchTenants.IsScratch(slug))
+        {
+            return false;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        context.Response.ContentType = "text/plain; charset=utf-8";
+        await context.Response.WriteAsync(NoTenantMessage, context.RequestAborted);
+        return true;
     }
 
     /// <summary>

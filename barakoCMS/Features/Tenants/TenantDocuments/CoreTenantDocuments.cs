@@ -142,5 +142,6 @@ internal static class CoreTenantDocuments
         catalog.NotTenantOwned<TenantAccountManager>(Core, "a person's hold on an account, which spans the account's tenants");
         catalog.NotTenantOwned<AccountContentType>(Core, "shared by the tenants of one account, owned by the account");
         catalog.NotTenantOwned<barakoCMS.Data.SeedMarker>(Core, "records which seed ran on this deployment");
+        catalog.NotTenantOwned<ScratchRun>(Core, "the ledger of scratch tenants, which holds the slug of a run and no tenant's data. It is read by the janitor, and a scratch tenant is cleaned through it and never erased as a tenant");
     }
 }

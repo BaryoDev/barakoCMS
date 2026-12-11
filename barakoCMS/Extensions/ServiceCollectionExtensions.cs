@@ -1125,7 +1125,15 @@ public static class ServiceCollectionExtensions
         options.Schema.For<InboundWebhookEvent>()
             .SingleTenanted()
             .DocumentAlias("inbound_webhook_events");
+        MapScratchRuns(options);
     }
+
+    // migrations/6.0.0/scratch-runs.sql creates the table in an existing database. Global: the ledger of scratch
+    // tenants belongs to no tenant, and the janitor reads every row of it.
+    private static void MapScratchRuns(StoreOptions options) =>
+        options.Schema.For<barakoCMS.Infrastructure.Multitenancy.ScratchRun>()
+            .SingleTenanted()
+            .DocumentAlias("scratch_runs");
 
     /// <summary>What the rollup sweep and its windows need stored. An existing database needs the 6.0.0 scripts named here.</summary>
     private static void MapRollupStorage(StoreOptions options)

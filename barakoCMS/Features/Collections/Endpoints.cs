@@ -270,7 +270,7 @@ internal sealed class ListCollectionSyncsEndpoint(
 
     public override async Task HandleAsync(ListRequest req, CancellationToken ct)
     {
-        var page = await session.Query<CollectionSync>().OrderBy(s => s.Name).ToPagedResponseAsync(req, ct);
+        var page = await session.Query<CollectionSync>().OrderBy(s => s.Name).ThenBy(s => s.Id).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(CollectionSyncResponse.From), cancellation: ct);
     }

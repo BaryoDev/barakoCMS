@@ -90,15 +90,8 @@ internal sealed class TenantEraser(
     /// <summary>The audit action, written once, in the platform's audit and not the erased tenant's.</summary>
     public const string AuditAction = "tenant.erased";
 
-    internal const string FilesName = "files";
-    internal const string EventStreamsName = "event streams";
-
-    /// <summary>The documents the file store removes, bytes first, by source name (a document source is named by its type). The walker's sources for them only sweep what the store left.</summary>
-    private static readonly HashSet<string> FileDocuments = ["BarakoCMS.Files.StoredFile", "BarakoCMS.Files.FileBlob"];
-
-    /// <summary>Uncounted stores this class removes data from, so the list's refusal knows they are dealt with.</summary>
-    private static readonly HashSet<string> HandledUncounted =
-        [CoreTenantDocuments.ProjectionFloorsStore, CoreTenantDocuments.FileBytesStore];
+    internal const string FilesName = TenantRowCleaner.FilesName;
+    internal const string EventStreamsName = TenantRowCleaner.EventStreamsName;
 
     /// <summary>Tests only: runs after each batch, with the slug, so a test can fail an erase partway.</summary>
     internal Func<string, CancellationToken, Task>? AfterBatch { get; set; }
@@ -128,17 +121,9 @@ internal sealed class TenantEraser(
                 "An active tenant cannot be erased. Switch it off first with PUT /api/tenants/{handle} and status Suspended or Archived.");
         }
 
-        var inventory = walker.Inventory();
-        var unknown = new List<string>();
-        unknown.AddRange(inventory.Unregistered.Select(t => $"undeclared document {t.FullName}"));
-        unknown.AddRange(inventory.DisabledModules.Select(m => $"disabled module {m}"));
-        unknown.AddRange(inventory.SkippedLibraries.Select(l => $"skipped library {l}"));
-        unknown.AddRange(inventory.NotCounted.Where(n => !HandledUncounted.Contains(n.Name)).Select(n => $"uncounted store {n.Name}"));
-        if (FilesRefusal(tenant.Slug) is { } files)
-        {
-            unknown.Add(files);
-        }
-
+        // A scope for the tenant, so the file store asked is the one the erase would use.
+        using var scope = services.CreateScopeForTenant(tenant.Slug);
+        var unknown = TenantRowCleaner.UnknownPlaces(walker.Inventory(), scope.ServiceProvider);
         return unknown.Count == 0
             ? null
             : TenantEraseOutcome.Refuse(
@@ -156,15 +141,6 @@ internal sealed class TenantEraser(
             .AnyAsync(j => j.State == Exports.TenantExportState.Queued || j.State == Exports.TenantExportState.Running, ct)
             ? TenantEraseOutcome.Refuse(
                 "An export of this tenant is queued or running. Let it finish, or cancel it with DELETE /api/tenants/{handle}/exports/{id}, then erase.")
-            : null;
-    }
-
-    /// <summary>A file store that cannot erase a tenant's files, named, so the refusal comes before anything is deleted.</summary>
-    private string? FilesRefusal(string slug)
-    {
-        using var scope = services.CreateScopeForTenant(slug);
-        return FileStoreOf(scope.ServiceProvider) is { CanEraseAll: false } store
-            ? $"file store {store.GetType().Name} does not implement EraseAllAsync"
             : null;
     }
 
@@ -252,7 +228,7 @@ internal sealed class TenantEraser(
 
         // A scope for the tenant, so the file store reads and writes the tenant's partition.
         using var scope = services.CreateScopeForTenant(slug);
-        var run = new Run(slug, tenant, progress, lease, limits, FileStoreOf(scope.ServiceProvider));
+        var run = new Run(slug, tenant, progress, lease, limits, TenantRowCleaner.FileStoreOf(scope.ServiceProvider), this);
         tenant.Erasure.PeopleKept ??= await CountSoleMembersAsync(slug, ct);
         await run.SaveAsync(ct);
         await PurgeCdnAsync(run, ct);
@@ -325,13 +301,10 @@ internal sealed class TenantEraser(
         await run.SaveAsync(ct);
     }
 
-    /// <summary>The file store of a host that stores files, or null: a host without one has registered a stand-in that refuses every member, and has no files to erase.</summary>
-    private static IFileStore? FileStoreOf(IServiceProvider scoped) =>
-        scoped.GetService<IFileStore>() is { } store and not NoFileStore ? store : null;
-
     /// <summary>One call's state: what is erased, where its progress is saved, and how much it may still do.</summary>
     private sealed class Run(
-        string slug, Tenant tenant, IDocumentSession progress, AdvisoryLease lease, TenantEraseLimits limits, IFileStore? files)
+        string slug, Tenant tenant, IDocumentSession progress, AdvisoryLease lease, TenantEraseLimits limits, IFileStore? files,
+        TenantEraser owner) : ITenantCleanRun
     {
         public string Slug { get; } = slug;
         public IFileStore? Files { get; } = files;
@@ -352,95 +325,26 @@ internal sealed class TenantEraser(
         }
 
         public IDocumentSession Session => progress;
-    }
 
-    private delegate Task<int> Batch(int size, CancellationToken ct);
+        public int Unresolved => FailedFiles.Count;
+
+        public Task BeforeBatchAsync(CancellationToken ct) => EnsureLeaseAsync(this, ct);
+
+        public async Task RemovedAsync(string name, int removed, CancellationToken ct)
+        {
+            Tenant.Erasure!.Deleted[name] = Tenant.Erasure.Deleted.GetValueOrDefault(name) + removed;
+            await SaveAsync(ct);
+        }
+
+        public Task AfterBatchAsync(CancellationToken ct) => owner.AfterBatch is { } hook ? hook(Slug, ct) : Task.CompletedTask;
+    }
 
     /// <summary>Runs every step. Returns the tables that still hold rows, empty when nothing is left.</summary>
     private async Task<IReadOnlyList<string>> RunAsync(Run run, IServiceProvider scoped, CancellationToken ct)
     {
-        var unfinished = new List<string>();
         var sources = walker.Inventory().Sources.Where(s => s.DocumentType != typeof(Tenant)).ToList();
-        var fileSources = run.Files is null ? [] : sources.Where(s => FileDocuments.Contains(s.Name)).ToList();
-
-        if (run.Files is { } files)
-        {
-            if (!await DrainAsync(run, FilesName, (size, token) => EraseFilesAsync(run, files, size, token), ct) || run.FailedFiles.Count > 0)
-            {
-                unfinished.Add(FilesName);
-            }
-        }
-
-        // The records and bytes of files are the file store's to remove, bytes first. What the walker's sources for
-        // them can still find is a row no file named, and they run only once every file went, so they cannot
-        // remove a record whose bytes are still there.
-        var steps = sources.Where(s => !fileSources.Contains(s))
-            .Select<TenantRowSource, (string Name, Batch Run)>(s => (s.Name, (size, token) => s.EraseBatchAsync(store, run.Slug, size, token)))
-            .ToList();
-        steps.Add((EventStreamsName, (size, token) => EventStreamsErase.BatchAsync(store, run.Slug, size, token)));
-        steps.Add((CoreTenantDocuments.ProjectionFloorsStore, (size, token) => ProjectionFloors.BatchAsync(store, run.Slug, size, token)));
-        if (unfinished.Count == 0)
-        {
-            steps.AddRange(fileSources.Select<TenantRowSource, (string Name, Batch Run)>(
-                s => (s.Name, (size, token) => s.EraseBatchAsync(store, run.Slug, size, token))));
-        }
-
-        foreach (var cleanup in scoped.GetServices<ITenantEraseCleanup>())
-        {
-            var each = cleanup;
-            steps.Add((each.Name, (size, token) => each.CleanUpAsync(run.Slug, size, token)));
-        }
-
-        foreach (var (name, batch) in steps)
-        {
-            if (!await DrainAsync(run, name, batch, ct))
-            {
-                unfinished.Add(name);
-            }
-        }
-
+        var unfinished = await TenantRowCleaner.RunAsync(run, store, run.Slug, sources, run.Files, run.FailedFiles, scoped, ct);
         return unfinished.Count > 0 ? unfinished : await RowsLeftAsync(run.Slug, ct);
-    }
-
-    /// <summary>One batch of files: a file that fails stays, is reported, and is left out of the rest of the call.</summary>
-    private static async Task<int> EraseFilesAsync(Run run, IFileStore files, int size, CancellationToken ct)
-    {
-        var result = await files.EraseAllAsync(size, run.FailedFiles, ct);
-        run.FailedFiles.UnionWith(result.Failed);
-        return result.Removed;
-    }
-
-    /// <summary>Removes batches until none is left or the call's budget is spent. False when it stopped with rows left.</summary>
-    private async Task<bool> DrainAsync(Run run, string name, Batch batch, CancellationToken ct)
-    {
-        while (true)
-        {
-            if (run.Budget <= 0)
-            {
-                return false;
-            }
-
-            await EnsureLeaseAsync(run, ct);
-
-            var failedBefore = run.FailedFiles.Count;
-            var removed = await batch(Math.Min(run.BatchSize, run.Budget), ct);
-            if (removed == 0 && run.FailedFiles.Count == failedBefore)
-            {
-                return true;
-            }
-
-            run.Budget -= removed;
-            if (removed > 0)
-            {
-                run.Tenant.Erasure!.Deleted[name] = run.Tenant.Erasure.Deleted.GetValueOrDefault(name) + removed;
-                await run.SaveAsync(ct);
-            }
-
-            if (AfterBatch is { } hook)
-            {
-                await hook(run.Slug, ct);
-            }
-        }
     }
 
     private static async Task EnsureLeaseAsync(Run run, CancellationToken ct)

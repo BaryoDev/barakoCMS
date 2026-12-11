@@ -27,6 +27,8 @@ namespace barakoCMS.Features.Public.Events;
 ///
 /// Nothing may escape. This runs inside the caller's SaveChangesAsync after the transaction has
 /// committed, and a failure here would report a write that succeeded as one that did not.
+///
+/// A scratch tenant's commits are not broadcast: nobody can subscribe to one, and a run is not news.
 /// </remarks>
 internal sealed class ContentChangeListener(
     ContentChangeBroadcaster broadcaster,
@@ -56,6 +58,11 @@ internal sealed class ContentChangeListener(
         // One session, one tenant. Read from the event rather than the session so the slug is the
         // one the write was recorded under, which is also the key a subscriber registered with.
         var tenant = TenantScopes.SlugFor(events[0].TenantId);
+        if (ScratchTenants.IsScratch(tenant))
+        {
+            return;
+        }
+
         var hasLocal = broadcaster.HasSubscribers(tenant);
         var hasShared = bus is { Enabled: true };
         if (!hasLocal && !hasShared)

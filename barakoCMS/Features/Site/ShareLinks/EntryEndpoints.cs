@@ -240,6 +240,7 @@ internal sealed class ListEntryShareLinksEndpoint(
         var page = await session.Query<SiteShareLink>()
             .Where(l => l.EntryId == entryId && !l.Preview)
             .OrderByDescending(l => l.CreatedAt)
+            .ThenBy(l => l.Id)
             .Skip(req.Skip)
             .Take(req.Take)
             .ToListAsync(ct);

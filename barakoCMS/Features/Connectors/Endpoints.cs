@@ -116,7 +116,7 @@ internal sealed class ListConnectorsEndpoint(
 
         var all = session.Query<Connector>();
         var wanted = req.Deleted == true ? all.Where(c => c.DeletedAt != null) : all.Live();
-        var page = await wanted.OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);
+        var page = await wanted.OrderBy(c => c.Name).ThenBy(c => c.Id).ToPagedResponseAsync(req, ct);
 
         await Send.ResponseAsync(page.Map(c => ConnectorResponse.From(c, showGrants)), cancellation: ct);
     }

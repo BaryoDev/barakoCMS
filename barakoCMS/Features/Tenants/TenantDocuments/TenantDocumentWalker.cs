@@ -65,12 +65,12 @@ internal sealed class TenantDocumentWalker(IDocumentStore store, TenantDocumentC
     /// The tenant does not have to be registered: rows can sit in a partition whose registry row is
     /// gone or was never made, and those are the ones an erase must find. A slug that is not a handle
     /// is refused, because the rows are stored under the exact string and a miscased or padded slug
-    /// would count zero and read as an empty tenant. The default tenant is accepted.
+    /// would count zero and read as an empty tenant. The default tenant and a scratch slug are accepted.
     /// </remarks>
-    /// <exception cref="ArgumentException"><paramref name="tenantSlug"/> is neither the default tenant nor a valid handle.</exception>
+    /// <exception cref="ArgumentException"><paramref name="tenantSlug"/> is neither the default tenant, a scratch slug nor a valid handle.</exception>
     public async Task<TenantDocumentCounts> CountAsync(string tenantSlug, CancellationToken ct = default)
     {
-        if (tenantSlug != Models.Tenant.DefaultSlug && !TenantHandles.IsValidHandle(tenantSlug))
+        if (tenantSlug != Models.Tenant.DefaultSlug && !ScratchTenants.IsScratch(tenantSlug) && !TenantHandles.IsValidHandle(tenantSlug))
         {
             throw new ArgumentException(
                 $"'{tenantSlug}' is not a tenant handle, so counting it would say zero for a tenant that may have rows. "
