@@ -29,9 +29,25 @@ public class UpgradeKeysTests
     [InlineData("workflows", "Digest", "Digest")]
     [InlineData("connectors", "Crm", "Crm")]
     [InlineData("siteSettings", "site", "site")]
+    [InlineData("screens", "front-desk", "front-desk")]
     public void A_key_is_read_the_way_its_provider_reads_it(string section, string key, string expected)
     {
         UpgradeKeys.Canonical(section, key).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("contentTypes", false)]
+    [InlineData("roles", false)]
+    [InlineData("numbering", false)]
+    [InlineData("siteSettings", false)]
+    [InlineData("screens", true)]
+    [InlineData("workflows", true)]
+    [InlineData("connectors", true)]
+    [InlineData("permissionRules", true)]
+    [InlineData("tests", true)]
+    public void A_section_converges_unless_its_engine_rule_never_removes(string section, bool converges)
+    {
+        UpgradeClassifier.Converges(section).Should().Be(converges);
     }
 
     [Fact]
