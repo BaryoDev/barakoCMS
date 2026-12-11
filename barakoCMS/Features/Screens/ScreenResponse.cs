@@ -14,9 +14,10 @@ namespace barakoCMS.Features.Screens;
 /// <summary>
 /// One screen as the console draws it. The property names are the ones <c>GET /api/modules</c> gives
 /// each module screen (<c>ModuleScreenSummary</c>), so one renderer reads both. A stored screen is
-/// sourced from a content type, so <c>route</c> is null, and the chart members are empty.
+/// sourced from a content type, so <c>route</c> is null, and the chart members are empty. A dashboard
+/// names no content type and answers <c>tiles</c> and <c>parameters</c>.
 /// </summary>
-/// <param name="Kind"><c>list</c> or <c>form</c>.</param>
+/// <param name="Kind"><c>list</c>, <c>form</c> or <c>dashboard</c>.</param>
 /// <param name="Slug">Unique within the tenant.</param>
 /// <param name="Title">The title, trimmed.</param>
 /// <param name="ContentType">The content type the rows are read from and a form creates an entry of.</param>
@@ -29,7 +30,7 @@ namespace barakoCMS.Features.Screens;
 /// <param name="Series">Always empty.</param>
 /// <param name="TotalsFields">Always empty.</param>
 /// <param name="Links">Always empty.</param>
-/// <param name="Parameters">Always empty.</param>
+/// <param name="Parameters">Empty, except for a dashboard's date parameters.</param>
 /// <param name="Stats">Always empty.</param>
 internal sealed record ScreenResponse(
     string Kind,
@@ -51,6 +52,10 @@ internal sealed record ScreenResponse(
     /// <summary>The names of the roles the screen is for. Given only to a caller who manages screens, never to anybody else.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Roles { get; init; }
+
+    /// <summary>A dashboard's tiles. Absent from a list or form, so their answer is the one it was before dashboards.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ScreenTileResponse>? Tiles { get; init; }
 }
 
 /// <summary>
@@ -136,14 +141,22 @@ internal sealed class ScreenReader(
     public async Task<List<ScreenResponse>> RenderAsync(
         IReadOnlyList<ScreenDefinition> screens, ScreenViewer viewer, CancellationToken ct)
     {
-        var types = await AccountContentTypes.ResolveManyAsync(session, screens.Select(s => s.ContentType), ct);
+        var types = await AccountContentTypes.ResolveManyAsync(
+            session, screens.Where(s => s.Kind != ScreenKinds.Dashboard).Select(s => s.ContentType), ct);
         var workflows = await WorkflowIdsAsync(screens, viewer.Caller is not null, ct);
         var roleNames = viewer.Caller is null ? await RoleNamesAsync(session, screens, ct) : null;
+        var queries = viewer.Caller is null ? await ScreenDashboardView.QueriesAsync(session, screens, ct) : null;
 
         var user = viewer.Caller is null ? null : await ActingCaller.LoadAsync(session, viewer.Caller, ct);
         var rendered = new List<ScreenResponse>();
         foreach (var screen in screens)
         {
+            if (screen.Kind == ScreenKinds.Dashboard)
+            {
+                rendered.Add(ScreenDashboardView.Render(screen, rendered.Count, roleNames, queries));
+                continue;
+            }
+
             types.TryGetValue(screen.ContentType, out var type);
 
             // The type's own routes answer a caller with no Read rule on it with nothing. Without this
