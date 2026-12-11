@@ -307,6 +307,11 @@ internal sealed class ScreenConfigProvider(
         }
 
         errors.AddRange(ScreenShape.Errors(body));
+        if (body.Kind != ScreenKinds.Dashboard)
+        {
+            ScreenTileShape.ForeignErrors(body, errors);
+        }
+
         return errors;
     }
 

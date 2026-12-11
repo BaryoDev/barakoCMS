@@ -60,7 +60,6 @@ internal static partial class ScreenShape
 
             FieldErrors(body.Fields, errors);
             ActionErrors(body.Actions, errors);
-            ScreenTileShape.ForeignErrors(body, errors);
         }
 
         RoleErrors(body.Roles, errors);

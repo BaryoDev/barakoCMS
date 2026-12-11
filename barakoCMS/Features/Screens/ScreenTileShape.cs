@@ -23,17 +23,20 @@ internal static partial class ScreenTileShape
     // The names a route already reads from its query string, as module screens refuse them.
     private static readonly string[] ReservedParameterNames = ["page", "pageSize", "sortOrder", "sortBy", "skip", "take", "access_token"];
 
-    /// <summary>What a list or form must not carry.</summary>
+    /// <summary>
+    /// What a list or form in a config document must not carry, in the words the strict reader used before these members
+    /// existed ("tiles: a screen has no such property."). The save routes do not ask: they ignored these members and still do.
+    /// </summary>
     public static void ForeignErrors(ScreenBody body, List<(string, string)> errors)
     {
         if (body.Tiles is { Count: > 0 })
         {
-            errors.Add(("tiles", "A list or form screen takes no tiles."));
+            errors.Add(("tiles", "a screen has no such property."));
         }
 
         if (body.Parameters is { Count: > 0 })
         {
-            errors.Add(("parameters", "A list or form screen takes no parameters."));
+            errors.Add(("parameters", "a screen has no such property."));
         }
     }
 
@@ -220,11 +223,16 @@ internal static partial class ScreenTileShape
 
     private static void SeriesErrors(List<ScreenSeriesBody> series, string who, List<(string, string)> errors)
     {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var one in series)
         {
             if (one?.Field is null || !AliasPattern().IsMatch(one.Field))
             {
                 errors.Add(("tiles", $"{who}a series field must be the name of a measure of the query."));
+            }
+            else if (!seen.Add(one.Field))
+            {
+                errors.Add(("tiles", $"{who}the series field '{one.Field}' appears twice."));
             }
             else if ((one.Label is not null && !ScreenShape.IsPlainText(one.Label)) || (one.Unit is not null && !ScreenShape.IsPlainText(one.Unit)))
             {
