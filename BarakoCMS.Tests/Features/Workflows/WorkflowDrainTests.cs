@@ -13,9 +13,9 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// <remarks>
 /// Every test seeds tenants of its own and drives the runners itself with the fixture's hosted runner stopped, so
 /// what a run looks like afterwards is not a race with it. Runs are counted in the action
-/// (<see cref="DrainProbeAction"/>), since a run record reads one attempt whether an action ran once or twice. Nothing
-/// here reads the clock: a limit is reached by a count, a deadline of nothing, or a token the test cancels from
-/// inside an attempt.
+/// (<see cref="DrainProbeAction"/>), since a run record reads one attempt whether an action ran once or twice. No test
+/// waits on the clock: a limit is reached by a count, a deadline of nothing, or a token the test cancels from inside
+/// an attempt. Times are set only to say that a lease or a deadline has passed or is far off.
 /// </remarks>
 [Collection("Integration1")]
 public class WorkflowDrainTests(IntegrationTestFixture fixture) : IAsyncLifetime
@@ -505,11 +505,178 @@ public class WorkflowDrainTests(IntegrationTestFixture fixture) : IAsyncLifetime
             result = await DrainAsync(tenant);
         });
 
-        result.Stopped.Should().Be(DrainStop.Idle, "the drain does not wait for another worker's lease");
+        result.Stopped.Should().Be(DrainStop.Held, "the drain does not wait for another worker's lease, and does not call itself idle");
         result.Attempts.Should().Be(1);
         result.Completed.Should().ContainSingle().Which.RunId.Should().Be(free.Id);
         result.Unfinished.Should().ContainSingle().Which.Should().Be(new DrainedRun(held.Id, RunStatus.Running, 0));
         TimesRun(held).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_real_tenants_failed_step_is_not_retried_before_its_backoff()
+    {
+        var tenant = Real();
+        var entry = await EntryAsync(tenant);
+        WorkflowRun run = null!;
+        WorkflowDrainResult result = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(tenant, entry, Probe("fail"));
+            result = await DrainAsync(tenant);
+        });
+
+        var done = await LoadAsync(tenant, run.Id);
+        TimesRun(run).Should().Be(1, "the retry is not due, and a tenant the loop lists keeps the loop's backoff");
+        done.Actions[0].Status.Should().Be(AttemptStatus.Pending);
+        done.Actions[0].NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow.AddSeconds(-1), "the wait was written as the loop writes it");
+        result.Attempts.Should().Be(1);
+        result.Stopped.Should().Be(DrainStop.Idle, "nothing is due and nothing was passed over");
+    }
+
+    [Fact]
+    public async Task Runs_held_by_another_worker_do_not_hide_a_younger_due_run_and_the_drain_says_it_was_held()
+    {
+        var tenant = Scratch();
+        var entry = await EntryAsync(tenant);
+        var old = DateTimeOffset.UtcNow.AddHours(-1);
+        var held = new List<WorkflowRun>();
+        WorkflowRun young = null!;
+        WorkflowDrainResult result = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            for (var i = 0; i < WorkflowRunner.CandidatesPerPass + 2; i++)
+            {
+                var elsewhere = Probe();
+                elsewhere.Status = AttemptStatus.Running;
+                elsewhere.LeasedBy = WorkflowStopHarness.OtherNode;
+                elsewhere.LeaseExpiresAt = DateTimeOffset.UtcNow.AddHours(1);
+                held.Add(await SeedWithAsync(tenant, entry, old.AddSeconds(i), null, elsewhere));
+            }
+
+            young = await SeedAsync(tenant, entry, Probe());
+            result = await DrainAsync(tenant);
+        });
+
+        held.Should().HaveCount(22, "more than one page of the candidate read");
+        result.Completed.Should().ContainSingle().Which.RunId.Should().Be(young.Id);
+        TimesRun(young).Should().Be(1);
+        result.Stopped.Should().Be(DrainStop.Held);
+        result.Unfinished.Select(r => r.RunId).Should().BeEquivalentTo(held.Select(r => r.Id));
+        held.Should().OnlyContain(r => TimesRun(r) == 0);
+    }
+
+    [Fact]
+    public async Task A_run_passed_over_is_offered_once_more_and_taken_when_the_work_in_between_let_it_go()
+    {
+        var tenant = Scratch();
+        var entry = await EntryAsync(tenant);
+        var elsewhere = Probe();
+        elsewhere.Status = AttemptStatus.Running;
+        elsewhere.LeasedBy = WorkflowStopHarness.OtherNode;
+        elsewhere.LeaseExpiresAt = DateTimeOffset.UtcNow.AddHours(1);
+        WorkflowRun held = null!, later = null!;
+        WorkflowDrainResult result = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            held = await SeedWithAsync(tenant, entry, DateTimeOffset.UtcNow.AddMinutes(-5), null, elsewhere);
+            later = await SeedAsync(tenant, entry, Probe());
+
+            // The run after it, when it runs, ends the other worker's lease.
+            Hook(later.Id, async _ =>
+            {
+                await using var session = Store.LightweightSession(tenant);
+                var stored = (await session.LoadAsync<WorkflowRun>(held.Id, Ct))!;
+                stored.Actions[0].LeaseExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+                stored.Recompute();
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            });
+
+            result = await DrainAsync(tenant);
+        });
+
+        result.Stopped.Should().Be(DrainStop.Idle, "the second look found nothing left that was passed over");
+        result.Completed.Select(r => r.RunId).Should().BeEquivalentTo([held.Id, later.Id]);
+        TimesRun(held).Should().Be(1);
+        TimesRun(later).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task More_than_a_hundred_parked_runs_are_listed_up_to_a_hundred_and_the_result_says_there_were_more()
+    {
+        var tenant = Scratch();
+        var entry = await EntryAsync(tenant);
+        var later = DateTimeOffset.UtcNow.AddHours(3);
+        WorkflowDrainResult result = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            for (var i = 0; i < WorkflowRunner.MaxParkedReported + 1; i++)
+            {
+                await SeedAsync(tenant, entry, ParkedOn("Decision", "Decision", $"key-{i}", later));
+            }
+
+            result = await DrainAsync(tenant);
+        });
+
+        result.Parked.Should().HaveCount(WorkflowRunner.MaxParkedReported);
+        result.ParkedTruncated.Should().BeTrue();
+        result.Stopped.Should().Be(DrainStop.Idle);
+        result.Attempts.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_failing_undo_is_retried_at_once_by_the_drain_and_stops_at_its_cap()
+    {
+        var tenant = Scratch();
+        var entry = await EntryAsync(tenant);
+        var first = Probe();
+        first.Compensate = new WorkflowCompensation { Type = DrainProbeAction.ActionType, Parameters = new() { ["Mode"] = "fail" } };
+        var halting = Probe("fail");
+        halting.OnFailure = WorkflowFailurePolicy.Halt;
+        WorkflowRun run = null!;
+        WorkflowDrainResult result = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(tenant, entry, first, halting);
+            result = await DrainAsync(tenant);
+        });
+
+        var done = await LoadAsync(tenant, run.Id);
+        var undoKey = done.Actions[0].Compensation!.IdempotencyKey;
+        DrainProbeAction.TimesRun(undoKey).Should().Be(WorkflowRetryPolicy.MaxAttempts, "the undo failed and was retried at once up to its cap");
+        done.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.Failed);
+        done.Compensation.Should().Be(RunCompensation.Incomplete);
+        TimesRun(run, 1).Should().Be(WorkflowRetryPolicy.MaxAttempts);
+        result.Attempts.Should().Be(1 + 2 * WorkflowRetryPolicy.MaxAttempts);
+        result.Stopped.Should().Be(DrainStop.Idle);
+    }
+
+    [Fact]
+    public async Task A_run_whose_halting_step_failed_has_its_earlier_step_undone_once_by_the_drain()
+    {
+        var tenant = Scratch();
+        var entry = await EntryAsync(tenant);
+        var first = Probe();
+        first.Compensate = new WorkflowCompensation { Type = DrainProbeAction.ActionType, Parameters = new() };
+        var halting = Probe("fail");
+        halting.OnFailure = WorkflowFailurePolicy.Halt;
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(tenant, entry, first, halting);
+            await DrainAsync(tenant);
+        });
+
+        var done = await LoadAsync(tenant, run.Id);
+        DrainProbeAction.TimesRun(done.Actions[0].Compensation!.IdempotencyKey).Should().Be(1);
+        done.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.Succeeded);
+        done.Compensation.Should().Be(RunCompensation.Compensated);
     }
 
     [Fact]

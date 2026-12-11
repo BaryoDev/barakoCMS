@@ -12,6 +12,9 @@ internal sealed partial class WorkflowRunner
     /// <summary>The most parked runs a drain lists. The result says when there were more.</summary>
     internal const int MaxParkedReported = 100;
 
+    /// <summary>The most runs one look passes over before the drain stops with <see cref="DrainStop.Held"/>. Bounds the read.</summary>
+    internal const int MaxPassedOver = 200;
+
     /// <summary>How long one read or write of the drain may take. Apart from the caller's token, so a cancel never stops a write halfway.</summary>
     private static readonly TimeSpan DrainIoBudget = TimeSpan.FromSeconds(10);
 
@@ -25,10 +28,10 @@ internal sealed partial class WorkflowRunner
 
         public readonly Dictionary<Guid, int> PerRun = [];
 
-        /// <summary>The runs offered and not claimed since the last claim, left out of the next read.</summary>
+        /// <summary>The runs offered and not claimed in this look, left out of the next read.</summary>
         public readonly HashSet<Guid> Passed = [];
 
-        /// <summary>Whether the runs passed over were offered a second time, after a pass that claimed nothing.</summary>
+        /// <summary>Whether the runs passed over were offered a second time, after a look that claimed nothing.</summary>
         public bool Confirmed;
     }
 
@@ -43,18 +46,18 @@ internal sealed partial class WorkflowRunner
     /// <para>
     /// The claim, the execution and the recording are the loop's own methods, so an attempt is claimed under the
     /// same optimistic write, leased the same way, run in a scope made by <c>CreateScopeForTenant</c> and recorded
-    /// by the same code, with its attempt cap per step. What differs is what is offered: this reads one tenant's
-    /// unfinished runs by name, which the loop does not do for a tenant it never lists, and it ignores backoff
-    /// (the claim forgets a retry's wait before it looks), so a failing step is retried at once and stops only at
-    /// its cap of <see cref="WorkflowRetryPolicy.MaxAttempts"/> attempts.
+    /// by the same code, with its attempt cap per step. The drain reads one tenant's unfinished runs by name,
+    /// which the loop does not do for a tenant it never lists, and it records under a budget of its own.
     /// </para>
     /// <para>
     /// What a caller may pass. A scratch tenant, which the loop never lists: this is the only thing that runs its
-    /// runs. A tenant the loop does list is safe too, because the loop and the drain take a run with the same
-    /// claim, which one of them wins and the other is refused, so a run is executed once whoever gets it. Only a
-    /// test has a reason to pass one, since a retry then goes out at once to whatever the step calls, up to its cap.
-    /// A drain never waits for another worker: a run it holds under a live lease is passed over and reported
-    /// unfinished.
+    /// runs, and only there does the drain ignore backoff, so a failing step is retried at once and stops at its cap
+    /// of <see cref="WorkflowRetryPolicy.MaxAttempts"/> attempts. That is safe because a scratch tenant's outbound
+    /// calls are captured. Any other tenant is drained with the loop's backoff: a retry that is not yet due is not
+    /// offered. Such a tenant is safe to pass, because the loop and the drain take a run with the same claim, which
+    /// one of them wins and the other is refused, so a run is executed once whoever gets it. Only a test has a
+    /// reason to pass one. A drain never waits for another worker: a run it holds under a live lease is passed
+    /// over, and the drain ends as <see cref="DrainStop.Held"/> and not Idle when any run was passed over.
     /// </para>
     /// <para>
     /// A parked run is left parked and listed in <see cref="WorkflowDrainResult.Parked"/>, with what it waits
@@ -68,6 +71,13 @@ internal sealed partial class WorkflowRunner
     /// leaves the lease for its five minutes, as it does for the loop. The deadline and the caller's token are
     /// looked at between attempts, and the attempt in flight is cancelled through its own token, so an action that
     /// ignores its token holds the drain until it returns.
+    /// </para>
+    /// <para>
+    /// A failure of the listing query or of a claim is thrown to the caller. No lease is held between attempts
+    /// (an attempt in flight is always inside a method that never throws, and is released on a failure), so the runs
+    /// are as the last write left them and the next drain or the loop takes them as usual. A timeout of the drain's
+    /// own read or write budget is thrown as an <see cref="OperationCanceledException"/> whether or not the caller
+    /// cancelled, so a caller that needs to tell them apart looks at its own token.
     /// </para>
     /// <para>
     /// Every read and write names the tenant. The drain is not run by the hosted loop and shares nothing of its
@@ -94,8 +104,11 @@ internal sealed partial class WorkflowRunner
             deadline.CancelAfter(limits.Deadline);
         }
 
+        // A retry goes out at once only in a scratch tenant, where every outbound call is captured. Any other
+        // tenant is drained with the loop's own backoff.
+        var ignoreBackoff = ScratchTenants.IsScratch(slug);
         var progress = new DrainProgress();
-        var stopped = await DrainLoopAsync(store, tenantId, limits, progress, ct, deadline.Token);
+        var stopped = await DrainLoopAsync(store, tenantId, limits, ignoreBackoff, progress, ct, deadline.Token);
         var result = await DrainReportAsync(store, tenantId, slug, stopped, limits, progress);
 
         logger.LogDebug(
@@ -105,7 +118,7 @@ internal sealed partial class WorkflowRunner
     }
 
     private async Task<DrainStop> DrainLoopAsync(
-        IDocumentStore store, string tenantId, WorkflowDrainLimits limits, DrainProgress progress,
+        IDocumentStore store, string tenantId, WorkflowDrainLimits limits, bool ignoreBackoff, DrainProgress progress,
         CancellationToken caller, CancellationToken stop)
     {
         while (true)
@@ -118,37 +131,47 @@ internal sealed partial class WorkflowRunner
             List<WorkflowRun> open;
             using (var io = DrainIo())
             {
-                open = await OpenRunsAsync(store, tenantId, progress, io.Token);
+                open = await OpenRunsAsync(store, tenantId, ignoreBackoff, progress, io.Token);
             }
 
             if (progress.Attempts >= limits.MaxAttempts)
             {
-                return open.Any(WouldBeTaken) ? DrainStop.AttemptCap : DrainStop.Idle;
+                return open.Any(r => WouldBeTaken(r, ignoreBackoff)) ? DrainStop.AttemptCap : Left(progress);
             }
 
-            if (await ClaimNextAsync(store, tenantId, open, progress, stop) is not { } claim)
+            if (await ClaimNextAsync(store, tenantId, ignoreBackoff, open, progress, stop) is { } claim)
             {
-                if (Interrupted(caller, stop) is { } cut)
-                {
-                    return cut;
-                }
-                if (progress.Passed.Count == 0 || progress.Confirmed)
-                {
-                    return DrainStop.Idle;
-                }
-
-                // A run that was passed over may have been woken by the pass itself, and the claim says
-                // nothing of that. Offered once more, and idle only when none of them is taken.
-                progress.Passed.Clear();
-                progress.Confirmed = true;
+                progress.Confirmed = false;
+                await DrainClaimedAsync(store, claim, tenantId, progress, stop);
                 continue;
             }
 
+            if (Interrupted(caller, stop) is { } cut)
+            {
+                return cut;
+            }
+
+            // Every run offered was passed over. Younger ones may be behind them, so read on while the read
+            // returns a run not yet passed. Each look adds to Passed, so this ends.
+            if (open.Count > 0 && progress.Passed.Count < MaxPassedOver)
+            {
+                continue;
+            }
+
+            if (progress.Passed.Count == 0 || progress.Confirmed || progress.Passed.Count >= MaxPassedOver)
+            {
+                return Left(progress);
+            }
+
+            // A run that was passed over may have been woken by the look itself, and the claim says nothing
+            // of that. Offered once more, and left only when none of them is taken.
             progress.Passed.Clear();
-            progress.Confirmed = false;
-            await DrainClaimedAsync(store, claim, tenantId, progress, stop);
+            progress.Confirmed = true;
         }
     }
+
+    /// <summary>Idle, or held when a run was passed over and is still there.</summary>
+    private static DrainStop Left(DrainProgress progress) => progress.Passed.Count == 0 ? DrainStop.Idle : DrainStop.Held;
 
     private static DrainStop? Interrupted(CancellationToken caller, CancellationToken stop) =>
         caller.IsCancellationRequested ? DrainStop.Cancelled : stop.IsCancellationRequested ? DrainStop.Deadline : null;
@@ -156,17 +179,19 @@ internal sealed partial class WorkflowRunner
     private static CancellationTokenSource DrainIo() => new(DrainIoBudget);
 
     /// <summary>
-    /// The oldest unfinished runs of one tenant, backoff or not, and the parked ones whose deadline has passed.
-    /// A parked run that is not due is not offered: the claim has nothing to take from it.
+    /// The oldest unfinished runs of one tenant that this drain has not passed over. A scratch drain reads them
+    /// whether or not a retry is waiting, since it ignores backoff, and the parked ones whose deadline has passed.
+    /// Any other tenant's drain reads what is due now, as the loop does.
     /// </summary>
     private static async Task<List<WorkflowRun>> OpenRunsAsync(
-        IDocumentStore store, string tenantId, DrainProgress progress, CancellationToken ct)
+        IDocumentStore store, string tenantId, bool ignoreBackoff, DrainProgress progress, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
+        var until = ignoreBackoff ? LaterThanAnyDue : now;
 
         await using var query = store.QuerySession(tenantId);
         var runs = await query.Query<WorkflowRun>()
-            .Where(WorkflowExecutors.DueFor(WorkflowExecutors.BuiltIn, LaterThanAnyDue))
+            .Where(WorkflowExecutors.DueFor(WorkflowExecutors.BuiltIn, until))
             .Where(r => r.Status != RunStatus.Parked || r.NextDueAt <= now)
             .OrderBy(r => r.CreatedAt)
             .Take(CandidatesPerPass + progress.Passed.Count)
@@ -175,31 +200,83 @@ internal sealed partial class WorkflowRunner
         return runs.Where(r => !progress.Passed.Contains(r.Id)).ToList();
     }
 
-    /// <summary>Whether the claim would take or cancel something of the run once its backoff is forgotten. Changes the copy it is given.</summary>
-    private static bool WouldBeTaken(WorkflowRun run)
+    /// <summary>Whether the claim would take or cancel something of the run. Changes the copy it is given.</summary>
+    private static bool WouldBeTaken(WorkflowRun run, bool ignoreBackoff)
     {
-        ForgetBackoff(run);
+        if (ignoreBackoff)
+        {
+            ForgetBackoff(run);
+        }
+
         return CanClaim(run);
     }
 
-    /// <summary>A retry's wait, taken off the run as read, so the claim sees every pending attempt and undo as due.</summary>
-    private static void ForgetBackoff(WorkflowRun run)
+    /// <summary>A retry's wait that <see cref="ForgetBackoff"/> took off an attempt or its undo, to put back.</summary>
+    private sealed record Forgotten(WorkflowActionAttempt Attempt, bool Retry, DateTimeOffset? RetryAt, bool Undo, DateTimeOffset? UndoAt);
+
+    /// <summary>
+    /// A retry's wait, taken off the run as read, so the choice of the next attempt or undo sees every pending one as
+    /// due. Only for a scratch tenant, whose outbound calls are captured, so a retry at once reaches nobody.
+    /// </summary>
+    private static List<Forgotten> ForgetBackoff(WorkflowRun run)
     {
+        var forgotten = new List<Forgotten>();
         foreach (var attempt in run.Actions)
         {
-            if (attempt.Status == AttemptStatus.Pending)
+            var retry = attempt.Status == AttemptStatus.Pending;
+            var undo = attempt.Compensation is { Status: CompensationStatus.Pending };
+            if (!retry && !undo)
+            {
+                continue;
+            }
+
+            forgotten.Add(new Forgotten(attempt, retry, attempt.NextAttemptAt, undo, attempt.Compensation?.NextAttemptAt));
+            if (retry)
             {
                 attempt.NextAttemptAt = null;
             }
-            if (attempt.Compensation is { Status: CompensationStatus.Pending } undo)
+            if (undo)
             {
-                undo.NextAttemptAt = null;
+                attempt.Compensation!.NextAttemptAt = null;
             }
         }
+
+        return forgotten;
+    }
+
+    /// <summary>
+    /// Chooses what <see cref="TryClaimAsync"/> takes next: the attempt, or failing that the undo. A scratch drain
+    /// chooses as if no retry were waiting, then puts every wait back except the one of the attempt or undo it
+    /// chose, so what is saved is the loop's own record of the run.
+    /// </summary>
+    private static (WorkflowActionAttempt? Due, WorkflowActionAttempt? Undone) ChooseIgnoringBackoff(WorkflowRun run, bool ignoreBackoff)
+    {
+        if (!ignoreBackoff)
+        {
+            return (NextDue(run), null);
+        }
+
+        var forgotten = ForgetBackoff(run);
+        var due = NextDue(run);
+        var undone = due is null && run.NextCompensation(DateTimeOffset.UtcNow) is { Compensation: not null } u ? u : null;
+
+        foreach (var f in forgotten)
+        {
+            if (f.Retry && f.Attempt != due)
+            {
+                f.Attempt.NextAttemptAt = f.RetryAt;
+            }
+            if (f.Undo && f.Attempt != undone)
+            {
+                f.Attempt.Compensation!.NextAttemptAt = f.UndoAt;
+            }
+        }
+
+        return (due, undone);
     }
 
     private async Task<Claim?> ClaimNextAsync(
-        IDocumentStore store, string tenantId, List<WorkflowRun> open, DrainProgress progress, CancellationToken stop)
+        IDocumentStore store, string tenantId, bool ignoreBackoff, List<WorkflowRun> open, DrainProgress progress, CancellationToken stop)
     {
         foreach (var run in open)
         {
@@ -209,7 +286,7 @@ internal sealed partial class WorkflowRunner
             }
 
             using var io = DrainIo();
-            if (await TryClaimAsync(store, run.Id, tenantId, io.Token, ignoreBackoff: true) is { } claim)
+            if (await TryClaimAsync(store, run.Id, tenantId, io.Token, ignoreBackoff) is { } claim)
             {
                 return claim;
             }

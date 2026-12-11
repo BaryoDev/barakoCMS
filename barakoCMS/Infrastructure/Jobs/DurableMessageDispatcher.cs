@@ -21,6 +21,7 @@ public sealed class DurableMessageDispatcher
         DurableMessage message,
         Wolverine.Envelope envelope,
         IServiceScopeFactory scopes,
+        ILogger<DurableMessageDispatcher> logger,
         CancellationToken cancellationToken)
     {
         var slug = TenantScopes.SlugFor(envelope.TenantId);
@@ -28,6 +29,9 @@ public sealed class DurableMessageDispatcher
         // A scratch tenant's messages are never run by the background. Whoever runs a scratch run owns what it queued.
         if (ScratchTenants.IsScratch(slug))
         {
+            logger.LogDebug(
+                "Dropped durable message {MessageType} of scratch tenant {Tenant}: a scratch tenant's messages are not run",
+                message.TypeName, barakoCMS.Infrastructure.Logging.LogSafe.Value(slug));
             return;
         }
 

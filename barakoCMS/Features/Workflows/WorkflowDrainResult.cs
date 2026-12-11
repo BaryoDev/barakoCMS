@@ -5,13 +5,13 @@ namespace barakoCMS.Features.Workflows;
 /// <summary>The bounds of one <see cref="WorkflowRunner.DrainAsync"/>. Both are reported in its result.</summary>
 internal sealed record WorkflowDrainLimits
 {
-    /// <summary>Attempts a drain may make when the caller names no number. The spec's default for the actions of one case.</summary>
+    /// <summary>Attempts a drain may make when the caller names no number. What the actions of one test case need, with room to spare.</summary>
     public const int DefaultMaxAttempts = 50;
 
     /// <summary>The most attempts a caller may ask for.</summary>
     public const int MaxAttemptsCeiling = 500;
 
-    /// <summary>How long a drain may take when the caller names no time. The spec's default for one case.</summary>
+    /// <summary>How long a drain may take when the caller names no time. What one test case needs, with room to spare.</summary>
     public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(20);
 
     /// <summary>The longest a caller may ask for.</summary>
@@ -54,6 +54,12 @@ internal enum DrainStop
 
     /// <summary>The caller's token was cancelled.</summary>
     Cancelled,
+
+    /// <summary>
+    /// Nothing more could be claimed, but a run was passed over (another worker holds it, or a claim was lost to
+    /// another) and is listed in <see cref="WorkflowDrainResult.Unfinished"/>.
+    /// </summary>
+    Held,
 }
 
 /// <summary>What a parked run waits for.</summary>
@@ -117,6 +123,7 @@ internal sealed record WorkflowDrainResult(
         DrainStop.Idle => "Nothing was left to claim.",
         DrainStop.AttemptCap => $"Stopped at the cap of {MaxAttempts} attempts with work left.",
         DrainStop.Deadline => $"Stopped at the deadline of {Deadline.TotalSeconds:0.###} seconds.",
+        DrainStop.Held => "Nothing more could be claimed, and a run that was passed over is still held.",
         _ => "Stopped because the caller cancelled.",
     };
 }

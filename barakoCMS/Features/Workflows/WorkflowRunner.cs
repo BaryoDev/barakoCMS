@@ -571,13 +571,9 @@ internal sealed partial class WorkflowRunner(
                 return await CancelRemainingAsync(session, run, ct) ? new Claim(run, null) : null;
             }
 
-            if (ignoreBackoff)
-            {
-                ForgetBackoff(run);
-            }
-
-            var claimed = NextDue(run) ?? await WokenAsync(session, run, tenantId, ct);
-            if (claimed is null && run.NextCompensation(DateTimeOffset.UtcNow) is { Compensation: not null } undoing)
+            var (due, undone) = ChooseIgnoringBackoff(run, ignoreBackoff);
+            var claimed = due ?? await WokenAsync(session, run, tenantId, ct);
+            if (claimed is null && (undone ?? run.NextCompensation(DateTimeOffset.UtcNow)) is { Compensation: not null } undoing)
             {
                 return await ClaimUndoAsync(session, run, undoing, tenantId, ct);
             }

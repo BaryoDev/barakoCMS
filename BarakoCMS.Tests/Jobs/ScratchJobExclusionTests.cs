@@ -8,6 +8,7 @@ using Marten;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Wolverine;
@@ -166,13 +167,15 @@ public class ScratchJobExclusionTests(IntegrationTestFixture fixture) : IAsyncLi
         metrics.OldestDueAge.Value.Should().BeLessThan(TimeSpan.FromDays(20).TotalSeconds, "the oldest job is a scratch tenant's, from 30 days ago");
         metrics.DeadLetteredJobs.Value.Should().BeLessThanOrEqualTo(deadBefore, "three dead letters of a scratch tenant are not counted");
 
-        await StoreAsync(real, queue, r => r.ExecuteAfter = r.DequeueAfter = DateTime.UtcNow.AddDays(-30));
+        // Three days old, and the scratch jobs above are 30: the oldest age is the real job's only when the scratch ones are left out.
+        await StoreAsync(real, queue, r => r.ExecuteAfter = r.DequeueAfter = DateTime.UtcNow.AddDays(-3));
         await StoreAsync(real, queue, r => { r.State = JobState.DeadLettered; r.CompletedAt = DateTime.UtcNow; });
 
         (await provider.MeasureAsync(Ct)).Should().BeTrue();
 
         metrics.Due.Value.Should().BeGreaterThanOrEqualTo(1, "a real tenant's due job is counted");
-        metrics.OldestDueAge.Value.Should().BeGreaterThanOrEqualTo(TimeSpan.FromDays(29).TotalSeconds);
+        metrics.OldestDueAge.Value.Should().BeInRange(TimeSpan.FromDays(2.9).TotalSeconds, TimeSpan.FromDays(10).TotalSeconds,
+            "the oldest due job is the real tenant's, and not a scratch tenant's from 30 days ago");
         metrics.DeadLetteredJobs.Value.Should().BeGreaterThanOrEqualTo(deadBefore + 1);
     }
 
@@ -220,11 +223,17 @@ public class ScratchJobExclusionTests(IntegrationTestFixture fixture) : IAsyncLi
         var scopes = Substitute.For<IServiceScopeFactory>();
         var dispatcher = new DurableMessageDispatcher();
 
-        await dispatcher.Handle(message, new Envelope { TenantId = ScratchTenants.NewSlug() }, scopes, Ct);
+        var log = new ListLogger();
+        var slug = ScratchTenants.NewSlug();
+
+        await dispatcher.Handle(message, new Envelope { TenantId = slug }, scopes, log, Ct);
 
         scopes.DidNotReceive().CreateScope();
+        var line = log.Lines.Should().ContainSingle().Which;
+        line.Level.Should().Be(LogLevel.Debug);
+        line.Text.Should().Contain(slug).And.Contain(typeof(string).AssemblyQualifiedName!).And.NotContain("hello", "never the body");
 
-        var real = async () => await dispatcher.Handle(message, new Envelope { TenantId = "acme-real" }, scopes, Ct);
+        var real = async () => await dispatcher.Handle(message, new Envelope { TenantId = "acme-real" }, scopes, new ListLogger(), Ct);
 
         await real.Should().ThrowAsync<InvalidOperationException>("a substitute scope has no tenant context, which is past the point this tests");
         scopes.Received(1).CreateScope();
@@ -267,5 +276,18 @@ public class ScratchJobExclusionTests(IntegrationTestFixture fixture) : IAsyncLi
 
         await using var scratchQuery = Store.QuerySession(scratch);
         (await scratchQuery.Query<JobRecord>().Where(r => r.CommandType == drain).AnyAsync(Ct)).Should().BeFalse();
+    }
+
+    private sealed class ListLogger : ILogger<DurableMessageDispatcher>
+    {
+        public List<(LogLevel Level, string Text)> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel level) => true;
+
+        public void Log<TState>(
+            LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add((level, formatter(state, exception)));
     }
 }
