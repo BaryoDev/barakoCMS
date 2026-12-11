@@ -296,10 +296,23 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     public async Task An_expired_id_answers_404_and_leaves_the_wait_for_the_deadline_claim()
     {
         var (type, entry) = await StoreTicketAsync();
-        var (run, id) = await SeedParkedAsync(entry, type, deadline: DateTimeOffset.UtcNow.AddSeconds(-5));
 
-        (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.ResumedBy.Should().BeNull("only the deadline ends it now");
+        // The hosted runner claims a wait past its deadline within seconds, so it is stopped before the seed and null is exact.
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var (run, id) = await SeedParkedAsync(entry, type, deadline: DateTimeOffset.UtcNow.AddSeconds(-5));
+
+            (await PostAsync("default", id, "{}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+            var stored = await _harness.LoadRunAsync(run.Id);
+            var wait = stored.Actions[0].Wait!;
+            wait.ResumedBy.Should().BeNull("only the deadline ends it now");
+            wait.ResumedAt.Should().BeNull();
+            wait.Received.Should().BeNull("no output was taken from the call");
+            stored.Actions[0].Status.Should().Be(AttemptStatus.Parked);
+            stored.Status.Should().Be(RunStatus.Parked, "the call did not move the run on");
+            WorkflowStopHarness.TimesRun(stored.Actions[1]).Should().Be(0);
+        });
     }
 
     [Fact]
