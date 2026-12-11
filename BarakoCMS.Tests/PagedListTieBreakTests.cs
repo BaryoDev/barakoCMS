@@ -103,7 +103,10 @@ public class PagedListTieBreakTests(IntegrationTestFixture factory)
         var (tenant, client) = await TenantClientAsync();
         var created = DateTime.UtcNow.AddMinutes(-5);
 
-        // Finished and not yet expired, so no worker takes one and no purge removes one.
+        // Pending, a year ahead and expiring after that. The claim (MartenJobStorageProvider.GetNextBatchAsync)
+        // matches pending jobs by the queue's own predicate, and no command is registered under
+        // "tie-break", so nothing polls it. The purge (PurgeStaleJobsAsync) acts only on jobs the
+        // stale predicate matches, which needs an expiry that has passed.
         var saved = await SaveAsync(tenant, id => new JobRecord
         {
             TrackingID = id,
@@ -112,13 +115,11 @@ public class PagedListTieBreakTests(IntegrationTestFixture factory)
             CommandType = "tie-break",
             CommandJson = "{}",
             CreatedAt = created,
-            ExecuteAfter = created,
-            ExpireOn = created.AddDays(7),
-            DequeueAfter = created,
+            ExecuteAfter = created.AddDays(365),
+            ExpireOn = created.AddDays(366),
+            DequeueAfter = created.AddDays(365),
             MaxAttempts = 5,
-            IsComplete = true,
-            State = JobState.Completed,
-            CompletedAt = created,
+            State = JobState.Pending,
         });
 
         await AssertEveryRowOnceAsync(client, "/api/jobs", saved);
