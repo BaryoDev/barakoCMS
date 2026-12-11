@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using barakoCMS.Core;
 using barakoCMS.Core.Validation;
 using barakoCMS.Infrastructure.Jobs;
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
@@ -181,6 +182,12 @@ internal static class RollupMarks
     /// <summary>Queues one drain for the session's next commit, and no second until that commit has happened.</summary>
     internal static async Task WakeAsync(IDocumentSession session, CancellationToken ct)
     {
+        // The marks stay, for whoever drains a scratch tenant. No job is queued, because the worker never takes one.
+        if (ScratchTenants.IsScratch(session.TenantId))
+        {
+            return;
+        }
+
         var wake = Wakes.GetValue(session, s =>
         {
             var created = new Wake();

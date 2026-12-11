@@ -4,6 +4,7 @@ using barakoCMS.Core;
 using barakoCMS.Core.Validation;
 using barakoCMS.Events;
 using barakoCMS.Infrastructure.Jobs;
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FastEndpoints;
@@ -92,6 +93,12 @@ internal static class RollupDrain
 
     internal static async Task QueueAsync(IDocumentStore store, string tenant, TimeSpan wait, CancellationToken ct)
     {
+        // No job for a scratch tenant: the worker never takes one, and a drain of its own looks at the marks again.
+        if (ScratchTenants.IsScratch(tenant))
+        {
+            return;
+        }
+
         await using var session = store.LightweightSession(tenant);
         using (JobEnqueue.On(session))
         {
