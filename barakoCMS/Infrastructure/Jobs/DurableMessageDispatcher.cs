@@ -23,9 +23,16 @@ public sealed class DurableMessageDispatcher
         IServiceScopeFactory scopes,
         CancellationToken cancellationToken)
     {
+        var slug = TenantScopes.SlugFor(envelope.TenantId);
+
+        // A scratch tenant's messages are never run by the background. Whoever runs a scratch run owns what it queued.
+        if (ScratchTenants.IsScratch(slug))
+        {
+            return;
+        }
+
         var type = Type.GetType(message.TypeName)
             ?? throw new InvalidOperationException("No type is known for a queued durable message.");
-        var slug = TenantScopes.SlugFor(envelope.TenantId);
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Slug = slug;
 

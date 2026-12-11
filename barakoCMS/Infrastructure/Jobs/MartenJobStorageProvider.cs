@@ -5,6 +5,7 @@ using barakoCMS.Infrastructure.Tracing;
 using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
+using Marten.Linq.MatchesSql;
 using Marten.Services;
 
 namespace barakoCMS.Infrastructure.Jobs;
@@ -190,7 +191,8 @@ internal sealed class MartenJobStorageProvider : IJobStorageProvider<JobRecord>
                 .Where(p.Match)
                 // Every tenant, because a worker serves all of them. Dead letters are never
                 // candidates, whatever the queue's own match says.
-                .Where(r => r.AnyTenant() && (r.State == JobState.Pending || r.State == JobState.Running))
+                .Where(r => r.AnyTenant() && (r.State == JobState.Pending || r.State == JobState.Running)
+                    && r.MatchesSql(ScratchTenantSql.NotScratch, ScratchTenantSql.Pattern))
                 .OrderBy(r => r.ExecuteAfter)
                 .Take(p.Limit)
                 .ToListAsync(ct);
@@ -341,17 +343,20 @@ internal sealed class MartenJobStorageProvider : IJobStorageProvider<JobRecord>
                 await using var query = _store.QuerySession();
                 var jobs = query.Query<JobRecord>();
 
-                deadLettered = await jobs.CountAsync(r => r.AnyTenant() && r.State == JobState.DeadLettered, budget.Token);
+                deadLettered = await jobs.CountAsync(r => r.AnyTenant() && r.State == JobState.DeadLettered
+                    && r.MatchesSql(ScratchTenantSql.NotScratch, ScratchTenantSql.Pattern), budget.Token);
                 due = await jobs.CountAsync(r => r.AnyTenant()
                     && (r.State == JobState.Pending || r.State == JobState.Running)
-                    && r.ExecuteAfter <= now && r.DequeueAfter <= now, budget.Token);
+                    && r.ExecuteAfter <= now && r.DequeueAfter <= now
+                    && r.MatchesSql(ScratchTenantSql.NotScratch, ScratchTenantSql.Pattern), budget.Token);
 
                 if (due > 0)
                 {
                     var first = await jobs
                         .Where(r => r.AnyTenant()
                             && (r.State == JobState.Pending || r.State == JobState.Running)
-                            && r.ExecuteAfter <= now && r.DequeueAfter <= now)
+                            && r.ExecuteAfter <= now && r.DequeueAfter <= now
+                            && r.MatchesSql(ScratchTenantSql.NotScratch, ScratchTenantSql.Pattern))
                         .OrderBy(r => r.ExecuteAfter)
                         .Select(r => r.ExecuteAfter)
                         .Take(1)
@@ -547,7 +552,8 @@ internal sealed class MartenJobStorageProvider : IJobStorageProvider<JobRecord>
             await using var query = _store.QuerySession();
             stale = await query.Query<JobRecord>()
                 .Where(p.Match)
-                .Where(r => r.AnyTenant() && r.State != JobState.DeadLettered)
+                .Where(r => r.AnyTenant() && r.State != JobState.DeadLettered
+                    && r.MatchesSql(ScratchTenantSql.NotScratch, ScratchTenantSql.Pattern))
                 .Take(PurgeBatchSize)
                 .ToListAsync(ct);
         }
