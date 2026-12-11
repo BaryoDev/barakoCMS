@@ -49,6 +49,25 @@ public class RequestPathEnricherTests
         written.Properties.Values.Should().NotContain(v => v.ToString().Contains(Id));
     }
 
+    [Theory]
+    [InlineData($"/api/public/action-links/{Id}", "/api/public/action-links/{token}")]
+    [InlineData($"/API/Public/Action-Links/{Id}", "/api/public/action-links/{token}")]
+    [InlineData($"/base/api/public/action-links/{Id}", "/base/api/public/action-links/{token}")]
+    public void An_action_link_in_RequestPath_loses_its_token(string raw, string expected)
+    {
+        var written = Written("RequestPath", raw);
+
+        Text(written, "RequestPath").Should().Be(expected);
+        written.Properties.Values.Should().NotContain(v => v.ToString().Contains(Id));
+    }
+
+    [Fact]
+    public void The_path_the_request_log_writes_holds_no_action_link_token()
+    {
+        LogSafe.Path($"/api/public/action-links/{Id}").Should().Be("/api/public/action-links/{token}");
+        LogSafe.Path($"/api/workflow-callbacks/default/{Id}").Should().Be("/api/workflow-callbacks/default/{id}");
+    }
+
     [Fact]
     public void A_path_that_is_not_a_callback_is_left_exactly_as_it_was()
     {
@@ -59,6 +78,7 @@ public class RequestPathEnricherTests
         Text(Written("RequestPath", odd), "RequestPath").Should().Be(odd);
         Text(Written("RequestPath", longPath), "RequestPath").Should().Be(longPath);
         Text(Written("RequestPath", "/api/workflow-callbacksx/default/abc"), "RequestPath").Should().Be("/api/workflow-callbacksx/default/abc");
+        Text(Written("RequestPath", "/api/public/action-linksx/abc"), "RequestPath").Should().Be("/api/public/action-linksx/abc");
     }
 
     [Fact]
@@ -67,6 +87,7 @@ public class RequestPathEnricherTests
         var path = new string("/api/contents/abc".AsSpan());
 
         ReferenceEquals(barakoCMS.Infrastructure.Logging.LogSafe.MaskCallback(path), path).Should().BeTrue();
+        ReferenceEquals(barakoCMS.Infrastructure.Logging.LogSafe.MaskSecrets(path), path).Should().BeTrue();
     }
 
     [Fact]

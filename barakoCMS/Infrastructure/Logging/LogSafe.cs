@@ -28,24 +28,39 @@ internal static class LogSafe
 
     /// <summary>
     /// A request path, safe to log. The id in a workflow callback address is the credential for one send,
-    /// so that segment is written as <c>{id}</c> and the tenant is kept. Anything else is
-    /// <see cref="Value"/>.
+    /// so that segment is written as <c>{id}</c> and the tenant is kept. The token of an action link is the
+    /// credential for one transition, so it is written as <c>{token}</c>. Anything else is <see cref="Value"/>.
     /// </summary>
     /// <remarks>
     /// This covers this application's own log lines. A reverse proxy's access log still holds the whole
     /// path, so an operator treats it like any other secret in a URL.
     /// </remarks>
-    public static string Path(string? path) => Value(MaskCallback(path));
+    public static string Path(string? path) => Value(MaskSecrets(path));
 
     private const string CallbackPrefix = "/api/workflow-callbacks/";
 
+    private const string ActionLinkPrefix = "/api/public/action-links/";
+
     /// <summary>
-    /// Whether a path holds the workflow callback route as path segments, in any casing, at its start or
-    /// after a path base (<c>/base/api/workflow-callbacks/...</c>, which is what the hosting scope's
-    /// <c>RequestPath</c> is).
+    /// The path with a callback address's id and an action link's token masked. A path with neither is returned as it
+    /// came, the same string.
     /// </summary>
-    public static bool IsCallbackPath(string? path) =>
-        path is not null && path.AsSpan().IndexOf(CallbackPrefix, StringComparison.OrdinalIgnoreCase) >= 0;
+    public static string? MaskSecrets(string? path) => MaskActionLink(MaskCallback(path));
+
+    /// <summary>
+    /// The path with the token of an action link written as <c>{token}</c> and the route in lower case, whatever
+    /// comes before the route kept. A path with no action link is returned as it came, the same string.
+    /// </summary>
+    public static string? MaskActionLink(string? path)
+    {
+        if (path is null)
+        {
+            return null;
+        }
+
+        var at = path.AsSpan().IndexOf(ActionLinkPrefix, StringComparison.OrdinalIgnoreCase);
+        return at < 0 ? path : string.Concat(path.AsSpan(0, at), ActionLinkPrefix, "{token}");
+    }
 
     /// <summary>
     /// The path with the id of a callback address written as <c>{id}</c> and the route in lower case,
