@@ -66,7 +66,7 @@ internal sealed partial class EntryFieldWaitTrigger(
     {
         var errors = new List<string>();
 
-        var field = WaitTargets.Get(parameters, FieldParameter)?.Trim();
+        var field = WaitTargets.Get(parameters, FieldParameter);
         if (string.IsNullOrEmpty(field))
         {
             errors.Add($"{FieldParameter} is required when Until is {KindName}.");
@@ -94,13 +94,14 @@ internal sealed partial class EntryFieldWaitTrigger(
         return errors;
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_]+$")]
+    // Ends with \z, since $ also matches before a final line feed and the name would pass with one on it.
+    [GeneratedRegex("^[A-Za-z0-9_]+\\z")]
     private static partial Regex FieldName();
 
     public async Task<WorkflowWaitTarget> OpenAsync(WorkflowContext context, CancellationToken ct)
     {
         var parameters = context.Parameters;
-        var name = WaitTargets.Get(parameters, FieldParameter)?.Trim();
+        var name = WaitTargets.Get(parameters, FieldParameter);
 
         if (string.IsNullOrEmpty(name))
         {

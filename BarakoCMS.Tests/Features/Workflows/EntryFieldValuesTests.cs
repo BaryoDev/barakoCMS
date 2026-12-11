@@ -143,6 +143,17 @@ public class EntryFieldValuesTests
             .Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("Status\n")]
+    [InlineData("Status\r\n")]
+    [InlineData(" Status")]
+    [InlineData("Sta\ntus")]
+    public void Save_refuses_a_field_name_with_a_line_feed_or_space_around_it(string name)
+    {
+        EntryFieldWaitTrigger.Check(new Dictionary<string, string> { ["Field"] = name })
+            .Should().ContainSingle(e => e.Contains("letters, digits and underscore"));
+    }
+
     [Fact]
     public void Save_refuses_an_Equals_that_is_a_placeholder_or_too_long()
     {
