@@ -436,6 +436,38 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await MissingAsync(narrow, "nosuchtype" + Guid.NewGuid().ToString("n")[..8], "NotDeclared")).Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A workflow that fires on no named type and whose step names no entry's type has nothing to probe at
+    /// save, so every name, hidden, undeclared or readable, is accepted alike and the run judges the entry
+    /// it is given. With the types known, the same names are refused.
+    /// </summary>
+    [Fact]
+    public async Task A_wait_whose_watched_types_are_not_known_at_save_is_accepted_for_every_name_and_judged_at_run()
+    {
+        var type = await StoreTypeAsync();
+        await StoreTypeAsync();
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+
+        foreach (var name in new[] { Stage, "Salary", "NotDeclared" })
+        {
+            (await MissingAsync(narrow, "", name)).Should().BeEmpty($"'{name}': no type is watched that the save can read");
+        }
+
+        var unknown = new WorkflowDefinition
+        {
+            Name = $"pay-{Guid.NewGuid():N}"[..16],
+            TriggerEvent = WorkflowEvents.Created,
+            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(Stage, "not a date") }],
+        };
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            (await WorkflowSaveRights.WaitValuesRefusedAsync(session, unknown, Ct)).Should().BeEmpty("there is no field to read the value against");
+        }
+
+        (await MissingAsync(narrow, type, "Salary")).Should().Equal(EntryFieldWaitTrigger.NotAField);
+        (await MissingAsync(narrow, type, "NotDeclared")).Should().Equal(EntryFieldWaitTrigger.NotAField);
+    }
+
     [Fact]
     public async Task An_Equals_the_field_cannot_hold_is_refused_when_the_step_opens()
     {

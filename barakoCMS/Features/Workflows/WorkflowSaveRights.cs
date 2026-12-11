@@ -437,7 +437,7 @@ internal static class WorkflowSaveRights
     /// <summary>
     /// The fields a Wait on EntryField names, each with the types it can watch: the ContentType of its
     /// Target, else each type the workflow triggers on, read as <see cref="UpdateNeeds"/> reads them. No
-    /// type at all means every type of the tenant.
+    /// type at all means the save cannot know what is watched, and does not judge it.
     /// </summary>
     internal static IEnumerable<(List<string> Types, string Field, string? Literal)> FieldWaits(WorkflowDefinition workflow)
     {
@@ -471,7 +471,7 @@ internal static class WorkflowSaveRights
         var refused = new List<string>();
         foreach (var (types, field, equals) in FieldWaits(workflow))
         {
-            if (equals is null || equals.Contains("{{", StringComparison.Ordinal))
+            if (equals is null || equals.Contains("{{", StringComparison.Ordinal) || types.Count == 0)
             {
                 continue;
             }
@@ -505,6 +505,14 @@ internal static class WorkflowSaveRights
         var missing = new List<string>();
         foreach (var (types, field, _) in waits)
         {
+            // No type to watch is known here (the workflow fires on no named type, and the step names no
+            // entry's type), so there is nothing to probe and every name is accepted alike. The step
+            // judges the field of the entry it is given when it begins.
+            if (types.Count == 0)
+            {
+                continue;
+            }
+
             foreach (var definition in await DefinitionsOfAsync(session, types, ct))
             {
                 var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
@@ -520,22 +528,16 @@ internal static class WorkflowSaveRights
         return missing;
     }
 
+    /// <summary>The definitions the names resolve to. A name that is blank, a placeholder or no type is dropped.</summary>
     private static async Task<List<ContentTypeDefinition>> DefinitionsOfAsync(IDocumentSession session, List<string> names, CancellationToken ct)
     {
-        if (names.Count > 0)
+        var named = new List<ContentTypeDefinition>();
+        foreach (var name in names.Where(n => n.Length > 0 && !n.Contains("{{")))
         {
-            var named = new List<ContentTypeDefinition>();
-            foreach (var name in names.Where(n => n.Length > 0 && !n.Contains("{{")))
-            {
-                if (await AccountContentTypes.ResolveAsync(session, name, ct) is { } found) named.Add(found);
-            }
-
-            return named;
+            if (await AccountContentTypes.ResolveAsync(session, name, ct) is { } found) named.Add(found);
         }
 
-        var all = new List<ContentTypeDefinition>(await session.Query<ContentTypeDefinition>().ToListAsync(ct));
-        all.AddRange((await AccountContentTypes.ForTenantAsync(session, ct)).Types.Select(t => t.Definition));
-        return all;
+        return named;
     }
 
     /// <summary>
