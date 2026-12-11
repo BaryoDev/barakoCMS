@@ -139,14 +139,17 @@ internal static class EntryFieldValues
 
     /// <summary>
     /// A hash of the value, for the wait to compare with later without keeping the value. Absent and
-    /// null are one value. A field with no written form is hashed over its canonical JSON, with object
-    /// keys in order.
+    /// null are one value. A field with no written form, and a date or datetime, is hashed over its
+    /// canonical JSON, with object keys in order.
     /// </summary>
     public static string Fingerprint(FieldDefinition field, object? value)
     {
+        // A date or a datetime is hashed as it is stored. Its typed reading fills in what the text leaves out
+        // from the clock ("10:00" is today at ten) and from the culture, so a hash of the instant would
+        // change at midnight with nothing written.
         var form = value is null
             ? None
-            : ComparisonOf(field) is { } how && Canonical(how, value) is { } canonical
+            : ComparisonOf(field) is { } how and not (FieldComparison.Date or FieldComparison.DateTime) && Canonical(how, value) is { } canonical
                 ? "e:" + canonical
                 : "j:" + CanonicalJson(value);
 

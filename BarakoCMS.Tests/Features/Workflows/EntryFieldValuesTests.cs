@@ -200,6 +200,37 @@ public class EntryFieldValuesTests
         EntryFieldValues.Fingerprint(field, one).Should().NotBe(EntryFieldValues.Fingerprint(field, other));
     }
 
+    /// <summary>
+    /// Text a date field accepts that names no day ("10:00", "Dec 11") is read by the clock and the culture,
+    /// so what it means moves at midnight and at new year. A change wait on it must not: its fingerprint is
+    /// the one a field with no typed reading gives the same text, which no clock is part of, so it is the same
+    /// on every day and in every culture, and it differs when the stored text does.
+    /// </summary>
+    [Theory]
+    [InlineData("date", "10:00", "11:00")]
+    [InlineData("datetime", "10:00", "10:01")]
+    [InlineData("datetime", "Dec 11", "Dec 12")]
+    [InlineData("date", "2026-12-31", "2027-01-01")]
+    public void A_date_or_datetime_is_fingerprinted_as_stored_and_not_by_the_instant_it_reads_as(string type, string stored, string changed)
+    {
+        var plain = EntryFieldValues.Fingerprint(Field("json"), stored);
+
+        foreach (var culture in new[] { "en-US", "th-TH", "de-DE" })
+        {
+            var before = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                EntryFieldValues.Fingerprint(Field(type), stored).Should().Be(plain, culture);
+                EntryFieldValues.Fingerprint(Field(type), changed).Should().NotBe(plain, culture);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = before;
+            }
+        }
+    }
+
     [Fact]
     public void Save_refuses_a_missing_Field_and_one_that_is_not_a_name()
     {
