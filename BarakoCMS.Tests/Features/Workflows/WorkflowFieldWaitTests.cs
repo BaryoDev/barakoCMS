@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Workflows;
@@ -543,11 +544,11 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     /// <summary>
     /// The probe the save check closes, made through saves the route accepts. Two people save a wait for Note to
     /// equal what the entry holds, and the type then hides Note. A run started by a write of a user who may read
-    /// it is met at once for the saver who may read it too, and for the saver who may not it waits to the
-    /// deadline, so its outcome tells them nothing about the field.
+    /// it is met at once for the saver who may read it too, and for the saver who may not the step ends when it
+    /// begins, as it does for a field the type does not declare.
     /// </summary>
     [Fact]
-    public async Task A_saver_who_may_not_read_the_field_when_the_run_reads_it_gets_the_deadline_and_not_the_answer()
+    public async Task A_saver_who_may_not_read_the_field_when_the_step_opens_gets_the_answer_for_an_undeclared_one()
     {
         var type = await StoreTypeAsync();
         var entry = await CreateAsync(type);
@@ -566,17 +567,124 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             probed = await SeedAsync(entry, type, wait, ByTheWriter, probe);
             controlled = await SeedAsync(entry, type, wait, ByTheWriter, control);
             await _harness.DrainAsync(probed.Id, controlled.Id);
-
-            var parked = await _harness.LoadRunAsync(probed.Id);
-            parked.Status.Should().Be(RunStatus.Parked, "the saver may not read the field, so the wait is not met: " + parked.Actions[0].Error);
-
-            await ExpireAsync(probed.Id);
-            await _harness.DrainAsync(probed.Id);
         });
+
+        var refused = await _harness.LoadRunAsync(probed.Id);
+        refused.Actions[0].Error.Should().Be(EntryFieldWaitTrigger.NotAField, "the saver may not read the field, so it is not one the step can wait on");
+        refused.Actions[0].Wait.Should().BeNull();
 
         var met = await _harness.LoadRunAsync(controlled.Id);
         met.Actions[0].Outputs.Should().Contain("result", "ConditionMet", "the writer and the saver may read the field, and it holds the value: " + met.Actions[0].Error);
-        (await _harness.LoadRunAsync(probed.Id)).Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
+    }
+
+    /// <summary>
+    /// Two waits opened the same way, one on a field that is hidden from one of the two users it is read as and
+    /// one on a name the type never declared, leave the same run behind: every stored and returned field of the
+    /// run and of its attempt is equal, bar the ids, the instants and the field's own name. The saver is
+    /// the user who may not read it in one case and the user who started the run in the other, so neither is a
+    /// signal about a field that exists.
+    /// </summary>
+    [Theory]
+    [InlineData("saver", false)]
+    [InlineData("saver", true)]
+    [InlineData("actor", false)]
+    [InlineData("actor", true)]
+    public async Task A_field_hidden_from_a_user_it_is_read_as_leaves_the_run_an_undeclared_name_would(string hiddenFrom, bool equals)
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var reads = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage, "Note"]));
+        var stageOnly = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        var everything = await StoreUserAsync(SystemRoles.SuperAdminRoleId);
+        var saver = hiddenFrom == "saver" ? reads : everything;
+        var actor = hiddenFrom == "saver" ? everything : stageOnly;
+        var admin = await _harness.AdminAsync();
+
+        // The saver may read the field when the workflow is saved, and the type hides it afterwards. Or the
+        // actor is a user the type never let read it.
+        var hiddenWait = FieldWait("Note", equals ? "n" : null);
+        var hidden = await SavedAsync(saver, type, hiddenWait);
+        var undeclaredWait = FieldWait("Ghost", equals ? "n" : null);
+        var undeclared = await StoredAsync(saver, type, undeclaredWait);
+        if (hiddenFrom == "saver")
+        {
+            await HideFieldAsync(type, "Note");
+        }
+
+        await WrittenByAsync(entry, actor);
+        WorkflowRun hiddenRun = null!, undeclaredRun = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            hiddenRun = await SeedAsync(entry, type, hiddenWait, ByTheWriter, hidden);
+            undeclaredRun = await SeedAsync(entry, type, undeclaredWait, ByTheWriter, undeclared);
+            await _harness.DrainAsync(hiddenRun.Id, undeclaredRun.Id);
+        });
+
+        var storedHidden = await _harness.LoadRunAsync(hiddenRun.Id);
+        var storedUndeclared = await _harness.LoadRunAsync(undeclaredRun.Id);
+        storedUndeclared.Actions[0].Error.Should().Be(EntryFieldWaitTrigger.NotAField);
+        storedUndeclared.Actions[0].Wait.Should().BeNull();
+
+        Shape(JsonSerializer.SerializeToElement(storedHidden)).Should().Equal(Shape(JsonSerializer.SerializeToElement(storedUndeclared)));
+
+        var returnedHidden = await ReturnedAsync(admin, hiddenRun.Id);
+        var returnedUndeclared = await ReturnedAsync(admin, undeclaredRun.Id);
+        returnedHidden.Should().NotBeEmpty();
+        returnedHidden.Should().Equal(returnedUndeclared);
+    }
+
+    private static readonly Regex Ids = new("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}", RegexOptions.None, TimeSpan.FromSeconds(1));
+
+    private static async Task<SortedDictionary<string, string>> ReturnedAsync(HttpClient client, Guid run)
+    {
+        var response = await client.GetAsync($"/api/workflow-runs/{run}", Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        return Shape(doc.RootElement);
+    }
+
+    /// <summary>
+    /// A document as one line per value, by its path. An id and an instant read as their kind, and the two field
+    /// names the test uses read as one, since those are what is allowed to differ.
+    /// </summary>
+    private static SortedDictionary<string, string> Shape(JsonElement element)
+    {
+        var lines = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+        void Walk(string path, JsonElement e)
+        {
+            switch (e.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var property in e.EnumerateObject())
+                    {
+                        Walk(path + "/" + property.Name, property.Value);
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    var at = 0;
+                    foreach (var item in e.EnumerateArray())
+                    {
+                        Walk($"{path}[{at++}]", item);
+                    }
+
+                    break;
+                case JsonValueKind.String:
+                    var text = Ids.Replace(e.GetString()!, "<id>");
+                    lines[path] = DateTimeOffset.TryParse(text, out _) ? "<instant>"
+                        : text is "Note" or "Ghost" ? "<field>"
+                        : text;
+                    break;
+                default:
+                    lines[path] = path.EndsWith("/durationms", StringComparison.OrdinalIgnoreCase) ? "<ms>" : e.ToString();
+                    break;
+            }
+        }
+
+        Walk("", element);
+        return lines;
     }
 
     [Fact]
@@ -1899,17 +2007,30 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     /// </summary>
     private async Task<Guid> SavedAsync(Guid author, string type, Dictionary<string, string> wait)
     {
-        var workflow = new WorkflowDefinition
-        {
-            Id = Guid.NewGuid(),
-            Name = $"pay-{Guid.NewGuid():N}"[..16],
-            TriggerContentType = type,
-            TriggerEvent = WorkflowEvents.Updated,
-            Actions = [new WorkflowAction { Type = "Wait", Parameters = new(wait) }],
-        };
+        var workflow = UpdatedWorkflow(type, wait);
         var (status, errors) = await CheckAsync(author, workflow);
         status.Should().Be(200, string.Join(" ", errors ?? []));
+        return await StoreAsync(author, workflow);
+    }
 
+    /// <summary>
+    /// Stores a workflow with this wait and the author recorded as its saver, with no save check, as one saved
+    /// before its type was changed would be.
+    /// </summary>
+    private async Task<Guid> StoredAsync(Guid author, string type, Dictionary<string, string> wait) =>
+        await StoreAsync(author, UpdatedWorkflow(type, wait));
+
+    private static WorkflowDefinition UpdatedWorkflow(string type, Dictionary<string, string> wait) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = $"pay-{Guid.NewGuid():N}"[..16],
+        TriggerContentType = type,
+        TriggerEvent = WorkflowEvents.Updated,
+        Actions = [new WorkflowAction { Type = "Wait", Parameters = new(wait) }],
+    };
+
+    private async Task<Guid> StoreAsync(Guid author, WorkflowDefinition workflow)
+    {
         await using var session = _harness.Store.LightweightSession();
         ScheduledRunIdentity.Stamp(workflow, new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test")), session);
         workflow.LastSavedBy.Should().Be(author);

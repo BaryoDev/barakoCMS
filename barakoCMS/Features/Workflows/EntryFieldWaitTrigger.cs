@@ -34,11 +34,12 @@ namespace barakoCMS.Features.Workflows;
 /// longer read, is a wait that is not met, so the run ends at its deadline and takes its timeout branch.
 /// </para>
 /// <para>
-/// The person who last saved the workflow is held to the field as well, whenever it is read. The save
-/// judges them only on the types it can resolve then, and a type created or changed later, or a role
-/// taken away, is caught here: a field they may not read is a wait that is not met, so its outcome says
-/// nothing about the field. A run on a clock is judged as the saver it was queued under, and a workflow
-/// with no saver recorded reads as nobody. The actor and the saver are kept in the baseline, after the
+/// The person who last saved the workflow is held to the field as well. The save judges them only on the
+/// types it can resolve then, and a type created or changed later, or a role taken away, is caught here:
+/// when the step opens, a field they may not read gets the same <see cref="NotAField"/> as an undeclared
+/// one, and while it waits it is a wait that is not met, so its outcome says nothing about the field. The
+/// saver is fixed when the wait opens, and only their rights are read again. A run on a clock is judged
+/// as the saver it was queued under, and a workflow with no saver recorded reads as nobody. The actor and the saver are kept in the baseline, after the
 /// fingerprint, since the answer may depend on nothing else.
 /// </para>
 /// </remarks>
@@ -136,19 +137,19 @@ internal sealed partial class EntryFieldWaitTrigger(
         var definition = await AccountContentTypes.ResolveAsync(session, target.ContentType, ct);
         var declared = definition is null ? null : FieldOf(definition, name);
         var actor = await ActorOfAsync(context, ct);
+        var saver = await SaverOfAsync(context, ct);
 
-        // Not declared and not readable are one answer, and the read is asked before anything about the
-        // field is said, its type included.
-        if (declared is null || !await MayReadAsync(actor, target, definition!, declared, ct))
+        // Not declared and not readable are one answer, by the actor or by the saver, and the read is asked
+        // before anything about the field is said, its type included. Both users are looked up whether or
+        // not the field is declared, so the answer is the same in every stored and returned field.
+        if (declared is null
+            || !await MayReadAsync(actor, target, definition!, declared, ct)
+            || !await MayReadAsync(saver, target, definition!, declared, ct))
         {
             return WorkflowWaitTarget.Refused(NotAField);
         }
 
-        // A saver who may not read the field is not told its type either. Their wait parks and is not met
-        // while they may not read it.
-        var saver = await SaverOfAsync(context, ct);
-        if (literal is not null && await MayReadAsync(saver, target, definition!, declared, ct)
-            && EntryFieldValues.RefusalOf(declared, literal) is { } refused)
+        if (literal is not null && EntryFieldValues.RefusalOf(declared, literal) is { } refused)
         {
             return WorkflowWaitTarget.Refused(refused);
         }
