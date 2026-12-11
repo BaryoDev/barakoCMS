@@ -255,6 +255,38 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_document_with_one_good_screen_and_one_bad_one_plans_with_the_error_and_applies_neither()
+    {
+        var w = await _kit.WorldAsync();
+        var (good, bad) = (NewSlug(), NewSlug());
+        var document = new
+        {
+            version = 1,
+            screens = new Dictionary<string, object>
+            {
+                [good] = Standard(w),
+                [bad] = Body(w.Type.Name, ["Title", "Nope"], [w.Clerk.Name]),
+            },
+        };
+
+        var (planned, plan) = await PlanAsync(w.Admin, document);
+        var (applied, body) = await ApplyAsync(w.Admin, document);
+        var stored = await _kit.StoredAsync(w.Tenant);
+        var rows = await _kit.AuditAsync(w.Tenant);
+        var (fixedApply, fixedBody) = await ApplyAsync(w.Admin, new { version = 1, screens = new Dictionary<string, object> { [good] = Standard(w), [bad] = Standard(w) } });
+
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        Errors(plan).Should().Equal([$"'{bad}': fields: 'Nope' is not a field of the content type '{w.Type.Name}'."]);
+        Changes(plan).Should().Equal([$"screens/{good} create"], "the good screen is planned, and the bad one is not");
+        applied.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        Errors(body).Should().Equal(Errors(plan));
+        stored.Should().BeEmpty("the good screen is not written when another fails");
+        rows.Should().BeEmpty();
+        fixedApply.StatusCode.Should().Be(HttpStatusCode.OK, fixedBody.ToString());
+        (await _kit.StoredAsync(w.Tenant)).Should().HaveCount(2, "the control: with the bad screen put right, both are written");
+    }
+
+    [Fact]
     public async Task A_screen_may_name_a_role_a_content_type_and_a_workflow_the_same_document_creates()
     {
         var tenant = await _kit.Screens.TenantAsync();
@@ -478,7 +510,11 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         var restricted = await _kit.Callers.ClientAsync(w.Tenant, [await _kit.Callers.RoleAsync(SystemCapabilities.ManageConfig)]);
         var holder = await _kit.Callers.ClientAsync(w.Tenant, [await _kit.Callers.RoleAsync(SystemCapabilities.ManageConfig, SystemCapabilities.ManageScreens)]);
         var document = new { version = 1, screens = new Dictionary<string, object> { [slug] = Standard(w, "Changed") } };
+        var screensOnly = await _kit.Callers.ClientAsync(w.Tenant, [await _kit.Callers.RoleAsync(SystemCapabilities.ManageScreens)]);
 
+        var (exportedWithoutConfig, _) = await ExportAsync(screensOnly);
+        var (planWithoutConfig, _) = await PlanAsync(screensOnly, document);
+        var (applyWithoutConfig, _) = await ApplyAsync(screensOnly, document);
         var (_, withheld) = await ExportAsync(restricted);
         var (planned, plannedBody) = await PlanAsync(restricted, document);
         var (applied, appliedBody) = await ApplyAsync(restricted, document);
@@ -490,6 +526,8 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         Names(withheld).Should().Contain("version").And.NotContain("screens");
         planned.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         applied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        new[] { exportedWithoutConfig, planWithoutConfig, applyWithoutConfig }.Select(r => r.StatusCode).Should()
+            .OnlyContain(c => c == HttpStatusCode.Forbidden, "the config routes still need manage_config, so manage_screens alone reaches nothing");
         plannedBody.GetProperty("refusals").EnumerateArray().Select(r => r.GetString()).Should().ContainSingle()
             .Which.Should().Contain("'screens' section needs the 'manage_screens' capability");
         appliedBody.GetProperty("applied").GetBoolean().Should().BeFalse();

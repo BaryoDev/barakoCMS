@@ -121,4 +121,40 @@ public class ScreenConfigCallerTests(IntegrationTestFixture fixture)
         (await _kit.Callers.InTenantAsync(null, s => s.Query<Role>().AnyAsync(r => r.Name == role && r.TenantSlug == w.Tenant, Ct)))
             .Should().BeTrue("the control: the other section of the same file was applied");
     }
+
+    // ----- the capability, with each of the two held without the other -----
+
+    [Fact]
+    public async Task The_engine_asks_for_manage_screens_to_read_and_write_the_section_and_manage_config_alone_is_not_enough()
+    {
+        var w = await _kit.WorldAsync();
+        var slug = await StoreByRouteAsync(w);
+        var screensOnly = await _kit.Screens.RoleAsync(w.Tenant, null, SystemCapabilities.ManageScreens);
+        var configOnly = await _kit.Screens.RoleAsync(w.Tenant, null, SystemCapabilities.ManageConfig);
+        var changed = Json(new { version = 1, screens = new Dictionary<string, object> { [slug] = Body(w.Type.Name, ["Title"], [w.Clerk.Name], title: "Changed") } });
+        var removed = Json(new { version = 1, screens = new Dictionary<string, object>() });
+        using var scope = _kit.ScopeFor(w.Tenant);
+        var engine = scope.ServiceProvider.GetRequiredService<ConfigEngine>();
+        var holder = ConfigCaller.ForUser(await _kit.PersonAsync(w.Tenant, screensOnly.Id));
+        var lacking = ConfigCaller.ForUser(await _kit.PersonAsync(w.Tenant, configOnly.Id));
+
+        var seen = await engine.ExportAsync(holder, ["screens"], Ct);
+        var hidden = await engine.ExportAsync(lacking, ["screens"], Ct);
+        var refusedPlan = await engine.RunAsync(changed, lacking, apply: false, allowDestructive: false, Ct);
+        var refusedApply = await engine.RunAsync(changed, lacking, apply: true, allowDestructive: false, Ct);
+        var refusedRemoval = await engine.RunAsync(removed, lacking, apply: true, allowDestructive: true, Ct);
+        var storedAfterRefusals = await _kit.StoredAsync(w.Tenant);
+        var changedByHolder = await engine.RunAsync(changed, holder, apply: true, allowDestructive: false, Ct);
+        var removedByHolder = await engine.RunAsync(removed, holder, apply: true, allowDestructive: true, Ct);
+
+        seen.Withheld.Should().BeEmpty();
+        seen.Sections.Keys.Should().Contain("screens", "the control: a holder of manage_screens alone reads the section");
+        hidden.Withheld.Should().Equal("screens");
+        hidden.Sections.Keys.Should().NotContain("screens");
+        new[] { refusedPlan, refusedApply, refusedRemoval }.Select(r => r.StatusCode).Should().OnlyContain(c => c == 403);
+        storedAfterRefusals.Single().Title.Should().Be("A screen", "a holder of manage_config alone created, changed and removed nothing");
+        changedByHolder.StatusCode.Should().Be(200);
+        removedByHolder.StatusCode.Should().Be(200);
+        (await _kit.StoredAsync(w.Tenant)).Should().BeEmpty("the control: a holder of manage_screens alone changed and then removed the screen");
+    }
 }

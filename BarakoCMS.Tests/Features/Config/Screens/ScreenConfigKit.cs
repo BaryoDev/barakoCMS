@@ -98,16 +98,17 @@ internal sealed class ScreenConfigKit(IntegrationTestFixture fixture)
     /// <summary>A scope of the host bound to a tenant, as the import and the seeder make one.</summary>
     public IServiceScope ScopeFor(string tenant) => barakoCMS.Infrastructure.Multitenancy.TenantScopes.CreateScopeForTenant(fixture.Services, tenant);
 
-    /// <summary>A platform administrator who is a member of the tenant, as a principal an engine run takes.</summary>
-    public async Task<ClaimsPrincipal> PersonAsync(string tenant)
+    /// <summary>
+    /// A member of the tenant holding <paramref name="memberRoles"/> there (a platform administrator when none are given),
+    /// as a principal an engine run takes.
+    /// </summary>
+    public async Task<ClaimsPrincipal> PersonAsync(string tenant, params Guid[] memberRoles)
     {
         var id = Guid.NewGuid();
+        var held = memberRoles.Length == 0 ? [SystemRoles.SuperAdminRoleId] : memberRoles.ToList();
         await Callers.StoreInTenantAsync(null,
-            new User { Id = id, Username = $"scp-{id:n}"[..16], Email = $"scp-{id:n}@example.com", RoleIds = [SystemRoles.SuperAdminRoleId] },
-            new Membership
-            {
-                Id = Guid.NewGuid(), UserId = id, TenantSlug = tenant, Status = MembershipStatus.Active, RoleIds = [SystemRoles.SuperAdminRoleId],
-            });
+            new User { Id = id, Username = $"scp-{id:n}"[..16], Email = $"scp-{id:n}@example.com", RoleIds = memberRoles.Length == 0 ? held : [] },
+            new Membership { Id = Guid.NewGuid(), UserId = id, TenantSlug = tenant, Status = MembershipStatus.Active, RoleIds = held });
         return new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", id.ToString()), new Claim("Username", $"scp-{id:n}"[..16])], "test"));
     }
 }
