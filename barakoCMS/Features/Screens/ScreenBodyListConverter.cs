@@ -16,6 +16,11 @@ namespace barakoCMS.Features.Screens;
 /// item past the dashboard's limit, enough for the check to say there are too many, and an item only from an object of at
 /// most <see cref="ScreenLimits.BodyItemBytes"/> bytes of JSON. Everything else is stepped over without building anything.
 /// </para>
+/// <para>
+/// A request body is read as a stream, so the reader is never a final block and <c>Utf8JsonReader.Skip</c> throws on it.
+/// The serializer hands a converter the whole value it reads, so <c>TrySkip</c> always finishes here. If it ever does not,
+/// the read fails as bad JSON rather than reading the rest of the body from the wrong place.
+/// </para>
 /// </remarks>
 internal sealed class ScreenBodyListConverter<T>(int limit) : JsonConverter<List<T>>
     where T : class
@@ -24,7 +29,7 @@ internal sealed class ScreenBodyListConverter<T>(int limit) : JsonConverter<List
     {
         if (reader.TokenType != JsonTokenType.StartArray)
         {
-            reader.Skip();
+            StepOver(ref reader);
             return [null!];
         }
 
@@ -33,7 +38,7 @@ internal sealed class ScreenBodyListConverter<T>(int limit) : JsonConverter<List
         {
             if (items.Count > limit)
             {
-                reader.Skip();
+                StepOver(ref reader);
                 continue;
             }
 
@@ -57,7 +62,7 @@ internal sealed class ScreenBodyListConverter<T>(int limit) : JsonConverter<List
     private static T ItemOf(ref Utf8JsonReader reader, JsonSerializerOptions options)
     {
         var item = reader;
-        reader.Skip();
+        StepOver(ref reader);
         if (item.TokenType != JsonTokenType.StartObject || reader.BytesConsumed - item.TokenStartIndex > ScreenLimits.BodyItemBytes)
         {
             return null!;
@@ -70,6 +75,14 @@ internal sealed class ScreenBodyListConverter<T>(int limit) : JsonConverter<List
         catch (JsonException)
         {
             return null!;
+        }
+    }
+
+    private static void StepOver(ref Utf8JsonReader reader)
+    {
+        if (!reader.TrySkip())
+        {
+            throw new JsonException("The body ended inside a tiles or parameters value.");
         }
     }
 }

@@ -276,4 +276,91 @@ public class DashboardShapeTests
         sized.Tiles[1].Name.Should().Be("paid", "the control: the small item after it is built");
         Errors(sized).Should().Equal($"tiles: {ScreenTileShape.TileShapeMessage}");
     }
+
+    [Theory]
+    [InlineData("stream")]
+    [InlineData("pipe")]
+    public async Task A_route_body_read_a_few_bytes_at_a_time_reads_as_it_does_whole(string source)
+    {
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { DefaultBufferSize = 1 };
+        foreach (var converter in ScreenBodyListConverter.All)
+        {
+            options.Converters.Add(converter);
+        }
+
+        // The padding after the members keeps the body unfinished while they are read, as a request body is.
+        async Task<ScreenBody> Read(string json)
+        {
+            var padded = json[..^1] + ",\"pad\":[" + string.Join(",", Enumerable.Repeat("0", 50_000)) + "]}";
+            var stream = new FewBytesStream(System.Text.Encoding.UTF8.GetBytes(padded));
+            return source == "stream"
+                ? (await System.Text.Json.JsonSerializer.DeserializeAsync<ScreenBody>(stream, options))!
+                : (await System.Text.Json.JsonSerializer.DeserializeAsync<ScreenBody>(
+                    System.IO.Pipelines.PipeReader.Create(stream, new System.IO.Pipelines.StreamPipeReaderOptions(bufferSize: 16, minimumReadSize: 1)),
+                    options))!;
+        }
+
+        var many = "[" + string.Join(",", Enumerable.Repeat("{}", 50)) + "]";
+        var big = new string('x', ScreenLimits.BodyItemBytes);
+
+        var body = await Read($$"""{"tiles":{{many}},"parameters":{{many}},"kind":"list"}""");
+        var sized = await Read($$"""{"kind":"dashboard","title":"Sales","roles":["Manager"],"tiles":[{"name":"big","title":"{{big}}"},{"name":"paid","kind":"number","title":"Paid","query":"orders","measure":"total"}]}""");
+        var shaped = await Read("""{"kind":"dashboard","tiles":"x","parameters":[1,{"name":"from","type":"date"}]}""");
+
+        body.Tiles.Should().HaveCount(ScreenLimits.TilesPerDashboard + 1);
+        body.Parameters.Should().HaveCount(ScreenLimits.ParametersPerDashboard + 1);
+        body.Kind.Should().Be("list");
+        sized.Tiles.Should().HaveCount(2);
+        sized.Tiles![0].Should().BeNull("an item past the byte limit is never built");
+        sized.Tiles[1].Name.Should().Be("paid");
+        shaped.Tiles.Should().Equal([null!], "a value that is not an array reads as one unreadable item");
+        shaped.Parameters.Should().HaveCount(2);
+        shaped.Parameters![0].Should().BeNull();
+        shaped.Parameters[1].Name.Should().Be("from");
+    }
+
+    [Fact]
+    public void A_tiles_value_read_from_an_unfinished_body_is_read_whole_and_one_cut_off_fails_the_read()
+    {
+        var converter = new ScreenBodyListConverter<ScreenTileBody>(ScreenLimits.TilesPerDashboard);
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+
+        var whole = new System.Text.Json.Utf8JsonReader("""[{"name":"paid"},"x"]"""u8, isFinalBlock: false, state: default);
+        whole.Read();
+        var tiles = converter.Read(ref whole, typeof(List<ScreenTileBody>), options);
+
+        var cut = new System.Text.Json.Utf8JsonReader("""[{"name":"paid","title":"Pa"""u8, isFinalBlock: false, state: default);
+        cut.Read();
+        Exception? failed = null;
+        try
+        {
+            converter.Read(ref cut, typeof(List<ScreenTileBody>), options);
+        }
+        catch (Exception e)
+        {
+            failed = e;
+        }
+
+        tiles.Should().HaveCount(2);
+        tiles![0].Name.Should().Be("paid");
+        tiles[1].Should().BeNull();
+        whole.TokenType.Should().Be(System.Text.Json.JsonTokenType.EndArray);
+        failed.Should().BeOfType<System.Text.Json.JsonException>("a value that cannot be stepped over is never read from the wrong place");
+    }
+
+    /// <summary>Hands out at most three bytes a read, as a slow request body can.</summary>
+    private sealed class FewBytesStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        private const int Piece = 3;
+
+        public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(count, Piece));
+
+        public override int Read(Span<byte> buffer) => base.Read(buffer[..Math.Min(buffer.Length, Piece)]);
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            base.ReadAsync(buffer, offset, Math.Min(count, Piece), cancellationToken);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length, Piece)], cancellationToken);
+    }
 }
