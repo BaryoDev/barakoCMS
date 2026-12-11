@@ -167,6 +167,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigBundleTests"] = "Features/Config/Screens/ScreenConfigBundleTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigCallerTests"] = "Features/Config/Screens/ScreenConfigCallerTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigCostTests"] = "Features/Config/Screens/ScreenConfigCostTests.cs",
+        ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigDashboardTests"] = "Features/Config/Screens/ScreenConfigDashboardTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigRouteParityTests"] = "Features/Config/Screens/ScreenConfigRouteParityTests.cs",
         ["BarakoCMS.Tests.Features.Config.Screens.ScreenConfigSectionTests"] = "Features/Config/Screens/ScreenConfigSectionTests.cs",
         ["BarakoCMS.Tests.Features.Config.SeedFileTests"] = "Features/Config/SeedFileTests.cs",
