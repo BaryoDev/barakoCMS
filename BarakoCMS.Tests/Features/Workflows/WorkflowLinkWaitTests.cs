@@ -34,8 +34,10 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// Every run is seeded and driven by a runner of the test's own, with the hosted runners stopped, and every
 /// run a test seeds is removed when it ends. A link is made and confirmed through the public route of a host
 /// that has action links on. The events a confirmation raised are handed to <c>WorkflowProjection</c> by the
-/// test, so what a signal did is read from the stored run and not waited for. The hosted daemon may project
-/// the same events: every answer is read from the stored marks, so a second signal changes nothing.
+/// test, so what a signal did is read from the stored run and not waited for. The hosted daemon is not paused
+/// and may project the same events: a test that confirms for real asserts only what is the same whoever
+/// projects first, and a test that counts what its own signal resumed makes no event the daemon could project
+/// (its entry is stored with no transition, and its marks are stored by hand).
 /// </para>
 /// <para>
 /// A mark seeded by hand is how a link confirmed at a chosen moment, in another tenant, or before the
@@ -747,7 +749,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         await flow.SaveQueryAsync();
         await flow.StoreTargetAsync(w => w.Actions = [new WorkflowAction { Type = "Wait", Parameters = LinkWait(Approve) }]);
         var parentEntry = await flow.ParentEntryAsync();
-        var actor = await QueryKit.ActorAsync(_harness.Store, Ct, (flow.Students, null));
+        var actor = await RunnerOfAsync(flow.Students);
         var parentWorkflow = await flow.Harness.StoreWorkflowAsync();
         List<WorkflowRun> staged = [];
 
@@ -762,7 +764,8 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
                     r.RunAsUserId = actor;
                 });
                 await DrainAsync(parent.Id);
-                (await _harness.LoadRunAsync(parent.Id)).Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+                var fanned = await _harness.LoadRunAsync(parent.Id);
+                fanned.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, fanned.Actions[0].Error);
 
                 staged = await flow.StagedAsync();
                 staged.Should().HaveCount(2);
@@ -1005,32 +1008,48 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
     // ---- what is served, kept and erased ----------------------------------------------------------
 
+    /// <summary>
+    /// The run view serves a parked link wait as it serves the other kinds: kind, description, expect, deadline and
+    /// when it parked. The run's own entry id is served as every run's <c>contentId</c> is. The wait's key, which here
+    /// holds another entry's id, its start and the step's parameters are not, so the other entry's id is nowhere in it.
+    /// </summary>
     [Fact]
-    public async Task The_run_view_serves_the_wait_and_not_the_key_the_start_or_the_entry_id()
+    public async Task The_run_view_serves_the_wait_and_not_the_key_the_start_or_the_watched_entry_id()
     {
         var s = await SubmittedEntryAsync();
+        var watched = await SameTypeEntryAsync(s);
         var admin = await _harness.AdminAsync();
+        var wait = LinkWait(Approve);
+        wait["Target"] = watched.ToString();
+        wait["ContentType"] = s.Type;
         WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(s, LinkWait(Approve)));
+        await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(s, wait));
 
         var stored = await _harness.LoadRunAsync(run.Id);
         var baseline = stored.Actions[0].Wait!.Baseline!;
-        stored.Actions[0].Wait!.Key.Should().Contain(s.EntryId.ToString("N"), "the stored wait holds the key that the view must not serve");
+        stored.Actions[0].Wait!.Key.Should().Be(ActionLinkWaitTrigger.KeyOf(watched), "the stored wait holds the key that the view must not serve");
         var body = await (await admin.GetAsync($"/api/workflow-runs/{run.Id}", Ct)).Content.ReadAsStringAsync(Ct);
 
-        body.Should().NotContain(baseline).And.NotContain(s.EntryId.ToString("N")).And.NotContain(s.EntryId.ToString());
-        body.ToLowerInvariant().Should().NotContain("baseline");
+        body.Should().Contain(s.EntryId.ToString(), "every run view serves the run's own entry as contentId");
+        body.Should().NotContain(baseline).And.NotContain("link:");
+        body.Should().NotContain(watched.ToString("N")).And.NotContain(watched.ToString());
+        body.ToLowerInvariant().Should().NotContain("baseline").And.NotContain("answeredat");
         using var doc = JsonDocument.Parse(body);
-        var wait = doc.RootElement.GetProperty("actions")[0].GetProperty("wait");
-        wait.GetProperty("kind").GetString().Should().Be("ActionLink");
-        wait.GetProperty("expect").GetString().Should().Be(Approve);
+        var served = doc.RootElement.GetProperty("actions")[0].GetProperty("wait");
+        served.GetProperty("kind").GetString().Should().Be("ActionLink");
+        served.GetProperty("expect").GetString().Should().Be(Approve);
+        var names = served.EnumerateObject().Select(p => p.Name).ToList();
+        names.Should().NotBeEmpty();
+        names.Should().BeSubsetOf(["kind", "description", "expect", "deadline", "parkedAt", "resumedBy", "resumedAt", "answer"], "a link wait serves what every wait serves");
     }
 
     /// <summary>
     /// A real confirmation of a link whose token the test holds, with the wait parked, the signal sent and the
-    /// run finished: the token and the link's id are in no log line of the application, in the stored run, or in
-    /// the run view. The log is asserted not empty first, so a missing capture cannot pass it.
+    /// run finished: the token and the link's id are in no log line of the host the link was confirmed on (message,
+    /// properties or exception), in the stored run, or in the run view. A control line logged through that host
+    /// is asserted to reach the capture first, so a capture that sees nothing cannot pass it. Serilog's minimum level
+    /// (Information) applies before the capture, so a Debug line is not seen.
     /// </summary>
     [Fact]
     public async Task The_token_and_the_link_id_are_in_no_log_line_no_stored_run_and_no_run_view()
@@ -1254,6 +1273,10 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     };
 
     /// <summary>A type with a lifecycle, an entry in Submitted, and a reviewer who may approve and reject it.</summary>
+    /// <remarks>
+    /// The entry's stream holds its creation and no transition, so the daemon, which the runner pause does not stop,
+    /// has nothing to signal a link wait with: a test that counts what its own signal resumed owns the order.
+    /// </remarks>
     private async Task<Setup> SubmittedEntryAsync()
     {
         using var scope = fixture.Services.CreateScope();
@@ -1313,12 +1336,95 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
             entry.Id,
             new ContentCreated(
                 entry.Id, type, entry.Data, ContentStatus.Draft, entry.CreatedBy, "a claim",
-                SensitivityLevel.Public, DateTime.UtcNow),
-            new ContentTransitioned(entry.Id, "Submit", "Draft", "Submitted", entry.CreatedBy, DateTime.UtcNow));
+                SensitivityLevel.Public, DateTime.UtcNow));
         await session.SaveChangesAsync(Ct);
 
         _marked.Add((null, entry.Id));
         return new Setup(type, entry.Id, reviewer);
+    }
+
+    /// <summary>Another entry of the setup's type, in Submitted, stored with no event.</summary>
+    private async Task<Guid> SameTypeEntryAsync(Setup s)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var entry = new Content
+        {
+            Id = Guid.NewGuid(),
+            ContentType = s.Type,
+            Data = new Dictionary<string, object> { ["Title"] = "another claim" },
+            CreatedBy = Guid.NewGuid(),
+            LifecycleState = "Submitted",
+        };
+        session.Store(entry);
+        await session.SaveChangesAsync(Ct);
+        _marked.Add((null, entry.Id));
+        return entry.Id;
+    }
+
+    /// <summary>Writes the entry's Title on the stored document, with no event, so the next step reads it.</summary>
+    private async Task SetTitleAsync(Guid entry, string title)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var content = (await session.LoadAsync<Content>(entry, Ct))!;
+        content.Data["Title"] = title;
+        session.Update(content);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>A link wait for Approve on the setup's own entry, written one of the ways a step can name it.</summary>
+    private static Dictionary<string, string> Spelled(Setup s, string how)
+    {
+        var wait = LinkWait(Approve);
+        switch (how)
+        {
+            case "none":
+                break;
+            case "subject":
+                wait["Target"] = "subject";
+                break;
+            case "id":
+                wait["Target"] = s.EntryId.ToString();
+                wait["ContentType"] = s.Type;
+                break;
+            case "upper-n":
+                wait["Target"] = s.EntryId.ToString("N").ToUpperInvariant();
+                wait["ContentType"] = s.Type.ToUpperInvariant();
+                break;
+            case "placeholder":
+                wait["Target"] = "{{id}}";
+                wait["ContentType"] = s.Type;
+                break;
+            case "type-only":
+                wait["ContentType"] = s.Type;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(how), how, null);
+        }
+
+        return wait;
+    }
+
+    /// <summary>The instant to the whole second, so the stored text and the database's own precision agree.</summary>
+    private static DateTimeOffset WholeSecond(DateTimeOffset at) =>
+        new(at.UtcDateTime.Ticks - at.UtcDateTime.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+
+    /// <summary>A user who reads the type and may run workflows, which a ForEach that acts as them needs.</summary>
+    private async Task<Guid> RunnerOfAsync(string type)
+    {
+        var role = new Role
+        {
+            Id = Guid.NewGuid(),
+            Name = "lr" + Guid.NewGuid().ToString("n")[..10],
+            SystemCapabilities = [SystemCapabilities.RunWorkflows],
+            Permissions = [new ContentTypePermission { ContentTypeSlug = type, Read = new PermissionRule { Enabled = true } }],
+        };
+        var user = new User { Id = Guid.NewGuid(), Username = role.Name, Email = role.Name + "@example.com", RoleIds = [role.Id] };
+
+        await using var session = _harness.Store.LightweightSession();
+        session.Store(role);
+        session.Store(user);
+        await session.SaveChangesAsync(Ct);
+        return user.Id;
     }
 
     /// <summary>A type that declares no lifecycle, and an entry of it.</summary>
