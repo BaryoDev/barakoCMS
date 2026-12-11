@@ -108,7 +108,7 @@ public class ActionLinkUseIndexTests
     {
         using var scope = _factory.Services.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<IDocumentStore>();
-        await store.Storage.Database.EnsureStorageExistsAsync(typeof(Content), Ct);
+        await store.Storage.Database.EnsureStorageExistsAsync(typeof(ActionLinkUse), Ct);
     }
 
     private async Task<NpgsqlConnection> OpenAsync()

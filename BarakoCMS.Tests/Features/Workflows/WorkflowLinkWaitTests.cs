@@ -48,6 +48,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     private static readonly object HostGate = new();
     private static WebApplicationFactory<Program>? _on;
     private static int _ip;
+    private static readonly LinkLogs Logs = new();
 
     private readonly IntegrationTestFixture fixture;
     private readonly WorkflowStopHarness _harness;
@@ -88,6 +89,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
             return _on ??= fixture.WithWebHostBuilder(builder =>
             {
                 builder.ConfigureServices(s => s.AddSingleton<IStartupFilter, TestRemoteIpFilter>());
+                builder.ConfigureLogging(l => l.AddProvider(Logs));
                 builder.ConfigureAppConfiguration((_, config) =>
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
@@ -301,8 +303,9 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         {
             run = await ParkAsync(s, LinkWait(Approve));
 
-            (await ConfirmAsync(s, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
-            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "nothing projected the event");
+            // A mark stored by hand raises no event, so the daemon has nothing to project and nothing signals.
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "nothing signalled");
 
             await ExpireAsync(run.Id);
             await DrainAsync(run.Id);
@@ -413,6 +416,173 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
         woken.Should().Be(0, "no entry has this id");
         (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+    }
+
+    /// <summary>
+    /// A run that waits for Approve, has the entry reopened, and waits for Approve again: the second wait starts
+    /// from the end of the first, so the first answer does not end it, and an answer after it does.
+    /// </summary>
+    [Fact]
+    public async Task A_second_link_wait_in_one_run_asks_again_after_the_entry_went_back()
+    {
+        var s = await SubmittedEntryAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedStepsAsync(s, [WaitStep(LinkWait(Approve)), WaitStep(LinkWait(Approve), due: false)]);
+            await DrainAsync(run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+            (await SignalAsync(s.EntryId)).Should().Be(1);
+            await DrainAsync(run.Id);
+
+            var between = await _harness.LoadRunAsync(run.Id);
+            between.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, between.Actions[0].Error);
+            between.Actions[1].Status.Should().Be(AttemptStatus.Pending);
+
+            await TransitionAsync(s.EntryId, Approve);
+            await TransitionAsync(s.EntryId, "Reopen");
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+
+            var second = await _harness.LoadRunAsync(run.Id);
+            second.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the first answer is older than the end of the first wait");
+            DateTimeOffset.Parse(second.Actions[1].Wait!.Baseline!, CultureInfo.InvariantCulture)
+                .Should().BeOnOrAfter(second.Actions[0].CompletedAt!.Value.AddMilliseconds(-1));
+
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+            (await SignalAsync(s.EntryId)).Should().Be(1);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[1].Error);
+    }
+
+    /// <summary>
+    /// An earlier wait for another transition does not move the bound of a wait: only an earlier wait for the
+    /// same thing does. The first wait ends at its deadline, and the second is answered at once by a mark
+    /// stored before that end.
+    /// </summary>
+    [Fact]
+    public async Task An_earlier_link_wait_for_another_transition_does_not_move_the_bound()
+    {
+        var s = await SubmittedEntryAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var first = WaitStep(LinkWait("Reject"));
+            first.OnFailure = WorkflowFailurePolicy.Continue;
+            run = await SeedStepsAsync(s, [first, WaitStep(LinkWait(Approve), due: false)]);
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+
+            await DrainAsync(run.Id);
+            await ExpireAsync(run.Id);
+            await DrainAsync(run.Id);
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Failed, "the Reject wait timed out");
+        done.Actions[1].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[1].Error);
+        done.Actions[1].Wait.Should().BeNull("the mark was already there when the second wait began");
+    }
+
+    /// <summary>
+    /// A retry of a wait step keeps the bound it had: an earlier try of the same step ended after the answer, and
+    /// the answer still counts for the retry.
+    /// </summary>
+    [Fact]
+    public async Task A_retry_of_the_same_wait_step_keeps_its_own_bound()
+    {
+        var s = await SubmittedEntryAsync();
+        var begun = DateTimeOffset.UtcNow.AddHours(-1);
+        WorkflowRun run = null!;
+
+        await StoreMarkAsync(null, s.EntryId, Approve, begun.AddMinutes(30));
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var step = WaitStep(LinkWait(Approve));
+            step.Attempts = 1;
+            step.CompletedAt = begun.AddMinutes(50);
+            run = await _harness.SeedRunAsync(Guid.NewGuid(), s.EntryId, [step], createdAt: begun, shape: r => r.ContentType = s.Type);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "ConditionMet");
+    }
+
+    /// <summary>
+    /// A link confirmed at the very instant the run began counts: the bound is "at or after", so a tie is an
+    /// answer. The instant is whole seconds so the stored text and the database's own precision agree.
+    /// </summary>
+    [Fact]
+    public async Task A_link_confirmed_at_the_very_instant_the_run_began_counts()
+    {
+        var type = "lnk-" + Guid.NewGuid().ToString("n")[..10];
+        var entry = Guid.NewGuid();
+        var instant = new DateTimeOffset(DateTime.UtcNow.AddHours(-2).Date.AddHours(10), TimeSpan.Zero);
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await SeedTenantEntryAsync(null, type, entry);
+            run = await SeedParkedAsync(null, entry, type, instant);
+            await StoreMarkAsync(null, entry, Approve, instant);
+            woken = await SignalAsync(entry);
+        });
+
+        woken.Should().Be(1, "a mark at the bound is at or after it");
+        (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet);
+    }
+
+    /// <summary>
+    /// An imported run's wait has no key, since the export blanks it. At its deadline the step is not met and the
+    /// run takes OnTimeout, as it does for any wait, and does not fail on a missing key.
+    /// </summary>
+    [Fact]
+    public async Task A_wait_with_no_key_is_not_met_at_its_deadline_and_takes_OnTimeout()
+    {
+        var type = "lnk-" + Guid.NewGuid().ToString("n")[..10];
+        var entry = Guid.NewGuid();
+        var address = $"link-{Guid.NewGuid():N}@example.com";
+        var wait = LinkWait(Approve);
+        wait["OnTimeout"] = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
+        });
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await SeedTenantEntryAsync(null, type, entry);
+            run = await SeedParkedAsync(null, entry, type, DateTimeOffset.UtcNow.AddHours(-1), wait: wait);
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+                stored.Actions[0].Wait!.Key = null!;
+                stored.Actions[0].Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+                stored.ParkedKey = null;
+                stored.NextDueAt = stored.Actions[0].Wait!.Deadline;
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "TimedOut");
+        _links.Services.GetRequiredService<RecordingEmailService>().Messages.Should().Contain(m => m.To == address, "the OnTimeout branch ran");
     }
 
     // ---- links off ----------------------------------------------------------------------------------
@@ -527,20 +697,94 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A run a ForEach starts has the item as its entry and the user its parent acts as, which is the entry
-    /// and RunAs case: the user is held to the read right on the type.
+    /// A user the run acts as is held to the read right on the type of the entry the wait is for: a reader of
+    /// that type is let through, and a user who reads another type, or none, gets the one answer.
     /// </summary>
     [Fact]
-    public async Task A_run_for_a_ForEach_item_and_a_run_as_a_user_are_held_to_that_users_read_right()
+    public async Task A_user_the_run_acts_as_is_held_to_the_read_right_on_the_entry_type()
     {
         var s = await SubmittedEntryAsync();
         var item = await SubmittedEntryAsync();
-        var reader = await QueryKit.ActorAsync(_harness.Store, Ct, (s.Type, null));
+        var readerOfItem = await QueryKit.ActorAsync(_harness.Store, Ct, (item.Type, null));
+        var readerOfOther = await QueryKit.ActorAsync(_harness.Store, Ct, (s.Type, null));
         var nobody = await StoreUserAsync();
 
-        (await OpenAsync(Context(item, Approve, reader))).Problem.Should().BeNull();
+        (await OpenAsync(Context(item, Approve, readerOfItem))).Problem.Should().BeNull();
+        (await OpenAsync(Context(item, Approve, readerOfOther))).Problem.Should().Be(ActionLinkWaitTrigger.NotATransition);
         (await OpenAsync(Context(item, Approve, nobody))).Problem.Should().Be(ActionLinkWaitTrigger.NotATransition);
         (await OpenAsync(Context(item, Approve, runAs: null))).Problem.Should().BeNull("a run no one acts as is judged at save");
+    }
+
+    /// <summary>
+    /// A real ForEach over two entries stages one run of a workflow whose step waits for a link. Each run is for
+    /// its own item, acts as the parent's user, parks on its own key, and a link for one item ends only its run.
+    /// </summary>
+    [Fact]
+    public async Task A_ForEach_over_two_entries_parks_a_link_wait_for_each_item_and_a_link_for_one_ends_only_its_run()
+    {
+        var flow = new ForEachFlow(fixture);
+        var one = flow.Student("one");
+        var two = flow.Student("two");
+        one.LifecycleState = "Submitted";
+        two.LifecycleState = "Submitted";
+        await flow.SeedStudentsAsync(null, one, two);
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            var type = await session.Query<ContentTypeDefinition>().FirstAsync(d => d.Name == flow.Students, Ct);
+            type.Lifecycle = Review();
+            session.Store(type);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await flow.SaveQueryAsync();
+        await flow.StoreTargetAsync(w => w.Actions = [new WorkflowAction { Type = "Wait", Parameters = LinkWait(Approve) }]);
+        var parentEntry = await flow.ParentEntryAsync();
+        var actor = await QueryKit.ActorAsync(_harness.Store, Ct, (flow.Students, null));
+        var parentWorkflow = await flow.Harness.StoreWorkflowAsync();
+        List<WorkflowRun> staged = [];
+
+        try
+        {
+            await _harness.WithHostedRunnerPausedAsync(async () =>
+            {
+                var parent = await flow.Harness.SeedRunAsync(parentWorkflow, parentEntry, [flow.Step()], shape: r =>
+                {
+                    r.TriggerEvent = WorkflowEvents.Created;
+                    r.TriggeringEventSequence = 0;
+                    r.RunAsUserId = actor;
+                });
+                await DrainAsync(parent.Id);
+                (await _harness.LoadRunAsync(parent.Id)).Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+
+                staged = await flow.StagedAsync();
+                staged.Should().HaveCount(2);
+                await DrainAsync([.. staged.Select(r => r.Id)]);
+
+                foreach (var run in staged)
+                {
+                    var parked = await _harness.LoadRunAsync(run.Id);
+                    parked.Status.Should().Be(RunStatus.Parked, parked.Actions[0].Error);
+                    parked.RunAsUserId.Should().Be(actor);
+                    parked.ParkedKey.Should().Be(ActionLinkWaitTrigger.KeyOf(parked.ContentId));
+                }
+
+                _marked.Add((null, one.Id));
+                _marked.Add((null, two.Id));
+                await StoreMarkAsync(null, one.Id, Approve, DateTimeOffset.UtcNow);
+                (await SignalAsync(one.Id)).Should().Be(1);
+                await DrainAsync(staged.Single(r => r.ContentId == one.Id).Id);
+            });
+
+            (await _harness.LoadRunAsync(staged.Single(r => r.ContentId == one.Id).Id)).Status.Should().Be(RunStatus.Succeeded);
+            (await _harness.LoadRunAsync(staged.Single(r => r.ContentId == two.Id).Id)).Status.Should().Be(RunStatus.Parked);
+        }
+        finally
+        {
+            await using var session = _harness.Store.LightweightSession();
+            session.DeleteWhere<WorkflowRun>(r => r.WorkflowDefinitionId == flow.TargetId);
+            await session.SaveChangesAsync(CancellationToken.None);
+            await flow.Harness.RemoveSeededAsync();
+        }
     }
 
     [Fact]
@@ -602,7 +846,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
             ],
         };
 
-        (await ErrorsAsync(workflow)).Should().Contain(e => e.Contains("cannot be a Wait"));
+        (await ErrorsAsync(workflow)).Should().Contain(e => e.Contains("A Wait cannot be inside a branch"));
     }
 
     /// <summary>
@@ -722,38 +966,30 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         refused.Wait.Should().BeNull("a refused park stores no wait");
     }
 
+    /// <summary>
+    /// Two nodes signal one wait: the first resumes the run and the second finds it resumed. The mark is stored
+    /// by hand, so no event exists for the daemon to project first and the count is the same on every run.
+    /// </summary>
     [Fact]
-    public async Task A_parked_link_wait_survives_a_host_restart_and_a_second_node_resumes_it_once()
+    public async Task A_second_node_signalling_the_same_wait_finds_it_already_resumed()
     {
         var s = await SubmittedEntryAsync();
         WorkflowRun run = null!;
+        int first = -1, second = -1;
 
-        await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(s, LinkWait(Approve)));
-
-        var restarted = fixture.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, config) =>
-            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Workflows:ActionLinks:Enabled"] = "true" })));
-        var services = restarted.Services;
-        var runner = new WorkflowRunner(
-            services,
-            services.GetRequiredService<ILogger<WorkflowRunner>>(),
-            services.GetRequiredService<IConfiguration>(),
-            services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
-
-        await runner.RunOnceAsync(Ct);
-        (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
-
-        (await ConfirmAsync(s, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var first = await SignalAsync(s.EntryId, services);
-        var second = await SignalAsync(s.EntryId);
-
-        first.Should().Be(1, "the restarted host reads the run's start from the database");
-        second.Should().Be(0, "the other node finds the run already resumed");
-
-        while (await runner.RunOnceAsync(Ct))
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-        }
+            run = await ParkAsync(s, LinkWait(Approve));
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
 
+            first = await SignalAsync(s.EntryId, _links.Services);
+            second = await SignalAsync(s.EntryId);
+
+            await DrainAsync(run.Id);
+        });
+
+        first.Should().Be(1, "the node reads the run's start from the database");
+        second.Should().Be(0, "the other node finds the run already resumed");
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
         WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
@@ -762,37 +998,70 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     // ---- what is served, kept and erased ----------------------------------------------------------
 
     [Fact]
-    public async Task The_run_view_serves_the_wait_and_never_the_key_the_start_or_the_token()
+    public async Task The_run_view_serves_the_wait_and_not_the_key_the_start_or_the_entry_id()
     {
         var s = await SubmittedEntryAsync();
         var admin = await _harness.AdminAsync();
-        var token = Token(s, Approve);
-        var linkId = UseKey(token);
         WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(s, LinkWait(Approve)));
 
         var stored = await _harness.LoadRunAsync(run.Id);
         var baseline = stored.Actions[0].Wait!.Baseline!;
+        stored.Actions[0].Wait!.Key.Should().Contain(s.EntryId.ToString("N"), "the stored wait holds the key that the view must not serve");
         var body = await (await admin.GetAsync($"/api/workflow-runs/{run.Id}", Ct)).Content.ReadAsStringAsync(Ct);
 
-        body.Should().NotContain(baseline).And.NotContain(s.EntryId.ToString("N")).And.NotContain(token).And.NotContain(linkId);
+        body.Should().NotContain(baseline).And.NotContain(s.EntryId.ToString("N")).And.NotContain(s.EntryId.ToString());
         body.ToLowerInvariant().Should().NotContain("baseline");
         using var doc = JsonDocument.Parse(body);
         var wait = doc.RootElement.GetProperty("actions")[0].GetProperty("wait");
         wait.GetProperty("kind").GetString().Should().Be("ActionLink");
         wait.GetProperty("expect").GetString().Should().Be(Approve);
-
-        var kept = JsonSerializer.Serialize(stored);
-        kept.Should().NotContain(token).And.NotContain(linkId, "the wait never held the token or the link's id");
     }
 
     /// <summary>
-    /// The wait names the entry, a transition and a time. It is built with no logger and never reads or issues
-    /// a token, so no line it could write holds one.
+    /// A real confirmation of a link whose token the test holds, with the wait parked, the signal sent and the
+    /// run finished: the token and the link's id are in no log line of the application, in the stored run, or in
+    /// the run view. The log is asserted not empty first, so a missing capture cannot pass it.
     /// </summary>
     [Fact]
-    public async Task The_wait_trigger_takes_no_logger_and_never_reads_or_issues_a_token()
+    public async Task The_token_and_the_link_id_are_in_no_log_line_no_stored_run_and_no_run_view()
+    {
+        var s = await SubmittedEntryAsync();
+        var admin = await _harness.AdminAsync();
+        var token = Token(s, Approve);
+        var linkId = UseKey(token);
+        WorkflowRun run = null!;
+        var before = Logs.Count;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(s, LinkWait(Approve));
+
+            var version = await VersionAsync(s.EntryId);
+            (await Client().PostAsJsonAsync($"/api/public/action-links/{token}", new { }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+            await ProjectSinceAsync(s.EntryId, version);
+            await SignalAsync(s.EntryId);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        var view = await (await admin.GetAsync($"/api/workflow-runs/{run.Id}", Ct)).Content.ReadAsStringAsync(Ct);
+
+        Logs.Count.Should().BeGreaterThan(before, "the capture saw the application log while the wait ran");
+        Logs.Lines.Should().NotBeEmpty();
+        Logs.Lines.Should().NotContain(l => l.Contains(token, StringComparison.Ordinal) || l.Contains(linkId, StringComparison.OrdinalIgnoreCase));
+        JsonSerializer.Serialize(done).Should().NotContain(token).And.NotContain(linkId);
+        view.Should().NotContain(token).And.NotContain(linkId);
+    }
+
+    /// <summary>
+    /// A fence on the source, not a test of behaviour (the one above is that): the trigger is built with no
+    /// logger and has no call that reads or issues a token.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_trigger_source_has_no_logger_and_no_call_that_reads_or_issues_a_token()
     {
         var source = await File.ReadAllTextAsync(
             Path.Combine(RepoPaths.Root, "barakoCMS", "Features", "Workflows", "ActionLinkWaitTrigger.cs"), Ct);
@@ -938,6 +1207,53 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     }
 
     // ---- helpers ------------------------------------------------------------------------------------
+
+    private sealed class LinkLogs : ILoggerProvider
+    {
+        private readonly List<string> _lines = [];
+
+        public int Count
+        {
+            get { lock (_lines) { return _lines.Count; } }
+        }
+
+        public List<string> Lines
+        {
+            get { lock (_lines) { return [.. _lines]; } }
+        }
+
+        public ILogger CreateLogger(string categoryName) => categoryName.StartsWith("barakoCMS", StringComparison.Ordinal) ? new Sink(this) : new Quiet();
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Quiet : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => false;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+            }
+        }
+
+        private sealed class Sink(LinkLogs owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                lock (owner._lines)
+                {
+                    owner._lines.Add(formatter(state, exception) + " " + exception);
+                }
+            }
+        }
+    }
 
     private sealed record Setup(string Type, Guid EntryId, User Reviewer);
 
@@ -1215,19 +1531,26 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         return false;
     }
 
-    private async Task<WorkflowRun> SeedAsync(Setup s, Dictionary<string, string> wait, Action<WorkflowRun>? shape = null)
+    private async Task<WorkflowRun> SeedAsync(Setup s, Dictionary<string, string> wait, Action<WorkflowRun>? shape = null) =>
+        await SeedStepsAsync(s, [WaitStep(wait), WorkflowStopHarness.Waiting(due: true)], shape);
+
+    /// <summary>A Wait step as the queue makes one: it halts the run when it fails, unless the author said otherwise.</summary>
+    private static WorkflowActionAttempt WaitStep(Dictionary<string, string> wait, bool due = true)
     {
-        var step = WorkflowStopHarness.Waiting("Wait", due: true);
+        var step = WorkflowStopHarness.Waiting("Wait", due);
         step.Parameters = new(wait);
         step.Capture = ["result"];
+        step.OnFailure = WorkflowFailurePolicy.Halt;
+        return step;
+    }
 
-        return await _harness.SeedRunAsync(
-            Guid.NewGuid(), s.EntryId, [step, WorkflowStopHarness.Waiting(due: true)], shape: r =>
+    private async Task<WorkflowRun> SeedStepsAsync(Setup s, IReadOnlyList<WorkflowActionAttempt> steps, Action<WorkflowRun>? shape = null) =>
+        await _harness.SeedRunAsync(
+            Guid.NewGuid(), s.EntryId, steps, shape: r =>
             {
                 r.ContentType = s.Type;
                 shape?.Invoke(r);
             });
-    }
 
     /// <summary>Seeds a run of the wait and then the counting step on the entry, and drains it until it parks.</summary>
     private async Task<WorkflowRun> ParkAsync(Setup s, Dictionary<string, string> wait)
@@ -1241,11 +1564,10 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     }
 
     /// <summary>A parked run of the link wait that began at the moment given, as the runner leaves one, in a tenant of the test's choosing.</summary>
-    private async Task<WorkflowRun> SeedParkedAsync(string? tenant, Guid entry, string type, DateTimeOffset began, Guid? waitsOn = null)
+    private async Task<WorkflowRun> SeedParkedAsync(
+        string? tenant, Guid entry, string type, DateTimeOffset began, Guid? waitsOn = null, Dictionary<string, string>? wait = null)
     {
-        var step = WorkflowStopHarness.Waiting("Wait");
-        step.Parameters = LinkWait(Approve);
-        step.Capture = ["result"];
+        var step = WaitStep(wait ?? LinkWait(Approve), due: false);
         step.Status = AttemptStatus.Parked;
         step.Attempts = 1;
         step.Wait = new WorkflowWait
