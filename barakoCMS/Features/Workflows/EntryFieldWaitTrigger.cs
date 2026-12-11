@@ -241,7 +241,10 @@ internal sealed partial class EntryFieldWaitTrigger(
     private static bool TryReadKey(string key, out Guid id)
     {
         id = Guid.Empty;
-        return key.StartsWith(KeyPrefix, StringComparison.Ordinal)
+
+        // An imported run's wait has no key: the export blanks it.
+        return !string.IsNullOrEmpty(key)
+               && key.StartsWith(KeyPrefix, StringComparison.Ordinal)
                && Guid.TryParseExact(key.AsSpan(KeyPrefix.Length), "N", out id);
     }
 

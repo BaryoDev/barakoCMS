@@ -17,7 +17,9 @@ namespace barakoCMS.Features.Workflows;
 /// confirmed at or after the moment the run was made. The run's own stored start is the lower bound, read
 /// from the context and kept in the wait's <see cref="WorkflowWait.Baseline"/>, so an answer that landed
 /// between the step that sent the link and this one still counts, and an answer from an earlier cycle of
-/// the entry does not.
+/// the entry does not. When an earlier link wait of the same run for the same transition and entry has
+/// ended, the bound is the end of the latest such wait, so a loop that waits, reopens the entry and waits
+/// again is not answered by the first answer. A mark at exactly the bound counts.
 /// </para>
 /// <para>
 /// The wait is parked on <c>link:</c> and the entry's id. <c>WorkflowProjection</c> signals it from every
@@ -49,7 +51,7 @@ internal sealed class ActionLinkWaitTrigger(
     internal const string NotATransition = "Transition is not one this step can wait on.";
 
     /// <summary>What a step is told when links are off, which no link can answer.</summary>
-    internal const string LinksOff = "Action links are not turned on, so no link can answer this step.";
+    internal const string LinksOff = "Action links are not turned on, or no signing key is set, so no link can answer this step.";
 
     private const string KeyPrefix = "link:";
 
@@ -110,6 +112,10 @@ internal sealed class ActionLinkWaitTrigger(
             return WorkflowWaitTarget.Refused(problem!);
         }
 
+        // The later of the run's start and the end of the last earlier link wait of this run for the same thing,
+        // so a loop (wait, reopen, wait) asks again and is not answered by the first answer.
+        var bound = context.EarlierWaitEndedAt is { } ended && ended > started ? ended : started;
+
         // Not declared, no lifecycle and not readable by the user the run acts as are one answer.
         var lifecycle = (await session.Query<ContentTypeDefinition>().FirstNamedAsync(target.ContentType, ct))?.Lifecycle;
         var declared = lifecycle?.Transitions.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -124,7 +130,7 @@ internal sealed class ActionLinkWaitTrigger(
             Key = KeyOf(target.Id),
             Expect = declared.Name,
             Description = $"a link for the '{declared.Name}' transition on an entry of type '{target.ContentType}' to be answered",
-            Baseline = started.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            Baseline = bound.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
         };
     }
 
@@ -138,7 +144,7 @@ internal sealed class ActionLinkWaitTrigger(
         }
 
         // An erased or missing entry answers nothing, whatever marks are left for its id.
-        if (await session.LoadAsync<barakoCMS.Models.Content>(id, ct) is null)
+        if (!await session.Query<barakoCMS.Models.Content>().AnyAsync(c => c.Id == id, ct))
         {
             return false;
         }
@@ -151,7 +157,10 @@ internal sealed class ActionLinkWaitTrigger(
     private static bool TryReadKey(string key, out Guid id)
     {
         id = Guid.Empty;
-        return key.StartsWith(KeyPrefix, StringComparison.Ordinal)
+
+        // An imported run's wait has no key: the export blanks it.
+        return !string.IsNullOrEmpty(key)
+               && key.StartsWith(KeyPrefix, StringComparison.Ordinal)
                && Guid.TryParseExact(key.AsSpan(KeyPrefix.Length), "N", out id);
     }
 
