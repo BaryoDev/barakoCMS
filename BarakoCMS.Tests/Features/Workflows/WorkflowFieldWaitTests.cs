@@ -496,7 +496,11 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             woken = await SignalAsync(entry);
 
             var after = new List<WorkflowRun>();
-            foreach (var run in runs) after.Add(await _harness.LoadRunAsync(run.Id));
+            foreach (var run in runs)
+            {
+                after.Add(await _harness.LoadRunAsync(run.Id));
+            }
+
             after.Count(r => r.Actions[0].Wait!.ResumedBy == WorkflowResume.ConditionMet).Should().Be(WorkflowWaitLimits.MaxSignalFanOut);
             after.Count(r => r.Actions[0].Status == AttemptStatus.Parked).Should().Be(extra, "the rest wait for the runner");
 
