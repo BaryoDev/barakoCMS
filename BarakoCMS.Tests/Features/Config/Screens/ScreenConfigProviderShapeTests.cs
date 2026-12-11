@@ -14,7 +14,7 @@ namespace BarakoCMS.Tests.Features.Config.Screens;
 /// <summary>What the <c>screens</c> section declares about itself to the config engine, and what it decides before it reads the database (#1202).</summary>
 public class ScreenConfigProviderShapeTests
 {
-    private static ScreenConfigProvider Provider() => new(null!, null!, null!);
+    private static ScreenConfigProvider Provider() => new(null!, null!, null!, null!);
 
     /// <summary>The order a provider declares, read from an instance made without its services since the order needs none.</summary>
     private static int OrderOf<T>() where T : IConfigProvider => ((IConfigProvider)RuntimeHelpers.GetUninitializedObject(typeof(T))).Order;
