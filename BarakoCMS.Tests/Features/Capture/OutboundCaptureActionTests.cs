@@ -1,6 +1,7 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using BarakoCMS.Testing.Fixture;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -139,5 +140,31 @@ public class OutboundCaptureActionTests
             (barakoCMS.Infrastructure.Capture.IStandsInForDefault)s.ServiceProvider.GetRequiredService<IEmailService>();
         standIn(a).StandsInForDefault.Should().BeFalse();
         standIn(b).StandsInForDefault.Should().BeTrue();
+    }
+
+    private sealed class SubclassedMockMail(Microsoft.Extensions.Logging.ILogger<MockEmailService> logger) : MockEmailService(logger)
+    {
+    }
+
+    private sealed class SubclassedMockSms(Microsoft.Extensions.Logging.ILogger<MockSmsService> logger) : MockSmsService(logger)
+    {
+    }
+
+    [Fact]
+    public async Task A_provider_that_subclasses_the_core_mock_is_read_as_a_mock_in_a_scratch_scope_as_the_actions_read_it_on_a_real_tenant()
+    {
+        await using var provider = OutboundCaptureCheckTests.Boot(module: s =>
+        {
+            s.AddScoped<IEmailService, SubclassedMockMail>();
+            s.AddScoped<ISmsService, SubclassedMockSms>();
+        }).BuildServiceProvider();
+        using var scratch = provider.CreateScopeForTenant(ScratchTenants.NewSlug());
+        using var real = provider.CreateScopeForTenant("acme");
+
+        real.ServiceProvider.GetRequiredService<IEmailService>().Should().BeAssignableTo<MockEmailService>();
+        ((barakoCMS.Infrastructure.Capture.IStandsInForDefault)scratch.ServiceProvider.GetRequiredService<IEmailService>())
+            .StandsInForDefault.Should().BeTrue();
+        ((barakoCMS.Infrastructure.Capture.IStandsInForDefault)scratch.ServiceProvider.GetRequiredService<ISmsService>())
+            .StandsInForDefault.Should().BeTrue();
     }
 }

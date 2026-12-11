@@ -3,13 +3,14 @@ using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Capture;
 using barakoCMS.Infrastructure.Multitenancy;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Capture;
 
 /// <summary>
 /// The capture of a scope is on exactly when the scope's tenant is a scratch tenant or cannot be read, records
-/// only then, stays inside its bounds and keeps what it holds to the scope.
+/// only then, stays inside its bounds and keeps what it holds to the run.
 /// </summary>
 public class OutboundCaptureTests
 {
@@ -65,6 +66,41 @@ public class OutboundCaptureTests
         using var provider = new ThrowingProvider();
 
         OutboundCapture.For(provider).Active.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_capture_made_for_a_scope_with_no_tenant_context_registered_is_active_and_records()
+    {
+        using var provider = new ServiceCollection().BuildServiceProvider();
+
+        var capture = OutboundCapture.For(provider);
+
+        capture.Active.Should().BeTrue();
+        capture.Record("email", Item()).Should().BeTrue();
+        capture.Items.Should().ContainSingle().Which.Tenant.Should().Be(OutboundCapture.UnknownTenant);
+    }
+
+    [Fact]
+    public void A_capture_made_for_a_scope_whose_tenant_context_throws_records_and_says_unknown()
+    {
+        using var provider = new ThrowingProvider();
+
+        var capture = OutboundCapture.For(provider);
+
+        capture.Record("email", Item()).Should().BeTrue();
+        capture.Items.Should().ContainSingle().Which.Tenant.Should().Be(OutboundCapture.UnknownTenant);
+    }
+
+    [Fact]
+    public void A_capture_made_for_a_scope_whose_tenant_context_has_no_slug_is_active_and_records()
+    {
+        using var provider = new ServiceCollection().AddSingleton(new TenantContext { Slug = null! }).BuildServiceProvider();
+
+        var capture = OutboundCapture.For(provider);
+
+        capture.Active.Should().BeTrue();
+        capture.Record("email", Item()).Should().BeTrue();
+        capture.Items.Should().ContainSingle();
     }
 
     [Fact]
