@@ -173,12 +173,25 @@ internal sealed class ScreenRules(
             : (await RoleScope.In(session.Query<Role>(), tenant.Slug).Where(r => r.Name.In(names)).ToListAsync(ct))
                 .OrderBy(r => r.IsPlatform).ToList();
 
+        var found = byId.Concat(byName).ToList();
         foreach (var entry in entries)
         {
-            context.Roles[entry] = RoleReferences.IsId(entry, out var id)
-                ? byId.FirstOrDefault(r => r.Id == id)
-                : byName.FirstOrDefault(r => string.Equals(r.Name, entry, StringComparison.Ordinal));
+            context.Roles[entry] = RoleFor(entry, found);
         }
+    }
+
+    /// <summary>
+    /// The role an entry of a screen's <c>roles</c> finds among the live roles a tenant reaches. The entry is
+    /// trimmed, one that reads as a GUID is a role id, and any other is a name matched exactly, with the
+    /// tenant's own role ahead of a platform role of the same name. A document is applied by this, and an
+    /// export writes a role by name only when this finds that role again.
+    /// </summary>
+    internal static Role? RoleFor(string entry, IEnumerable<Role> reachable)
+    {
+        var wanted = entry.Trim();
+        return RoleReferences.IsId(wanted, out var id)
+            ? reachable.FirstOrDefault(r => r.Id == id)
+            : reachable.Where(r => string.Equals(r.Name, wanted, StringComparison.Ordinal)).MinBy(r => r.IsPlatform);
     }
 
     private static List<FieldDefinition> NameFields(List<ScreenFieldBody> asked, ContentTypeDefinition type, ScreenChecked result)

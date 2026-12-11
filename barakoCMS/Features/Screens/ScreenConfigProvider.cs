@@ -64,14 +64,15 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         }
 
         var names = await ScreenReader.RoleNamesAsync(session, stored, ct);
-        var reachable = await RoleScope.ByNameAsync(session, tenant.Slug, ct);
+        var reachable = await RoleScope.In(session.Query<Role>(), tenant.Slug).ToListAsync(ct);
+        var written = names.ToDictionary(n => n.Key, n => WrittenAs(n.Key, n.Value, reachable), StringComparer.OrdinalIgnoreCase);
         var documents = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var gaps = new List<string>();
         foreach (var screen in stored)
         {
-            var held = screen.RoleIds.Where(names.ContainsKey).Select(id => WrittenAs(id, names[id], reachable)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-            gaps.AddRange(screen.RoleIds.Where(names.ContainsKey).Where(id => WrittenAs(id, names[id], reachable) != names[id])
-                .Select(id => $"'{screen.Slug}': the role '{names[id]}' shares its name with another role this tenant reaches, so it is written as its id, which only this tenant can place."));
+            var held = screen.RoleIds.Where(names.ContainsKey).Select(id => written[id]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            gaps.AddRange(screen.RoleIds.Where(names.ContainsKey).Where(id => written[id] != names[id])
+                .Select(id => $"'{screen.Slug}': the role '{names[id]}' is written as its id, because its name does not find this role when the document is applied. The id is valid on this server only, so the document cannot be applied to another server without editing that role."));
             var gone = screen.RoleIds.Count(id => !names.ContainsKey(id));
             if (held.Count == 0)
             {
@@ -91,11 +92,12 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
     }
 
     /// <summary>
-    /// How a role is written in a document: by name, unless an apply would find another role under that name
-    /// (a tenant role comes before a platform role of the same name), and then by its id.
+    /// How a role is written in a document: by name when an apply finds this role under that name
+    /// (<see cref="ScreenRules.RoleFor"/>), and otherwise by its id. That covers a role that shares its name with
+    /// another the tenant reaches, a name with spaces at its ends, and a name that reads as an id.
     /// </summary>
-    private static string WrittenAs(string id, string name, IReadOnlyDictionary<string, Role> reachable) =>
-        reachable.TryGetValue(name, out var found) && string.Equals(found.Id.ToString(), id, StringComparison.OrdinalIgnoreCase)
+    private static string WrittenAs(string id, string name, IReadOnlyCollection<Role> reachable) =>
+        ScreenRules.RoleFor(name, reachable) is { } found && string.Equals(found.Id.ToString(), id, StringComparison.OrdinalIgnoreCase)
             ? name
             : id.ToLowerInvariant();
 

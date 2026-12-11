@@ -145,9 +145,36 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         RolesOf(viaOwn).Should().Equal(name);
         RolesOf(plain).Should().Equal(w.Clerk.Name);
         var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
-        gaps.Should().ContainSingle().Which.Should().StartWith($"'{viaPlatform}':").And.Contain("shares its name");
+        gaps.Should().ContainSingle().Which.Should().StartWith($"'{viaPlatform}':").And.Contain("does not find this role").And.Contain("valid on this server only")
+            .And.NotContain("only this tenant");
         Errors(plan).Should().BeEmpty();
         Changes(plan).Should().BeEmpty("an export applied back to the same tenant changes nothing, for the platform role and for the tenant's own");
+    }
+
+    [Fact]
+    public async Task A_role_whose_name_an_apply_would_trim_or_read_as_an_id_is_exported_by_id_and_applies_back_to_nothing()
+    {
+        var w = await _kit.WorldAsync();
+        var padded = await _kit.NamedRoleAsync(w.Tenant, $" {TestNames.Compact("Padded")} ", w.Type.Name);
+        var idLike = await _kit.NamedRoleAsync(w.Tenant, Guid.NewGuid().ToString(), w.Type.Name);
+        var (viaPadded, viaIdLike, plain) = (NewSlug(), NewSlug(), NewSlug());
+        await _kit.StoreScreenAsync(w.Tenant, viaPadded, w.Type.Name, ["Title"], [padded.Id]);
+        await _kit.StoreScreenAsync(w.Tenant, viaIdLike, w.Type.Name, ["Title"], [idLike.Id]);
+        await _kit.StoreScreenAsync(w.Tenant, plain, w.Type.Name, ["Title"], [w.Clerk.Id]);
+
+        var (_, export) = await ExportAsync(w.Admin, "screens");
+        var (_, plan) = await PlanAsync(w.Admin, new { version = 1, screens = export.GetProperty("screens") });
+
+        string[] RolesOf(string slug) => [.. export.GetProperty("screens").GetProperty(slug).GetProperty("roles").EnumerateArray().Select(r => r.GetString()!)];
+        RolesOf(viaPadded).Should().Equal([padded.Id.ToString()], "an apply trims an entry, so the name with spaces would find no role");
+        RolesOf(viaIdLike).Should().Equal([idLike.Id.ToString()], "an apply reads an entry that parses as a GUID as an id, so the name would find another role or none");
+        RolesOf(plain).Should().Equal(w.Clerk.Name, "the control: an ordinary name is still written as a name");
+        var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
+        gaps.Should().HaveCount(2);
+        gaps.Should().ContainSingle(g => g.StartsWith($"'{viaPadded}':") && g.Contains("valid on this server only"));
+        gaps.Should().ContainSingle(g => g.StartsWith($"'{viaIdLike}':") && g.Contains("valid on this server only"));
+        Errors(plan).Should().BeEmpty();
+        Changes(plan).Should().BeEmpty("an export applied back to the same tenant changes nothing");
     }
 
     [Fact]

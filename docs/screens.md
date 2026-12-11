@@ -121,9 +121,12 @@ solution package.
 - `roles` holds role names, never ids. An export writes names, and an apply finds each role among the
   tenant's own roles and then the platform roles. A role the tenant does not have is an error that names
   the role, and nothing is written. A GUID is accepted, as the save route accepts it, but an export
-  never writes one, except where a name would not find the same role: a tenant role and a platform role may
-  share a name, an apply finds the tenant's own first, so the platform role is written as its id and a line
-  under `gaps` says so. A screen with no role cannot exist, so a screen whose roles are all deleted is
+  never writes one, except where the name would not find the same role when the document is applied (the
+  apply trims an entry, takes one that reads as a GUID for an id, and finds the tenant's own role before a
+  platform role of the same name). That covers a platform role that shares its name with a tenant role, a
+  name with spaces at its ends, and a name that is itself a GUID. Such a role is written as its id and a line
+  under `gaps` says so. The id is valid on this server only, so a document that holds one cannot be applied
+  to another server without editing that role. A screen with no role cannot exist, so a screen whose roles are all deleted is
   not exported and is named under `gaps`. Because it is not in the export, a document that carries the
   export back plans the screen's deletion, which an apply makes only with `allowDestructive` (without it the
   answer is 409 and the screen stays). A package upgrade shows it in its notes as a change neither file
