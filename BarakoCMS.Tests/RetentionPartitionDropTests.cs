@@ -516,21 +516,12 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
 
     /// <summary>
     /// One drop pass as the sweeper runs it, then the row delete for <see cref="TenantA"/>, the tenant
-    /// on the longest window. The result is null when the pass threw.
+    /// on the longest window.
     /// </summary>
-    private static async Task<(PartitionDropResult? Result, int Removed)> PassAsync(
+    private static async Task<(PartitionDropResult Result, int Removed)> PassAsync(
         Scratch scratch, PartitionedRetentionDeclaration<WebhookDelivery> declaration)
     {
-        PartitionDropResult? result = null;
-        try
-        {
-            result = await declaration.DropEligibleAsync(scratch.Store, [TenantA], Now, Ct);
-        }
-        catch (InvalidOperationException)
-        {
-            // The sweeper logs a pass that threw and goes on to the row delete.
-        }
-
+        var result = await declaration.DropEligibleAsync(scratch.Store, [TenantA], Now, Ct);
         await using var session = scratch.Store.LightweightSession(TenantA);
         return (result, await declaration.SweepAsync(session, TenantA, Now, Ct));
     }
@@ -549,7 +540,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
             await hold.ExecuteNonQueryAsync(Ct);
         }
 
-        (PartitionDropResult? Result, int Removed) pass;
+        (PartitionDropResult Result, int Removed) pass;
         try
         {
             pass = await PassAsync(scratch, Declaration(_ => SevenDays));
@@ -559,7 +550,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
             await open.RollbackAsync(Ct);
         }
 
-        pass.Result!.LockTimedOut.Should().BeTrue();
+        pass.Result.LockTimedOut.Should().BeTrue();
         pass.Result.IsComplete.Should().BeFalse();
         pass.Removed.Should().Be(1);
         (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
@@ -575,7 +566,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
 
         var pass = await PassAsync(scratch, Declaration(_ => SevenDays));
 
-        pass.Result!.Dropped.Should().HaveCount(PartitionDropper.MaxWindowsPerPass);
+        pass.Result.Dropped.Should().HaveCount(PartitionDropper.MaxWindowsPerPass);
         pass.Result.Remaining.Should().Be(4);
         pass.Result.IsComplete.Should().BeFalse();
         pass.Removed.Should().Be(1);
@@ -594,7 +585,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
 
         var pass = await PassAsync(scratch, declaration);
 
-        pass.Result!.Dropped.Should().HaveCount(2, "the lease held for two drops and was gone at the third check");
+        pass.Result.Dropped.Should().HaveCount(2, "the lease held for two drops and was gone at the third check");
         pass.Result.LeaseLost.Should().BeTrue();
         pass.Result.IsComplete.Should().BeFalse();
         pass.Removed.Should().Be(1);
@@ -611,7 +602,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
 
         var pass = await PassAsync(scratch, Declaration(_ => SevenDays));
 
-        pass.Result!.Failure.Should().NotBeNull();
+        pass.Result.Failure.Should().NotBeNull();
         pass.Result.Dropped.Should().BeEmpty();
         pass.Result.IsComplete.Should().BeFalse();
         pass.Removed.Should().Be(1);
@@ -619,23 +610,25 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task A_pass_that_threw_leaves_the_longest_window_tenant_to_the_row_delete()
+    public async Task A_pass_whose_lease_check_threw_after_a_drop_reports_what_was_dropped_and_row_deletes_the_longest_window_tenant()
     {
         await using var scratch = await NewAsync();
         await MakeWindowsAsync(scratch, oldestAge: 12, newestAge: -1);
         var expired = await SeedAsync(scratch, TenantA, Now.AddDays(-10));
         var declaration = Declaration(_ => SevenDays);
         var asked = 0;
-        declaration.BindLease(_ => ++asked == 1
+        declaration.BindLease(_ => ++asked == 2
             ? throw new InvalidOperationException("the lease check failed")
             : Task.FromResult(true));
 
         var pass = await PassAsync(scratch, declaration);
 
-        pass.Result.Should().BeNull("the exception ended the pass, so there is no result to call complete");
+        pass.Result.Dropped.Should().HaveCount(1, "the first drop finished before the second lease check threw");
+        pass.Result.Failure.Should().NotBeNull();
+        pass.Result.IsComplete.Should().BeFalse();
+        (await DayPartitionsAsync(scratch.ConnectionString)).Should().NotContain(Window(12));
         pass.Removed.Should().Be(1);
         (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
-        (await DayPartitionsAsync(scratch.ConnectionString)).Should().HaveCount(14);
     }
 
     [Fact]

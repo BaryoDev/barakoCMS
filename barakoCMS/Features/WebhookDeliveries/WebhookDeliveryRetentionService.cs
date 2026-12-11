@@ -136,6 +136,8 @@ internal sealed class WebhookDeliveryRetentionService(
     /// </summary>
     internal static IReadOnlyList<RetentionDeclaration> Declarations(int days, bool partitioned = false)
     {
+        // One window for every tenant, so the tenants read before the detach cannot change by the drop.
+        // If windows ever differ per tenant, the tenants have to be read again under the lock.
         var rows = new RetentionDeclaration<WebhookDelivery>(
             "Webhook deliveries",
             cutoff => d => d.CreatedAt < cutoff,

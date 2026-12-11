@@ -178,14 +178,14 @@ internal sealed class PartitionDropper(PartitionedTable table)
     {
         foreach (var window in taken)
         {
-            if (isHeld is not null && !await isHeld(ct))
-            {
-                tally.LeaseLost = true;
-                return;
-            }
-
             try
             {
+                if (isHeld is not null && !await isHeld(ct))
+                {
+                    tally.LeaseLost = true;
+                    return;
+                }
+
                 if (!Record(await DropAsync(connection, window, state, request, ct), window, tally))
                 {
                     return;
