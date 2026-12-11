@@ -308,6 +308,29 @@ public class PackageUpgradeBaselineTests
     }
 
     [Fact]
+    public async Task A_caller_who_may_not_read_a_section_only_the_new_file_names_is_refused_with_403()
+    {
+        var (tenant, admin) = await NewTenantAsync();
+        var type = TestNames.Compact("watched");
+        await _callers.StoreInTenantAsync(tenant, Type(type, ("Title", "string")));
+        var role = TestNames.Compact("Desk ");
+        var flow = TestNames.Compact("flow-");
+        await InstallAsync(admin, Pack("1.0.0", workflows: new() { [flow] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+        var next = Pack("1.1.0", roles: new() { [role] = RoleDoc("new") }, workflows: new() { [flow] = WorkflowDoc(type, "https://hooks.example.com/two") });
+        var noRoles = await _callers.ClientAsync(tenant, [await _callers.RoleAsync(SystemCapabilities.ManageConfig, SystemCapabilities.ManageWorkflows)]);
+
+        var (control, controlBody) = await PackagePlanAsync(admin, next);
+        control.StatusCode.Should().Be(HttpStatusCode.OK, "the control: a caller who reads both sections gets the plan: " + controlBody);
+        ItemsOf(controlBody).Should().NotBeEmpty();
+
+        var (response, body) = await PackagePlanAsync(noRoles, next);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body.ToString());
+        body.GetProperty("plan").GetProperty("refusals").EnumerateArray().Select(r => r.GetString()!).Should()
+            .ContainSingle().Which.Should().Contain("'roles' section").And.Contain(SystemCapabilities.ManageRoles);
+    }
+
+    [Fact]
     public async Task A_new_file_that_names_a_platform_role_is_refused_with_400_as_it_is_for_an_install()
     {
         var (_, client) = await NewTenantAsync();
