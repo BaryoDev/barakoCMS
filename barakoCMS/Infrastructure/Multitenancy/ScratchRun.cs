@@ -14,12 +14,14 @@ internal enum ScratchRunState
 
 /// <summary>
 /// The ledger of one scratch tenant: written, and committed, before anything is written under the
-/// scratch slug, and removed only after a recount finds no row left.
+/// scratch slug, and removed only after a recount of every place the inventory can speak for finds no row left.
 /// </summary>
 /// <remarks>
 /// Not a tenant's document. It sits in the one table every tenant shares, because the janitor has to
 /// find the rows of a run whose process died, and the counts that admit a run are deployment wide.
-/// A crash can leave a ledger row with rows behind it, and never rows with no ledger row.
+/// A crash can leave a ledger row with rows behind it. A row can still sit in a place the inventory cannot
+/// see (an undeclared table, a disabled module, file bytes), which is why a run is not admitted and a clean
+/// up is not called complete while one is known (<see cref="ScratchCleaner.UnknownPlaces"/>).
 /// </remarks>
 internal sealed class ScratchRun
 {
@@ -39,6 +41,9 @@ internal sealed class ScratchRun
     public DateTimeOffset LeaseUntil { get; set; }
 
     public ScratchRunState State { get; set; }
+
+    /// <summary>How many janitor passes ended with rows left or a failure. At the bound in the settings one error is logged.</summary>
+    public int FailedPasses { get; set; }
 }
 
 /// <summary>The advisory lock keys of the scratch tenant code, which an erase of a tenant never takes.</summary>

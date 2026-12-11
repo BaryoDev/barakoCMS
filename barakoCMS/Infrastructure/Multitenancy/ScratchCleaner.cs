@@ -11,7 +11,7 @@ internal enum ScratchCleanKind
     /// <summary>Every source counts zero for the slug. The ledger row may go.</summary>
     Cleaned,
 
-    /// <summary>The call stopped or rows were left. The ledger row stays for the janitor.</summary>
+    /// <summary>The call stopped, rows were left, or a place the inventory cannot see could hold some. The ledger row stays for the janitor.</summary>
     Incomplete,
 
     /// <summary>The slug does not pass <see cref="ScratchTenants.IsScratch"/>. Nothing was removed.</summary>
@@ -41,6 +41,9 @@ internal sealed record ScratchCleanResult(ScratchCleanKind Kind, IReadOnlyList<s
 /// a ledger row must name it, and no registered tenant may hold it. Anything else is refused before a row
 /// is touched, so a ledger row that was written wrongly can never turn this into a way to delete a
 /// customer's data. The run and the janitor both clean through here.
+///
+/// It also runs every <see cref="barakoCMS.Modules.ITenantEraseCleanup"/> of the scope, with the scratch slug, which is not
+/// a tenant handle.
 /// </remarks>
 internal sealed class ScratchCleaner(
     IDocumentStore store,
@@ -75,8 +78,22 @@ internal sealed class ScratchCleaner(
             .Where(c => c.Rows > 0 && c.DocumentType != typeof(Tenant))
             .Select(c => c.Name)
             .ToList();
+
+        // A recount of the inventory says zero for a place the inventory does not hold, so with one known the clean up is
+        // never called complete, and the ledger row stays.
+        left.AddRange(UnknownPlaces());
         return new(left.Count == 0 ? ScratchCleanKind.Cleaned : ScratchCleanKind.Incomplete, left);
     }
+
+    /// <summary>
+    /// The places that can hold a tenant's rows and that neither the recount nor the steps reach, as the tenant erase
+    /// would refuse on them: an undeclared document, a disabled module, a skipped library, an uncounted store. File
+    /// bytes and projection floors are dealt with, as in the erase (a scratch run never writes file bytes, which the
+    /// capture of the file store holds). Empty means a recount of zero can be believed.
+    /// </summary>
+    public IReadOnlyList<string> UnknownPlaces() => TenantRowCleaner.UnknownPlaces(walker.Inventory(), Handled);
+
+    private static readonly HashSet<string> Handled = [CoreTenantDocuments.ProjectionFloorsStore, CoreTenantDocuments.FileBytesStore];
 
     private async Task<ScratchCleanResult?> RefusalAsync(string slug, CancellationToken ct)
     {

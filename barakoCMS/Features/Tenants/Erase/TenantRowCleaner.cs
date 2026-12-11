@@ -60,6 +60,21 @@ internal static class TenantRowCleaner
         return steps;
     }
 
+    /// <summary>
+    /// The places that can hold a tenant's rows and that no step here reaches, named: an undeclared document, a disabled
+    /// module, a skipped library, a store the walker does not count. <paramref name="handled"/> names the uncounted
+    /// stores the caller removes by other means. Empty means the steps cover every place the host knows of.
+    /// </summary>
+    public static List<string> UnknownPlaces(TenantDocumentInventory inventory, IReadOnlySet<string> handled)
+    {
+        var unknown = new List<string>();
+        unknown.AddRange(inventory.Unregistered.Select(t => $"undeclared document {t.FullName}"));
+        unknown.AddRange(inventory.DisabledModules.Select(m => $"disabled module {m}"));
+        unknown.AddRange(inventory.SkippedLibraries.Select(l => $"skipped library {l}"));
+        unknown.AddRange(inventory.NotCounted.Where(n => !handled.Contains(n.Name)).Select(n => $"uncounted store {n.Name}"));
+        return unknown;
+    }
+
     /// <summary>Removes batches until none is left or the run's budget is spent. False when it stopped with rows left.</summary>
     public static async Task<bool> DrainAsync(ITenantCleanRun run, Step step, CancellationToken ct)
     {

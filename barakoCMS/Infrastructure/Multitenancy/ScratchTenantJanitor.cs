@@ -22,6 +22,12 @@ internal sealed record ScratchJanitorPass(int Examined, int Cleaned, int Left, i
 /// never while its run holds the lease. Cleaning goes through <see cref="ScratchCleaner"/>, which refuses a
 /// slug that is not a scratch slug, so a wrong ledger row cannot make this touch a tenant's data.
 /// A failure on one row is logged and the next row is still tried.
+///
+/// A row that a pass does not finish is logged with its slug and the sources that still hold rows (never what a
+/// row holds), and the pass is counted on the ledger row. When the count reaches
+/// <see cref="ScratchOptions.StuckAfterPasses"/> one error is logged, and the row is still tried every pass. It
+/// holds no live work, so it does not stop another tenant's run, but it uses a place in the cap until it is
+/// cleaned or removed by hand (docs/configuration.md says how).
 /// </remarks>
 internal sealed class ScratchTenantJanitor(
     IDocumentStore store,
@@ -46,6 +52,8 @@ internal sealed class ScratchTenantJanitor(
         }
     }
 
+    private int _failureLogged;
+
     /// <summary>One pass that throws only when the host is stopping. Any other failure is logged, and the next pass runs.</summary>
     internal async Task TickAsync(CancellationToken ct)
     {
@@ -61,7 +69,10 @@ internal sealed class ScratchTenantJanitor(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogError(ex, "The scratch tenant janitor failed; it runs again in {Interval}", options.JanitorInterval);
+            // Without the table (the migration has not run) every pass fails the same way: say so once, then keep quiet.
+            var logged = Interlocked.Exchange(ref _failureLogged, 1) == 1 && ex is Npgsql.PostgresException { SqlState: "42P01" };
+            logger.Log(
+                logged ? LogLevel.Debug : LogLevel.Error, ex, "The scratch tenant janitor failed; it runs again in {Interval}", options.JanitorInterval);
         }
     }
 
@@ -96,6 +107,7 @@ internal sealed class ScratchTenantJanitor(
             {
                 failed++;
                 logger.LogError(ex, "Cleaning scratch tenant {Slug} failed; the other rows are still tried", row.Slug);
+                await RecordFailedPassAsync(row, [$"failed with {ex.GetType().Name}"], ct);
             }
         }
 
@@ -127,6 +139,8 @@ internal sealed class ScratchTenantJanitor(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            logger.LogWarning("Cleaning scratch tenant {Slug} ran out of its {Budget} budget; the next pass goes on", row.Slug, ScratchOptions.CleanupBudget);
+            await RecordFailedPassAsync(row, ["ran out of time"], ct);
             return Outcome.Left;
         }
 
@@ -136,6 +150,10 @@ internal sealed class ScratchTenantJanitor(
                 await DeleteLedgerRowAsync(row.Id, ct);
                 return Outcome.Cleaned;
             case ScratchCleanKind.Incomplete:
+                logger.LogWarning(
+                    "Scratch tenant {Slug} still holds rows or cannot be checked in: {Sources}",
+                    row.Slug, string.Join(", ", result.Remaining));
+                await RecordFailedPassAsync(row, result.Remaining, ct);
                 return Outcome.Left;
             case ScratchCleanKind.NoLedgerRow:
                 return Outcome.Skipped;
@@ -151,6 +169,35 @@ internal sealed class ScratchTenantJanitor(
         await using var read = store.QuerySession();
         return await read.LoadAsync<ScratchRun>(id, ct) is { } current
             && (current.State == ScratchRunState.Cleaning || current.LeaseUntil < clock.GetUtcNow());
+    }
+
+    /// <summary>Counts a pass that did not finish the row, and logs one error when the count reaches the bound. Best effort: it never throws.</summary>
+    private async Task RecordFailedPassAsync(ScratchRun row, IReadOnlyList<string> sources, CancellationToken ct)
+    {
+        try
+        {
+            await using var session = store.LightweightSession();
+            if (await session.LoadAsync<ScratchRun>(row.Id, ct) is not { } current)
+            {
+                return;
+            }
+
+            current.FailedPasses++;
+            session.Store(current);
+            await session.SaveChangesAsync(ct);
+
+            if (current.FailedPasses == options.StuckAfterPasses)
+            {
+                logger.LogError(
+                    "Scratch tenant {Slug} has not been cleaned in {Passes} janitor passes (started {StartedAt}). Sources that still hold rows or cannot be checked: {Sources}. "
+                    + "It is tried again every pass. See Config:Tests in docs/configuration.md for what to do with a slug that never cleans",
+                    current.Slug, current.FailedPasses, current.StartedAt, string.Join(", ", sources));
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Counting a failed pass of scratch tenant {Slug} failed", row.Slug);
+        }
     }
 
     private async Task RefuseAsync(ScratchRun row, CancellationToken ct)

@@ -129,11 +129,7 @@ internal sealed class TenantEraser(
         }
 
         var inventory = walker.Inventory();
-        var unknown = new List<string>();
-        unknown.AddRange(inventory.Unregistered.Select(t => $"undeclared document {t.FullName}"));
-        unknown.AddRange(inventory.DisabledModules.Select(m => $"disabled module {m}"));
-        unknown.AddRange(inventory.SkippedLibraries.Select(l => $"skipped library {l}"));
-        unknown.AddRange(inventory.NotCounted.Where(n => !HandledUncounted.Contains(n.Name)).Select(n => $"uncounted store {n.Name}"));
+        var unknown = TenantRowCleaner.UnknownPlaces(inventory, HandledUncounted);
         if (FilesRefusal(tenant.Slug) is { } files)
         {
             unknown.Add(files);

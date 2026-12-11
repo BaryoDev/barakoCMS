@@ -14,12 +14,19 @@ internal enum ScratchAdmission
 
     /// <summary>The ledger holds as many runs as <see cref="ScratchOptions.MaxRunning"/> allows, or the admission lock could not be taken in time.</summary>
     DeploymentBusy,
+
+    /// <summary>
+    /// The host cannot promise that a clean up removes everything a run could write (a place the tenant erase would refuse on,
+    /// or a pooler it was told to refuse), so nothing was written. <see cref="ScratchRunResult{T}.Reason"/> says what.
+    /// </summary>
+    Unsupported,
 }
 
 /// <param name="Admission">Whether the delegate ran.</param>
 /// <param name="Value">What the delegate returned, when it ran.</param>
 /// <param name="Cleaned">True when every row was removed and the ledger row is gone. False leaves it for the janitor.</param>
-internal sealed record ScratchRunResult<T>(ScratchAdmission Admission, T? Value, bool Cleaned);
+/// <param name="Reason">Why the run was not admitted, when <see cref="ScratchAdmission.Unsupported"/>.</param>
+internal sealed record ScratchRunResult<T>(ScratchAdmission Admission, T? Value, bool Cleaned, string? Reason = null);
 
 /// <summary>What a run's delegate is given: the scratch slug and a scope whose sessions all name it.</summary>
 internal sealed record ScratchScope(string Slug, IServiceProvider Services);
@@ -36,6 +43,11 @@ internal sealed record ScratchScope(string Slug, IServiceProvider Services);
 /// row goes only when a recount finds none. A clean up that fails or runs out of time leaves the row for
 /// <see cref="ScratchTenantJanitor"/>, and so does a host that dies. This never writes under a real
 /// tenant's slug: the scratch slug is made here, and the cleaner refuses any other.
+///
+/// The delegate has to honour the token it is given. The timeout only signals: a delegate that never returns holds
+/// its lease, its ledger row and its place in the cap, and nothing here can stop it. Its lease is a session lock
+/// on its own connection, and nothing tells this the database dropped it, so a delegate that runs on well past its
+/// token can be cleaned under by the janitor once the ledger lease has passed.
 /// </remarks>
 internal sealed class ScratchTenantRun(
     IDocumentStore store,
@@ -43,10 +55,16 @@ internal sealed class ScratchTenantRun(
     ScratchCleaner cleaner,
     ScratchOptions options,
     TimeProvider clock,
-    ILogger<ScratchTenantRun> logger)
+    ILogger<ScratchTenantRun> logger,
+    IConfiguration? configuration = null)
 {
-    private static readonly TimeSpan AdmitWait = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AdmitRetry = TimeSpan.FromMilliseconds(25);
+
+    /// <summary>How long a request waits for the admission lock before it is told the deployment is busy.</summary>
+    internal TimeSpan AdmitWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Tests only: runs each time the admission lock was held by another request, so a test can tell a request is waiting on it.</summary>
+    internal Action? WhileWaitingForLock { get; set; }
 
     /// <summary>Tests only: runs between counting the ledger and writing the new row, still holding the admission lock.</summary>
     internal Func<Task>? BetweenCountAndWrite { get; set; }
@@ -64,10 +82,17 @@ internal sealed class ScratchTenantRun(
             throw new ArgumentException($"'{realTenant}' is not a real tenant's slug.", nameof(realTenant));
         }
 
+        // Before anything is written: a recount of zero cannot be believed when a place that can hold rows is unknown.
+        if (cleaner.UnknownPlaces() is { Count: > 0 } unknown)
+        {
+            return new(ScratchAdmission.Unsupported, default, false,
+                "A clean up could not be shown complete here, because a place that can hold a tenant's rows is unknown: " + string.Join("; ", unknown) + ".");
+        }
+
         var (admission, run) = await AdmitAsync(realTenant, startedBy, ct);
         if (run is null)
         {
-            return new(admission, default, false);
+            return new(admission, default, false, admission == ScratchAdmission.Unsupported ? PoolerReason : null);
         }
 
         var cleaned = false;
@@ -107,6 +132,11 @@ internal sealed class ScratchTenantRun(
             return (ScratchAdmission.DeploymentBusy, null);
         }
 
+        if (gate.PoolerSuspected && AdvisoryLease.RefuseBehindPooler(configuration))
+        {
+            return (ScratchAdmission.Unsupported, null);
+        }
+
         await using var session = store.LightweightSession();
         if (await session.Query<ScratchRun>().AnyAsync(r => r.RealTenant == realTenant, ct))
         {
@@ -139,6 +169,9 @@ internal sealed class ScratchTenantRun(
         return (ScratchAdmission.Admitted, run);
     }
 
+    private static readonly string PoolerReason =
+        $"A pooler in transaction mode sits between this host and the database, and {AdvisoryLease.RefuseBehindPoolerKey} is on, so the locks that admit a run do not hold.";
+
     private async Task<AdvisoryLease?> TakeAdmissionLockAsync(CancellationToken ct)
     {
         var giveUp = clock.GetTimestamp();
@@ -149,6 +182,7 @@ internal sealed class ScratchTenantRun(
                 return lease;
             }
 
+            WhileWaitingForLock?.Invoke();
             if (clock.GetElapsedTime(giveUp) > AdmitWait)
             {
                 return null;
@@ -176,7 +210,15 @@ internal sealed class ScratchTenantRun(
                 return true;
             }
 
-            logger.LogWarning("Scratch tenant {Slug} was not fully removed ({Kind}); the janitor will finish it", run.Slug, result.Kind);
+            logger.LogWarning(
+                "Scratch tenant {Slug} was not fully removed ({Kind}); these sources still hold rows or cannot be checked: {Sources}. The janitor will finish it",
+                run.Slug, result.Kind, string.Join(", ", result.Remaining));
+            await MarkCleaningAsync(run);
+            return false;
+        }
+        catch (OperationCanceledException ex)
+        {
+            logger.LogWarning(ex, "Removing scratch tenant {Slug} ran out of its {Budget} budget; the janitor will finish it", run.Slug, ScratchOptions.CleanupBudget);
             await MarkCleaningAsync(run);
             return false;
         }
