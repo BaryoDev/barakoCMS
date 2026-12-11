@@ -181,6 +181,22 @@ public class WorkflowRun
 
     public List<WorkflowActionAttempt> Actions { get; set; } = new();
 
+    /// <summary>
+    /// A baseline is a hash of entry data and is kept only while its step can still read it: parked, or
+    /// resumed and waiting to be called again. Once the step has ended, any way it ended, it goes.
+    /// </summary>
+    private void ClearEndedBaselines()
+    {
+        foreach (var attempt in Actions)
+        {
+            if (attempt.Wait is { Baseline: not null } wait
+                && attempt.Status is not (AttemptStatus.Parked or AttemptStatus.Pending or AttemptStatus.Running))
+            {
+                wait.Baseline = null;
+            }
+        }
+    }
+
     /// <summary>Recomputes <see cref="Status"/> and <see cref="NextDueAt"/> from the attempts.</summary>
     /// <remarks>
     /// PartiallyFailed is a real state rather than a rounding of Failed. "Post to Facebook, then
@@ -196,6 +212,7 @@ public class WorkflowRun
     /// </remarks>
     public void Recompute()
     {
+        ClearEndedBaselines();
         NextDueAt = EarliestClaim();
         ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key ?? OpenCallbackKey();
         UsedCallbackKey = UsedCallbackKeyOf();
@@ -510,6 +527,13 @@ public class WorkflowRun
 
         wait.ResumedBy = reason;
         wait.ResumedAt = now;
+
+        // A met wait is finished with what it compared against: the step does not ask again. A timeout
+        // keeps it, because the step asks the trigger once more before it takes the timeout.
+        if (reason == WorkflowResume.ConditionMet)
+        {
+            wait.Baseline = null;
+        }
 
         // A callback can arrive while the step that sent the request is still recording that it did.
         // That attempt is still Running and stays so: the runner, finding the wait already resumed

@@ -37,6 +37,21 @@ internal partial class WorkflowProjection : EventProjection
         await ProcessEventAsync(
             barakoCMS.Models.WorkflowEvents.Updated, e.Data.Id, e.TenantId, e.Sequence, ops,
             stored => AsWritten(stored, e.Data.Data, stored.Status));
+        await SignalEntryFieldAsync(e.Data.Id, e.TenantId, e.Timestamp, ct);
+    }
+
+    /// <summary>
+    /// A change to a field made by a job (a rename, a convert, a remove, a rollup recount). Nobody edited
+    /// the entry, so it starts no workflow, as an edit does. It only wakes the runs waiting on a field.
+    /// </summary>
+    public async Task Project(IEvent<barakoCMS.Events.ContentFieldChanged> e, IDocumentOperations ops, CancellationToken ct)
+    {
+        if (ScratchTenants.IsScratch(e.TenantId))
+        {
+            return;
+        }
+
+        await SignalEntryFieldAsync(e.Data.Id, e.TenantId, e.Timestamp, ct);
     }
 
     public async Task Project(IEvent<barakoCMS.Events.ContentCreated> e, IDocumentOperations ops, CancellationToken ct)
@@ -216,14 +231,42 @@ internal partial class WorkflowProjection : EventProjection
     /// wait is stored covers a transition that came before it. Not kept as a missed trigger, which
     /// starts runs and does not resume them.
     /// </remarks>
-    private async Task SignalEntryStateAsync(IEvent<barakoCMS.Events.ContentTransitioned> e, CancellationToken ct)
+    private Task SignalEntryStateAsync(IEvent<barakoCMS.Events.ContentTransitioned> e, CancellationToken ct) =>
+        SignalWaitsAsync(
+            EntryStateWaitTrigger.KindName, EntryStateWaitTrigger.KeyOf(e.Data.Id), e.Data.ToState, e.Timestamp, e.Data.Id, e.TenantId, ct);
+
+    /// <summary>
+    /// Wakes the runs parked on a field of this entry. The signal says look again: whether the field
+    /// changed, or holds a value, is read from the stored entry by each wait. Guarded as
+    /// <see cref="SignalEntryStateAsync"/> is.
+    /// </summary>
+    /// <remarks>
+    /// This is one indexed read of the field key for every content update of every tenant, and nothing
+    /// more when no run waits: no scope is opened and no trigger is built. It queues no run: a missed trigger starts runs and does not resume them.
+    /// </remarks>
+    private Task SignalEntryFieldAsync(Guid contentId, string tenantId, DateTimeOffset at, CancellationToken ct) =>
+        SignalWaitsAsync(EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(contentId), null, at, contentId, tenantId, ct);
+
+    private async Task SignalWaitsAsync(
+        string kind, string key, string? value, DateTimeOffset at, Guid contentId, string tenantId, CancellationToken ct)
     {
         try
         {
-            using var scope = _serviceProvider.CreateScopeForTenant(e.TenantId);
+            // Nothing parked on the key is the usual case, and every content update and field job event
+            // of every tenant comes through here. One indexed read says so, before a scope is opened
+            // and the triggers a signal could ask are built.
+            if (_serviceProvider.GetService<IDocumentStore>() is { } store)
+            {
+                await using var read = store.QuerySession(tenantId);
+                if (!await read.Query<barakoCMS.Models.WorkflowRun>().AnyAsync(r => r.ParkedKey == key, ct))
+                {
+                    return;
+                }
+            }
+
+            using var scope = _serviceProvider.CreateScopeForTenant(tenantId);
             var waits = scope.ServiceProvider.GetRequiredService<barakoCMS.Core.Interfaces.IWorkflowWaits>();
-            await waits.SignalAsync(
-                EntryStateWaitTrigger.KindName, EntryStateWaitTrigger.KeyOf(e.Data.Id), e.Data.ToState, e.Timestamp, ct);
+            await waits.SignalAsync(kind, key, value, at, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -232,7 +275,7 @@ internal partial class WorkflowProjection : EventProjection
         catch (Exception ex)
         {
             var logger = _serviceProvider.GetService<ILogger<WorkflowProjection>>();
-            logger?.LogError(ex, "WorkflowProjection could not wake the runs waiting on content {ContentId} in tenant {TenantId}", e.Data.Id, e.TenantId);
+            logger?.LogError(ex, "WorkflowProjection could not wake the runs waiting on content {ContentId} in tenant {TenantId}", contentId, tenantId);
         }
     }
 

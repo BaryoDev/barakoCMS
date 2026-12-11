@@ -763,6 +763,7 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
     [InlineData("Other.Gate")]
     [InlineData("Test.")]
     [InlineData("EntryState")]
+    [InlineData("EntryField")]
     public void A_module_trigger_outside_its_prefix_or_a_core_kind_is_refused(string kind)
     {
         var add = () => new ModuleWorkflowWaitRegistry().For(new ServiceCollection(), new TestModule("Test")).Add<GateTrigger>(kind);

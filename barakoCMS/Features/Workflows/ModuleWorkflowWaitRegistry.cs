@@ -20,10 +20,8 @@ internal sealed class ModuleWorkflowWaitTrigger(IWorkflowWaitTrigger inner, stri
 /// <summary>Where a module adds wait triggers, with the same naming rules as its workflow actions.</summary>
 internal sealed class ModuleWorkflowWaitRegistry
 {
-    private readonly Dictionary<string, string> _owners = new(StringComparer.Ordinal)
-    {
-        [EntryStateWaitTrigger.KindName] = string.Empty,
-    };
+    // A kind of core's own has no dot, so the prefix check in Claim refuses it before this is read.
+    private readonly Dictionary<string, string> _owners = new(StringComparer.Ordinal);
 
     public IModuleWorkflowWaits For(IServiceCollection services, IBarakoModule module) =>
         new Collector(this, services, module.Name);
@@ -35,9 +33,7 @@ internal sealed class ModuleWorkflowWaitRegistry
                 $"Module '{module}' tried to add the wait trigger '{kind}'. A module wait trigger starts with '{module}.' and has a name after the dot.");
         if (!_owners.TryAdd(kind, module))
             throw new InvalidOperationException(
-                _owners[kind].Length == 0
-                    ? $"Module '{module}' tried to add the wait trigger '{kind}', which core already owns."
-                    : $"Module '{module}' tried to add the wait trigger '{kind}', which module '{_owners[kind]}' already added.");
+                $"Module '{module}' tried to add the wait trigger '{kind}', which module '{_owners[kind]}' already added.");
     }
 
     private sealed class Collector(ModuleWorkflowWaitRegistry owner, IServiceCollection services, string module) : IModuleWorkflowWaits

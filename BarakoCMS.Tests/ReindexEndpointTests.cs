@@ -30,13 +30,34 @@ public class ReindexEndpointTests(IntegrationTestFixture factory)
         var host = Host(factory);
         await StartAsync(host.Services);
         var store = host.Services.GetRequiredService<IDocumentStore>();
-        await using (var session = store.LightweightSession())
-        {
-            session.DeleteWhere<ReindexJob>(_ => true);
-            await session.SaveChangesAsync(Ct);
-        }
+        await ClearJobsAsync(store);
 
         return (host, store, await AdminClientAsync(host, factory));
+    }
+
+    /// <summary>
+    /// Removes the default tenant's jobs under each job's own lock, the one every run of a job takes before it loads
+    /// and stores it. A job an earlier test started can still be run by a live host's queue worker, and that run
+    /// stores the job it loaded, so a plain delete that lands between its load and its save is undone by the save and
+    /// the next test finds a job it never made. Holding the lock while deleting makes the run wait, and then find none.
+    /// </summary>
+    private static async Task ClearJobsAsync(IDocumentStore store)
+    {
+        List<Guid> ids;
+        await using (var read = store.QuerySession())
+        {
+            ids = (await read.Query<ReindexJob>().Select(j => j.Id).ToListAsync(Ct)).ToList();
+        }
+
+        foreach (var id in ids)
+        {
+            await using var session = store.LightweightSession();
+            await session.BeginTransactionAsync(Ct);
+            await session.QueryAsync<int>(
+                "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", Ct, $"ai-reindex:{session.TenantId}:{id}");
+            session.Delete<ReindexJob>(id);
+            await session.SaveChangesAsync(Ct);
+        }
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");

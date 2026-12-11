@@ -123,6 +123,11 @@ internal sealed class WorkflowConfigProvider(
                 }
             }
 
+            if (await WaitValuesRefusedAsync(name, workflow, errors, ct))
+            {
+                continue;
+            }
+
             var change = Plan(name, workflow, held?.Single(), document);
             if (held?.Single() is { OwnerModule: { } owner })
             {
@@ -375,6 +380,14 @@ internal sealed class WorkflowConfigProvider(
         }
 
         return found;
+    }
+
+    /// <summary>Adds what is wrong with the <c>Equals</c> of each wait on a field, and says whether anything was.</summary>
+    private async Task<bool> WaitValuesRefusedAsync(string name, WorkflowDefinition workflow, List<string> errors, CancellationToken ct)
+    {
+        var refused = await WorkflowSaveRights.WaitValuesRefusedAsync(session, workflow, ct);
+        errors.AddRange(refused.Select(m => $"'{name}': {m}"));
+        return refused.Count > 0;
     }
 
     /// <summary>
