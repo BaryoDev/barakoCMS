@@ -49,7 +49,7 @@ internal static class ConfigTestExpectations
         CheckEmails(expect.Emails, captured.Where(c => c.Kind == "email").ToList(), failures);
         CheckNone(expect.None, captured, failures);
         CheckRuns(expect.Runs, runs, failures);
-        CheckFailedRuns(expect.Runs, runs, failures);
+        CheckUnended(expect.Runs, runs, failures);
         CheckSkipped(expect.Skipped, runs, failures);
         return failures.Count <= MaxFailures
             ? failures
@@ -169,49 +169,88 @@ internal static class ConfigTestExpectations
     }
 
     /// <summary>
-    /// A run the case started that ended Failed or PartiallyFailed fails the case, unless <c>expect.runs</c> names that
-    /// workflow with that status. Otherwise a case that expects nothing to be sent would pass because its workflow broke
-    /// before it sent anything.
+    /// A run the case started that did not end well fails the case, unless <c>expect.runs</c> names that workflow with the
+    /// status the run is in: one that ended Failed or PartiallyFailed, and one left Parked (a wait, a decision or a
+    /// callback, which a test run never answers). Otherwise a case that expects nothing to be sent would pass because its
+    /// workflow broke, or stopped, before it sent anything.
     /// </summary>
-    private static void CheckFailedRuns(List<ExpectedRun?>? expected, IReadOnlyList<WorkflowRun> runs, List<CaseFailure> failures)
+    private static void CheckUnended(List<ExpectedRun?>? expected, IReadOnlyList<WorkflowRun> runs, List<CaseFailure> failures)
     {
-        foreach (var run in runs.Where(r => r.Status is RunStatus.Failed or RunStatus.PartiallyFailed))
+        foreach (var run in runs.Where(r => r.Status is RunStatus.Failed or RunStatus.PartiallyFailed or RunStatus.Parked))
         {
             var named = (expected ?? []).Any(e => e is not null
                 && string.Equals(e.Workflow, run.WorkflowName, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(e.Status, run.Status.ToString(), StringComparison.OrdinalIgnoreCase));
             if (!named)
             {
+                var parked = run.Status == RunStatus.Parked;
                 failures.Add(new CaseFailure(
-                    $"failed.{Text(run.WorkflowName)}",
-                    "the run to end without a failed step, or expect.runs to name it with the status it ended in",
+                    $"{(parked ? "parked" : "failed")}.{Text(run.WorkflowName)}",
+                    parked
+                        ? "the run to end, or expect.runs to name it with the status Parked"
+                        : "the run to end without a failed step, or expect.runs to name it with the status it ended in",
                     FailedAt(run)));
             }
         }
     }
 
-    /// <summary>The run's status and the first step that did not end well, with why, and when the test tenant is why.</summary>
+    /// <summary>The run's status and the first step that did not end well or is waiting, with why, and when the test tenant is why.</summary>
     private static string FailedAt(WorkflowRun run)
     {
         var steps = run.Actions.OrderBy(a => a.Ordinal).ToList();
-        var index = steps.FindIndex(a => a.Status is AttemptStatus.Failed or AttemptStatus.Unknown);
+        var index = steps.FindIndex(a => a.Status is AttemptStatus.Failed or AttemptStatus.Unknown or AttemptStatus.Parked);
         if (index < 0)
         {
             return $"{run.Status}, with no step that failed";
         }
 
         var step = steps[index];
+        if (step.Status == AttemptStatus.Parked)
+        {
+            return $"{run.Status}: step {index + 1} ({Text(step.ActionType)}) is waiting for {WaitingFor(step)}, and a test run answers no wait";
+        }
+
         var reason = Text(step.Error) is { Length: > 0 } text ? text : "no reason was recorded";
         return $"{run.Status}: step {index + 1} ({Text(step.ActionType)}) {step.Status}: {reason}{MissingFromTestTenant(step)}";
     }
 
-    /// <summary>A sentence for a step that failed because the test tenant lacks what the real tenant has.</summary>
+    private static string WaitingFor(WorkflowActionAttempt step) => step.Wait?.Kind switch
+    {
+        null => "something",
+        WorkflowWait.CallbackKind => "a callback",
+        barakoCMS.Features.Workflows.Decisions.DecisionTasks.Kind => "a decision",
+        var kind => $"a wait ({Text(kind)})",
+    };
+
+    /// <summary>
+    /// Why a case cannot be judged when a step of a workflow it fired failed for want of something the real tenant has and
+    /// the test tenant does not: a request definition or an email template. Null when nothing like it happened. The case
+    /// is then not run, whatever <c>expect.runs</c> says, since a result would be about the test tenant and not about the
+    /// configuration.
+    /// </summary>
+    public static string? LackedByTestTenant(IReadOnlyList<WorkflowRun> runs)
+    {
+        foreach (var run in runs)
+        {
+            var steps = run.Actions.OrderBy(a => a.Ordinal).ToList();
+            var index = steps.FindIndex(a => a.Status is AttemptStatus.Failed or AttemptStatus.Unknown && MissingFromTestTenant(a).Length > 0);
+            if (index >= 0)
+            {
+                var step = steps[index];
+                return $"Workflow '{Text(run.WorkflowName)}' step {index + 1} ({Text(step.ActionType)}) failed: {Text(step.Error)}{MissingFromTestTenant(step)}";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>A sentence for a step that failed because the test tenant lacks what the real tenant has, and which skipped section carries it.</summary>
     private static string MissingFromTestTenant(WorkflowActionAttempt step) => step.Error switch
     {
         { } error when error.StartsWith("No request definition with the slug", StringComparison.Ordinal) =>
-            " The test tenant holds no requests, since a configuration document does not carry them.",
+            " The test tenant holds no requests: they are not part of a configuration document, so no section carries them.",
         { } error when error.StartsWith("No email template", StringComparison.Ordinal) =>
-            " The test tenant holds no email templates, since they are entries and entries are not copied.",
+            " The test tenant holds no email templates: they are entries, and the contents section is not applied in a test.",
         _ => string.Empty,
     };
 
