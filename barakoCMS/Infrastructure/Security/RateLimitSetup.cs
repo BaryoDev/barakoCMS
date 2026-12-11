@@ -325,9 +325,7 @@ internal static class RateLimitSetup
         options.AddPolicy(LogoutPolicy, context =>
             RateLimitPartition.GetFixedWindowLimiter($"logout-{ClientIp(context)}", _ => Options(Logout)));
 
-        // Counted per user, after authentication, by RateLimitAfterAuthentication.
-        options.AddPolicy(EmailPreviewPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
-        options.AddPolicy(ConfigTestPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
+        AddCountedAfterAuthentication(options);
 
         options.AddPolicy(DeliveryPolicy, context => DeliveryPartition(context, settings.Delivery, rendererKeyHash));
 
@@ -616,6 +614,13 @@ internal static class RateLimitSetup
 
     private static RateLimitPartition<string> AuthIpPartition(HttpContext context, RateLimitWindow window) =>
         RateLimitPartition.GetFixedWindowLimiter($"auth-{ClientIp(context)}", _ => Options(window));
+
+    /// <summary>The policies counted per user, after authentication, by <see cref="RateLimitAfterAuthentication"/>.</summary>
+    private static void AddCountedAfterAuthentication(RateLimiterOptions options)
+    {
+        options.AddPolicy(EmailPreviewPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
+        options.AddPolicy(ConfigTestPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
+    }
 
     private static void AddWorkflowCallbackPolicy(RateLimiterOptions options) =>
         options.AddPolicy(WorkflowCallbackPolicy, context =>
