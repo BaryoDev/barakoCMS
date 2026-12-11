@@ -511,6 +511,97 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
+    /// A signal reads the parked wait, asks the trigger, and then resumes the run it loads again. If the
+    /// step ended meanwhile and the next one parked on the same key against another baseline, the
+    /// answer given for the first is not the answer for the second, and that run is not resumed.
+    /// </summary>
+    [Fact]
+    public async Task A_wait_parked_again_between_the_read_and_the_resume_is_not_resumed_by_the_stale_answer()
+    {
+        var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
+            new ModuleWorkflowWaitRegistry().For(services, new ProbeModule("Probe")).Add<ParkAgainTrigger>("Probe.Again")));
+        var key = $"again-{Guid.NewGuid():N}";
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var first = WorkflowStopHarness.Waiting("Wait");
+            first.Status = AttemptStatus.Parked;
+            first.Attempts = 1;
+            first.Wait = AgainWait(key, "first");
+            run = await _harness.SeedRunAsync(
+                Guid.NewGuid(), Guid.NewGuid(), [first, WorkflowStopHarness.Waiting("Wait")], shape: r => r.ContentType = "article");
+            ParkAgainTrigger.Arm(run.Id, host.Services.GetRequiredService<IDocumentStore>(), AgainWait(key, "second"));
+
+            using var scope = host.Services.CreateScope();
+            woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>().SignalAsync("Probe.Again", key, null, null, Ct);
+        });
+
+        woken.Should().Be(0, "the answer was for the first wait");
+        var stored = await _harness.LoadRunAsync(run.Id);
+        stored.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, "the trigger ended the first step");
+        stored.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the second wait holds another baseline, so the answer does not apply to it");
+        stored.Actions[1].Wait!.ResumedBy.Should().BeNull();
+    }
+
+    private static WorkflowWait AgainWait(string key, string baseline) => new()
+    {
+        Kind = "Probe.Again",
+        Key = key,
+        Expect = "x",
+        Baseline = baseline,
+        Description = "a probe",
+        Deadline = DateTimeOffset.UtcNow.AddHours(2),
+        ParkedAt = DateTimeOffset.UtcNow,
+    };
+
+    /// <summary>
+    /// A trigger that reads the truth and, the first time it is asked, does what another node does
+    /// meanwhile: it ends the first step of the run and parks the second against another baseline.
+    /// </summary>
+    private sealed class ParkAgainTrigger : IWorkflowWaitTrigger
+    {
+        private static Guid _run;
+        private static IDocumentStore? _store;
+        private static WorkflowWait? _next;
+
+        public static void Arm(Guid run, IDocumentStore store, WorkflowWait next)
+        {
+            _run = run;
+            _store = store;
+            _next = next;
+        }
+
+        public string Kind => "ignored, the registry names it";
+
+        public bool ChecksCurrentState => true;
+
+        public Task<WorkflowWaitTarget> OpenAsync(WorkflowContext context, CancellationToken ct) =>
+            Task.FromResult(WorkflowWaitTarget.Refused("Not opened by this probe."));
+
+        public async Task<bool> IsMetAsync(WorkflowWait wait, CancellationToken ct)
+        {
+            if (Interlocked.Exchange(ref _next, null) is not { } next)
+            {
+                return true;
+            }
+
+            await using var session = _store!.LightweightSession();
+            var run = (await session.LoadAsync<WorkflowRun>(_run, ct))!;
+            run.Actions[0].Status = AttemptStatus.Succeeded;
+            run.Actions[0].CompletedAt = DateTimeOffset.UtcNow;
+            run.Actions[1].Status = AttemptStatus.Parked;
+            run.Actions[1].Attempts = 1;
+            run.Actions[1].Wait = next;
+            run.Recompute();
+            session.Update(run);
+            await session.SaveChangesAsync(ct);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Every content update and field job event of every tenant reaches the projection, so a tenant with
     /// no parked wait costs one indexed read and builds no trigger. The double records the tenant of each
     /// scope that builds the triggers a signal could ask.
