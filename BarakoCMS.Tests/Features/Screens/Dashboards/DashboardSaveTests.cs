@@ -1,4 +1,7 @@
 using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Marten;
 using barakoCMS.Features.Screens;
@@ -246,7 +249,7 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         replace.StatusCode.Should().Be(HttpStatusCode.OK, await replace.Content.ReadAsStringAsync(Ct));
         var stored = await _kit.Screens.ReadAsync(w.Tenant, s => s.Query<ScreenDefinition>().ToListAsync(Ct));
         stored.Should().HaveCount(2);
-        stored.Should().OnlyContain(d => d.Kind == ScreenKinds.List && d.Tiles.Count == 0 && d.Parameters.Count == 0, "nothing of those members is kept");
+        stored.Should().OnlyContain(d => d.Kind == ScreenKinds.List && d.Tiles == null && d.Parameters == null, "nothing of those members is kept");
         (await BodyAsync(replace)).TryGetProperty("tiles", out _).Should().BeFalse("the answer of a list is the one it was");
     }
 
@@ -261,11 +264,13 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         }
 
         var ghost = await _kit.QueryAsync(w.Tenant, "ghost-type", Measures());
-        var refused = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), roles.ToArray(), [Number("lost", ghost), Number("grouped", w.ByTitle)]));
+        var bySecret = await _kit.QueryAsync(w.Tenant, w.Type.Name, [new QueryMeasure { Fn = "count", As = "n" }], groupBy: "Secret");
+        var refused = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), roles.ToArray(), [Number("lost", ghost), Table("secrets", bySecret)]));
 
         refused.Status.Should().Be(HttpStatusCode.BadRequest, refused.Text);
         System.Text.RegularExpressions.Regex.Matches(refused.Text, "Tile 'lost'").Should().HaveCount(1, "the missing type is one cause for 20 roles");
-        refused.Text.Should().Contain("Tile 'grouped': a number tile needs a query with no group by", "a second tile is judged, since the 20 errors cap is not filled");
+        System.Text.RegularExpressions.Regex.Matches(refused.Text, "Tile 'secrets': the role '").Should().HaveCount(ScreenLimits.ErrorsReported - 1,
+            "no role may group by Secret, and the one line of the first tile leaves room for 19 of the 20 roles under the cap of 20 errors");
     }
 
     [Fact]
@@ -282,5 +287,130 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         row.Metadata!["tiles"].ToString().Should().Be("2");
         row.Metadata.Keys.Should().NotContain(k => k.Contains("quer", StringComparison.OrdinalIgnoreCase));
         row.Metadata.Values.Select(v => v?.ToString() ?? "").Should().NotContain(v => v.Contains(w.Totals) || v.Contains(w.ByTitle));
+    }
+
+    [Theory]
+    [InlineData("body", "tiles", "\"x\"")]
+    [InlineData("body", "tiles", "5")]
+    [InlineData("body", "tiles", "true")]
+    [InlineData("body", "tiles", "{}")]
+    [InlineData("body", "tiles", "[1]")]
+    [InlineData("body", "tiles", "[\"x\"]")]
+    [InlineData("body", "tiles", "[[]]")]
+    [InlineData("body", "tiles", "[{\"name\":5}]")]
+    [InlineData("body", "tiles", "[{\"series\":\"x\"}]")]
+    [InlineData("body", "parameters", "\"x\"")]
+    [InlineData("body", "parameters", "{}")]
+    [InlineData("body", "parameters", "[1]")]
+    [InlineData("body", "parameters", "[{\"required\":\"yes\"}]")]
+    [InlineData("body", "parameters", "[{\"choices\":[1]}]")]
+    [InlineData("query", "tiles", "x")]
+    [InlineData("query", "parameters", "x")]
+    public async Task A_list_or_form_with_tiles_or_parameters_of_any_shape_saves_as_master_did_and_a_dashboard_refuses_the_shape_by_name(
+        string where, string member, string value)
+    {
+        var w = await _kit.WorldAsync();
+        var extra = (where, member, value);
+        foreach (var kind in new[] { ScreenKinds.List, ScreenKinds.Form })
+        {
+            var (plain, carrying) = (NewSlug(), NewSlug());
+            object Body(string slug) => Screen(slug, w.Type.Name, ["Title"], [w.Clerk.Name], kind: kind);
+
+            var control = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens", Body(plain), null);
+            var created = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens", Body(carrying), extra);
+            var replacedControl = await SendAsync(w.Manager, HttpMethod.Put, $"/api/screens/{carrying}", Body(carrying), null);
+            var replaced = await SendAsync(w.Manager, HttpMethod.Put, $"/api/screens/{carrying}", Body(carrying), extra);
+
+            control.Status.Should().Be(HttpStatusCode.OK, control.Text);
+            created.Status.Should().Be(HttpStatusCode.OK, $"master skipped '{member}' of any shape on a {kind}: {created.Text}");
+            created.Text.Should().Be(control.Text.Replace(plain, carrying, StringComparison.Ordinal), "the answer is the one the body without the member gets");
+            replacedControl.Status.Should().Be(HttpStatusCode.OK, replacedControl.Text);
+            replaced.Status.Should().Be(HttpStatusCode.OK, $"master skipped '{member}' of any shape on a {kind}: {replaced.Text}");
+            replaced.Text.Should().Be(replacedControl.Text);
+        }
+
+        var stored = await _kit.Screens.ReadAsync(w.Tenant, s => s.Query<ScreenDefinition>().ToListAsync(Ct));
+        stored.Should().HaveCount(4);
+        stored.Should().OnlyContain(d => d.Tiles == null && d.Parameters == null, "nothing of the member is stored");
+
+        var dashboard = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens",
+            Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Totals)], [Day("start")]), extra);
+        if (where == "query")
+        {
+            dashboard.Status.Should().Be(HttpStatusCode.OK, "a query string never sets the tiles or parameters: " + dashboard.Text);
+        }
+        else
+        {
+            dashboard.Status.Should().Be(HttpStatusCode.BadRequest, dashboard.Text);
+            dashboard.Text.Should().Contain(member == "tiles"
+                ? "Each tile must be an object whose members have the types a tile takes."
+                : "Each parameter must be an object whose members have the types a parameter takes.");
+        }
+    }
+
+    [Fact]
+    public async Task A_list_and_a_form_are_stored_with_the_members_master_stored_and_read_back_as_before()
+    {
+        var w = await _kit.WorldAsync();
+        var (list, form) = (NewSlug(), NewSlug());
+        (await TrySaveAsync(w.Manager, Screen(list, w.Type.Name, ["Title"], [w.Clerk.Name]))).Status.Should().Be(HttpStatusCode.OK);
+        (await TrySaveAsync(w.Manager, Screen(form, w.Type.Name, ["Title"], [w.Clerk.Name], kind: "form"))).Status.Should().Be(HttpStatusCode.OK);
+        (await ReplaceAsync(w.Manager, form, Screen(form, w.Type.Name, ["Title", "Notes"], [w.Clerk.Name], kind: "form"))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var clerk = await _kit.Screens.ClientAsync(w.Tenant, w.Clerk);
+        string[] master = ["Id", "Slug", "Title", "Kind", "ContentType", "Fields", "Actions", "RoleIds", "Order", "CreatedAt", "UpdatedAt", "UpdatedBy"];
+
+        foreach (var slug in new[] { list, form })
+        {
+            var json = await _kit.Screens.ReadAsync(w.Tenant, async s =>
+                await s.Json.FindByIdAsync<ScreenDefinition>((await s.Query<ScreenDefinition>().SingleAsync(d => d.Slug == slug, Ct)).Id, Ct));
+            using var row = JsonDocument.Parse(json!);
+            row.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(master, $"the row of {slug} holds what master stored and nothing more: {json}");
+
+            var answer = await JsonAsync(clerk, $"/api/screens/{slug}");
+            answer.TryGetProperty("tiles", out _).Should().BeFalse("a row with neither member reads as a list or form always did");
+            answer.GetProperty("parameters").GetArrayLength().Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task A_measure_through_a_reference_is_judged_on_the_type_it_points_to()
+    {
+        var w = await _kit.WorldAsync();
+        var amount = Field("Amount");
+        amount.Type = "int";
+        var invoice = await _kit.Screens.TypeAsync(w.Tenant, amount);
+        var link = Field("Invoice");
+        link.Type = "reference";
+        link.ReferenceType = invoice.Name;
+        var line = await _kit.Screens.TypeAsync(w.Tenant, link);
+        var reader = await _kit.Screens.RoleAsync(w.Tenant, [Reads(line.Name), Reads(invoice.Name)]);
+        var titleOnly = await _kit.Screens.RoleAsync(w.Tenant, [Reads(line.Name), Reads(invoice.Name, "Title")]);
+        var via = await _kit.QueryAsync(w.Tenant, line.Name, [new QueryMeasure { Fn = "sum", Field = "Amount", Via = "Invoice", As = "total" }]);
+
+        var control = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [reader.Name], [Number("paid", via)]));
+        var refused = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [titleOnly.Name], [Number("paid", via)]));
+
+        control.Status.Should().Be(HttpStatusCode.OK, "a role that reads Amount on the other type runs the query: " + control.Text);
+        refused.Status.Should().Be(HttpStatusCode.BadRequest, refused.Text);
+        refused.Text.Should().Contain($"the role '{titleOnly.Name}' cannot run the saved query").And.Contain($"'Amount' is not a field this caller may use in '{invoice.Name}'");
+    }
+
+    /// <summary>Sends a screen as raw JSON, with one member put into the body or the query string as the text given.</summary>
+    private static async Task<(HttpStatusCode Status, string Text)> SendAsync(
+        HttpClient client, HttpMethod method, string url, object body, (string Where, string Member, string Value)? extra)
+    {
+        var node = JsonSerializer.SerializeToNode(body)!.AsObject();
+        if (extra is { Where: "body" } inBody)
+        {
+            node[inBody.Member] = JsonNode.Parse(inBody.Value);
+        }
+        else if (extra is { } inQuery)
+        {
+            url += $"?{inQuery.Member}={Uri.EscapeDataString(inQuery.Value)}";
+        }
+
+        using var request = new HttpRequestMessage(method, url) { Content = new StringContent(node.ToJsonString(), Encoding.UTF8, "application/json") };
+        var response = await client.SendAsync(request, Ct);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }
 }
