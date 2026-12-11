@@ -26,7 +26,7 @@ internal sealed class Endpoint(PackageInstaller installer) : Endpoint<Request, P
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        var result = await installer.PlanAsync(req.Document, ConfigCaller.ForUser(User), ct);
+        var result = await installer.PlanAsync(req.Document, req.From, ConfigCaller.ForUser(User), ct);
         await Send.ResponseAsync(result.Body, result.StatusCode, ct);
     }
 }

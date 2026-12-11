@@ -1,3 +1,4 @@
+using barakoCMS.Infrastructure.Partitioning;
 using barakoCMS.Infrastructure.Retention;
 using barakoCMS.Models;
 using Marten;
@@ -116,7 +117,8 @@ internal sealed class WebhookDeliveryRetentionService(
         // to clear either way, and clearing before deleting means a row that is due for deletion
         // next sweep instead of this one never sits with an expired body in the meantime.
         var result = await RetentionSweeper.TrySweepAllTenantsAsync(
-            store, config, SweepLockKey, PartitionsWithDeliveriesSql, Declarations(RetentionDays),
+            store, config, SweepLockKey, PartitionsWithDeliveriesSql,
+            Declarations(RetentionDays, WebhookDeliveryPartitioning.IsEnabled(config)),
             nowUtc, logger, "Webhook delivery", ct,
             beforeDeletes: async (session, token) =>
             {
@@ -128,13 +130,24 @@ internal sealed class WebhookDeliveryRetentionService(
         return (result.Removed, bodiesCleared);
     }
 
-    internal static IReadOnlyList<RetentionDeclaration> Declarations(int days) =>
-    [
-        new RetentionDeclaration<WebhookDelivery>(
+    /// <summary>
+    /// The one declaration. With <paramref name="partitioned"/> false it is the plain row delete. With
+    /// it true the declaration also drops whole day partitions that are past retention.
+    /// </summary>
+    internal static IReadOnlyList<RetentionDeclaration> Declarations(int days, bool partitioned = false)
+    {
+        // One window for every tenant, so the tenants read before the detach cannot change by the drop.
+        // If windows ever differ per tenant, the tenants have to be read again under the lock.
+        var rows = new RetentionDeclaration<WebhookDelivery>(
             "Webhook deliveries",
             cutoff => d => d.CreatedAt < cutoff,
-            _ => days <= 0 ? null : TimeSpan.FromDays(days)),
-    ];
+            _ => days <= 0 ? null : TimeSpan.FromDays(days));
+
+        return partitioned ? [new PartitionedRetentionDeclaration<WebhookDelivery>(rows, Table, new PartitionDropper(Table))] : [rows];
+    }
+
+    private static readonly PartitionedTable Table = new(
+        WebhookDeliveryPartitioning.Schema, WebhookDeliveryPartitioning.TableName, "created_at");
 
     private const string PartitionsWithDeliveriesSql =
         "select distinct tenant_id from public.mt_doc_webhook_deliveries";
