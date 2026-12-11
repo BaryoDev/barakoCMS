@@ -42,13 +42,16 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// </para>
 /// </remarks>
 [Collection("Integration2")]
-public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
+public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisposable
 {
     private const string Stage = "Stage";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly WorkflowStopHarness _harness = new(fixture);
+
+    // A run left Pending or Running is claimed by whichever runner looks next, so each test takes its runs away.
+    public async ValueTask DisposeAsync() => await _harness.RemoveSeededAsync();
 
     // ---- the wait resumes on a change, and only on one --------------------------------------------
 
@@ -1260,9 +1263,11 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
             first = await SeedAsync(entry, type, FieldWait(Stage));
             second = await SeedAsync(entry, type, FieldWait(Stage));
 
-            await runner.RunOnceAsync(Ct);
-            await runner.RunOnceAsync(Ct);
-            await runner.RunOnceAsync(Ct);
+            // The runner claims due work in every tenant, so it runs until the two runs of this test have left
+            // Pending and Running, and not a fixed number of times.
+            for (var polls = 0; polls < 200 && await OpenAsync(first.Id, second.Id) && await runner.RunOnceAsync(Ct); polls++)
+            {
+            }
         });
 
         var all = new[] { await _harness.LoadRunAsync(first.Id), await _harness.LoadRunAsync(second.Id) };
@@ -1909,6 +1914,20 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         using var scope = (services ?? fixture.Services).CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
             .SignalAsync(EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(entry), null, DateTimeOffset.UtcNow, Ct);
+    }
+
+    /// <summary>Whether any of the runs is still to be claimed, Pending or Running.</summary>
+    private async Task<bool> OpenAsync(params Guid[] runs)
+    {
+        foreach (var id in runs)
+        {
+            if ((await _harness.LoadRunAsync(id)).Status is RunStatus.Pending or RunStatus.Running)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<WorkflowResume?> ResumedByAsync(Guid runId) => (await _harness.LoadRunAsync(runId)).Actions[0].Wait?.ResumedBy;

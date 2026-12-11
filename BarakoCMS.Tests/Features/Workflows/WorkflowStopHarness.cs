@@ -32,6 +32,9 @@ internal sealed class WorkflowStopHarness(IntegrationTestFixture factory)
     // The runs this harness seeded in the default tenant, which is what a drain waits on.
     private readonly List<Guid> _seeded = [];
 
+    // Every run this harness seeded and the tenant it went to, so a test can take its runs away when it ends.
+    private readonly List<(Guid Id, string? Tenant)> _seededIn = [];
+
     public static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static DateTimeOffset ParkedUntil => DateTimeOffset.UtcNow.AddHours(1);
@@ -133,7 +136,30 @@ internal sealed class WorkflowStopHarness(IntegrationTestFixture factory)
         await session.SaveChangesAsync(Ct);
 
         _seeded.Add(run.Id);
+        _seededIn.Add((run.Id, tenant));
         return run;
+    }
+
+    /// <summary>
+    /// Deletes the runs this harness seeded, in the tenant each went to. A run left Pending or Running is
+    /// claimed by the next runner that looks, whichever test it belongs to, so a test that seeds open runs
+    /// takes them away when it ends.
+    /// </summary>
+    public async Task RemoveSeededAsync()
+    {
+        foreach (var tenant in _seededIn.Select(s => s.Tenant).Distinct())
+        {
+            var ids = _seededIn.Where(s => s.Tenant == tenant).Select(s => s.Id).ToArray();
+            await using var session = tenant is null ? Store.LightweightSession() : Store.LightweightSession(tenant);
+            foreach (var id in ids)
+            {
+                session.Delete<WorkflowRun>(id);
+            }
+
+            await session.SaveChangesAsync(Ct);
+        }
+
+        _seededIn.Clear();
     }
 
     public async Task<List<WorkflowRun>> SeedRunsAsync(Guid workflowId, Guid contentId, int count)
@@ -147,6 +173,7 @@ internal sealed class WorkflowStopHarness(IntegrationTestFixture factory)
         await session.SaveChangesAsync(Ct);
 
         _seeded.AddRange(runs.Select(r => r.Id));
+        _seededIn.AddRange(runs.Select(r => (r.Id, (string?)null)));
         return runs;
     }
 

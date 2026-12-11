@@ -33,7 +33,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// </para>
 /// </remarks>
 [Collection("IntegrationSerial")]
-public class WorkflowFieldWaitDispatchTests
+public class WorkflowFieldWaitDispatchTests : IAsyncDisposable
 {
     private readonly IntegrationTestFixture _fixture;
     private readonly WorkflowStopHarness _harness;
@@ -48,6 +48,9 @@ public class WorkflowFieldWaitDispatchTests
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    // A run left Pending or Running is claimed by whichever runner looks next, so each test takes its runs away.
+    public async ValueTask DisposeAsync() => await _harness.RemoveSeededAsync();
 
     [Fact]
     public async Task An_edit_through_the_update_route_resumes_the_wait()
