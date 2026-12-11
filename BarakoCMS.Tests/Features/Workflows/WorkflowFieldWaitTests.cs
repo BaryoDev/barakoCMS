@@ -1381,6 +1381,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
             attempt.Wait!.ResumedBy = WorkflowResume.TimedOut;
             attempt.Wait.ResumedAt = DateTimeOffset.UtcNow;
             attempt.Status = AttemptStatus.Pending;
+            attempt.NextAttemptAt = WorkflowStopHarness.ParkedUntil;
             run.Recompute();
             session.Update(run);
             await session.SaveChangesAsync(Ct);
@@ -1523,6 +1524,47 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
             (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
         }
 
+        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
+    }
+
+    /// <summary>
+    /// The cascade is safe to run again: a runner saves one of the runs between its load and the commit, the
+    /// commit throws, and the erasure retry drops the pending work and runs it from a fresh load. The result is
+    /// the one a first attempt would have left.
+    /// </summary>
+    [Fact]
+    public async Task The_erasure_cascade_run_again_after_a_runner_saved_a_run_leaves_the_same_state()
+    {
+        var tenant = $"era-{Guid.NewGuid():N}"[..20];
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var erased = Guid.NewGuid();
+        var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
+        var waiting = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: erased);
+        var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: Guid.NewGuid());
+        var attempts = 0;
+
+        await using (var session = _harness.Store.LightweightSession(tenant))
+        {
+            await ErasureRetry.RunAsync(session, async () =>
+            {
+                attempts++;
+                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                if (attempts == 1)
+                {
+                    await using var runner = _harness.Store.LightweightSession(tenant);
+                    var saved = (await runner.LoadAsync<WorkflowRun>(waiting.Id, Ct))!;
+                    saved.UpdatedAt = DateTimeOffset.UtcNow;
+                    runner.Update(saved);
+                    await runner.SaveChangesAsync(Ct);
+                }
+
+                await session.SaveChangesAsync(Ct);
+            });
+        }
+
+        attempts.Should().Be(2, "the first commit lost to the runner's save, and the second was from a fresh load");
+        await using var read = _harness.Store.QuerySession(tenant);
+        (await read.LoadAsync<WorkflowRun>(waiting.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
         (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
     }
 
@@ -2011,6 +2053,17 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         stored.Actions[0].Wait!.ResumedBy = WorkflowResume.TimedOut;
         stored.Actions[0].Wait!.ResumedAt = DateTimeOffset.UtcNow;
         stored.Actions[0].Status = status;
+
+        // Open but not due: the runner claims a run by its next due time, so a Pending step waits an hour and a
+        // Running one holds a lease for an hour. No runner of another test takes the run while this one reads and
+        // rewrites it.
+        stored.Actions[0].NextAttemptAt = WorkflowStopHarness.ParkedUntil;
+        if (status == AttemptStatus.Running)
+        {
+            stored.Actions[0].LeasedBy = WorkflowStopHarness.OtherNode;
+            stored.Actions[0].LeaseExpiresAt = WorkflowStopHarness.ParkedUntil;
+        }
+
         stored.Recompute();
         session.Update(stored);
         await session.SaveChangesAsync(Ct);
