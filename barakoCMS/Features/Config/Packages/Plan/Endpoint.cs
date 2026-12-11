@@ -12,7 +12,9 @@ namespace barakoCMS.Features.Config.Packages.Plan;
 /// <remarks>
 /// Gated as <c>POST /api/config/plan</c> is, and answers with the same plan, under <c>plan</c>, next
 /// to the file's name, version and <c>hash</c>. The hash is what <c>install</c> takes as
-/// <c>expectHash</c>.
+/// <c>expectHash</c>. For another version of the package the tenant runs, the answer also holds an
+/// <c>upgrade</c> block: how the file differs from the installed one and what the tenant changed
+/// since. Install of another version is still refused.
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal sealed class Endpoint(PackageInstaller installer) : Endpoint<Request, PackageRunResponse>
@@ -26,7 +28,7 @@ internal sealed class Endpoint(PackageInstaller installer) : Endpoint<Request, P
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        var result = await installer.PlanAsync(req.Document, ConfigCaller.ForUser(User), ct);
+        var result = await installer.PlanAsync(req.Document, req.From, ConfigCaller.ForUser(User), ct);
         await Send.ResponseAsync(result.Body, result.StatusCode, ct);
     }
 }

@@ -2111,6 +2111,7 @@ public static class ServiceCollectionExtensions
     private static void AddConfigEngine(IServiceCollection services)
     {
         services.AddScoped<barakoCMS.Features.Config.ConfigEngine>();
+        services.AddScoped<barakoCMS.Features.Config.Packages.PackageUpgrade>();
         services.AddScoped<barakoCMS.Features.Config.Packages.PackageInstaller>();
         services.AddHostedService<barakoCMS.Features.Config.ConfigSectionCheck>();
         services.AddHostedService<barakoCMS.Features.Config.SelfTransitionConfigCheck>();

@@ -34,17 +34,41 @@ internal sealed class PackageInstaller(
     IEnumerable<IConfigProvider> providers,
     IDocumentSession session,
     TenantContext tenant,
-    ModuleCatalogue catalogue)
+    ModuleCatalogue catalogue,
+    PackageUpgrade upgrade)
 {
     /// <summary>The most a solution package is, as canonical JSON. The request body cap is larger.</summary>
     public const int MaxBytes = 2 * 1024 * 1024;
 
     private const string UpgradeNote = "Upgrading is not supported yet.";
 
-    public async Task<PackageRunResult> PlanAsync(JsonElement document, ConfigCaller caller, CancellationToken ct)
+    /// <summary>
+    /// Plans <paramref name="document"/>. For another version of the package the tenant runs, the answer
+    /// also holds how the file differs from the installed one (<paramref name="from"/> supplies that
+    /// file for a record that has none kept). Nothing is written.
+    /// </summary>
+    public async Task<PackageRunResult> PlanAsync(JsonElement document, JsonElement from, ConfigCaller caller, CancellationToken ct)
     {
         var prepared = await PrepareAsync(document, ct);
-        return prepared.Refusal ?? await RunEngineAsync(prepared, caller, apply: false, beforeCommit: null, ct);
+        if (prepared.Refusal is not null)
+        {
+            return prepared.Refusal;
+        }
+
+        var identity = prepared.Identity!;
+        if (identity.State != PackageStates.OtherVersion)
+        {
+            return from.ValueKind is JsonValueKind.Object
+                ? Refuse(400, identity, "from is the file of the version a tenant runs, and it is for planning another version of that package. This file is not another version of the package this tenant runs.")
+                : await RunEngineAsync(prepared, caller, apply: false, beforeCommit: null, ct);
+        }
+
+        if (await CheckRequirementsAsync(prepared, ct) is { } refused)
+        {
+            return refused;
+        }
+
+        return await upgrade.PlanAsync(new UpgradeTarget(identity, prepared.Stored!, prepared.Manifest!, prepared.Parsed!, prepared.Body), from, caller, ct);
     }
 
     public async Task<PackageRunResult> InstallAsync(JsonElement document, string expectHash, ConfigCaller caller, CancellationToken ct)
