@@ -64,6 +64,18 @@ public class UpgradeKeysTests
     }
 
     [Fact]
+    public void A_held_key_stored_with_capitals_is_found_under_the_key_a_file_writes_in_the_stored_form()
+    {
+        // A module seeds its types with capitals (PurchaseOrder), while config stores them lower case.
+        var held = new Dictionary<string, JsonElement> { ["PurchaseOrder"] = Doc("{\"a\":1}") };
+
+        var aligned = UpgradeKeys.Align("contentTypes", ["purchaseorder"], held);
+
+        aligned.Keys.Should().Equal(["purchaseorder"], "the held key is folded before it is looked up");
+        aligned["purchaseorder"].GetRawText().Should().Be("{\"a\":1}");
+    }
+
+    [Fact]
     public void A_section_that_matches_keys_exactly_is_left_as_it_is()
     {
         var held = new Dictionary<string, JsonElement> { ["digest"] = Doc("{}"), ["Digest"] = Doc("{}") };

@@ -96,6 +96,29 @@ public class PackageUpgradeKeyTests
     }
 
     [Fact]
+    public async Task A_content_type_the_new_file_adds_that_the_tenant_holds_stored_with_capitals_needs_a_decision()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var role = TestNames.Compact("Desk ");
+        // Stored as a module seeds a type, with its capitals, so the stored key is not the form a file uses.
+        var stored = Mixed("order");
+        var lower = stored.ToLowerInvariant();
+        await _callers.StoreInTenantAsync(tenant, Type(stored, ("Title", "string")));
+        await InstallOkAsync(client, Manifest("typed-pack", "1.0.0", null, ("roles", new Dictionary<string, object> { [role] = RoleDoc("first") })));
+
+        var body = await PlanUpgradeAsync(client, Manifest("typed-pack", "1.1.0", null,
+            ("roles", new Dictionary<string, object> { [role] = RoleDoc("first") }),
+            ("contentTypes", new Dictionary<string, object> { [lower] = TypeDoc("Orders", "Title") })));
+
+        ItemsOf(body).Should().ContainSingle();
+        var item = ItemFor(body, "contentTypes", lower)!.Value;
+        item.GetProperty("change").GetString().Should().Be("added");
+        Outcome(item).Should().Be("needs-resolution", "the tenant already holds the type, so applying the file would change it, not create it");
+        item.GetProperty("changedSinceInstall").GetBoolean().Should().BeTrue();
+        ChangesIn(body).Should().BeEmpty("the plan keeps the tenant's type");
+    }
+
+    [Fact]
     public async Task A_content_type_the_new_file_spells_with_other_capitals_is_one_item_and_not_a_drop_and_an_add()
     {
         var (_, client) = await NewTenantAsync();
