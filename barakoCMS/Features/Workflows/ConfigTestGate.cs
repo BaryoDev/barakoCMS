@@ -18,7 +18,10 @@ internal static class ConfigTestGate
     /// <param name="scope">The scope the action was built in.</param>
     /// <param name="action">The action the step names.</param>
     public static string? SkipReason(IServiceProvider scope, IWorkflowAction action) =>
-        action.SafeInConfigTest || scope.GetService(typeof(IOutboundCapture)) is not IOutboundCapture { Active: true }
+        action.SafeInConfigTest || !InTest(scope)
             ? null
             : $"The {action.Type} action does not say it is safe in a configuration test, so the step was not run.";
+
+    /// <summary>Whether the scope is a configuration test's.</summary>
+    public static bool InTest(IServiceProvider scope) => scope.GetService(typeof(IOutboundCapture)) is IOutboundCapture { Active: true };
 }

@@ -2,6 +2,8 @@ using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
+using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Options;
 
 namespace barakoCMS.Infrastructure.Capture;
 
@@ -29,6 +31,9 @@ internal sealed record OutboundCaptureReport(IReadOnlyList<UncapturedSeam> Uncap
 /// implementation. A seam that would send from a test run is found here, by name, and nothing is sent to find it.
 /// </summary>
 /// <remarks>
+/// The HTTP factory is checked by building the handler chain of every client name it knows, the default name and one it
+/// does not, and reading it: <see cref="OutboundCaptureHandler"/> has to come first, behind only the handlers the factory
+/// itself puts in front. A factory that is not Microsoft's, which cannot be read this way, is reported as one seam.
 /// It never throws: a seam that cannot be resolved is reported as one. The result is kept, so a caller can read the
 /// last one without running the check again, and a later slice can run it again before a run starts.
 /// </remarks>
@@ -50,6 +55,8 @@ internal sealed class OutboundCaptureCheck(IServiceProvider services)
             {
                 uncaptured.AddRange(Inspect(scope.ServiceProvider, type));
             }
+
+            uncaptured.AddRange(InspectHttp());
         }
         catch (Exception ex)
         {
@@ -57,6 +64,65 @@ internal sealed class OutboundCaptureCheck(IServiceProvider services)
         }
 
         return _last = new OutboundCaptureReport(uncaptured, DateTimeOffset.UtcNow);
+    }
+
+    private IEnumerable<UncapturedSeam> InspectHttp()
+    {
+        if (services.GetService<IHttpClientFactory>() is not { } factory)
+        {
+            return [];
+        }
+
+        if (factory is not IHttpMessageHandlerFactory handlers)
+        {
+            return [new UncapturedSeam(nameof(IHttpClientFactory), $"{factory.GetType().Name}, whose clients cannot be read")];
+        }
+
+        var found = new List<UncapturedSeam>();
+        foreach (var name in HttpClientNames())
+        {
+            try
+            {
+                if (!CaptureIsOutermost(handlers.CreateHandler(name)))
+                {
+                    found.Add(new UncapturedSeam($"HttpClient '{name}'", "a handler chain without the capture handler in front"));
+                }
+            }
+            catch (Exception ex)
+            {
+                found.Add(new UncapturedSeam($"HttpClient '{name}'", $"nothing: it could not be built ({ex.GetType().Name})"));
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Every name a client is registered under, the default name, and one nothing registered.</summary>
+    private IEnumerable<string> HttpClientNames() =>
+        services.GetServices<IConfigureOptions<HttpClientFactoryOptions>>()
+            .OfType<ConfigureNamedOptions<HttpClientFactoryOptions>>()
+            .Select(o => o.Name ?? string.Empty)
+            .Append(Options.DefaultName)
+            .Append("capture-check-" + Guid.NewGuid().ToString("N"))
+            .Distinct(StringComparer.Ordinal);
+
+    /// <summary>Whether the first handler that is not one of the factory's own is the capture handler.</summary>
+    private static bool CaptureIsOutermost(HttpMessageHandler chain)
+    {
+        for (var handler = chain; handler is not null; handler = (handler as DelegatingHandler)?.InnerHandler)
+        {
+            if (handler is OutboundCaptureHandler)
+            {
+                return true;
+            }
+
+            if (handler.GetType().Namespace?.StartsWith("Microsoft.Extensions.Http", StringComparison.Ordinal) != true)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private static IEnumerable<UncapturedSeam> Inspect(IServiceProvider scoped, Type seam)

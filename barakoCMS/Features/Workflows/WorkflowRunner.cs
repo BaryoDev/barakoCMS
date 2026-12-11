@@ -981,6 +981,12 @@ internal sealed class WorkflowRunner(
             var failure = new barakoCMS.Modules.WorkflowRunFailure(run, definition?.NotifyRoleOnFailure);
             foreach (var handler in handlers)
             {
+                if (!handler.SafeInConfigTest && ConfigTestGate.InTest(scope.ServiceProvider))
+                {
+                    logger.LogInformation("Failure handler {Handler} was not run for run {RunId}: it does not say it is safe in a configuration test", handler.GetType().Name, run.Id);
+                    continue;
+                }
+
                 try
                 {
                     await handler.OnRunFailedAsync(failure, ct);

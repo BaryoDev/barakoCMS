@@ -16,7 +16,7 @@ namespace barakoCMS.Infrastructure.Capture;
 /// Whether a call belongs to a scratch run is read from <see cref="ScratchRunMark"/>, because a pooled handler cannot
 /// see the DI scope of the code that called it. The item is kept in the capture <see cref="OutboundCaptureRegistry"/>
 /// holds for that slug, so it counts against the same bounds as an email or a connector request. With no run open for the
-/// slug the request is answered and not kept.
+/// slug there is no capture to find, and the call goes through unchanged.
 /// </para>
 /// <para>
 /// What is kept: the method, the host with a port that is not the default, the path, the headers, and the start of the
@@ -35,12 +35,25 @@ internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry) :
     internal const string Kind = "request";
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        ScratchRunMark.Slug is { } slug ? CaptureAsync(slug, request, cancellationToken) : base.SendAsync(request, cancellationToken);
+        LiveRun() is { } state ? CaptureAsync(state, request, cancellationToken) : base.SendAsync(request, cancellationToken);
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        ScratchRunMark.Slug is { } slug ? Capture(slug, request, cancellationToken) : base.Send(request, cancellationToken);
+        LiveRun() is { } state ? Capture(state, request, cancellationToken) : base.Send(request, cancellationToken);
 
-    private async Task<HttpResponseMessage> CaptureAsync(string slug, HttpRequestMessage request, CancellationToken ct)
+    /// <summary>
+    /// The capture of the run this call belongs to, or null when it belongs to none. A mark whose run has ended is no
+    /// mark: a timer, a loop or a singleton's refresh task made while a run was live keeps a copy of the mark for good, and
+    /// a real tenant's request from it must go through. The slug is unique to its run and the run's capture is removed
+    /// when it ends, so a run that is gone has no capture to find.
+    /// </summary>
+    /// <remarks>
+    /// What this leaves open: work a run starts and does not await can outlive it, and from then on its calls are real.
+    /// An action that says <see cref="barakoCMS.Features.Workflows.IWorkflowAction.SafeInConfigTest"/> has to
+    /// await everything it sends.
+    /// </remarks>
+    private CaptureState? LiveRun() => ScratchRunMark.Slug is { } slug ? registry.Find(slug) : null;
+
+    private async Task<HttpResponseMessage> CaptureAsync(CaptureState state, HttpRequestMessage request, CancellationToken ct)
     {
         string? body = null;
         if (request.Content is { } content)
@@ -48,10 +61,10 @@ internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry) :
             body = await ReadAsync(content, ct);
         }
 
-        return Answer(slug, request, body);
+        return Answer(state, request, body);
     }
 
-    private HttpResponseMessage Capture(string slug, HttpRequestMessage request, CancellationToken ct)
+    private static HttpResponseMessage Capture(CaptureState state, HttpRequestMessage request, CancellationToken ct)
     {
         string? body = null;
         if (request.Content is { } content)
@@ -59,14 +72,14 @@ internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry) :
             body = Read(content, ct);
         }
 
-        return Answer(slug, request, body);
+        return Answer(state, request, body);
     }
 
-    private HttpResponseMessage Answer(string slug, HttpRequestMessage request, string? body)
+    private static HttpResponseMessage Answer(CaptureState state, HttpRequestMessage request, string? body)
     {
         var uri = request.RequestUri is { IsAbsoluteUri: true } absolute ? absolute : null;
 
-        registry.Find(slug)?.Add(Kind, slug, new Dictionary<string, string?>
+        state.Add(Kind, ScratchRunMark.Slug!, new Dictionary<string, string?>
         {
             ["method"] = request.Method.Method,
             ["host"] = uri?.Authority,
