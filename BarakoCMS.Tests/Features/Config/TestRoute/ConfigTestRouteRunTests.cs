@@ -431,6 +431,11 @@ public class ConfigTestRouteRunTests
         second.GetProperty("runs").GetArrayLength().Should().Be(0);
     }
 
+    /// <summary>
+    /// A case cut by a stop is not handled as a case that threw. Were it handled so, its answer would still be the same: the
+    /// clearing after it saves under the cancelled token and throws the stop again, so the case is reported not run and
+    /// its failure is dropped. The log line is the one thing a caller of the runner can tell apart.
+    /// </summary>
     [Fact]
     public async Task A_stopped_run_is_reported_as_stopped_and_not_logged_as_a_case_that_failed()
     {

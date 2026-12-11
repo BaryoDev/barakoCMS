@@ -17,7 +17,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
+using Serilog.Core;
+using Serilog.Events;
+using Serilog.Formatting.Display;
 
 namespace BarakoCMS.Tests.Features.Config.TestRoute;
 
@@ -64,12 +66,18 @@ internal sealed class CompletionFilter(Probes probes) : IStartupFilter
     };
 }
 
-/// <summary>Keeps every line the host logs, so a test can say what a run did not log.</summary>
-internal sealed class CapturedLogs : ILoggerProvider
+/// <summary>
+/// Keeps every line the host logs, so a test can say what a run did not log. A Serilog sink, since Serilog owns logging in
+/// the host and reads its sinks from the container, so a plain ILoggerProvider never sees a line.
+/// </summary>
+internal sealed class CapturedLogs : ILogEventSink
 {
-    private readonly List<(string Category, LogLevel Level, string Message)> _lines = [];
+    // Literal rendering, so a string property is not wrapped in quotes in the message text.
+    private static readonly MessageTemplateTextFormatter Literal = new("{Message:lj}");
 
-    public IReadOnlyList<(string Category, LogLevel Level, string Message)> Lines
+    private readonly List<(string Category, LogEventLevel Level, string Message)> _lines = [];
+
+    public IReadOnlyList<(string Category, LogEventLevel Level, string Message)> Lines
     {
         get
         {
@@ -80,24 +88,14 @@ internal sealed class CapturedLogs : ILoggerProvider
         }
     }
 
-    public ILogger CreateLogger(string categoryName) => new Sink(this, categoryName);
-
-    public void Dispose()
+    public void Emit(LogEvent logEvent)
     {
-    }
-
-    private sealed class Sink(CapturedLogs owner, string category) : ILogger
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        using var message = new StringWriter();
+        Literal.Format(logEvent, message);
+        var category = logEvent.Properties.TryGetValue("SourceContext", out var source) && source is ScalarValue { Value: string name } ? name : string.Empty;
+        lock (_lines)
         {
-            lock (owner._lines)
-            {
-                owner._lines.Add((category, logLevel, formatter(state, exception)));
-            }
+            _lines.Add((category, logEvent.Level, message.ToString()));
         }
     }
 }
@@ -269,7 +267,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
                 services.AddScoped<ISmsService>(_ => Real.Text);
                 services.AddHttpClient(HttpClientNames.ExternalApi).ConfigurePrimaryHttpMessageHandler(() => Real.Http);
                 services.AddSingleton(Probes);
-                services.AddSingleton<ILoggerProvider>(Logs);
+                services.AddSingleton<ILogEventSink>(Logs);
                 services.AddScoped<IWorkflowAction, GateAction>();
                 services.AddScoped<IWorkflowAction, StallAction>();
                 services.AddScoped<IWorkflowAction, UnsafeAction>();
