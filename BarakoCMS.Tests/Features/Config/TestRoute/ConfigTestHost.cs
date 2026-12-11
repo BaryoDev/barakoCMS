@@ -1,0 +1,271 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config.Test;
+using barakoCMS.Infrastructure.Capture;
+using barakoCMS.Infrastructure.Http;
+using barakoCMS.Models;
+using barakoCMS.Features.Workflows;
+using BarakoCMS.Tests.Features.Capture;
+using BarakoCMS.Tests.Features.Tenants;
+using FluentAssertions;
+using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace BarakoCMS.Tests.Features.Config.TestRoute;
+
+/// <summary>What the test actions saw, and the gates that hold one of them open.</summary>
+internal sealed class Probes
+{
+    private int _unsafeRuns;
+
+    /// <summary>Times the action that does not say it is safe in a test ran.</summary>
+    public int UnsafeRuns => Volatile.Read(ref _unsafeRuns);
+
+    public void Ran() => Interlocked.Increment(ref _unsafeRuns);
+
+    /// <summary>Set when the gate action starts.</summary>
+    public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The gate action ends when this is set.</summary>
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+/// <summary>An action that waits for <see cref="Probes.Release"/>, so a test can hold a run open without a sleep.</summary>
+internal sealed class GateAction(Probes probes) : IWorkflowAction
+{
+    public const string Name = "TestGate";
+
+    public string Type => Name;
+
+    public bool HonoursIdempotencyKey => true;
+
+    public bool SafeInConfigTest => true;
+
+    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+    {
+        probes.Entered.TrySetResult();
+        await probes.Release.Task.WaitAsync(ct);
+        return WorkflowActionResult.Success();
+    }
+}
+
+/// <summary>An action that never ends on its own, so the deadline of a case is what stops it.</summary>
+internal sealed class StallAction : IWorkflowAction
+{
+    public const string Name = "TestStall";
+
+    public string Type => Name;
+
+    public bool HonoursIdempotencyKey => true;
+
+    public bool SafeInConfigTest => true;
+
+    public async Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+        return WorkflowActionResult.Success();
+    }
+}
+
+/// <summary>An action that does not say it is safe in a test. It counts when it runs.</summary>
+internal sealed class UnsafeAction(Probes probes) : IWorkflowAction
+{
+    public const string Name = "TestUnsafe";
+
+    public string Type => Name;
+
+    public bool HonoursIdempotencyKey => true;
+
+    public bool SafeInConfigTest => false;
+
+    public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct)
+    {
+        probes.Ran();
+        return Task.FromResult(WorkflowActionResult.Success());
+    }
+}
+
+/// <summary>The real transports behind each sender of a host: a call that reaches one is counted.</summary>
+internal sealed class RealSenders
+{
+    private int _emails;
+    private int _sms;
+
+    public int Emails => Volatile.Read(ref _emails);
+
+    public int Sms => Volatile.Read(ref _sms);
+
+    public int Requests => Http.Calls;
+
+    public int Total => Emails + Sms + Requests;
+
+    public OutboundCaptureHandlerTests.Transport Http { get; } = new();
+
+    public IEmailService Email => new CountingEmail(this);
+
+    public ISmsService Text => new CountingSms(this);
+
+    private sealed class CountingEmail(RealSenders owner) : IEmailService
+    {
+        public Task SendEmailAsync(string to, string subject, string body, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref owner._emails);
+            return Task.CompletedTask;
+        }
+
+        public Task SendEmailAsync(string to, string subject, string body, IReadOnlyList<EmailAttachment> attachments, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref owner._emails);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CountingSms(RealSenders owner) : ISmsService
+    {
+        public Task SendSmsAsync(string to, string message, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref owner._sms);
+            return Task.CompletedTask;
+        }
+    }
+}
+
+/// <summary>A host derived from the fixture's with the test actions and counting senders, and the calls the route tests make.</summary>
+internal sealed class ConfigTestHost : IAsyncDisposable
+{
+    private readonly IntegrationTestFixture _fixture;
+    private readonly List<string> _slugs = [];
+
+    public ConfigTestHost(IntegrationTestFixture fixture, IReadOnlyDictionary<string, string?>? settings = null)
+    {
+        _fixture = fixture;
+        Callers = new ConfigCallers(fixture);
+        Host = fixture.WithWebHostBuilder(builder =>
+        {
+            if (settings is not null)
+            {
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            }
+
+            builder.ConfigureTestServices(services =>
+            {
+                ScratchSeed.WithoutJanitor(services);
+
+                // The fixture's email service is a singleton, which the capture check refuses a run on.
+                services.RemoveAll<IEmailService>();
+                services.RemoveAll<ISmsService>();
+                services.AddScoped<IEmailService>(_ => Real.Email);
+                services.AddScoped<ISmsService>(_ => Real.Text);
+                services.AddHttpClient(HttpClientNames.ExternalApi).ConfigurePrimaryHttpMessageHandler(() => Real.Http);
+                services.AddSingleton(Probes);
+                services.AddScoped<IWorkflowAction, GateAction>();
+                services.AddScoped<IWorkflowAction, StallAction>();
+                services.AddScoped<IWorkflowAction, UnsafeAction>();
+                OutboundCaptureSwap.Add(services);
+            });
+        });
+        Runner.Ended = slug =>
+        {
+            _slugs.Add(slug);
+            FirstEnded.TrySetResult(slug);
+        };
+    }
+
+    /// <summary>The slug of the first run that ended, set once its tenant has been removed.</summary>
+    public TaskCompletionSource<string> FirstEnded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public ConfigCallers Callers { get; }
+
+    public WebApplicationFactory<Program> Host { get; }
+
+    public Probes Probes { get; } = new();
+
+    public RealSenders Real { get; } = new();
+
+    public ConfigTestRunner Runner => Host.Services.GetRequiredService<ConfigTestRunner>();
+
+    /// <summary>The scratch slugs the runs of this host used, once each run has ended.</summary>
+    public IReadOnlyList<string> Slugs => _slugs;
+
+    private IDocumentStore Store => _fixture.Services.GetRequiredService<IDocumentStore>();
+
+    /// <summary>A tenant with a <c>ticket</c> type that has a <c>Title</c>, and a super admin of it on this host.</summary>
+    public async Task<(string Tenant, HttpClient Client)> TenantAsync()
+    {
+        var tenant = await Callers.TenantAsync();
+        await Callers.StoreInTenantAsync(tenant, ConfigCallers.Type("ticket", ("Title", "string")));
+        return (tenant, await Callers.SuperAdminAsync(tenant, Host));
+    }
+
+    public static async Task<(HttpResponseMessage Response, JsonElement Body)> PostAsync(
+        HttpClient client, object document, string[]? only = null, CancellationToken? token = null)
+    {
+        var ct = token ?? TestContext.Current.CancellationToken;
+        var response = await client.PostAsJsonAsync("/api/config/test", new { document, only }, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        return (response, text.StartsWith('{') ? JsonDocument.Parse(text).RootElement.Clone() : JsonDocument.Parse("{}").RootElement);
+    }
+
+    /// <summary>A workflow section entry that runs these actions when a ticket is created.</summary>
+    public static object Workflow(params object[] actions) => new
+    {
+        triggerContentTypes = new[] { "ticket" },
+        triggerEvents = new[] { "Created" },
+        actions,
+    };
+
+    public static object Mail(string to, string subject, string body = "Hello") =>
+        new { type = "Email", parameters = new Dictionary<string, string> { ["To"] = to, ["Subject"] = subject, ["Body"] = body } };
+
+    public static object Step(string type, Dictionary<string, string>? parameters = null) =>
+        new { type, parameters = parameters ?? [] };
+
+    /// <summary>A case that saves a new ticket and expects what is given.</summary>
+    public static Dictionary<string, object> Case(object expect) => new()
+    {
+        ["when"] = new { @event = "save", entry = "t1", type = "ticket", data = new { Title = "A" } },
+        ["expect"] = expect,
+    };
+
+    public static Dictionary<string, object> Document(object? workflows, params (string Key, object Body)[] cases)
+    {
+        var document = new Dictionary<string, object> { ["version"] = 1 };
+        if (workflows is not null)
+        {
+            document["workflows"] = workflows;
+        }
+
+        if (cases.Length > 0)
+        {
+            document["tests"] = cases.ToDictionary(c => c.Key, c => c.Body);
+        }
+
+        return document;
+    }
+
+    public static JsonElement CaseOf(JsonElement body, string key) =>
+        body.GetProperty("cases").EnumerateArray().Single(c => c.GetProperty("key").GetString() == key);
+
+    /// <summary>Rows under a slug by source, with the tenant's own row left out.</summary>
+    public Task<Dictionary<string, long>> CountsAsync(string slug) =>
+        ScratchSeed.CountsAsync(_fixture.Services, slug, TestContext.Current.CancellationToken);
+
+    /// <summary>Fails unless nothing is left under the slug, in any place the walker counts, and the ledger holds no row for it.</summary>
+    public async Task AssertRemovedAsync(string slug)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, slug, ct)).Should().Be(0, $"nothing may be left under {slug}");
+        (await ScratchSeed.LedgerRowsAsync(Store, slug, ct)).Should().BeEmpty();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Host.Dispose();
+        await ScratchSeed.ForgetAsync(Store, _slugs);
+    }
+}

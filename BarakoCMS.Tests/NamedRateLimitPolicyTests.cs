@@ -485,6 +485,7 @@ public class NamedRateLimitPolicyTests
             Naming("/api/auth/register/verify", RateLimitSetup.RegistrationVerifyPolicy),
             Naming("/api/public/site/share-links/redeem", RateLimitSetup.SiteSharePolicy),
             Naming("/api/public/{type}", RateLimitSetup.DeliveryPolicy),
+            Naming("/api/config/test", RateLimitSetup.ConfigTestPolicy),
             Naming("/api/bookings/lookup", "booking-lookup"),
             Naming("/api/public/forms/{slug}", "forms"),
             new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/health"), 0, EndpointMetadataCollection.Empty, "health"),

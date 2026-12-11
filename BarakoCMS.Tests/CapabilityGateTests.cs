@@ -774,6 +774,7 @@ public class CapabilityGateTests
         var export = await client.GetAsync("/api/config/export", TestContext.Current.CancellationToken);
         var plan = await client.SendAsync(Probe("POST", "/api/config/plan"), TestContext.Current.CancellationToken);
         var apply = await client.SendAsync(Probe("POST", "/api/config/apply"), TestContext.Current.CancellationToken);
+        var test = await client.SendAsync(Probe("POST", "/api/config/test"), TestContext.Current.CancellationToken);
         var packages = await client.GetAsync("/api/config/packages", TestContext.Current.CancellationToken);
         var packagePlan = await client.SendAsync(Probe("POST", "/api/config/packages/plan"), TestContext.Current.CancellationToken);
         var packageInstall = await client.SendAsync(Probe("POST", "/api/config/packages/install"), TestContext.Current.CancellationToken);
@@ -784,6 +785,7 @@ public class CapabilityGateTests
         export.StatusCode.Should().Be(HttpStatusCode.OK);
         plan.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         apply.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        test.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the test route is manage_config at the gate, and its document is checked before anything else");
         packages.StatusCode.Should().Be(HttpStatusCode.OK, "the solution package routes are manage_config too");
         packagePlan.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         packageInstall.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -1028,6 +1030,7 @@ public class CapabilityGateTests
         ("GET", "/api/config/export", HttpStatusCode.OK),
         ("POST", "/api/config/plan", HttpStatusCode.BadRequest),
         ("POST", "/api/config/apply", HttpStatusCode.BadRequest),
+        ("POST", "/api/config/test", HttpStatusCode.BadRequest),
         ("GET", "/api/config/packages", HttpStatusCode.OK),
         ("POST", "/api/config/packages/plan", HttpStatusCode.BadRequest),
         ("POST", "/api/config/packages/install", HttpStatusCode.BadRequest),

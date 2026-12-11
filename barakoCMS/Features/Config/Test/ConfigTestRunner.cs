@@ -54,17 +54,33 @@ internal sealed class ConfigTestRunner(
     /// <summary>Tests only: runs once the overlay is applied, before the first case.</summary>
     internal Func<ScratchScope, CancellationToken, Task>? AfterOverlay { get; set; }
 
+    /// <summary>Tests only: runs with the scratch slug once a run has ended and its tenant has been removed, however it ended.</summary>
+    internal Action<string>? Ended { get; set; }
+
     public async Task<ConfigTestOutcome> RunAsync(
         string tenant, Guid? startedBy, JsonElement overlay, IReadOnlyList<string>? only, CancellationToken ct)
     {
+        if (ScratchTenants.IsScratch(tenant) || (tenant != Tenant.DefaultSlug && !TenantHandles.IsValidHandle(tenant)))
+        {
+            return new ConfigTestOutcome(ScratchAdmission.Unsupported, "The tenant's slug is not one a scratch run accepts.", null, []);
+        }
+
+        string? slug = null;
         ScratchRunResult<ConfigTestOutcome> result;
         try
         {
-            result = await scratch.RunAsync(tenant, startedBy, (scope, token) => ExecuteAsync(scope, overlay, only, token), ct);
+            result = await scratch.RunAsync(tenant, startedBy, (scope, token) =>
+            {
+                slug = scope.Slug;
+                return ExecuteAsync(scope, overlay, only, token);
+            }, ct);
         }
-        catch (ArgumentException)
+        finally
         {
-            return new ConfigTestOutcome(ScratchAdmission.Unsupported, "The tenant's slug is not one a scratch run accepts.", null, []);
+            if (slug is not null)
+            {
+                Ended?.Invoke(slug);
+            }
         }
 
         if (result.Admission != ScratchAdmission.Admitted)
