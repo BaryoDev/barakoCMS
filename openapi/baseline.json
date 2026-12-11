@@ -3602,12 +3602,13 @@
         "description": "What an install of another version of the installed package is told: the plan it covers, and what to do with each item that needs a decision.",
         "properties": {
           "allowDestructive": {
-            "description": "Allows the destructive changes of the plan expectPlan names, and no others.",
+            "description": "Allows the destructive changes of the plan ExpectPlan names, and no others.",
             "type": "boolean"
           },
           "expectPlan": {
-            "description": "The token a plan returned, for the same file and the same resolutions.",
-            "nullable": true,
+            "description": "The token a plan returned, for the same file and the same Resolutions.",
+            "minLength": 1,
+            "nullable": false,
             "type": "string"
           },
           "from": {
@@ -3622,6 +3623,9 @@
             "type": "object"
           }
         },
+        "required": [
+          "expectPlan"
+        ],
         "type": "object"
       },
       "BarakoCMSFeaturesConfigPlanRequest": {
@@ -21720,7 +21724,7 @@
     },
     "/api/config/packages/install": {
       "post": {
-        "description": "The same gate as POST /api/config/apply, and the same engine: 400 when the file or a\nsection cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict\nor a destructive change (a package never allows one), and nothing is written in each.\n409 as well when expectHash is not the hash of this file, and when the tenant already runs\nanother package or another version. The same file again answers 200 with state: same and\nwrites nothing.",
+        "description": "The same gate as POST /api/config/apply, and the same engine: 400 when the file or a\nsection cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict\nor a destructive change (a package never allows one), and nothing is written in each.\n409 as well when expectHash is not the hash of this file, and when the tenant already runs\nanother package or another version. The same file again answers 200 with state: same and\nwrites nothing.\nA request that sends upgrade for another version of the installed package is an upgrade\n(see PackageUpgrade): 409 for a downgrade, for an item that needs a decision and has none,\nfor destructive changes it does not allow, and for a plan that is not the one expectPlan names.",
         "operationId": "barakoCMSFeaturesConfigPackagesInstallEndpoint",
         "requestBody": {
           "content": {
