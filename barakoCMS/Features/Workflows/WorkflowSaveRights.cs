@@ -31,8 +31,8 @@ internal static class WorkflowSaveRights
     /// </param>
     /// <param name="fieldWaits">
     /// Whether the field a Wait on EntryField names is judged. A save judges it. A run does not: its
-    /// wait judges the field when the step opens, and a field that goes away while the run waits is a
-    /// wait that is not met, which ends at its deadline.
+    /// wait judges the field as the actor and as the saver whenever it reads it, and a field either of
+    /// them may not read is a wait that is not met, which ends at its deadline.
     /// </param>
     public static async Task<List<string>> MissingAsync(
         IDocumentSession session, IPermissionResolver permissions, IWorkflowPluginRegistry registry,
@@ -437,7 +437,7 @@ internal static class WorkflowSaveRights
     /// <summary>
     /// The fields a Wait on EntryField names, each with the types it can watch: the ContentType of its
     /// Target, else each type the workflow triggers on, read as <see cref="UpdateNeeds"/> reads them. No
-    /// type at all means the save cannot know what is watched, and does not judge it.
+    /// type at all is refused, as an UpdateField with no type is.
     /// </summary>
     internal static IEnumerable<(List<string> Types, string Field, string? Literal)> FieldWaits(WorkflowDefinition workflow)
     {
@@ -494,9 +494,11 @@ internal static class WorkflowSaveRights
     /// A Wait on a field tells its author that the field changed, and when. So every type the wait can
     /// watch has to declare the field as one the saver may read, or the save is refused with the one
     /// answer the step gives at run time. A type that does not declare it gets the same answer as one
-    /// that hides it, so the save does not tell which hidden field names exist on which type. When no
-    /// type resolves (a placeholder, a name that is not a type) there is nothing to judge here, and the
-    /// validator owns that.
+    /// that hides it, so the save does not tell which hidden field names exist on which type. A step that
+    /// names no type and a workflow that fires on none is refused with <see cref="EntryFieldWaitTrigger.NeedsAType"/>.
+    /// A placeholder in ContentType is refused by <see cref="Needs"/>, as for any Wait on another entry. A
+    /// name that is not a type yet is not judged here, as a Request's granted fields are not: the run
+    /// judges the field as the saver too, so a type made later cannot open what the save did not.
     /// </summary>
     private static async Task<List<string>> WaitFieldsMissingAsync(
         IDocumentSession session, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity, ClaimsPrincipal principal, User? user,
@@ -505,6 +507,12 @@ internal static class WorkflowSaveRights
         var missing = new List<string>();
         foreach (var (types, field, _) in waits)
         {
+            if (types.Count == 0)
+            {
+                missing.Add(EntryFieldWaitTrigger.NeedsAType);
+                continue;
+            }
+
             foreach (var definition in await DefinitionsOfAsync(session, types, ct))
             {
                 var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
@@ -520,12 +528,7 @@ internal static class WorkflowSaveRights
         return missing;
     }
 
-    /// <summary>
-    /// The definitions the names resolve to. A name that is blank, a placeholder or no type is dropped. With
-    /// no name at all (the workflow fires on no named type, and the step names no entry's type) nothing is
-    /// known to be watched, so there is nothing to probe and every field name is accepted alike. The step
-    /// judges the field of the entry it is given when it begins.
-    /// </summary>
+    /// <summary>The definitions the names resolve to. A name that is blank, a placeholder or no type is dropped.</summary>
     private static async Task<List<ContentTypeDefinition>> DefinitionsOfAsync(IDocumentSession session, List<string> names, CancellationToken ct)
     {
         var named = new List<ContentTypeDefinition>();

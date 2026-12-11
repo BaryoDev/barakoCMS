@@ -32,7 +32,14 @@ namespace barakoCMS.Features.Workflows;
 /// whether the type declares it or not, so the step cannot be used to learn that a hidden field exists or
 /// when it changed. While the run waits, a field the type no longer declares, or one the actor may no
 /// longer read, is a wait that is not met, so the run ends at its deadline and takes its timeout branch.
-/// The actor is kept in the baseline, after the fingerprint, since the answer may depend on nothing else.
+/// </para>
+/// <para>
+/// The person who last saved the workflow is held to the field as well, whenever it is read. The save
+/// judges them only on the types it can resolve then, and a type created or changed later, or a role
+/// taken away, is caught here: a field they may not read is a wait that is not met, so its outcome says
+/// nothing about the field. A run on a clock is judged as the saver it was queued under, and a workflow
+/// with no saver recorded reads as nobody. The actor and the saver are kept in the baseline, after the
+/// fingerprint, since the answer may depend on nothing else.
 /// </para>
 /// </remarks>
 internal sealed partial class EntryFieldWaitTrigger(
@@ -52,9 +59,13 @@ internal sealed partial class EntryFieldWaitTrigger(
     /// <summary>What a field the step cannot wait on is told, for every reason.</summary>
     internal const string NotAField = "Field is not one this step can wait on.";
 
+    /// <summary>What a save is told when it cannot know which type the step watches.</summary>
+    internal const string NeedsAType =
+        "A Wait on EntryField needs a known content type: the workflow has to fire on one, or the step has to name its Target and ContentType.";
+
     private const string KeyPrefix = "field:";
 
-    /// <summary>Between the fingerprint, empty for <c>Equals</c>, and the actor's id in a baseline.</summary>
+    /// <summary>Between the fingerprint, empty for <c>Equals</c>, the actor's id and the saver's id in a baseline.</summary>
     private const char ActorSeparator = '|';
 
     public string Kind => KindName;
@@ -133,7 +144,11 @@ internal sealed partial class EntryFieldWaitTrigger(
             return WorkflowWaitTarget.Refused(NotAField);
         }
 
-        if (literal is not null && EntryFieldValues.RefusalOf(declared, literal) is { } refused)
+        // A saver who may not read the field is not told its type either. Their wait parks and is not met
+        // while they may not read it.
+        var saver = await SaverOfAsync(context, ct);
+        if (literal is not null && await MayReadAsync(saver, target, definition!, declared, ct)
+            && EntryFieldValues.RefusalOf(declared, literal) is { } refused)
         {
             return WorkflowWaitTarget.Refused(refused);
         }
@@ -154,7 +169,7 @@ internal sealed partial class EntryFieldWaitTrigger(
                 ? $"a field '{declared.Name}' of an entry of type '{target.ContentType}' to change"
                 : $"a field '{declared.Name}' of an entry of type '{target.ContentType}' to equal the value the step names",
             Baseline = (changes ? EntryFieldValues.Fingerprint(declared, EntryFieldValues.ValueOf(stored, declared.Name)) : "")
-                + ActorSeparator + actor.ToString("N"),
+                + ActorSeparator + actor.ToString("N") + ActorSeparator + saver.ToString("N"),
         };
     }
 
@@ -172,13 +187,18 @@ internal sealed partial class EntryFieldWaitTrigger(
         }
 
         var (name, literal) = SplitExpect(wait.Expect);
-        var (fingerprint, actor) = SplitBaseline(wait.Baseline);
+        var (fingerprint, actor, saver) = SplitBaseline(wait.Baseline);
 
         // A field taken off the type, renamed, or no longer readable by the actor is no longer one this
         // wait can read, and that is not a change.
         var definition = await AccountContentTypes.ResolveAsync(session, entry.ContentType, ct);
         var declared = definition is null ? null : FieldOf(definition, name);
         if (declared is null || !await MayReadAsync(actor, entry, definition!, declared, ct))
+        {
+            return false;
+        }
+
+        if (!await MayReadAsync(saver, entry, definition!, declared, ct))
         {
             return false;
         }
@@ -192,24 +212,22 @@ internal sealed partial class EntryFieldWaitTrigger(
     }
 
     /// <summary>
-    /// The fingerprint and the actor in a baseline. No baseline, or one with no actor, reads as nobody,
-    /// who reads only a Public field.
+    /// The fingerprint, the actor and the saver in a baseline. No baseline, or one with no actor or no
+    /// saver, reads that one as nobody, who reads only a Public field.
     /// </summary>
-    internal static (string? Fingerprint, Guid Actor) SplitBaseline(string? baseline)
+    internal static (string? Fingerprint, Guid Actor, Guid Saver) SplitBaseline(string? baseline)
     {
         if (baseline is null)
         {
-            return (null, Guid.Empty);
+            return (null, Guid.Empty, Guid.Empty);
         }
 
-        var at = baseline.LastIndexOf(ActorSeparator);
-        if (at < 0)
-        {
-            return (baseline, Guid.Empty);
-        }
-
-        return (at == 0 ? null : baseline[..at], Guid.TryParseExact(baseline.AsSpan(at + 1), "N", out var actor) ? actor : Guid.Empty);
+        var parts = baseline.Split(ActorSeparator);
+        return (parts[0].Length == 0 ? null : parts[0], UserIn(parts, 1), UserIn(parts, 2));
     }
+
+    private static Guid UserIn(string[] parts, int at) =>
+        parts.Length > at && Guid.TryParseExact(parts[at], "N", out var id) ? id : Guid.Empty;
 
     private static FieldDefinition? FieldOf(ContentTypeDefinition definition, string name) =>
         definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -236,7 +254,28 @@ internal sealed partial class EntryFieldWaitTrigger(
             : Guid.Empty);
 
     /// <summary>
-    /// Whether the actor may read the field on the entry, the rule a saved query holds a run to. Nobody
+    /// The person the field is read as besides the actor: the user a run on a clock acts as, who is the
+    /// saver it was queued under, else the person who last saved the workflow in this tenant, else nobody.
+    /// The runner writes <c>WorkflowId</c> over any the step names.
+    /// </summary>
+    private async Task<Guid> SaverOfAsync(WorkflowContext context, CancellationToken ct)
+    {
+        if (context.RunAs is { } runAs)
+        {
+            return runAs;
+        }
+
+        if (!Guid.TryParse(context.Parameters.GetValueOrDefault("WorkflowId"), out var id))
+        {
+            return Guid.Empty;
+        }
+
+        var workflow = await session.LoadAsync<WorkflowDefinition>(id, ct);
+        return workflow is null ? Guid.Empty : ScheduledRunIdentity.SaverFor(workflow, session) ?? Guid.Empty;
+    }
+
+    /// <summary>
+    /// Whether the user may read the field on the entry, the rule a saved query holds a run to. Nobody
     /// reads only a Public field, and a user who no longer exists reads nothing.
     /// </summary>
     private async Task<bool> MayReadAsync(
