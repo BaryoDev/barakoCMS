@@ -28,9 +28,11 @@ namespace barakoCMS.Features.Workflows;
 /// timeout, ends the wait as met instead.
 /// </para>
 /// <para>
-/// A field the run's actor may not read gets the one answer <see cref="NotAField"/>, whether the type
-/// declares it or not, so the step cannot be used to learn that a hidden field exists or when it changed.
-/// That is checked when the step opens, as the read right on another entry is for <c>EntryState</c>.
+/// A field the run's actor may not read gets the one answer <see cref="NotAField"/> when the step opens,
+/// whether the type declares it or not, so the step cannot be used to learn that a hidden field exists or
+/// when it changed. While the run waits, a field the type no longer declares, or one the actor may no
+/// longer read, is a wait that is not met, so the run ends at its deadline and takes its timeout branch.
+/// The actor is kept in the baseline, after the fingerprint, since the answer may depend on nothing else.
 /// </para>
 /// </remarks>
 internal sealed partial class EntryFieldWaitTrigger(
@@ -51,6 +53,9 @@ internal sealed partial class EntryFieldWaitTrigger(
     internal const string NotAField = "Field is not one this step can wait on.";
 
     private const string KeyPrefix = "field:";
+
+    /// <summary>Between the fingerprint, empty for <c>Equals</c>, and the actor's id in a baseline.</summary>
+    private const char ActorSeparator = '|';
 
     public string Kind => KindName;
 
@@ -119,10 +124,11 @@ internal sealed partial class EntryFieldWaitTrigger(
 
         var definition = await AccountContentTypes.ResolveAsync(session, target.ContentType, ct);
         var declared = definition is null ? null : FieldOf(definition, name);
+        var actor = await ActorOfAsync(context, ct);
 
         // Not declared and not readable are one answer, and the read is asked before anything about the
         // field is said, its type included.
-        if (declared is null || !await MayReadAsync(context, target, definition!, declared, ct))
+        if (declared is null || !await MayReadAsync(actor, target, definition!, declared, ct))
         {
             return WorkflowWaitTarget.Refused(NotAField);
         }
@@ -157,7 +163,8 @@ internal sealed partial class EntryFieldWaitTrigger(
             Description = changes
                 ? $"a field '{declared.Name}' of an entry of type '{target.ContentType}' to change"
                 : $"a field '{declared.Name}' of an entry of type '{target.ContentType}' to equal the value the step names",
-            Baseline = changes ? EntryFieldValues.Fingerprint(declared, EntryFieldValues.ValueOf(stored, declared.Name)) : null,
+            Baseline = (changes ? EntryFieldValues.Fingerprint(declared, EntryFieldValues.ValueOf(stored, declared.Name)) : "")
+                + ActorSeparator + actor.ToString("N"),
         };
     }
 
@@ -175,12 +182,13 @@ internal sealed partial class EntryFieldWaitTrigger(
         }
 
         var (name, literal) = SplitExpect(wait.Expect);
+        var (fingerprint, actor) = SplitBaseline(wait.Baseline);
 
-        // A field taken off the type, or renamed, is no longer one this wait can read, and a removal is
-        // not a change.
+        // A field taken off the type, renamed, or no longer readable by the actor is no longer one this
+        // wait can read, and that is not a change.
         var definition = await AccountContentTypes.ResolveAsync(session, entry.ContentType, ct);
         var declared = definition is null ? null : FieldOf(definition, name);
-        if (declared is null)
+        if (declared is null || !await MayReadAsync(actor, entry, definition!, declared, ct))
         {
             return false;
         }
@@ -189,8 +197,28 @@ internal sealed partial class EntryFieldWaitTrigger(
 
         return literal is not null
             ? EntryFieldValues.Holds(declared, value, literal)
-            : wait.Baseline is { } baseline
+            : fingerprint is { } baseline
               && !string.Equals(EntryFieldValues.Fingerprint(declared, value), baseline, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The fingerprint and the actor in a baseline. No baseline, or one with no actor, reads as nobody,
+    /// who reads only a Public field.
+    /// </summary>
+    internal static (string? Fingerprint, Guid Actor) SplitBaseline(string? baseline)
+    {
+        if (baseline is null)
+        {
+            return (null, Guid.Empty);
+        }
+
+        var at = baseline.LastIndexOf(ActorSeparator);
+        if (at < 0)
+        {
+            return (baseline, Guid.Empty);
+        }
+
+        return (at == 0 ? null : baseline[..at], Guid.TryParseExact(baseline.AsSpan(at + 1), "N", out var actor) ? actor : Guid.Empty);
     }
 
     private static FieldDefinition? FieldOf(ContentTypeDefinition definition, string name) =>
@@ -210,18 +238,20 @@ internal sealed partial class EntryFieldWaitTrigger(
         return at < 0 ? (expect, null) : (expect[..at], expect[(at + 1)..]);
     }
 
+    /// <summary>The user the run reads as: the user it acts as, else the user behind the event, else nobody (an empty id).</summary>
+    private async Task<Guid> ActorOfAsync(WorkflowContext context, CancellationToken ct) =>
+        context.RunAs
+        ?? (services?.GetService(typeof(ITemplateVariableExtractor)) is IWorkflowActor source
+            ? await source.ActorOfAsync(context.Content, context.TriggerEvent, context.EventSequence, ct)
+            : Guid.Empty);
+
     /// <summary>
-    /// Whether the run's actor may read the field: the user the run acts as, else the user behind the
-    /// event, else nobody, and nobody reads only a Public field. The rule a saved query holds a run to.
+    /// Whether the actor may read the field on the entry, the rule a saved query holds a run to. Nobody
+    /// reads only a Public field, and a user who no longer exists reads nothing.
     /// </summary>
     private async Task<bool> MayReadAsync(
-        WorkflowContext context, barakoCMS.Models.Content target, ContentTypeDefinition definition, FieldDefinition field, CancellationToken ct)
+        Guid actor, barakoCMS.Models.Content entry, ContentTypeDefinition definition, FieldDefinition field, CancellationToken ct)
     {
-        var actor = context.RunAs
-            ?? (services?.GetService(typeof(ITemplateVariableExtractor)) is IWorkflowActor source
-                ? await source.ActorOfAsync(context.Content, context.TriggerEvent, context.EventSequence, ct)
-                : Guid.Empty);
-
         User? user = null;
         if (actor != Guid.Empty)
         {
@@ -233,6 +263,6 @@ internal sealed partial class EntryFieldWaitTrigger(
         }
 
         var sensitivity = services?.GetService(typeof(ISensitivityService)) as ISensitivityService;
-        return await FieldReadRule.MayReadAsync(user, FieldReadRule.PrincipalOf(user), sensitivity, definition.Name, field, target, ct);
+        return await FieldReadRule.MayReadAsync(user, FieldReadRule.PrincipalOf(user), sensitivity, definition.Name, field, entry, ct);
     }
 }

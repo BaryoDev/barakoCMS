@@ -123,7 +123,8 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         {
             run = await ParkAsync(entry, type, FieldWait(Stage, equals: "Paid"));
             (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Expect.Should().Be("Stage=Paid");
-            (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Baseline.Should().BeNull("a wait for a value compares with the value");
+            EntryFieldWaitTrigger.SplitBaseline((await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Baseline)
+                .Fingerprint.Should().BeNull("a wait for a value compares with the value");
 
             var before = await VersionAsync(entry);
             await UpdateAsync(entry, d => d[Stage] = "Pending");
@@ -382,6 +383,30 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         undeclared.Should().BeEquivalentTo(hidden, "the response does not tell which of the two it was");
     }
 
+    /// <summary>
+    /// A workflow on two types, and a field the saver may read on the second: whether the first hides it or
+    /// does not declare it, the save gets one status and sentence. A field they may read on both saves.
+    /// </summary>
+    [Fact]
+    public async Task On_two_types_a_field_hidden_on_one_and_one_undeclared_on_one_get_the_same_answer_at_save()
+    {
+        var first = await StoreTypeAsync();
+        var second = await StoreTypeAsync();
+        await AddFieldAsync(second, Text("Extra"));
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (first, [Stage]), (second, [Stage, "Note", "Extra"]));
+
+        var readable = await SaveAsync(narrow, [first, second], Stage);
+        var hidden = await SaveAsync(narrow, [first, second], "Note");
+        var undeclared = await SaveAsync(narrow, [first, second], "Extra");
+
+        readable.Status.Should().Be(200);
+        readable.Errors.Should().BeNull();
+        hidden.Status.Should().Be(403);
+        hidden.Errors.Should().Equal(EntryFieldWaitTrigger.NotAField);
+        undeclared.Should().BeEquivalentTo(hidden, "the response does not tell a field the first type hides from one it does not have");
+        (await SaveAsync(narrow, [second], "Extra")).Status.Should().Be(200, "the control: the saver may read it on the type that declares it");
+    }
+
     /// <summary>A wait on a type that does not resolve has nothing to judge here, so the save is not refused for it.</summary>
     [Fact]
     public async Task A_wait_on_a_type_that_does_not_resolve_is_not_refused_for_its_field()
@@ -439,6 +464,54 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         done.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
         done.Actions[0].Error.Should().Contain("timed out");
         done.Actions[0].Wait!.Baseline.Should().BeNull("the step is over, and so is what it compared against");
+    }
+
+    /// <summary>
+    /// A run that acts as a user is judged before every attempt, but not on the field of its wait, which the
+    /// wait judges itself: a field removed from the type, or hidden from the user, while the run waits is a
+    /// wait that is not met, and the deadline takes the OnTimeout branch.
+    /// </summary>
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("hidden")]
+    public async Task A_run_as_a_user_whose_field_goes_while_it_waits_takes_the_timeout_branch(string how)
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        var address = $"field-{Guid.NewGuid():N}@example.com";
+        var wait = FieldWait(Stage);
+        wait["OnTimeout"] = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
+        });
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, wait, r => r.RunAsUserId = narrow);
+            await SetByHandAsync(entry, Stage, "Paid");
+            if (how == "removed")
+            {
+                await RemoveFieldAsync(type, Stage);
+            }
+            else
+            {
+                await HideFieldAsync(type, Stage);
+            }
+
+            woken = await SignalAsync(entry);
+
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        woken.Should().Be(0, "a field the run can no longer read is not a change");
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "TimedOut");
+        fixture.Email.Messages.Should().Contain(m => m.To == address, "the OnTimeout branch ran");
     }
 
     [Fact]
@@ -1280,6 +1353,21 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         await session.SaveChangesAsync(Ct);
     }
 
+    private async Task AddFieldAsync(string type, FieldDefinition field) =>
+        await ChangeTypeAsync(type, d => d.Fields.Add(field));
+
+    private async Task HideFieldAsync(string type, string field) =>
+        await ChangeTypeAsync(type, d => d.Fields.First(f => f.Name == field).Sensitivity = SensitivityLevel.Hidden);
+
+    private async Task ChangeTypeAsync(string type, Action<ContentTypeDefinition> change)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var definition = await session.Query<ContentTypeDefinition>().FirstAsync(d => d.Name == type, Ct);
+        change(definition);
+        session.Store(definition);
+        await session.SaveChangesAsync(Ct);
+    }
+
     private async Task TransitionAsync(Guid entry, string transition, Dictionary<string, object>? data)
     {
         using var scope = fixture.Services.CreateScope();
@@ -1366,9 +1454,9 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>Seeds a run of the wait and then the counting step on the entry, and drains it until it parks.</summary>
-    private async Task<WorkflowRun> ParkAsync(Guid entry, string type, Dictionary<string, string> wait)
+    private async Task<WorkflowRun> ParkAsync(Guid entry, string type, Dictionary<string, string> wait, Action<WorkflowRun>? shape = null)
     {
-        var run = await SeedAsync(entry, type, wait);
+        var run = await SeedAsync(entry, type, wait, shape);
         await _harness.DrainAsync(run.Id);
 
         var parked = await _harness.LoadRunAsync(run.Id);
@@ -1376,14 +1464,18 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         return parked;
     }
 
-    private async Task<WorkflowRun> SeedAsync(Guid entry, string type, Dictionary<string, string> wait)
+    private async Task<WorkflowRun> SeedAsync(Guid entry, string type, Dictionary<string, string> wait, Action<WorkflowRun>? shape = null)
     {
         var step = WorkflowStopHarness.Waiting("Wait", due: true);
         step.Parameters = wait;
         step.Capture = ["result"];
 
         return await _harness.SeedRunAsync(
-            Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r => r.ContentType = type);
+            Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r =>
+            {
+                r.ContentType = type;
+                shape?.Invoke(r);
+            });
     }
 
     /// <summary>A parked run of the field wait, as the runner leaves one, in a tenant of the test's choosing.</summary>
@@ -1479,12 +1571,16 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>The status and lines a save of a wait on this field answers a saver with, as the route sends them.</summary>
-    private async Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string type, string field)
+    private Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string type, string field) => SaveAsync(author, [type], field);
+
+    /// <summary>The same, for a workflow that triggers on each of the types.</summary>
+    private async Task<(int Status, List<string>? Errors)> SaveAsync(Guid author, string[] types, string field)
     {
         var workflow = new WorkflowDefinition
         {
             Name = $"pay-{Guid.NewGuid():N}"[..16],
-            TriggerContentType = type,
+            TriggerContentType = types[0],
+            TriggerContentTypes = [.. types],
             TriggerEvent = WorkflowEvents.Created,
             Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field) }],
         };

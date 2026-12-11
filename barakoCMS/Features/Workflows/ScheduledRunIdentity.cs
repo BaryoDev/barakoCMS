@@ -66,7 +66,10 @@ internal static class ScheduledRunIdentity
     /// steps stops the second one and not only the first. The steps are judged together as a person
     /// saving them is: create, update and transition rights on each type they write, the capabilities
     /// they name, and read of everything a query or a template dataset reads. The permission
-    /// resolver is the one that has no cache, so a role removed a moment ago is not still held.
+    /// resolver is the one that has no cache, so a role removed a moment ago is not still held. The
+    /// field of a Wait on EntryField is not judged here: the step judges it as this user when it opens,
+    /// and a field removed or hidden while the run waits is a wait that is not met, so the run ends at
+    /// its deadline and takes its OnTimeout branch.
     /// </remarks>
     public static async Task<string?> RefusalAsync(
         IServiceProvider services, WorkflowRun run, Guid userId, CancellationToken ct)
@@ -79,7 +82,8 @@ internal static class ScheduledRunIdentity
 
         var missing = await WorkflowSaveRights.MissingAsync(
             session, services.GetRequiredService<PermissionResolver>(), services.GetRequiredService<IWorkflowPluginRegistry>(),
-            PrincipalOf(user.Id), DefinitionOf(run), ct, services.GetService<barakoCMS.Core.Interfaces.ISensitivityService>());
+            PrincipalOf(user.Id), DefinitionOf(run), ct, services.GetService<barakoCMS.Core.Interfaces.ISensitivityService>(),
+            fieldWaits: false);
 
         return missing.Count == 0
             ? null

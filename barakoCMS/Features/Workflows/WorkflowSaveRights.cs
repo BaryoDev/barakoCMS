@@ -29,13 +29,18 @@ internal static class WorkflowSaveRights
     /// Every workflow the tenant will hold once this is saved, for a ForEach whose target is saved
     /// in the same configuration document. Null reads the stored ones.
     /// </param>
+    /// <param name="fieldWaits">
+    /// Whether the field a Wait on EntryField names is judged. A save judges it. A run does not: its
+    /// wait judges the field when the step opens, and a field that goes away while the run waits is a
+    /// wait that is not met, which ends at its deadline.
+    /// </param>
     public static async Task<List<string>> MissingAsync(
         IDocumentSession session, IPermissionResolver permissions, IWorkflowPluginRegistry registry,
         ClaimsPrincipal principal, WorkflowDefinition workflow, CancellationToken ct,
         barakoCMS.Core.Interfaces.ISensitivityService? sensitivity = null,
-        IReadOnlyList<WorkflowDefinition>? whole = null)
+        IReadOnlyList<WorkflowDefinition>? whole = null, bool fieldWaits = true)
     {
-        var missing = await OwnMissingAsync(session, permissions, registry, principal, workflow, ct, sensitivity);
+        var missing = await OwnMissingAsync(session, permissions, registry, principal, workflow, ct, sensitivity, fieldWaits);
 
         // A ForEach starts its target's steps as the system, with the saver's rights checked nowhere
         // else, so the saver is held to what the target's own steps need, as if they had written it.
@@ -49,7 +54,7 @@ internal static class WorkflowSaveRights
                 continue; // The save refuses these on its own.
             }
 
-            var target = await OwnMissingAsync(session, permissions, registry, principal, found[0], ct, sensitivity);
+            var target = await OwnMissingAsync(session, permissions, registry, principal, found[0], ct, sensitivity, fieldWaits);
             missing.AddRange(target.Select(m => $"The workflow '{name}', which a ForEach step starts, needs more than you may do. {m}"));
         }
 
@@ -59,7 +64,7 @@ internal static class WorkflowSaveRights
     private static async Task<List<string>> OwnMissingAsync(
         IDocumentSession session, IPermissionResolver permissions, IWorkflowPluginRegistry registry,
         ClaimsPrincipal principal, WorkflowDefinition workflow, CancellationToken ct,
-        barakoCMS.Core.Interfaces.ISensitivityService? sensitivity)
+        barakoCMS.Core.Interfaces.ISensitivityService? sensitivity, bool judgeFieldWaits)
     {
         var needs = Needs(workflow).ToList();
         var capabilities = CapabilityNeeds(registry, workflow).ToList();
@@ -86,7 +91,7 @@ internal static class WorkflowSaveRights
             .Distinct(StringComparer.Ordinal)
             .ToList();
         var requests = RequestSlugs(workflow);
-        var fieldWaits = FieldWaits(workflow).ToList();
+        var fieldWaits = judgeFieldWaits ? FieldWaits(workflow).ToList() : [];
         var missing = new List<string>();
         if (needs.Count == 0 && capabilities.Count == 0 && queries.Count == 0 && visitorQueries.Count == 0 && templates.Count == 0 && requests.Count == 0
             && fieldWaits.Count == 0 && !HasTemplatedRequest(workflow))
@@ -434,7 +439,7 @@ internal static class WorkflowSaveRights
     /// Target, else each type the workflow triggers on, read as <see cref="UpdateNeeds"/> reads them. No
     /// type at all means every type of the tenant.
     /// </summary>
-    internal static IEnumerable<(List<string> Types, string Field)> FieldWaits(WorkflowDefinition workflow)
+    internal static IEnumerable<(List<string> Types, string Field, string? Literal)> FieldWaits(WorkflowDefinition workflow)
     {
         foreach (var action in Flatten(workflow))
         {
@@ -451,49 +456,35 @@ internal static class WorkflowSaveRights
                 : workflow.TriggerContentTypes.Append(workflow.TriggerContentType)
                     .Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-            yield return (types, field);
+            var equals = action.Parameters.GetValueOrDefault(EntryFieldWaitTrigger.EqualsParameter);
+            yield return (types, field, string.IsNullOrWhiteSpace(equals) ? null : equals);
         }
     }
 
     /// <summary>
-    /// A Wait on a field tells its author that the field changed, and when. So the saver has to be able
-    /// to read the field on every type the wait can watch that declares it, or the save is refused with
-    /// the one answer the step gives at run time. The same answer goes for a field none of the types
-    /// declares, since a different one would tell the saver which hidden field names exist. When no type
-    /// resolves (a placeholder, a name that is not a type) there is nothing to judge here, and the
+    /// A Wait on a field tells its author that the field changed, and when. So every type the wait can
+    /// watch has to declare the field as one the saver may read, or the save is refused with the one
+    /// answer the step gives at run time. A type that does not declare it gets the same answer as one
+    /// that hides it, so the save does not tell which hidden field names exist on which type. When no
+    /// type resolves (a placeholder, a name that is not a type) there is nothing to judge here, and the
     /// validator owns that.
     /// </summary>
     private static async Task<List<string>> WaitFieldsMissingAsync(
         IDocumentSession session, barakoCMS.Core.Interfaces.ISensitivityService? sensitivity, ClaimsPrincipal principal, User? user,
-        List<(List<string> Types, string Field)> waits, CancellationToken ct)
+        List<(List<string> Types, string Field, string? Literal)> waits, CancellationToken ct)
     {
         var missing = new List<string>();
-        foreach (var (types, field) in waits)
+        foreach (var (types, field, _) in waits)
         {
-            var definitions = await DefinitionsOfAsync(session, types, ct);
-            var declaredSomewhere = false;
-            var refused = false;
-
-            foreach (var definition in definitions)
+            foreach (var definition in await DefinitionsOfAsync(session, types, ct))
             {
                 var declared = definition.Fields.FirstOrDefault(f => f is not null && string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
-                if (declared is null)
-                {
-                    continue;
-                }
-
-                declaredSomewhere = true;
-                if (user is null || !await barakoCMS.Infrastructure.Connectors.FieldReadRule.MayReadAsync(
+                if (declared is null || user is null || !await barakoCMS.Infrastructure.Connectors.FieldReadRule.MayReadAsync(
                         user, principal, sensitivity, definition.Name, declared, null, ct))
                 {
-                    refused = true;
+                    missing.Add(EntryFieldWaitTrigger.NotAField);
                     break;
                 }
-            }
-
-            if (refused || (definitions.Count > 0 && !declaredSomewhere))
-            {
-                missing.Add(EntryFieldWaitTrigger.NotAField);
             }
         }
 
