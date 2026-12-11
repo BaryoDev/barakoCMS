@@ -52,6 +52,11 @@ email template. The reason names the workflow, the step and what is missing, and
 expectation, including `expect.runs` naming `Failed`, turns it into a pass, since the result would be about the test
 tenant and not about the configuration.
 
+In this version the test tenant never gets request definitions or email templates. So a case whose workflow has a
+Request step, or an Email step that names a template, is reported `notRun` with that reason every time, and a tenant
+with such a workflow gets no green case for the type it triggers on. Whether a later version copies them in is still to
+be decided.
+
 ## What a run checks
 
 `emails`, `none` and `runs`. An `emails` list has to match the emails the case sent, in any order, and the count has
@@ -117,17 +122,29 @@ gone away, under its own token with a bound of 10 seconds. A call refused before
 
 ## Status codes
 
-A route that is off answers 404 before the request is bound, so a body that is not even JSON gets the same answer. The cases are judged before a run is admitted
-(the count, and the names in `only`), so a call refused for them takes no place and makes no scratch tenant, and
-answers 400 even while another run holds the place.
+A route that is off answers 404 to a caller who is signed in, holds `manage_config` and is within the rate limit, before
+the request is bound, so a body that is not even JSON gets the same answer. The checks every route makes come first: an
+anonymous caller still gets 401, a caller without `manage_config` 403, and a caller past the limit 429. Whether a route
+that is off should answer 404 to everyone, which would mean leaving it out when the server starts, is still to be
+decided.
+
+The cases are judged before a run is admitted (the count, and the names in `only`), so a call refused for them takes no
+place and makes no scratch tenant, and answers 400 even while another run holds the place.
+
+A document is judged as `POST /api/config/plan` judges it. A body that is not JSON, or a `document` that is not an
+object, is the same 400 the plan answers. A document the plan refuses (no version, a section that is not an object, a
+section this server does not know) is a 400 with the same lines in `errors`. A document the plan reports section errors
+for (a value of the wrong type, a reference to something that is not there) is a 400 with each error in `errors`, led
+by its section, and no case runs. An exception is never read as the caller's mistake: it is a 500, as on a plan or an
+apply.
 
 | Status | When |
 |---|---|
 | 200 | The cases ran, passed or not |
-| 400 | The caller's document or cases are wrong: it is not a document, a section of it fails to apply (or applying it fails on a value of the wrong shape or form, which the error names by exception type), `only` names a case nobody has, there are too many cases, or it is over 2 MiB |
+| 400 | The caller's document or cases are wrong: it is not a document, a section of it fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB |
 | 403 | The caller lacks `run_workflows` or a capability a section needs |
-| 404 | `Config:Tests:Enabled` is false |
+| 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
 | 409 | A run for this tenant, or as many runs as the server allows, is going |
 | 429 | Over 6 calls a minute |
-| 500 | The server failed in a way the document did not cause. The host logs the exception in full, as it does for a plan or an apply, and the audit entry of the run is written first |
+| 500 | An exception while the configuration is applied or a case is set up, whatever threw it, as on a plan or an apply. The host logs it in full, and the audit entry of the run is written first |
 | 503 | This server cannot promise a run is captured and removed. The log says why |
