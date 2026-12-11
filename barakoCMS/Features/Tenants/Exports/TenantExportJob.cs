@@ -99,7 +99,10 @@ internal sealed class TenantExportJob
     /// </summary>
     public bool Consistent { get; set; } = true;
 
-    /// <summary>Runs that failed one after another since a part last closed.</summary>
+    /// <summary>
+    /// Failed attempts of the queue's current run of this job, counted since a run last queued its successor. A closed
+    /// part does not clear it, so at the queue's attempt limit the job fails when the queue gives up on that run.
+    /// </summary>
     public int FailedRuns { get; set; }
 
     /// <summary>Why the job failed, or that a run failed and will be retried. A fixed sentence, never an exception's text.</summary>

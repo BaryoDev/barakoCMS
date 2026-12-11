@@ -58,8 +58,8 @@ public sealed class ImportJob
     public ImportJobState State { get; set; } = ImportJobState.Queued;
 
     /// <summary>
-    /// Runs that failed one after another since a batch last committed. At the queue's attempt
-    /// limit the job fails, since the queue gives up on its run at the same count.
+    /// Failed attempts of the queue's current run of this job, counted since a run last queued its successor. A batch
+    /// that commits does not clear it, so at the queue's attempt limit the job fails when the queue gives up on that run.
     /// </summary>
     public int FailedRuns { get; set; }
 

@@ -29,6 +29,7 @@
     "Features/Public/PublicListRoundTripTests.cs": "asserts on process-wide metrics or trace listeners that any parallel host would feed",
     "Features/Site/PrivateSiteCacheTests.cs": "asserts on process-wide metrics or trace listeners that any parallel host would feed",
     "Features/Site/PrivateSiteModeTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
+    "Features/Tenants/TenantExportTests.cs": "queues tenant export job commands through the process-wide JobQueues static, which every host start overwrites",
     "Features/Tenants/TlsAskTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "HostOwnedTokenTests.cs": "disposes a host that FastEndpoints' static service resolver points at, with the repair turned off",
     "ImportBackgroundTests.cs": "queues import job commands through the process-wide JobQueues static, which every host start overwrites",

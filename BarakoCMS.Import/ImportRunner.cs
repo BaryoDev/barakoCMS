@@ -76,10 +76,20 @@ internal static class ImportRunner
         return true;
     }
 
-    /// <summary>Queues another run of a job that has rows left.</summary>
+    /// <summary>
+    /// Queues another run of a job that has rows left, and clears the count of failed runs in the same save. The
+    /// queue counts attempts per run it holds, and this starts a new one, so the count starts again with it.
+    /// </summary>
     public static async Task QueueAsync(IDocumentStore store, string tenantId, Guid jobId, TimeSpan? delay, CancellationToken ct)
     {
         await using var session = store.LightweightSession(tenantId);
+        await LockAsync(session, jobId, ct);
+        if (await session.LoadAsync<ImportJob>(jobId, ct) is { FailedRuns: > 0 } job)
+        {
+            job.FailedRuns = 0;
+            session.Store(job);
+        }
+
         using (JobEnqueue.On(session))
         {
             await new ImportJobCommand { TenantId = tenantId, JobId = jobId }.QueueJobAsync(
@@ -132,9 +142,10 @@ internal static class ImportRunner
     /// before the sweep. True when the job was finished.
     /// </summary>
     /// <remarks>
-    /// The count is the job's own and goes back to zero when a batch commits, so it matches the
-    /// queue's count for the run that is failing: a queued run stays one record until it queues
-    /// its successor, which it does only after its batches succeed.
+    /// The count is the job's own and matches the queue's count for the record that is failing. A
+    /// queued run stays one record, retried in place, until it queues its successor, so the count goes
+    /// back to zero there (<see cref="QueueAsync"/>) and not when a batch commits: a run that commits a
+    /// batch and then fails is still the same record, and the queue counts that failure against it.
     /// </remarks>
     public static async Task<bool> NoteFailureAsync(
         IDocumentStore store, string tenantId, Guid jobId, bool timedOut, int maxAttempts, CancellationToken ct)
@@ -383,7 +394,6 @@ internal static class ImportRunner
             job.Errors.AddRange(result.Errors.Take(Math.Max(maxErrors - job.Errors.Count, 0)));
             job.State = ImportJobState.Running;
             job.Message = null;
-            job.FailedRuns = 0;
             job.UpdatedAt = now;
 
             if (rows.Next >= sheetRows)

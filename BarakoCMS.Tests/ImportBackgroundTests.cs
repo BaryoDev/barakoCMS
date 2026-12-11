@@ -683,6 +683,179 @@ public class ImportBackgroundTests
     }
 
     [Fact]
+    public async Task A_job_whose_runs_each_commit_a_batch_and_then_fail_is_failed_when_the_queue_gives_up()
+    {
+        const int attempts = 5;
+        var batch = ImportLimits.BackgroundBatchRows;
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var csv = new StringBuilder("Name,Text\n");
+        for (var i = 1; i <= (attempts + 1) * batch; i++)
+        {
+            csv.Append($"flaky {i},body {i}\n");
+        }
+
+        var job = await SeedJobAsync(owner, rows: (attempts + 1) * batch, csv: csv.ToString());
+
+        // Run n commits batch n and fails on the first row of batch n + 1, the way the queue sees a run that
+        // gets somewhere and then breaks: one record, retried in place, with its attempt count going up.
+        var handler = HandlerFor(FaultHost().Services, ("Jobs:MaxAttempts", attempts.ToString()));
+        var command = new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id };
+
+        try
+        {
+            ArmFlaky(Enumerable.Range(1, attempts).Select(n => $"flaky {n * batch + 1}"));
+            for (var attempt = 1; attempt <= attempts; attempt++)
+            {
+                var run = async () => await handler.ExecuteAsync(command, Ct);
+                await run.Should().ThrowAsync<System.Data.Common.DbException>();
+
+                var current = await LoadJobAsync(job.Id);
+                current.Created.Should().Be(attempt * batch, "each run committed one batch before it failed");
+                if (attempt < attempts)
+                {
+                    current.FailedRuns.Should().Be(attempt, "a committed batch does not clear the count the queue is also keeping");
+                }
+
+                current.State.Should().Be(
+                    attempt < attempts ? ImportJobState.Running : ImportJobState.Failed, "the queue gives up on the last failure");
+            }
+        }
+        finally
+        {
+            ArmFlaky([]);
+        }
+
+        var failed = await LoadJobAsync(job.Id);
+        failed.Message.Should().Contain($"{attempts} tries").And.NotContain("tried again");
+        failed.FinishedAt.Should().NotBeNull();
+        failed.Created.Should().Be(attempts * batch, "rows already written stay");
+        (await StoredAsync(job.SheetId)).Should().BeNull("a failed job takes its sheet with it");
+        var titles = await TitlesAsync(job.ContentType);
+        titles.Should().HaveCount(attempts * batch);
+        titles.Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task The_count_of_failed_runs_is_cleared_when_a_run_queues_its_successor_and_not_when_a_batch_commits()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 600);
+        (await ImportRunner.NoteFailureAsync(Store, DefaultTenant, job.Id, timedOut: false, maxAttempts: 5, Ct)).Should().BeFalse();
+        (await LoadJobAsync(job.Id)).FailedRuns.Should().Be(1);
+
+        var more = await RunAsync(job.Id, maxBatches: 1);
+
+        more.Should().BeTrue("rows are left, so the run would queue its successor");
+        var committed = await LoadJobAsync(job.Id);
+        committed.Created.Should().Be(ImportLimits.BackgroundBatchRows);
+        committed.FailedRuns.Should().Be(1, "the record the queue is counting for is the same one after a committed batch");
+
+        try
+        {
+            // Far enough ahead that no worker of this host picks the queued run up.
+            await ImportRunner.QueueAsync(Store, DefaultTenant, job.Id, delay: TimeSpan.FromHours(1), Ct);
+
+            var queued = await LoadJobAsync(job.Id);
+            queued.FailedRuns.Should().Be(0, "the successor is a new queue record with a count of its own");
+            queued.NextRow.Should().Be(committed.NextRow);
+            queued.Created.Should().Be(committed.Created);
+            queued.State.Should().Be(ImportJobState.Running);
+        }
+        finally
+        {
+            await using var session = Store.LightweightSession();
+            session.DeleteWhere<JobRecord>(r => r.CommandType.Contains("ImportJobCommand") && r.CommandJson.Contains(job.Id.ToString()));
+            await session.SaveChangesAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task A_job_whose_runs_fail_before_any_batch_commits_is_failed_on_the_last_attempt()
+    {
+        const int attempts = 5;
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 5);
+        var handler = HandlerFor(new BrokenScopes(), ("Jobs:MaxAttempts", attempts.ToString()));
+        var command = new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id };
+
+        for (var attempt = 1; attempt < attempts; attempt++)
+        {
+            var run = async () => await handler.ExecuteAsync(command, Ct);
+            await run.Should().ThrowAsync<InvalidOperationException>();
+
+            var current = await LoadJobAsync(job.Id);
+            current.FailedRuns.Should().Be(attempt);
+            current.State.Should().Be(ImportJobState.Queued, "no batch has committed");
+            current.Message.Should().Be(ImportRunner.RetryMessage);
+        }
+
+        var last = async () => await handler.ExecuteAsync(command, Ct);
+        await last.Should().ThrowAsync<InvalidOperationException>("the queue still gets the exception");
+
+        var failed = await LoadJobAsync(job.Id);
+        failed.State.Should().Be(ImportJobState.Failed);
+        failed.Message.Should().Contain($"{attempts} tries").And.NotContain("tried again");
+        failed.Created.Should().Be(0);
+        (await StoredAsync(job.SheetId)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_run_cancelled_at_the_lease_is_noted_on_the_job_and_the_cancellation_goes_on_to_the_queue()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 3, csv: "Name,Text\nlease,a\ntitle 2,b\ntitle 3,c\n");
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var handler = HandlerFor(FaultHost().Services);
+
+        try
+        {
+            ArmLease(lease);
+            var run = async () => await handler.ExecuteAsync(
+                new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
+
+            await run.Should().ThrowAsync<OperationCanceledException>("the queue counts a cancelled run as a failed attempt");
+        }
+        finally
+        {
+            ArmLease(null);
+        }
+
+        var noted = await LoadJobAsync(job.Id);
+        noted.FailedRuns.Should().Be(1, "the job counts the attempt the queue counted");
+        noted.Message.Should().Be(ImportRunner.TimeoutMessage);
+        noted.State.Should().NotBe(ImportJobState.Failed, "the queue has attempts left");
+        noted.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_run_that_fails_with_another_exception_after_the_lease_ran_out_is_still_noted_with_the_retry_message()
+    {
+        var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
+        var job = await SeedJobAsync(owner, rows: 3, csv: "Name,Text\nleasefault,a\ntitle 2,b\ntitle 3,c\n");
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var handler = HandlerFor(FaultHost().Services);
+
+        try
+        {
+            ArmLease(lease);
+            var run = async () => await handler.ExecuteAsync(
+                new ImportJobCommand { TenantId = DefaultTenant, JobId = job.Id }, lease.Token);
+
+            await run.Should().ThrowAsync<System.Data.Common.DbException>("the queue gets the run's own exception");
+        }
+        finally
+        {
+            ArmLease(null);
+        }
+
+        lease.IsCancellationRequested.Should().BeTrue("the lease ran out before the fault");
+        var noted = await LoadJobAsync(job.Id);
+        noted.FailedRuns.Should().Be(1, "the queue counts every failure, whatever the exception, so the job does too");
+        noted.Message.Should().Be(ImportRunner.RetryMessage, "this was not a run past its time limit");
+        noted.State.Should().NotBe(ImportJobState.Failed);
+    }
+
+    [Fact]
     public async Task A_run_that_uses_up_its_slice_queues_the_job_again_and_the_worker_finishes_it()
     {
         var owner = await UserAsync(SystemRoles.SuperAdminRoleId);
@@ -1061,6 +1234,21 @@ public class ImportBackgroundTests
                 throw new InvalidOperationException("secret detail of the boom row");
             }
 
+            if (title.StartsWith("flaky", StringComparison.Ordinal) && TakeFlakyFault(title))
+            {
+                throw new BatchFault();
+            }
+
+            if (title == "lease")
+            {
+                await CancelLeaseAsync(ct);
+            }
+
+            if (title == "leasefault")
+            {
+                await CancelLeaseAsync(CancellationToken.None, then: new BatchFault());
+            }
+
             if (title.StartsWith("slow", StringComparison.Ordinal))
             {
                 await Task.Delay(8, ct);
@@ -1072,6 +1260,84 @@ public class ImportBackgroundTests
 
             return [];
         }
+    }
+
+    /// <summary>A fault of the database, which the batch does not isolate to its row, so it fails the run.</summary>
+    private sealed class BatchFault() : System.Data.Common.DbException("the database went away");
+
+    private static readonly Lock FlakyGate = new();
+    private static HashSet<string> _flaky = [];
+    private static CancellationTokenSource? _lease;
+
+    /// <summary>The titles that throw <see cref="BatchFault"/> the first time a hook sees them.</summary>
+    private static void ArmFlaky(IEnumerable<string> titles)
+    {
+        lock (FlakyGate)
+        {
+            _flaky = titles.ToHashSet();
+        }
+    }
+
+    private static bool TakeFlakyFault(string title)
+    {
+        lock (FlakyGate)
+        {
+            return _flaky.Remove(title);
+        }
+    }
+
+    /// <summary>
+    /// The row titled "lease" cancels this token and then waits on its own, as a run past its lease does. The row
+    /// titled "leasefault" cancels it and then throws <see cref="BatchFault"/>, as a database that fails at the lease does.
+    /// </summary>
+    private static void ArmLease(CancellationTokenSource? lease)
+    {
+        lock (FlakyGate)
+        {
+            _lease = lease;
+        }
+    }
+
+    private static async Task CancelLeaseAsync(CancellationToken ct, Exception? then = null)
+    {
+        CancellationTokenSource? lease;
+        lock (FlakyGate)
+        {
+            lease = _lease;
+        }
+
+        if (lease is not null)
+        {
+            await lease.CancelAsync();
+        }
+
+        if (then is not null)
+        {
+            throw then;
+        }
+
+        await Task.Delay(Timeout.Infinite, ct);
+    }
+
+    private ImportJobCommandHandler HandlerFor(IServiceProvider host, params (string Key, string Value)[] settings) =>
+        HandlerFor(host.GetRequiredService<IServiceScopeFactory>(), host.GetRequiredService<IConfiguration>(), settings);
+
+    private ImportJobCommandHandler HandlerFor(IServiceScopeFactory scopes, params (string Key, string Value)[] settings) =>
+        HandlerFor(scopes, _fixture.Services.GetRequiredService<IConfiguration>(), settings);
+
+    private ImportJobCommandHandler HandlerFor(
+        IServiceScopeFactory scopes, IConfiguration host, (string Key, string Value)[] settings)
+    {
+        // The test host's lease is five seconds, so a slice is two and a slow batch would end a run early and queue its
+        // successor. The handler is called directly here, so the lease it reads only sets the slice.
+        var values = new Dictionary<string, string?> { ["Jobs:LeaseSeconds"] = "600" };
+        foreach (var (key, value) in settings)
+        {
+            values[key] = value;
+        }
+
+        var config = new ConfigurationBuilder().AddConfiguration(host).AddInMemoryCollection(values).Build();
+        return new ImportJobCommandHandler(scopes, Store, config, NullLogger<ImportJobCommandHandler>.Instance);
     }
 
     /// <summary>A scope factory that fails, standing in for a run that throws before any batch commits.</summary>

@@ -787,6 +787,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.Features.Public.PublicListRoundTripTests",
         "BarakoCMS.Tests.Features.Site.PrivateSiteCacheTests",
         "BarakoCMS.Tests.Features.Site.PrivateSiteModeTests",
+        "BarakoCMS.Tests.Features.Tenants.TenantExportTests",
         "BarakoCMS.Tests.Features.Tenants.TlsAskTests",
         "BarakoCMS.Tests.HostOwnedTokenTests",
         "BarakoCMS.Tests.ImportBackgroundTests",
