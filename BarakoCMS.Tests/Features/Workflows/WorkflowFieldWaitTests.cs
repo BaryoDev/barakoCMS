@@ -533,6 +533,30 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         fixture.Email.Messages.Should().Contain(m => m.To == address, "the OnTimeout branch ran");
     }
 
+    /// <summary>
+    /// The wait reads the field as the user it opened as, kept in the baseline: a hidden field that user
+    /// may read is met when it changes, and the same wait with no user in its baseline is not.
+    /// </summary>
+    [Fact]
+    public async Task A_wait_reads_the_field_as_the_user_it_opened_as()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var everything = await StoreUserAsync(SystemRoles.SuperAdminRoleId);
+        using var scope = fixture.Services.CreateScope();
+        var trigger = ActivatorUtilities.CreateInstance<EntryFieldWaitTrigger>(scope.ServiceProvider);
+
+        var target = await trigger.OpenAsync(Context("Salary", new Content { Id = Guid.NewGuid(), ContentType = type }, type, entry, everything), Ct);
+        target.Problem.Should().BeNull();
+        await SetByHandAsync(entry, "Salary", "200");
+
+        var wait = new WorkflowWait { Kind = EntryFieldWaitTrigger.KindName, Key = target.Key, Expect = target.Expect, Baseline = target.Baseline };
+        (await trigger.IsMetAsync(wait, Ct)).Should().BeTrue("the user the wait opened as may read the field, and it changed");
+
+        wait.Baseline = EntryFieldWaitTrigger.SplitBaseline(target.Baseline).Fingerprint;
+        (await trigger.IsMetAsync(wait, Ct)).Should().BeFalse("with no user in the baseline the wait reads as nobody, who may not read it");
+    }
+
     [Fact]
     public async Task A_signal_in_one_tenant_does_not_wake_the_wait_in_another()
     {
