@@ -242,7 +242,7 @@ internal partial class WorkflowProjection : EventProjection
     /// </summary>
     /// <remarks>
     /// This is one indexed read of the field key for every content update of every tenant, and nothing
-    /// more when no run waits. It queues no run: a missed trigger starts runs and does not resume them.
+    /// more when no run waits: no scope is opened and no trigger is built. It queues no run: a missed trigger starts runs and does not resume them.
     /// </remarks>
     private Task SignalEntryFieldAsync(Guid contentId, string tenantId, DateTimeOffset at, CancellationToken ct) =>
         SignalWaitsAsync(EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(contentId), null, at, contentId, tenantId, ct);
@@ -252,6 +252,18 @@ internal partial class WorkflowProjection : EventProjection
     {
         try
         {
+            // Nothing parked on the key is the usual case, and every content update and field job event
+            // of every tenant comes through here. One indexed read says so, before a scope is opened
+            // and the triggers a signal could ask are built.
+            if (_serviceProvider.GetService<IDocumentStore>() is { } store)
+            {
+                await using var read = store.QuerySession(tenantId);
+                if (!await read.Query<barakoCMS.Models.WorkflowRun>().AnyAsync(r => r.ParkedKey == key, ct))
+                {
+                    return;
+                }
+            }
+
             using var scope = _serviceProvider.CreateScopeForTenant(tenantId);
             var waits = scope.ServiceProvider.GetRequiredService<barakoCMS.Core.Interfaces.IWorkflowWaits>();
             await waits.SignalAsync(kind, key, value, at, ct);

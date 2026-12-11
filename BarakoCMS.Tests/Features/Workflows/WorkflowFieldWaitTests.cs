@@ -18,6 +18,7 @@ using Marten;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 using Probe = BarakoCMS.Tests.TokenFieldProbe;
 
 namespace BarakoCMS.Tests.Features.Workflows;
@@ -470,6 +471,71 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
     }
 
+    /// <summary>
+    /// Every content update and field job event of every tenant reaches the projection, so a tenant with
+    /// no parked wait costs one indexed read and builds no trigger. The double records the tenant of each
+    /// scope that builds the triggers a signal could ask.
+    /// </summary>
+    [Fact]
+    public async Task A_tenant_with_no_parked_wait_resolves_no_trigger_for_an_edit()
+    {
+        var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
+            services.AddScoped<IWorkflowWaitTrigger, CountingTrigger>()));
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var quiet = $"qui-{Guid.NewGuid():N}"[..20];
+        var busy = $"bus-{Guid.NewGuid():N}"[..20];
+        var entry = Guid.NewGuid();
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await SeedTenantEntryAsync(busy, type, entry, "B");
+            await SeedFieldWaitAsync(busy, entry, type, EntryFieldValues.Fingerprint(Text(Stage), "A"));
+
+            var projection = new WorkflowProjection(host.Services);
+            await using (var session = _harness.Store.LightweightSession(quiet))
+            {
+                await projection.Project(Changed(entry, quiet), session, Ct);
+            }
+
+            CountingTrigger.Built.Should().NotContain(quiet, "nothing is parked for the entry in that tenant");
+
+            await using (var session = _harness.Store.LightweightSession(busy))
+            {
+                await projection.Project(Changed(entry, busy), session, Ct);
+            }
+
+            CountingTrigger.Built.Should().Contain(busy, "a wait is parked there, so the signal is made");
+        });
+    }
+
+    private static IEvent<barakoCMS.Events.ContentFieldChanged> Changed(Guid entry, string tenant)
+    {
+        var e = NSubstitute.Substitute.For<IEvent<barakoCMS.Events.ContentFieldChanged>>();
+        e.Data.Returns(new barakoCMS.Events.ContentFieldChanged(entry, Stage, new Dictionary<string, object>(), null, Guid.NewGuid(), DateTime.UtcNow));
+        e.TenantId.Returns(tenant);
+        e.Timestamp.Returns(DateTimeOffset.UtcNow);
+        return e;
+    }
+
+    /// <summary>A trigger that records the tenant of every scope that builds it.</summary>
+    private sealed class CountingTrigger : IWorkflowWaitTrigger
+    {
+        public static readonly System.Collections.Concurrent.ConcurrentBag<string> BuiltBag = [];
+
+        public static IEnumerable<string> Built => BuiltBag;
+
+        public CountingTrigger(IDocumentSession session) => BuiltBag.Add(session.TenantId);
+
+        public string Kind => "Counting.Probe";
+
+        public IReadOnlyList<string> Validate(IReadOnlyDictionary<string, string> parameters) => [];
+
+        public Task<WorkflowWaitTarget> OpenAsync(WorkflowContext context, CancellationToken ct) =>
+            Task.FromResult(WorkflowWaitTarget.Refused("Not a trigger to open."));
+
+        public Task<bool> IsMetAsync(WorkflowWait wait, CancellationToken ct) => Task.FromResult(false);
+    }
+
     [Fact]
     public async Task The_condition_and_the_deadline_and_a_second_signal_resume_the_run_once()
     {
@@ -838,7 +904,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
     [Theory]
     [InlineData(WorkflowWait.MaxTextLength, true)]
     [InlineData(WorkflowWait.MaxTextLength + 1, false)]
-    public async Task A_baseline_a_trigger_asks_to_keep_is_capped_at_the_length_of_a_waits_text(int length, bool parks)
+    public async Task A_baseline_a_trigger_asks_to_keep_is_refused_past_the_length_of_a_waits_text(int length, bool parks)
     {
         var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
             new ModuleWorkflowWaitRegistry().For(services, new ProbeModule("Probe")).Add<BaselineTrigger>("Probe.Baseline")));
