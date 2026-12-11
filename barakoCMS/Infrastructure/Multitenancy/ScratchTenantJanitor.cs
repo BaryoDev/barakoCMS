@@ -70,7 +70,8 @@ internal sealed class ScratchTenantJanitor(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             // Without the table (the migration has not run) every pass fails the same way: say so once, then keep quiet.
-            var logged = Interlocked.Exchange(ref _failureLogged, 1) == 1 && ex is Npgsql.PostgresException { SqlState: "42P01" };
+            // Any other failure is an error every time.
+            var logged = ex is Npgsql.PostgresException { SqlState: "42P01" } && Interlocked.Exchange(ref _failureLogged, 1) == 1;
             logger.Log(
                 logged ? LogLevel.Debug : LogLevel.Error, ex, "The scratch tenant janitor failed; it runs again in {Interval}", options.JanitorInterval);
         }
@@ -100,21 +101,22 @@ internal sealed class ScratchTenantJanitor(
                     case Outcome.Cleaned: cleaned++; break;
                     case Outcome.Left: left++; break;
                     case Outcome.Skipped: skipped++; break;
+                    case Outcome.Failed: failed++; break;
                     default: refused++; break;
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                // Before the slug's lease was held, or after it went: the row is not counted, the next pass tries it again.
                 failed++;
                 logger.LogError(ex, "Cleaning scratch tenant {Slug} failed; the other rows are still tried", row.Slug);
-                await RecordFailedPassAsync(row, [$"failed with {ex.GetType().Name}"], ct);
             }
         }
 
         return new(due.Count, cleaned, left, skipped, refused, failed);
     }
 
-    private enum Outcome { Cleaned, Left, Skipped, Refused }
+    private enum Outcome { Cleaned, Left, Skipped, Refused, Failed }
 
     private async Task<Outcome> CleanOneAsync(ScratchRun row, CancellationToken ct)
     {
@@ -142,6 +144,13 @@ internal sealed class ScratchTenantJanitor(
             logger.LogWarning("Cleaning scratch tenant {Slug} ran out of its {Budget} budget; the next pass goes on", row.Slug, ScratchOptions.CleanupBudget);
             await RecordFailedPassAsync(row, ["ran out of time"], ct);
             return Outcome.Left;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // Counted while the lease is held, so two hosts never both read the same count and write the next.
+            logger.LogError(ex, "Cleaning scratch tenant {Slug} failed; the other rows are still tried", row.Slug);
+            await RecordFailedPassAsync(row, [$"failed with {ex.GetType().Name}"], ct);
+            return Outcome.Failed;
         }
 
         switch (result.Kind)
