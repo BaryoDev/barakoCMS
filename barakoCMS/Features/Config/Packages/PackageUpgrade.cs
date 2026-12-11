@@ -206,7 +206,11 @@ internal sealed class PackageUpgrade(
         return (new ReadFile(parsed.Errors.Count == 0 ? new InstalledFile(manifest, parsed) : null, [.. parsed.Errors]), notes);
     }
 
-    /// <summary>The read capability each section of either file asks for, said for the ones this caller is missing.</summary>
+    /// <summary>
+    /// The read capability each section of either file asks for, said for the ones this caller is missing.
+    /// Checked before anything of the tenant is read: the engine checks a section only when it plans it, and
+    /// by then the tenant's documents of every section the new file names have been exported.
+    /// </summary>
     private async Task<List<string>> MissingReadAsync(ParsedConfig installed, ParsedConfig incoming, ConfigCaller caller, CancellationToken ct)
     {
         var named = installed.Sections.Keys.Concat(incoming.Sections.Keys).ToHashSet(StringComparer.Ordinal);

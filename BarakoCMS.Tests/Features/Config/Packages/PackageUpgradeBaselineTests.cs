@@ -1,9 +1,16 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config;
 using barakoCMS.Features.Config.Packages;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
+using barakoCMS.Modules;
 using FluentAssertions;
 using Marten;
+using Microsoft.Extensions.DependencyInjection;
 using static BarakoCMS.Tests.Features.Config.ConfigCallers;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageCalls;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeCalls;
@@ -328,6 +335,80 @@ public class PackageUpgradeBaselineTests
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body.ToString());
         body.GetProperty("plan").GetProperty("refusals").EnumerateArray().Select(r => r.GetString()!).Should()
             .ContainSingle().Which.Should().Contain("'roles' section").And.Contain(SystemCapabilities.ManageRoles);
+        body.TryGetProperty("upgrade", out _).Should().BeFalse();
+        body.GetProperty("plan").GetProperty("sections").EnumerateArray().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_caller_who_may_not_read_a_section_only_the_new_file_names_is_refused_before_anything_of_the_tenant_is_read()
+    {
+        var (tenant, admin) = await NewTenantAsync();
+        var type = TestNames.Compact("watched");
+        await _callers.StoreInTenantAsync(tenant, Type(type, ("Title", "string")));
+        var flow = TestNames.Compact("flow-");
+        await InstallAsync(admin, Pack("1.0.0", workflows: new() { [flow] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+        var next = Pack("1.1.0", roles: new() { [TestNames.Compact("Desk ")] = RoleDoc("new") }, workflows: new() { [flow] = WorkflowDoc(type, "https://hooks.example.com/two") });
+        var file = JsonSerializer.SerializeToElement(next, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        var (allowed, allowedReads) = await PlanThroughAsync(tenant, file, denied: null);
+        var (refused, refusedReads) = await PlanThroughAsync(tenant, file, denied: SystemCapabilities.ManageRoles);
+
+        allowed.StatusCode.Should().Be(200, JsonSerializer.Serialize(allowed.Body));
+        allowedReads.Should().BeGreaterThan(0, "the control: a plan the caller may see reads the tenant through the runner");
+        refused.StatusCode.Should().Be(403, JsonSerializer.Serialize(refused.Body));
+        refused.Body.Upgrade.Should().BeNull();
+        refused.Body.Plan.Refusals.Should().ContainSingle().Which.Should().Contain("'roles' section");
+        refused.Body.Plan.Sections.Should().BeEmpty();
+        refusedReads.Should().Be(0, "the caller may not read the roles, so no document of the tenant is read before the refusal");
+    }
+
+    /// <summary>
+    /// A plan of <paramref name="file"/> by the tenant's admin, built by hand so the runner that reads the
+    /// tenant can be counted, with <paramref name="denied"/> taken from what the caller holds.
+    /// </summary>
+    private async Task<(PackageRunResult Result, int Reads)> PlanThroughAsync(string tenant, JsonElement file, string? denied)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        services.GetRequiredService<TenantContext>().Slug = tenant;
+        var runner = new CountingRunner(services.GetRequiredService<IContentBatchRunner>());
+        ICallerCapabilities capabilities = new Withholding(services.GetRequiredService<ICallerCapabilities>(), denied);
+        var providers = services.GetServices<IConfigProvider>().ToList();
+        var session = services.GetRequiredService<IDocumentSession>();
+        var engine = new ConfigEngine(
+            providers, capabilities, runner, session, services.GetRequiredService<TenantContext>(),
+            services.GetRequiredService<IPermissionResolver>(), services.GetRequiredService<barakoCMS.Infrastructure.OpenApi.DeliveryDocumentCache>());
+        var installer = new PackageInstaller(
+            engine, providers, session, services.GetRequiredService<TenantContext>(), services.GetRequiredService<ModuleCatalogue>(),
+            new PackageUpgrade(engine, providers, runner, capabilities, session));
+
+        var userId = (await _callers.InTenantAsync(null, s => s.Query<Membership>().SingleAsync(m => m.TenantSlug == tenant, Ct)))!.UserId;
+        var caller = ConfigCaller.ForUser(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("UserId", userId.ToString()), new Claim("Username", $"cfg-{userId:n}"), new Claim("tenant", tenant)], "test")));
+        services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext =
+            new Microsoft.AspNetCore.Http.DefaultHttpContext { User = caller.Principal!, RequestServices = services };
+
+        var result = await installer.PlanAsync(file, default, caller, Ct);
+        return (result, runner.Runs);
+    }
+
+    /// <summary>The real runner, counting each time work is handed to it.</summary>
+    private sealed class CountingRunner(IContentBatchRunner inner) : IContentBatchRunner
+    {
+        public int Runs { get; private set; }
+
+        public Task<T> RunAsync<T>(Func<IServiceProvider, CancellationToken, Task<ContentBatchOutcome<T>>> work, CancellationToken ct)
+        {
+            Runs++;
+            return inner.RunAsync(work, ct);
+        }
+    }
+
+    /// <summary>What the caller holds, less one capability.</summary>
+    private sealed class Withholding(ICallerCapabilities inner, string? denied) : ICallerCapabilities
+    {
+        public Task<bool> HoldsAsync(ClaimsPrincipal caller, string capability, CancellationToken ct = default) =>
+            string.Equals(capability, denied, StringComparison.OrdinalIgnoreCase) ? Task.FromResult(false) : inner.HoldsAsync(caller, capability, ct);
     }
 
     [Fact]
