@@ -293,11 +293,13 @@ holds on a platform role is kept and does not stop the plan.
   plan of B, and the plan of the effective document. A write between two of them gives a plan that mixes
   states, and nothing in the plan binds them. The install side of upgrades is not built yet, and it has to
   plan again inside its own transaction before it applies anything.
-- A plan of A or of B that cannot be read for a section (an error, a conflict or a refusal, or a section the
-  engine did not reach because a write took a name while it staged) makes every document of that section
-  count as changed here, which asks for a decision and overwrites nothing. A note names the section and the
-  file whose plan could not be read. Where it is the plan of B, an item there that needs a decision says
-  that what replacing it would do could not be read.
+- A plan that cannot be read for a section (an error, a conflict or a refusal, or a section the engine did
+  not reach because a write took a name while it staged) is never read as "no change". A note names the
+  section and the file whose plan could not be read. Where it is the plan of A, every document of that
+  section counts as changed here, which asks for a decision and overwrites nothing. Where it is the plan of
+  B, nothing counts as changed here because of it, but the check that the tenant already holds the new
+  document is off for that section, so a document the tenant already holds can still appear as an item, and
+  an item there that needs a decision says that what replacing it would do could not be read.
 - A plan of another version runs the engine three times (a plan of A, a plan of B and the plan of the
   effective document), each rolled back, after one read of the tenant's documents, so it costs about three
   plain plans. Each run that holds a change empties the permission cache, as a plain plan with a change
