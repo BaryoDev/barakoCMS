@@ -52,8 +52,8 @@ internal sealed partial class WorkflowRunner
     /// <para>
     /// What a caller may pass. A scratch tenant, which the loop never lists: this is the only thing that runs its
     /// runs, and only there does the drain ignore backoff, so a failing step is retried at once and stops at its cap
-    /// of <see cref="WorkflowRetryPolicy.MaxAttempts"/> attempts. That is safe because a scratch tenant's outbound
-    /// calls are captured. Any other tenant is drained with the loop's backoff: a retry that is not yet due is not
+    /// of <see cref="WorkflowRetryPolicy.MaxAttempts"/> attempts. Backoff spares an outside service between tries. A
+    /// scratch tenant is a throwaway test tenant whose run has to finish inside one call, so its retries do not wait. Any other tenant is drained with the loop's backoff: a retry that is not yet due is not
     /// offered. Such a tenant is safe to pass, because the loop and the drain take a run with the same claim, which
     /// one of them wins and the other is refused, so a run is executed once whoever gets it. Only a test has a
     /// reason to pass one. A drain never waits for another worker: a run it holds under a live lease is passed
@@ -104,8 +104,8 @@ internal sealed partial class WorkflowRunner
             deadline.CancelAfter(limits.Deadline);
         }
 
-        // A retry goes out at once only in a scratch tenant, where every outbound call is captured. Any other
-        // tenant is drained with the loop's own backoff.
+        // Backoff spares an outside service between tries. A scratch tenant is a throwaway test tenant whose run has to
+        // finish inside one call, so its retries do not wait. Any other tenant is drained with the loop's own backoff.
         var ignoreBackoff = ScratchTenants.IsScratch(slug);
         var progress = new DrainProgress();
         var stopped = await DrainLoopAsync(store, tenantId, limits, ignoreBackoff, progress, ct, deadline.Token);
@@ -216,7 +216,7 @@ internal sealed partial class WorkflowRunner
 
     /// <summary>
     /// A retry's wait, taken off the run as read, so the choice of the next attempt or undo sees every pending one as
-    /// due. Only for a scratch tenant, whose outbound calls are captured, so a retry at once reaches nobody.
+    /// due. Only for a scratch tenant, a throwaway test tenant whose run has to finish inside one call, so its retries do not wait.
     /// </summary>
     private static List<Forgotten> ForgetBackoff(WorkflowRun run)
     {
