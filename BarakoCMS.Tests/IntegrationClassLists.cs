@@ -647,6 +647,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.ReindexJobTests"] = "ReindexJobTests.cs",
         ["BarakoCMS.Tests.ResponseHygieneTests"] = "ResponseHygieneTests.cs",
         ["BarakoCMS.Tests.ResponseSecurityHeadersTests"] = "ResponseSecurityHeadersTests.cs",
+        ["BarakoCMS.Tests.RetentionPartitionDropTests"] = "RetentionPartitionDropTests.cs",
         ["BarakoCMS.Tests.RetentionPrimitiveTests"] = "RetentionPrimitiveTests.cs",
         ["BarakoCMS.Tests.RevokeEpochAfterCommitTests"] = "RevokeEpochAfterCommitTests.cs",
         ["BarakoCMS.Tests.RoleGateAdminTests"] = "RoleGateAdminTests.cs",

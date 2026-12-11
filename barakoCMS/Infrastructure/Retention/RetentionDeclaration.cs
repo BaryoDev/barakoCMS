@@ -54,6 +54,9 @@ internal sealed class RetentionDeclaration<T>(
 {
     public override string Name { get; } = Name;
 
+    /// <summary>The window for a tenant, or null when its rows are kept forever.</summary>
+    public TimeSpan? WindowOf(string tenantId) => WindowFor(tenantId);
+
     public override Task<bool> HasRowsAsync(IQuerySession session, CancellationToken ct) =>
         Candidates is null
             ? session.Query<T>().AnyAsync(ct)
