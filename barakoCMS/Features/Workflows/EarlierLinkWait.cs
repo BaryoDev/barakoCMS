@@ -3,35 +3,64 @@ using barakoCMS.Models;
 namespace barakoCMS.Features.Workflows;
 
 /// <summary>
-/// Finds when the latest earlier link wait of a run, for the same transition and entry as a step, ended.
+/// What the earlier link waits of a run say about a later one for the same entry and transition: it starts no
+/// earlier than the latest of them ended, and only a link confirmed after the newest answer they took ends it.
 /// </summary>
 /// <remarks>
-/// Read from the run's own stored attempts, so it does not depend on the clock of the node that runs the
-/// step. Only attempts before the step count, so a retry of the step keeps the bound it had.
+/// Read from the run's own stored attempts. Only attempts before the step count, so a retry of the step keeps
+/// the bound it had. They are matched on what each resolved to, the key of the entry and the transition the type
+/// declares, and not on how the step wrote its <c>Target</c>, so the same entry written two ways is one entry.
+/// An earlier link wait that kept no key, which a wait that failed before it parked or an imported run has, is
+/// taken to be for the same entry when it names the same transition, so it can only make the later wait stricter.
 /// </remarks>
 internal static class EarlierLinkWait
 {
-    public static DateTimeOffset? EndedAt(WorkflowRun run, WorkflowActionAttempt attempt)
+    /// <summary>The ended link waits before this step, when the step is a link wait. Empty otherwise.</summary>
+    public static IReadOnlyList<WorkflowActionAttempt> Of(WorkflowRun run, WorkflowActionAttempt attempt) =>
+        IsLinkWait(attempt)
+            ? [.. run.Actions.Where(a => a.Ordinal < attempt.Ordinal && a.CompletedAt is not null && IsLinkWait(a))]
+            : [];
+
+    /// <summary>
+    /// The bound a mark has to be at or after, which is the later of the run's start and the end of each matching
+    /// earlier wait, and the floor it has to be strictly after, which is the newest answer one of them took, or null.
+    /// </summary>
+    public static (DateTimeOffset Bound, DateTimeOffset? Floor) For(
+        IEnumerable<WorkflowActionAttempt> earlier, string key, string transition, DateTimeOffset started)
     {
-        if (!IsLinkWait(attempt))
+        var bound = started;
+        DateTimeOffset? floor = null;
+
+        foreach (var a in earlier.Where(a => Concerns(a, key, transition)))
         {
-            return null;
+            if (a.CompletedAt is { } ended && ended > bound)
+            {
+                bound = ended;
+            }
+
+            if (a.Wait?.AnsweredAt is { } answered && (floor is null || answered > floor))
+            {
+                floor = answered;
+            }
         }
 
-        return run.Actions
-            .Where(a => a.Ordinal < attempt.Ordinal && a.CompletedAt is not null && IsLinkWait(a) && SameThing(a, attempt))
-            .Select(a => a.CompletedAt)
-            .Max();
+        return (bound, floor);
+    }
+
+    private static bool Concerns(WorkflowActionAttempt a, string key, string transition)
+    {
+        if (a.Wait is { Kind: ActionLinkWaitTrigger.KindName } wait && !string.IsNullOrEmpty(wait.Key) && !string.IsNullOrEmpty(wait.Expect))
+        {
+            return string.Equals(wait.Key, key, StringComparison.Ordinal)
+                && string.Equals(wait.Expect, transition, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(Of(a, ActionLinkWaitTrigger.TransitionParameter), transition, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsLinkWait(WorkflowActionAttempt a) =>
         string.Equals(a.ActionType, "Wait", StringComparison.OrdinalIgnoreCase)
         && string.Equals(Of(a, "Until"), ActionLinkWaitTrigger.KindName, StringComparison.Ordinal);
-
-    private static bool SameThing(WorkflowActionAttempt a, WorkflowActionAttempt b) =>
-        string.Equals(Of(a, ActionLinkWaitTrigger.TransitionParameter), Of(b, ActionLinkWaitTrigger.TransitionParameter), StringComparison.OrdinalIgnoreCase)
-        && string.Equals(Of(a, "Target"), Of(b, "Target"), StringComparison.Ordinal)
-        && string.Equals(Of(a, "ContentType"), Of(b, "ContentType"), StringComparison.OrdinalIgnoreCase);
 
     private static string Of(WorkflowActionAttempt a, string name) =>
         (a.Parameters?.GetValueOrDefault(name) ?? string.Empty).Trim();

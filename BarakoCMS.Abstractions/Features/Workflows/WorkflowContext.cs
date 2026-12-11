@@ -46,13 +46,11 @@ public sealed class WorkflowContext
     public DateTimeOffset? RunStartedAt { get; init; }
 
     /// <summary>
-    /// When the latest earlier <c>Wait</c> step of this run that waits for the same thing ended, as the run
-    /// stored it, or null when there is none. A step that compares with a past moment may take the later of
-    /// this and <see cref="RunStartedAt"/>, so a second wait in one run is not answered by what ended the first.
-    /// "The same thing" is the runner's reading of the step's <c>Until</c>, <c>Transition</c>, <c>Target</c>
-    /// and <c>ContentType</c> parameters. An attempt retried does not count its own earlier try.
+    /// The <c>ActionLink</c> waits of this run before this step that have ended, as the run stored them, for a
+    /// step that is itself one. Empty otherwise, and for a context built outside a run. Core's own: the link
+    /// wait matches them on the entry it resolved, so a second wait in one run is not answered by the first answer.
     /// </summary>
-    public DateTimeOffset? EarlierWaitEndedAt { get; init; }
+    internal IReadOnlyList<Models.WorkflowActionAttempt> EarlierLinkWaits { get; init; } = [];
 
     /// <summary>The tenant the run belongs to.</summary>
     public string TenantId { get; init; } = string.Empty;

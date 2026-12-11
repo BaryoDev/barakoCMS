@@ -1435,7 +1435,7 @@ internal sealed partial class WorkflowRunner(
         Outputs = outputs, ProducedFiles = ActionOutputs.KeptFiles(run), Ordinal = attempt.Ordinal, Undoing = undo,
         RunAs = run.RunAsUserId,
         RunStartedAt = run.CreatedAt,
-        EarlierWaitEndedAt = undo ? null : EarlierLinkWait.EndedAt(run, attempt),
+        EarlierLinkWaits = undo ? [] : EarlierLinkWait.Of(run, attempt),
         Resumed = undo ? null : attempt.Wait?.ResumedBy,
         Wait = undo || attempt.Wait?.ResumedBy is null ? null : attempt.Wait,
         Callback = handoff,
@@ -1557,7 +1557,7 @@ internal sealed partial class WorkflowRunner(
             AttemptStatus.Succeeded, notes.Count == 0 ? null : string.Join(" ", notes), elapsedMs, Outputs: kept,
             ResponseStatus: result.ResponseStatus,
             ProducedFiles: files.Count > 0 ? [.. files.Take(WorkflowActionResult.MaxProducedFiles)] : null,
-            Created: result.Created?.ToList());
+            Created: result.Created?.ToList(), Ended: result.Ended);
     }
 
     /// <summary>A step a configuration test did not run, for an action that does not say it is safe in one.</summary>
@@ -1674,6 +1674,7 @@ internal sealed partial class WorkflowRunner(
         attempt.Outputs = outcome.Status == AttemptStatus.Succeeded ? outcome.Outputs : null;
         attempt.ProducedFiles = outcome.Status == AttemptStatus.Succeeded ? outcome.ProducedFiles : null;
         attempt.Created = outcome.Status == AttemptStatus.Succeeded ? outcome.Created : null;
+        attempt.Wait = outcome is { Status: AttemptStatus.Succeeded, Ended: { } ended } ? ended : attempt.Wait;
         attempt.Retryable = outcome.Status == AttemptStatus.Failed ? outcome.Retryable : null;
         attempt.NextAttemptAt = null;
         attempt.CompletedAt = DateTimeOffset.UtcNow;
@@ -1741,9 +1742,10 @@ internal sealed partial class WorkflowRunner(
     /// <param name="Registered">Whether a handler was found for the action type. Only then is the type used as a metric label.</param>
     /// <param name="Wait">For a Parked status, what the step waits for.</param>
     /// <param name="SkippedInTest">For a Skipped status, whether a configuration test did not run the step.</param>
+    /// <param name="Ended">For a Succeeded status of a core Wait step, the wait the attempt keeps from then on.</param>
     private readonly record struct Outcome(
         AttemptStatus Status, string? Error, long ElapsedMs, bool Retryable = true, bool Registered = true,
         Dictionary<string, string>? Outputs = null, int? ResponseStatus = null, IReadOnlyList<OutboxMessage>? Outbox = null,
         List<Guid>? ProducedFiles = null, List<barakoCMS.Models.CreatedRef>? Created = null, WorkflowWait? Wait = null,
-        bool SkippedInTest = false);
+        bool SkippedInTest = false, WorkflowWait? Ended = null);
 }

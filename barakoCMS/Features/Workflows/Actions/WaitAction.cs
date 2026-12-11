@@ -112,7 +112,9 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
         if (await trigger.IsMetAsync(wait, ct))
         {
-            return WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "It had already happened when the step began." };
+            return await KeptAsync(
+                WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "It had already happened when the step began." },
+                trigger, wait, ct);
         }
 
         return WorkflowActionResult.Park(wait);
@@ -122,7 +124,8 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
     {
         if (why == WorkflowResume.ConditionMet)
         {
-            return WorkflowActionResult.Success(Result(why));
+            var met = WorkflowActionResult.Success(Result(why));
+            return context.Wait is { } resumed ? await KeptAsync(met, trigger, resumed, ct) : met;
         }
 
         // The deadline passed, but a signal can fail to arrive: the projection logs and drops one it
@@ -130,7 +133,9 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         // is met, whatever woke the step.
         if (context.Wait is { } stored && await trigger.IsMetAsync(stored, ct))
         {
-            return WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "The wait ended at its deadline, and what it waited for had happened." };
+            return await KeptAsync(
+                WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "The wait ended at its deadline, and what it waited for had happened." },
+                trigger, stored, ct);
         }
 
         var branch = context.Parameters.GetValueOrDefault(OnTimeoutParameter);
@@ -147,6 +152,14 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
         return ran.Succeeded ? WorkflowActionResult.Success(Result(why)) with { Note = ran.Note } : ran;
     }
+
+    /// <summary>
+    /// A link wait that was met keeps what it waited for and the newest answer it saw, a wait met when it began
+    /// included, so a later link wait of the run for the same entry and transition asks for a newer answer.
+    /// </summary>
+    private static async Task<WorkflowActionResult> KeptAsync(
+        WorkflowActionResult met, IWorkflowWaitTrigger trigger, WorkflowWait wait, CancellationToken ct) =>
+        trigger is ActionLinkWaitTrigger link ? met with { Ended = await link.EndedAsync(wait, ct) } : met;
 
     private static Dictionary<string, string> Result(WorkflowResume why) => new() { [ResultOutput] = why.ToString() };
 }

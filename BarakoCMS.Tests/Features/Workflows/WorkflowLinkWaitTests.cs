@@ -254,7 +254,10 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
         var met = await _harness.LoadRunAsync(counted.Id);
         met.Status.Should().Be(RunStatus.Succeeded, met.Actions[0].Error);
-        met.Actions[0].Wait.Should().BeNull("it had already happened when the step began");
+        met.Actions[0].Wait!.ParkedAt.Should().BeNull("it had already happened when the step began, so it never parked");
+        met.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+        met.Actions[0].Wait!.Key.Should().Be(ActionLinkWaitTrigger.KeyOf(early.EntryId), "a later link wait of the run is matched on it");
+        met.Actions[0].Wait!.AnsweredAt.Should().NotBeNull("the answer it took is kept for a later link wait of the run");
         met.Actions[0].Outputs.Should().Contain("result", "ConditionMet");
 
         var parked = await _harness.LoadRunAsync(notCounted.Id);
@@ -429,38 +432,41 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A run that waits for Approve, has the entry reopened, and waits for Approve again: the second wait starts
-    /// from the end of the first, so the first answer does not end it, and an answer after it does.
+    /// A run that waits for Approve and waits for Approve again, as a loop that reopens the entry between them does:
+    /// the second wait starts from the end of the first and asks for an answer newer than the one the first took, so
+    /// the first answer does not end it, and an answer after it does. The wait reads marks, not the entry's state, so
+    /// the entry is not moved here, and nothing but the test's own signal resumes the run.
     /// </summary>
     [Fact]
     public async Task A_second_link_wait_in_one_run_asks_again_after_the_entry_went_back()
     {
         var s = await SubmittedEntryAsync();
         WorkflowRun run = null!;
+        var answered = WholeSecond(DateTimeOffset.UtcNow);
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            run = await SeedStepsAsync(s, [WaitStep(LinkWait(Approve)), WaitStep(LinkWait(Approve), due: false)]);
+            run = await SeedStepsAsync(
+                s, [WaitStep(LinkWait(Approve)), WaitStep(LinkWait(Approve), due: false)], r => r.CreatedAt = answered.AddMinutes(-1));
             await DrainAsync(run.Id);
             (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
 
-            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+            await StoreMarkAsync(null, s.EntryId, Approve, answered);
             (await SignalAsync(s.EntryId)).Should().Be(1);
             await DrainAsync(run.Id);
 
             var between = await _harness.LoadRunAsync(run.Id);
             between.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, between.Actions[0].Error);
+            between.Actions[0].Wait!.AnsweredAt.Should().Be(answered, "the step keeps the time of the answer it took");
+            between.Actions[0].Wait!.Baseline.Should().BeNull();
             between.Actions[1].Status.Should().Be(AttemptStatus.Pending);
 
-            await TransitionAsync(s.EntryId, Approve);
-            await TransitionAsync(s.EntryId, "Reopen");
             await _harness.MakeDueAsync(run.Id);
             await DrainAsync(run.Id);
 
             var second = await _harness.LoadRunAsync(run.Id);
-            second.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the first answer is older than the end of the first wait");
-            DateTimeOffset.Parse(second.Actions[1].Wait!.Baseline!, CultureInfo.InvariantCulture)
-                .Should().BeOnOrAfter(second.Actions[0].CompletedAt!.Value.AddMilliseconds(-1));
+            second.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the first answer is the one the first wait took");
+            second.Actions[1].Wait!.Baseline.Should().EndWith("|" + answered.ToString("O", CultureInfo.InvariantCulture));
 
             await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
             (await SignalAsync(s.EntryId)).Should().Be(1);
@@ -469,6 +475,209 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[1].Error);
+    }
+
+    /// <summary>
+    /// The second wait is matched with the first on the entry it resolved to, not on how the step wrote it: no
+    /// Target, "subject", the entry's id in either form or case, a placeholder for it, or a ContentType given or left
+    /// out. Each pair is one entry, so the answer the first wait took does not end the second.
+    /// </summary>
+    [Theory]
+    [InlineData("none", "id")]
+    [InlineData("subject", "upper-n")]
+    [InlineData("placeholder", "none")]
+    [InlineData("none", "type-only")]
+    [InlineData("id", "placeholder")]
+    public async Task A_second_link_wait_for_the_same_entry_written_another_way_is_not_met_by_the_first_answer(string first, string second)
+    {
+        var s = await SubmittedEntryAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedStepsAsync(s, [WaitStep(Spelled(s, first)), WaitStep(Spelled(s, second), due: false)]);
+            await DrainAsync(run.Id);
+            var parked = await _harness.LoadRunAsync(run.Id);
+            parked.Actions[0].Status.Should().Be(AttemptStatus.Parked, parked.Actions[0].Error);
+
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+            (await SignalAsync(s.EntryId)).Should().Be(1);
+            await DrainAsync(run.Id);
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[1].Status.Should().Be(AttemptStatus.Parked, $"'{first}' and '{second}' name one entry. {done.Actions[1].Error}");
+        done.Actions[1].Wait!.Key.Should().Be(ActionLinkWaitTrigger.KeyOf(s.EntryId));
+    }
+
+    /// <summary>
+    /// A Target written the same way in both steps that resolves to another entry the second time (a placeholder over
+    /// a field that changed between them) is another entry: the first wait does not raise the second one's bound, so
+    /// an answer for the second entry given before the first wait ended still ends it.
+    /// </summary>
+    [Fact]
+    public async Task An_earlier_link_wait_on_another_entry_does_not_move_the_bound_even_when_written_the_same_way()
+    {
+        var s = await SubmittedEntryAsync();
+        var one = await SameTypeEntryAsync(s);
+        var two = await SameTypeEntryAsync(s);
+        var wait = LinkWait(Approve);
+        wait["Target"] = "{{data.Title}}";
+        wait["ContentType"] = s.Type;
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            await SetTitleAsync(s.EntryId, one.ToString());
+            run = await SeedStepsAsync(s, [WaitStep(wait), WaitStep(wait, due: false)]);
+            await DrainAsync(run.Id);
+            var parked = await _harness.LoadRunAsync(run.Id);
+            parked.Actions[0].Status.Should().Be(AttemptStatus.Parked, parked.Actions[0].Error);
+            parked.ParkedKey.Should().Be(ActionLinkWaitTrigger.KeyOf(one));
+
+            // The answer for the second entry lands while the first wait still waits.
+            await StoreMarkAsync(null, two, Approve, DateTimeOffset.UtcNow);
+            await StoreMarkAsync(null, one, Approve, DateTimeOffset.UtcNow);
+            (await SignalAsync(one)).Should().Be(1);
+            await DrainAsync(run.Id);
+
+            await SetTitleAsync(s.EntryId, two.ToString());
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[1].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[1].Error);
+        done.Actions[1].Wait!.Key.Should().Be(ActionLinkWaitTrigger.KeyOf(two));
+        done.Actions[1].Wait!.ParkedAt.Should().BeNull("its own answer was there when it began");
+    }
+
+    /// <summary>
+    /// The node that ended the first wait had a clock behind the node that confirmed the link, so the first wait's
+    /// stored end is before the answer it took. The second wait still asks for a link confirmed strictly after that
+    /// answer: a mark at that very instant is the answer itself and does not count, and one a millisecond later does.
+    /// The floor is strict, the bound is not.
+    /// </summary>
+    [Fact]
+    public async Task A_link_confirmed_at_the_instant_an_earlier_wait_took_its_answer_does_not_end_the_next_wait_whatever_the_end_says()
+    {
+        var s = await SubmittedEntryAsync();
+        var answered = WholeSecond(DateTimeOffset.UtcNow.AddMinutes(-30));
+        WorkflowRun run = null!;
+        int later = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var first = WaitStep(LinkWait(Approve));
+            first.Status = AttemptStatus.Succeeded;
+            first.Attempts = 1;
+            first.CompletedAt = answered.AddMinutes(-5);
+            first.Wait = new WorkflowWait
+            {
+                Kind = ActionLinkWaitTrigger.KindName,
+                Key = ActionLinkWaitTrigger.KeyOf(s.EntryId),
+                Expect = Approve,
+                Description = "a link to be answered",
+                Deadline = answered.AddHours(1),
+                ParkedAt = answered.AddMinutes(-20),
+                ResumedBy = WorkflowResume.ConditionMet,
+                ResumedAt = answered.AddMinutes(-5),
+                AnsweredAt = answered,
+            };
+
+            await StoreMarkAsync(null, s.EntryId, Approve, answered);
+            run = await SeedStepsAsync(s, [first, WaitStep(LinkWait(Approve))], r => r.CreatedAt = answered.AddHours(-1));
+            await DrainAsync(run.Id);
+
+            var parked = await _harness.LoadRunAsync(run.Id);
+            parked.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the only mark is the answer the first wait took. " + parked.Actions[1].Error);
+
+            await StoreMarkAsync(null, s.EntryId, Approve, answered.AddMilliseconds(1));
+            later = await SignalAsync(s.EntryId);
+        });
+
+        later.Should().Be(1, "a link confirmed after the first answer ends the second wait");
+        (await _harness.LoadRunAsync(run.Id)).Actions[1].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+    }
+
+    /// <summary>
+    /// An earlier link wait for the same transition that kept no key, as an imported run's wait has, cannot be matched
+    /// on its entry, so it is taken to be for the same one: its end still raises the bound, and the check fails closed.
+    /// </summary>
+    [Fact]
+    public async Task An_earlier_link_wait_that_kept_no_key_still_raises_the_bound()
+    {
+        var s = await SubmittedEntryAsync();
+        var began = DateTimeOffset.UtcNow.AddHours(-1);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var first = WaitStep(LinkWait(Approve));
+            first.Status = AttemptStatus.Succeeded;
+            first.Attempts = 1;
+            first.CompletedAt = began.AddMinutes(30);
+            first.Wait = new WorkflowWait
+            {
+                Kind = ActionLinkWaitTrigger.KindName,
+                Key = string.Empty,
+                Expect = Approve,
+                Description = "a link to be answered",
+                Deadline = began.AddHours(2),
+                ResumedBy = WorkflowResume.ConditionMet,
+                ResumedAt = began.AddMinutes(30),
+            };
+
+            await StoreMarkAsync(null, s.EntryId, Approve, began.AddMinutes(20));
+            run = await SeedStepsAsync(s, [first, WaitStep(LinkWait(Approve))], r => r.CreatedAt = began);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[1].Status.Should().Be(
+            AttemptStatus.Parked, "the mark is older than the end of an earlier wait that may have been for this entry. " + done.Actions[1].Error);
+    }
+
+    /// <summary>
+    /// The same through the runner: the first wait is ended by the runner, which keeps the answer it took, and its
+    /// stored end is then set back before that answer, as a node whose clock was behind would have written it.
+    /// The second wait still does not take the first answer.
+    /// </summary>
+    [Fact]
+    public async Task A_second_link_wait_is_not_met_by_the_first_answer_when_the_first_wait_ended_on_a_clock_behind()
+    {
+        var s = await SubmittedEntryAsync();
+        var answered = WholeSecond(DateTimeOffset.UtcNow);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedStepsAsync(
+                s, [WaitStep(LinkWait(Approve)), WaitStep(LinkWait(Approve), due: false)], r => r.CreatedAt = answered.AddMinutes(-1));
+            await DrainAsync(run.Id);
+            await StoreMarkAsync(null, s.EntryId, Approve, answered);
+            (await SignalAsync(s.EntryId)).Should().Be(1);
+            await DrainAsync(run.Id);
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+                stored.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, stored.Actions[0].Error);
+                stored.Actions[0].CompletedAt = answered.AddMinutes(-10);
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the first answer is older than what the second wait asks for. " + done.Actions[1].Error);
     }
 
     /// <summary>
@@ -499,7 +708,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         var done = await _harness.LoadRunAsync(run.Id);
         done.Actions[0].Status.Should().Be(AttemptStatus.Failed, "the Reject wait timed out");
         done.Actions[1].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[1].Error);
-        done.Actions[1].Wait.Should().BeNull("the mark was already there when the second wait began");
+        done.Actions[1].Wait!.ParkedAt.Should().BeNull("the mark was already there when the second wait began");
     }
 
     /// <summary>
