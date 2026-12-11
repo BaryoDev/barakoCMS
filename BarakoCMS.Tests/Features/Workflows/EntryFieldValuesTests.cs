@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Models;
@@ -29,7 +30,8 @@ public class EntryFieldValuesTests
     [InlineData("uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef", false)]
     [InlineData("datetime", "2026-12-11T10:00:00+02:00", "2026-12-11T08:00:00Z", true)]
     [InlineData("datetime", "2026-12-11T10:00:00+02:00", "2026-12-11T10:00:00Z", false)]
-    [InlineData("datetime", "2026-12-11T10:00:00", "2026-12-11T10:00:00Z", true)]
+    [InlineData("datetime", "2026-12-11T10:00:00.5+02:00", "2026-12-11T08:00:00.5Z", true)]
+    [InlineData("datetime", "2026-12-11", "2026-12-11T00:00:00Z", true)]
     [InlineData("date", "2026-12-11", "2026-12-11", true)]
     [InlineData("date", "2026-12-11", "2026-12-12", false)]
     [InlineData("string", "Paid", "Paid", true)]
@@ -53,6 +55,41 @@ public class EntryFieldValuesTests
         using var document = JsonDocument.Parse(json);
 
         EntryFieldValues.Holds(Field(type), document.RootElement.Clone(), literal).Should().Be(equal);
+    }
+
+    /// <summary>
+    /// A date or a datetime is written out in ISO 8601 and nothing the clock or the culture could fill
+    /// in: "10:00" would otherwise be today at ten, and "12/11" a day that depends on the culture. Run
+    /// under two cultures, one with another calendar.
+    /// </summary>
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("th-TH")]
+    [InlineData("de-DE")]
+    public void A_literal_that_is_not_ISO_8601_is_no_value_of_a_date_or_datetime_in_any_culture(string culture)
+    {
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            foreach (var type in new[] { "date", "datetime" })
+            {
+                foreach (var literal in new[] { "10:00", "12/11", "11.12.2026", "Dec 11 2026", "tomorrow", "" })
+                {
+                    EntryFieldValues.Canonical(EntryFieldValues.ComparisonOf(Field(type))!.Value, literal)
+                        .Should().BeNull($"'{literal}' is not a {type} under {culture}");
+                }
+            }
+
+            var datetime = EntryFieldValues.ComparisonOf(Field("datetime"))!.Value;
+            EntryFieldValues.Canonical(datetime, "2026-12-11T10:00:00+02:00")
+                .Should().Be(EntryFieldValues.Canonical(datetime, "2026-12-11T08:00:00Z"));
+            EntryFieldValues.Canonical(EntryFieldValues.ComparisonOf(Field("date"))!.Value, "2026-12-11").Should().Be("2026-12-11");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
     }
 
     [Fact]

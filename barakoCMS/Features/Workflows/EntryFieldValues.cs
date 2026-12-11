@@ -172,7 +172,7 @@ internal static class EntryFieldValues
 
     /// <summary>The number without trailing zeros, so 1 and 1.0 read the same.</summary>
     private static string Normalize(decimal number) =>
-        number == 0 ? "0" : number.ToString("0.############################", CultureInfo.InvariantCulture);
+        number.ToString("0.############################", CultureInfo.InvariantCulture);
 
     private static DateTimeOffset? InstantOf(object value) => value switch
     {
@@ -183,10 +183,22 @@ internal static class EntryFieldValues
         _ => null,
     };
 
-    // Text with no offset is read as UTC, so a value written the same way twice is the same instant on
-    // any server.
+    // The ISO 8601 forms a date or datetime field is written in, and nothing else. A lenient parse reads
+    // "10:00" as today at ten and "12/11" by the culture, so the same literal would mean another instant
+    // tomorrow or on another server. Text with no offset is read as UTC, so a value written the same way
+    // twice is the same instant on any server.
+    private static readonly string[] InstantFormats =
+    [
+        "yyyy-MM-dd",
+        "yyyy-MM-dd'T'HH:mmK",
+        "yyyy-MM-dd'T'HH:mm:ssK",
+        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
+    ];
+
     private static DateTimeOffset? ParseInstant(string? text) =>
-        DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment) ? moment : null;
+        DateTimeOffset.TryParseExact(text, InstantFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)
+            ? moment
+            : null;
 
     /// <summary>JSON with object keys in order and numbers without trailing zeros, so one value has one text.</summary>
     internal static string CanonicalJson(object? value)
