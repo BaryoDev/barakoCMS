@@ -95,9 +95,10 @@ and when it was due. Zero or less switches the sweep off.
 ## Reading the queue
 
 `GET /api/jobs` lists the tenant's jobs newest first, paginated, with `?state=` as a filter that
-refuses a state it does not know. Jobs created in the same instant come back in a fixed order. It needs `view_jobs`, which Admin holds by default. A row carries
-the command's type, the attempt count, when the next attempt is due and the last error. It never
-carries the command's payload, because a queued email is an address and a body.
+refuses a state it does not know. Jobs created in the same instant come back in a fixed order.
+It needs `view_jobs`, which Admin holds by default. A row carries the command's type, the attempt
+count, when the next attempt is due and the last error. It never carries the command's payload,
+because a queued email is an address and a body.
 
 ## Several instances
 
