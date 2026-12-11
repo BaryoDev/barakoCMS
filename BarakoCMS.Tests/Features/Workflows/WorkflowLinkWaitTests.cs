@@ -20,6 +20,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
@@ -88,8 +90,14 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         {
             return _on ??= fixture.WithWebHostBuilder(builder =>
             {
-                builder.ConfigureServices(s => s.AddSingleton<IStartupFilter, TestRemoteIpFilter>());
-                builder.ConfigureLogging(l => l.AddProvider(Logs));
+                builder.ConfigureServices(s =>
+                {
+                    s.AddSingleton<IStartupFilter, TestRemoteIpFilter>();
+
+                    // Serilog owns logging in the host and reads its sinks from the container, so a plain
+                    // ILoggerProvider never sees a line.
+                    s.AddSingleton<ILogEventSink>(Logs);
+                });
                 builder.ConfigureAppConfiguration((_, config) =>
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
@@ -1032,7 +1040,8 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         var token = Token(s, Approve);
         var linkId = UseKey(token);
         WorkflowRun run = null!;
-        var before = Logs.Count;
+        var control = $"link wait control {Guid.NewGuid():N}";
+        _links.Services.GetRequiredService<ILogger<WorkflowLinkWaitTests>>().LogWarning("{Control}", control);
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
@@ -1049,9 +1058,9 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
         var view = await (await admin.GetAsync($"/api/workflow-runs/{run.Id}", Ct)).Content.ReadAsStringAsync(Ct);
 
-        Logs.Count.Should().BeGreaterThan(before, "the capture saw the application log while the wait ran");
-        Logs.Lines.Should().NotBeEmpty();
-        Logs.Lines.Should().NotContain(l => l.Contains(token, StringComparison.Ordinal) || l.Contains(linkId, StringComparison.OrdinalIgnoreCase));
+        var lines = Logs.Lines;
+        lines.Should().Contain(l => l.Contains(control, StringComparison.Ordinal), "the capture sees what the host logs");
+        lines.Should().NotContain(l => l.Contains(token, StringComparison.Ordinal) || l.Contains(linkId, StringComparison.OrdinalIgnoreCase));
         JsonSerializer.Serialize(done).Should().NotContain(token).And.NotContain(linkId);
         view.Should().NotContain(token).And.NotContain(linkId);
     }
@@ -1208,49 +1217,23 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
     // ---- helpers ------------------------------------------------------------------------------------
 
-    private sealed class LinkLogs : ILoggerProvider
+    /// <summary>Every event the links host logs, with its properties and exception, one line each.</summary>
+    private sealed class LinkLogs : ILogEventSink
     {
         private readonly List<string> _lines = [];
-
-        public int Count
-        {
-            get { lock (_lines) { return _lines.Count; } }
-        }
 
         public List<string> Lines
         {
             get { lock (_lines) { return [.. _lines]; } }
         }
 
-        public ILogger CreateLogger(string categoryName) => categoryName.StartsWith("barakoCMS", StringComparison.Ordinal) ? new Sink(this) : new Quiet();
-
-        public void Dispose()
+        public void Emit(LogEvent logEvent)
         {
-        }
-
-        private sealed class Quiet : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => false;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            var properties = string.Join(" ", logEvent.Properties.Select(p => $"{p.Key}={p.Value}"));
+            var line = $"{logEvent.RenderMessage()} {properties} {logEvent.Exception}";
+            lock (_lines)
             {
-            }
-        }
-
-        private sealed class Sink(LinkLogs owner) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            {
-                lock (owner._lines)
-                {
-                    owner._lines.Add(formatter(state, exception) + " " + exception);
-                }
+                _lines.Add(line);
             }
         }
     }
