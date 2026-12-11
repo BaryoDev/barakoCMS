@@ -44,15 +44,12 @@ internal static class ConfigTestExpectations
 
     public static List<CaseFailure> Check(TestCaseExpect? expect, IReadOnlyList<CapturedOutbound> captured, IReadOnlyList<WorkflowRun> runs)
     {
+        expect ??= new TestCaseExpect();
         var failures = new List<CaseFailure>();
-        if (expect is null)
-        {
-            return failures;
-        }
-
         CheckEmails(expect.Emails, captured.Where(c => c.Kind == "email").ToList(), failures);
         CheckNone(expect.None, captured, failures);
         CheckRuns(expect.Runs, runs, failures);
+        CheckFailedRuns(expect.Runs, runs, failures);
         CheckSkipped(expect.Skipped, runs, failures);
         return failures.Count <= MaxFailures
             ? failures
@@ -170,6 +167,53 @@ internal static class ConfigTestExpectations
             }
         }
     }
+
+    /// <summary>
+    /// A run the case started that ended Failed or PartiallyFailed fails the case, unless <c>expect.runs</c> names that
+    /// workflow with that status. Otherwise a case that expects nothing to be sent would pass because its workflow broke
+    /// before it sent anything.
+    /// </summary>
+    private static void CheckFailedRuns(List<ExpectedRun?>? expected, IReadOnlyList<WorkflowRun> runs, List<CaseFailure> failures)
+    {
+        foreach (var run in runs.Where(r => r.Status is RunStatus.Failed or RunStatus.PartiallyFailed))
+        {
+            var named = (expected ?? []).Any(e => e is not null
+                && string.Equals(e.Workflow, run.WorkflowName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(e.Status, run.Status.ToString(), StringComparison.OrdinalIgnoreCase));
+            if (!named)
+            {
+                failures.Add(new CaseFailure(
+                    $"failed.{Text(run.WorkflowName)}",
+                    "the run to end without a failed step, or expect.runs to name it with the status it ended in",
+                    FailedAt(run)));
+            }
+        }
+    }
+
+    /// <summary>The run's status and the first step that did not end well, with why, and when the test tenant is why.</summary>
+    private static string FailedAt(WorkflowRun run)
+    {
+        var steps = run.Actions.OrderBy(a => a.Ordinal).ToList();
+        var index = steps.FindIndex(a => a.Status is AttemptStatus.Failed or AttemptStatus.Unknown);
+        if (index < 0)
+        {
+            return $"{run.Status}, with no step that failed";
+        }
+
+        var step = steps[index];
+        var reason = Text(step.Error) is { Length: > 0 } text ? text : "no reason was recorded";
+        return $"{run.Status}: step {index + 1} ({Text(step.ActionType)}) {step.Status}: {reason}{MissingFromTestTenant(step)}";
+    }
+
+    /// <summary>A sentence for a step that failed because the test tenant lacks what the real tenant has.</summary>
+    private static string MissingFromTestTenant(WorkflowActionAttempt step) => step.Error switch
+    {
+        { } error when error.StartsWith("No request definition with the slug", StringComparison.Ordinal) =>
+            " The test tenant holds no requests, since a configuration document does not carry them.",
+        { } error when error.StartsWith("No email template", StringComparison.Ordinal) =>
+            " The test tenant holds no email templates, since they are entries and entries are not copied.",
+        _ => string.Empty,
+    };
 
     /// <summary>
     /// A step the run did not run because its action does not say it is safe in a test is a failure unless the case lists
