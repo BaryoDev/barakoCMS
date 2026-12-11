@@ -13,52 +13,68 @@ namespace BarakoCMS.Tests;
 /// <c>PaginatedResponse</c>, each page call (<c>ToPagedResponse</c>, <c>ToPagedResponseAsync</c>,
 /// <c>.Skip(skip)</c>, <c>.Skip(req.Skip)</c>) is judged by the order chains that come before it in
 /// the same member: every <c>OrderBy</c> or <c>OrderByDescending</c> with its <c>ThenBy</c> calls
-/// has to end on <c>Id</c>, <c>TrackingID</c> or <c>Sequence</c>. A method with a page call and no
-/// chain before it has its order somewhere this check cannot see, so it is listed with the reason.
+/// has to end on the row's own <c>Id</c>, <c>TrackingID</c> or <c>Sequence</c> (the lambda's
+/// parameter, not another object's id), or on the pair <c>Source</c> then <c>Fingerprint</c>, which
+/// is the key of an incident group. A member with a page call and no chain before it has its order
+/// somewhere this check cannot see, so it is listed with the reason.
+///
+/// A listed member names how many page calls it excuses. A call added to it fails the check, so an
+/// excuse cannot cover a list it was not written for.
 ///
 /// What it does not catch: an order built in another method or file and passed in, an order written
-/// as raw SQL (<c>OrderBySql</c>), and a chain in the same member that is not the one paged. A key
-/// that is unique but not one of the three names is listed with its reason.
+/// as raw SQL (<c>OrderBySql</c>), and a chain in the same member that is not the one paged.
 /// </remarks>
 public class PagedListOrderScanTests
 {
-    private static readonly Dictionary<string, string> Excused = new(StringComparer.Ordinal)
+    /// <summary>
+    /// The paging members that do not end on a unique key, with the number of page calls the entry
+    /// excuses and why. The first group cannot tie. The second can tie on a date that an index
+    /// serves, and has been left as it was.
+    /// </summary>
+    private static readonly Dictionary<string, (int Sites, string Reason)> Excused = new(StringComparer.Ordinal)
     {
-        // Fine as written.
         ["barakoCMS/Features/Capabilities/List/Endpoint.cs::HandleAsync"] =
-            "pages the vocabulary, a fixed list in code, so its order never changes",
+            (1, "pages the vocabulary, a fixed list in code, so its order never changes"),
         ["barakoCMS/Features/Content/History/Endpoint.cs::ScrubAndRecordAsync"] =
-            "pages the versions of one event stream, in version order",
+            (1, "pages the versions of one event stream, in version order"),
         ["barakoCMS/Features/Screens/List/Endpoint.cs::HandleAsync"] =
-            "the reader orders the screens by order, then slug, and a slug is unique in a tenant",
+            (1, "the reader orders the screens by order, then slug, and a slug is unique in a tenant"),
         ["barakoCMS/Features/Workflows/Decisions/List/Endpoint.cs::HandleAsync"] =
-            "sorts by deadline, stable, over runs read in id order",
+            (1, "sorts by deadline, stable, over runs read in id order"),
         ["barakoCMS/Features/Redirects/Endpoints.cs::HandleAsync"] =
-            "FromPath has a unique index per tenant",
+            (1, "FromPath has a unique index per tenant"),
         ["barakoCMS/Features/ContentType/Get/Endpoint.cs::HandleAsync"] =
-            "Name has a unique index per tenant, and the merged list keeps a fixed order for the one possible tie",
+            (2, "Name has a unique index per tenant, and the merged list keeps a fixed order for the one possible tie"),
         ["barakoCMS/Features/Modules/List/Endpoint.cs::HandleAsync"] =
-            "a module's name is unique among the registered modules",
+            (1, "a module's name is unique among the registered modules"),
         ["barakoCMS/Features/Modules/Screens/Endpoint.cs::HandleAsync"] =
-            "a module's name is unique among the registered modules",
+            (1, "a module's name is unique among the registered modules"),
 
-        // Left for a decision: a CreatedAt index serves the sort today, and the plan with an id after it
-        // needs reading on a large table.
+        // These sort on a date that an index serves. An id after the date could cost a sort over
+        // that index, and what it costs on a large table has not been measured. Each row stamps its
+        // own date, so a tie is rare. The public list (Features/Public/Endpoints.cs) already orders
+        // on the date then the id.
         ["barakoCMS/Features/WorkflowRuns/Endpoints.cs::HandleAsync"] =
-            "orders in FilterRuns, and the run list without a cursor sorts on CreatedAt alone",
+            (1, "orders in FilterRuns, and the list without a cursor sorts on CreatedAt, which an index serves"),
         ["barakoCMS/Features/WebhookDeliveries/Endpoints.cs::HandleAsync"] =
-            "CreatedAt is served by a partitioned index",
+            (1, "sorts on CreatedAt, which an index serves"),
         ["barakoCMS/Features/ConnectorDeliveries/List/Endpoint.cs::HandleAsync"] =
-            "reads the webhook delivery table, so it shares its CreatedAt index",
+            (1, "reads the webhook delivery table, so it shares its CreatedAt index"),
         ["barakoCMS/Features/Audit/List/Endpoint.cs::ReadPageAsync"] =
-            "the read without a cursor sorts on CreatedAt, which the audit indexes serve",
+            (1, "the read without a cursor sorts on CreatedAt, which an index serves, and counts apart from its one page read"),
+        ["BarakoCMS.Files/Features/List/Endpoint.cs::HandleAsync"] =
+            (1, "sorts on CreatedAt, which an index on stored files serves"),
+        ["BarakoCMS.Diagnostics/Features/List/Endpoint.cs::HandleAsync"] =
+            (1, "sorts on LastSeenAt, which an index on client errors serves"),
+    };
 
-        // Left for a later change: module routes past the cap of the first one.
-        ["BarakoCMS.Files/Features/List/Endpoint.cs::HandleAsync"] = "sorts on CreatedAt alone",
-        ["BarakoCMS.Files/Features/Usage/Endpoint.cs::HandleAsync"] = "orders in FileUsage.Referencing, on UpdatedAt alone",
-        ["BarakoCMS.Diagnostics/Features/List/Endpoint.cs::HandleAsync"] = "sorts on LastSeenAt alone",
-        ["BarakoCMS.Diagnostics/Features/Incidents/Endpoint.cs::HandleAsync"] = "sorts the groups on LastSeenAt alone",
-        ["BarakoCMS.ExternalAuth/ExternalIdentityEndpoints.cs::HandleAsync"] = "sorts on LinkedAt alone",
+    /// <summary>
+    /// Paging members whose order is built in another file, and that file. Its order chains are
+    /// judged as if they stood before the page call.
+    /// </summary>
+    private static readonly Dictionary<string, string> OrderedIn = new(StringComparer.Ordinal)
+    {
+        ["BarakoCMS.Files/Features/Usage/Endpoint.cs::HandleAsync"] = "BarakoCMS.Files/FileUsage.cs",
     };
 
     private static readonly Regex PagingFile = new(
@@ -76,7 +92,11 @@ public class PagedListOrderScanTests
     private static readonly Regex ThenStart = new(@"\G\s*\.(ThenBy|ThenByDescending)\s*\(", RegexOptions.Compiled);
 
     private static readonly Regex UniqueKey = new(
-        @"^\s*\w+\s*=>\s*\w+\.(Id|TrackingID|Sequence)\s*$", RegexOptions.Compiled);
+        @"^\s*(\w+)\s*=>\s*\1\.(Id|TrackingID|Sequence)\s*$", RegexOptions.Compiled);
+
+    private static readonly Regex SourceKey = new(@"^\s*(\w+)\s*=>\s*\1\.Source\s*$", RegexOptions.Compiled);
+
+    private static readonly Regex FingerprintKey = new(@"^\s*(\w+)\s*=>\s*\1\.Fingerprint\s*$", RegexOptions.Compiled);
 
     [Fact]
     public void Every_paging_method_orders_on_a_unique_last_key_or_is_excused_with_a_reason()
@@ -98,12 +118,37 @@ public class PagedListOrderScanTests
     }
 
     [Fact]
+    public void A_member_ordered_in_another_file_is_judged_on_that_file()
+    {
+        var found = Scan();
+
+        foreach (var key in OrderedIn.Keys)
+        {
+            found.Where(p => p.Key == key).Should().NotBeEmpty($"{key} no longer pages");
+            found.Where(p => p.Key == key).Should().OnlyContain(p => p.Verdict == Verdict.Unique,
+                $"{key} is ordered in {OrderedIn[key]}, which has to end on a unique key");
+        }
+    }
+
+    [Fact]
+    public void An_excuse_covers_only_the_page_calls_it_names()
+    {
+        var found = Scan();
+
+        foreach (var (key, (sites, _)) in Excused)
+        {
+            found.Count(p => p.Key == key).Should().Be(sites,
+                $"{key} is excused for {sites} page call(s), so another call in it has to end on a unique key or be counted here");
+        }
+    }
+
+    [Fact]
     public void Every_excused_method_still_needs_it()
     {
         var found = Scan();
 
         Excused.Should().NotBeEmpty();
-        foreach (var (key, reason) in Excused)
+        foreach (var (key, (_, reason)) in Excused)
         {
             reason.Should().NotBeNullOrWhiteSpace();
             found.Where(p => p.Key == key).Should().NotBeEmpty($"{key} no longer pages, so it should leave the list");
@@ -113,14 +158,19 @@ public class PagedListOrderScanTests
     }
 
     [Theory]
-    [InlineData("var page = await wanted.OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);", "c => c.Name")]
-    [InlineData("var page = await q.OrderByDescending(c => c.CreatedAt).Skip(req.Skip).Take(req.Take).ToListAsync(ct);", "c => c.CreatedAt")]
-    [InlineData("q = a ? q.OrderBy(r => r.Name) : q.OrderByDescending(r => r.Name);", "r => r.Name")]
-    [InlineData("var x = q.OrderBy(w => w.Name).ThenBy(w => w.Slug, StringComparer.Ordinal);", "w => w.Slug")]
-    public void An_order_chain_that_ends_on_a_shared_key_is_read_as_one(string code, string last)
+    [InlineData("var page = await wanted.OrderBy(c => c.Name).ToPagedResponseAsync(req, ct);")]
+    [InlineData("var page = await q.OrderByDescending(c => c.CreatedAt).Skip(req.Skip).Take(req.Take).ToListAsync(ct);")]
+    [InlineData("q = a ? q.OrderBy(r => r.Name) : q.OrderByDescending(r => r.Name);")]
+    [InlineData("var x = q.OrderBy(w => w.Name).ThenBy(w => w.Slug, StringComparer.Ordinal);")]
+    [InlineData("var x = q.OrderBy(c => c.Name).ThenBy(c => owner.Id);")]
+    [InlineData("var x = q.OrderBy(c => c.Name).ThenBy(c => c.Owner.Id);")]
+    [InlineData("var x = q.OrderBy(g => g.Name).ThenBy(g => g.Fingerprint, StringComparer.Ordinal);")]
+    public void An_order_chain_that_does_not_end_on_the_rows_own_unique_key_is_shared(string code)
     {
-        LastKeys(code).Should().Contain(last);
-        LastKeys(code).Should().NotContain(k => UniqueKey.IsMatch(k));
+        var chains = Chains(code);
+
+        chains.Should().NotBeEmpty();
+        chains.Should().OnlyContain(chain => !EndsUnique(chain));
     }
 
     [Theory]
@@ -128,19 +178,20 @@ public class PagedListOrderScanTests
     [InlineData("var x = q.OrderByDescending(c => c.CreatedAt)\n    .ThenBy(c => c.Id)\n    .Skip(req.Skip);")]
     [InlineData("var x = q.OrderBy(e => e.Timestamp).ThenByDescending(e => e.Sequence);")]
     [InlineData("var x = q.OrderBy(r => r.TrackingID);")]
-    public void An_order_chain_that_ends_on_a_unique_key_is_read_as_one(string code)
+    [InlineData("var x = q.OrderByDescending(g => g.LastSeenAt).ThenBy(g => g.Source, StringComparer.Ordinal).ThenBy(g => g.Fingerprint, StringComparer.Ordinal);")]
+    public void An_order_chain_that_ends_on_the_rows_own_unique_key_is_unique(string code)
     {
-        var keys = LastKeys(code);
+        var chains = Chains(code);
 
-        keys.Should().HaveCount(1);
-        keys.Should().OnlyContain(k => UniqueKey.IsMatch(k));
+        chains.Should().HaveCount(1);
+        chains.Should().OnlyContain(chain => EndsUnique(chain));
     }
 
     [Fact]
     public void A_comma_inside_a_lambda_does_not_cut_the_key()
     {
-        LastKeys("q.OrderBy(c => c.Name).ThenBy(c => Pick(c, 1).Id);").Should().ContainSingle()
-            .Which.Should().Be("c => Pick(c, 1).Id");
+        Chains("q.OrderBy(c => c.Name).ThenBy(c => Pick(c, 1).Id);").Should().ContainSingle()
+            .Which.Last().Should().Be("c => Pick(c, 1).Id");
     }
 
     private enum Verdict
@@ -177,37 +228,47 @@ public class PagedListOrderScanTests
             {
                 var member = members.LastOrDefault(m => m.Index < call.Index);
                 var start = member?.Index ?? 0;
-                var keys = LastKeys(text[start..call.Index]);
-                var verdict = keys.Count == 0
+                var key = $"{relative}::{member?.Groups[1].Value ?? "?"}";
+                var chains = Chains(text[start..call.Index]);
+                if (chains.Count == 0 && OrderedIn.TryGetValue(key, out var elsewhere))
+                {
+                    chains = Chains(File.ReadAllText(Path.Combine(root, elsewhere)));
+                }
+
+                var verdict = chains.Count == 0
                     ? Verdict.NoOrderSeen
-                    : keys.All(k => UniqueKey.IsMatch(k)) ? Verdict.Unique : Verdict.SharedKey;
-                found.Add(new Paged($"{relative}::{member?.Groups[1].Value ?? "?"}", verdict));
+                    : chains.All(EndsUnique) ? Verdict.Unique : Verdict.SharedKey;
+                found.Add(new Paged(key, verdict));
             }
         }
 
         return found;
     }
 
-    /// <summary>The last key of each order chain in the code, as the text of its lambda.</summary>
-    private static List<string> LastKeys(string code)
+    /// <summary>Each order chain in the code, as the text of its lambdas in order.</summary>
+    private static List<List<string>> Chains(string code)
     {
-        var result = new List<string>();
+        var result = new List<List<string>>();
         var position = 0;
         while (OrderStart.Match(code, position) is { Success: true } start)
         {
-            var last = Argument(code, start.Index + start.Length - 1, out var end);
+            var chain = new List<string> { FirstArgument(Argument(code, start.Index + start.Length - 1, out var end)) };
             position = end + 1;
             while (position < code.Length && ThenStart.Match(code, position) is { Success: true } then)
             {
-                last = Argument(code, then.Index + then.Length - 1, out end);
+                chain.Add(FirstArgument(Argument(code, then.Index + then.Length - 1, out end)));
                 position = end + 1;
             }
 
-            result.Add(FirstArgument(last));
+            result.Add(chain);
         }
 
         return result;
     }
+
+    private static bool EndsUnique(List<string> chain) =>
+        UniqueKey.IsMatch(chain[^1])
+        || (chain.Count >= 2 && SourceKey.IsMatch(chain[^2]) && FingerprintKey.IsMatch(chain[^1]));
 
     /// <summary>The text between the parenthesis at <paramref name="open"/> and its match, skipping string and char literals.</summary>
     private static string Argument(string code, int open, out int end)
