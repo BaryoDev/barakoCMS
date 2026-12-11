@@ -212,7 +212,8 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         pass.Failed.Should().Be(1);
         pass.Cleaned.Should().Be(1);
         (await ScratchSeed.TotalAsync(_fixture.Services, Store, good, Ct)).Should().Be(0);
-        (await ScratchSeed.LedgerRowsAsync(Store, bad, Ct)).Should().HaveCount(1, "the row that failed stays for the next pass");
+        (await ScratchSeed.LedgerRowsAsync(Store, bad, Ct)).Should().ContainSingle("the row that failed stays for the next pass")
+            .Which.FailedPasses.Should().Be(1, "a pass that threw is counted on the row like one that left rows");
     }
 
     [Fact]
