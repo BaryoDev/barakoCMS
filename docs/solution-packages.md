@@ -192,8 +192,10 @@ own document everywhere else, so the plan does not undo an edit or delete someth
 had. `plan` is the engine's plan of that document. Where B changes a document the tenant also changed,
 the plan keeps the tenant's version and the item says a resolution is needed. The plan never picks for
 you. The item says what choosing the new file's version would do to the tenant's document, in the
-engine's own words for that change (a destructive one names what it would remove), and what was changed
-here since install.
+engine's own words for that change (a destructive one names what it would remove), and in one line that
+the tenant changed it since install. Where the new file could not be planned for the section, the item
+says that what replacing it would do could not be read. An item for a key B drops and the tenant changed
+says that removing it deletes the tenant's document.
 
 The plan of A and the plan of B each hand back the tenant's own documents in the sections that delete what
 their file leaves out (workflows, connectors, permission rules, test cases), so they change only keys the
@@ -204,6 +206,9 @@ A file may spell a key in another form than the engine stores it in: `BlogPost` 
 and a rule key `Editor/BlogPost` is stored with the type half normalised. Keys are matched the way each
 section matches them (content type names and the type half of a rule key as `ContentTypeName.Normalize`
 does, numbering keys without case, every other key exactly), and an item keeps the key the file uses.
+When A and B spell one document two ways (`BlogPost` in A and `blogpost` in B, for a content type), it is
+one item under B's spelling. In a section that matches keys exactly, `Digest` and `digest` are two
+documents and two items.
 
 ```json
 {
@@ -220,7 +225,7 @@ does, numbering keys without case, every other key exactly), and an item keeps t
       { "section": "contentTypes", "key": "post", "change": "changed", "changedSinceInstall": true,
         "outcome": "needs-resolution", "needsResolution": true,
         "summary": "The package changes 'post', and it was changed here since install. Keep it or replace it. Replacing it would change content type 'post'.",
-        "details": ["field 'notes' is removed, with the values entries hold in it", "Changed here since 1.0.0: change content type 'post'"] }
+        "details": ["field 'notes' is removed, with the values entries hold in it", "Changed here since 1.0.0: this tenant's copy no longer matches what 1.0.0 installed."] }
     ],
     "kept": { "workflows": 3, "connectors": 0 },
     "notes": [ "The title is 'Blog starter' in 1.0.0 and 'Blog' in 1.1.0. Check this is the same package." ]
@@ -286,10 +291,17 @@ holds on a platform role is kept and does not stop the plan.
   destructive change included.
 - The plan reads the tenant in four steps, each its own snapshot: the tenant's documents, a plan of A, a
   plan of B, and the plan of the effective document. A write between two of them gives a plan that mixes
-  states, and nothing in the plan binds them. Install plans again inside its own transaction.
+  states, and nothing in the plan binds them. The install side of upgrades is not built yet, and it has to
+  plan again inside its own transaction before it applies anything.
 - A plan of A or of B that cannot be read for a section (an error, a conflict or a refusal, or a section the
   engine did not reach because a write took a name while it staged) makes every document of that section
-  count as changed here, which asks for a decision and overwrites nothing. A note says which section.
+  count as changed here, which asks for a decision and overwrites nothing. A note names the section and the
+  file whose plan could not be read. Where it is the plan of B, an item there that needs a decision says
+  that what replacing it would do could not be read.
+- A plan of another version runs the engine three times (a plan of A, a plan of B and the plan of the
+  effective document), each rolled back, after one read of the tenant's documents, so it costs about three
+  plain plans. Each run that holds a change empties the permission cache, as a plain plan with a change
+  does, so one upgrade plan can do that three times.
 - The tenant's own documents are handed back to the engine, and the engine checks them again by today's
   rules. A workflow whose action label holds a character the 6.0 rules refuse (see
   `docs/upgrading-to-6.0.md`), or one the caller has no right to create, is a section error naming it, and
