@@ -47,8 +47,7 @@ internal static class FileUsage
 
         return session.Query<Content>()
             .Where(c => c.MatchesSql(Sql, id, key))
-            .OrderByDescending(c => c.UpdatedAt)
-            .ThenBy(c => c.Id);
+            .OrderByDescending(c => c.UpdatedAt);
     }
 
     /// <summary>
