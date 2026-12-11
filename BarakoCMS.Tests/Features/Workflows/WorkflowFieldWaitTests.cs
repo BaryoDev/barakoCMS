@@ -1,0 +1,1189 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Features.Workflows;
+using barakoCMS.Infrastructure.Erasure;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
+using barakoCMS.Models;
+using barakoCMS.Modules;
+using BarakoCMS.Tests.Features.Connectors;
+using FluentAssertions;
+using JasperFx.Events;
+using Marten;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Probe = BarakoCMS.Tests.TokenFieldProbe;
+
+namespace BarakoCMS.Tests.Features.Workflows;
+
+/// <summary>
+/// Issue #1203, slice 3: a Wait step with <c>Until</c> set to <c>EntryField</c> parks its run until a
+/// field of an entry changes or equals a value, and the run resumes once.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every run is seeded and driven by a runner of the test's own with the fixture's hosted runner
+/// stopped. A write is made through the route under test, and the events it raised are handed to
+/// <c>WorkflowProjection</c> by the test, so what a signal did is read from the stored run and not
+/// waited for. The hosted daemon may project the same events too: every answer is read from the
+/// stored entry, so a second signal changes nothing.
+/// </para>
+/// <para>
+/// A write made straight to the document raises no event, which is how a signal that never arrives
+/// is made, and how two parked runs come to hold different baselines.
+/// </para>
+/// </remarks>
+[Collection("Integration2")]
+public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
+{
+    private const string Stage = "Stage";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly WorkflowStopHarness _harness = new(fixture);
+
+    // ---- the wait resumes on a change, and only on one --------------------------------------------
+
+    [Fact]
+    public async Task A_run_waiting_for_a_field_to_change_resumes_when_an_update_changes_it()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+
+            var parked = await _harness.LoadRunAsync(run.Id);
+            parked.ParkedKey.Should().Be(EntryFieldWaitTrigger.KeyOf(entry));
+            parked.NextDueAt.Should().Be(parked.Actions[0].Wait!.Deadline);
+            var wait = parked.Actions[0].Wait!;
+            wait.Kind.Should().Be("EntryField");
+            wait.Expect.Should().Be(Stage);
+            wait.Description.Should().Be($"a field '{Stage}' of an entry of type '{type}' to change");
+            wait.Baseline.Should().StartWith(EntryFieldValues.FingerprintPrefix);
+
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Paid");
+            (await ProjectSinceAsync(entry, before)).Should().BePositive("the update raised an event");
+
+            (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "ConditionMet");
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+    }
+
+    /// <summary>
+    /// The first update changes the entry and not the field, so it signals and the wait has to read the
+    /// entry to know. The second changes the field, so the wait is alive and was not resumed by the first.
+    /// </summary>
+    [Fact]
+    public async Task An_update_that_leaves_the_field_alone_does_not_resume_the_run()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d["Note"] = "something else");
+            (await ProjectSinceAsync(entry, before)).Should().BePositive();
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Paid");
+            await ProjectSinceAsync(entry, before);
+            (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet);
+        });
+    }
+
+    [Fact]
+    public async Task A_wait_for_a_value_resumes_only_when_the_field_equals_it()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage, equals: "Paid"));
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Expect.Should().Be("Stage=Paid");
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Baseline.Should().BeNull("a wait for a value compares with the value");
+
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Pending");
+            await ProjectSinceAsync(entry, before);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the field changed, to something else");
+
+            before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Paid");
+            await ProjectSinceAsync(entry, before);
+            (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet);
+        });
+    }
+
+    [Fact]
+    public async Task A_wait_for_a_number_resumes_when_the_stored_number_equals_it_written_another_way()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait("Qty", equals: "2.0"));
+
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d["Qty"] = 3);
+            await ProjectSinceAsync(entry, before);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d["Qty"] = 2);
+            await ProjectSinceAsync(entry, before);
+            (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet);
+        });
+    }
+
+    [Fact]
+    public async Task A_field_that_already_holds_the_value_succeeds_without_parking()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type, stage: "Paid");
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(entry, type, FieldWait(Stage, equals: "Paid"));
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Wait.Should().BeNull();
+        done.Actions[0].Outputs.Should().Contain("result", "ConditionMet");
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_change_wait_on_a_field_that_has_not_changed_parks_even_when_the_field_holds_a_value()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type, stage: "Paid");
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(entry, type, FieldWait(Stage)));
+
+        (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
+    }
+
+    // ---- every write path -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("restore")]
+    [InlineData("transition")]
+    [InlineData("batch")]
+    [InlineData("push")]
+    [InlineData("updatefield")]
+    public async Task Every_write_path_that_changes_a_field_resumes_the_wait(string path)
+    {
+        var type = await StoreTypeAsync(lifecycle: path is "transition" or "batch");
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            if (path == "restore")
+            {
+                await UpdateAsync(entry, d => d[Stage] = "Paid");
+            }
+
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+            var before = await VersionAsync(entry);
+
+            await WriteAsync(path, type, entry);
+
+            (await ProjectSinceAsync(entry, before)).Should().BePositive($"the {path} write raised an event for the projection to read");
+            (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet, path);
+        });
+    }
+
+    /// <summary>
+    /// The wait began with the value the entry holds again at the end, so nothing changed from where it
+    /// stands, whatever the field held in between. A comparison with the value before the last write
+    /// would call this a change.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_to_the_value_the_wait_began_with_is_not_a_change()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type, stage: "New");
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+
+            await SetByHandAsync(entry, Stage, "Paid");
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "New");
+            (await ProjectSinceAsync(entry, before)).Should().BePositive();
+
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Shipped");
+            await ProjectSinceAsync(entry, before);
+            (await ResumedByAsync(run.Id)).Should().Be(WorkflowResume.ConditionMet, "the wait was alive all along");
+        });
+    }
+
+    /// <summary>
+    /// Two runs parked on one entry and field at different times hold different baselines. The entry now
+    /// differs from the first one's and equals the second's, so the signal resumes the first only,
+    /// whichever the signal reads first.
+    /// </summary>
+    [Fact]
+    public async Task Two_runs_parked_at_different_times_on_one_field_are_judged_each()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type, stage: "A");
+        WorkflowRun first = null!, second = null!;
+        int woken = -1, wokenAgain = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            first = await ParkAsync(entry, type, FieldWait(Stage));
+            await SetByHandAsync(entry, Stage, "B");
+            second = await ParkAsync(entry, type, FieldWait(Stage));
+            (await _harness.LoadRunAsync(second.Id)).Actions[0].Wait!.Baseline.Should()
+                .NotBe((await _harness.LoadRunAsync(first.Id)).Actions[0].Wait!.Baseline);
+
+            woken = await SignalAsync(entry);
+
+            await SetByHandAsync(entry, Stage, "C");
+            wokenAgain = await SignalAsync(entry);
+        });
+
+        woken.Should().Be(1, "only the run that began at A sees a change at B");
+        wokenAgain.Should().Be(1, "the run that began at B sees one at C, and the first is not resumed twice");
+        (await ResumedByAsync(first.Id)).Should().Be(WorkflowResume.ConditionMet);
+        (await ResumedByAsync(second.Id)).Should().Be(WorkflowResume.ConditionMet);
+    }
+
+    [Fact]
+    public async Task A_field_wait_leaves_an_entry_state_wait_on_the_same_entry_alone_and_the_reverse()
+    {
+        var type = await StoreTypeAsync(lifecycle: true);
+        var entry = await CreateAsync(type);
+        WorkflowRun field = null!, state = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            field = await ParkAsync(entry, type, FieldWait(Stage));
+            state = await ParkAsync(entry, type, new() { ["Until"] = "EntryState", ["State"] = "Shipped", ["Timeout"] = "2h" });
+            (await _harness.LoadRunAsync(field.Id)).ParkedKey.Should().NotBe((await _harness.LoadRunAsync(state.Id)).ParkedKey);
+
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Paid");
+            await ProjectSinceAsync(entry, before);
+            (await ResumedByAsync(field.Id)).Should().Be(WorkflowResume.ConditionMet);
+            (await _harness.LoadRunAsync(state.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            var other = await ParkAsync(entry, type, FieldWait("Note"));
+            before = await VersionAsync(entry);
+            await TransitionAsync(entry, "Ship", data: null);
+            await ProjectSinceAsync(entry, before);
+            (await ResumedByAsync(state.Id)).Should().Be(WorkflowResume.ConditionMet);
+            (await _harness.LoadRunAsync(other.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "a move with no data changes no field");
+        });
+    }
+
+    // ---- what the author and the run may read -----------------------------------------------------
+
+    [Fact]
+    public async Task A_field_the_run_actor_cannot_read_gets_the_one_answer()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        var everything = await StoreUserAsync(SystemRoles.SuperAdminRoleId);
+        var subject = new Content { Id = Guid.NewGuid(), ContentType = type };
+        using var scope = fixture.Services.CreateScope();
+        var trigger = ActivatorUtilities.CreateInstance<EntryFieldWaitTrigger>(scope.ServiceProvider);
+
+        Task<WorkflowWaitTarget> Open(string field, Guid? runAs) => trigger.OpenAsync(Context(field, subject, type, entry, runAs), Ct);
+
+        var refused = new[]
+        {
+            await Open("NotDeclared", null),
+            await Open("Salary", null),
+            await Open("Note", narrow),
+            await Open("Salary", narrow),
+        };
+        foreach (var target in refused)
+        {
+            target.Problem.Should().Be(EntryFieldWaitTrigger.NotAField, "not declared and not readable are one answer");
+        }
+
+        (await Open(Stage, null)).Problem.Should().BeNull("nobody reads a Public field");
+        (await Open("Note", null)).Problem.Should().BeNull();
+        (await Open(Stage, narrow)).Problem.Should().BeNull();
+        (await Open("Salary", everything)).Problem.Should().BeNull("a person who may read it can wait on it");
+    }
+
+    [Fact]
+    public async Task A_saver_who_cannot_read_the_field_cannot_save_the_wait()
+    {
+        var type = await StoreTypeAsync();
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        var everything = await StoreUserAsync(SystemRoles.SuperAdminRoleId);
+
+        (await MissingAsync(narrow, type, "Note")).Should().Equal(EntryFieldWaitTrigger.NotAField);
+        (await MissingAsync(narrow, type, "Salary")).Should().Equal(EntryFieldWaitTrigger.NotAField);
+        (await MissingAsync(narrow, type, Stage)).Should().BeEmpty("they may read it");
+        (await MissingAsync(narrow, type, "NotDeclared")).Should().BeEmpty("a type that does not declare the field says nothing");
+        (await MissingAsync(everything, type, "Salary")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_Equals_the_field_cannot_hold_is_refused_when_the_step_opens()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var subject = new Content { Id = Guid.NewGuid(), ContentType = type };
+        using var scope = fixture.Services.CreateScope();
+        var trigger = ActivatorUtilities.CreateInstance<EntryFieldWaitTrigger>(scope.ServiceProvider);
+
+        var time = await trigger.OpenAsync(Context("At", subject, type, entry, null, equals: "10:00"), Ct);
+        var notANumber = await trigger.OpenAsync(Context("Qty", subject, type, entry, null, equals: "many"), Ct);
+        var number = await trigger.OpenAsync(Context("Qty", subject, type, entry, null, equals: "2"), Ct);
+        var change = await trigger.OpenAsync(Context("At", subject, type, entry, null), Ct);
+
+        time.Problem.Should().Contain("cannot compare a field of type 'time'");
+        notANumber.Problem.Should().Contain("not a value of type 'int'");
+        number.Problem.Should().BeNull();
+        change.Problem.Should().BeNull("a field with no written form can be waited on for a change");
+    }
+
+    // ---- the deadline, a removed field, and the tenant --------------------------------------------
+
+    [Fact]
+    public async Task A_field_removed_from_the_type_while_a_run_waits_ends_at_the_deadline()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+            await SetByHandAsync(entry, Stage, "Paid");
+            await RemoveFieldAsync(type, Stage);
+
+            woken = await SignalAsync(entry);
+
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        woken.Should().Be(0, "a field that is no longer declared is not a change");
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut);
+        done.Actions[0].Error.Should().Contain("timed out");
+        done.Actions[0].Wait!.Baseline.Should().BeNull("the step is over, and so is what it compared against");
+    }
+
+    [Fact]
+    public async Task A_signal_in_one_tenant_does_not_wake_the_wait_in_another()
+    {
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        var entry = Guid.NewGuid();
+        var other = $"fld-{Guid.NewGuid():N}"[..20];
+        var field = new FieldDefinition { Name = Stage, DisplayName = Stage, Type = "string" };
+        WorkflowRun here = null!, there = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            // The same entry id and the same type in both tenants, each holding B, and each run began at A.
+            await SeedTenantEntryAsync(null, type, entry, "B");
+            await SeedTenantEntryAsync(other, type, entry, "B");
+            var began = EntryFieldValues.Fingerprint(field, "A");
+            here = await SeedFieldWaitAsync(null, entry, type, began);
+            there = await SeedFieldWaitAsync(other, entry, type, began);
+
+            using var scope = fixture.Services.CreateScopeForTenant(other);
+            woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
+                .SignalAsync(EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(entry), null, null, Ct);
+        });
+
+        woken.Should().Be(1);
+        (await _harness.LoadRunAsync(here.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the same key in another tenant is another wait");
+        await using var session = _harness.Store.QuerySession(other);
+        (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.ConditionMet);
+    }
+
+    [Fact]
+    public async Task The_condition_and_the_deadline_and_a_second_signal_resume_the_run_once()
+    {
+        var runs = new List<WorkflowRun>();
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var type = await StoreTypeAsync();
+                var entry = await CreateAsync(type);
+                var run = await ParkAsync(entry, type, FieldWait(Stage));
+                await SetByHandAsync(entry, Stage, "Paid");
+                await ExpireAsync(run.Id);
+                runs.Add(run);
+
+                using var one = fixture.Services.CreateScope();
+                using var two = fixture.Services.CreateScope();
+                var runner = _harness.NewRunner();
+                var start = new TaskCompletionSource();
+
+                Task<int> Signal(IServiceScope scope) => Task.Run(async () =>
+                {
+                    await start.Task;
+                    return await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
+                        .SignalAsync(EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(entry), null, DateTimeOffset.UtcNow, Ct);
+                }, Ct);
+
+                var signals = new[] { Signal(one), Signal(two) };
+                var deadline = Task.Run(async () =>
+                {
+                    await start.Task;
+                    return await runner.RunOnceAsync(Ct);
+                }, Ct);
+
+                start.SetResult();
+                var woken = await Task.WhenAll(signals);
+                await deadline;
+                woken.Sum().Should().BeLessThanOrEqualTo(1, "one write of the run lands");
+
+                await _harness.DrainAsync(run.Id);
+            }
+        });
+
+        foreach (var seeded in runs)
+        {
+            var done = await _harness.LoadRunAsync(seeded.Id);
+            done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+            done.Actions[0].Wait!.ResumedBy.Should().NotBeNull();
+            done.Actions[0].Attempts.Should().Be(2, "one try to park and one after the resume, whichever won");
+            WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1, "the step after the wait ran once");
+        }
+    }
+
+    [Fact]
+    public async Task A_parked_field_wait_survives_a_host_restart_and_a_second_node_resumes_it_once()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(entry, type, FieldWait(Stage)));
+
+        var restarted = fixture.WithWebHostBuilder(_ => { });
+        var services = restarted.Services;
+        var runner = new WorkflowRunner(
+            services,
+            services.GetRequiredService<ILogger<WorkflowRunner>>(),
+            services.GetRequiredService<IConfiguration>(),
+            services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
+
+        await runner.RunOnceAsync(Ct);
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
+
+        await SetByHandAsync(entry, Stage, "Paid");
+
+        var first = await SignalAsync(entry, services);
+        var second = await SignalAsync(entry);
+
+        first.Should().Be(1, "the restarted host reads the baseline from the database");
+        second.Should().Be(0, "the other node finds the run already resumed");
+
+        while (await runner.RunOnceAsync(Ct))
+        {
+        }
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+    }
+
+    /// <summary>
+    /// <c>UpdateField</c> on an entry with no stream writes the document and raises no event, so nothing
+    /// signals. The deadline reads the entry before it takes the timeout.
+    /// </summary>
+    [Fact]
+    public async Task A_deadline_finds_the_field_changed_when_no_signal_arrived()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await StoreByHandAsync(type, "New");
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+
+            await RunUpdateFieldAsync(type, entry, "Paid");
+
+            (await VersionAsync(entry)).Should().Be(0, "the entry has no stream, so the write raised no event");
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            await ExpireAsync(run.Id);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "ConditionMet");
+        done.Actions[0].Wait!.ResumedBy.Should().Be(WorkflowResume.TimedOut, "the deadline woke it, and the step still found what it waited for");
+    }
+
+    [Fact]
+    public async Task A_field_wait_counts_in_the_tenants_waiting_bound()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var already = await ParkedCountAsync();
+        var runner = _harness.NewRunnerWith(new() { [WorkflowWaitLimits.MaxWaitingRunsKey] = (already + 1).ToString() });
+        WorkflowRun first = null!, second = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            first = await SeedAsync(entry, type, FieldWait(Stage));
+            second = await SeedAsync(entry, type, FieldWait(Stage));
+
+            await runner.RunOnceAsync(Ct);
+            await runner.RunOnceAsync(Ct);
+            await runner.RunOnceAsync(Ct);
+        });
+
+        var all = new[] { await _harness.LoadRunAsync(first.Id), await _harness.LoadRunAsync(second.Id) };
+        all.Count(r => r.Status == RunStatus.Parked).Should().Be(1, "one of the two fits under the bound");
+        var refused = all.Single(r => r.Status != RunStatus.Parked).Actions[0];
+        refused.Error.Should().Contain("runs waiting");
+        refused.Wait.Should().BeNull("a refused park stores no wait");
+    }
+
+    // ---- what is served, kept and erased ----------------------------------------------------------
+
+    [Fact]
+    public async Task The_run_view_serves_the_wait_and_never_the_baseline_or_the_key_or_a_value()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type, stage: "needle-stage-value");
+        var admin = await _harness.AdminAsync();
+        WorkflowRun change = null!, equal = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            change = await ParkAsync(entry, type, FieldWait(Stage));
+            equal = await ParkAsync(entry, type, FieldWait(Stage, equals: "Paid-by-the-author"));
+        });
+
+        var baseline = (await _harness.LoadRunAsync(change.Id)).Actions[0].Wait!.Baseline!;
+        var body = await (await admin.GetAsync($"/api/workflow-runs/{change.Id}", Ct)).Content.ReadAsStringAsync(Ct);
+
+        body.Should().NotContain(baseline).And.NotContain(entry.ToString("N")).And.NotContain("needle-stage-value");
+        body.ToLowerInvariant().Should().NotContain("baseline");
+        using (var doc = JsonDocument.Parse(body))
+        {
+            var wait = doc.RootElement.GetProperty("actions")[0].GetProperty("wait");
+            wait.GetProperty("kind").GetString().Should().Be("EntryField");
+            wait.GetProperty("expect").GetString().Should().Be(Stage);
+        }
+
+        var equalBody = await (await admin.GetAsync($"/api/workflow-runs/{equal.Id}", Ct)).Content.ReadAsStringAsync(Ct);
+        using var equalDoc = JsonDocument.Parse(equalBody);
+        equalDoc.RootElement.GetProperty("actions")[0].GetProperty("wait").GetProperty("expect").GetString()
+            .Should().Be("Stage=Paid-by-the-author", "the author wrote the value, so it is theirs to see");
+    }
+
+    [Fact]
+    public async Task The_baseline_is_gone_when_the_step_ends()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await ParkAsync(entry, type, FieldWait(Stage));
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty();
+
+            var before = await VersionAsync(entry);
+            await UpdateAsync(entry, d => d[Stage] = "Paid");
+            await ProjectSinceAsync(entry, before);
+            await _harness.DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+        done.Actions[0].Wait!.Baseline.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_baseline_is_blanked_in_the_tenant_export()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () => run = await ParkAsync(entry, type, FieldWait(Stage)));
+
+        var stored = await _harness.LoadRunAsync(run.Id);
+        stored.Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty();
+        var node = JsonSerializer.SerializeToNode(stored)!.AsObject();
+
+        var changed = TenantExportRedactors.WorkflowRun(node);
+
+        changed.Should().Contain("Actions.Wait.Baseline");
+        node["Actions"]![0]!["Wait"]!["Baseline"].Should().BeNull();
+        node["Actions"]![0]!["Wait"]!["Kind"]!.GetValue<string>().Should().Be("EntryField", "only what is a secret is blanked");
+    }
+
+    /// <summary>
+    /// The erased entry's own run, and a run of another entry waiting on one of its fields, lose the
+    /// baseline. A run waiting on a different entry keeps it.
+    /// </summary>
+    [Fact]
+    public async Task The_baseline_is_cleared_by_the_erasure_of_the_entry_it_was_taken_from()
+    {
+        var type = await StoreTypeAsync();
+        var erased = await CreateAsync(type);
+        var bystander = await CreateAsync(type);
+        var elsewhere = await CreateAsync(type);
+        WorkflowRun own = null!, watching = null!, unrelated = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            own = await ParkAsync(erased, type, FieldWait(Stage));
+            watching = await ParkAsync(bystander, type, OnAnother(erased, type));
+            unrelated = await ParkAsync(elsewhere, type, FieldWait(Stage));
+        });
+
+        await using (var session = _harness.Store.LightweightSession())
+        {
+            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await _harness.LoadRunAsync(own.Id)).Actions[0].Wait!.Baseline.Should().BeNull("the erased entry's own run");
+        (await _harness.LoadRunAsync(watching.Id)).Actions[0].Wait!.Baseline.Should().BeNull("a run on another entry waiting on a field of the erased one");
+        (await _harness.LoadRunAsync(unrelated.Id)).Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("it waits on an entry that was not erased");
+    }
+
+    // ---- save, and the other kinds ----------------------------------------------------------------
+
+    [Fact]
+    public async Task Save_refuses_a_missing_Field_a_placeholder_Equals_and_a_scheduled_workflow_with_no_Target()
+    {
+        (await ErrorsAsync(WaitWorkflow(new() { ["Until"] = "EntryField", ["Timeout"] = "1h" })))
+            .Should().Contain(e => e.Contains("Field is required"));
+        (await ErrorsAsync(WaitWorkflow(FieldWait(Stage, equals: "{{data.Stage}}"))))
+            .Should().Contain(e => e.Contains("not a placeholder"));
+        (await ErrorsAsync(WaitWorkflow(FieldWait(Stage, equals: "Paid")))).Should().BeEmpty();
+
+        var clock = WaitWorkflow(FieldWait(Stage));
+        clock.TriggerEvent = WorkflowEvents.Schedule;
+        clock.Schedule = "0 9 * * *";
+        (await ErrorsAsync(clock)).Should().Contain(e => e.Contains("EntryField") && e.Contains("has to name one in Target"));
+
+        clock.Actions[0].Parameters["Target"] = Guid.NewGuid().ToString();
+        clock.Actions[0].Parameters["ContentType"] = "ticket";
+        (await ErrorsAsync(clock)).Should().NotContain(e => e.Contains("has to name one in Target"));
+    }
+
+    [Fact]
+    public async Task An_unknown_kind_is_still_refused_and_the_message_lists_the_new_kinds()
+    {
+        (await ErrorsAsync(WaitWorkflow(new() { ["Until"] = "Nope", ["Timeout"] = "1h" })))
+            .Should().Contain(e => e.Contains("Until must be one of") && e.Contains("EntryState") && e.Contains("EntryField"));
+    }
+
+    [Fact]
+    public async Task The_actions_list_names_the_new_wait_parameters()
+    {
+        var admin = await _harness.AdminAsync();
+
+        var body = await (await admin.GetAsync("/api/workflows/actions", Ct)).Content.ReadAsStringAsync(Ct);
+
+        using var doc = JsonDocument.Parse(body);
+        var wait = doc.RootElement.EnumerateArray().Single(a => a.GetProperty("type").GetString() == "Wait");
+        wait.GetProperty("optionalParameters").EnumerateArray().Select(p => p.GetString())
+            .Should().Contain(["State", "Field", "Equals", "Target", "ContentType", "OnTimeout"]);
+    }
+
+    /// <summary>
+    /// A module trigger can keep a baseline of its own, up to the length a wait's text may be, and a
+    /// longer one is refused as the step's failure.
+    /// </summary>
+    [Theory]
+    [InlineData(WorkflowWait.MaxTextLength, true)]
+    [InlineData(WorkflowWait.MaxTextLength + 1, false)]
+    public async Task A_baseline_a_trigger_asks_to_keep_is_capped_at_the_length_of_a_waits_text(int length, bool parks)
+    {
+        var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
+            new ModuleWorkflowWaitRegistry().For(services, new ProbeModule("Probe")).Add<BaselineTrigger>("Probe.Baseline")));
+        var services = host.Services;
+        var runner = new WorkflowRunner(
+            services,
+            services.GetRequiredService<ILogger<WorkflowRunner>>(),
+            services.GetRequiredService<IConfiguration>(),
+            services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
+        var entry = await _harness.StoreContentAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(entry, "article", new()
+            {
+                ["Until"] = "Probe.Baseline", ["Length"] = length.ToString(), ["Timeout"] = "2h",
+            });
+
+            while (await runner.RunOnceAsync(Ct))
+            {
+                if (!await AnyDueAsync(run.Id))
+                {
+                    break;
+                }
+            }
+        });
+
+        var stored = await _harness.LoadRunAsync(run.Id);
+        if (parks)
+        {
+            stored.Status.Should().Be(RunStatus.Parked, stored.Actions[0].Error);
+            stored.Actions[0].Wait!.Baseline.Should().HaveLength(length);
+        }
+        else
+        {
+            stored.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+            stored.Actions[0].Error.Should().Contain("baseline is at most");
+            stored.Actions[0].Wait.Should().BeNull();
+        }
+    }
+
+    // ---- the write paths --------------------------------------------------------------------------
+
+    private async Task WriteAsync(string path, string type, Guid entry)
+    {
+        switch (path)
+        {
+            case "update":
+                await UpdateAsync(entry, d => d[Stage] = "Paid");
+                break;
+
+            case "restore":
+                var client = Probe.ClientFor(fixture, await Probe.AdminAsync(fixture));
+                var history = JsonDocument.Parse(await (await client.GetAsync($"/api/contents/{entry}/history", Ct)).Content.ReadAsStringAsync(Ct));
+                var first = history.RootElement.GetProperty("items")[0].GetProperty("versionId").GetGuid();
+                var restored = await client.PostAsync($"/api/contents/{entry}/rollback/{first}", null, Ct);
+                restored.StatusCode.Should().Be(HttpStatusCode.OK, await restored.Content.ReadAsStringAsync(Ct));
+                (await Probe.StoredAsync(fixture, entry)).Data[Stage].ToString().Should().Be("New", "the restore put the first version back");
+                break;
+
+            case "transition":
+                await TransitionAsync(entry, "Ship", new Dictionary<string, object> { [Stage] = "Shipped" });
+                break;
+
+            case "batch":
+                var batch = await Probe.ClientFor(fixture, await Probe.AdminAsync(fixture)).PostAsJsonAsync("/api/contents/batch", new
+                {
+                    steps = new[] { new { op = "transition", id = entry, transition = "Ship", data = new Dictionary<string, object> { [Stage] = "Shipped" } } },
+                }, Ct);
+                batch.StatusCode.Should().Be(HttpStatusCode.OK, await batch.Content.ReadAsStringAsync(Ct));
+                break;
+
+            case "push":
+                var slug = (await Probe.StoredAsync(fixture, entry)).Data["slug"];
+                var pushed = await Probe.ClientFor(fixture, await Probe.AdminAsync(fixture)).PostAsJsonAsync($"/api/collections/{type}/push", new
+                {
+                    entries = new[] { new Dictionary<string, object> { ["slug"] = slug, [Stage] = "Paid", ["Qty"] = 1, ["Note"] = "n" } },
+                }, Ct);
+                pushed.StatusCode.Should().Be(HttpStatusCode.OK, await pushed.Content.ReadAsStringAsync(Ct));
+                break;
+
+            case "updatefield":
+                await RunUpdateFieldAsync(type, entry, "Paid");
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(path), path, "A write path the test does not know.");
+        }
+    }
+
+    /// <summary>Runs a workflow of one <c>UpdateField</c> step on the entry, as an event queues it.</summary>
+    private async Task RunUpdateFieldAsync(string type, Guid entry, string value)
+    {
+        var workflowId = await _harness.StoreWorkflowAsync(w =>
+        {
+            w.TriggerContentType = type;
+            w.Actions = [new WorkflowAction { Type = "UpdateField", Parameters = new() { ["Field"] = "data." + Stage, ["Value"] = value } }];
+        });
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var content = (await scope.ServiceProvider.GetRequiredService<IDocumentSession>().LoadAsync<Content>(entry, Ct))!;
+            await scope.ServiceProvider.GetRequiredService<IWorkflowRunQueue>()
+                .EnqueueAsync(content, WorkflowEvents.Published, Random.Shared.NextInt64(1, long.MaxValue), Ct);
+        }
+
+        var run = (await _harness.RunsOfAsync(workflowId)).Single();
+        await _harness.DrainAsync(run.Id);
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+    }
+
+    // ---- helpers ----------------------------------------------------------------------------------
+
+    private static FieldDefinition Text(string name, SensitivityLevel level = SensitivityLevel.Public, string type = "string") =>
+        new() { Name = name, DisplayName = name, Type = type, Sensitivity = level };
+
+    /// <summary>
+    /// A type with a required slug, a text and a number to wait on, a hidden salary and a time, and
+    /// optionally a move that takes the stage with it.
+    /// </summary>
+    private async Task<string> StoreTypeAsync(bool lifecycle = false)
+    {
+        var type = "order-" + Guid.NewGuid().ToString("n")[..10];
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var slug = Text("slug", type: "slug");
+        slug.IsRequired = true;
+
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = type,
+            DisplayName = type,
+            Fields = [slug, Text(Stage), Text("Note"), Text("Qty", type: "int"), Text("Salary", SensitivityLevel.Hidden), Text("At", type: "time")],
+            Lifecycle = lifecycle
+                ? new LifecycleDefinition
+                {
+                    States = ["Waiting", "Shipped"],
+                    InitialState = "Waiting",
+                    Transitions = [new StateTransition { Name = "Ship", From = "Waiting", To = "Shipped", OptionalFields = [Stage] }],
+                }
+                : null,
+        });
+        await session.SaveChangesAsync(Ct);
+        return type;
+    }
+
+    private async Task<Guid> CreateAsync(string type, string stage = "New") =>
+        await Probe.CreateAsync(
+            fixture, await Probe.AdminAsync(fixture), type,
+            new() { ["slug"] = "s-" + Guid.NewGuid().ToString("n")[..8], [Stage] = stage, ["Qty"] = 1, ["Note"] = "n", ["Salary"] = "100" },
+            ContentStatus.Published);
+
+    /// <summary>An entry no stream backs, as one from before event sourcing is, so a write to it raises no event.</summary>
+    private async Task<Guid> StoreByHandAsync(string type, string stage)
+    {
+        var id = Guid.NewGuid();
+        await using var session = _harness.Store.LightweightSession();
+        session.Store(new Content
+        {
+            Id = id,
+            ContentType = type,
+            Status = ContentStatus.Published,
+            Data = new() { ["slug"] = "s-" + id.ToString("n")[..8], [Stage] = stage, ["Qty"] = 1 },
+        });
+        await session.SaveChangesAsync(Ct);
+        return id;
+    }
+
+    /// <summary>Changes the entry through the update route, from what it holds now.</summary>
+    private async Task UpdateAsync(Guid entry, Action<Dictionary<string, object>> change)
+    {
+        var data = new Dictionary<string, object>((await Probe.StoredAsync(fixture, entry)).Data);
+        change(data);
+
+        var response = await Probe.UpdateAsync(fixture, await Probe.AdminAsync(fixture), entry, data);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>Writes the document with no event, so nothing signals.</summary>
+    private async Task SetByHandAsync(Guid entry, string field, object value)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var content = (await session.LoadAsync<Content>(entry, Ct))!;
+        content.Data[field] = value;
+        session.Store(content);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task RemoveFieldAsync(string type, string field)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var definition = await session.Query<ContentTypeDefinition>().FirstAsync(d => d.Name == type, Ct);
+        definition.Fields.RemoveAll(f => f.Name == field);
+        session.Store(definition);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task TransitionAsync(Guid entry, string transition, Dictionary<string, object>? data)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var content = (await scope.ServiceProvider.GetRequiredService<IDocumentSession>().LoadAsync<Content>(entry, Ct))!;
+
+        var result = await scope.ServiceProvider.GetRequiredService<IContentTransitioner>().TransitionAsync(
+            content, transition, ContentTransitionActor.ForSystem("test"),
+            new ContentTransitionOptions { SkipPermissionChecks = true, Data = data }, Ct);
+
+        result.Outcome.Should().Be(ContentTransitionOutcome.Transitioned, result.Errors.FirstOrDefault());
+    }
+
+    private async Task<long> VersionAsync(Guid entry)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var state = await scope.ServiceProvider.GetRequiredService<IQuerySession>().Events.FetchStreamStateAsync(entry, Ct);
+        return state?.Version ?? 0;
+    }
+
+    /// <summary>
+    /// Hands the events the entry's stream gained since <paramref name="version"/> to the projection, as
+    /// the daemon does. Returns how many of them change entry data.
+    /// </summary>
+    private async Task<int> ProjectSinceAsync(Guid entry, long version)
+    {
+        IReadOnlyList<IEvent> events;
+        using (var scope = fixture.Services.CreateScope())
+        {
+            events = await scope.ServiceProvider.GetRequiredService<IQuerySession>().Events.FetchStreamAsync(entry, token: Ct);
+        }
+
+        var projection = new WorkflowProjection(fixture.Services);
+        await using var ops = _harness.Store.LightweightSession();
+        var counted = 0;
+
+        foreach (var e in events.Where(e => e.Version > version))
+        {
+            switch (e)
+            {
+                case IEvent<barakoCMS.Events.ContentUpdated> updated:
+                    await projection.Project(updated, ops, Ct);
+                    counted++;
+                    break;
+                case IEvent<barakoCMS.Events.ContentFieldChanged> changed:
+                    await projection.Project(changed, ops, Ct);
+                    counted++;
+                    break;
+                case IEvent<barakoCMS.Events.ContentTransitioned> moved:
+                    await projection.Project(moved, ops, Ct);
+                    break;
+            }
+        }
+
+        return counted;
+    }
+
+    private async Task<int> SignalAsync(Guid entry, IServiceProvider? services = null)
+    {
+        using var scope = (services ?? fixture.Services).CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
+            .SignalAsync(EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(entry), null, DateTimeOffset.UtcNow, Ct);
+    }
+
+    private async Task<WorkflowResume?> ResumedByAsync(Guid runId) => (await _harness.LoadRunAsync(runId)).Actions[0].Wait?.ResumedBy;
+
+    private static Dictionary<string, string> FieldWait(string field, string? equals = null)
+    {
+        var wait = new Dictionary<string, string> { ["Until"] = "EntryField", ["Field"] = field, ["Timeout"] = "2h" };
+        if (equals is not null)
+        {
+            wait["Equals"] = equals;
+        }
+
+        return wait;
+    }
+
+    /// <summary>A wait on a field of another entry, named as <c>Target</c>.</summary>
+    private static Dictionary<string, string> OnAnother(Guid target, string type)
+    {
+        var wait = FieldWait(Stage);
+        wait["Target"] = target.ToString();
+        wait["ContentType"] = type;
+        return wait;
+    }
+
+    /// <summary>Seeds a run of the wait and then the counting step on the entry, and drains it until it parks.</summary>
+    private async Task<WorkflowRun> ParkAsync(Guid entry, string type, Dictionary<string, string> wait)
+    {
+        var run = await SeedAsync(entry, type, wait);
+        await _harness.DrainAsync(run.Id);
+
+        var parked = await _harness.LoadRunAsync(run.Id);
+        parked.Status.Should().Be(RunStatus.Parked, parked.Actions[0].Error);
+        return parked;
+    }
+
+    private async Task<WorkflowRun> SeedAsync(Guid entry, string type, Dictionary<string, string> wait)
+    {
+        var step = WorkflowStopHarness.Waiting("Wait", due: true);
+        step.Parameters = wait;
+        step.Capture = ["result"];
+
+        return await _harness.SeedRunAsync(
+            Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r => r.ContentType = type);
+    }
+
+    /// <summary>A parked run of the field wait, as the runner leaves one, in a tenant of the test's choosing.</summary>
+    private async Task<WorkflowRun> SeedFieldWaitAsync(string? tenant, Guid entry, string type, string baseline)
+    {
+        var step = WorkflowStopHarness.Waiting("Wait");
+        step.Status = AttemptStatus.Parked;
+        step.Attempts = 1;
+        step.Wait = new WorkflowWait
+        {
+            Kind = EntryFieldWaitTrigger.KindName,
+            Key = EntryFieldWaitTrigger.KeyOf(entry),
+            Expect = Stage,
+            Baseline = baseline,
+            Description = "a field to change",
+            Deadline = DateTimeOffset.UtcNow.AddHours(2),
+            ParkedAt = DateTimeOffset.UtcNow,
+        };
+
+        return await _harness.SeedRunAsync(
+            Guid.NewGuid(), entry, [step], shape: r => r.ContentType = type, tenant: tenant);
+    }
+
+    private async Task SeedTenantEntryAsync(string? tenant, string type, Guid entry, string stage)
+    {
+        await using var session = tenant is null ? _harness.Store.LightweightSession() : _harness.Store.LightweightSession(tenant);
+        session.Store(new ContentTypeDefinition { Id = Guid.NewGuid(), Name = type, DisplayName = type, Fields = [Text(Stage)] });
+        session.Store(new Content { Id = entry, ContentType = type, Status = ContentStatus.Published, Data = new() { [Stage] = stage } });
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private static WorkflowContext Context(string field, Content subject, string type, Guid entry, Guid? runAs, string? equals = null)
+    {
+        var parameters = new Dictionary<string, string>
+        {
+            ["Until"] = "EntryField", ["Field"] = field, ["Target"] = entry.ToString(), ["ContentType"] = type,
+        };
+        if (equals is not null)
+        {
+            parameters["Equals"] = equals;
+        }
+
+        return new WorkflowContext { Parameters = parameters, Content = subject, TriggerEvent = WorkflowEvents.Published, RunAs = runAs };
+    }
+
+    private async Task<Guid> StoreUserAsync(params Guid[] roleIds)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var id = Guid.NewGuid();
+        session.Store(new User { Id = id, Username = $"field-{id:n}", Email = $"field-{id:n}@example.com", RoleIds = [.. roleIds] });
+        await session.SaveChangesAsync(Ct);
+        return id;
+    }
+
+    /// <summary>What saving a wait on this field of the type needs that the user does not hold.</summary>
+    private async Task<List<string>> MissingAsync(Guid author, string type, string field)
+    {
+        var workflow = new WorkflowDefinition
+        {
+            Name = $"pay-{Guid.NewGuid():N}"[..16],
+            TriggerContentType = type,
+            TriggerEvent = WorkflowEvents.Created,
+            Actions = [new WorkflowAction { Type = "Wait", Parameters = FieldWait(field) }],
+        };
+
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", author.ToString())], "test"));
+        return await WorkflowSaveRights.MissingAsync(
+            sp.GetRequiredService<IDocumentSession>(), sp.GetRequiredService<IPermissionResolver>(),
+            sp.GetRequiredService<IWorkflowPluginRegistry>(), principal, workflow, Ct,
+            sp.GetRequiredService<ISensitivityService>());
+    }
+
+    private static WorkflowDefinition WaitWorkflow(Dictionary<string, string> parameters) => new()
+    {
+        Name = $"wait-{Guid.NewGuid():N}"[..20],
+        TriggerContentType = "ticket",
+        TriggerEvent = WorkflowEvents.Created,
+        Actions = [new WorkflowAction { Type = "Wait", Parameters = parameters }],
+    };
+
+    private async Task<List<string>> ErrorsAsync(WorkflowDefinition workflow)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IWorkflowSchemaValidator>().ValidateAsync(workflow, Ct);
+        return [.. result.Errors.Select(e => $"{e.Field}: {e.Message}")];
+    }
+
+    /// <summary>Moves the stored deadline of the run's parked step into the past.</summary>
+    private async Task ExpireAsync(Guid runId)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var run = await session.LoadAsync<WorkflowRun>(runId, Ct);
+        var wait = run!.Actions.Single(a => a.Status == AttemptStatus.Parked).Wait!;
+
+        wait.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+        run.Recompute();
+        session.Update(run);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private async Task<bool> AnyDueAsync(Guid runId)
+    {
+        await using var session = _harness.Store.QuerySession();
+        return await session.Query<WorkflowRun>()
+            .Where(WorkflowExecutors.DueFor(WorkflowExecutors.BuiltIn, DateTimeOffset.UtcNow))
+            .Where(r => r.Id == runId)
+            .AnyAsync(Ct);
+    }
+
+    private async Task<int> ParkedCountAsync()
+    {
+        await using var session = _harness.Store.QuerySession();
+        return await session.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked, Ct);
+    }
+
+    private sealed class ProbeModule(string name) : IBarakoModule
+    {
+        public string Name { get; } = name;
+        public string Version => "1.0.0";
+        public void ConfigureServices(IServiceCollection services, IConfiguration configuration) { }
+    }
+
+    /// <summary>A wait trigger written the way a module would, that asks to keep a baseline of the length a parameter names.</summary>
+    private sealed class BaselineTrigger : IWorkflowWaitTrigger
+    {
+        public string Kind => "ignored, the registry names it";
+
+        public Task<WorkflowWaitTarget> OpenAsync(WorkflowContext context, CancellationToken ct) =>
+            Task.FromResult(WorkflowWaitTarget.Of($"probe-{Guid.NewGuid():N}", "a probe to finish") with
+            {
+                Baseline = new string('b', int.Parse(context.Parameters["Length"], System.Globalization.CultureInfo.InvariantCulture)),
+            });
+
+        public Task<bool> IsMetAsync(WorkflowWait wait, CancellationToken ct) => Task.FromResult(false);
+    }
+}

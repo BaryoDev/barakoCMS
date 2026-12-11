@@ -20,6 +20,8 @@ namespace BarakoCMS.Tests.Features.Workflows;
 /// </remarks>
 public class WorkflowFieldWaitProjectionTests
 {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
     private readonly IServiceProvider _services = Substitute.For<IServiceProvider>();
     private readonly IDocumentOperations _ops = Substitute.For<IDocumentOperations>();
     private readonly IWorkflowRunQueue _queue = Substitute.For<IWorkflowRunQueue>();
@@ -64,7 +66,7 @@ public class WorkflowFieldWaitProjectionTests
 
         await _waits.Received(1).SignalAsync(
             EntryFieldWaitTrigger.KindName, EntryFieldWaitTrigger.KeyOf(_contentId), null, Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>());
-        await _queue.DidNotReceiveWithAnyArgs().EnqueueAsync(default!, default!, default, default);
+        await _queue.DidNotReceiveWithAnyArgs().EnqueueAsync(default!, default!, default, Ct);
         _ops.ReceivedCalls().Should().BeEmpty("a job's change records no missed trigger and loads nothing to queue");
     }
 
@@ -77,8 +79,8 @@ public class WorkflowFieldWaitProjectionTests
         await projection.Project(Updated(scratch), _ops, CancellationToken.None);
         await projection.Project(Changed(scratch), _ops, CancellationToken.None);
 
-        await _waits.DidNotReceiveWithAnyArgs().SignalAsync(default!, default!, default, default, default);
-        await _queue.DidNotReceiveWithAnyArgs().EnqueueAsync(default!, default!, default, default);
+        await _waits.DidNotReceiveWithAnyArgs().SignalAsync(default!, default!, default, default, Ct);
+        await _queue.DidNotReceiveWithAnyArgs().EnqueueAsync(default!, default!, default, Ct);
     }
 
     /// <summary>
