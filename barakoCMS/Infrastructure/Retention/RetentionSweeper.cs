@@ -142,8 +142,29 @@ internal static class RetentionSweeper
         if (result.LockTimedOut)
         {
             logger.LogWarning(
-                "The {Label} retention sweep could not lock the table for a drop within {Seconds}s; the next pass tries again",
-                label, (int)PartitionDropper.LockTimeout.TotalSeconds);
+                "The {Label} retention sweep could not detach and drop a partition within {Lock}s for the lock or {Statement}s for the statement; "
+                + "the partition stays and the next pass tries again",
+                label, (int)PartitionDropper.LockTimeout.TotalSeconds, (int)PartitionDropper.DropStatementTimeout.TotalSeconds);
+        }
+
+        if (result.Unknown > 0)
+        {
+            logger.LogWarning(
+                "The {Label} table has {Count} partition(s) that are not day partitions this sweep made, or a DEFAULT partition under another name. "
+                + "They are never dropped, and their expired rows are deleted by row",
+                label, result.Unknown);
+        }
+
+        if (result.Orphaned is { Count: > 0 } orphaned)
+        {
+            logger.LogWarning(
+                "The {Label} retention sweep detached {Names} but could not drop it; nothing reads it, drop it by hand",
+                label, string.Join(", ", orphaned));
+        }
+
+        if (result.Failure is not null)
+        {
+            logger.LogError(result.Failure, "The {Label} retention sweep failed while dropping partitions; the row delete goes on", label);
         }
 
         if (result.Interrupted > 0)
