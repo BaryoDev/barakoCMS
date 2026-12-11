@@ -392,27 +392,6 @@ other action. Code that compares it on an action it built and has not saved, suc
 `action.OnFailure == WorkflowFailurePolicy.Continue`, still compiles and now reads false. Read the policy
 after the save, or treat null as the default for the action's type. Stored workflows are unchanged.
 
-**A tenant handle may not start with `cfgtest-` (#1205).** 6.0 keeps that start for scratch tenants, the short
-lived tenants the host makes to run something in isolation and removes again. `POST /api/tenants`, a tenant
-import and every other place that checks a handle now refuse a handle that starts with it, with the 400 a bad
-handle already gets. A request that names such a slug in `X-Tenant`, or on a host, gets a 404 before sign in,
-whatever token it carries. Every background pass leaves the slug out. The admin contract number does not
-move again for this: the 17 that was already taken covers it. A client that creates tenants with generated
-handles should not use that start.
-
-The host also refuses to start when the registry already holds a tenant whose handle starts with
-`cfgtest-`, because it would stop working with no message. The error names up to 20 of them. Look first:
-
-```sql
-select data ->> 'Slug' from public.mt_doc_tenants where data ->> 'Slug' like 'cfgtest-%';
-```
-
-Move each one to another handle before you upgrade: export it, import it under the new handle (see
-`docs/tenant-export-import.md`), then erase the old one. A tenant that is already erased is not counted.
-An existing database also needs `migrations/6.0.0/scratch-runs.sql` (rollback in
-`rollback-scratch-runs.sql`). Four new settings, `Config:Tests:*`, all have defaults, and `docs/configuration.md`
-lists them.
-
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as
