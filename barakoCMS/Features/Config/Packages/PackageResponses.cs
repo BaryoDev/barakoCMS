@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Features.Config.Packages;
 
 /// <summary>What <c>plan</c> and <c>install</c> answer: the file's identity, and the plan the engine ran for it.</summary>
@@ -8,6 +10,13 @@ internal sealed class PackageRunResponse
 
     /// <summary>The config plan, unchanged. A refusal of the file itself is in its <c>errors</c>.</summary>
     public ConfigPlanResponse Plan { get; set; } = new();
+
+    /// <summary>
+    /// How the file differs from the version the tenant runs, for a plan of another version of the
+    /// installed package. Left out of every other answer, so those are written as they always were.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UpgradeBlock? Upgrade { get; set; }
 }
 
 internal sealed class PackageIdentity
