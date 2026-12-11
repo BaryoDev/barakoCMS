@@ -206,6 +206,30 @@ public class PackageUpgradeBaselineTests
     }
 
     [Fact]
+    public async Task A_section_the_installed_file_names_and_this_server_does_not_know_is_left_out_of_the_comparison_with_a_note()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var role = TestNames.Compact("Desk ");
+        // As if a module that owned the section was switched off since the install.
+        var installed = Pack("1.0.0", roles: new() { [role] = RoleDoc("first") });
+        installed["ghosts"] = new Dictionary<string, object> { ["boo"] = new { } };
+        await _callers.StoreInTenantAsync(tenant,
+            new TenantPackage
+            {
+                Name = "upgrade-pack", Version = "1.0.0", Title = "Blog starter", Hash = HashOf(installed),
+                CoreVersionAtInstall = "6.0.0", Sections = ["ghosts", "roles"], InstalledAt = DateTime.UtcNow, InstalledBy = "ghost",
+            },
+            new TenantPackageFile { Json = CanonicalOf(installed), Sha256 = HashOf(installed) });
+
+        var (response, body) = await PackagePlanAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        UpgradeOf(body).GetProperty("baseline").GetString().Should().Be("recorded", "the section is left out and the rest of the file is read");
+        ItemsOf(body).Should().NotBeEmpty();
+        NotesOf(body).Should().Contain(n => n.Contains("'ghosts' section, which this server does not know any more"));
+    }
+
+    [Fact]
     public async Task Two_tenants_running_one_package_name_with_different_files_are_each_planned_from_their_own()
     {
         var (_, firstClient) = await NewTenantAsync();

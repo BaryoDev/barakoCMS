@@ -124,6 +124,22 @@ public class PackageUpgradePlanTests
     }
 
     [Fact]
+    public async Task A_document_the_package_changes_and_the_tenant_already_holds_as_the_new_file_has_it_needs_no_decision()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var role = TestNames.Compact("Desk ");
+        var added = TestNames.Compact("Added ");
+        await InstallAsync(client, Pack("1.0.0", roles: new() { [role] = RoleDoc("first") }));
+        await EditRoleAsync(_callers, tenant, role, r => r.Description = "second");
+
+        var body = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second"), [added] = RoleDoc("new") }));
+
+        ItemsOf(body).Should().ContainSingle("the control: the added document is listed").Which.GetProperty("key").GetString().Should().Be(added);
+        ItemFor(body, "roles", role).Should().BeNull("the tenant edited it to what the package now says, so there is nothing to decide");
+        ChangesOf(body).Should().Equal($"roles/{added} create");
+    }
+
+    [Fact]
     public async Task A_document_the_package_adds_is_planned_as_created()
     {
         var (_, client) = await NewTenantAsync();
@@ -408,6 +424,24 @@ public class PackageUpgradePlanTests
         ChangesOf(body).Should().Contain($"workflows/{twin} destructive", "the control: the section plans the removal");
         ItemFor(body, "workflows", twin).Should().BeNull("neither file names it");
         NotesOf(body).Should().Contain(n => n.Contains($"'workflows/{twin}'") && n.Contains("neither file names"));
+    }
+
+    [Fact]
+    public async Task A_workflow_the_upgrade_changes_is_said_to_be_saved_as_the_person_who_applies_it()
+    {
+        var (tenant, client) = await NewTenantAsync();
+        var type = await WatchedTypeAsync(tenant);
+        var packaged = TestNames.Compact("packaged-");
+        var role = TestNames.Compact("Desk ");
+        await InstallAsync(client, Pack("1.0.0", roles: new() { [role] = RoleDoc("first") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+
+        var withWorkflow = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("first") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/two") }));
+        var withoutWorkflow = await PlanOkAsync(client, Pack("1.1.0", roles: new() { [role] = RoleDoc("second") }, workflows: new() { [packaged] = WorkflowDoc(type, "https://hooks.example.com/one") }));
+
+        ChangesOf(withWorkflow).Should().Contain($"workflows/{packaged} change");
+        NotesOf(withWorkflow).Should().Contain(n => n.Contains("saved as the person who applies it"));
+        ChangesOf(withoutWorkflow).Should().NotContain(c => c.StartsWith("workflows/"));
+        NotesOf(withoutWorkflow).Should().NotContain(n => n.Contains("saved as the person who applies it"), "no workflow changes, so nothing is re-saved");
     }
 
     [Fact]
