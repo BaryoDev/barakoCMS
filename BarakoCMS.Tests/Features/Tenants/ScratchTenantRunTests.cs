@@ -1,7 +1,9 @@
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -31,8 +33,11 @@ public class ScratchTenantRunTests : IAsyncLifetime
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
+    private WebApplicationFactory<Program>? _late;
+
     public async ValueTask DisposeAsync()
     {
+        _late?.Dispose();
         await ScratchSeed.ForgetAsync(Store, _slugs);
         await using var session = Store.LightweightSession();
         session.DeleteWhere<ScratchRun>(_ => true);
@@ -47,6 +52,10 @@ public class ScratchTenantRunTests : IAsyncLifetime
         cleaner.AfterBatch = afterBatch;
         return cleaner;
     }
+
+    /// <summary>A cleaner of a host that also registers <see cref="LateRowCleanup"/>, which can leave a row after the drain.</summary>
+    private ScratchCleaner LateCleaner() =>
+        ActivatorUtilities.CreateInstance<ScratchCleaner>((_late ??= LateRowCleanup.HostOf(_fixture)).Services);
 
     private ScratchTenantRun NewRun(ScratchCleaner? cleaner = null, int maxRunning = 4, int runSeconds = 60) =>
         new(Store, _fixture.Services, cleaner ?? NewCleaner(),
@@ -175,6 +184,7 @@ public class ScratchTenantRunTests : IAsyncLifetime
         var left = await ScratchSeed.TotalAsync(_fixture.Services, Store, slug!, Ct);
         left.Should().BeGreaterThan(0, "the first batch is all that was removed");
         var row = (await ScratchSeed.LedgerRowsAsync(Store, slug!, Ct)).Should().ContainSingle().Which;
+        row.State.Should().Be(ScratchRunState.Cleaning, "the run marks what it could not finish, so the janitor does not wait for the lease");
 
         // What a dead host leaves: the row still reads Running, and its lease runs out.
         await using (var session = Store.LightweightSession())
@@ -233,34 +243,48 @@ public class ScratchTenantRunTests : IAsyncLifetime
     public async Task Two_requests_that_arrive_together_do_not_both_get_the_last_place()
     {
         var run = NewRun(maxRunning: 1);
+        run.AdmitWait = TimeSpan.FromSeconds(60);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var held = 0;
+        run.WhileWaitingForLock = () => waiting.TrySetResult();
         run.BetweenCountAndWrite = async () =>
         {
             if (Interlocked.Increment(ref held) == 1)
             {
-                // The first request has counted an empty ledger and not written yet: the second one comes in now.
-                await secondDone.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+                // The first request has counted an empty ledger and not written yet, still holding the lock.
+                reached.SetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
         };
 
-        var first = run.RunAsync(RealHandle(), null, (scope, _) =>
+        var first = run.RunAsync(RealHandle(), null, async (scope, ct) =>
         {
             _slugs.Add(scope.Slug);
-            return Task.FromResult(1);
+
+            // Stays in the ledger until the second request has been answered, so the answer is the count and not the end of the run.
+            await secondDone.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            return 1;
         }, Ct);
-        await Task.Delay(500, Ct);
-        var second = await run.RunAsync(RealHandle(), null, (scope, _) =>
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var second = run.RunAsync(RealHandle(), null, (scope, _) =>
         {
             _slugs.Add(scope.Slug);
             return Task.FromResult(2);
         }, Ct);
+
+        var firstToFinish = await Task.WhenAny(waiting.Task, second);
+        firstToFinish.Should().BeSameAs(waiting.Task, "the second request is held up by the lock the first one has not given up, and has not been answered");
+        release.SetResult();
+        var answer = await second;
         secondDone.SetResult();
         var firstResult = await first;
 
         firstResult.Admission.Should().Be(ScratchAdmission.Admitted);
-        second.Admission.Should().Be(ScratchAdmission.DeploymentBusy, "the count and the write happen under one lock");
-        second.Value.Should().Be(0, "the delegate of the refused request did not run");
+        answer.Admission.Should().Be(ScratchAdmission.DeploymentBusy, "it counted the first request's row once the lock was free, long before the 60 second wait ran out");
+        answer.Value.Should().Be(0, "the delegate of the refused request did not run");
     }
 
     [Fact]
@@ -284,10 +308,82 @@ public class ScratchTenantRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_clean_up_that_ends_with_rows_left_is_incomplete_and_the_ledger_row_stays_marked_for_the_janitor()
+    {
+        var cleaner = LateCleaner();
+        string? slug = null;
+
+        var result = await NewRun(cleaner).RunAsync(RealHandle(), null, async (scope, _) =>
+        {
+            slug = await WriteAsync(scope, 2);
+            LateRowCleanup.Adds[slug] = 1;
+            return 1;
+        }, Ct);
+
+        result.Cleaned.Should().BeFalse();
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, slug!, Ct)).Should().BeGreaterThan(0, "the row put back is still there");
+        var row = (await ScratchSeed.LedgerRowsAsync(Store, slug!, Ct)).Should().ContainSingle("a clean up that is not complete keeps its ledger row").Which;
+        row.State.Should().Be(ScratchRunState.Cleaning);
+    }
+
+    [Fact]
+    public async Task The_cleaner_answers_incomplete_and_names_what_is_left_when_a_row_is_put_back()
+    {
+        var cleaner = LateCleaner();
+        var slug = ScratchTenants.NewSlug();
+        _slugs.Add(slug);
+        await ScratchSeed.WriteAsync(Store, slug, 2, Ct);
+        await ScratchSeed.LedgerAsync(Store, slug, RealHandle(), DateTimeOffset.UtcNow.AddHours(1), ScratchRunState.Running, Ct);
+        LateRowCleanup.Adds[slug] = 1;
+
+        var result = await cleaner.CleanAsync(slug, Ct);
+
+        result.Kind.Should().Be(ScratchCleanKind.Incomplete);
+        result.Remaining.Should().Contain(typeof(Content).FullName!);
+    }
+
+    private TenantDocumentWalker WalkerWithSkippedLibrary() => new(
+        Store, _fixture.Services.GetRequiredService<TenantDocumentCatalog>(),
+        _fixture.Services.GetRequiredService<barakoCMS.Modules.ModuleCatalogue>(), new SkippedModuleLibraries(["probe-library"]));
+
+    [Fact]
+    public async Task A_host_with_a_place_the_inventory_cannot_see_admits_no_run_and_writes_nothing()
+    {
+        var cleaner = ActivatorUtilities.CreateInstance<ScratchCleaner>(_fixture.Services, WalkerWithSkippedLibrary());
+        var ran = false;
+
+        var result = await NewRun(cleaner).RunAsync(RealHandle(), null, (_, _) =>
+        {
+            ran = true;
+            return Task.FromResult(1);
+        }, Ct);
+
+        result.Admission.Should().Be(ScratchAdmission.Unsupported);
+        result.Reason.Should().Contain("skipped library probe-library");
+        ran.Should().BeFalse();
+        await using var query = Store.QuerySession();
+        (await query.Query<ScratchRun>().CountAsync(Ct)).Should().Be(0, "no ledger row is written for a run that is refused");
+    }
+
+    [Fact]
+    public async Task The_cleaner_of_such_a_host_never_calls_a_clean_up_complete_so_the_ledger_row_stays()
+    {
+        var cleaner = ActivatorUtilities.CreateInstance<ScratchCleaner>(_fixture.Services, WalkerWithSkippedLibrary());
+        var slug = ScratchTenants.NewSlug();
+        _slugs.Add(slug);
+        await ScratchSeed.LedgerAsync(Store, slug, RealHandle(), DateTimeOffset.UtcNow.AddHours(1), ScratchRunState.Running, Ct);
+
+        var result = await cleaner.CleanAsync(slug, Ct);
+
+        result.Kind.Should().Be(ScratchCleanKind.Incomplete, "a recount of zero cannot be believed when a table is unknown");
+        result.Remaining.Should().Contain("skipped library probe-library");
+    }
+
+    [Fact]
     public async Task A_run_for_a_real_tenant_never_touches_that_tenants_rows_even_when_its_handle_holds_the_prefix_text()
     {
-        var real = $"acme-{ScratchTenants.Prefix}club";
-        TenantHandles.IsValidHandle(real).Should().BeTrue("the prefix is reserved at the start only");
+        var real = "acme-cfgtest-club";
+        TenantHandles.IsValidHandle(real).Should().BeTrue();
         _slugs.Add(real);
         await using (var shared = Store.LightweightSession())
         {
@@ -312,7 +408,7 @@ public class ScratchTenantRunTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("cfgtest-abc")]
+    [InlineData("cfgtest_0123456789abcdef0123")]
     [InlineData("Not A Handle")]
     [InlineData("")]
     public async Task A_run_cannot_be_started_for_a_slug_that_is_not_a_real_tenants(string real)
@@ -328,7 +424,7 @@ public class ScratchTenantRunTests : IAsyncLifetime
     public async Task The_cleaner_refuses_a_slug_that_is_not_scratch_a_slug_with_no_ledger_row_and_a_registered_tenant()
     {
         var real = RealHandle();
-        var lookalike = $"x{ScratchTenants.Prefix}{Guid.NewGuid():N}"[..30];
+        var lookalike = $"cfgtest-{Guid.NewGuid():N}"[..28];
         var unledgered = ScratchTenants.NewSlug();
         var registered = ScratchTenants.NewSlug();
         _slugs.AddRange([real, lookalike, unledgered, registered]);
@@ -357,7 +453,7 @@ public class ScratchTenantRunTests : IAsyncLifetime
         var cleaner = NewCleaner();
 
         (await cleaner.CleanAsync(real, Ct)).Kind.Should().Be(ScratchCleanKind.NotScratch, "a ledger row does not make a real tenant's slug cleanable");
-        (await cleaner.CleanAsync(lookalike, Ct)).Kind.Should().Be(ScratchCleanKind.NotScratch, "the prefix has to be at the start");
+        (await cleaner.CleanAsync(lookalike, Ct)).Kind.Should().Be(ScratchCleanKind.NotScratch, "the same text with a hyphen is a handle, not a scratch slug");
         (await cleaner.CleanAsync(unledgered, Ct)).Kind.Should().Be(ScratchCleanKind.NoLedgerRow, "no run made it");
         (await cleaner.CleanAsync(registered, Ct)).Kind.Should().Be(ScratchCleanKind.RealTenant, "a registered tenant is never cleaned");
 

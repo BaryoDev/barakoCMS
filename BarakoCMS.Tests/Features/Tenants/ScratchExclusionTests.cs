@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Events;
 using barakoCMS.Features.Public.Events;
+using barakoCMS.Features.Workflows.Callbacks.Receive;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -261,5 +262,23 @@ public class ScratchExclusionTests : IAsyncLifetime
 
         account.Should().NotBe(TenantAccount.DefaultId, "a scratch tenant has no registry row, and the lookup would fall back to the default account");
         other.Should().Be(account);
+    }
+
+    [Fact]
+    public async Task A_workflow_callback_address_that_names_a_scratch_slug_is_unknown_before_any_read_and_a_real_slug_is_looked_up()
+    {
+        var store = Substitute.For<IDocumentStore>();
+        store.QuerySession(Arg.Any<string>()).Returns(_ => throw new InvalidOperationException("a read was made"));
+        var receiver = ActivatorUtilities.CreateInstance<CallbackReceiver>(_fixture.Services, store);
+        var id = new string('a', 43);
+
+        var scratch = await receiver.ReceiveAsync(ScratchTenants.NewSlug(), id, ReadOnlyMemory<byte>.Empty, Ct);
+        var shouting = await receiver.ReceiveAsync(ScratchTenants.NewSlug().ToUpperInvariant(), id, ReadOnlyMemory<byte>.Empty, Ct);
+        store.DidNotReceive().QuerySession(Arg.Any<string>());
+        var real = async () => await receiver.ReceiveAsync("acme-cfgtest-club", id, ReadOnlyMemory<byte>.Empty, Ct);
+
+        scratch.Status.Should().Be(CallbackStatus.Unknown, "the answer an unknown tenant gets");
+        shouting.Status.Should().Be(CallbackStatus.Unknown, "the address is lowered before it is read");
+        await real.Should().ThrowAsync<InvalidOperationException>("in Single mode any other slug is read, which is what the scratch refusal comes before");
     }
 }

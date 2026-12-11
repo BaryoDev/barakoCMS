@@ -1,9 +1,12 @@
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
@@ -34,20 +37,28 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         await session.SaveChangesAsync();
     }
 
+    private WebApplicationFactory<Program>? _late;
+
     public async ValueTask DisposeAsync()
     {
+        _late?.Dispose();
         await ScratchSeed.ForgetAsync(Store, _slugs);
         await using var session = Store.LightweightSession();
         session.DeleteWhere<ScratchRun>(_ => true);
         await session.SaveChangesAsync();
     }
 
-    private ScratchTenantJanitor NewJanitor(int batch = 5, Func<string, CancellationToken, Task>? afterBatch = null)
+    private ScratchTenantJanitor NewJanitor(
+        int batch = 5, Func<string, CancellationToken, Task>? afterBatch = null, ILogger<ScratchTenantJanitor>? logger = null,
+        int stuckAfter = 5, bool late = false, ScratchCleaner? cleaner = null)
     {
-        var cleaner = ActivatorUtilities.CreateInstance<ScratchCleaner>(_fixture.Services);
+        cleaner ??= late
+            ? ActivatorUtilities.CreateInstance<ScratchCleaner>((_late ??= LateRowCleanup.HostOf(_fixture)).Services)
+            : ActivatorUtilities.CreateInstance<ScratchCleaner>(_fixture.Services);
         cleaner.AfterBatch = afterBatch;
-        return new ScratchTenantJanitor(Store, cleaner, new ScratchOptions(4, TimeSpan.FromSeconds(60), TimeSpan.FromHours(1), batch),
-            TimeProvider.System, NullLogger<ScratchTenantJanitor>.Instance);
+        return new ScratchTenantJanitor(
+            Store, cleaner, new ScratchOptions(4, TimeSpan.FromSeconds(60), TimeSpan.FromHours(1), batch, stuckAfter),
+            TimeProvider.System, logger ?? NullLogger<ScratchTenantJanitor>.Instance);
     }
 
     private async Task<string> LeftBehindAsync(DateTimeOffset lease, ScratchRunState state = ScratchRunState.Running, int scale = 2)
@@ -147,7 +158,7 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
     public async Task A_ledger_row_with_a_slug_that_is_not_scratch_is_refused_and_the_tenants_rows_are_untouched()
     {
         var real = $"real-{Guid.NewGuid():N}"[..16];
-        var lookalike = $"acme-{ScratchTenants.Prefix}{Guid.NewGuid():N}"[..30];
+        var lookalike = $"cfgtest-{Guid.NewGuid():N}"[..28];
         foreach (var slug in new[] { real, lookalike })
         {
             _slugs.Add(slug);
@@ -162,7 +173,7 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         pass.Refused.Should().Be(2);
         pass.Cleaned.Should().Be(0);
         (await ScratchSeed.TotalAsync(_fixture.Services, Store, real, Ct)).Should().Be(before[0], "a ledger row cannot make a real tenant's rows go");
-        (await ScratchSeed.TotalAsync(_fixture.Services, Store, lookalike, Ct)).Should().Be(before[1], "a prefix that is not at the start is not scratch");
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, lookalike, Ct)).Should().Be(before[1], "the same text with a hyphen is a handle, not a scratch slug");
         (await ScratchSeed.LedgerRowsAsync(Store, real, Ct)).Should().BeEmpty("the bad row is dropped so it is not read again");
     }
 
@@ -202,6 +213,71 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         pass.Cleaned.Should().Be(1);
         (await ScratchSeed.TotalAsync(_fixture.Services, Store, good, Ct)).Should().Be(0);
         (await ScratchSeed.LedgerRowsAsync(Store, bad, Ct)).Should().HaveCount(1, "the row that failed stays for the next pass");
+    }
+
+    [Fact]
+    public void The_host_under_test_runs_its_janitor_once_a_day_so_it_does_not_race_these_tests()
+    {
+        _fixture.Services.GetRequiredService<ScratchOptions>().JanitorInterval.Should().Be(TimeSpan.FromDays(1));
+        var derived = _fixture.WithSettings(new Dictionary<string, string?> { ["Delivery:Events:Enabled"] = "true" });
+        derived.Services.GetRequiredService<ScratchOptions>().JanitorInterval.Should().Be(TimeSpan.FromDays(1));
+    }
+
+    [Fact]
+    public async Task A_row_the_pass_could_not_finish_stays_marked_is_counted_and_is_finished_by_the_next_pass()
+    {
+        var slug = await LeftBehindAsync(Past);
+        LateRowCleanup.Adds[slug] = 1;
+        var janitor = NewJanitor(late: true);
+
+        var first = await janitor.PassAsync(Ct);
+        var row = (await ScratchSeed.LedgerRowsAsync(Store, slug, Ct)).Should().ContainSingle("an incomplete clean up keeps its ledger row").Which;
+        var second = await janitor.PassAsync(Ct);
+
+        first.Left.Should().Be(1);
+        first.Cleaned.Should().Be(0);
+        row.FailedPasses.Should().Be(1);
+        second.Cleaned.Should().Be(1);
+        (await ScratchSeed.TotalAsync(_fixture.Services, Store, slug, Ct)).Should().Be(0);
+        (await ScratchSeed.LedgerRowsAsync(Store, slug, Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_row_that_never_cleans_logs_its_slug_and_sources_each_pass_and_one_error_at_the_bound_and_never_a_row_s_contents()
+    {
+        var slug = await LeftBehindAsync(Past);
+        LateRowCleanup.Adds[slug] = -1;
+        var logger = new ListLogger<ScratchTenantJanitor>();
+        var janitor = NewJanitor(late: true, logger: logger, stuckAfter: 2);
+
+        for (var i = 0; i < 4; i++)
+        {
+            await janitor.PassAsync(Ct);
+        }
+
+        var entries = logger.Entries.ToList();
+        entries.Where(e => e.Level == LogLevel.Warning).Should().HaveCount(4, "every pass says what is left")
+            .And.OnlyContain(e => e.Message.Contains(slug) && e.Message.Contains(typeof(Content).FullName!));
+        entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle("one error, when the count reaches the bound, and not again")
+            .Which.Message.Should().Contain(slug).And.Contain("2 janitor passes").And.Contain(typeof(Content).FullName!);
+        entries.Should().OnlyContain(e => !e.Message.Contains("row-contents-that-must-not-be-logged"));
+        (await ScratchSeed.LedgerRowsAsync(Store, slug, Ct)).Should().ContainSingle().Which.FailedPasses.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task On_a_host_with_a_place_the_inventory_cannot_see_a_row_is_never_deleted_as_cleaned()
+    {
+        var slug = await LeftBehindAsync(Past, scale: 1);
+        var walker = new TenantDocumentWalker(
+            Store, _fixture.Services.GetRequiredService<TenantDocumentCatalog>(),
+            _fixture.Services.GetRequiredService<barakoCMS.Modules.ModuleCatalogue>(), new SkippedModuleLibraries(["probe-library"]));
+        var cleaner = ActivatorUtilities.CreateInstance<ScratchCleaner>(_fixture.Services, walker);
+
+        var pass = await NewJanitor(cleaner: cleaner).PassAsync(Ct);
+
+        pass.Left.Should().Be(1);
+        pass.Cleaned.Should().Be(0);
+        (await ScratchSeed.LedgerRowsAsync(Store, slug, Ct)).Should().HaveCount(1);
     }
 
     [Fact]

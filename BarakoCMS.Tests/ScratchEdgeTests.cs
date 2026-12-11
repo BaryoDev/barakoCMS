@@ -1,6 +1,11 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using barakoCMS.Infrastructure.Multitenancy;
+using BarakoCMS.Tests.Features.Tenants;
 using FluentAssertions;
+using Marten;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace BarakoCMS.Tests;
@@ -14,13 +19,14 @@ namespace BarakoCMS.Tests;
 /// refusal text can only come from the middleware.
 /// </remarks>
 [Collection("Integration2")]
-public class ScratchEdgeTests
+public class ScratchEdgeTests : IAsyncLifetime
 {
     private const string Probe = "/api/contents";
 
     private readonly IntegrationTestFixture _fixture;
     private readonly HttpClient _multi;
     private readonly HttpClient _single;
+    private readonly List<string> _made = [];
 
     public ScratchEdgeTests(IntegrationTestFixture fixture)
     {
@@ -28,6 +34,11 @@ public class ScratchEdgeTests
         _multi = MultiTenancyHost.For(fixture).CreateClient();
         _single = fixture.CreateClient();
     }
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync() =>
+        await ScratchSeed.ForgetAsync(_fixture.Services.GetRequiredService<IDocumentStore>(), _made);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -108,13 +119,55 @@ public class ScratchEdgeTests
     }
 
     [Fact]
-    public async Task A_slug_that_only_holds_the_prefix_text_is_not_refused_by_this_rule()
+    public async Task A_tenantless_route_is_refused_for_a_scratch_slug_too()
     {
-        var slug = $"acme-{ScratchTenants.Prefix}club";
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/meta");
+        request.Headers.Add(TenantResolutionMiddleware.TenantHeader, ScratchTenants.NewSlug());
+
+        await ShouldBeRefusedAsync(await _single.SendAsync(request, Ct), "the middleware runs before the route is picked");
+    }
+
+    [Fact]
+    public async Task A_domain_cannot_be_made_to_name_a_scratch_tenant_through_the_api()
+    {
+        var client = await _fixture.CreateClientAsync("SuperAdmin");
+        var slug = ScratchTenants.NewSlug();
+
+        var response = await client.PutAsJsonAsync($"/api/tenants/{slug}", new { name = "x", domains = new[] { $"{slug}.example.test" } }, Ct);
+
+        new[] { HttpStatusCode.BadRequest, HttpStatusCode.NotFound }.Should().Contain(response.StatusCode,
+            "a domain is written with a tenant, and a scratch slug is neither a handle nor registered");
+    }
+
+    [Fact]
+    public async Task A_handle_that_is_the_prefix_with_a_hyphen_is_served_as_it_is_on_master()
+    {
+        var slug = $"cfgtest-{Guid.NewGuid():N}"[..28];
+        ScratchTenants.IsScratch(slug).Should().BeFalse();
 
         var response = await _single.SendAsync(Get(tenant: slug), Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "in Single an unregistered slug is served, and with no token the endpoint answers 401");
         (await response.Content.ReadAsStringAsync(Ct)).Should().NotBe(TenantResolutionMiddleware.NoTenantMessage);
+    }
+
+    [Fact]
+    public async Task A_handle_that_is_the_prefix_with_a_hyphen_can_still_be_created_and_imported()
+    {
+        var platform = await _fixture.CreateClientAsync("SuperAdmin");
+        var created = $"cfgtest-{Guid.NewGuid():N}"[..28];
+        var imported = $"cfgtest-{Guid.NewGuid():N}"[..28];
+        _made.AddRange([created, imported]);
+
+        var create = await platform.PostAsJsonAsync("/api/tenants", new { handle = created, name = "Created" }, Ct);
+        var source = await TenantProfileSeed.TenantAsync(_fixture, Ct);
+        _made.Add(source);
+        var export = await platform.GetAsync($"/api/tenants/{source}/export", Ct);
+        using var bundle = JsonDocument.Parse(await export.Content.ReadAsStringAsync(Ct));
+        var import = await platform.PostAsJsonAsync("/api/tenants/import",
+            new { handle = imported, name = "Imported", bundle = bundle.RootElement.Clone() }, Ct);
+
+        create.StatusCode.Should().Be(HttpStatusCode.OK, await create.Content.ReadAsStringAsync(Ct));
+        import.StatusCode.Should().Be(HttpStatusCode.OK, await import.Content.ReadAsStringAsync(Ct));
     }
 }

@@ -6,6 +6,7 @@ using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BarakoCMS.Tests.Features.Tenants;
@@ -133,6 +134,60 @@ internal static class ScratchSeed
             perTenant.DeleteWhere<WorkflowDefinition>(_ => true);
             perTenant.DeleteWhere<ContentTypeDefinition>(_ => true);
             await perTenant.SaveChangesAsync();
+        }
+    }
+}
+
+/// <summary>
+/// A clean up step that puts a row back under the slug after every source was cleaned, so the recount finds one: the
+/// way a clean up ends with rows left and no failure. Set <see cref="Adds"/> for the slug: a positive number adds that
+/// many times, a negative one always.
+/// </summary>
+internal sealed class LateRowCleanup(IDocumentStore store) : barakoCMS.Modules.ITenantEraseCleanup
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Adds = new();
+
+    public string Name => "late row probe";
+
+    public async Task<int> CleanUpAsync(string tenantSlug, int batchSize, CancellationToken cancellationToken)
+    {
+        if (Adds.TryGetValue(tenantSlug, out var times) && times != 0)
+        {
+            if (times > 0)
+            {
+                Adds[tenantSlug] = times - 1;
+            }
+
+            await using var session = store.LightweightSession(tenantSlug);
+            session.Store(new Content { Id = Guid.NewGuid(), ContentType = "late_probe", Data = new() { ["v"] = "row-contents-that-must-not-be-logged" } });
+            await session.SaveChangesAsync(cancellationToken);
+        }
+
+        return 0;
+    }
+
+    /// <summary>A host like the fixture's with <see cref="LateRowCleanup"/> registered, so the cleaner it builds runs it last.</summary>
+    public static Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> HostOf(IntegrationTestFixture fixture) =>
+        fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            services.AddScoped<barakoCMS.Modules.ITenantEraseCleanup>(sp => new LateRowCleanup(sp.GetRequiredService<IDocumentStore>()))));
+}
+
+/// <summary>A logger that keeps what it was given, formatted, so a test can read what an operator would.</summary>
+internal sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+{
+    public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> Entries { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+    public void Log<TState>(
+        Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+        Exception? exception, Func<TState, Exception?, string> formatter)
+    {
+        lock (Entries)
+        {
+            Entries.Add((logLevel, formatter(state, exception)));
         }
     }
 }

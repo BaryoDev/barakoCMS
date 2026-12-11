@@ -20,6 +20,21 @@ public class ScratchOptionsTests
         options.RunTimeout.Should().Be(TimeSpan.FromSeconds(120));
         options.JanitorInterval.Should().Be(TimeSpan.FromSeconds(60));
         options.JanitorBatch.Should().Be(5);
+        options.StuckAfterPasses.Should().Be(5);
+    }
+
+    [Fact]
+    public void The_default_batch_is_never_below_the_cap()
+    {
+        ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "8"))).JanitorBatch.Should().Be(8);
+    }
+
+    [Fact]
+    public void A_batch_below_the_cap_is_refused_and_the_message_names_both_keys()
+    {
+        var act = () => ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "4"), (ScratchOptions.JanitorBatchKey, "3")));
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"{ScratchOptions.JanitorBatchKey} must be at least {ScratchOptions.MaxRunningKey}*");
     }
 
     [Theory]
@@ -31,6 +46,8 @@ public class ScratchOptionsTests
     [InlineData(ScratchOptions.JanitorSecondsKey, "86401")]
     [InlineData(ScratchOptions.JanitorBatchKey, "0")]
     [InlineData(ScratchOptions.JanitorBatchKey, "101")]
+    [InlineData(ScratchOptions.StuckAfterPassesKey, "0")]
+    [InlineData(ScratchOptions.StuckAfterPassesKey, "1001")]
     public void A_value_outside_its_bound_is_refused_and_the_message_names_the_key(string key, string value)
     {
         var act = () => ScratchOptions.From(Config((key, value)));
@@ -47,6 +64,8 @@ public class ScratchOptionsTests
     [InlineData(ScratchOptions.JanitorSecondsKey, "86400")]
     [InlineData(ScratchOptions.JanitorBatchKey, "1")]
     [InlineData(ScratchOptions.JanitorBatchKey, "100")]
+    [InlineData(ScratchOptions.StuckAfterPassesKey, "1")]
+    [InlineData(ScratchOptions.StuckAfterPassesKey, "1000")]
     public void A_value_on_the_bound_is_accepted(string key, string value) =>
         ((Action)(() => ScratchOptions.From(Config((key, value))))).Should().NotThrow();
 }
