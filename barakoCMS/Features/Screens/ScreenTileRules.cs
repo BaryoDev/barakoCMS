@@ -1,0 +1,104 @@
+using barakoCMS.Features.Queries.Run;
+using barakoCMS.Models;
+using Marten;
+
+namespace barakoCMS.Features.Screens;
+
+/// <summary>
+/// The lookups a dashboard's tiles need: each saved query is one of this tenant that a tile can read,
+/// and every role the dashboard is for can run it. These sentences name the query and its fields, so a
+/// save runs them only for a caller who holds <c>manage_queries</c>, which is what reads that detail.
+/// </summary>
+internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rules)
+{
+    public async Task CheckAsync(
+        List<ScreenTile> tiles, List<Role> roles, User carrier, ScreenChecked result, ScreenCheckContext context, CancellationToken ct)
+    {
+        await LoadAsync(tiles, context, ct);
+
+        var runnable = new List<(ScreenTile Tile, QueryDefinition Query)>();
+        foreach (var tile in tiles)
+        {
+            var query = context.Queries.GetValueOrDefault(tile.Query);
+            var problem = query is null ? $"no saved query '{tile.Query}' exists in this tenant." : ScreenTileFit.Problem(tile, query);
+            if (problem is not null)
+            {
+                ScreenRules.Add(result, "tiles", $"Tile '{tile.Name}': {problem}");
+            }
+            else
+            {
+                runnable.Add((tile, query!));
+            }
+        }
+
+        foreach (var (tile, query) in runnable)
+        {
+            await JudgeRolesAsync(tile, query, roles, carrier, result, context, ct);
+        }
+    }
+
+    /// <summary>Asks for the live queries a document's tiles name that no earlier check has asked about, once.</summary>
+    private async Task LoadAsync(List<ScreenTile> tiles, ScreenCheckContext context, CancellationToken ct)
+    {
+        var wanted = tiles.Select(t => t.Query).Where(q => !context.Queries.ContainsKey(q)).Distinct(StringComparer.Ordinal).ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+
+        var found = await session.Query<QueryDefinition>().Where(q => q.Slug.In(wanted) && q.DeletedAt == null).ToListAsync(ct);
+        foreach (var slug in wanted)
+        {
+            context.Queries[slug] = found.FirstOrDefault(q => string.Equals(q.Slug, slug, StringComparison.Ordinal));
+        }
+    }
+
+    private async Task JudgeRolesAsync(
+        ScreenTile tile, QueryDefinition query, List<Role> roles, User carrier, ScreenChecked result,
+        ScreenCheckContext context, CancellationToken ct)
+    {
+        foreach (var role in roles)
+        {
+            if (result.Errors.Count >= ScreenLimits.ErrorsReported)
+            {
+                return;
+            }
+
+            if (await RefusalAsync(role, query, carrier, context, ct) is { } refusal)
+            {
+                ScreenRules.Add(result, "tiles", $"Tile '{tile.Name}': the role '{role.Name}' cannot run the saved query. {refusal}");
+            }
+        }
+    }
+
+    /// <summary>Why the role cannot run the query, or null. Asked once for each role and query of a document.</summary>
+    private async Task<string?> RefusalAsync(Role role, QueryDefinition query, User carrier, ScreenCheckContext context, CancellationToken ct)
+    {
+        if (!context.Plans.TryGetValue((role.Id, query.Slug), out var refusal))
+        {
+            context.Plans[(role.Id, query.Slug)] = refusal = await PlanAsync(role, query, carrier, context, ct);
+        }
+
+        return refusal;
+    }
+
+    private async Task<string?> PlanAsync(Role role, QueryDefinition query, User carrier, ScreenCheckContext context, CancellationToken ct)
+    {
+        var (type, problem) = await rules.LookupTypeAsync(query.ContentType, context, ct);
+        if (type is null)
+        {
+            return ScreenShape.Quote(problem, 300);
+        }
+
+        // A role with no Read rule on the type makes the plan read nothing, which may still plan cleanly.
+        var reading = await rules.ReadingOfAsync(role, carrier, context, ct);
+        if (!await ScreenRules.CanReadAsync(reading, type, carrier, ct))
+        {
+            return $"The role has no Read rule on '{type.Name}', so it reads nothing there.";
+        }
+
+        var planned = await new AggregateQuery(session, reading.Resolver, reading.Judge)
+            .RunAsync(query, reading.Principal, null, null, execute: false, ct);
+        return planned.Refusal is null ? null : ScreenShape.Quote(planned.Refusal, 300);
+    }
+}

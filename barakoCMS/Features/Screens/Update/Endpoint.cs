@@ -30,6 +30,12 @@ internal sealed class Endpoint(
             return;
         }
 
+        if (await ScreenSave.LacksQueriesAsync(HttpContext, req.Kind, ct))
+        {
+            ThrowError(ScreenSave.QueriesMessage, 403);
+            return;
+        }
+
         await ScreenSave.LockAsync(session, ct);
 
         var screen = await session.Query<ScreenDefinition>().FirstOrDefaultAsync(s => s.Slug == req.Slug, ct);
