@@ -76,7 +76,7 @@ internal static class OutboundCaptureSwap
     public static void Add(IServiceCollection services)
     {
         services.TryAddScoped<IOutboundCapture>(OutboundCapture.For);
-        services.TryAddSingleton<OutboundCaptureRegistry>();
+        services.TryAddSingleton(sp => new OutboundCaptureRegistry(sp.GetService<TimeProvider>()));
         services.TryAddSingleton<RootOf>();
 
         foreach (var seam in Seams)

@@ -1447,7 +1447,26 @@ registration as it was, with the same lifetime.
 - A transient seam, such as a typed `HttpClient` registration, is wrapped like a scoped one. Asked of the root
   provider, which is never a scratch scope, or taken by a singleton, it resolves to your registration as it did
   before. A singleton that took a seam this way keeps it for good, so it is outside what a test run captures.
-- Code that sends in another way, with its own client or an SDK, is not covered. Take `IOutboundCapture`,
+- Every client the HTTP factory builds is covered: a named client, a typed client and `CreateClient()` with no
+  name, whichever module registered it. Core adds a handler in front of all of them, with
+  `ConfigureHttpClientDefaults`. For a call that belongs to a scratch run it records the method, the host, the
+  path, the headers that are not credentials and the start of the body as an item of kind `request`, answers 200
+  with an empty body, and never calls the handlers behind it, so no name is looked up and nothing connects. Any
+  other call goes through unchanged. Do not register a default handler of your own before `AddBarakoCMS` that
+  stands in front of it: the check reads the handler chain of every client name, and a scratch run is refused,
+  with the client named, when core's handler is not first.
+- The handler knows a call belongs to a scratch run from the execution context, which the run arms and the
+  workflow runner arms for each step and each failure handler of a scratch tenant. What a call does depends on
+  the run its context names. With no run named, it goes through. While the run is live, it is captured, and so
+  is a call from a timer or a loop created during the run, until the run ends. For 15 minutes after the run
+  ended, a call that still carries the run's context is refused with an `InvalidOperationException` and is not
+  sent, and the host logs one warning for the run. After that the call goes through, and the host logs one
+  warning for the run that work created during a test run kept its context and is now treated as ordinary work.
+  Work that does not flow the execution context (a thread started with `ExecutionContext.SuppressFlow`, a hosted
+  service) has no context to read and is not captured. So an action that says `SafeInConfigTest` has to await
+  everything it sends: work it starts and does not await can outlive the run and send for real once the 15
+  minutes have passed.
+- `new HttpClient()`, a socket and a vendor SDK are not covered. Take `IOutboundCapture`,
   and when `Active` is true call `Record` instead of sending. Record no credential and no API key. A run keeps
   at most `OutboundCaptureLimits.MaxItems` items and `OutboundCaptureLimits.MaxBytes` bytes of text, and
   `Truncated` says when something was cut. Every scope a run opens for its scratch tenant shares those items. The
@@ -1467,6 +1486,23 @@ registration as it was, with the same lifetime.
   the moved registration and the wrapper both track it. `Dispose` has to be safe to call again, as .NET asks.
   What you read from `IServiceCollection` after `AddBarakoCMS` for these five services is a factory, with a keyed
   copy of your registration beside it.
+
+### Saying an action or a failure handler is safe in a config test
+
+`IWorkflowAction.SafeInConfigTest` and `IWorkflowRunFailureHandler.SafeInConfigTest` are default interface
+members that answer false. In a test run, which is a run in a scratch tenant, an action that answers false is not
+run. Its step is recorded as skipped, with `SkippedInTest` true and a reason in `Error` that names the action's
+`Type`, and the steps after it go on. A step skipped in a test counts as done, so the run can still end
+Succeeded. A failure handler that answers false is not called, and core logs one line that names the handler type
+and the run. A real tenant's steps and failures reach both whatever they answer, and nothing about a real
+tenant's stored run changes. `SkippedInTest` is left out of a stored step when it is false. Adding the member
+does not move `ModuleContract.Version`, as for `HonoursIdempotencyKey`.
+
+Answer true only when everything the action or handler does stays behind what a test run captures: the email and
+SMS services, the connector sender, the file store, an `HttpClient` from `IHttpClientFactory`, the database of its
+own tenant, or `IOutboundCapture`. An action that opens a socket, builds its own `HttpClient`, calls a vendor SDK
+or starts work it does not await leaves it false. A Conditional runs a child that answers false as a step that is
+not run: the branch succeeds and its note names each child that was not run.
 
 ### A module is trusted code
 

@@ -8,6 +8,7 @@ using BarakoCMS.Diagnostics;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace BarakoCMS.Tests.Features.Capture;
@@ -301,7 +302,7 @@ public class OutboundCaptureHandlerTests
         HttpStatusCode status;
         using (ScratchRunMark.Arm(slug))
         {
-            using var response = client.Send(Post("https://sync.example.test/in", "{}"));
+            using var response = client.Send(Post("https://sync.example.test/in", "{}"), Ct);
             status = response.StatusCode;
         }
 
@@ -310,27 +311,87 @@ public class OutboundCaptureHandlerTests
         ItemsOf(provider, slug).Should().ContainSingle().Which.Fields["host"].Should().Be("sync.example.test");
     }
 
-    [Fact]
-    public async Task A_call_made_after_the_run_ended_from_a_context_that_still_holds_its_mark_reaches_the_transport_and_is_in_no_capture()
+    private static (HttpClient Client, string Slug, OutboundCaptureRegistry Registry, CaptureState State) OpenRun(ServiceProvider provider)
     {
-        var transport = new Transport();
-        await using var provider = Host(transport);
         var registry = provider.GetRequiredService<OutboundCaptureRegistry>();
         var slug = NewRun(provider);
-        var state = registry.Find(slug)!;
-        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
+        return (provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi), slug, registry, registry.Find(slug)!);
+    }
+
+    [Fact]
+    public async Task A_call_made_just_after_the_run_ended_from_a_context_that_still_holds_its_mark_is_refused_and_never_reaches_the_transport()
+    {
+        var transport = new Transport();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var provider = Host(transport, s => s.AddSingleton<TimeProvider>(clock));
+        var (client, slug, registry, state) = OpenRun(provider);
+
+        using (ScratchRunMark.Arm(slug))
+        {
+            registry.End(slug);
+            clock.Advance(OutboundCaptureHandler.EndedGrace - TimeSpan.FromTicks(1));
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(client, Post("https://real.example.test/x", "{}")));
+            refused.Message.Should().Contain("test run that has ended").And.Contain("not sent");
+            Assert.Throws<InvalidOperationException>(() => client.Send(Post("https://real.example.test/x", "{}"), Ct));
+        }
+
+        transport.Calls.Should().Be(0);
+        state.Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_call_made_after_the_grace_from_a_context_that_still_holds_the_mark_reaches_the_transport_and_is_in_no_capture()
+    {
+        var transport = new Transport();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var provider = Host(transport, s => s.AddSingleton<TimeProvider>(clock));
+        var (client, slug, registry, state) = OpenRun(provider);
 
         (HttpStatusCode Status, string Body) answer;
         using (ScratchRunMark.Arm(slug))
         {
             registry.End(slug);
+            clock.Advance(OutboundCaptureHandler.EndedGrace);
             answer = await SendAsync(client, Post("https://real.example.test/x", "{}"));
         }
 
-        answer.Should().Be((HttpStatusCode.Accepted, "real"), "a timer made during the run is a real tenant's once the run is over");
+        answer.Should().Be((HttpStatusCode.Accepted, "real"), "a timer made during the run is ordinary work once the grace has passed");
         transport.Calls.Should().Be(1);
         state.Items.Should().BeEmpty();
         registry.Find(slug).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_call_of_a_live_run_with_no_capture_to_keep_it_in_is_refused_and_never_reaches_the_transport()
+    {
+        var transport = new Transport();
+        await using var provider = Host(transport);
+        var slug = ScratchTenants.NewSlug();
+        ScratchRunMark.Open(slug);
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
+
+        using (ScratchRunMark.Arm(slug))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(client, Post("https://real.example.test/x", "{}")));
+        }
+
+        transport.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_scratch_slug_whose_run_was_never_opened_is_refused_and_never_reaches_the_transport()
+    {
+        var transport = new Transport();
+        await using var provider = Host(transport);
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientNames.ExternalApi);
+
+        using (ScratchRunMark.Arm(ScratchTenants.NewSlug()))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(client, Post("https://real.example.test/x", "{}")));
+        }
+
+        transport.Calls.Should().Be(0);
     }
 
     [Fact]

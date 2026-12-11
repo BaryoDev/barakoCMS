@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Connectors;
+using Microsoft.Extensions.Logging;
 
 namespace barakoCMS.Infrastructure.Capture;
 
@@ -16,7 +17,7 @@ namespace barakoCMS.Infrastructure.Capture;
 /// Whether a call belongs to a scratch run is read from <see cref="ScratchRunMark"/>, because a pooled handler cannot
 /// see the DI scope of the code that called it. The item is kept in the capture <see cref="OutboundCaptureRegistry"/>
 /// holds for that slug, so it counts against the same bounds as an email or a connector request. With no run open for the
-/// slug there is no capture to find, and the call goes through unchanged.
+/// slug, or for a run that has ended, there is no capture to keep it in: see <see cref="Route"/> for what the call does then.
 /// </para>
 /// <para>
 /// What is kept: the method, the host with a port that is not the default, the path, the headers, and the start of the
@@ -29,29 +30,86 @@ namespace barakoCMS.Infrastructure.Capture;
 /// Nothing is allocated, and the handlers behind it are the same, in the same order.
 /// </para>
 /// </remarks>
-internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry) : DelegatingHandler
+internal sealed class OutboundCaptureHandler(OutboundCaptureRegistry registry, ILogger<OutboundCaptureHandler> logger) : DelegatingHandler
 {
     /// <summary>The kind of item a captured request is kept as, the same as a request a connector sends.</summary>
     internal const string Kind = "request";
 
+    /// <summary>
+    /// How long after a run ended a call that still carries its mark is refused. Longer than the longest run plus whatever
+    /// it left behind that finishes on its own (a request in flight, a retry, a task the run did not await). Past it, the
+    /// work is taken to be long lived work that was created during the run, such as a timer or a refresh loop, and its
+    /// calls go through as the ordinary calls they now are.
+    /// </summary>
+    internal static readonly TimeSpan EndedGrace = TimeSpan.FromMinutes(15);
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        LiveRun() is { } state ? CaptureAsync(state, request, cancellationToken) : base.SendAsync(request, cancellationToken);
+        Route(request, out var state) switch
+        {
+            Outcome.Capture => CaptureAsync(state!, request, cancellationToken),
+            Outcome.Refuse => Task.FromException<HttpResponseMessage>(Refused()),
+            _ => base.SendAsync(request, cancellationToken),
+        };
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        LiveRun() is { } state ? Capture(state, request, cancellationToken) : base.Send(request, cancellationToken);
+        Route(request, out var state) switch
+        {
+            Outcome.Capture => Capture(state!, request, cancellationToken),
+            Outcome.Refuse => throw Refused(),
+            _ => base.Send(request, cancellationToken),
+        };
+
+    private enum Outcome
+    {
+        PassThrough,
+        Capture,
+        Refuse,
+    }
+
+    private static InvalidOperationException Refused() =>
+        new("This request was started by a test run that has ended, and it was not sent.");
 
     /// <summary>
-    /// The capture of the run this call belongs to, or null when it belongs to none. A mark whose run has ended is no
-    /// mark: a timer, a loop or a singleton's refresh task made while a run was live keeps a copy of the mark for good, and
-    /// a real tenant's request from it must go through. The slug is unique to its run and the run's capture is removed
-    /// when it ends, so a run that is gone has no capture to find.
+    /// What to do with a call, from the mark of the flow it is on and the run the mark names:
+    /// no mark, pass through; a live run with an open capture, capture; a run that ended less than <see cref="EndedGrace"/>
+    /// ago, or a live one with no capture to keep it in, refuse; a run that ended longer ago, pass through.
     /// </summary>
     /// <remarks>
-    /// What this leaves open: work a run starts and does not await can outlive it, and from then on its calls are real.
-    /// An action that says <see cref="barakoCMS.Features.Workflows.IWorkflowAction.SafeInConfigTest"/> has to
-    /// await everything it sends.
+    /// A refused call is not sent and is not kept. A call that passes through after the grace is real: work a run starts
+    /// and does not await can outlive the run and then sends for real once the grace has passed, so an action that says
+    /// <see cref="barakoCMS.Features.Workflows.IWorkflowAction.SafeInConfigTest"/> has to await everything it sends. Work
+    /// created while a run is live, a timer or a loop, has its calls captured until the run ends.
     /// </remarks>
-    private CaptureState? LiveRun() => ScratchRunMark.Slug is { } slug ? registry.Find(slug) : null;
+    private Outcome Route(HttpRequestMessage request, out CaptureState? state)
+    {
+        state = null;
+        if (ScratchRunMark.Current is not { } run)
+        {
+            return Outcome.PassThrough;
+        }
+
+        if (run.EndedAt is null && (state = registry.Find(run.Slug)) is not null)
+        {
+            return Outcome.Capture;
+        }
+
+        if (run.EndedAt is { } ended && ended != ScratchRunHandle.EndedAtUnknown && registry.Clock.GetUtcNow() - ended >= EndedGrace)
+        {
+            if (run.FirstWarning(1))
+            {
+                logger.LogWarning("Work created during test run {Slug} kept its context and is now treated as ordinary work: a request to {Host} was sent", run.Slug, request.RequestUri?.Host);
+            }
+
+            return Outcome.PassThrough;
+        }
+
+        if (run.FirstWarning(0))
+        {
+            logger.LogWarning("A request to {Host} was started by test run {Slug}, which has ended, and was not sent", request.RequestUri?.Host, run.Slug);
+        }
+
+        return Outcome.Refuse;
+    }
 
     private async Task<HttpResponseMessage> CaptureAsync(CaptureState state, HttpRequestMessage request, CancellationToken ct)
     {
