@@ -99,6 +99,18 @@ public class ScratchFileStoreSitesTests
     }
 
     [Fact]
+    public async Task Reading_many_files_for_a_response_finds_none_in_a_scratch_scope_and_the_clean_up_has_nothing_to_erase()
+    {
+        var store = Scratch();
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+
+        (await FileFieldResolver.ReadAsync(store, ids, null, Ct)).Should().BeEmpty();
+        (await FileFieldResolver.ReadAsync(store, ids, Caller(), Ct)).Should().BeEmpty();
+        store.CanEraseAll.Should().BeTrue();
+        (await store.EraseAllAsync(500, [], Ct)).Removed.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Every_read_of_the_scratch_store_finds_nothing_and_every_write_is_refused()
     {
         var store = Scratch();

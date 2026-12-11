@@ -106,6 +106,11 @@ internal sealed class ScratchTenantRun(
             throw new ArgumentException($"'{realTenant}' is not a real tenant's slug.", nameof(realTenant));
         }
 
+        if (UncapturedSeams() is { } uncaptured)
+        {
+            return new(ScratchAdmission.NotCapturing, default, false, uncaptured);
+        }
+
         if (erasure.Mode == ErasureMode.None)
         {
             return new(ScratchAdmission.Unsupported, default, false, NoErasureReason);
@@ -116,11 +121,6 @@ internal sealed class ScratchTenantRun(
         {
             return new(ScratchAdmission.Unsupported, default, false,
                 "A clean up could not be shown complete here, because a place that can hold a tenant's rows is unknown: " + string.Join("; ", unknown) + ".");
-        }
-
-        if (UncapturedSeams() is { } uncaptured)
-        {
-            return new(ScratchAdmission.NotCapturing, default, false, uncaptured);
         }
 
         var (admission, run) = await AdmitAsync(realTenant, startedBy, ct);
