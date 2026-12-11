@@ -350,6 +350,37 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         (await Open("Salary", everything)).Problem.Should().BeNull("a person who may read it can wait on it");
     }
 
+    /// <summary>
+    /// Before the step answers, it loads both users and asks the read rule of each, the actor and then the saver,
+    /// for a name the type does not declare as for a field it hides, so neither branch skips a step the other
+    /// makes. The run acts as one user here, so that user is both.
+    /// </summary>
+    [Fact]
+    public async Task The_step_asks_the_read_rule_of_the_actor_and_the_saver_for_an_undeclared_name_as_for_a_hidden_field()
+    {
+        var type = await StoreTypeAsync();
+        var entry = await CreateAsync(type);
+        var narrow = await QueryKit.ActorAsync(_harness.Store, Ct, (type, [Stage]));
+        var subject = new Content { Id = Guid.NewGuid(), ContentType = type };
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+
+        async Task<List<string>> AskedAsync(string field)
+        {
+            var sensitivity = ActivatorUtilities.CreateInstance<RecordingSensitivity>(sp);
+            var trigger = new EntryFieldWaitTrigger(
+                sp.GetRequiredService<IQuerySession>(), sp.GetRequiredService<IPermissionResolver>(), new SwappedSensitivity(sp, sensitivity));
+            (await trigger.OpenAsync(Context(field, subject, type, entry, narrow), Ct)).Problem.Should().Be(EntryFieldWaitTrigger.NotAField, field);
+            return sensitivity.Asked;
+        }
+
+        var hidden = await AskedAsync("Salary");
+        var undeclared = await AskedAsync("NotDeclared");
+
+        hidden.Should().Equal([narrow.ToString(), narrow.ToString()], "the actor and then the saver are asked");
+        undeclared.Should().Equal(hidden, "a name the type does not declare is asked about as a hidden field is");
+    }
+
     [Fact]
     public async Task A_saver_who_cannot_read_the_field_cannot_save_the_wait()
     {
@@ -2087,6 +2118,28 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture)
         public string Name { get; } = name;
         public string Version => "1.0.0";
         public void ConfigureServices(IServiceCollection services, IConfiguration configuration) { }
+    }
+
+    /// <summary>The sensitivity service, recording whom the read rule of a field is asked for.</summary>
+    private sealed class RecordingSensitivity(
+        IQuerySession session, IConfiguration configuration, TenantContext tenant, IPermissionResolver? permissions = null)
+        : SensitivityService(session, configuration, tenant, permissions), ISensitivityService
+    {
+        public List<string> Asked { get; } = [];
+
+        ValueTask<bool> ISensitivityService.MayReadFieldAsync(
+            string contentType, FieldDefinition field, Content? entry, ClaimsPrincipal user, CancellationToken ct)
+        {
+            Asked.Add(user.FindFirst("UserId")?.Value ?? "");
+            return MayReadFieldAsync(contentType, field, entry, user, ct);
+        }
+    }
+
+    /// <summary>The scope's services, with the sensitivity service given in place of its own.</summary>
+    private sealed class SwappedSensitivity(IServiceProvider inner, ISensitivityService sensitivity) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(ISensitivityService) ? sensitivity : inner.GetService(serviceType);
     }
 
     /// <summary>A wait trigger written the way a module would, that asks to keep a baseline of the length a parameter names.</summary>

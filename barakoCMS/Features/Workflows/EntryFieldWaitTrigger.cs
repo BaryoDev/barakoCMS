@@ -140,11 +140,15 @@ internal sealed partial class EntryFieldWaitTrigger(
         var saver = await SaverOfAsync(context, ct);
 
         // Not declared and not readable are one answer, by the actor or by the saver, and the read is asked
-        // before anything about the field is said, its type included. Both users are looked up whether or
-        // not the field is declared, so the answer is the same in every stored and returned field.
-        if (declared is null
-            || !await MayReadAsync(actor, target, definition!, declared, ct)
-            || !await MayReadAsync(saver, target, definition!, declared, ct))
+        // before anything about the field is said, its type included. Both users are loaded and the read rule
+        // is asked for each, in this order, before anything is decided, and for a name the type does not
+        // declare it is asked of a stand-in, so a branch skips none of these steps. What the rule itself reads
+        // still depends on the field and the user.
+        var asked = declared ?? new FieldDefinition { Name = name, DisplayName = name, Type = "string" };
+        var typeName = definition?.Name ?? target.ContentType;
+        var actorReads = await MayReadAsync(actor, target, typeName, asked, ct);
+        var saverReads = await MayReadAsync(saver, target, typeName, asked, ct);
+        if (declared is null || !actorReads || !saverReads)
         {
             return WorkflowWaitTarget.Refused(NotAField);
         }
@@ -279,8 +283,12 @@ internal sealed partial class EntryFieldWaitTrigger(
     /// Whether the user may read the field on the entry, the rule a saved query holds a run to. Nobody
     /// reads only a Public field, and a user who no longer exists reads nothing.
     /// </summary>
+    private Task<bool> MayReadAsync(
+        Guid actor, barakoCMS.Models.Content entry, ContentTypeDefinition definition, FieldDefinition field, CancellationToken ct) =>
+        MayReadAsync(actor, entry, definition.Name, field, ct);
+
     private async Task<bool> MayReadAsync(
-        Guid actor, barakoCMS.Models.Content entry, ContentTypeDefinition definition, FieldDefinition field, CancellationToken ct)
+        Guid actor, barakoCMS.Models.Content entry, string type, FieldDefinition field, CancellationToken ct)
     {
         User? user = null;
         if (actor != Guid.Empty)
@@ -293,6 +301,6 @@ internal sealed partial class EntryFieldWaitTrigger(
         }
 
         var sensitivity = services?.GetService(typeof(ISensitivityService)) as ISensitivityService;
-        return await FieldReadRule.MayReadAsync(user, FieldReadRule.PrincipalOf(user), sensitivity, definition.Name, field, entry, ct);
+        return await FieldReadRule.MayReadAsync(user, FieldReadRule.PrincipalOf(user), sensitivity, type, field, entry, ct);
     }
 }
