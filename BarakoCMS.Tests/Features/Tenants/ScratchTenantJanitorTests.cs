@@ -294,6 +294,21 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_missing_ledger_table_is_logged_as_an_error_once_and_then_quietly()
+    {
+        var broken = Substitute.For<IDocumentStore>();
+        broken.QuerySession().Returns(_ => throw new Npgsql.PostgresException("relation does not exist", "ERROR", "ERROR", "42P01"));
+        var logger = new ListLogger<ScratchTenantJanitor>();
+        var janitor = new ScratchTenantJanitor(broken, null!, new ScratchOptions(1, TimeSpan.FromSeconds(60), TimeSpan.FromHours(1), 5), TimeProvider.System, logger);
+
+        await janitor.TickAsync(Ct);
+        await janitor.TickAsync(Ct);
+        await janitor.TickAsync(Ct);
+
+        logger.Entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle("a table the migration has not made fails every pass the same way");
+    }
+
+    [Fact]
     public async Task The_loop_does_a_pass_at_start_and_stops_when_the_host_stops()
     {
         await LeftBehindAsync(Past);
