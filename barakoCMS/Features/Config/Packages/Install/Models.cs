@@ -41,7 +41,7 @@ internal sealed class Validator : Validator<Request>
                 .WithMessage("upgrade.expectPlan is the 64 hexadecimal characters of the token a plan returned.");
             RuleFor(r => r.Upgrade!.Resolutions).Must(d => ResolutionRules.Problem(d) is null)
                 .WithName("upgrade.resolutions")
-                .WithMessage((_, d) => "upgrade." + ResolutionRules.Problem(d));
+                .WithMessage((_, d) => ResolutionRules.Problem(d)!);
             RuleFor(r => r.Upgrade!.From.ValueKind).Must(kind => kind is JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object)
                 .WithName("upgrade.from")
                 .WithMessage("upgrade.from must be a solution package, a JSON object, or left out.");
