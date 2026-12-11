@@ -95,8 +95,9 @@ instead of rows of a content type. It has 1 to 12 tiles and up to 8 date paramet
 }
 ```
 
-- A dashboard names no `contentType`, `fields` or `actions`, and a list or form names no `tiles` or
-  `parameters`. Each is refused by name.
+- A dashboard names no `contentType`, `fields` or `actions`. Each is refused by name. A list or form sent to
+  `POST` or `PUT` with `tiles` or `parameters` is saved as it always was, and nothing of them is stored. In a
+  config document they are still refused by name (`tiles: a screen has no such property.`), as before.
 - A tile has a `name` (a slug, unique in the dashboard), a `kind`, a plain `title` and the `query` slug of a
   live saved query of this tenant. `from` and `to` name declared parameters, and replace the start and end of
   the query's `range`. A tile that binds either needs a query that has a `range`.
@@ -119,8 +120,10 @@ instead of rows of a content type. It has 1 to 12 tiles and up to 8 date paramet
 
 A dashboard needs `manage_queries` as well as `manage_screens`, on `POST` and `PUT` and in a config
 document. Without it the answer is 403 with one sentence, whatever the tiles name, so a person who manages
-screens cannot learn which saved queries exist or which fields they read. Saving or deleting a list or form,
-and deleting a dashboard, need `manage_screens` only.
+screens cannot probe, with a save, which saved queries exist or which fields they read. Saving or deleting a
+list or form, and deleting a dashboard, need `manage_screens` only. A person who manages screens can still read
+the query slugs a stored dashboard names and a `problem` sentence for each tile in the manager view (see below),
+since that view shows what is stored.
 
 ### What a save checks against the queries
 
@@ -141,7 +144,8 @@ type, a filter or a group field. A title is shown to every role on the dashboard
 may not know. A list or form has no `tiles` member.
 
 With `?all=true`, and in the answer to a save, each tile also has `query` (the slug) and, when it cannot run
-now, `problem`: one sentence that says the query is missing, deleted, returns rows, lost a measure, changed its
+now, `problem`. This is the manager view, and a holder of `manage_screens` sees it without `manage_queries`.
+`problem` is one sentence that says the query is missing, deleted, returns rows, lost a measure, changed its
 grouping or lost its range. It is worked out from the stored query, with no planning.
 
 A dashboard stored now returns its tiles' definitions and no figures. The route that returns a tile's data for
