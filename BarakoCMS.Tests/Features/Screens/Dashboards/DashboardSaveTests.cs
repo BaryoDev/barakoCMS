@@ -289,62 +289,97 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         row.Metadata.Values.Select(v => v?.ToString() ?? "").Should().NotContain(v => v.Contains(w.Totals) || v.Contains(w.ByTitle));
     }
 
+    /// <summary>A value <see cref="SendAsync"/> writes as an array of 200,000 empty objects, far past any limit.</summary>
+    private const string Huge = "huge";
+
     [Theory]
-    [InlineData("body", "tiles", "\"x\"")]
-    [InlineData("body", "tiles", "5")]
-    [InlineData("body", "tiles", "true")]
-    [InlineData("body", "tiles", "{}")]
-    [InlineData("body", "tiles", "[1]")]
-    [InlineData("body", "tiles", "[\"x\"]")]
-    [InlineData("body", "tiles", "[[]]")]
-    [InlineData("body", "tiles", "[{\"name\":5}]")]
-    [InlineData("body", "tiles", "[{\"series\":\"x\"}]")]
-    [InlineData("body", "parameters", "\"x\"")]
-    [InlineData("body", "parameters", "{}")]
-    [InlineData("body", "parameters", "[1]")]
-    [InlineData("body", "parameters", "[{\"required\":\"yes\"}]")]
-    [InlineData("body", "parameters", "[{\"choices\":[1]}]")]
-    [InlineData("query", "tiles", "x")]
-    [InlineData("query", "parameters", "x")]
+    [InlineData("body", "tiles", "\"x\"", "shape")]
+    [InlineData("body", "tiles", "5", "shape")]
+    [InlineData("body", "tiles", "true", "shape")]
+    [InlineData("body", "tiles", "{}", "shape")]
+    [InlineData("body", "tiles", "[1]", "shape")]
+    [InlineData("body", "tiles", "[\"x\"]", "shape")]
+    [InlineData("body", "tiles", "[[]]", "shape")]
+    [InlineData("body", "tiles", "[{\"name\":5}]", "shape")]
+    [InlineData("body", "tiles", "[{\"series\":\"x\"}]", "shape")]
+    [InlineData("body", "tiles", "[null]", "shape")]
+    [InlineData("body", "tiles", "null", "none")]
+    [InlineData("body", "tiles", "[]", "none")]
+    [InlineData("body", "tiles", Huge, "many")]
+    [InlineData("body", "parameters", "\"x\"", "shape")]
+    [InlineData("body", "parameters", "{}", "shape")]
+    [InlineData("body", "parameters", "[1]", "shape")]
+    [InlineData("body", "parameters", "[{\"required\":\"yes\"}]", "shape")]
+    [InlineData("body", "parameters", "[{\"choices\":[1]}]", "shape")]
+    [InlineData("body", "parameters", "[null]", "shape")]
+    [InlineData("body", "parameters", "null", "ok")]
+    [InlineData("body", "parameters", "[]", "ok")]
+    [InlineData("body", "parameters", Huge, "many")]
+    [InlineData("query", "tiles", "x", "ok")]
+    [InlineData("query", "parameters", "x", "ok")]
+    [InlineData("form", "tiles", "x", "")]
+    [InlineData("form", "parameters", "x", "")]
     public async Task A_list_or_form_with_tiles_or_parameters_of_any_shape_saves_as_master_did_and_a_dashboard_refuses_the_shape_by_name(
-        string where, string member, string value)
+        string where, string member, string value, string dashboardAnswer)
     {
         var w = await _kit.WorldAsync();
         var extra = (where, member, value);
+        var saved = 0;
         foreach (var kind in new[] { ScreenKinds.List, ScreenKinds.Form })
         {
             var (plain, carrying) = (NewSlug(), NewSlug());
             object Body(string slug) => Screen(slug, w.Type.Name, ["Title"], [w.Clerk.Name], kind: kind);
+            var plainOnly = (where, member, (string?)null);
 
-            var control = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens", Body(plain), null);
+            var control = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens", Body(plain), plainOnly);
             var created = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens", Body(carrying), extra);
-            var replacedControl = await SendAsync(w.Manager, HttpMethod.Put, $"/api/screens/{carrying}", Body(carrying), null);
+            var replacedControl = await SendAsync(w.Manager, HttpMethod.Put, $"/api/screens/{carrying}", Body(carrying), plainOnly);
             var replaced = await SendAsync(w.Manager, HttpMethod.Put, $"/api/screens/{carrying}", Body(carrying), extra);
 
-            control.Status.Should().Be(HttpStatusCode.OK, control.Text);
-            created.Status.Should().Be(HttpStatusCode.OK, $"master skipped '{member}' of any shape on a {kind}: {created.Text}");
-            created.Text.Should().Be(control.Text.Replace(plain, carrying, StringComparison.Ordinal), "the answer is the one the body without the member gets");
-            replacedControl.Status.Should().Be(HttpStatusCode.OK, replacedControl.Text);
-            replaced.Status.Should().Be(HttpStatusCode.OK, $"master skipped '{member}' of any shape on a {kind}: {replaced.Text}");
-            replaced.Text.Should().Be(replacedControl.Text);
+            if (where != "form")
+            {
+                control.Status.Should().Be(HttpStatusCode.OK, control.Text);
+                replacedControl.Status.Should().Be(HttpStatusCode.OK, replacedControl.Text);
+            }
+
+            // A form body is compared with the same form without the member, whatever the route answers to a form.
+            created.Status.Should().Be(control.Status, $"master skipped '{member}' of any shape on a {kind}: {created.Text}");
+            replaced.Status.Should().Be(replacedControl.Status, $"master skipped '{member}' of any shape on a {kind}: {replaced.Text}");
+            if (control.Status == HttpStatusCode.OK)
+            {
+                created.Text.Should().Be(control.Text.Replace(plain, carrying, StringComparison.Ordinal), "the answer is the one the body without the member gets");
+                replaced.Text.Should().Be(replacedControl.Text);
+                saved += 2;
+            }
         }
 
         var stored = await _kit.Screens.ReadAsync(w.Tenant, s => s.Query<ScreenDefinition>().ToListAsync(Ct));
-        stored.Should().HaveCount(4);
+        stored.Should().HaveCount(saved);
         stored.Should().OnlyContain(d => d.Tiles == null && d.Parameters == null, "nothing of the member is stored");
+        if (where == "form")
+        {
+            return;
+        }
 
         var dashboard = await SendAsync(w.Manager, HttpMethod.Post, "/api/screens",
             Dashboard(NewSlug(), [w.Clerk.Name], [Number("paid", w.Totals)], [Day("start")]), extra);
-        if (where == "query")
+        var refusal = dashboardAnswer switch
         {
-            dashboard.Status.Should().Be(HttpStatusCode.OK, "a query string never sets the tiles or parameters: " + dashboard.Text);
+            "shape" => member == "tiles" ? ScreenTileShape.TileShapeMessage : ScreenTileShape.ParameterShapeMessage,
+            "none" => "A dashboard needs at least one tile.",
+            "many" => member == "tiles"
+                ? $"A dashboard takes at most {ScreenLimits.TilesPerDashboard} tiles."
+                : $"A dashboard takes at most {ScreenLimits.ParametersPerDashboard} parameters.",
+            _ => null,
+        };
+        if (refusal is null)
+        {
+            dashboard.Status.Should().Be(HttpStatusCode.OK, "the dashboard's own tiles and parameters are read: " + dashboard.Text);
         }
         else
         {
             dashboard.Status.Should().Be(HttpStatusCode.BadRequest, dashboard.Text);
-            dashboard.Text.Should().Contain(member == "tiles"
-                ? "Each tile must be an object whose members have the types a tile takes."
-                : "Each parameter must be an object whose members have the types a parameter takes.");
+            dashboard.Text.Should().Contain(refusal);
         }
     }
 
@@ -395,21 +430,40 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         refused.Text.Should().Contain($"the role '{titleOnly.Name}' cannot run the saved query").And.Contain($"'Amount' is not a field this caller may use in '{invoice.Name}'");
     }
 
-    /// <summary>Sends a screen as raw JSON, with one member put into the body or the query string as the text given.</summary>
+    /// <summary>
+    /// Sends a screen as raw JSON, with one member put into the body or the query string as the text given, or as a form
+    /// with the member as one more field. A null value sends the same body or form without the member.
+    /// </summary>
     private static async Task<(HttpStatusCode Status, string Text)> SendAsync(
-        HttpClient client, HttpMethod method, string url, object body, (string Where, string Member, string Value)? extra)
+        HttpClient client, HttpMethod method, string url, object body, (string Where, string Member, string? Value)? extra)
     {
         var node = JsonSerializer.SerializeToNode(body)!.AsObject();
-        if (extra is { Where: "body" } inBody)
+        HttpContent content;
+        if (extra is { Where: "form" } form)
         {
-            node[inBody.Member] = JsonNode.Parse(inBody.Value);
+            var fields = node.Select(p => new KeyValuePair<string, string>(p.Key, p.Value is JsonValue v && v.TryGetValue<string>(out var text) ? text : p.Value?.ToJsonString() ?? "")).ToList();
+            if (form.Value is not null)
+            {
+                fields.Add(new(form.Member, form.Value));
+            }
+
+            content = new FormUrlEncodedContent(fields);
         }
-        else if (extra is { } inQuery)
+        else
         {
-            url += $"?{inQuery.Member}={Uri.EscapeDataString(inQuery.Value)}";
+            if (extra is { Where: "body", Value: { } raw } inBody)
+            {
+                node[inBody.Member] = JsonNode.Parse(raw == Huge ? "[" + string.Join(",", Enumerable.Repeat("{}", 200_000)) + "]" : raw);
+            }
+            else if (extra is { Where: "query", Value: { } text } inQuery)
+            {
+                url += $"?{inQuery.Member}={Uri.EscapeDataString(text)}";
+            }
+
+            content = new StringContent(node.ToJsonString(), Encoding.UTF8, "application/json");
         }
 
-        using var request = new HttpRequestMessage(method, url) { Content = new StringContent(node.ToJsonString(), Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(method, url) { Content = content };
         var response = await client.SendAsync(request, Ct);
         return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }

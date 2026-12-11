@@ -251,4 +251,29 @@ public class DashboardShapeTests
         names.Should().Contain("Slug", "the control: the row is written back");
         names.Should().NotContain(["Tiles", "Parameters"], "written back, the row gains no member: nulls are written by default and these two are not");
     }
+
+    [Fact]
+    public void A_route_body_reads_at_most_one_item_past_the_limit_and_no_item_past_the_byte_limit()
+    {
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        foreach (var converter in ScreenBodyListConverter.All)
+        {
+            options.Converters.Add(converter);
+        }
+
+        ScreenBody Read(string json) => System.Text.Json.JsonSerializer.Deserialize<ScreenBody>(json, options)!;
+        var many = "[" + string.Join(",", Enumerable.Repeat("{}", 200_000)) + "]";
+        var big = new string('x', ScreenLimits.BodyItemBytes);
+
+        var body = Read($$"""{"tiles":{{many}},"parameters":{{many}},"kind":"list"}""");
+        var sized = Read($$"""{"kind":"dashboard","title":"Sales","roles":["Manager"],"tiles":[{"name":"big","title":"{{big}}"},{"name":"paid","kind":"number","title":"Paid","query":"orders","measure":"total"}]}""");
+
+        body.Tiles.Should().HaveCount(ScreenLimits.TilesPerDashboard + 1, "200,000 items build one past the limit, enough to be refused as too many");
+        body.Parameters.Should().HaveCount(ScreenLimits.ParametersPerDashboard + 1);
+        body.Kind.Should().Be("list", "the member after the skipped items is still read");
+        sized.Tiles.Should().HaveCount(2);
+        sized.Tiles![0].Should().BeNull("an item past the byte limit is never built");
+        sized.Tiles[1].Name.Should().Be("paid", "the control: the small item after it is built");
+        Errors(sized).Should().Equal($"tiles: {ScreenTileShape.TileShapeMessage}");
+    }
 }
