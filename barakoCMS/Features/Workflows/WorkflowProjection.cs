@@ -13,6 +13,10 @@ namespace barakoCMS.Features.Workflows;
 
 // Partial because Marten 9's source generator emits the ApplyAsync dispatcher as an
 // override on this class; there is no runtime fallback for conventional Apply methods.
+//
+// Every handler returns at once for an event of a scratch tenant. The daemon projects after the commit, so a
+// scratch tenant's events reach it after the run has been cleaned away, and a run or a missed trigger written
+// then would be a row nobody removes.
 internal partial class WorkflowProjection : EventProjection
 {
     private readonly IServiceProvider _serviceProvider;
@@ -24,6 +28,11 @@ internal partial class WorkflowProjection : EventProjection
 
     public async Task Project(IEvent<barakoCMS.Events.ContentUpdated> e, IDocumentOperations ops, CancellationToken ct)
     {
+        if (ScratchTenants.IsScratch(e.TenantId))
+        {
+            return;
+        }
+
         using var origin = OriginOf(e);
         await ProcessEventAsync(
             barakoCMS.Models.WorkflowEvents.Updated, e.Data.Id, e.TenantId, e.Sequence, ops,
@@ -32,6 +41,11 @@ internal partial class WorkflowProjection : EventProjection
 
     public async Task Project(IEvent<barakoCMS.Events.ContentCreated> e, IDocumentOperations ops, CancellationToken ct)
     {
+        if (ScratchTenants.IsScratch(e.TenantId))
+        {
+            return;
+        }
+
         using var origin = OriginOf(e);
         await ProcessEventAsync(
             barakoCMS.Models.WorkflowEvents.Created, e.Data.Id, e.TenantId, e.Sequence, ops,
@@ -71,6 +85,11 @@ internal partial class WorkflowProjection : EventProjection
 
     public async Task Project(IEvent<barakoCMS.Events.ContentStatusChanged> e, IDocumentOperations ops, CancellationToken ct)
     {
+        if (ScratchTenants.IsScratch(e.TenantId))
+        {
+            return;
+        }
+
         using var origin = OriginOf(e);
 
         // Map a status transition to the "Published" trigger event when applicable, so workflows
@@ -173,6 +192,11 @@ internal partial class WorkflowProjection : EventProjection
     /// </remarks>
     public async Task Project(IEvent<barakoCMS.Events.ContentTransitioned> e, IDocumentOperations ops, CancellationToken ct)
     {
+        if (ScratchTenants.IsScratch(e.TenantId))
+        {
+            return;
+        }
+
         using var origin = OriginOf(e);
         await ProcessEventAsync(
             barakoCMS.Models.WorkflowEvents.ForTransition(e.Data.Transition), e.Data.Id, e.TenantId, e.Sequence, ops);

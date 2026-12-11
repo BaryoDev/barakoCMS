@@ -22,6 +22,8 @@ public sealed record RealtimeNotice(string Topic, long Sequence, Guid StreamId, 
 /// Nothing may escape. This runs inside the caller's SaveChangesAsync after the commit, and a failure
 /// here would report a write that succeeded as one that did not.
 ///
+/// A scratch tenant's commits send no notice.
+///
 /// A content topic notice goes to one group. A branch scoped type sends it to the group of the
 /// entry's branch, so a reader of another branch never hears it; an entry with no branch is sent
 /// to no one. The entry row is read after the commit for its type and branch, and the notice holds
@@ -41,6 +43,10 @@ internal sealed class RealtimeEventListener(
         var events = commit.GetEvents().ToList();
         var runs = commit.Inserted.Concat(commit.Updated).OfType<WorkflowRun>().Select(r => r.Id).Distinct().ToList();
         var tenantId = session.TenantId;
+        if (ScratchTenants.IsScratch(tenantId))
+        {
+            return Task.CompletedTask;
+        }
 
         // Inside a content batch this is a flush, not a commit. The notices go out once it commits.
         return BatchTransaction.TryDeferUntilCommit(ct => NotifyAsync(events, runs, tenantId, ct))

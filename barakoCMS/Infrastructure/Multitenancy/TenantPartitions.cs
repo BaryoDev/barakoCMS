@@ -30,6 +30,11 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 ///
 /// A tenant that is being erased, or was, is left out of every list (<see cref="IsLeftAlone"/>): a pass
 /// that visited it would claim work in it, or write into the partition after the erase removed what was there.
+///
+/// A scratch tenant (<see cref="ScratchTenants"/>) is left out of every list too, whichever way the list is
+/// read. With no <see cref="Tenant"/> row it is never in the registry, but the rows read in Single mode
+/// without enforcement name every partition that holds one, and a pass that visited a scratch partition
+/// would send what a run only meant to test.
 /// </remarks>
 internal static class TenantPartitions
 {
@@ -80,7 +85,7 @@ internal static class TenantPartitions
 
         return slugs
             .Prepend(StorageConstants.DefaultTenantId)
-            .Where(slug => !string.IsNullOrWhiteSpace(slug))
+            .Where(slug => !string.IsNullOrWhiteSpace(slug) && !ScratchTenants.IsScratch(slug))
             .Distinct(StringComparer.Ordinal)
             .ToList();
     }
@@ -99,7 +104,11 @@ internal static class TenantPartitions
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            partitions.Add(reader.GetString(0));
+            var partition = reader.GetString(0);
+            if (!ScratchTenants.IsScratch(partition))
+            {
+                partitions.Add(partition);
+            }
         }
 
         return partitions;
