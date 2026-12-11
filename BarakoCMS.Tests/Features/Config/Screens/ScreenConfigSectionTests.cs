@@ -178,6 +178,42 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_role_whose_name_the_save_route_refuses_is_exported_by_id_and_applies_back_to_nothing()
+    {
+        var w = await _kit.WorldAsync();
+        var longName = TestNames.Compact("Long") + new string('x', 100);
+        var bellName = $"{TestNames.Compact("Bell")}\u0007desk";
+        var tooLong = await _kit.NamedRoleAsync(w.Tenant, longName, w.Type.Name);
+        var withBell = await _kit.NamedRoleAsync(w.Tenant, bellName, w.Type.Name);
+        var (viaLong, viaBell, plain) = (NewSlug(), NewSlug(), NewSlug());
+        await _kit.StoreScreenAsync(w.Tenant, viaLong, w.Type.Name, ["Title"], [tooLong.Id]);
+        await _kit.StoreScreenAsync(w.Tenant, viaBell, w.Type.Name, ["Title"], [withBell.Id]);
+        await _kit.StoreScreenAsync(w.Tenant, plain, w.Type.Name, ["Title"], [w.Clerk.Id]);
+
+        var (_, byName) = await PlanAsync(w.Admin, new
+        {
+            version = 1,
+            screens = new Dictionary<string, object> { [viaLong] = Body(w.Type.Name, ["Title"], [longName]), [viaBell] = Body(w.Type.Name, ["Title"], [bellName]) },
+        });
+        var (_, export) = await ExportAsync(w.Admin, "screens");
+        var (_, plan) = await PlanAsync(w.Admin, new { version = 1, screens = export.GetProperty("screens") });
+
+        const string refused = "roles: A role is named by 1 to 100 characters with no control or format characters.";
+        Errors(byName).Should().BeEquivalentTo([$"'{viaLong}': {refused}", $"'{viaBell}': {refused}"], "the control: a document that names either role is refused");
+        string[] RolesOf(string slug) => [.. export.GetProperty("screens").GetProperty(slug).GetProperty("roles").EnumerateArray().Select(r => r.GetString()!)];
+        RolesOf(viaLong).Should().Equal([tooLong.Id.ToString()], "an apply refuses a name over 100 characters");
+        RolesOf(viaBell).Should().Equal([withBell.Id.ToString()], "an apply refuses a name with a control character");
+        RolesOf(plain).Should().Equal([w.Clerk.Name], "the control: an ordinary name is still written as a name");
+        var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
+        gaps.Should().HaveCount(2);
+        var (longQuoted, bellQuoted) = ($"'{viaLong}': the role '{longName[..100]}...' ", $"'{viaBell}': the role '{bellName.Replace('\u0007', '?')}' ");
+        gaps.Should().ContainSingle(g => g.StartsWith(longQuoted) && g.Contains("valid in this tenant only"));
+        gaps.Should().ContainSingle(g => g.StartsWith(bellQuoted) && g.Contains("valid in this tenant only"));
+        Errors(plan).Should().BeEmpty();
+        Changes(plan).Should().BeEmpty("an export applied back to the same tenant changes nothing");
+    }
+
+    [Fact]
     public async Task A_tenant_whose_only_screen_has_no_live_role_exports_an_empty_section_and_says_why()
     {
         var w = await _kit.WorldAsync();

@@ -123,8 +123,9 @@ solution package.
   the role, and nothing is written. A GUID is accepted, as the save route accepts it, but an export
   never writes one, except where the name would not find the same role when the document is applied (the
   apply trims an entry, takes one that reads as a GUID for an id, and finds the tenant's own role before a
-  platform role of the same name). That covers a platform role that shares its name with a tenant role, a
-  name with spaces at its ends, and a name that is itself a GUID. Such a role is written as its id and
+  platform role of the same name, and refuses an entry over 100 characters or with a control or format
+  character). That covers a platform role that shares its name with a tenant role, a name with spaces at its
+  ends, a name that is itself a GUID, and a name the save route refuses. Such a role is written as its id and
   a line under `gaps` says so. A platform role's id is valid on this server only, so a document that holds one
   cannot be applied to another server without editing that role. A tenant role's id is valid in this tenant
   only, so a document that holds one cannot be applied to another tenant, on this server or another, without

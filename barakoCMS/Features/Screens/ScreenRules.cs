@@ -183,11 +183,16 @@ internal sealed class ScreenRules(
     /// <summary>
     /// The role an entry of a screen's <c>roles</c> finds among the live roles a tenant reaches. The entry is
     /// trimmed, one that reads as a GUID is a role id, and any other is a name matched exactly, with the
-    /// tenant's own role ahead of a platform role of the same name. A document is applied by this, and an
+    /// tenant's own role ahead of a platform role of the same name. An entry the save route refuses on its
+    /// shape (<see cref="ScreenShape.IsPlainText"/>) finds no role; the route and a plan never get that far
+    /// with one, but an export asks about every stored role name. A document is applied by this, and an
     /// export writes a role by name only when this finds that role again.
     /// </summary>
     internal static Role? RoleFor(string entry, IEnumerable<Role> reachable)
     {
+        if (!ScreenShape.IsPlainText(entry, ScreenLimits.RoleEntryLength))
+            return null;
+
         var wanted = entry.Trim();
         return RoleReferences.IsId(wanted, out var id)
             ? reachable.FirstOrDefault(r => r.Id == id)

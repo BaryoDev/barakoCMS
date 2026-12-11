@@ -95,7 +95,8 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
     /// <summary>
     /// How a role is written in a document: by name when an apply finds this role under that name
     /// (<see cref="ScreenRules.RoleFor"/>), and otherwise by its id. That covers a role that shares its name with
-    /// another the tenant reaches, a name with spaces at its ends, and a name that reads as an id.
+    /// another the tenant reaches, a name with spaces at its ends, a name that reads as an id, and a name
+    /// the save route refuses (over 100 characters, or holding a control or format character).
     /// </summary>
     private static string WrittenAs(string id, string name, IReadOnlyCollection<Role> reachable) =>
         ScreenRules.RoleFor(name, reachable) is { } found && string.Equals(found.Id.ToString(), id, StringComparison.OrdinalIgnoreCase)
