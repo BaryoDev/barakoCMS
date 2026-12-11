@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using barakoCMS.Features.WebhookDeliveries;
 using barakoCMS.Infrastructure.Partitioning;
 using barakoCMS.Infrastructure.Retention;
@@ -169,10 +170,10 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
     public async Task A_window_one_tenant_is_still_inside_is_kept_and_a_tenant_with_a_longer_keep_loses_nothing()
     {
         await using var scratch = await NewAsync();
-        await MakeWindowsAsync(scratch, oldestAge: 40, newestAge: -1);
+        await MakeWindowsAsync(scratch, oldestAge: 33, newestAge: -1);
         TimeSpan? WindowFor(string tenant) => tenant == TenantB ? TimeSpan.FromDays(30) : SevenDays;
-        var a35 = await SeedAsync(scratch, TenantA, Now.AddDays(-35));
-        var b35 = await SeedAsync(scratch, TenantB, Now.AddDays(-35));
+        var a32 = await SeedAsync(scratch, TenantA, Now.AddDays(-32));
+        var b32 = await SeedAsync(scratch, TenantB, Now.AddDays(-32));
         var a20 = await SeedAsync(scratch, TenantA, Now.AddDays(-20));
         var b20 = await SeedAsync(scratch, TenantB, Now.AddDays(-20));
         var a12 = await SeedAsync(scratch, TenantA, Now.AddDays(-12));
@@ -185,10 +186,12 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
 
         var names = await DayPartitionsAsync(scratch.ConnectionString);
         names.Should().NotBeEmpty();
-        names.Should().NotContain(Window(35), "every tenant is past its window there").And.NotContain(Window(31));
-        names.Should().Contain(Window(30), "it ends after the longest cutoff").And.Contain(Window(20)).And.Contain(Window(12));
-        (await ExistsAsync(scratch.ConnectionString, a35)).Should().BeFalse("it left with its partition");
-        (await ExistsAsync(scratch.ConnectionString, b35)).Should().BeFalse();
+        names.Should().NotContain(Window(32), "every tenant is past its window there").And.NotContain(Window(31));
+        // Empty partitions between the two cutoffs stay: only the longest window decides which are due.
+        names.Should().Contain(Window(30), "it ends after the longest cutoff").And.Contain(Window(29)).And.Contain(Window(25))
+            .And.Contain(Window(20)).And.Contain(Window(12));
+        (await ExistsAsync(scratch.ConnectionString, a32)).Should().BeFalse("it left with its partition");
+        (await ExistsAsync(scratch.ConnectionString, b32)).Should().BeFalse();
         (await ExistsAsync(scratch.ConnectionString, b20)).Should().BeTrue("the tenant that keeps 30 days still has 10 days left");
         (await ExistsAsync(scratch.ConnectionString, b12)).Should().BeTrue();
         (await ExistsAsync(scratch.ConnectionString, b3)).Should().BeTrue();
@@ -196,7 +199,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
         (await ExistsAsync(scratch.ConnectionString, a12)).Should().BeFalse();
         (await ExistsAsync(scratch.ConnectionString, a3)).Should().BeTrue();
         result.Removed.Should().Be(2);
-        result.WindowsDropped.Should().Be(10);
+        result.WindowsDropped.Should().Be(3);
         log.Has(LogLevel.Information, "retention removed 2 row(s)").Should().BeTrue();
     }
 
@@ -331,9 +334,10 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
             $"create table other_drop.{Window(8)} partition of public.{DeliveryTable} "
             + "for values from ('2026-12-02 00:00:00+00') to ('2026-12-03 00:00:00+00')");
         var expired = await SeedAsync(scratch, TenantA, Now.AddDays(-8));
+        var log = new ListLogger();
         (await PartitionOfAsync(scratch.ConnectionString, expired)).Should().Contain("other_drop");
 
-        var result = await SweepAsync(scratch.Store, Declaration(_ => SevenDays), NullLogger.Instance, TenantA);
+        var result = await SweepAsync(scratch.Store, Declaration(_ => SevenDays), log, TenantA);
 
         result.WindowsDropped.Should().Be(4);
         (await ScalarAsync<long>(
@@ -342,6 +346,7 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
             .Should().Be(1, "the same name in another schema is not ours to drop");
         (await ExistsAsync(scratch.ConnectionString, expired)).Should().BeFalse();
         result.Removed.Should().Be(1);
+        log.Has(LogLevel.Warning, $"other_drop.{Window(8)}").Should().BeTrue("the log names the child it does not touch");
     }
 
     [Fact]
@@ -438,11 +443,15 @@ public class RetentionPartitionDropTests(IntegrationTestFixture fixture)
             await hold.ExecuteNonQueryAsync(Ct);
         }
 
+        var clock = Stopwatch.StartNew();
         var sweep = SweepAsync(scratch.Store, Declaration(_ => SevenDays), log, TenantA);
         var finished = await Task.WhenAny(sweep, Task.Delay(TimeSpan.FromSeconds(15), Ct));
+        clock.Stop();
         try
         {
             finished.Should().BeSameAs(sweep, "the drop gives up at the lock timeout instead of queueing behind the open insert");
+            clock.Elapsed.Should().BeLessThan(
+                PartitionDropper.DropStatementTimeout / 2, "the lock timeout ends the wait, not the statement timeout");
         }
         finally
         {
