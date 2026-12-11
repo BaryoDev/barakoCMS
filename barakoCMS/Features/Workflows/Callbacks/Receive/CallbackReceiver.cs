@@ -116,7 +116,10 @@ internal sealed class CallbackReceiver(
 
         // The tenant is named in the path, so the middleware never sees it. A scratch tenant is reached by nobody, and
         // in Single mode the slug would otherwise be read as a partition of its own.
-        if (ScratchTenants.IsScratch(slug)) return null;
+        if (ScratchTenants.IsScratch(slug))
+        {
+            return null;
+        }
 
         var map = await domains.GetAsync(ct);
 
