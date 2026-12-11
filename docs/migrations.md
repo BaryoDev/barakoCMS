@@ -542,14 +542,18 @@ the row delete on a table that is not partitioned leaves in place.
 
 How it is dropped. There is one path. The detach and the drop run in one transaction, so they
 happen together or not at all, and a failure rolls back and leaves the partition attached. The
-transaction takes an `ACCESS EXCLUSIVE` lock on the delivery table for the drop. It waits at most 2
-seconds for the lock (`lock_timeout`) and holds it at most 10 seconds (`statement_timeout` on each of
-its two statements), and a pass takes it for at most 10 partitions. Readers and writers of the table
-queue behind the lock while it waits and while it is held, which is normally milliseconds. The tenants
-are read before the transaction starts, so a partition that is kept takes no lock on the table.
-`DETACH PARTITION ... CONCURRENTLY` is not used: PostgreSQL refuses it on a table with a DEFAULT
-partition, which Marten makes with the table and which stays. If a timeout is hit, the pass ends with a
-warning and the next pass tries again.
+transaction takes an `ACCESS EXCLUSIVE` lock on the delivery table for the drop. Each lock it takes
+(the table, the partition and the DEFAULT partition) waits at most 2 seconds (`lock_timeout`), so the
+waiting adds up to a few seconds, and each of its two statements runs at most 10 seconds
+(`statement_timeout`). A pass takes the locks for at most 10 partitions. Readers and writers of the
+table queue behind the lock while it waits and while it is held, which is normally milliseconds. The
+tenants are read before the transaction starts, so a partition that is kept takes no lock on the
+table. `DETACH PARTITION ... CONCURRENTLY` is not used: PostgreSQL refuses it on a table with a
+DEFAULT partition, which Marten makes with the table and the sweep keeps. If a timeout is hit, the
+pass ends with a warning and the next pass tries again.
+
+A drop that passes the statement timeout is rolled back and logged, and it is tried again on the next
+pass. The partitions after it wait behind it, and the rows are still deleted by row meanwhile.
 
 A detach another session left pending (a `CONCURRENTLY` detach cancelled by hand) is not finished by
 the sweep. The pass does not touch it, counts it as a child it cannot read, so the pass is not
