@@ -395,6 +395,26 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         (await _harness.LoadRunAsync(second.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "its run began after the link was confirmed");
     }
 
+    [Fact]
+    public async Task A_mark_left_for_an_entry_that_is_gone_answers_nothing()
+    {
+        var type = "lnk-" + Guid.NewGuid().ToString("n")[..10];
+        var entry = Guid.NewGuid();
+        WorkflowRun run = null!;
+        int woken = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedParkedAsync(null, entry, type, DateTimeOffset.UtcNow.AddHours(-1));
+            await StoreMarkAsync(null, entry, Approve, DateTimeOffset.UtcNow);
+
+            woken = await SignalAsync(entry);
+        });
+
+        woken.Should().Be(0, "no entry has this id");
+        (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+    }
+
     // ---- links off ----------------------------------------------------------------------------------
 
     [Fact]
@@ -471,6 +491,9 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         asReader.Problem.Should().BeNull();
         asReader.Key.Should().Be(ActionLinkWaitTrigger.KeyOf(s.EntryId));
         asReader.Expect.Should().Be(Approve);
+
+        var lower = await OpenAsync(Context(s, Approve.ToLowerInvariant(), reader));
+        lower.Expect.Should().Be(Approve, "the wait holds the name the type declares, whatever case the step wrote");
 
         var answers = new[]
         {
