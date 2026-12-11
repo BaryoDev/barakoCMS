@@ -39,6 +39,9 @@ public class PackageAtomicityTests
     private async Task<bool> HasRoleAsync(string tenant, string role) =>
         await _callers.InTenantAsync(null, s => s.Query<Role>().AnyAsync(r => r.Name == role && r.TenantSlug == tenant, Ct));
 
+    private async Task<bool> HasFileAsync(string tenant) =>
+        await _callers.InTenantAsync(tenant, s => s.Query<TenantPackageFile>().AnyAsync(Ct));
+
     private async Task<bool> HasAuditAsync(string tenant, string action) =>
         await _callers.InTenantAsync(null, s => s.Query<AuditEvent>().AnyAsync(e => e.TenantSlug == tenant && e.Action == action, Ct));
 
@@ -59,6 +62,7 @@ public class PackageAtomicityTests
         (await HasTypeAsync(tenant, type)).Should().BeFalse("the content type is rolled back with the rest");
         (await HasRoleAsync(tenant, role)).Should().BeFalse("the role is rolled back with the rest");
         (await InstalledAsync(client)).Should().BeNull();
+        (await HasFileAsync(tenant)).Should().BeFalse("the file is kept in the install's transaction, so a refused install keeps none");
         (await HasAuditAsync(tenant, "package.installed")).Should().BeFalse();
     }
 
@@ -80,6 +84,7 @@ public class PackageAtomicityTests
         (await HasTypeAsync(failing, type)).Should().BeFalse("the content type was staged and applied before the late failure, and is rolled back");
         (await HasRoleAsync(failing, role)).Should().BeFalse();
         (await InstalledAsync(client)).Should().BeNull();
+        (await HasFileAsync(failing)).Should().BeFalse();
         (await HasAuditAsync(failing, "package.installed")).Should().BeFalse();
 
         // The control: the same host installs a package that does not name the failing section.
@@ -124,6 +129,7 @@ public class PackageAtomicityTests
         (await HasRoleAsync(tenant, role)).Should().BeFalse();
         var stored = await _callers.InTenantAsync(tenant, s => s.LoadAsync<TenantPackage>(TenantPackage.SingletonId, Ct));
         stored!.Name.Should().Be("other-package", "the record that won the race is the one that stays");
+        (await HasFileAsync(tenant)).Should().BeFalse("the file was written in the transaction the lost race rolled back");
         (await HasAuditAsync(tenant, "package.installed")).Should().BeFalse();
     }
 
