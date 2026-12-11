@@ -121,13 +121,22 @@ solution package.
 - `roles` holds role names, never ids. An export writes names, and an apply finds each role among the
   tenant's own roles and then the platform roles. A role the tenant does not have is an error that names
   the role, and nothing is written. A GUID is accepted, as the save route accepts it, but an export
-  never writes one. A screen with no role cannot exist, so a screen whose roles are all deleted is left
-  out of an export and named under `gaps`. One with some roles deleted is exported with the rest.
+  never writes one, except where a name would not find the same role: a tenant role and a platform role may
+  share a name, an apply finds the tenant's own first, so the platform role is written as its id and a line
+  under `gaps` says so. A screen with no role cannot exist, so a screen whose roles are all deleted is
+  not exported and is named under `gaps`. Because it is not in the export, a document that carries the
+  export back plans the screen's deletion, which an apply makes only with `allowDestructive` (without it the
+  answer is 409 and the screen stays). A package upgrade shows it in its notes as a change neither file
+  names, "delete screen 'x'", and it needs the same consent. A screen with some roles deleted is
+  exported with the rest.
 - The section is checked by the code the save route uses, so a screen the route refuses is refused by
   a plan with the same words, in the form `'front-desk': roles: No role 'Receptionist' exists in this tenant.`
   Every screen in the document is checked on every plan and apply, up to 100 of them, whether or not it
-  differs from the stored one. A document with more than 100 screens is refused before any is read.
-  At most 100 errors are listed.
+  differs from the stored one. The type, role and workflow lookups and what each role may read are asked
+  once per document, not once per screen. A document with more than 100 screens is refused before any is
+  read. A plan lists 100 errors at most, then up to two more lines that count the errors and the screens
+  left out. A plan answers 200 and carries a screen's errors, and a refusal for a service principal key, in
+  the `screens` section of its answer; an apply answers 400 or 403 for the same.
 - The section runs after `contentTypes`, `roles`, `permissionRules` and `workflows`, so a screen may
   name a type, a role, a rule and a workflow the same document creates.
 - A document that holds a screen is judged for a signed-in person, as a save is, so a service
@@ -140,7 +149,9 @@ solution package.
   sent with `allowDestructive`, and a plan without it answers 409. A document that does not have the
   section leaves every screen alone. An export has the section only when the tenant holds a screen.
 - An apply writes `screen.created`, `screen.updated` and `screen.deleted` entries to the audit log, as
-  the routes do, and holds the same per tenant lock a save holds.
+  the routes do, and takes the per tenant lock a save takes before it writes, which it holds until the
+  run ends. A plan that finds an error, or has nothing to write, does not take it. The engine runs a plan
+  that has changes as a write it rolls back, so that plan takes the lock too.
 - A seed file skips the section and says so, since it has no person to judge the roles against. Apply
   it afterwards with `POST /api/config/apply`.
 - A solution package may carry `screens`. Its upgrade key is `screens/<slug>`, and the section

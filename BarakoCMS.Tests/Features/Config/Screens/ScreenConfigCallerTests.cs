@@ -64,9 +64,12 @@ public class ScreenConfigCallerTests(IntegrationTestFixture fixture)
         var (applyRefused, _) = await ApplyAsync(bot, removesAll);
         var (applyRemove, applyRemoveBody) = await ApplyAsync(bot, removesAll, allowDestructive: true);
 
-        planKeep.StatusCode.Should().Be(HttpStatusCode.Forbidden, planKeepBody.ToString());
+        planKeep.StatusCode.Should().Be(HttpStatusCode.OK, "a plan answers 200 and carries a section's refusal in the section");
         Lines(planKeepBody, "refusals").Should().Equal([ScreenSave.PersonOnlyMessage], "a document that holds a screen is judged for a person, whether or not it changes anything");
-        planAdd.StatusCode.Should().Be(HttpStatusCode.Forbidden, planAddBody.ToString());
+        planAdd.StatusCode.Should().Be(HttpStatusCode.OK, planAddBody.ToString());
+        Lines(planAddBody, "refusals").Should().Equal([ScreenSave.PersonOnlyMessage]);
+        Changes(planAddBody).Should().BeEmpty("a refused plan names no screen");
+        planAddBody.ToString().Should().NotContain(kept).And.NotContain("A screen");
         applyAdd.StatusCode.Should().Be(HttpStatusCode.Forbidden, applyAddBody.ToString());
         planRemove.StatusCode.Should().Be(HttpStatusCode.OK, planRemoveBody.ToString());
         Changes(planRemoveBody).Should().Equal([$"screens/{kept} destructive"], "the control: the same key holder plans a removal");

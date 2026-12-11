@@ -26,8 +26,40 @@ public partial class ScreenConfigRouteParityTests(IntegrationTestFixture fixture
         "unknown-kind", "module-kind", "no-fields", "51-fields", "repeated-field", "no-roles", "21-roles", "unknown-type",
         "field-not-on-type", "field-a-role-cannot-read", "role-without-read-rule", "role-that-does-not-exist",
         "missing-transition", "missing-workflow", "repeated-workflow", "workflow-of-another-type",
-        "bad-slug", "long-title", "negative-order",
+        "bad-slug", "long-title", "negative-order", "empty-title", "content-type-pattern", "field-name-pattern", "field-label",
+        "11-actions", "action-name", "repeated-action", "action-label", "action-kind", "action-target", "role-entry-length",
+        "transition-without-lifecycle", "25-unknown-fields",
     ];
+
+    /// <summary>The cases that change one property of the good screen, with the value that breaks the rule.</summary>
+    private static readonly Dictionary<string, (string Key, object Value)> Breaks = new()
+    {
+        ["unknown-kind"] = ("kind", "grid"),
+        ["module-kind"] = ("kind", "detail"),
+        ["no-fields"] = ("fields", Array.Empty<object>()),
+        ["51-fields"] = ("fields", Enumerable.Range(0, 51).Select(i => new { name = $"F{i}" }).ToArray()),
+        ["repeated-field"] = ("fields", new[] { new { name = "Title" }, new { name = "title" } }),
+        ["no-roles"] = ("roles", Array.Empty<string>()),
+        ["21-roles"] = ("roles", Enumerable.Range(0, 21).Select(i => $"Role {i}").ToArray()),
+        ["unknown-type"] = ("contentType", "ghost-type"),
+        ["field-not-on-type"] = ("fields", new[] { new { name = "Title" }, new { name = "Nope" } }),
+        ["role-that-does-not-exist"] = ("roles", new[] { "No such role" }),
+        ["long-title"] = ("title", new string('x', 1000)),
+        ["negative-order"] = ("order", -1),
+        ["empty-title"] = ("title", "   "),
+        ["content-type-pattern"] = ("contentType", "bad type!"),
+        ["field-name-pattern"] = ("fields", new[] { new { name = "1bad" } }),
+        ["field-label"] = ("fields", new[] { new { name = "Title", label = new string('x', 1000) } }),
+        ["11-actions"] = ("actions", Enumerable.Range(0, 11).Select(i => ScreenKit.Action($"a{i}", "workflow", "x")).ToArray()),
+        ["action-name"] = ("actions", new[] { ScreenKit.Action("Bad Name", "workflow", "x") }),
+        ["repeated-action"] = ("actions", new[] { ScreenKit.Action("go", "workflow", "x"), ScreenKit.Action("go", "workflow", "x") }),
+        ["action-label"] = ("actions", new[] { new { name = "go", label = new string('x', 1000), kind = "workflow", target = "x" } }),
+        ["action-kind"] = ("actions", new[] { ScreenKit.Action("go", "dance", "x") }),
+        ["action-target"] = ("actions", new[] { ScreenKit.Action("go", "workflow", new string('x', 200)) }),
+        ["role-entry-length"] = ("roles", new[] { new string('r', 150) }),
+        ["transition-without-lifecycle"] = ("actions", new[] { ScreenKit.Action("go", "transition", "Approve") }),
+        ["25-unknown-fields"] = ("fields", Enumerable.Range(0, 25).Select(i => new { name = $"Nope{i}" }).ToArray()),
+    };
 
     private sealed record Case(Dictionary<string, object?> Bad, Dictionary<string, object?> Good, string? BadSlug = null);
 
@@ -41,21 +73,14 @@ public partial class ScreenConfigRouteParityTests(IntegrationTestFixture fixture
             return body;
         }
 
+        if (Breaks.TryGetValue(name, out var broken))
+        {
+            return new(With(broken.Key, broken.Value), Good());
+        }
+
         switch (name)
         {
-            case "unknown-kind": return new(With("kind", "grid"), Good());
-            case "module-kind": return new(With("kind", "detail"), Good());
-            case "no-fields": return new(With("fields", Array.Empty<object>()), Good());
-            case "51-fields": return new(With("fields", Enumerable.Range(0, 51).Select(i => new { name = $"F{i}" }).ToArray()), Good());
-            case "repeated-field": return new(With("fields", new[] { new { name = "Title" }, new { name = "title" } }), Good());
-            case "no-roles": return new(With("roles", Array.Empty<string>()), Good());
-            case "21-roles": return new(With("roles", Enumerable.Range(0, 21).Select(i => $"Role {i}").ToArray()), Good());
-            case "unknown-type": return new(With("contentType", "ghost-type"), Good());
-            case "field-not-on-type": return new(With("fields", new[] { new { name = "Title" }, new { name = "Nope" } }), Good());
-            case "role-that-does-not-exist": return new(With("roles", new[] { "No such role" }), Good());
             case "bad-slug": return new(Good(), Good(), "Bad Slug!");
-            case "long-title": return new(With("title", new string('x', 1000)), Good());
-            case "negative-order": return new(With("order", -1), Good());
             case "field-a-role-cannot-read":
             {
                 var narrow = await _kit.Screens.RoleAsync(w.Tenant, [ScreenKit.Reads(w.Type.Name, "Title")]);
@@ -138,7 +163,8 @@ public partial class ScreenConfigRouteParityTests(IntegrationTestFixture fixture
         var (planned, plan) = await PlanAsync(w.Admin, new { version = 1, screens = new Dictionary<string, object> { [badSlug] = screen.Bad } });
 
         route.StatusCode.Should().Be(HttpStatusCode.BadRequest, routeBody.ToString());
-        planned.StatusCode.Should().Be(HttpStatusCode.BadRequest, plan.ToString());
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, "a plan answers 200 and names a section's errors in the section");
+        Sections(plan).Should().Contain("screens", "the plan looked at screens");
         var onRoute = RouteErrors(routeBody);
         onRoute.Should().NotBeEmpty();
         PlanErrors(plan, badSlug).Should().BeEquivalentTo(onRoute, "the plan says what the route says, word for word");
@@ -148,6 +174,7 @@ public partial class ScreenConfigRouteParityTests(IntegrationTestFixture fixture
 
         saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Ct));
         control.StatusCode.Should().Be(HttpStatusCode.OK, controlPlan.ToString());
+        Sections(controlPlan).Should().Contain("screens", "the plan looked at screens");
         Errors(controlPlan).Should().BeEmpty("the control: with the one thing put right, the plan takes the screen");
     }
 

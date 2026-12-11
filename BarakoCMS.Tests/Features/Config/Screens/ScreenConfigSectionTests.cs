@@ -111,6 +111,43 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         Changes(plan).Should().Equal([$"screens/{orphan} destructive"], "a role that is gone is never a difference, and the screen the export left out is the document's removal");
         seen.Should().Equal(alive);
         all.Should().BeEquivalentTo([alive, orphan], "a screen with only deleted roles is invisible to members, and a manager still sees it");
+
+        // The export leaves the orphan out, so applying it back plans its removal, and that needs consent.
+        var back = new { version = 1, screens = export.GetProperty("screens") };
+        var (blocked, blockedBody) = await ApplyAsync(w.Admin, back);
+        var keptWithoutConsent = await _kit.StoredAsync(w.Tenant);
+        var (allowed, allowedBody) = await ApplyAsync(w.Admin, back, allowDestructive: true);
+
+        blocked.StatusCode.Should().Be(HttpStatusCode.Conflict, blockedBody.ToString());
+        keptWithoutConsent.Select(x => x.Slug).Should().BeEquivalentTo([alive, orphan], "nothing is deleted without allowDestructive");
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK, allowedBody.ToString());
+        (await _kit.StoredAsync(w.Tenant)).Select(x => x.Slug).Should().Equal(alive);
+    }
+
+    [Fact]
+    public async Task A_role_that_shares_its_name_with_a_platform_role_is_exported_by_id_and_applies_back_to_nothing()
+    {
+        var w = await _kit.WorldAsync();
+        var name = TestNames.Compact("Editor ");
+        var own = await _kit.NamedRoleAsync(w.Tenant, name, w.Type.Name);
+        var platform = new Role { Id = Guid.NewGuid(), Name = name, IsPlatform = true, Permissions = [ScreenKit.Reads(w.Type.Name)] };
+        await _kit.Callers.StoreInTenantAsync(null, platform);
+        var (viaPlatform, viaOwn, plain) = (NewSlug(), NewSlug(), NewSlug());
+        await _kit.StoreScreenAsync(w.Tenant, viaPlatform, w.Type.Name, ["Title"], [platform.Id]);
+        await _kit.StoreScreenAsync(w.Tenant, viaOwn, w.Type.Name, ["Title"], [own.Id]);
+        await _kit.StoreScreenAsync(w.Tenant, plain, w.Type.Name, ["Title"], [w.Clerk.Id]);
+
+        var (_, export) = await ExportAsync(w.Admin, "screens");
+        var (_, plan) = await PlanAsync(w.Admin, new { version = 1, screens = export.GetProperty("screens") });
+
+        string[] RolesOf(string slug) => [.. export.GetProperty("screens").GetProperty(slug).GetProperty("roles").EnumerateArray().Select(r => r.GetString()!)];
+        RolesOf(viaPlatform).Should().Equal(platform.Id.ToString(), "the name would resolve to the tenant's own role, so the platform role is written as its id");
+        RolesOf(viaOwn).Should().Equal(name);
+        RolesOf(plain).Should().Equal(w.Clerk.Name);
+        var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
+        gaps.Should().ContainSingle().Which.Should().StartWith($"'{viaPlatform}':").And.Contain("shares its name");
+        Errors(plan).Should().BeEmpty();
+        Changes(plan).Should().BeEmpty("an export applied back to the same tenant changes nothing, for the platform role and for the tenant's own");
     }
 
     [Fact]
