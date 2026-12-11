@@ -155,7 +155,7 @@ internal static class RetentionSweeper
         if (result.Remaining > 0)
         {
             logger.LogInformation(
-                "{Label} retention has {Count} more partition(s) to drop, past the limit of {Limit} a pass; the next pass drops them",
+                "{Label} retention has {Count} more partition(s) to drop, past the limit of {Limit} a pass; the next pass drops them and the row delete covers their expired rows now",
                 label, result.Remaining, PartitionDropper.MaxWindowsPerPass);
         }
     }

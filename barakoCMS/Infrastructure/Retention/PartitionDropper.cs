@@ -44,9 +44,9 @@ internal sealed record PartitionDropRequest(DateTimeOffset Cutoff, DateOnly Toda
 internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachTimeout = null)
 {
     /// <summary>
-    /// The most partitions one pass drops, oldest first. The rest wait for the next hourly pass, so a
-    /// table that has kept years of days drains over a few days and no pass holds the table's lock
-    /// again and again.
+    /// The most partitions one pass drops, oldest first. A pass that stops at it is partial: the rest
+    /// wait for the next hourly pass, and the row delete removes their expired rows in the meantime,
+    /// as it does with partitioning off. No pass holds the table's lock more than this many times.
     /// </summary>
     public const int MaxWindowsPerPass = 10;
 
@@ -98,21 +98,26 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
         }
 
         // A pending detach comes first: PostgreSQL refuses every other detach on the table until it is finished.
-        var due = (await ChildrenAsync(connection, ct))
-            .Where(c => !c.IsDefault && IsDroppable(c.Day, request))
+        var pastCutoff = (await ChildrenAsync(connection, ct))
+            .Where(c => !c.IsDefault && EndOf(c.Day) <= request.Cutoff)
+            .ToList();
+        var due = pastCutoff
+            .Where(c => IsDroppable(c.Day, request))
             .OrderByDescending(c => c.Pending).ThenBy(c => c.Day)
             .ToList();
 
         var taken = due.Take(MaxWindowsPerPass).ToList();
         var dropped = new List<string>();
-        var retained = 0;
+        var retained = pastCutoff.Count - due.Count;
         var interrupted = 0;
         var timedOut = false;
+        var leaseLost = false;
 
         foreach (var child in taken)
         {
             if (isHeld is not null && !await isHeld(ct))
             {
+                leaseLost = true;
                 break;
             }
 
@@ -127,7 +132,9 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
             }
             else if (outcome == Outcome.Interrupted)
             {
+                // PostgreSQL refuses another detach while one is pending, so the pass ends here.
                 interrupted++;
+                break;
             }
             else if (outcome == Outcome.LockTimedOut)
             {
@@ -136,7 +143,7 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
             }
         }
 
-        return new PartitionDropResult(true, dropped, retained, due.Count - taken.Count, timedOut, interrupted);
+        return new PartitionDropResult(true, dropped, retained, due.Count - taken.Count, timedOut, interrupted, leaseLost);
     }
 
     private async Task<State> ReadStateAsync(NpgsqlConnection connection, CancellationToken ct)
@@ -241,7 +248,9 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
             var how = child.Pending ? "finalize" : "concurrently";
             try
             {
-                await ExecuteAsync(connection, null, $"alter table {table.Qualified} detach partition {name} {how}", ct);
+                await ExecuteAsync(
+                    connection, null, $"alter table {table.Qualified} detach partition {name} {how}", ct,
+                    (int)_detachTimeout.TotalSeconds + 15);
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.QueryCanceled)
             {
@@ -253,8 +262,20 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
         }
         finally
         {
+            await ResetTimeoutsAsync(connection);
+        }
+    }
+
+    private static async Task ResetTimeoutsAsync(NpgsqlConnection connection)
+    {
+        try
+        {
             await ExecuteAsync(connection, null, "reset statement_timeout", CancellationToken.None);
             await ExecuteAsync(connection, null, "reset lock_timeout", CancellationToken.None);
+        }
+        catch (NpgsqlException)
+        {
+            // The connection is gone, and a new one starts with neither set.
         }
     }
 
@@ -270,9 +291,9 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
         await using (var command = new NpgsqlCommand(
             $"""
             with recursive t(tenant) as (
-                (select tenant_id from {partition} order by tenant_id limit 1)
+                select min(tenant_id) from {partition}
                 union all
-                select (select tenant_id from {partition} where tenant_id > t.tenant order by tenant_id limit 1)
+                select (select min(tenant_id) from {partition} where tenant_id > t.tenant)
                 from t where t.tenant is not null)
             select tenant from t where tenant is not null
             """, connection, transaction))
@@ -295,9 +316,9 @@ internal sealed class PartitionDropper(PartitionedTable table, TimeSpan? detachT
         ((int)_detachTimeout.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
 
     private static async Task ExecuteAsync(
-        NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, CancellationToken ct)
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, CancellationToken ct, int timeoutSeconds = 30)
     {
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = timeoutSeconds };
         await command.ExecuteNonQueryAsync(ct);
     }
 }

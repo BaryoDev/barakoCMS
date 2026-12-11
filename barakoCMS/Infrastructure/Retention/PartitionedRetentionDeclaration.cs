@@ -18,8 +18,9 @@ namespace barakoCMS.Infrastructure.Retention;
 /// rows leave with their partition, so deleting them one by one first would save nothing. The rows
 /// no partition holds, the ones in the DEFAULT partition, are still deleted by row, with the same
 /// cutoff. A tenant with a shorter window is deleted by row as before, in every partition. When the
-/// table is not partitioned, or any tenant keeps its rows forever, nothing is dropped and every
-/// tenant is deleted by row as the wrapped declaration does it.
+/// table is not partitioned, any tenant keeps its rows forever, or the drop pass was partial (see
+/// <see cref="PartitionDropResult.IsComplete"/>), every tenant is deleted by row as the wrapped
+/// declaration does it, so retention never waits on a drop that did not happen.
 /// </para>
 /// <para>
 /// <c>DueWhen</c> of the wrapped declaration has to mean exactly "the partition column is before the
@@ -65,10 +66,14 @@ internal sealed class PartitionedRetentionDeclaration<T>(
             tenant => inner.WindowOf(tenant) is { } window && window > TimeSpan.Zero ? nowUtc - window : null);
 
         var result = await dropper.RunAsync(store, request, _isHeld, ct);
-        if (result.Partitioned)
+        // Only a complete pass leaves nothing past retention behind. After a partial one (a lock that
+        // timed out, a bound reached, a detach cancelled, a partition kept, a lost lease) rows past
+        // retention sit in partitions that are still there, so the row delete runs for every tenant.
+        if (result.IsComplete)
         {
             _longestWindow = longest;
         }
+
         return result;
     }
 
