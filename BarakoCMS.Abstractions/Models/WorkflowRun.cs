@@ -203,7 +203,7 @@ public class WorkflowRun
         var undoing = Actions.Any(a => a.Compensation?.Status is CompensationStatus.Pending or CompensationStatus.Running);
         Compensation = CompensationStartedAt is null ? null
             : undoing ? RunCompensation.Compensating
-            : Actions.All(a => a.Compensation is null || a.Compensation.Status == CompensationStatus.Succeeded)
+            : Actions.All(a => a.Compensation is null || a.Compensation.Status == CompensationStatus.Succeeded || a.Compensation.WasNotRunInTest())
                 ? RunCompensation.Compensated
                 : RunCompensation.Incomplete;
 
@@ -669,6 +669,17 @@ public class CompensationState
     public DateTimeOffset? CompletedAt { get; set; }
 
     public long? DurationMs { get; set; }
+
+    /// <summary>What <see cref="Error"/> starts with when a configuration test did not run the compensation.</summary>
+    internal const string NotRunInTestPrefix = "Not run in a configuration test. ";
+
+    /// <summary>
+    /// Whether a configuration test left this compensation unrun. It is stored as NotDeclared, as no compensation was
+    /// performed, with the reason first in <see cref="Error"/>. A test run has no real effect to undo, so it does not
+    /// make the run's compensation read as incomplete.
+    /// </summary>
+    internal bool WasNotRunInTest() =>
+        Status == CompensationStatus.NotDeclared && Error is not null && Error.StartsWith(NotRunInTestPrefix, StringComparison.Ordinal);
 }
 
 /// <summary>One action of a run, and every attempt at it collapsed into its current state.</summary>

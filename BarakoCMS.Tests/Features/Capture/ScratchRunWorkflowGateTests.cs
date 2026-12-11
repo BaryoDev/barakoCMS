@@ -88,12 +88,15 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         }
     }
 
-    private sealed class EmailingHandler(IEmailService mail) : IWorkflowRunFailureHandler
+    private sealed class EmailingHandler(IEmailService mail, Calls calls) : IWorkflowRunFailureHandler
     {
         public bool SafeInConfigTest => true;
 
-        public Task OnRunFailedAsync(WorkflowRunFailure failure, CancellationToken ct) =>
-            mail.SendEmailAsync("owner@example.test", "A run failed", failure.Run.WorkflowName, ct);
+        public Task OnRunFailedAsync(WorkflowRunFailure failure, CancellationToken ct)
+        {
+            calls.Add("opted-in-handler:" + failure.Run.Id);
+            return mail.SendEmailAsync("owner@example.test", "A run failed", failure.Run.WorkflowName, ct);
+        }
     }
 
     private sealed class CountingHandler(Calls calls) : IWorkflowRunFailureHandler
@@ -112,7 +115,7 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
             ScratchSeed.WithoutJanitor(services);
             services.AddScoped<IWorkflowAction>(_ => new Probe(Safe, true, calls));
             services.AddScoped<IWorkflowAction>(_ => new Probe(Unsafe, false, calls));
-            services.AddScoped<IWorkflowRunFailureHandler, EmailingHandler>();
+            services.AddScoped<IWorkflowRunFailureHandler>(sp => new EmailingHandler(sp.GetRequiredService<IEmailService>(), calls));
             services.AddScoped<IWorkflowRunFailureHandler>(_ => new CountingHandler(calls));
             if (mail is not null)
             {
@@ -155,7 +158,10 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         }
     }
 
-    private async Task<Guid> SeedAsync(string tenant, params string[] actionTypes)
+    private Task<Guid> SeedAsync(string tenant, params string[] actionTypes) =>
+        SeedAttemptsAsync(tenant, [.. actionTypes.Select(t => new WorkflowActionAttempt { ActionType = t })]);
+
+    private async Task<Guid> SeedAttemptsAsync(string tenant, WorkflowActionAttempt[] attempts)
     {
         var contentId = Guid.NewGuid();
         var definitionId = Guid.NewGuid();
@@ -170,9 +176,11 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
             TriggeringEventSequence = 1,
             CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
         };
-        for (var i = 0; i < actionTypes.Length; i++)
+        for (var i = 0; i < attempts.Length; i++)
         {
-            run.Actions.Add(new WorkflowActionAttempt { Ordinal = i, ActionType = actionTypes[i], IdempotencyKey = $"{run.Id:N}-{i}" });
+            attempts[i].Ordinal = i;
+            attempts[i].IdempotencyKey = $"{run.Id:N}-{i}";
+            run.Actions.Add(attempts[i]);
         }
 
         run.Recompute();
@@ -293,6 +301,8 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         mail.Sent.Should().BeEmpty();
         var captured = host.Services.GetRequiredService<OutboundCaptureRegistry>().Find(slug)!.Items;
         captured.Should().ContainSingle(i => i.Kind == "email").Which.Fields["to"].Should().Be("owner@example.test");
+        calls.Seen.Should().ContainSingle(c => c.StartsWith("opted-in-handler:", StringComparison.Ordinal), "the handler that said it is safe was called, once");
+        calls.Seen.Should().NotContain(c => c.StartsWith("handler:", StringComparison.Ordinal), "the one that did not say so was not");
     }
 
     [Fact]
@@ -319,5 +329,151 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
 
         calls.Seen.Should().Contain("handler:" + id);
+    }
+
+    private static string Branch(params (string Type, string? Children)[] children) => JsonSerializer.Serialize(
+        children.Select(c => new
+        {
+            Type = c.Type,
+            Parameters = c.Children is null
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string> { ["Condition"] = "{{status}} == Published", ["ThenActions"] = c.Children },
+        }));
+
+    private async Task<WorkflowActionResult> RunConditionalAsync(WebApplicationFactory<Program> host, string slug, string children)
+    {
+        using var scope = host.Services.CreateScopeForTenant(slug);
+        await using var actions = WorkflowActionSet.Build(scope.ServiceProvider, NullLogger.Instance);
+        return await actions.Find("Conditional")!.RunAsync(
+            new() { ["Condition"] = "{{status}} == Published", ["ThenActions"] = children },
+            new Content { Id = Guid.NewGuid(), ContentType = "article", Status = ContentStatus.Published, Data = new() { ["Title"] = "gate" } }, Ct);
+    }
+
+    [Fact]
+    public async Task A_nested_conditional_passes_what_it_did_not_run_up_so_the_outer_note_names_it()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var slug = NewScratch();
+        var inner = Branch((Unsafe, null), (Safe, null));
+        var outer = Branch(("Conditional", inner));
+
+        var result = await RunConditionalAsync(host, slug, outer);
+
+        calls.Seen.Should().Equal(Safe);
+        result.Succeeded.Should().BeTrue(result.Error);
+        result.Note.Should().Contain(Unsafe, "the child was not run two levels down and the outer branch says so");
+    }
+
+    [Fact]
+    public async Task A_conditional_branch_that_has_a_failing_child_and_a_child_not_run_in_a_test_still_names_the_one_not_run()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var slug = NewScratch();
+
+        var result = await RunConditionalAsync(host, slug, Branch((Unsafe, null), ("NoSuchAction", null)));
+
+        calls.Seen.Should().BeEmpty();
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain("NoSuchAction").And.Contain(Unsafe, "the failure message lists what the gate did not run");
+        result.Note.Should().Contain(Unsafe);
+    }
+
+    [Fact]
+    public async Task A_nested_conditional_that_fails_still_names_what_it_did_not_run_in_the_outer_failure()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var slug = NewScratch();
+        var inner = Branch((Unsafe, null), ("NoSuchAction", null));
+
+        var result = await RunConditionalAsync(host, slug, Branch(("Conditional", inner), (Safe, null)));
+
+        calls.Seen.Should().Equal(Safe);
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Contain(Unsafe);
+    }
+
+    [Fact]
+    public async Task A_conditional_with_nothing_to_skip_has_no_note_in_a_scratch_tenant_and_a_real_tenant_never_has_one()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+
+        (await RunConditionalAsync(host, NewScratch(), Branch((Safe, null)))).Note.Should().BeNull();
+        var real = await RunConditionalAsync(host, NewReal(), Branch((Unsafe, null)));
+
+        real.Succeeded.Should().BeTrue(real.Error);
+        real.Note.Should().BeNull();
+        calls.Seen.Should().Equal(Safe, Unsafe);
+    }
+
+    [Fact]
+    public async Task A_conditional_step_of_a_scratch_run_stores_what_it_did_not_run_in_the_step_note_at_every_depth()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var slug = NewScratch();
+        var conditional = new WorkflowActionAttempt
+        {
+            ActionType = "Conditional",
+            Parameters = new()
+            {
+                ["Condition"] = "{{status}} == Published",
+                ["ThenActions"] = Branch(("Conditional", Branch((Unsafe, null)))),
+            },
+        };
+        var id = await SeedAttemptsAsync(slug, [conditional]);
+
+        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), slug), Ct);
+
+        var step = (await LoadAsync(slug, id)).Actions[0];
+        step.Status.Should().Be(AttemptStatus.Succeeded);
+        step.SkippedInTest.Should().BeFalse("the Conditional itself ran");
+        step.Error.Should().Contain(Unsafe);
+        calls.Seen.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_compensation_the_gate_does_not_run_is_stored_as_not_run_and_the_run_is_not_incomplete()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var slug = NewScratch();
+        var first = new WorkflowActionAttempt { ActionType = Safe, Compensate = new WorkflowCompensation { Type = Unsafe } };
+        var failing = new WorkflowActionAttempt { ActionType = "NoSuchAction", OnFailure = WorkflowFailurePolicy.Halt };
+        var id = await SeedAttemptsAsync(slug, [first, failing]);
+
+        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), slug), Ct);
+
+        calls.Seen.Should().Equal([Safe], "the forward action ran and its compensation did not");
+        var run = await LoadAsync(slug, id);
+        run.Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+        run.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.NotDeclared);
+        run.Actions[0].Compensation!.Error.Should().StartWith("Not run in a configuration test.").And.Contain(Unsafe);
+        run.Actions[0].Compensation!.CompletedAt.Should().NotBeNull();
+        run.Compensation.Should().Be(RunCompensation.Compensated, "nothing was sent in a test, so nothing is left to undo");
+        run.Compensation.Should().NotBe(RunCompensation.Incomplete);
+    }
+
+    [Fact]
+    public async Task A_compensation_that_is_not_declared_in_a_real_tenant_still_leaves_the_run_incomplete()
+    {
+        var calls = new Calls();
+        var host = HostWith(calls);
+        var tenant = NewReal();
+        var first = new WorkflowActionAttempt { ActionType = Safe, Compensate = new WorkflowCompensation { Type = Unsafe } };
+        var second = new WorkflowActionAttempt { ActionType = Safe };
+        var failing = new WorkflowActionAttempt { ActionType = "NoSuchAction", OnFailure = WorkflowFailurePolicy.Halt };
+        var id = await SeedAttemptsAsync(tenant, [first, second, failing]);
+
+        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
+
+        var run = await LoadAsync(tenant, id);
+        run.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.Succeeded, "a real tenant runs the compensation whatever it says");
+        run.Actions[1].Compensation!.Status.Should().Be(CompensationStatus.NotDeclared);
+        run.Actions[1].Compensation!.Error.Should().BeNull();
+        run.Compensation.Should().Be(RunCompensation.Incomplete);
     }
 }
