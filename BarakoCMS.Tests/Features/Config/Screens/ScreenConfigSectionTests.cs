@@ -168,7 +168,7 @@ public class ScreenConfigSectionTests(IntegrationTestFixture fixture)
         string[] RolesOf(string slug) => [.. export.GetProperty("screens").GetProperty(slug).GetProperty("roles").EnumerateArray().Select(r => r.GetString()!)];
         RolesOf(viaPadded).Should().Equal([padded.Id.ToString()], "an apply trims an entry, so the name with spaces would find no role");
         RolesOf(viaIdLike).Should().Equal([idLike.Id.ToString()], "an apply reads an entry that parses as a GUID as an id, so the name would find another role or none");
-        RolesOf(plain).Should().Equal(w.Clerk.Name, "the control: an ordinary name is still written as a name");
+        RolesOf(plain).Should().Equal([w.Clerk.Name], "the control: an ordinary name is still written as a name");
         var gaps = export.GetProperty("gaps").GetProperty("screens").EnumerateArray().Select(g => g.GetString()!).ToList();
         gaps.Should().HaveCount(2);
         gaps.Should().ContainSingle(g => g.StartsWith($"'{viaPadded}':") && g.Contains("valid on this server only"));
