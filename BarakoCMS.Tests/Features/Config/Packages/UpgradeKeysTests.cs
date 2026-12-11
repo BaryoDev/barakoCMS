@@ -74,6 +74,33 @@ public class UpgradeKeysTests
     }
 
     [Fact]
+    public void An_installed_key_the_new_file_spells_another_way_takes_the_new_spelling_where_the_provider_stores_both_as_one()
+    {
+        var installed = new Dictionary<string, JsonElement> { ["Editor/BlogPost"] = Doc("{\"a\":1}"), ["Editor/Other"] = Doc("{\"b\":2}") };
+
+        var respelled = UpgradeKeys.Respell("permissionRules", installed, ["Editor/blogpost", "Editor/Other"]);
+
+        respelled.Keys.Should().BeEquivalentTo(["Editor/blogpost", "Editor/Other"]);
+        respelled["Editor/blogpost"].GetRawText().Should().Be("{\"a\":1}");
+        UpgradeKeys.Respell("contentTypes", new Dictionary<string, JsonElement> { ["BlogPost"] = Doc("{}") }, ["blogpost"]).Keys.Should().Equal("blogpost");
+        UpgradeKeys.Respell("numbering", new Dictionary<string, JsonElement> { ["BlogPost"] = Doc("{}") }, ["BLOGPOST"]).Keys.Should().Equal("BLOGPOST");
+    }
+
+    [Fact]
+    public void An_installed_key_that_differs_only_by_case_stays_its_own_key_where_the_provider_matches_keys_exactly()
+    {
+        var installed = new Dictionary<string, JsonElement> { ["Digest"] = Doc("{}") };
+
+        foreach (var section in new[] { "workflows", "roles", "connectors", "tests" })
+        {
+            UpgradeKeys.Respell(section, installed, ["digest"]).Keys.Should().Equal(["Digest"], $"'{section}' stores Digest and digest as two documents");
+        }
+
+        UpgradeKeys.Respell("permissionRules", new Dictionary<string, JsonElement> { ["Editor/post"] = Doc("{}") }, ["editor/post"]).Keys
+            .Should().Equal(["Editor/post"], "the role half of a rule key is exact");
+    }
+
+    [Fact]
     public void A_plan_that_lacks_a_section_that_was_asked_about_makes_that_section_untrusted_and_says_so()
     {
         // The engine stops staging when a write takes a name, and answers 200 with the sections it reached.

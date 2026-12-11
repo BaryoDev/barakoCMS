@@ -6,9 +6,8 @@ namespace barakoCMS.Features.Config.Packages;
 /// How a key a file writes and a key the tenant's export writes are the same document. The engine
 /// stores a content type name, a numbering key and the type half of a rule key in a normal form, so a
 /// file that says <c>BlogPost</c> is held as <c>blogpost</c>. The rules here are the providers' own:
-/// <c>ContentTypeName.Normalize</c> for a content type, a lower case compare for numbering (the
-/// provider matches the type by <c>ToLower</c>), and for a rule the role exactly and the type
-/// normalised. Every other section matches its keys exactly.
+/// <c>ContentTypeName.Normalize</c> for a content type, the numbering provider's own lower case for
+/// numbering, and for a rule the role exactly and the type normalised. Every other section matches its keys exactly.
 /// </summary>
 internal static class UpgradeKeys
 {
@@ -16,7 +15,7 @@ internal static class UpgradeKeys
     public static string Canonical(string section, string key) => section switch
     {
         "contentTypes" => barakoCMS.Core.ContentTypeName.Normalize(key),
-        "numbering" => key.ToLowerInvariant(),
+        "numbering" => barakoCMS.Features.Numbering.NumberingConfigProvider.Lowered(key),
         "permissionRules" => CanonicalRule(key),
         _ => key,
     };
@@ -49,6 +48,31 @@ internal static class UpgradeKeys
         }
 
         return aligned;
+    }
+
+    /// <summary>
+    /// The installed file's documents of a section, each under the key the new file gives the same
+    /// document when the two files spell it differently. The provider stores <c>Editor/BlogPost</c> and
+    /// <c>Editor/blogpost</c> as one rule, so they are one key here, not a drop and an add. In a section
+    /// that matches keys exactly, <c>Digest</c> and <c>digest</c> are two documents and stay two keys.
+    /// </summary>
+    public static IReadOnlyDictionary<string, JsonElement> Respell(
+        string section, IReadOnlyDictionary<string, JsonElement> installed, IEnumerable<string> incomingKeys)
+    {
+        var spelled = incomingKeys.GroupBy(k => Canonical(section, k), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Order(StringComparer.Ordinal).First(), StringComparer.Ordinal);
+        var respelled = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var (key, document) in installed.OrderBy(d => d.Key, StringComparer.Ordinal))
+        {
+            // A file that already spells the key as the new file does keeps its other spellings as they are.
+            var name = spelled.TryGetValue(Canonical(section, key), out var incoming) && !installed.ContainsKey(incoming) ? incoming : key;
+            if (!respelled.TryAdd(name, document))
+            {
+                respelled[key] = document;
+            }
+        }
+
+        return respelled;
     }
 
     private static string CanonicalRule(string key)

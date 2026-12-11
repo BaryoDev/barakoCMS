@@ -33,6 +33,9 @@ internal sealed class NumberingConfigProvider(IDocumentSession session, TenantCo
 {
     public string Section => "numbering";
 
+    /// <summary>A key in the form this section matches a type's name by, which the stored name is compared with after lower case.</summary>
+    internal static string Lowered(string name) => name.ToLower();
+
     public int Order => 150;
 
     public string ReadCapability => SystemCapabilities.ManageContentTypes;
@@ -126,7 +129,7 @@ internal sealed class NumberingConfigProvider(IDocumentSession session, TenantCo
             return null;
         }
 
-        var lowered = name.ToLower();
+        var lowered = Lowered(name);
         if (await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name.ToLower() == lowered, ct) is not { } definition)
         {
             errors.Add($"'{name}': there is no content type with that name.");
