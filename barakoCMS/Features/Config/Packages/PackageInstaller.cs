@@ -21,8 +21,9 @@ internal sealed record PackageRunResult(int StatusCode, PackageRunResponse Body)
 /// <para>
 /// Install writes the <see cref="TenantPackage"/> row and the <see cref="TenantPackageFile"/> it hashes
 /// inside the engine's transaction, so a package is recorded if and only if its configuration was
-/// applied. A second install is not an upgrade: a
-/// tenant runs one solution package, and the same file again is answered without writing anything.
+/// applied. A tenant runs one solution package, and the same file again is answered without writing
+/// anything. Another version of it is installed only when the request asks for an upgrade, which
+/// <see cref="PackageUpgrade"/> carries out.
 /// </para>
 /// <para>
 /// Configuration only. A section that holds data is refused, and so is a change to a platform role,
@@ -45,9 +46,12 @@ internal sealed class PackageInstaller(
     /// <summary>
     /// Plans <paramref name="document"/>. For another version of the package the tenant runs, the answer
     /// also holds how the file differs from the installed one (<paramref name="from"/> supplies that
-    /// file for a record that has none kept). Nothing is written.
+    /// file for a record that has none kept, and <paramref name="resolutions"/> the choices an install
+    /// would send, which the plan and its token then hold). Nothing is written.
     /// </summary>
-    public async Task<PackageRunResult> PlanAsync(JsonElement document, JsonElement from, ConfigCaller caller, CancellationToken ct)
+    public async Task<PackageRunResult> PlanAsync(
+        JsonElement document, JsonElement from, ConfigCaller caller, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? resolutions = null)
     {
         var prepared = await PrepareAsync(document, ct);
         if (prepared.Refusal is not null)
@@ -58,6 +62,11 @@ internal sealed class PackageInstaller(
         var identity = prepared.Identity!;
         if (identity.State != PackageStates.OtherVersion)
         {
+            if (resolutions is { Count: > 0 })
+            {
+                return Refuse(400, identity, "resolutions is for planning another version of the package a tenant runs. This file is not another version of the package this tenant runs.");
+            }
+
             return from.ValueKind is JsonValueKind.Object
                 ? Refuse(400, identity, "from is the file of the version a tenant runs, and it is for planning another version of that package. This file is not another version of the package this tenant runs.")
                 : await RunEngineAsync(prepared, caller, apply: false, beforeCommit: null, ct);
@@ -68,10 +77,18 @@ internal sealed class PackageInstaller(
             return refused;
         }
 
-        return await upgrade.PlanAsync(new UpgradeTarget(identity, prepared.Stored!, prepared.Manifest!, prepared.Parsed!, prepared.Body), from, caller, ct);
+        return await upgrade.PlanAsync(TargetOf(prepared), from, resolutions, caller, ct);
     }
 
-    public async Task<PackageRunResult> InstallAsync(JsonElement document, string expectHash, ConfigCaller caller, CancellationToken ct)
+    private static UpgradeTarget TargetOf(Prepared prepared) =>
+        new(prepared.Identity!, prepared.Stored!, prepared.Manifest!, prepared.Parsed!, prepared.Body, prepared.Canonical);
+
+    /// <summary>
+    /// Installs <paramref name="document"/>. Another version of the installed package is installed as an
+    /// upgrade when <paramref name="upgradeOptions"/> is given, and refused as it always was when it is not.
+    /// </summary>
+    public async Task<PackageRunResult> InstallAsync(
+        JsonElement document, string expectHash, ConfigCaller caller, CancellationToken ct, UpgradeOptions? upgradeOptions = null)
     {
         var prepared = await PrepareAsync(document, ct);
         if (prepared.Refusal is not null)
@@ -91,12 +108,31 @@ internal sealed class PackageInstaller(
             return new PackageRunResult(200, new PackageRunResponse { Package = identity });
         }
 
+        if (identity.State == PackageStates.OtherVersion && upgradeOptions is not null)
+        {
+            return await UpgradeAsync(prepared, upgradeOptions, caller, ct);
+        }
+
         if (identity.State != PackageStates.None)
         {
             return await RecordRefusalAsync(Refuse(409, identity, StateMessage(identity.State, prepared.Stored!, prepared.Manifest!)), caller, ct);
         }
 
+        if (upgradeOptions is not null)
+        {
+            return await RecordRefusalAsync(Refuse(409, identity,
+                "upgrade is for another version of the package this tenant runs, and this tenant runs none. Install the file without upgrade."), caller, ct);
+        }
+
         return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
+    }
+
+    private async Task<PackageRunResult> UpgradeAsync(Prepared prepared, UpgradeOptions options, ConfigCaller caller, CancellationToken ct)
+    {
+        var target = TargetOf(prepared);
+        return await CheckRequirementsAsync(prepared, ct) is { } refused
+            ? await RecordRefusalAsync(refused, caller, ct, UpgradeAudit.Context(target))
+            : await upgrade.InstallAsync(target, options, caller, tenant.Slug, ct);
     }
 
     private async Task<PackageRunResult> RunEngineAsync(
@@ -247,19 +283,26 @@ internal sealed class PackageInstaller(
     /// An install refused before the engine ran is recorded the way the engine records a refused apply,
     /// with the same fields: its status and how many errors it holds, and no value from the file.
     /// </summary>
-    private async Task<PackageRunResult> RecordRefusalAsync(PackageRunResult result, ConfigCaller caller, CancellationToken ct)
+    private async Task<PackageRunResult> RecordRefusalAsync(
+        PackageRunResult result, ConfigCaller caller, CancellationToken ct, IReadOnlyDictionary<string, object>? context = null)
     {
         var userId = Guid.TryParse(caller.Principal?.FindFirst("UserId")?.Value, out var id) ? id : (Guid?)null;
+        var metadata = new Dictionary<string, object>
+        {
+            ["status"] = result.StatusCode,
+            ["sections"] = string.Empty,
+            ["errors"] = result.Body.Plan.Errors.Count,
+            ["refusals"] = 0,
+            ["conflicts"] = 0,
+            ["destructive"] = 0,
+        };
+        foreach (var (key, value) in context ?? new Dictionary<string, object>())
+        {
+            metadata[key] = value;
+        }
+
         await AuditLog.RecordAsync(session, tenant.Slug, "config.refused", userId, caller.Principal?.FindFirst("Username")?.Value,
-            metadata: new Dictionary<string, object>
-            {
-                ["status"] = result.StatusCode,
-                ["sections"] = string.Empty,
-                ["errors"] = result.Body.Plan.Errors.Count,
-                ["refusals"] = 0,
-                ["conflicts"] = 0,
-                ["destructive"] = 0,
-            }, ct: ct);
+            metadata: metadata, ct: ct);
         await session.SaveChangesAsync(ct);
         return result;
     }

@@ -1306,7 +1306,8 @@ public static class ServiceCollectionExtensions
     {
         options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackage>()
             .MultiTenanted()
-            .DocumentAlias("tenant_packages");
+            .DocumentAlias("tenant_packages")
+            .UseOptimisticConcurrency(true);
         options.Schema.For<barakoCMS.Features.Config.Packages.TenantPackageFile>()
             .MultiTenanted()
             .DocumentAlias("tenant_package_files");
