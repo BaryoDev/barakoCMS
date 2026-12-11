@@ -83,11 +83,14 @@ public class ConnectorTests
         var slug = SlugOf(createdBody);
 
         var one = await Body(client, $"/api/connectors/{slug}");
-        var list = await Body(client, "/api/connectors");
+        var listed = await ListKit.AllItemsAsync(client, "/api/connectors", TestContext.Current.CancellationToken);
+        var row = listed.Single(c => c.GetProperty("slug").GetString() == slug).GetRawText();
+        var list = string.Join(",", listed.Select(c => c.GetRawText()));
 
         // The write is the easiest one to echo from: it had the plaintext in hand.
         createdBody.Should().NotContain(Token, "the endpoint that was handed the secret must not hand it back");
         one.Should().NotContain(Token);
+        row.Should().NotContain(Token);
         list.Should().NotContain(Token);
 
         one.Should().Contain("Token", "the NAME of the secret is returned, so a screen can say one is set");
@@ -385,7 +388,7 @@ public class ConnectorTests
 
     private static object WithInbound(string slug, object? inbound, Dictionary<string, string>? secrets = null) => new
     {
-        name = "Company Mail",
+        name = "Company Mail " + slug,
         slug,
         baseUrl = "https://example.com",
         auth = "None",
@@ -433,11 +436,14 @@ public class ConnectorTests
         created.IsSuccessStatusCode.Should().BeTrue(createdBody);
 
         var one = await Body(client, $"/api/connectors/{slug}");
-        var list = await Body(client, "/api/connectors");
+        var listed = await ListKit.AllItemsAsync(client, "/api/connectors", TestContext.Current.CancellationToken);
+        var row = listed.Single(c => c.GetProperty("slug").GetString() == slug).GetRawText();
+        var list = string.Join(",", listed.Select(c => c.GetRawText()));
         var export = await Body(client, "/api/config/export?sections=connectors");
 
         createdBody.Should().NotContain(InboundValue);
         one.Should().NotContain(InboundValue);
+        row.Should().NotContain(InboundValue);
         list.Should().NotContain(InboundValue);
         export.Should().NotContain(InboundValue);
         one.Should().Contain("InboundSecret", "the name is listed so a screen can say one is held");
@@ -600,9 +606,9 @@ public class ConnectorTests
     private static string NewSlug() => "conn" + Guid.NewGuid().ToString("n")[..10];
 
     private static object NewConnector(
-        string slug, Dictionary<string, string>? secrets, string baseUrl = "https://example.com", string name = "Company Jira") => new
+        string slug, Dictionary<string, string>? secrets, string baseUrl = "https://example.com", string? name = null) => new
     {
-        name,
+        name = name ?? "Company Jira " + slug,
         slug,
         baseUrl,
         auth = secrets is null ? "None" : "BearerToken",
