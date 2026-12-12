@@ -1333,6 +1333,7 @@ public static class ServiceCollectionExtensions
             .MultiTenanted()
             .DocumentAlias("tenant_package_files");
         MapTenantExportJobs(options);
+        MapTenantImportJobs(options);
         MapConfigTestCases(options);
     }
 
@@ -1361,6 +1362,19 @@ public static class ServiceCollectionExtensions
             .MultiTenanted()
             .UseOptimisticConcurrency(true)
             .DocumentAlias("tenant_export_jobs");
+    }
+
+    // migrations/6.0.0/tenant-import-jobs.sql creates the table in an existing database. Conjoined, so a job lives in
+    // the partition of the handle it imports into and the tenant erase removes it with the rest. Internal so the
+    // migration test can declare the same mapping in a database of its own.
+    internal static void MapTenantImportJobs(StoreOptions options)
+    {
+        // Optimistic for the reason the export job is: a session that loaded the job and stores it again is refused when
+        // a cancel landed in between, and the cancel is not written over.
+        options.Schema.For<barakoCMS.Features.Tenants.Imports.TenantImportJob>()
+            .MultiTenanted()
+            .UseOptimisticConcurrency(true)
+            .DocumentAlias("tenant_import_jobs");
     }
 
     // migrations/6.0.0/screens.sql creates the table in an existing database. The slug is unique per tenant,

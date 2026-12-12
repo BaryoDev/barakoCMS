@@ -144,6 +144,16 @@ internal sealed class TenantEraser(
             : null;
     }
 
+    /// <summary>
+    /// A tenant with an import queued or running is not erased, because the import writes into it between runs and would
+    /// leave rows behind a table the erase had passed. A job that finished, failed or was cancelled does not stop the
+    /// erase, and the erase removes its record: erasing is how a failed import is recovered.
+    /// </summary>
+    private async Task<TenantEraseOutcome?> ActiveImportRefusalAsync(string slug, CancellationToken ct) =>
+        await Imports.TenantImportJobs.ActiveAsync(store, slug, ct)
+            ? TenantEraseOutcome.Refuse(Imports.TenantImportJobs.ActiveMessage)
+            : null;
+
     /// <summary>Erases the tenant, or as much of it as one call is allowed to.</summary>
     /// <exception cref="ArgumentException"><paramref name="slug"/> is the default tenant or not a handle.</exception>
     public async Task<TenantEraseOutcome> EraseAsync(
@@ -168,6 +178,11 @@ internal sealed class TenantEraser(
         if (await ActiveExportRefusalAsync(slug, ct) is { } exporting)
         {
             return exporting;
+        }
+
+        if (await ActiveImportRefusalAsync(slug, ct) is { } importing)
+        {
+            return importing;
         }
 
         await using var lease = await AdvisoryLease.AcquireAsync(store, LockKey(slug), ct);
@@ -196,6 +211,12 @@ internal sealed class TenantEraser(
         if (await ActiveExportRefusalAsync(slug, ct) is { } nowExporting)
         {
             return nowExporting;
+        }
+
+        // The same for an import started while this call waited: the runner holds the lock only for one run.
+        if (await ActiveImportRefusalAsync(slug, ct) is { } nowImporting)
+        {
+            return nowImporting;
         }
 
         try

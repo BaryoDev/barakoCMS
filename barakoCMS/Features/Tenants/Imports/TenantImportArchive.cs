@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -9,7 +10,9 @@ namespace barakoCMS.Features.Tenants.Imports;
 /// <param name="Manifest">The parsed manifest, to be disposed by the caller. Null when the archive was refused.</param>
 /// <param name="Entries">Every entry of the zip with its uncompressed size. Empty when the archive was refused before its names were read.</param>
 /// <param name="Refusals">Fixed sentences. Never a name, a path or an exception message from the file.</param>
-internal sealed record TenantImportArchiveRead(JsonDocument? Manifest, IReadOnlyDictionary<string, long> Entries, IReadOnlyList<string> Refusals)
+/// <param name="ManifestSha256">The SHA-256 of the manifest's bytes as read, in lower case hex. Null when the archive was refused before the manifest was parsed.</param>
+internal sealed record TenantImportArchiveRead(
+    JsonDocument? Manifest, IReadOnlyDictionary<string, long> Entries, IReadOnlyList<string> Refusals, string? ManifestSha256 = null)
 {
     public bool Readable => Manifest is not null && Refusals.Count == 0;
 
@@ -346,7 +349,7 @@ internal static class TenantImportArchive
         try
         {
             var document = JsonDocument.Parse(bytes.GetBuffer().AsMemory(0, (int)bytes.Length), new JsonDocumentOptions { MaxDepth = TenantImportLimits.MaxJsonDepth });
-            return new TenantImportArchiveRead(document, names, []);
+            return new TenantImportArchiveRead(document, names, [], Convert.ToHexStringLower(SHA256.HashData(bytes.GetBuffer().AsSpan(0, (int)bytes.Length))));
         }
         catch (JsonException)
         {
