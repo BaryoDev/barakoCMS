@@ -96,11 +96,23 @@ a 400 that names the step by id:
   field's type accepts, at most 1000 characters. A choice value is one of its options. A list, an object
   or null is refused, and so is a default for a field that holds a list.
 - Neither field is a token, a computed field or a rollup, and neither is named by a uniqueness rule, a
-  transition, the numbering rule, a lookup, the lines of another type, a formula or a rollup over the type, as
-  the field change route refuses.
+  transition, the numbering rule, a lookup, the lines of another type, a formula or a rollup over the type.
+  The field change route refuses a field a header line or a rollup names. For a rule it is stricter: the
+  route carries a rule along to a renamed field, and a step does not yet, so a file in which a rule names
+  the new field is refused for now.
 - A rename's `to` is Public in the file. For a step the plan lists, its `from` is Public in the installed file
-  when that file declares it. Values would sit under a name the type does not declare, where reads do not mask them, so
-  only a Public field is renamed.
+  when that file declares it, and has the same type, list-ness and currency as `to`, since a rename keeps
+  the values as they are and converting is a later step. Values would sit under a name the type does not
+  declare, where reads do not mask them, so only a Public field is renamed.
+- A number default has at most 15 digits, since the hash of a file writes every number as a double and two
+  longer numbers could share one. Write a longer one as text.
+- A definition that holds a null where a list or a field belongs is an error naming the step, as is a field
+  of a step that has no type.
+
+A first install checks every step. An upgrade checks the steps it lists, and not the ones the installed file
+holds: those ran, and a later step may have renamed the field they name. The same file again is `same` and
+is not checked. The steps are also checked against the content types the tenant holds that the file does
+not declare, for a rollup or lines that read the field, and only for a caller who may read content types.
 
 An error never holds a `value` or a stored entry value. A step is named by id, type and field only.
 
