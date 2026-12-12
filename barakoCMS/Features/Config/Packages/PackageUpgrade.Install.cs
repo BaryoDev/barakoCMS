@@ -83,8 +83,14 @@ internal sealed partial class PackageUpgrade
                 $"This tenant's record keeps no file of {to.Stored.Version}, so there is nothing to compare {to.Manifest.Version} with. Send the file that was installed as upgrade.from. Nothing was applied."), null), null);
         }
 
-        return await MissingAsync(loaded.Installed.Parsed, to.Parsed, caller, write: true, ct) is { Count: > 0 } missing
-            ? (Answer(to.Identity, 403, new ConfigPlanResponse { Refusals = missing }, null), null)
+        if (await MissingAsync(loaded.Installed.Parsed, to.Parsed, caller, write: true, ct) is { Count: > 0 } missing)
+        {
+            return (Answer(to.Identity, 403, new ConfigPlanResponse { Refusals = missing }, null), null);
+        }
+
+        var steps = DataStepPlan.Listing(to, loaded.Installed.Manifest, loaded.Installed.Parsed, upgrade: true);
+        return DataStepPlan.Refusal(steps) is (var status, var errors)
+            ? (Answer(to.Identity, status, Errors(errors), null), null)
             : (null, loaded);
     }
 

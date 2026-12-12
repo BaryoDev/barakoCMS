@@ -35,6 +35,44 @@ internal sealed class UpgradeBlock
     public SortedDictionary<string, int> Kept { get; set; } = new(StringComparer.Ordinal);
 
     public List<string> Notes { get; set; } = [];
+
+    /// <summary>The data steps the new file holds and the installed one does not, in file order, with how many entries each would change. Left out when the new file declares none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<UpgradeDataStep>? DataSteps { get; set; }
+}
+
+/// <summary>A data step an upgrade would run, and what it would do to this tenant's entries. The server does not run data steps yet, so an install that lists one is refused.</summary>
+internal sealed class UpgradeDataStep
+{
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary><c>renameField</c> or <c>setDefault</c>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    public string Type { get; set; } = string.Empty;
+
+    /// <summary>The field a rename takes values from.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? From { get; set; }
+
+    /// <summary>The field a rename moves values to.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? To { get; set; }
+
+    /// <summary>The field a default is set on.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Field { get; set; }
+
+    /// <summary>How many entries the step would change.</summary>
+    public int Entries { get; set; }
+
+    /// <summary>For a rename, how many of those already hold a value under the new name, which stays, and the old value is dropped. Always 0 for a default.</summary>
+    public int Skipped { get; set; }
+
+    /// <summary>How many entries the type holds.</summary>
+    public int Total { get; set; }
+
+    public string Summary { get; set; } = string.Empty;
 }
 
 /// <summary>One key of one section: how the new file differs from the installed one, and what that does here.</summary>

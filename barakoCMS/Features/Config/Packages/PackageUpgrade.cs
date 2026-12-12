@@ -55,7 +55,7 @@ internal sealed partial class PackageUpgrade(
             var plain = await engine.RunAsync(to.Body, caller, apply: false, allowDestructive: false, ct);
             var bare = new UpgradeBlock { FromVersion = to.Stored.Version, FromHash = to.Stored.Hash, ToVersion = to.Manifest.Version, Baseline = loaded.Source };
             bare.Direction = DirectionOf(to.Stored.Version, to.Manifest.Version);
-            bare.Notes = Bounded([.. loaded.Notes]);
+            bare.Notes = Bounded([.. loaded.Notes, .. DataStepPlan.NotCompared(to.Manifest)]);
             return Answer(to.Identity, plain.StatusCode, plain.Response, plain.StatusCode == 200 ? bare : null);
         }
 
@@ -81,7 +81,8 @@ internal sealed partial class PackageUpgrade(
         List<UpgradeItem> Items,
         ConfigPlanResponse Plan,
         List<string> Notes,
-        SortedDictionary<string, int> Kept)
+        SortedDictionary<string, int> Kept,
+        List<UpgradeDataStep>? DataSteps = null)
     {
         public static Built Fail(PackageRunResult failed) => new(failed, [], [], new ConfigPlanResponse(), [], []);
     }
@@ -91,6 +92,11 @@ internal sealed partial class PackageUpgrade(
     {
         var installed = loaded.Installed!;
         var notes = new List<string>(loaded.Notes);
+        var listing = DataStepPlan.Listing(to, installed.Manifest, installed.Parsed, DirectionOf(to.Stored.Version, to.Manifest.Version) == UpgradeDirections.Upgrade);
+        if (listing.Errors.Count > 0)
+        {
+            return Built.Fail(Answer(to.Identity, 400, new ConfigPlanResponse { Errors = listing.Errors }, null));
+        }
 
         // Four reads, each its own snapshot (the tenant's documents, then a plan of each of the two files, then
         // the plan of the effective document), after the record and its file on the request session. A write
@@ -139,7 +145,8 @@ internal sealed partial class PackageUpgrade(
         }
 
         notes.AddRange(Notes(to, installed, run.Response, described));
-        return new Built(null, effective, described, run.Response, notes, kept);
+        var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct);
+        return new Built(null, effective, described, run.Response, notes, kept, steps);
     }
 
     private static UpgradeBlock BlockOf(UpgradeTarget to, string baseline, Built built) => new()
@@ -152,7 +159,8 @@ internal sealed partial class PackageUpgrade(
         Items = built.Items,
         Kept = built.Kept,
         Notes = Bounded(built.Notes),
-        Token = PackageUpgradeToken.Compute(built.Plan.Sections, built.Items, to.Stored.Hash, to.Identity.Hash),
+        DataSteps = built.DataSteps,
+        Token = PackageUpgradeToken.Compute(built.Plan.Sections, built.Items, to.Stored.Hash, to.Identity.Hash, built.DataSteps),
     };
 
     /// <summary>

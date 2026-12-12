@@ -210,10 +210,16 @@ internal sealed class PackageInstaller(
 
         var body = WithoutHeader(document);
         var parsed = ConfigDocument.Parse(body, engine.Sections);
-        var hash = PackageHash.Of(canonical);
+        var named = new PackageIdentity { Name = manifest.Name, Version = manifest.Version, Hash = PackageHash.Of(canonical), DataSteps = DataStepCount(manifest) };
+        var hash = named.Hash;
         if (parsed.Errors.Count > 0)
         {
-            return Prepared.Refused(Refuse(400, new PackageIdentity { Name = manifest.Name, Version = manifest.Version, Hash = hash }, [.. parsed.Errors]));
+            return Prepared.Refused(Refuse(400, named, [.. parsed.Errors]));
+        }
+
+        if (await DataStepRules.CheckAsync(manifest.DataSteps, parsed, session, ct) is { Count: > 0 } stepErrors)
+        {
+            return Prepared.Refused(Refuse(400, named, [.. stepErrors]));
         }
 
         var stored = await session.LoadAsync<TenantPackage>(TenantPackage.SingletonId, ct);
@@ -223,10 +229,13 @@ internal sealed class PackageInstaller(
             Version = manifest.Version,
             Hash = hash,
             State = PackageStates.Of(stored, manifest.Name, manifest.Version, hash),
+            DataSteps = named.DataSteps,
         };
 
         return new Prepared(null, manifest, identity, stored, body, parsed, canonical);
     }
+
+    private static int? DataStepCount(PackageManifest manifest) => manifest.DataSteps.Count == 0 ? null : manifest.DataSteps.Count;
 
     /// <summary>The document with its <c>package</c> header taken off, as the engine reads a document.</summary>
     private static JsonElement WithoutHeader(JsonElement document)

@@ -10,10 +10,12 @@ namespace barakoCMS.Features.Config.Packages;
 /// A solution package file is a configuration document with one more top-level key, <c>package</c>.
 /// Everything else in it is read by the config engine, which is why a package can carry nothing
 /// that config apply cannot. The header has no member that runs anything, and a key it does not
-/// know is refused by name.
+/// know is refused by name. Its <c>dataSteps</c> are data, a closed list of kinds with fixed keys
+/// (see <see cref="DataStep"/>), and nothing in them is evaluated.
 /// </para>
 /// </remarks>
-internal sealed record PackageManifest(string Name, string Version, string? Title, string? Description, PackageRequires Requires)
+internal sealed record PackageManifest(
+    string Name, string Version, string? Title, string? Description, PackageRequires Requires, IReadOnlyList<DataStep> DataSteps)
 {
     /// <summary>The top-level key that holds the header.</summary>
     public const string Key = "package";
@@ -28,7 +30,7 @@ internal sealed record PackageManifest(string Name, string Version, string? Titl
 
     private static readonly HashSet<string> HeaderKeys = new(StringComparer.Ordinal)
     {
-        "name", "version", "title", "description", "requires",
+        "name", "version", "title", "description", "requires", "dataSteps",
     };
 
     /// <summary>
@@ -87,8 +89,9 @@ internal sealed record PackageManifest(string Name, string Version, string? Titl
         var title = Text(header, "title", errors, required: false, max: MaxTitle);
         var description = Text(header, "description", errors, required: false, max: MaxDescription);
         var requires = header.TryGetProperty("requires", out var needs) ? ReadRequires(needs, errors) : new PackageRequires();
+        var steps = header.TryGetProperty("dataSteps", out var listed) ? DataStepReader.Read(listed, errors) : [];
 
-        return errors.Count > 0 ? null : new PackageManifest(name!, version!, title, description, requires);
+        return errors.Count > 0 ? null : new PackageManifest(name!, version!, title, description, requires, steps);
     }
 
     private static string? Text(JsonElement header, string name, List<string> errors, bool required, int max)

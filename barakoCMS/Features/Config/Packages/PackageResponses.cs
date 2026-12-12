@@ -33,6 +33,10 @@ internal sealed class PackageIdentity
     /// <c>other-content</c> (this version, published with other content) or <c>other-package</c>.
     /// </summary>
     public string State { get; set; } = PackageStates.None;
+
+    /// <summary>How many data steps the file declares, left out when it declares none. No step runs on a first install.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DataSteps { get; set; }
 }
 
 internal static class PackageStates
