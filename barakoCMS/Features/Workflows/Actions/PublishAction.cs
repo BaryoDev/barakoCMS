@@ -158,8 +158,10 @@ internal class PublishAction : IWorkflowAction
             return (null, WorkflowActionResult.PermanentFailure(parseError!));
         }
 
-        var definition = await _session.Query<ContentTypeDefinition>()
-            .FirstOrDefaultAsync(d => d.Name == content.ContentType, ct);
+        // By name ignoring case. An entry keeps the type as its writer spelled it ("timeEntry"), and
+        // POST /api/content-types stores the name lowercased, so an exact match found no definition
+        // and refused every payload that names a field.
+        var definition = await _session.Query<ContentTypeDefinition>().FirstNamedAsync(content.ContentType, ct);
 
         var problems = PublishPayload.Problems(
             parameters[PublishPayload.PayloadParameter], definition is null ? [] : [definition], allowCallback);

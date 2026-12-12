@@ -79,7 +79,7 @@ internal sealed class FieldChangeResponse
     /// <summary>Entries whose value the change drops, counted when it was asked for.</summary>
     public int ValuesLost { get; init; }
 
-    /// <summary>The last failure, cleared once a batch commits again.</summary>
+    /// <summary>The last failure's kind and code, never its text. Cleared once a batch commits again.</summary>
     public string? Error { get; init; }
 
     public DateTimeOffset StartedAt { get; init; }
@@ -119,7 +119,7 @@ internal sealed class FieldChangeResponse
         Processed = c.Processed,
         Total = c.Total,
         ValuesLost = c.ValuesLost,
-        Error = c.Error,
+        Error = barakoCMS.Infrastructure.Jobs.FieldChanges.ServedError(c.Error),
         StartedAt = c.StartedAt,
         CompletedAt = c.CompletedAt,
         AbandonedAt = c.AbandonedAt,

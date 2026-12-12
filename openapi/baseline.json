@@ -5355,7 +5355,7 @@
             "type": "string"
           },
           "error": {
-            "description": "The last failure, cleared once a batch commits again.",
+            "description": "The last failure's kind and code, never its text. Cleared once a batch commits again.",
             "nullable": true,
             "type": "string"
           },

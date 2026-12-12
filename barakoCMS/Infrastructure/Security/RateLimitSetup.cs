@@ -232,6 +232,24 @@ internal static class RateLimitSetup
     public static readonly RateLimitWindow ScreenTileData = new(60, 60, 0);
 
     /// <summary>
+    /// How many of one user's tile fetches run at once. A dashboard asks for its tiles together, so this is a few at a time
+    /// and the rest wait their turn.
+    /// </summary>
+    public const int ScreenTileUserRunning = 4;
+
+    /// <summary>How many more of one user's tile fetches wait for a place, enough for one dashboard. A fetch past it is a 429.</summary>
+    public const int ScreenTileUserWaiting = 12;
+
+    /// <summary>How many tile fetches run at once on the host, for all users together.</summary>
+    public const int ScreenTileHostRunning = 20;
+
+    /// <summary>How many more tile fetches wait for a place on the host. A fetch past it is a 429.</summary>
+    public const int ScreenTileHostWaiting = 40;
+
+    /// <summary>The seconds a 429 for a full tile queue says to wait. A queue has no window to report, so it is a short fixed wait.</summary>
+    public const int ScreenTileBusyRetryAfterSeconds = 5;
+
+    /// <summary>
     /// Fixed, per client address. Each run of the domain check is two DNS lookups made on the caller's
     /// behalf, so a loop on the route is a loop of outbound queries.
     /// </summary>
@@ -405,7 +423,8 @@ internal static class RateLimitSetup
             RateLimitPartition.GetFixedWindowLimiter($"registration-verify-{ClientIp(context)}", _ => Options(settings.Registration)));
     }
 
-    internal static async Task Reject(HttpContext context, RateLimitLease lease, CancellationToken cancellationToken)
+    internal static async Task Reject(
+        HttpContext context, RateLimitLease lease, CancellationToken cancellationToken, int? retryAfterSeconds = null)
     {
         context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
 
@@ -415,6 +434,10 @@ internal static class RateLimitSetup
         {
             context.Response.Headers.RetryAfter =
                 ((long)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        }
+        else if (retryAfterSeconds is { } seconds)
+        {
+            context.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
         }
 
         await context.Response.WriteAsync("Too many requests. Please try again later.", cancellationToken);
