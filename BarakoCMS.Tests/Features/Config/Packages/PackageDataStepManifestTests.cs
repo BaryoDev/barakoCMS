@@ -364,6 +364,24 @@ public class PackageDataStepManifestTests
     }
 
     [Fact]
+    public void A_rollup_of_a_type_the_tenant_holds_and_the_file_does_not_declare_is_found_and_not_named()
+    {
+        var parsed = ConfigDocument.Parse(Read(Body(Types)), Known);
+        var steps = PackageManifest.Parse(Read(Document(Steps(Default("on-views", field: "Views", value: "3")))), Sections).Manifest!.DataSteps;
+        var held = new barakoCMS.Models.ContentTypeDefinition
+        {
+            Name = "secretreport",
+            Fields = [new() { Name = "Total", Type = "int", Rollup = new() { From = "post", Via = "Post", Fn = "sum", Field = "Views" } }],
+        };
+
+        DataStepRules.Check(steps, parsed).Should().BeEmpty("the control: nothing in the file reads Views");
+        var errors = DataStepRules.Check(steps, parsed, [held]);
+
+        errors.Should().ContainSingle().Which.Should().Contain("'on-views'").And.Contain("'Views' is named by a rollup of a content type this tenant holds");
+        errors[0].Should().NotContain("secretreport", "the caller's right to read the tenant's types is checked after the file");
+    }
+
+    [Fact]
     public void A_plain_config_apply_of_a_file_with_a_package_key_still_points_to_install()
     {
         var parsed = ConfigDocument.Parse(Read(Document(Steps(Default()))), Known);

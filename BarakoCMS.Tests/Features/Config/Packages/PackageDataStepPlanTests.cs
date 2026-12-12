@@ -306,6 +306,24 @@ public class PackageDataStepPlanTests
     }
 
     [Fact]
+    public async Task A_plan_with_no_installed_file_to_compare_lists_no_step_and_says_so()
+    {
+        var (tenant, client, type) = await RunningAsync();
+        await _callers.StoreInTenantAsync(tenant, new barakoCMS.Features.Config.Packages.TenantPackageFile
+        {
+            Id = barakoCMS.Features.Config.Packages.TenantPackageFile.SingletonId, Json = "{}", Sha256 = new string('0', 64),
+        });
+        var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
+
+        var body = await PlanUpgradeAsync(client, next);
+
+        UpgradeOf(body).GetProperty("baseline").GetString().Should().Be("missing");
+        UpgradeOf(body).TryGetProperty("dataSteps", out _).Should().BeFalse();
+        NotesOf(body).Should().ContainSingle(n => n.Contains("declares data steps") && n.Contains("not worked out"));
+        PackageOf(body).GetProperty("dataSteps").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
     public async Task A_plan_with_50_steps_over_a_type_of_1000_entries_answers_every_count()
     {
         var (tenant, client, type) = await RunningAsync();
