@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
@@ -169,5 +170,23 @@ public class DashboardTileUnitTests
         zone.FromTenantSetting.Should().BeTrue();
         AggregateQuery.RefusalOf(new InvalidOperationException(), "UTC").Should().BeNull("an unexpected fault is not turned into a refusal");
         AggregateResult.Refused("a field name").Capacity.Should().BeFalse("a refusal that can name a field is not a capacity one");
+    }
+
+    [Fact]
+    public void Every_refusal_about_the_size_of_the_work_tells_the_caller_to_narrow_it_once()
+    {
+        var states = new[] { "57014", "22008", "22009", "22007", "22003" };
+        var refusals = states.Select(s => AggregateQuery.RefusalOf(new PostgresException("m", "ERROR", "ERROR", s), "UTC")!.Refusal!)
+            .Append(AggregateQuery.RefusalOf(new NpgsqlException("x", new TimeoutException()), "UTC")!.Refusal!)
+            .Append(AggregateQuery.RefusalOf(new OverflowException(), "UTC")!.Refusal!)
+            .ToList();
+
+        foreach (var refusal in refusals)
+        {
+            TileMessages.Capacity(refusal).Should().Contain("Narrow it with a filter or a date range.");
+            Regex.Matches(TileMessages.Capacity(refusal), "Narrow").Should().HaveCount(1, "a text that already says it is not said twice");
+        }
+
+        refusals.Should().Contain(r => !r.Contains("Narrow"), "the control: two of the run route's texts do not say it, and stay as they are there");
     }
 }

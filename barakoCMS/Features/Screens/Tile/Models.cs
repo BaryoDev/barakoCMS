@@ -38,6 +38,15 @@ internal static class TileMessages
     /// <summary>The answer to every refusal that comes from the saved query or from the caller's own rules.</summary>
     public const string Unavailable = "This tile is not available to you.";
 
+    private const string Narrow = "Narrow it with a filter or a date range.";
+
+    /// <summary>
+    /// The text of a refusal about the size of the work. Two of the run route's texts (a value too big for the database, a
+    /// total too large to report) do not say what to do, and the run route's answer is not changed, so the tile adds it.
+    /// </summary>
+    public static string Capacity(string refusal) =>
+        refusal.Contains("Narrow", StringComparison.Ordinal) ? refusal : $"{refusal} {Narrow}";
+
     public static readonly string TooManyGroups = $"A chart shows at most {ScreenLimits.TileRows} groups. Narrow the dates.";
 }
 

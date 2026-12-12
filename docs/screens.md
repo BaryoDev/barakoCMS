@@ -179,7 +179,7 @@ tile reads `totals[measure]`. `groups` and `measures` name the columns, which th
   the union of what their rules give. The route needs no capability, and a caller needs no `manage_queries`.
 - **Who may call it.** A signed-in caller whose own roles are listed on the dashboard. A dashboard the caller is not
   listed on, a slug that is not a dashboard and a tile the dashboard does not have all answer 404, with the body of
-  a slug that is not there. That holds for a manager who is not on the dashboard's roles. An API key, a service
+  a slug that is not there, and with the same database reads, so the time does not tell them apart. That holds for a manager who is not on the dashboard's roles. An API key, a service
   principal's key included, is refused as on every screen route.
 - **Parameters.** The console sends the days a person picked in the query string, as `yyyy-MM-dd`, named as the
   dashboard declares them. A tile that binds `from` or `to` to a parameter runs with that day in place of the start or
@@ -187,7 +187,8 @@ tile reads `totals[measure]`. `groups` and `measures` name the columns, which th
   its `default`, and one that is `required` with neither is a 400. A name the dashboard does not declare, and a
   parameter this tile does not bind, are ignored and never echoed. A 400 names the parameter and never repeats its
   value. These are refused: a day that is not `yyyy-MM-dd` or is outside the years 2 to 9998, the same parameter
-  sent twice, and a start later than the end. A start bound on a relative range such as `thisMonth` leaves the end of
+  sent twice, and a start later than the end. A day that falls past the other end of the tile's saved range (a start
+  after its saved end, or an end before its saved start) is a 400 that names the parameter and gives no day. A start bound on a relative range such as `thisMonth` leaves the end of
   the range open.
 - **At most 100 rows.** A table tile with more than 100 groups answers the first 100 in the query's own order, with
   `count` the real number of groups and `truncated: true`. `totals` cover every group. A chart tile with more than 100
@@ -195,11 +196,12 @@ tile reads `totals[measure]`. `groups` and `measures` name the columns, which th
 - **One fixed refusal.** Every refusal that comes from the saved query or from the caller's own rules is a 403 with
   one sentence, "This tile is not available to you.": the query is missing, deleted, now returns rows, lost the
   measure or range the tile needs or changed its grouping, a field or type the caller may not read, no Read rule on
-  the type, an unknown time zone, or a stored tile that names a parameter its dashboard does not declare. The sentence
+  the type or a type it follows a reference into, an unknown time zone, or a stored tile that names a parameter its dashboard does not declare. The sentence
   is the same for each, so a caller learns nothing about the query, and a manager reads the reason as `problem` in
   the manager view.
-- **Size of the work.** A refusal about the size of the work is a 400 with its own text: more than 1000 groups, 30
-  seconds, or a value too big for the database to compute with. Narrow the dates.
+- **Size of the work.** A refusal about the size of the work is a 400 with its own text, which says to narrow it: more than 1000
+  groups, 30 seconds for a statement (a grouped tile runs two, the rows and then the totals), or a value too big for the
+  database to compute with.
 - **Rate limit.** 60 requests in 60 seconds for each signed-in user, no queue, a fixed number and not a setting. It is
   the built-in policy `screen-tile-data`, so a configured policy cannot take that name. One load of a 12 tile dashboard
   is 12 requests. A 429 follows the usual rate limit answer.

@@ -225,8 +225,8 @@ internal static class RateLimitSetup
     public static readonly RateLimitWindow ConfigTest = new(6, 60, 0);
 
     /// <summary>
-    /// Fixed, per signed-in user. A dashboard tile's data is one aggregate that may take 30 seconds of database time,
-    /// and the route is open to every role a dashboard lists, where the run route is for people who manage queries.
+    /// Fixed, per signed-in user. A dashboard tile's data is one aggregate, or two for a grouped tile (the rows, then the totals), each of
+    /// which may take 30 seconds of database time, and the route is open to every role a dashboard lists, where the run route is for people who manage queries.
     /// One load of a 12 tile dashboard is 12 requests.
     /// </summary>
     public static readonly RateLimitWindow ScreenTileData = new(60, 60, 0);

@@ -374,6 +374,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardReadTests"] = "Features/Screens/Dashboards/DashboardReadTests.cs",
         ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardSaveTests"] = "Features/Screens/Dashboards/DashboardSaveTests.cs",
         ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardTileAccessTests"] = "Features/Screens/Dashboards/DashboardTileAccessTests.cs",
+        ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardTileCostTests"] = "Features/Screens/Dashboards/DashboardTileCostTests.cs",
         ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardTileDataTests"] = "Features/Screens/Dashboards/DashboardTileDataTests.cs",
         ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardTileParameterTests"] = "Features/Screens/Dashboards/DashboardTileParameterTests.cs",
         ["BarakoCMS.Tests.Features.Screens.Dashboards.DashboardTileRefusalTests"] = "Features/Screens/Dashboards/DashboardTileRefusalTests.cs",
