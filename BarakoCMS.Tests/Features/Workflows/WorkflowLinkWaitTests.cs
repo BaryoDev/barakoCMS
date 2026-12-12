@@ -478,6 +478,53 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     }
 
     /// <summary>
+    /// The loop end to end, with real confirmations through the public route: the run waits for Approve, a link is
+    /// confirmed, the entry is reopened, the run waits for Approve again, and only a second link ends the second wait.
+    /// Each confirmation's transition is projected by the test, which owns the order; the daemon may project it too,
+    /// which only signals again, so only the state each step is in is asserted.
+    /// </summary>
+    [Fact]
+    public async Task A_loop_of_two_link_waits_takes_two_real_confirmations()
+    {
+        var s = await SubmittedEntryAsync();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedStepsAsync(s, [WaitStep(LinkWait(Approve)), WaitStep(LinkWait(Approve), due: false)]);
+            await DrainAsync(run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+            var before = await VersionAsync(s.EntryId);
+            var first = await ConfirmAsync(s, Approve);
+            first.StatusCode.Should().Be(HttpStatusCode.OK, await first.Content.ReadAsStringAsync(Ct));
+            (await ProjectSinceAsync(s.EntryId, before)).Should().BePositive("the confirmation raised the transition event");
+            await DrainAsync(run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+
+            before = await VersionAsync(s.EntryId);
+            await TransitionAsync(s.EntryId, "Reopen");
+            (await ProjectSinceAsync(s.EntryId, before)).Should().BePositive();
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Actions[1].Status.Should().Be(
+                AttemptStatus.Parked, "the first confirmation is the first wait's answer");
+
+            before = await VersionAsync(s.EntryId);
+            var second = await ConfirmAsync(s, Approve);
+            second.StatusCode.Should().Be(HttpStatusCode.OK, await second.Content.ReadAsStringAsync(Ct));
+            (await ProjectSinceAsync(s.EntryId, before)).Should().BePositive();
+            await DrainAsync(run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[1].Error);
+        done.Actions.Take(2).Should().OnlyContain(a => a.Wait!.ResumedBy == WorkflowResume.ConditionMet);
+        done.Actions[1].Wait!.AnsweredAt.Should().BeAfter(done.Actions[0].Wait!.AnsweredAt!.Value, "each wait took its own confirmation");
+        (await MarksOfAsync(s.EntryId)).Should().HaveCount(2);
+    }
+
+    /// <summary>
     /// The second wait is matched with the first on the entry it resolved to, not on how the step wrote it: no
     /// Target, "subject", the entry's id in either form or case, a placeholder for it, or a ContentType given or left
     /// out. Each pair is one entry, so the answer the first wait took does not end the second.
