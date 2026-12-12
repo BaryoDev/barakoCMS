@@ -408,9 +408,10 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         await session.SaveChangesAsync(Ct);
         await StoreChangeAsync(type, "Phone", "Phone2");
         var caller = await PlainCallerAsync();
-        var data = Holding("Phone", "Phone2", "Legacy");
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = Holding("Phone", "Phone2", "Legacy") };
+        var data = new Dictionary<string, object>(entry.Data);
 
-        await Service().ApplyAsync(type, SensitivityLevel.Public, data, new DefaultHttpContext { User = caller }, Ct);
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
 
         data.Should().NotContainKey("Phone2", "the control: the earlier field is hidden by its owner");
         data.Should().ContainKey("Phone", "a declared field is judged by its own rules, as the later field it now is");
@@ -472,15 +473,19 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         var http = new DefaultHttpContext { User = caller };
         var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
         var declared = new Dictionary<string, object> { ["Name"] = "Bea", ["ShownFields"] = new List<object>() };
-        var held = new Dictionary<string, object> { ["Name"] = "Bea", ["Phone"] = "0917", ["Cell"] = "0917", ["ShownFields"] = new List<object>() };
+        static Dictionary<string, object> Held() =>
+            new() { ["Name"] = "Bea", ["Phone"] = "0917", ["Cell"] = "0917", ["ShownFields"] = new List<object>() };
+        var first = Held();
+        var second = Held();
 
         await service.ApplyAsync(entry, declared, http, Ct);
         service.LineageLoads.Should().Be(0, "the first entry of the page holds only declared keys");
-        await service.ApplyAsync(entry, held, http, Ct);
-        await service.ApplyAsync(entry, new Dictionary<string, object>(held), http, Ct);
+        await service.ApplyAsync(entry, first, http, Ct);
+        await service.ApplyAsync(entry, second, http, Ct);
 
-        held.Should().NotContainKey("Cell").And.NotContainKey("Phone");
-        service.LineageLoads.Should().Be(1, "the renames of the type are read once for the page");
+        first.Should().NotContainKey("Cell").And.NotContainKey("Phone");
+        second.Should().NotContainKey("Cell").And.NotContainKey("Phone");
+        service.LineageLoads.Should().Be(1, "the renames of the type are read once for the page, whatever entry holds an undeclared key");
     }
 
     [Fact]
