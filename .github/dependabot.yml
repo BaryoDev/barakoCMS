@@ -69,7 +69,14 @@ updates:
       - dependency-name: "BarakoCMS.Abstractions"
 
       # JasperFx 3 is released with Marten 10 and WolverineFx 7; this repo is on Marten 9 and Wolverine 6. Move them together.
+      # Marten 10 pulls JasperFx 3 in with it and needs a schema migration and WolverineFx 7 (#1629), so all three wait for that upgrade.
       - dependency-name: "JasperFx"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "JasperFx.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Marten"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "WolverineFx*"
         update-types: ["version-update:semver-major"]
 
       # Serilog.AspNetCore 11 needs Microsoft.Extensions.* 11, and the runtime is .NET 10 LTS (NU1109 on restore).

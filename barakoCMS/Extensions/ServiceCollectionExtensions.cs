@@ -1183,6 +1183,21 @@ public static class ServiceCollectionExtensions
         idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
     };
 
+    private static void MapActionLinkUses(StoreOptions options) =>
+        options.Schema.For<ActionLinkUse>()
+            .MultiTenanted()
+            .DocumentAlias("action_link_uses")
+            .Index(x => x.ExpiresAt)
+            // A run waiting for a link to be answered asks whether one was confirmed for its entry, on every
+            // transition of that entry. migrations/6.0.0/action-link-use-content-id-index.sql creates the index
+            // in an existing database. Partial, so the marks stored before the column was kept carry no entry.
+            .Index(x => x.ContentId, idx =>
+            {
+                idx.Name = "mt_doc_action_link_uses_idx_content_id";
+                idx.TenancyScope = Marten.Schema.Indexing.Unique.TenancyScope.PerTenant;
+                idx.Predicate = "(data ->> 'ContentId') is not null";
+            });
+
     private static void MapTenantScopedDocuments(StoreOptions options, IConfiguration configuration)
     {
         options.Schema.For<LocaleSettings>()
@@ -1216,10 +1231,7 @@ public static class ServiceCollectionExtensions
             });
 
         // Conjoined: a link is spent in the tenant that issued it.
-        options.Schema.For<ActionLinkUse>()
-            .MultiTenanted()
-            .DocumentAlias("action_link_uses")
-            .Index(x => x.ExpiresAt);
+        MapActionLinkUses(options);
         options.Schema.For<barakoCMS.Infrastructure.Links.SignedLinkUse>()
             .DocumentAlias("signed_link_uses");
 
@@ -2087,6 +2099,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.DecisionAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryStateWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryFieldWaitTrigger>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.ActionLinkWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.WorkflowWaits>();
         services.AddScoped<barakoCMS.Features.Workflows.Callbacks.Receive.CallbackReceiver>();
         services.AddScoped<barakoCMS.Core.Interfaces.IWorkflowWaits>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowWaits>());

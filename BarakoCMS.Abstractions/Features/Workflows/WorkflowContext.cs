@@ -39,6 +39,19 @@ public sealed class WorkflowContext
     /// </remarks>
     public Guid? RunAs { get; init; }
 
+    /// <summary>
+    /// When the run was made, as the run stored it. A step that compares with a past moment reads it here
+    /// and not from the clock of the node that happens to run the step. Null when the caller did not say.
+    /// </summary>
+    public DateTimeOffset? RunStartedAt { get; init; }
+
+    /// <summary>
+    /// The <c>ActionLink</c> waits of this run before this step that have ended, as the run stored them, for a
+    /// step that is itself one. Empty otherwise, and for a context built outside a run. Core's own: the link
+    /// wait matches them on the entry it resolved, so a second wait in one run is not answered by the first answer.
+    /// </summary>
+    internal IReadOnlyList<Models.WorkflowActionAttempt> EarlierLinkWaits { get; init; } = [];
+
     /// <summary>The tenant the run belongs to.</summary>
     public string TenantId { get; init; } = string.Empty;
 

@@ -203,6 +203,7 @@ public class NamedRateLimitPolicyTests
     [InlineData("Policies:domain-verify:PermitLimit", "50", "RateLimiting:Policies:domain-verify")]
     [InlineData("Policies:by-host:PermitLimit", "50", "RateLimiting:Policies:by-host")]
     [InlineData("Policies:workflow-callback:PermitLimit", "50", "RateLimiting:Policies:workflow-callback")]
+    [InlineData("Policies:screen-tile-data:PermitLimit", "50", "RateLimiting:Policies:screen-tile-data")]
     [InlineData("Policies:two words:PermitLimit", "5", "RateLimiting:Policies")]
     [InlineData("Delivery:WindowSeconds", "30", "RateLimiting:Delivery:PermitLimit")]
     [InlineData("Delivery:PermitLimit", "0", "RateLimiting:Delivery:PermitLimit")]
@@ -486,6 +487,7 @@ public class NamedRateLimitPolicyTests
             Naming("/api/public/site/share-links/redeem", RateLimitSetup.SiteSharePolicy),
             Naming("/api/public/{type}", RateLimitSetup.DeliveryPolicy),
             Naming("/api/config/test", RateLimitSetup.ConfigTestPolicy),
+            Naming("/api/screens/{slug}/tiles/{tile}/data", RateLimitSetup.ScreenTileDataPolicy),
             Naming("/api/bookings/lookup", "booking-lookup"),
             Naming("/api/public/forms/{slug}", "forms"),
             new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/health"), 0, EndpointMetadataCollection.Empty, "health"),

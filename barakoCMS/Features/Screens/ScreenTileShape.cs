@@ -316,6 +316,9 @@ internal static partial class ScreenTileShape
         return null;
     }
 
+    /// <summary>Whether <paramref name="name"/> is a name a dashboard parameter can have, so a name that is echoed has passed the save rule.</summary>
+    public static bool IsParameterName(string? name) => name is not null && ParameterNamePattern().IsMatch(name);
+
     private static bool IsDay(string value) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
         && AggregateQuery.IsSupportedDay(day);

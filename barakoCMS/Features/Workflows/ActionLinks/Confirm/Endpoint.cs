@@ -29,6 +29,9 @@ internal sealed class Response
 /// the link. The mark that spends the link is stored in the same commit as the transition, so a
 /// refused move leaves the link usable and a second use finds it spent. A bad, expired, spent or
 /// revoked link, and a user who may no longer make the move, all answer 404.
+///
+/// The mark also names the entry and the transition, so a run waiting for a link to be answered can tell
+/// that one was. Only the mark stored with a transition says so: a preview stores nothing.
 /// </remarks>
 [barakoCMS.Infrastructure.Filters.NoIdempotentReplay]
 internal sealed class Endpoint(
@@ -60,6 +63,8 @@ internal sealed class Endpoint(
             Key = open.Claims.Id.ToString("N"),
             ConsumedAt = DateTimeOffset.UtcNow,
             ExpiresAt = open.Claims.ExpiresAt,
+            ContentId = open.Content.Id,
+            Transition = open.Transition.Name,
         });
 
         ContentTransitionResult result;

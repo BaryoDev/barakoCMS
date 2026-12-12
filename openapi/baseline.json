@@ -9775,6 +9775,56 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesScreensTileResponse": {
+        "additionalProperties": false,
+        "description": "One tile's figures for the caller who asked. rows and totals are what the run route answers for the\nsame saved query, caller and dates, with the rows cut to TileRows.",
+        "properties": {
+          "count": {
+            "description": "The number of groups the query made, which is more than the rows when Truncated.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "groups": {
+            "description": "The names of the group columns of the rows, in the order the query groups. Empty for a number tile.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "number, table or chart.",
+            "type": "string"
+          },
+          "measures": {
+            "description": "The names of the measure columns of the rows and the totals.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "tile": {
+            "description": "The tile's name.",
+            "type": "string"
+          },
+          "totals": {
+            "additionalProperties": {},
+            "description": "Every measure over the whole set, ignoring the grouping and the cut.",
+            "type": "object"
+          },
+          "truncated": {
+            "description": "True when there were more groups than rows are answered with. Only a table tile is cut.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesScreensUpdateRequest": {
         "allOf": [
           {
@@ -27384,7 +27434,7 @@
         ]
       },
       "post": {
-        "description": "The permission and row conditions are checked by the transitioner at this moment, not read from\nthe link. The mark that spends the link is stored in the same commit as the transition, so a\nrefused move leaves the link usable and a second use finds it spent. A bad, expired, spent or\nrevoked link, and a user who may no longer make the move, all answer 404.",
+        "description": "The permission and row conditions are checked by the transitioner at this moment, not read from\nthe link. The mark that spends the link is stored in the same commit as the transition, so a\nrefused move leaves the link usable and a second use finds it spent. A bad, expired, spent or\nrevoked link, and a user who may no longer make the move, all answer 404.\n            \nThe mark also names the entry and the transition, so a run waiting for a link to be answered can tell\nthat one was. Only the mark stored with a transition says so: a preview stores nothing.",
         "operationId": "barakoCMSFeaturesWorkflowsActionLinksConfirmEndpoint",
         "parameters": [
           {
@@ -29480,6 +29530,54 @@
           }
         ],
         "summary": "PUT /api/screens/{slug}. Replaces a stored screen. Takes the same checks as the create, and\nleaves the slug and the creation time alone.",
+        "tags": [
+          "Screens"
+        ]
+      }
+    },
+    "/api/screens/{slug}/tiles/{tile}/data": {
+      "get": {
+        "description": "Any signed-in caller whose own roles are listed on the dashboard. A dashboard the caller is not listed on, and a\ntile it does not have, answer 404 with the body of a slug that is not there. The saved query is run as the caller, so\ntwo callers get the figures their own field and row rules give, never the dashboard's roles'. Every refusal that comes\nfrom the saved query or from the caller's rules answers one fixed sentence, so the answer teaches nothing about the\nquery. The size of the work, a bad date, and the rate limit are told in their own words. Nothing is cached or stored.",
+        "operationId": "barakoCMSFeaturesScreensTileEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tile",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesScreensTileResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/screens/{slug}/tiles/{tile}/data. The figures of one tile of a dashboard, computed for the caller.",
         "tags": [
           "Screens"
         ]

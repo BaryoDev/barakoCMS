@@ -24,6 +24,7 @@ caller read it. The list below is what the screen adds and what it leaves alone.
 | `GET /api/screens` | a signed-in caller | the screens whose roles include one of the caller's roles in this tenant |
 | `GET /api/screens?all=true` | `manage_screens` | every screen of the tenant, with its role names in `roles` |
 | `GET /api/screens/{slug}` | a signed-in caller | one screen, 404 when it is missing or hidden from the caller |
+| `GET /api/screens/{slug}/tiles/{tile}/data` | a signed-in caller listed on the dashboard | one tile's figures, computed for the caller ([Tile data](#tile-data)) |
 | `POST /api/screens` | `manage_screens`, and `manage_queries` for a dashboard | saves a new screen, 409 when the slug is taken |
 | `PUT /api/screens/{slug}` | `manage_screens`, and `manage_queries` for a dashboard | replaces a screen |
 | `DELETE /api/screens/{slug}` | `manage_screens` | deletes it for good, 204 |
@@ -136,8 +137,9 @@ since that view shows what is stored.
 For each tile the saved query must exist in the tenant, not be deleted, be an aggregate, and fit the kind (a
 number has no group, a chart has one, the measures it names are in the query, a bound parameter has a range
 to move). Then every role the dashboard is for must be able to run every query it names: the query is
-planned as each role, and a role with no Read rule on its content type, or one that cannot read a field the
-query groups, measures, filters or ranges on, refuses the save. The sentence names the tile and the role. One
+planned as each role, and a role with no Read rule on its content type or on a type a measure follows a
+reference into, or one that cannot read a field the query groups, measures, filters or ranges on, refuses the
+save, as the tile route would refuse that role. The sentence names the tile and the role. One
 role of two failing refuses the whole dashboard. These sentences name the query's fields, which is why a save
 needs `manage_queries`.
 
@@ -154,12 +156,58 @@ now, `problem`. This is the manager view, and a holder of `manage_screens` sees 
 `problem` is one sentence that says the query is missing, deleted, returns rows, lost a measure, changed its
 grouping or lost its range. It is worked out from the stored query, with no planning.
 
-A dashboard stored now returns its tiles' definitions and no figures. The route that returns a tile's data for
-the caller comes next, so a console cannot draw the figures yet.
+A dashboard read returns the tiles' definitions and no figures. A tile's figures come from its own route, one
+call for each tile ([Tile data](#tile-data)).
 
 A saved query is never renamed, so a change to one meets a tile as follows: a save over its slug changes the
 tile's figures, and `problem` says so when the measure, grouping or range the tile needs is gone. Deleting
 a query is not blocked by a dashboard that uses it. The tile reads `problem` until the query is restored.
+
+### Tile data
+
+`GET /api/screens/{slug}/tiles/{tile}/data` runs the tile's saved query as the caller and answers:
+
+```json
+{ "tile": "by-month", "kind": "chart", "groups": ["Date"], "measures": ["total"],
+  "count": 7, "truncated": false, "rows": [ { "Date": "2026-06", "total": 120.5 } ], "totals": { "total": 880.0 } }
+```
+
+`rows` and `totals` are what `POST /api/queries/{slug}/run` answers for the same caller and the same dates. A number
+tile reads `totals[measure]`. `groups` and `measures` name the columns, which the tile itself does not.
+
+- **The figures are the caller's.** The query runs under the caller's own field and row rules, never the
+  dashboard's roles', so two callers of one dashboard can get different numbers. A caller who holds two roles gets
+  the union of what their rules give. The route needs no capability, and a caller needs no `manage_queries`.
+- **Who may call it.** A signed-in caller whose own roles are listed on the dashboard. A dashboard the caller is not
+  listed on, a slug that is not a dashboard and a tile the dashboard does not have all answer 404, with the body of
+  a slug that is not there, and with the same database reads, so the time does not tell them apart. That holds for a manager who is not on the dashboard's roles. An API key, a service
+  principal's key included, is refused as on every screen route.
+- **Parameters.** The console sends the days a person picked in the query string, as `yyyy-MM-dd`, named as the
+  dashboard declares them. A tile that binds `from` or `to` to a parameter runs with that day in place of the start or
+  end of its saved range. A tile that binds none runs its saved range as it is. A bound parameter with no value uses
+  its `default`, and one that is `required` with neither is a 400. A name the dashboard does not declare, and a
+  parameter this tile does not bind, are ignored and never echoed. A 400 names the parameter and never repeats its
+  value. These are refused: a day that is not `yyyy-MM-dd` or is outside the years 2 to 9998, the same parameter
+  sent twice, and a start later than the end. A day that falls past the other end of the tile's saved range (a start
+  after its saved end, or an end before its saved start) is a 400 that names the parameter and gives no day. A start bound on a relative range such as `thisMonth` leaves the end of
+  the range open.
+- **At most 100 rows.** A table tile with more than 100 groups answers the first 100 in the query's own order, with
+  `count` the real number of groups and `truncated: true`. `totals` cover every group. A chart tile with more than 100
+  groups is a 400, "A chart shows at most 100 groups. Narrow the dates."
+- **One fixed refusal.** Every refusal that comes from the saved query or from the caller's own rules is a 403 with
+  one sentence, "This tile is not available to you.": the query is missing, deleted, now returns rows, lost the
+  measure or range the tile needs or changed its grouping, a field or type the caller may not read, no Read rule on
+  the type or a type it follows a reference into, an unknown time zone, or a stored tile that names a parameter its dashboard does not declare. The sentence
+  is the same for each, so a caller learns nothing about the query, and a manager reads the reason as `problem` in
+  the manager view.
+- **Size of the work.** A refusal about the size of the work is a 400 with its own text, which says to narrow it: more than 1000
+  groups, 30 seconds for a statement (a grouped tile runs two, the rows and then the totals), or a value too big for the
+  database to compute with.
+- **Rate limit.** 60 requests in 60 seconds for each signed-in user, no queue, a fixed number and not a setting. It is
+  the built-in policy `screen-tile-data`, so a configured policy cannot take that name. One load of a 12 tile dashboard
+  is 12 requests. A 429 follows the usual rate limit answer.
+- Nothing is cached and the answer is sent `Cache-Control: no-store`, since the figures differ by caller. The route
+  writes no audit row and no log line of its own.
 
 ## What a save refuses
 

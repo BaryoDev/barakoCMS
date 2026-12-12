@@ -37,7 +37,7 @@ internal static class TenantExportRedactors
         return changed;
     }
 
-    /// <summary>A run: what each step was called with and captured, a callback wait and its keys, and the baseline of a field wait.</summary>
+    /// <summary>A run: what each step was called with and captured, a callback wait and its keys, and the baseline of a wait and the time a link wait took its answer.</summary>
     public static IReadOnlyCollection<string> WorkflowRun(JsonObject run)
     {
         var changed = new HashSet<string>();
@@ -62,7 +62,7 @@ internal static class TenantExportRedactors
             if (attempt["Wait"] is JsonObject wait)
             {
                 BlankCredentials(wait["Received"] as JsonObject, "Actions.Wait.Received", changed);
-                foreach (var field in new[] { "Key", "Nonce", "Baseline" })
+                foreach (var field in new[] { "Key", "Nonce", "Baseline", "AnsweredAt" })
                 {
                     if (wait[field] is not null)
                     {
