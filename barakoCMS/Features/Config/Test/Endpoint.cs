@@ -23,9 +23,9 @@ namespace barakoCMS.Features.Config.Test;
 /// capability a section of the document asks for. 409 when a test run for the tenant, or as many as the deployment
 /// allows, is going already. 503 when this server cannot promise the run is captured and cleaned. An exception while the
 /// configuration is applied or a case is set up is rethrown after the audit entry of the run is written, so it is
-/// answered as on a plan or an apply: 500 from the host's handler, or 400 for a JsonException, answered with a fixed
-/// sentence and logged by <see cref="Infrastructure.Http.JsonFaultAnswer"/> on every route. A case that fails is a 200
-/// with the failure in the answer, and one that needs something the test tenant lacks is reported not run.
+/// answered as on a plan or an apply: 500 from the host's handler, or 400 for a JsonException, which FastEndpoints answers
+/// itself on every route. A case that fails is a 200 with the failure in the
+/// answer, and one that needs something the test tenant lacks is reported not run.
 /// </para>
 /// <para>
 /// The caller is ManageConfig at the gate. In the handler it also needs run_workflows, since the cases run the tenant's
