@@ -148,12 +148,13 @@ A write conflict while the test tenant is filled answers 400 with the engine's t
 first. Trying again is the fix.
 
 An exception is a 500, as on a plan or an apply. The one exception is a `JsonException`, which this route answers
-400, as a plan or an apply does.
+400, as a plan or an apply does. Its body is one fixed sentence, "The server could not read data it holds to answer
+this request.", with nothing of the exception in it. The host logs the exception at error level.
 
 | Status | When |
 |---|---|
 | 200 | The cases ran, passed or not |
-| 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` |
+| 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` raised by the server, which is answered with the fixed sentence |
 | 403 | The caller lacks `run_workflows` or a capability a section needs |
 | 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
 | 409 | A run for this tenant, or as many runs as the server allows, is going |
