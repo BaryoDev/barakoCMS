@@ -35,6 +35,7 @@ public class SensitivityService : ISensitivityService
     private readonly SensitivityMode _mode;
     private readonly IPermissionResolver? _permissions;
     private readonly Dictionary<string, ContentTypeDefinition?> _schemaCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, FieldLineage> _lineageCache = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>
     /// Roles the caller is judged by in place of the stored ones. Set only on an instance made for
     /// one role preview, so a draft that is not saved can be asked the same questions.
@@ -173,9 +174,16 @@ public class SensitivityService : ISensitivityService
     public ValueTask<bool> ApplyAsync(Content entry, IDictionary<string, object> data, HttpContext httpContext, CancellationToken ct = default)
         => ApplyReadAsync(entry.ContentType, entry.Sensitivity, entry, data, httpContext.User, ct);
 
+    public ValueTask<bool> ApplyPastAsync(Content entry, IDictionary<string, object> data, HttpContext httpContext, CancellationToken ct = default)
+        => ApplyReadAsync(entry.ContentType, entry.Sensitivity, entry, data, httpContext.User, ct, past: true);
+
+    /// <param name="past">
+    /// The data is an earlier version's, which keeps the names its fields had then, so a value kept
+    /// under a name a field had before is judged as the field is now.
+    /// </param>
     private async ValueTask<bool> ApplyReadAsync(
         string contentType, SensitivityLevel level, Content? entry, IDictionary<string, object> data,
-        System.Security.Claims.ClaimsPrincipal user, CancellationToken ct)
+        System.Security.Claims.ClaimsPrincipal user, CancellationToken ct, bool past = false)
     {
         // 1. Document-level.
         if (!await MaySeeDocumentAsync(level, user, ct))
@@ -202,8 +210,15 @@ public class SensitivityService : ISensitivityService
             {
                 if (await MaySeeFieldAsync(field, user, ct))
                     continue;
-                foreach (var key in MatchingKeys(data, field.Name))
-                    ApplyMask(data, key, field);
+
+                // A key two fields reach, a reused name, may already be gone when the second mask comes.
+                foreach (var key in await KeysOfAsync(data, contentType, field, past, ct))
+                {
+                    if (data.ContainsKey(key))
+                    {
+                        ApplyMask(data, key, field);
+                    }
+                }
             }
         }
 
@@ -214,7 +229,7 @@ public class SensitivityService : ISensitivityService
             var source = entry?.Data ?? data;
             foreach (var field in definition!.Fields.Where(f => OwnerHiddenFields.Hides(f, source)).ToList())
             {
-                foreach (var key in MatchingKeys(data, field.Name))
+                foreach (var key in await KeysOfAsync(data, contentType, field, past, ct))
                     data.Remove(key);
             }
         }
@@ -225,12 +240,62 @@ public class SensitivityService : ISensitivityService
         {
             foreach (var key in data.Keys.ToList())
             {
-                if (!KeyAllowed(definition, key, shown))
+                if (!KeyAllowed(definition, key, shown)
+                    || (past && !await FormerFieldsAllowAsync(definition, contentType, key, shown, ct)))
+                {
                     data.Remove(key);
+                }
             }
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The keys of <paramref name="data"/> that hold a field's value: its name and, for an earlier
+    /// version, every name it had before.
+    /// </summary>
+    private async ValueTask<List<string>> KeysOfAsync(
+        IDictionary<string, object> data, string contentType, FieldDefinition field, bool past, CancellationToken ct)
+    {
+        var keys = MatchingKeys(data, field.Name);
+        if (!past)
+        {
+            return keys;
+        }
+
+        foreach (var former in (await LineageAsync(contentType, ct)).FormerNamesOf(field.Name))
+        {
+            keys.AddRange(MatchingKeys(data, former));
+        }
+
+        return keys.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// Whether the set allows every declared field that had this name before. A key a later field
+    /// took over is kept only when it is allowed for each.
+    /// </summary>
+    private async ValueTask<bool> FormerFieldsAllowAsync(
+        ContentTypeDefinition? definition, string contentType, string key, FieldSet set, CancellationToken ct)
+    {
+        var lineage = await LineageAsync(contentType, ct);
+        return definition is null
+            || definition.Fields
+                .Where(f => lineage.FormerNamesOf(f.Name).Contains(key, StringComparer.OrdinalIgnoreCase))
+                .All(f => set.Allows(f.Name));
+    }
+
+    private async ValueTask<FieldLineage> LineageAsync(string contentType, CancellationToken ct)
+    {
+        if (_lineageCache.TryGetValue(contentType, out var cached))
+        {
+            return cached;
+        }
+
+        var lineage = await FieldLineage.LoadAsync(_session, contentType, ct);
+        _lineageCache[contentType] = lineage;
+        return lineage;
     }
 
     public async ValueTask ApplyWriteAsync(string contentType, IDictionary<string, object> incoming, IReadOnlyDictionary<string, object>? existing, HttpContext httpContext, CancellationToken ct = default)
