@@ -41,9 +41,10 @@ expect() { # $1 = name, then a command that must succeed
 # A stand-in curl: the journal list and the mail list come from the files STUB_JOURNAL and STUB_MAIL.
 cat > "$d/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-[ -z "${STUB_ORDER:-}" ] || echo curl >> "$STUB_ORDER"
+[ -z "${STUB_ORDER:-}" ] || echo "curl $*" >> "$STUB_ORDER"
 for arg in "$@"; do
   case "$arg" in
+    */api/workflow-runs*) echo '{"items":[]}'; exit 0 ;;
     */api/contents*) cat "$STUB_JOURNAL"; exit 0 ;;
     */api/v1/messages*) cat "$STUB_MAIL"; exit 0 ;;
   esac
@@ -295,6 +296,22 @@ doc "$d/down.md" "$SETUP" 'docker compose down -v'
 run_check "$d/down.md" "$ONE_JOURNAL" "$ONE_MAIL" STUB_ORDER="$d/order.txt"
 expect_pass "A_page_that_ends_by_taking_the_stack_down_runs"
 expect "The_stack_comes_down_after_the_count_and_not_before" test "$(tail -1 "$d/order.txt")" = "docker compose down -v" -a "$(grep -c '^docker' "$d/order.txt")" = 1 -a "$(grep -c '^curl' "$d/order.txt")" -ge 2
+
+# When the chain stops, the logs and the runs are printed while the stack is still up, before it is
+# taken down. The first run printed them after, and they were empty (#1638).
+doc "$d/diag.md" "$SETUP" 'touch compose.yml' 'docker compose down -v'
+run_check "$d/diag.md" "$NO_JOURNAL" "$NO_MAIL" STUB_ORDER="$d/order-diag.txt"
+expect_fail "A_run_with_nothing_written_fails_the_check_and_says_where_it_stopped" "No journal entry was written"
+expect "The_logs_of_app_service_and_mail_are_printed" grep -qxF "docker compose logs --no-color --tail 200 app service mail" "$d/order-diag.txt"
+expect "The_workflow_runs_for_the_time_entry_are_printed" grep -qF "api/workflow-runs?contentId=entry-1" "$d/order-diag.txt"
+expect "The_logs_come_before_the_stack_goes_down" test "$(grep -n 'docker compose logs' "$d/order-diag.txt" | head -1 | cut -d: -f1)" -lt "$(grep -n 'docker compose down' "$d/order-diag.txt" | head -1 | cut -d: -f1)"
+expect "The_where_it_stopped_section_is_in_the_output" grep -qF "=== where it stopped" "$last_out"
+doc "$d/diag-step.md" "$SETUP" 'touch compose.yml' 'false'
+run_check "$d/diag-step.md" "$ONE_JOURNAL" "$ONE_MAIL" STUB_ORDER="$d/order-diag2.txt"
+expect_fail "A_failed_step_prints_the_logs_too" "A step failed"
+expect "The_failed_step_run_has_the_logs" grep -qxF "docker compose logs --no-color --tail 200 app service mail" "$d/order-diag2.txt"
+run_check "$d/down.md" "$ONE_JOURNAL" "$ONE_MAIL" STUB_ORDER="$d/order-ok.txt"
+expect "A_good_run_prints_no_logs" not grep -q "docker compose logs" "$d/order-ok.txt"
 rm -f "$d/bin/docker"
 
 echo

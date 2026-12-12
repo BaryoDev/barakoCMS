@@ -315,10 +315,50 @@ __step_end() {
   fi
 }
 
+# The secrets the run made, taken out of whatever is piped through. Everything printed below that
+# came from a container goes through it.
+__redact() {
+  local text name value line
+  text=$(cat)
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    value=${line#*=}
+    [ -z "$value" ] || text=${text//"$value"/<redacted>}
+  done < "$TUTORIAL_SECRETS"
+  printf '%s\n' "$text"
+}
+
+# Where the chain stopped, printed while the stack is still up: what runs, the end of the three logs
+# that matter (barakoCMS and its outbox, the service, the mail catcher), the workflow runs for the
+# time entry and the latest runs, and what the inbox holds. Only inside a project with a compose
+# file, and never fails the run by itself.
+__diagnose() {
+  [ -f compose.yml ] || return 0
+  printf '\n=== where it stopped\n'
+  printf '\n--- containers\n'
+  docker compose ps -a 2>&1 | __redact || true
+  printf '\n--- the last 200 lines of the app, service and mail logs\n'
+  docker compose logs --no-color --tail 200 app service mail 2>&1 | __redact || true
+  if [ -n "${BARAKO_URL-}" ] && [ -n "${TOKEN-}" ]; then
+    printf '\n--- workflow runs for the time entry\n'
+    curl -sS --max-time 20 -H "Authorization: Bearer ${TOKEN}" \
+        "${BARAKO_URL}/api/workflow-runs?contentId=${ENTRY_ID-}" 2>&1 | __redact || true
+    printf '\n--- the latest workflow runs, any entry\n'
+    curl -sS --max-time 20 -H "Authorization: Bearer ${TOKEN}" \
+        "${BARAKO_URL}/api/workflow-runs?pageSize=20" 2>&1 | __redact || true
+  fi
+  if [ -n "${MAIL_URL-}" ]; then
+    printf '\n--- the mail inbox\n'
+    curl -sS --max-time 20 "${MAIL_URL}/api/v1/messages?limit=20" 2>&1 | __redact || true
+  fi
+  printf '\n'
+}
+
 __on_exit() {
   local rc=$1
   if [ "$rc" -ne 0 ]; then
     printf '\n::error::Step %s (%s) failed with exit code %s.\n' "$__STEP" "$__LABEL" "$rc"
+    __diagnose || true
   fi
 }
 trap '__on_exit $?' EXIT
@@ -366,6 +406,7 @@ __epilogue() {
   fi
 
   printf 'journal=%s\nmail=%s\nelapsed=%s\n' "$journal" "$mail" "$elapsed" > "$TUTORIAL_RESULT"
+  if [ "$journal" -ne 1 ] || [ "$mail" -ne 1 ]; then __diagnose || true; fi
 }
 
 PRELUDE
@@ -395,18 +436,6 @@ rc=${PIPESTATUS[0]}
 set -e
 
 # --- 5. judge it ------------------------------------------------------------------------------------------
-
-# The tail of each service's log, with the secrets the run made taken out. Only for a failed run.
-redact() {
-  local text name value line
-  text=$(cat)
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    value=${line#*=}
-    [ -z "$value" ] || text=${text//"$value"/<redacted>}
-  done < "$SECRETS"
-  printf '%s\n' "$text"
-}
 
 problems=()
 journal="" mail="" elapsed=""
@@ -465,13 +494,6 @@ fi
 if [ "${#problems[@]}" -gt 0 ]; then
   echo
   for problem in "${problems[@]}"; do echo "::error::$problem"; done
-  if [ "$STARTED_STACK" = 1 ]; then
-    compose_file=$(find "$RUN_DIR" -maxdepth 2 -name compose.yml 2>/dev/null | head -1)
-    if [ -n "$compose_file" ]; then
-      echo "--- the end of each service's log"
-      (cd "$(dirname "$compose_file")" && docker compose logs --no-color --tail 60 2>&1) | redact || true
-    fi
-  fi
   exit 1
 fi
 
