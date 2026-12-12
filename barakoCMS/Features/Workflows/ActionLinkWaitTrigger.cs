@@ -20,8 +20,9 @@ namespace barakoCMS.Features.Workflows;
 /// the entry does not. A mark at exactly the bound counts.
 /// </para>
 /// <para>
-/// When an earlier link wait of the same run for the same entry and transition has ended, the bound is the end
-/// of the latest such wait, and a mark also has to be strictly newer than the newest answer such a wait took
+/// When an earlier link wait of the same run for the same entry and transition has ended, the bound is the instant
+/// the latest such wait ended, met or timed out (not the end of its step, which runs an <c>OnTimeout</c> branch
+/// after it), and a mark also has to be strictly newer than the newest answer such a wait took
 /// (<see cref="WorkflowWait.AnsweredAt"/>), so a loop that waits, reopens the entry and waits again is not
 /// answered by the first answer. The two are matched on the entry the step resolved (<see cref="EarlierLinkWait"/>).
 /// The second rule compares one mark's time with another's, so it holds when the node that ended the first wait

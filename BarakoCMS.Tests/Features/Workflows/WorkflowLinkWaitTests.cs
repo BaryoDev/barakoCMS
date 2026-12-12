@@ -644,7 +644,8 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
     /// <summary>
     /// The same through the runner: the first wait is ended by the runner, which keeps the answer it took, and its
-    /// stored end is then set back before that answer, as a node whose clock was behind would have written it.
+    /// stored end, of the wait and of the step, is then set back before that answer, as a node whose clock was behind
+    /// would have written it.
     /// The second wait still does not take the first answer.
     /// </summary>
     [Fact]
@@ -668,6 +669,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
                 var stored = (await session.LoadAsync<WorkflowRun>(run.Id, Ct))!;
                 stored.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, stored.Actions[0].Error);
                 stored.Actions[0].CompletedAt = answered.AddMinutes(-10);
+                stored.Actions[0].Wait!.ResumedAt = answered.AddMinutes(-10);
                 session.Update(stored);
                 await session.SaveChangesAsync(Ct);
             }
@@ -678,6 +680,116 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Actions[1].Status.Should().Be(AttemptStatus.Parked, "the first answer is older than what the second wait asks for. " + done.Actions[1].Error);
+    }
+
+    /// <summary>
+    /// The first wait times out and its OnTimeout branch sends the reminder with a new link, which is confirmed while
+    /// the branch still runs, so before the step ends. The next wait counts from the instant the first wait timed out,
+    /// not from the end of its step, so that confirmation ends it. The branch's own step stores the mark, so the order
+    /// is the test's and not a clock's.
+    /// </summary>
+    [Fact]
+    public async Task A_link_confirmed_while_the_timeout_branch_of_an_earlier_wait_runs_ends_the_next_wait()
+    {
+        var s = await SubmittedEntryAsync();
+        var hook = Guid.NewGuid().ToString("N");
+        var first = LinkWait(Approve);
+        first["OnTimeout"] = JsonSerializer.Serialize(new[]
+        {
+            new { Type = DrainProbeAction.ActionType, Parameters = new Dictionary<string, string> { ["RunId"] = hook, ["Mode"] = "ok" } },
+        });
+        DateTimeOffset? confirmed = null;
+        DrainProbeAction.Hooks[hook] = async _ =>
+        {
+            confirmed = DateTimeOffset.UtcNow;
+            await StoreMarkAsync(null, s.EntryId, Approve, confirmed.Value);
+        };
+        WorkflowRun run = null!;
+
+        try
+        {
+            await _harness.WithHostedRunnerPausedAsync(async () =>
+            {
+                run = await SeedStepsAsync(s, [WaitStep(first), WaitStep(LinkWait(Approve), due: false)]);
+                await DrainAsync(run.Id);
+                (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked);
+
+                await ExpireAsync(run.Id);
+                await DrainAsync(run.Id);
+
+                var between = await _harness.LoadRunAsync(run.Id);
+                between.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, between.Actions[0].Error);
+                between.Actions[0].Outputs.Should().Contain("result", "TimedOut");
+                confirmed.Should().NotBeNull("the OnTimeout branch ran");
+                between.Actions[0].CompletedAt.Should().BeAfter(confirmed!.Value, "the link was confirmed before the step ended");
+                between.Actions[0].Wait!.ResumedAt.Should().BeBefore(confirmed.Value, "the wait had timed out when the link was confirmed");
+
+                await _harness.MakeDueAsync(run.Id);
+                await DrainAsync(run.Id);
+            });
+        }
+        finally
+        {
+            DrainProbeAction.Hooks.TryRemove(hook, out _);
+        }
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[1].Error);
+        done.Actions[1].Wait!.ParkedAt.Should().BeNull("the link confirmed while the branch ran was there when the next wait began");
+        done.Actions[1].Wait!.AnsweredAt.Should().NotBeNull();
+    }
+
+    /// <summary>
+    /// A link confirmed before an earlier wait timed out still does not count twice. The first wait takes the answer,
+    /// the second times out and runs its OnTimeout branch, and the third, counting from the instant the second timed
+    /// out, does not take the first answer, and does take a link confirmed after it.
+    /// </summary>
+    [Fact]
+    public async Task An_answer_from_before_an_earlier_wait_timed_out_does_not_end_the_wait_after_it()
+    {
+        var s = await SubmittedEntryAsync();
+        var answered = WholeSecond(DateTimeOffset.UtcNow);
+        var timesOut = LinkWait(Approve);
+        timesOut["OnTimeout"] = JsonSerializer.Serialize(new[]
+        {
+            new { Type = DrainProbeAction.ActionType, Parameters = new Dictionary<string, string> { ["Mode"] = "ok" } },
+        });
+        WorkflowRun run = null!;
+        int later = -1;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedStepsAsync(
+                s,
+                [WaitStep(LinkWait(Approve)), WaitStep(timesOut, due: false), WaitStep(LinkWait(Approve), due: false)],
+                r => r.CreatedAt = answered.AddMinutes(-1));
+            await DrainAsync(run.Id);
+            await StoreMarkAsync(null, s.EntryId, Approve, answered);
+            (await SignalAsync(s.EntryId)).Should().Be(1);
+            await DrainAsync(run.Id);
+
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Actions[1].Status.Should().Be(AttemptStatus.Parked, "the first answer is the first wait's");
+            await ExpireAsync(run.Id);
+            await DrainAsync(run.Id);
+
+            var between = await _harness.LoadRunAsync(run.Id);
+            between.Actions[1].Outputs.Should().Contain("result", "TimedOut");
+
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(run.Id);
+            var third = await _harness.LoadRunAsync(run.Id);
+            third.Actions[2].Status.Should().Be(AttemptStatus.Parked, "the only mark is the answer the first wait took. " + third.Actions[2].Error);
+
+            await StoreMarkAsync(null, s.EntryId, Approve, DateTimeOffset.UtcNow);
+            later = await SignalAsync(s.EntryId);
+            await DrainAsync(run.Id);
+        });
+
+        later.Should().Be(1, "a link confirmed after the first answer ends the third wait");
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[2].Error);
     }
 
     /// <summary>

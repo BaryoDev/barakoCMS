@@ -22,8 +22,8 @@ internal static class EarlierLinkWait
             : [];
 
     /// <summary>
-    /// The bound a mark has to be at or after, which is the later of the run's start and the end of each matching
-    /// earlier wait, and the floor it has to be strictly after, which is the newest answer one of them took, or null.
+    /// The bound a mark has to be at or after, which is the later of the run's start and the instant each matching
+    /// earlier wait ended, and the floor it has to be strictly after, which is the newest answer one of them took, or null.
     /// </summary>
     public static (DateTimeOffset Bound, DateTimeOffset? Floor) For(
         IEnumerable<WorkflowActionAttempt> earlier, string key, string transition, DateTimeOffset started)
@@ -33,7 +33,7 @@ internal static class EarlierLinkWait
 
         foreach (var a in earlier.Where(a => Concerns(a, key, transition)))
         {
-            if (a.CompletedAt is { } ended && ended > bound)
+            if (EndOf(a) is { } ended && ended > bound)
             {
                 bound = ended;
             }
@@ -46,6 +46,14 @@ internal static class EarlierLinkWait
 
         return (bound, floor);
     }
+
+    /// <summary>
+    /// The instant the earlier wait itself ended, met or timed out, which its wait records. Not the end of its step:
+    /// an <c>OnTimeout</c> branch runs after the wait timed out and before the step ends, and a link it sends can be
+    /// confirmed while it still runs. A wait that recorded no end, one that failed before it parked or an imported
+    /// one, counts to the end of its step, which is later and so only stricter.
+    /// </summary>
+    private static DateTimeOffset? EndOf(WorkflowActionAttempt a) => a.Wait?.ResumedAt ?? a.CompletedAt;
 
     private static bool Concerns(WorkflowActionAttempt a, string key, string transition)
     {
