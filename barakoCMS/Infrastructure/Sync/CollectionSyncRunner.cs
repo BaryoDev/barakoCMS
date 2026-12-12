@@ -235,6 +235,9 @@ internal sealed class CollectionSyncRunner(
         };
     }
 
+    private const string LockUnavailable =
+        "The type's lock could not be taken, so the run stopped there. It runs again when it is next due.";
+
     private static string TypeGone(CollectionSync sync) =>
         $"Content type '{sync.ContentType}' no longer exists, so there is nowhere to write entries.";
 
@@ -292,7 +295,20 @@ internal sealed class CollectionSyncRunner(
             return RuleFailure(sync, ex);
         }
 
-        await using var held = await TypeSharedLock.TakeAsync(session.DocumentStore, session.TenantId, sync.ContentType, logger, ct);
+        TypeSharedLock lockTaken;
+        try
+        {
+            lockTaken = await TypeSharedLock.TakeAsync(session.DocumentStore, session.TenantId, sync.ContentType, logger, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A timeout or no connection to give. The reason stays in the log: what is recorded on the
+            // sync is shown to the people who manage it.
+            logger.LogWarning(ex, "Collection sync {Slug} could not take the lock on '{ContentType}'", sync.Slug, sync.ContentType);
+            return new RowResult(RowKind.Stopped, Reason: LockUnavailable);
+        }
+
+        await using var held = lockTaken;
 
         if (await FieldChanges.RunningAsync(session, sync.ContentType, ct) is { } running)
         {

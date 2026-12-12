@@ -1,3 +1,4 @@
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Jobs;
 using barakoCMS.Infrastructure.Sync;
@@ -37,6 +38,31 @@ public class CollectionSyncTypeLockTests(IntegrationTestFixture fixture)
             Calls++;
             return Task.FromResult(new ConnectorFetchResult(true, 200, 1, null, body));
         }
+    }
+
+    /// <summary>Runs <paramref name="change"/> once, right after the first entry is appended and before it is saved.</summary>
+    private sealed class ChangeAfterFirstWrite(IContentWriter inner, Func<Task> change) : IContentWriter
+    {
+        private bool _changed;
+
+        public Task AppendOptimisticAsync(Content content, IReadOnlyList<object> events, CancellationToken cancellationToken) =>
+            inner.AppendOptimisticAsync(content, events, cancellationToken);
+
+        public Task<Content> CreateAsync(barakoCMS.Events.ContentCreated @event, CancellationToken cancellationToken) =>
+            inner.CreateAsync(@event, cancellationToken);
+
+        public async Task AppendAsync(Content content, object @event, CancellationToken cancellationToken)
+        {
+            await inner.AppendAsync(content, @event, cancellationToken);
+            if (!_changed)
+            {
+                _changed = true;
+                await change();
+            }
+        }
+
+        public Task AppendAsync(Content content, IReadOnlyList<object> events, long? expectedVersion, CancellationToken cancellationToken) =>
+            inner.AppendAsync(content, events, expectedVersion, cancellationToken);
     }
 
     private static string Feed(params (string Code, string Title, string Note)[] items) =>
@@ -89,12 +115,24 @@ public class CollectionSyncTypeLockTests(IntegrationTestFixture fixture)
         return type;
     }
 
-    private async Task<(CollectionSyncOutcome Outcome, CollectionSync Sync)> RunAsync(string type, FeedFetcher fetcher)
+    private async Task<(CollectionSyncOutcome Outcome, CollectionSync Sync)> RunAsync(
+        string type, FeedFetcher fetcher, Action<CollectionSync>? configure = null, Func<IContentWriter, IContentWriter>? decorate = null)
     {
         using var scope = fixture.Services.CreateScope();
-        var runner = ActivatorUtilities.CreateInstance<CollectionSyncRunner>(scope.ServiceProvider, (IConnectorFetcher)fetcher);
+        var writer = scope.ServiceProvider.GetRequiredService<IContentWriter>();
+        var runner = ActivatorUtilities.CreateInstance<CollectionSyncRunner>(
+            scope.ServiceProvider, (IConnectorFetcher)fetcher, decorate?.Invoke(writer) ?? writer);
         var sync = SyncFor(type);
+        configure?.Invoke(sync);
         return (await runner.RunAsync(sync, Ct), sync);
+    }
+
+    private async Task StoreRunningChangeAsync(string type)
+    {
+        using var scope = fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(RunningChange(type));
+        await session.SaveChangesAsync(Ct);
     }
 
     private async Task<Content?> EntryAsync(string type, string code)
@@ -191,12 +229,7 @@ public class CollectionSyncTypeLockTests(IntegrationTestFixture fixture)
     public async Task A_sync_does_not_ask_the_provider_while_a_field_change_runs()
     {
         var type = await TypeWithEntriesAsync(("b1", "old", "old note"));
-        using (var arrange = fixture.Services.CreateScope())
-        {
-            var session = arrange.ServiceProvider.GetRequiredService<IDocumentSession>();
-            session.Store(RunningChange(type));
-            await session.SaveChangesAsync(Ct);
-        }
+        await StoreRunningChangeAsync(type);
 
         var fetcher = new FeedFetcher(Feed(("b1", "new", "new note")));
         var (outcome, sync) = await RunAsync(type, fetcher);
@@ -260,6 +293,39 @@ public class CollectionSyncTypeLockTests(IntegrationTestFixture fixture)
         (await EntryAsync(type, "d3"))!.Data["Title"].ToString().Should().Be("fresh");
         (await EntryAsync(type, "d2"))!.Data["Title"].ToString().Should().Be("same");
         (await LocksAsync(type, granted: true)).Should().Be(0, "no row holds the lock once the run ends");
+    }
+
+    [Fact]
+    public async Task A_change_that_starts_between_two_rows_stops_the_run_after_the_first_and_does_not_archive()
+    {
+        var type = await TypeWithEntriesAsync(("f1", "old", "old note"), ("f2", "old", "old note"), ("f3", "gone", "gone note"));
+        var fetcher = new FeedFetcher(Feed(("f1", "new", "new note"), ("f2", "new", "new note")));
+
+        var (outcome, sync) = await RunAsync(
+            type, fetcher,
+            configure: s => { s.ArchiveMissing = true; s.SyncedKeys = ["f1", "f2", "f3"]; },
+            decorate: inner => new ChangeAfterFirstWrite(inner, () => StoreRunningChangeAsync(type)));
+
+        outcome.Succeeded.Should().BeFalse();
+        outcome.Error.Should().Contain("field change running");
+        sync.LastError.Should().Contain("field change running");
+        (await EntryAsync(type, "f1"))!.Data["Title"].ToString().Should().Be("new", "the row before the change is written");
+        (await EntryAsync(type, "f2"))!.Data["Title"].ToString().Should().Be("old", "the row after it is not");
+        (await EntryAsync(type, "f3"))!.Status.Should().Be(ContentStatus.Published, "a stopped run does not archive");
+        (await LocksAsync(type, granted: true)).Should().Be(0, "the stop lets go of the lock");
+    }
+
+    [Fact]
+    public async Task A_row_that_is_skipped_lets_go_of_the_lock()
+    {
+        var type = await TypeWithEntriesAsync(("g1", "old", "old note"));
+        var fetcher = new FeedFetcher(Feed(("", "no key", "skipped"), ("g1", "new", "new note")));
+
+        var (outcome, _) = await RunAsync(type, fetcher);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Error);
+        (outcome.Updated, outcome.Skipped).Should().Be((1, 1));
+        (await LocksAsync(type, granted: true)).Should().Be(0);
     }
 
     [Fact]
