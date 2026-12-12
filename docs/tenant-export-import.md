@@ -346,8 +346,10 @@ as it is now.
 
 What is read, in this order, and what it costs:
 
-- The number of entries comes from the end of the zip (ZIP64 aware) before its directory is loaded. More than
-  1,000,000 is refused.
+- The place, size and entry count of the zip directory come from the end of the zip (ZIP64 aware), and a ZIP64
+  marker with no valid ZIP64 record is refused. More than 1,000,000 entries, or a directory larger than a
+  million headers could take, is refused. Then the real headers are counted with a fixed buffer, so a count the end
+  record understates is refused before the directory is loaded.
 - Every entry name has to be `manifest.json`, `members.ndjson`, `data/<folder>/part-NNNN.ndjson` or
   `files/<id>`, made of letters, digits, dot, dash and underscore with one slash between segments, at most
   200 characters, and no two names may be equal without regard to case. One bad name refuses the archive
