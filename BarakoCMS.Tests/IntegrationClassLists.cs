@@ -46,6 +46,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.ChangeStatusTransitionTests"] = "ChangeStatusTransitionTests.cs",
         ["BarakoCMS.Tests.ClamAvProtocolTests"] = "UploadScanningTests.cs",
         ["BarakoCMS.Tests.CollectionSyncHookRefusalTests"] = "CollectionSyncHookRefusalTests.cs",
+        ["BarakoCMS.Tests.CollectionSyncTypeLockTests"] = "CollectionSyncTypeLockTests.cs",
         ["BarakoCMS.Tests.ComputedExpressionSchemaTests"] = "ComputedExpressionSchemaTests.cs",
         ["BarakoCMS.Tests.ComputedExpressionVisibilityTests"] = "ComputedExpressionVisibilityTests.cs",
         ["BarakoCMS.Tests.ComputedExpressionWriterTests"] = "ComputedExpressionWriterTests.cs",

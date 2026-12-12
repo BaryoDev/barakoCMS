@@ -109,6 +109,11 @@ the writes in flight, and a write that starts waits for the change to commit, so
 checks the type's shape from before a change that has since finished. Writes do not wait on each
 other.
 
+A collection sync takes the lock for one row at a time, from reading the type to saving the entry,
+so a change that starts waits for at most one row and the next row is mapped with the type as it
+then is. While a change is running the sync stops, stores the reason as its last error, and runs
+again when it is next due. Rows it already wrote stay written.
+
 ## Recomputing a formula
 
 Saving a type with a new or changed computed `expression`, while the type has entries, starts a
