@@ -135,6 +135,29 @@ public class ContentEventBusTests
     }
 
     [Fact]
+    public async Task An_unpublish_of_an_entry_spelled_with_capitals_reaches_a_subscriber_on_another_instance_as_identity_only()
+    {
+        var (writer, reader) = await TwoInstancesAsync();
+        var tenant = Unique("busc");
+        var type = Unique("bus_");
+        var slug = Unique("s-");
+        await SeedTypeAsync(writer, type, tenant);
+        var written = await PublishNewAsync(writer, tenant, type.ToUpperInvariant(), slug);
+        using var subscription = Subscribe(reader, tenant);
+
+        await WriteAsync(writer, tenant, async w =>
+        {
+            await w.AppendAsync(written, new ContentStatusChanged(written.Id, ContentStatus.Archived, Guid.NewGuid(), DateTime.UtcNow), default);
+            return written;
+        });
+
+        var change = await NextAsync(subscription);
+        change.EventName.Should().Be(ContentChangeEvents.Unpublished);
+        change.Id.Should().Be(written.Id);
+        change.Payload.Should().BeOfType<UnpublishedPayload>();
+    }
+
+    [Fact]
     public async Task A_change_on_another_tenant_over_the_bus_never_reaches_a_subscriber()
     {
         var (writer, reader) = await TwoInstancesAsync();
@@ -207,6 +230,44 @@ public class ContentEventBusTests
         var json = System.Text.Json.JsonSerializer.Serialize(change.Payload);
         json.Should().Contain("Bus ", "the entry was delivered, so the masking assertion has something to run on");
         json.Should().NotContain("topsecret", "the definition says Sensitive and a notice cannot loosen it");
+    }
+
+    [Fact]
+    public async Task A_notice_for_an_entry_spelled_with_capitals_delivers_its_public_fields_and_not_a_sensitive_one()
+    {
+        var (_, reader) = await TwoInstancesAsync();
+        var tenant = Unique("busc");
+        var type = Unique("bus_");
+        await SeedTypeAsync(reader, type, tenant);
+        var entry = await StoreEntryAsync(reader, tenant, type.ToUpperInvariant(), Unique("s-"));
+        using var subscription = Subscribe(reader, tenant);
+
+        await reader.Services.GetRequiredService<ContentChangeBus>()
+            .ReceiveAsync(NoticeClaiming(tenant, entry.Id, SensitivityLevel.Public), default);
+
+        var change = await NextAsync(subscription);
+        change.Id.Should().Be(entry.Id);
+        var json = System.Text.Json.JsonSerializer.Serialize(change.Payload);
+        json.Should().Contain("Bus ", "the entry was delivered, so the masking assertion has something to run on");
+        json.Should().NotContain("topsecret", "the definition says Sensitive, found under the stored spelling");
+    }
+
+    [Fact]
+    public async Task A_publish_of_an_entry_spelled_with_capitals_reaches_a_subscriber_on_another_instance()
+    {
+        var (writer, reader) = await TwoInstancesAsync();
+        var tenant = Unique("busp");
+        var type = Unique("bus_");
+        var slug = Unique("s-");
+        await SeedTypeAsync(writer, type, tenant);
+        using var subscription = Subscribe(reader, tenant);
+
+        var written = await PublishNewAsync(writer, tenant, type.ToUpperInvariant(), slug);
+
+        var change = await NextAsync(subscription);
+        change.EventName.Should().Be(ContentChangeEvents.Published);
+        change.Id.Should().Be(written.Id);
+        System.Text.Json.JsonSerializer.Serialize(change.Payload).Should().NotContain("topsecret");
     }
 
     [Fact]

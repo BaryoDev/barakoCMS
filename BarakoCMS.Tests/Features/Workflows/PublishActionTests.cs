@@ -101,6 +101,27 @@ public class PublishActionTests
     }
 
     [Fact]
+    public async Task A_payload_naming_a_Sensitive_field_is_refused_for_a_trigger_spelled_with_capitals()
+    {
+        var type = "publish-sensitive-case-" + Guid.NewGuid().ToString("N")[..8];
+        using var scope = _fixture.Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(Definition(type, ("Title", SensitivityLevel.Public), ("Salary", SensitivityLevel.Sensitive)));
+        await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var validator = scope.ServiceProvider.GetRequiredService<IWorkflowSchemaValidator>();
+        var spelled = type.ToUpperInvariant();
+
+        var refused = await validator.ValidateAsync(
+            Workflow(spelled, """{"pay":"{{data.Salary}}"}"""), TestContext.Current.CancellationToken);
+        var allowed = await validator.ValidateAsync(
+            Workflow(spelled, """{"title":"{{data.Title}}"}"""), TestContext.Current.CancellationToken);
+
+        refused.IsValid.Should().BeFalse();
+        refused.Errors.Should().Contain(e => e.Message.Contains("Salary") && e.Field == "actions[0].parameters.Payload");
+        allowed.Errors.Where(e => e.Field.Contains("Payload")).Should().BeEmpty("a Public field is publishable");
+    }
+
+    [Fact]
     public async Task A_placeholder_outside_the_allowlist_is_refused_when_the_workflow_is_saved()
     {
         var type = "publish-allowlist-" + Guid.NewGuid().ToString("N")[..8];

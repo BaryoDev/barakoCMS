@@ -261,8 +261,16 @@ internal sealed class SiteSettingsConfigProvider(
     private async Task<Dictionary<string, object>?> VisibleAsync(ContentDoc entry, ConfigCaller caller, List<string> gaps, CancellationToken ct)
     {
         var data = new Dictionary<string, object>(entry.Data, StringComparer.OrdinalIgnoreCase);
-        var definition = await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name == entry.ContentType, ct);
-        foreach (var field in (definition?.Fields ?? []).Where(f => barakoCMS.Core.Validation.FieldTypeRegistry.IsServerGenerated(f)))
+
+        // By name ignoring case, as the type is stored. Without a definition nothing says which
+        // fields the server generated, so the entry is not exported rather than exported with them.
+        if (await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(entry.ContentType, ct) is not { } definition)
+        {
+            gaps.Add($"The {SiteType} entry has no content type definition that can be found by name, so its server-generated fields cannot be left out and it is not exported.");
+            return null;
+        }
+
+        foreach (var field in definition.Fields.Where(f => barakoCMS.Core.Validation.FieldTypeRegistry.IsServerGenerated(f)))
         {
             data.Remove(field.Name);
         }

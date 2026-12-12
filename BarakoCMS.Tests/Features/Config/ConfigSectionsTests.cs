@@ -437,6 +437,53 @@ public class ConfigSectionsTests
         site!.Data.Should().ContainKey("Tagline", "a refused apply changes nothing");
     }
 
+    [Fact]
+    public async Task The_export_leaves_out_a_server_generated_field_when_the_site_type_is_stored_with_a_capital()
+    {
+        var tenant = await _callers.TenantAsync();
+        var generated = "tok_" + Guid.NewGuid().ToString("N");
+        await _callers.StoreInTenantAsync(
+            tenant,
+            Type("Site", ("Name", "string"), ("Key", "token")),
+            new Content
+            {
+                Id = Guid.NewGuid(), ContentType = "site", Status = ContentStatus.Published,
+                Data = new Dictionary<string, object> { ["Name"] = "Shop", ["Key"] = generated },
+            });
+        var client = await _callers.SuperAdminAsync(tenant);
+
+        var (response, export) = await ExportAsync(client, "siteSettings");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, export.ToString());
+        var data = export.GetProperty("siteSettings").GetProperty("site").GetProperty("data");
+        data.GetProperty("Name").GetString().Should().Be("Shop", "the entry is exported, so the strip below has something to run on");
+        data.TryGetProperty("Key", out _).Should().BeFalse("the server generates a token, so an export leaves it out");
+        export.ToString().Should().NotContain(generated);
+    }
+
+    [Fact]
+    public async Task The_export_skips_the_site_entry_and_says_so_when_no_definition_of_its_type_is_found()
+    {
+        var tenant = await _callers.TenantAsync();
+        var generated = "tok_" + Guid.NewGuid().ToString("N");
+        await _callers.StoreInTenantAsync(
+            tenant,
+            Type("unrelated-" + Guid.NewGuid().ToString("N")[..8], ("Title", "string")),
+            new Content
+            {
+                Id = Guid.NewGuid(), ContentType = "site", Status = ContentStatus.Published,
+                Data = new Dictionary<string, object> { ["Name"] = "Shop", ["Key"] = generated },
+            });
+        var client = await _callers.SuperAdminAsync(tenant);
+
+        var (response, export) = await ExportAsync(client, "siteSettings");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, export.ToString());
+        export.GetProperty("gaps").GetProperty("siteSettings").ToString().Should().Contain("is not exported");
+        export.ToString().Should().NotContain(generated, "an entry whose server-generated fields cannot be told is not exported");
+        export.ToString().Should().NotContain("Shop");
+    }
+
     /// <summary>A tenant holding one workflow whose webhooks each carry a secret, by URL.</summary>
     private async Task<(string Tenant, string Name, HttpClient Client)> SignedWorkflowAsync(params string[] urls)
     {

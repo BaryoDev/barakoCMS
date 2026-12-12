@@ -131,8 +131,7 @@ internal sealed class ContentChangeListener(
 
             if (!definitions.TryGetValue(content.ContentType, out var def))
             {
-                def = await session.Query<ContentTypeDefinition>()
-                    .FirstOrDefaultAsync(d => d.Name == content.ContentType, token);
+                def = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(content.ContentType, token);
                 definitions[content.ContentType] = def;
             }
 

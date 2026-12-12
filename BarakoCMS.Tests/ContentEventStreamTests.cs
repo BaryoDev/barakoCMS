@@ -454,6 +454,60 @@ public class ContentEventStreamTests
     }
 
     [Fact]
+    public async Task An_entry_spelled_with_capitals_streams_its_public_fields_and_one_of_a_closed_type_still_does_not()
+    {
+        var host = EnabledHost();
+        var closed = TypeName();
+        var open = TypeName();
+        await SeedTypeAsync(host, open);
+        using (var scope = host.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Store(new ContentTypeBuilder().Named(closed).WithTitleAndSlug().Build());
+            await session.SaveChangesAsync();
+        }
+
+        using var stream = await OpenStream.OpenAsync(host.CreateClient(), "/api/public/events");
+
+        var closedSlug = Slug();
+        var openSlug = Slug();
+        await PublishNewAsync(host, null, closed.ToUpperInvariant(), closedSlug);
+        await PublishNewAsync(host, null, open.ToUpperInvariant(), openSlug);
+
+        var frame = await stream.NextChangeAsync();
+        frame.Event.Should().Be("content.published");
+        frame.Data.Should().Contain(openSlug);
+        frame.Data.Should().NotContain("topsecret", "a Sensitive field is not streamed for a differently spelled type either");
+        frame.Data.Should().NotContain(closedSlug, "a type that is not publicly deliverable is not streamed, whatever the spelling");
+    }
+
+    [Fact]
+    public async Task An_entry_spelled_with_capitals_streams_an_unpublish_only_when_it_was_public()
+    {
+        var host = EnabledHost();
+        var type = TypeName();
+        var spelled = type.ToUpperInvariant();
+        await SeedTypeAsync(host, type);
+
+        using var stream = await OpenStream.OpenAsync(host.CreateClient(), "/api/public/events");
+
+        // Draft to Archived: never public, so nothing.
+        var draft = await WriteAsync(host, null, w => w.CreateAsync(Created(spelled, "Never public", Slug(), ContentStatus.Draft), default));
+        await ChangeStatusAsync(host, null, draft, ContentStatus.Archived);
+
+        // Published to Archived: was public, so an unpublish.
+        var live = Slug();
+        var published = await PublishNewAsync(host, null, spelled, live);
+        (await stream.NextChangeAsync()).Event.Should().Be("content.published");
+        await ChangeStatusAsync(host, null, published, ContentStatus.Archived);
+
+        var frame = await stream.NextChangeAsync();
+        frame.Event.Should().Be("content.unpublished");
+        frame.Data.Should().Contain(live);
+        frame.Data.Should().NotContain(draft.Id.ToString(), "the archived draft was never public");
+    }
+
+    [Fact]
     public async Task A_type_that_has_not_opted_in_is_never_streamed()
     {
         var host = EnabledHost();

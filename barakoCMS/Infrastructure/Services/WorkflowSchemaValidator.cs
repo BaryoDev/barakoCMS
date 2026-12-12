@@ -678,8 +678,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 definitions = [];
                 foreach (var contentType in WorkflowTriggers.ContentTypes(workflow))
                 {
-                    var definition = await _session.Query<ContentTypeDefinition>()
-                        .FirstOrDefaultAsync(d => d.Name == contentType, ct);
+                    var definition = await _session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(contentType, ct);
                     if (definition is not null) definitions.Add(definition);
                 }
             }
