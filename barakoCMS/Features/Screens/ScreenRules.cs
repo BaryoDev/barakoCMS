@@ -90,7 +90,8 @@ internal sealed class ScreenRules(
     IConfiguration configuration,
     barakoCMS.Infrastructure.Multitenancy.TenantContext tenant,
     IEventEnvelopeContext envelope,
-    ILoggerFactory loggers)
+    ILoggerFactory loggers,
+    ScreenTileSources tileSources)
 {
     /// <param name="context">What a document's checks share, or null for a check that stands alone, as a save does.</param>
     public async Task<ScreenChecked> CheckAsync(ScreenBody body, User carrier, CancellationToken ct, ScreenCheckContext? context = null)
@@ -122,7 +123,7 @@ internal sealed class ScreenRules(
         var roles = await ResolveRolesAsync(body.Roles, result, context, ct);
         result.Tiles.AddRange(ScreenTileShape.Tiles(body));
         result.Parameters.AddRange(ScreenTileShape.Parameters(body));
-        await new ScreenTileRules(session, this).CheckAsync(result.Tiles, roles, carrier, result, context, ct);
+        await new ScreenTileRules(session, this, tileSources).CheckAsync(result.Tiles, roles, carrier, result, context, ct);
     }
 
     private async Task<ContentTypeDefinition?> FindTypeAsync(

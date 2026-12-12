@@ -32,6 +32,14 @@ internal sealed record ScreenTileResponse(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Query { get; init; }
 
+    /// <summary>The name of the tile source that answers the tile, for a tile a module's source feeds. Given only in the manager's view.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; init; }
+
+    /// <summary>What the source is told. Given only in the manager's view, and left out when the tile has none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Settings { get; init; }
+
     /// <summary>Why the tile cannot run now, in one sentence. Given only in the manager's view, and left out when it can.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Problem { get; init; }
@@ -41,27 +49,35 @@ internal sealed record ScreenTileResponse(
 internal static class ScreenDashboardView
 {
     public static ScreenResponse Render(
-        ScreenDefinition screen, int order, Dictionary<string, string>? roleNames, Dictionary<string, QueryDefinition>? queries) =>
+        ScreenDefinition screen, int order, Dictionary<string, string>? roleNames, Dictionary<string, QueryDefinition>? queries,
+        ScreenTileSources sources) =>
         new(screen.Kind, screen.Slug, screen.Title, null, null, [], [], order, null, null, [], [], [], ParametersOf(screen), [])
         {
             Roles = roleNames is null ? null : screen.RoleIds.Select(id => roleNames.GetValueOrDefault(id, id)).ToList(),
-            Tiles = [.. (screen.Tiles ?? []).Select(t => TileOf(t, queries))],
+            Tiles = [.. (screen.Tiles ?? []).Select(t => TileOf(t, queries, sources))],
         };
 
     private static List<ScreenParameterResponse> ParametersOf(ScreenDefinition screen) =>
         [.. (screen.Parameters ?? []).Select(p => new ScreenParameterResponse(p.Name, p.Type, p.Label, p.Default, p.Required, [], null))];
 
-    private static ScreenTileResponse TileOf(ScreenTile tile, Dictionary<string, QueryDefinition>? queries) =>
+    private static ScreenTileResponse TileOf(ScreenTile tile, Dictionary<string, QueryDefinition>? queries, ScreenTileSources sources) =>
         new(tile.Name, tile.Kind, tile.Title, tile.Measure, tile.Unit, tile.ChartType,
             [.. tile.Series.Select(s => new ScreenSeriesResponse(s.Field, s.Label, s.Unit))], tile.From, tile.To)
         {
-            Query = queries is null ? null : tile.Query,
-            Problem = queries is null ? null : ProblemOf(tile, queries.GetValueOrDefault(tile.Query)),
+            Query = queries is null || tile.Source is not null ? null : tile.Query,
+            Source = queries is null ? null : tile.Source,
+            Settings = queries is null ? null : tile.Settings,
+            Problem = queries is null ? null : ProblemOf(tile, queries.GetValueOrDefault(tile.Query), sources),
         };
 
     /// <summary>One sentence for the manager on why a tile cannot run now, or null. Worked out from the stored query alone.</summary>
-    private static string? ProblemOf(ScreenTile tile, QueryDefinition? query)
+    private static string? ProblemOf(ScreenTile tile, QueryDefinition? query, ScreenTileSources sources)
     {
+        if (tile.Source is not null)
+        {
+            return sources.IsInstalled(tile.Source) ? null : "The tile source is not installed, so the module that adds it is missing or switched off.";
+        }
+
         if (query is null)
         {
             return "The saved query does not exist.";
@@ -83,7 +99,7 @@ internal static class ScreenDashboardView
     public static async Task<Dictionary<string, QueryDefinition>> QueriesAsync(
         IQuerySession session, IEnumerable<ScreenDefinition> screens, CancellationToken ct)
     {
-        var slugs = screens.Where(s => s.Kind == ScreenKinds.Dashboard).SelectMany(s => s.Tiles ?? []).Select(t => t.Query)
+        var slugs = screens.Where(s => s.Kind == ScreenKinds.Dashboard).SelectMany(s => s.Tiles ?? []).Where(t => t.Source is null).Select(t => t.Query)
             .Distinct(StringComparer.Ordinal).ToList();
         var found = new Dictionary<string, QueryDefinition>(StringComparer.Ordinal);
         foreach (var chunk in slugs.Chunk(500))

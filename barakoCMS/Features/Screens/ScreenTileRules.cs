@@ -1,5 +1,6 @@
 using barakoCMS.Features.Queries.Run;
 using barakoCMS.Models;
+using barakoCMS.Modules;
 using Marten;
 
 namespace barakoCMS.Features.Screens;
@@ -9,7 +10,7 @@ namespace barakoCMS.Features.Screens;
 /// and every role the dashboard is for can run it. These sentences name the query and its fields, so a
 /// save runs them only for a caller who holds <c>manage_queries</c>, which is what reads that detail.
 /// </summary>
-internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rules)
+internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rules, ScreenTileSources sources)
 {
     public async Task CheckAsync(
         List<ScreenTile> tiles, List<Role> roles, User carrier, ScreenChecked result, ScreenCheckContext context, CancellationToken ct)
@@ -19,6 +20,12 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
         var runnable = new List<(ScreenTile Tile, QueryDefinition Query)>();
         foreach (var tile in tiles)
         {
+            if (tile.Source is not null)
+            {
+                SourceProblems(tile, result);
+                continue;
+            }
+
             var query = context.Queries.GetValueOrDefault(tile.Query);
             var problem = query is null ? $"no saved query '{tile.Query}' exists in this tenant." : ScreenTileFit.Problem(tile, query);
             if (problem is not null)
@@ -48,7 +55,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
     /// <summary>Asks for the live queries a document's tiles name that no earlier check has asked about, once.</summary>
     private async Task LoadAsync(List<ScreenTile> tiles, ScreenCheckContext context, CancellationToken ct)
     {
-        var wanted = tiles.Select(t => t.Query).Where(q => !context.Queries.ContainsKey(q)).Distinct(StringComparer.Ordinal).ToList();
+        var wanted = tiles.Where(t => t.Source is null).Select(t => t.Query).Where(q => !context.Queries.ContainsKey(q)).Distinct(StringComparer.Ordinal).ToList();
         if (wanted.Count == 0)
         {
             return;
@@ -58,6 +65,39 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
         foreach (var slug in wanted)
         {
             context.Queries[slug] = found.FirstOrDefault(q => string.Equals(q.Slug, slug, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// A module tile: the source must be installed, and says for itself whether its settings fit the tile. There is no query to
+    /// plan for a role, so who may read what the source answers is the source's to judge when the tile is fetched. What a source
+    /// says is quoted and cut, and a source that throws is told as a fixed sentence with none of its text.
+    /// </summary>
+    private void SourceProblems(ScreenTile tile, ScreenChecked result)
+    {
+        var who = $"Tile '{tile.Name}': ";
+        if (sources.Create(tile.Source!) is not { } source)
+        {
+            ScreenRules.Add(result, "tiles", $"{who}the tile source '{tile.Source}' is not installed on this server.");
+            return;
+        }
+
+        IReadOnlyList<string> said;
+        try
+        {
+            said = source.Validate(
+                tile.Settings ?? new Dictionary<string, string>(),
+                new ScreenTileShapeInfo(tile.Kind, tile.Measure, tile.ChartType, [.. tile.Series.Select(s => s.Field)], tile.From is not null, tile.To is not null));
+        }
+        catch (Exception)
+        {
+            ScreenRules.Add(result, "tiles", $"{who}the tile source '{tile.Source}' could not check these settings.");
+            return;
+        }
+
+        foreach (var line in (said ?? []).Where(l => !string.IsNullOrWhiteSpace(l)).Take(ScreenLimits.SourceMessagesPerTile))
+        {
+            ScreenRules.Add(result, "tiles", $"{who}{ScreenShape.Quote(line, ScreenLimits.SourceMessageLength)}");
         }
     }
 

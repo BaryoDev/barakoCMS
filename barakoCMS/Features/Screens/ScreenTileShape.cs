@@ -26,6 +26,9 @@ internal static partial class ScreenTileShape
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]{0,59}\z", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex ParameterNamePattern();
 
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_.-]{0,59}\z", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    private static partial Regex SettingKeyPattern();
+
     // The names a route already reads from its query string, as module screens refuse them.
     private static readonly string[] ReservedParameterNames = ["page", "pageSize", "sortOrder", "sortBy", "skip", "take", "access_token"];
 
@@ -116,7 +119,11 @@ internal static partial class ScreenTileShape
             errors.Add(("tiles", $"{who}the title must be {PlainRule}."));
         }
 
-        if (tile.Query is null || !Slugs.IsValid(tile.Query))
+        if (tile.Source is not null || tile.Settings is not null)
+        {
+            SourceErrors(tile, who, errors);
+        }
+        else if (tile.Query is null || !Slugs.IsValid(tile.Query))
         {
             errors.Add(("tiles", $"{who}the query must be the slug of a saved query."));
         }
@@ -130,6 +137,55 @@ internal static partial class ScreenTileShape
         }
 
         KindErrors(tile, who, errors);
+    }
+
+    /// <summary>A tile that reads a module's source: the name, no query beside it, and settings that fit the bound.</summary>
+    private static void SourceErrors(ScreenTileBody tile, string who, List<(string, string)> errors)
+    {
+        if (tile.Source is null)
+        {
+            errors.Add(("tiles", $"{who}'settings' belong to a tile that names a 'source'."));
+            return;
+        }
+
+        if (!ScreenTileSources.IsName(tile.Source))
+        {
+            errors.Add(("tiles", $"{who}the source must be the name of a tile source a module added, such as Shop.revenue."));
+        }
+
+        if (!string.IsNullOrEmpty(tile.Query))
+        {
+            errors.Add(("tiles", $"{who}a tile names a saved query or a tile source, not both."));
+        }
+
+        if (tile.Settings is { } settings && SettingsProblem(settings) is { } problem)
+        {
+            errors.Add(("tiles", $"{who}{problem}"));
+        }
+    }
+
+    /// <summary>Why a tile's settings are refused, or null. Said before any source is asked, so a source never reads more than the bound.</summary>
+    private static string? SettingsProblem(Dictionary<string, string> settings)
+    {
+        if (settings.Count > ScreenLimits.TileSettingEntries)
+        {
+            return $"the settings take at most {ScreenLimits.TileSettingEntries} entries.";
+        }
+
+        if (settings.Any(s => s.Value is null))
+        {
+            return "every setting must be text.";
+        }
+
+        if (settings.Keys.Any(k => !SettingKeyPattern().IsMatch(k)))
+        {
+            return $"a setting name must start with a letter, then letters, digits, dots, hyphens and underscores, at most {ScreenLimits.TileSettingKeyLength} characters.";
+        }
+
+        var bytes = settings.Sum(s => System.Text.Encoding.UTF8.GetByteCount(s.Key) + System.Text.Encoding.UTF8.GetByteCount(s.Value));
+        return bytes > ScreenLimits.TileSettingsBytes
+            ? $"the settings take at most {ScreenLimits.TileSettingsBytes} bytes of text in all, names and values together."
+            : null;
     }
 
     private static void KindErrors(ScreenTileBody tile, string who, List<(string, string)> errors)
@@ -331,7 +387,9 @@ internal static partial class ScreenTileShape
             Name = t.Name,
             Kind = t.Kind,
             Title = t.Title.Trim(),
-            Query = t.Query,
+            Query = t.Source is null ? t.Query : string.Empty,
+            Source = t.Source,
+            Settings = t.Settings is { Count: > 0 } ? t.Settings.OrderBy(s => s.Key, StringComparer.Ordinal).ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal) : null,
             Measure = t.Measure,
             Unit = t.Unit?.Trim(),
             ChartType = t.ChartType,

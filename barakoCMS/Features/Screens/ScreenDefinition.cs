@@ -107,6 +107,18 @@ internal static class ScreenLimits
 
     public const int TilesPerDashboard = 12;
 
+    /// <summary>What a module tile's settings are held to, so a source is never handed more than this.</summary>
+    public const int TileSettingEntries = 20;
+    public const int TileSettingKeyLength = 60;
+    public const int TileSettingsBytes = 4096;
+
+    /// <summary>How many sentences a source may give for one tile, and how long each is cut to.</summary>
+    public const int SourceMessagesPerTile = 5;
+    public const int SourceMessageLength = 300;
+
+    /// <summary>The most rows a module tile source may return. A saved query makes at most this many groups too.</summary>
+    public const int TileSourceRows = barakoCMS.Features.Queries.Run.AggregateQuery.MaxGroups;
+
     /// <summary>The most rows one tile answers with. A table tile past it is cut and says so, and a chart past it is refused.</summary>
     public const int TileRows = 100;
     public const int ParametersPerDashboard = barakoCMS.Modules.ModuleCatalogue.MaxScreenParameters;
