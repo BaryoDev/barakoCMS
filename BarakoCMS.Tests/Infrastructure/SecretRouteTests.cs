@@ -14,6 +14,10 @@ namespace BarakoCMS.Tests.Infrastructure;
 /// for its route. So a new route with a <c>{token}</c> or <c>{code}</c> in its path fails here until the mask
 /// covers it, and the shared list cannot keep a route the host no longer serves.
 /// </summary>
+/// <remarks>
+/// The walk finds a credential by the name of a path parameter, so a credential in a parameter with another name, or in a
+/// query an endpoint reads, is not found here and stays a reviewer's check.
+/// </remarks>
 [Collection("Integration1")]
 public class SecretRouteTests(IntegrationTestFixture fixture)
 {
@@ -25,6 +29,7 @@ public class SecretRouteTests(IntegrationTestFixture fixture)
     {
         ["api/feature-flags/admin/{key}/toggle"] = "a feature flag's name",
         ["api/feature-flags/admin/{key}"] = "a feature flag's name",
+        ["ofrep/v1/evaluate/flags/{key}"] = "a feature flag's name, sent by a client that asks for its value",
     };
 
     private IReadOnlyList<RoutePattern> Routes() =>

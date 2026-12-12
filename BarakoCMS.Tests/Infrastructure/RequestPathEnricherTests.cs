@@ -126,4 +126,42 @@ public class RequestPathEnricherTests
         ReferenceEquals(LogSafe.MaskSecrets(query), query).Should().BeTrue();
         Text(Written("QueryString", "?type=post"), "QueryString").Should().Be("?type=post");
     }
+
+    [Theory]
+    [InlineData($"/hubs/realtime?id={Id}", null, $"/hubs/realtime?id={{secret}}")]
+    [InlineData($"/hubs/realtime/negotiate?negotiateVersion=1&id={Id}", null, $"/hubs/realtime/negotiate?negotiateVersion=1&id={{secret}}")]
+    [InlineData($"/Base/Hubs/Realtime?ID={Id}", null, $"/Base/Hubs/Realtime?ID={{secret}}")]
+    [InlineData($"?id={Id}", "/hubs/realtime", "?id={secret}")]
+    public void The_hubs_connection_id_in_the_query_loses_its_value(string raw, string? route, string expected)
+    {
+        LogSafe.MaskSecrets(raw, route).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData($"/api/contents?id={Id}", null)]
+    [InlineData($"/hubs/realtimes?id={Id}", null)]
+    [InlineData($"?id={Id}", "/api/contents")]
+    [InlineData($"?id={Id}", null)]
+    public void An_id_in_the_query_of_any_other_route_is_left_as_it_was(string raw, string? route)
+    {
+        var query = new string(raw.AsSpan());
+
+        ReferenceEquals(LogSafe.MaskSecrets(query, route), query).Should().BeTrue();
+    }
+
+    [Fact]
+    public void The_query_of_a_hosting_event_is_judged_by_the_path_in_the_same_event()
+    {
+        var capture = new Capture();
+        using var log = new LoggerConfiguration()
+            .Enrich.WithProperty("Path", "/hubs/realtime")
+            .Enrich.WithProperty("QueryString", $"?id={Id}&x=1")
+            .Enrich.With<RequestPathEnricher>()
+            .WriteTo.Sink(capture)
+            .CreateLogger();
+
+        log.Information("a line");
+
+        Text(capture.Last!, "QueryString").Should().Be("?id={secret}&x=1");
+    }
 }

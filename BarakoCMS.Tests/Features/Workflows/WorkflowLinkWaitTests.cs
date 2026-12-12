@@ -1546,10 +1546,6 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A mark with no entry or no transition, as one stored before the columns were kept is, spends its link
-    /// as it always did and never matches a wait. The gate does not read the columns.
-    /// </summary>
-    /// <summary>
     /// The time a link for the erased entry was confirmed goes with the start the erasure clears, on the entry's own
     /// runs and on the open runs that wait on its links. A wait of the same run on another entry keeps its own, which
     /// is the floor a later wait on that entry needs, and a run that waits only on another entry is not touched.
@@ -1628,6 +1624,10 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         return step;
     }
 
+    /// <summary>
+    /// A mark with no entry or no transition, as one stored before the columns were kept is, spends its link
+    /// as it always did and never matches a wait. The gate does not read the columns.
+    /// </summary>
     [Fact]
     public async Task An_old_mark_with_no_entry_still_blocks_its_link_and_never_matches_a_wait()
     {
