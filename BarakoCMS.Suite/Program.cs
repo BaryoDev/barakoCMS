@@ -1,6 +1,7 @@
 using JasperFx;
 using Serilog;
 using barakoCMS.Extensions;
+using barakoCMS.Infrastructure.Logging;
 using barakoCMS.Infrastructure.Security;
 
 // "Barako", the full-suite barakoCMS host: the core engine with every module on except Kubernetes. Configure it with
@@ -39,6 +40,7 @@ if (!preserveStaticLogger)
     Log.Logger = new LoggerConfiguration()
         .ReadFrom.Configuration(builder.Configuration)
         .Enrich.FromLogContext()
+        .MaskRequestCredentials()
         .WriteTo.Console()
         .CreateLogger();
 }
@@ -49,6 +51,7 @@ builder.Host.UseSerilog((context, services, configuration) =>
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
+        .MaskRequestCredentials()
         .WriteTo.Console();
 }, preserveStaticLogger: preserveStaticLogger);
 
