@@ -132,7 +132,10 @@ public sealed class FieldChange
     /// <summary>Entries whose value a convert or a remove dropped, counted when the change was asked for.</summary>
     public int ValuesLost { get; set; }
 
-    /// <summary>The last failure's exception type and message, cleared by the next batch that commits.</summary>
+    /// <summary>
+    /// The last failure's exception type, with the SQLSTATE of a database error or the rule of a uniqueness
+    /// failure. Never the message. Cleared by the next batch that commits.
+    /// </summary>
     public string? Error { get; set; }
 
     public Guid RequestedBy { get; set; }

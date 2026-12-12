@@ -59,7 +59,8 @@ internal class Endpoint(
     barakoCMS.Infrastructure.Multitenancy.TenantContext tenant,
     IContentSourcingPolicy sourcing,
     ISensitivityService sensitivity,
-    barakoCMS.Infrastructure.Services.IPermissionResolver permissions) : Endpoint<Request, Response>
+    barakoCMS.Infrastructure.Services.IPermissionResolver permissions,
+    ILogger<Endpoint> logger) : Endpoint<Request, Response>
 {
     public override void Configure()
     {
@@ -334,7 +335,7 @@ internal class Endpoint(
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                await FieldChanges.RecordErrorAsync(store, session.TenantId, change.Id, e, ct);
+                await FieldChanges.RecordErrorAsync(store, session.TenantId, change.Id, e, logger, ct);
             }
         }
 
