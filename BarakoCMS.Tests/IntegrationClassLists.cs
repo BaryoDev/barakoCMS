@@ -411,6 +411,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Tenants.TenantDomainsApiTests"] = "Features/Tenants/TenantDomainsApiTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.TenantEraseTests"] = "Features/Tenants/TenantEraseTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.TenantExportTests"] = "Features/Tenants/TenantExportTests.cs",
+        ["BarakoCMS.Tests.Features.Tenants.TenantImportCheckTests"] = "Features/Tenants/TenantImportCheckTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.TenantListFactsTests"] = "Features/Tenants/TenantListFactsTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.TenantMemberApiTests"] = "Features/Tenants/TenantMemberApiTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.TenantProfileMigrationTests"] = "Features/Tenants/TenantProfileMigrationTests.cs",
