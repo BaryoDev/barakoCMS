@@ -578,7 +578,8 @@ public static class ContentTypeUpsert
     /// own capability, with an acknowledgement for lowering, its own audit entry, and a rebuild of
     /// the search text so a raised value stops matching anonymous search. A write carrying the change
     /// would skip all of that, so it is refused and the caller is pointed there. Leaving a non-Public
-    /// field out counts as a change: a key the schema does not declare is served unmasked.
+    /// field out counts as a change: a key the schema does not declare is served unmasked. So does
+    /// leaving out a field its owner can hide, which is Public by level and hidden by its entry.
     /// </remarks>
     private static IEnumerable<string> SensitivityChanges(
         ContentTypeDefinition type, ContentTypeDefinition stored, Wording wording)
@@ -596,6 +597,12 @@ public static class ContentTypeUpsert
                     yield return $"field '{current.Name}' is {current.Sensitivity} and {wording.Source} leaves it out, "
                                  + "which would serve the values already stored in it unmasked. Keep the "
                                  + $"field, or lower it with {route} first.";
+                }
+                else if (barakoCMS.Core.Validation.PublicFields.IsOwnerHidden(current))
+                {
+                    yield return $"field '{current.Name}' is shown only while '{current.ShownWhenListedIn}' lists it and "
+                                 + $"{wording.Source} leaves it out, which would serve the values already stored in it "
+                                 + "unmasked. Keep the field, or clear its ShownWhenListedIn first.";
                 }
 
                 continue;

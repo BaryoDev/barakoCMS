@@ -69,6 +69,17 @@ public interface ISensitivityService
         => ApplyAsync(entry.ContentType, entry.Sensitivity, data, httpContext, ct);
 
     /// <summary>
+    /// <see cref="ApplyAsync(Content, IDictionary{string, object}, HttpContext, CancellationToken)"/>
+    /// for the data an entry held in an earlier version, which keeps the names its fields had then.
+    /// </summary>
+    /// <remarks>
+    /// A value kept under a name a field had before is masked by the field's rule now. The default
+    /// is <c>ApplyAsync</c> for the entry, which knows only the names the type declares.
+    /// </remarks>
+    ValueTask<bool> ApplyPastAsync(Content entry, IDictionary<string, object> data, HttpContext httpContext, CancellationToken ct = default)
+        => ApplyAsync(entry, data, httpContext, ct);
+
+    /// <summary>
     /// The write rule for an update of one stored entry. A field the caller may not read is put
     /// back to its stored value. A field the caller may read and the rule granting the update does
     /// not let them set is refused when the request changes it, and put back when it does not.

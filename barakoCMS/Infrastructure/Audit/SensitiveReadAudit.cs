@@ -38,11 +38,15 @@ internal static class SensitiveReadAudit
     private static bool IsAudience(SensitivityLevel level) =>
         level is SensitivityLevel.Public or SensitivityLevel.Members;
 
-    /// <summary>The non-Public fields of <paramref name="definition"/> that <paramref name="shown"/> carries unmasked.</summary>
+    /// <summary>
+    /// The non-Public fields of <paramref name="definition"/> that <paramref name="shown"/> carries
+    /// unmasked, under their name or, with a <paramref name="lineage"/>, under a name they had before.
+    /// </summary>
     public static List<string> FieldsShown(
         ContentTypeDefinition? definition,
         IReadOnlyDictionary<string, object> stored,
-        IReadOnlyDictionary<string, object> shown)
+        IReadOnlyDictionary<string, object> shown,
+        barakoCMS.Infrastructure.Services.FieldLineage? lineage = null)
     {
         if (definition?.Fields is not { Count: > 0 } fields || shown.Count == 0)
         {
@@ -57,9 +61,10 @@ internal static class SensitiveReadAudit
                 continue;
             }
 
+            var held = lineage?.FormerNamesOf(field.Name).Append(field.Name).ToList() ?? [field.Name];
             var sent = stored.Any(kv =>
                 kv.Value is not null
-                && string.Equals(kv.Key, field.Name, StringComparison.OrdinalIgnoreCase)
+                && held.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)
                 && shown.TryGetValue(kv.Key, out var value)
                 && ReferenceEquals(value, kv.Value));
             if (sent)
@@ -96,10 +101,11 @@ internal static class SensitiveReadAudit
         IReadOnlyList<(Dictionary<string, object> Stored, Dictionary<string, object> Shown)> versions,
         ISensitivityService sensitivity,
         HttpContext http,
-        CancellationToken ct)
+        CancellationToken ct,
+        barakoCMS.Infrastructure.Services.FieldLineage? lineage = null)
     {
         var fields = versions
-            .SelectMany(v => FieldsShown(definition, v.Stored, v.Shown))
+            .SelectMany(v => FieldsShown(definition, v.Stored, v.Shown, lineage))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var document = versions.Count > 0

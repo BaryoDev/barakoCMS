@@ -54,8 +54,9 @@ internal class Endpoint(
     /// </summary>
     /// <remarks>
     /// The same document- and field-level sensitivity as Get and List, applied to every historical
-    /// version that carries a document, based on the current entry's level and schema. The entries
-    /// with no data have nothing to mask. Past values count as a read, recorded once for the page.
+    /// version that carries a document, based on the current entry's level and schema. A value kept
+    /// under a name its field had before is masked as the field is now. The entries with no data have
+    /// nothing to mask. Past values count as a read, recorded once for the page.
     /// </remarks>
     private async Task<barakoCMS.Models.PaginatedResponse<VersionResponse>> ScrubAndRecordAsync(
         barakoCMS.Models.Content content, List<VersionResponse> versions, Request req, CancellationToken ct)
@@ -65,7 +66,7 @@ internal class Endpoint(
         foreach (var version in versions.Where(v => v.Data != null))
         {
             stored[version] = new Dictionary<string, object>(version.Data!);
-            await sensitivity.ApplyAsync(content, version.Data!, HttpContext, ct);
+            await sensitivity.ApplyPastAsync(content, version.Data!, HttpContext, ct);
         }
 
         var page = versions.ToPagedResponse(req);
@@ -75,10 +76,15 @@ internal class Endpoint(
             .ToList();
         var type = content.ContentType;
         var definition = await barakoCMS.Infrastructure.Services.AccountContentTypes.ResolveAsync(session, type, ct);
+
+        // Only a type with a field above Public has a value to name, so the rest asks nothing.
+        var lineage = sent.Count > 0 && definition?.Fields.Any(f => f.Sensitivity != SensitivityLevel.Public) == true
+            ? await barakoCMS.Infrastructure.Services.FieldLineage.LoadAsync(session, type, ct)
+            : null;
         await barakoCMS.Infrastructure.Audit.SensitiveReadAudit.RecordAsync(
             HttpContext,
             [await barakoCMS.Infrastructure.Audit.SensitiveReadAudit.DescribeVersionsAsync(
-                content, definition, sent, sensitivity, HttpContext, ct)],
+                content, definition, sent, sensitivity, HttpContext, ct, lineage)],
             ct);
         return page;
     }

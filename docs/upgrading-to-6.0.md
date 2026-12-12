@@ -393,6 +393,13 @@ other action. Code that compares it on an action it built and has not saved, suc
 `action.OnFailure == WorkflowFailurePolicy.Continue`, still compiles and now reads false. Read the policy
 after the save, or treat null as the default for the action's type. Stored workflows are unchanged.
 
+**A field its owner can hide is no longer dropped by a config apply or the remove route.** A field
+with `ShownWhenListedIn` is Public by level, but what its owner left unlisted is hidden only while
+the type declares the field. A config apply that leaves one out, and the remove route on one, now
+answer 400, as they do for a field above Public. Clear the setting first, then drop the field.
+This tightens a check inside 6.0, so a config document that left such a field out needs the
+setting cleared in an earlier apply.
+
 ## Exporting and importing content
 
 `GET /api/portability/export` and `POST /api/portability/import` are removed, as

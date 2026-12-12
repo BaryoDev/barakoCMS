@@ -65,6 +65,11 @@ internal sealed class Endpoint(
             RefuseUnlessPublic(field);
         }
 
+        if (req.Remove)
+        {
+            RefuseWhileOwnerHidden(field);
+        }
+
         if (req.NewName is not null)
         {
             await RenameAsync(definition, field, req.NewName.Trim(), req.DryRun, ct);
@@ -185,10 +190,11 @@ internal sealed class Endpoint(
     /// Refuses a rename, a convert or a remove of a field that is not Public, or that holds a token.
     /// </summary>
     /// <remarks>
-    /// Reads mask a field by the name the type declares. While a rename or a remove runs, and in
-    /// every history event written before it, the value sits under a name the type no longer
-    /// declares, where nothing masks it. A field has to be Public, so there is nothing to mask,
-    /// before its values move.
+    /// Reads of an entry mask a field by the name the type declares, and while a rename runs, by
+    /// the other name of the rename as well. Once a remove has taken the field off the type nothing
+    /// masks the value, in the entry while the job runs and in every history event written before it,
+    /// so a field has to be Public, with nothing to mask, before it is removed. A rename and a
+    /// convert keep the same refusal.
     /// </remarks>
     private void RefuseUnlessPublic(FieldDefinition field)
     {
@@ -200,6 +206,22 @@ internal sealed class Endpoint(
         {
             AddError($"'{field.Name}' is {field.Sensitivity}. Its values would sit under a name the type does not declare, "
                 + "where reads do not mask them, so only a Public field is renamed, converted or removed.");
+        }
+
+        ThrowIfAnyErrors();
+    }
+
+    /// <summary>
+    /// Refuses a remove of a field its owner can hide. It is Public by level, so
+    /// <see cref="RefuseUnlessPublic"/> lets it through, and the values the owner left unlisted are
+    /// hidden only while the type declares the field.
+    /// </summary>
+    private void RefuseWhileOwnerHidden(FieldDefinition field)
+    {
+        if (barakoCMS.Core.Validation.PublicFields.IsOwnerHidden(field))
+        {
+            AddError($"'{field.Name}' is shown only while '{field.ShownWhenListedIn}' lists it. Removing it would serve the values "
+                + "already stored in it unmasked, so clear its ShownWhenListedIn first.");
         }
 
         ThrowIfAnyErrors();
