@@ -54,7 +54,7 @@ internal static class PackageDataStepCalls
             {
                 displayName = "Post",
                 fields = fields.Select(f => new { name = f, displayName = f, type = "string" }).ToArray(),
-                uniqueness = new[] { new { name = "value-unique", fields = new[] { unique } } },
+                uniqueness = new[] { new { name = "ValueUnique", fields = new[] { unique } } },
             },
         };
         return document;
