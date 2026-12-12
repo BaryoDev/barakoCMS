@@ -247,6 +247,23 @@ public class PublishActionTests
         staging.Messages.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task An_entry_whose_type_is_spelled_in_another_case_than_the_stored_name_still_publishes()
+    {
+        var tenant = "publish-type-case";
+        var stored = await StoreTypeAsync(tenant, ("Title", SensitivityLevel.Public));
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var staging = new OutboxStaging { Holding = true };
+        var entry = Entry(stored.ToUpperInvariant());
+
+        await using var session = store.LightweightSession(tenant);
+        var result = await new PublishAction(session, staging, NullLogger<PublishAction>.Instance)
+            .RunAsync(Parameters("https://example.com/in", """{"title":"{{data.Title}}"}""", null), entry, TestContext.Current.CancellationToken);
+
+        result.Succeeded.Should().BeTrue(result.Error);
+        staging.Messages.Should().ContainSingle();
+    }
+
     private const string TitlePayload = """{"title":"{{data.Title}}"}""";
 
     [Fact]

@@ -43,7 +43,8 @@ back as its own write.
 `dotnet new barakocms-service` gives you that service with the verification, the duplicate check and
 the write back already in place, tests that need no Docker, and a `compose.yml` that runs barakoCMS,
 Postgres and the service together. You write the handler. To check a service against the rules
-barakoCMS relies on, run the [conformance pack](service-conformance.md); the template's tests do.
+barakoCMS relies on, run the [conformance pack](service-conformance.md); the template's tests do. The [night differential tutorial](tutorial-night-differential.md) takes it from
+the first command to a mail.
 
 A service costs you a process to run and monitor, and a secret and an API key to keep. If the work is
 a few field changes after a write, use a workflow step.
