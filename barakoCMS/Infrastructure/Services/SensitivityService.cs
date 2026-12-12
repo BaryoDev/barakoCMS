@@ -222,7 +222,7 @@ public class SensitivityService : ISensitivityService
             var source = entry?.Data ?? data;
             foreach (var field in definition!.Fields.Where(f => OwnerHiddenFields.Hides(f, source)).ToList())
             {
-                foreach (var key in await KeysOfAsync(data, contentType, field, past, renames, ct))
+                foreach (var key in await KeysOfAsync(data, contentType, definition!, field, past, renames, ct))
                     data.Remove(key);
             }
         }
@@ -257,7 +257,7 @@ public class SensitivityService : ISensitivityService
             }
 
             // A key two fields reach, a reused name, may already be gone when the second mask comes.
-            foreach (var key in await KeysOfAsync(data, contentType, field, past, renames, ct))
+            foreach (var key in await KeysOfAsync(data, contentType, definition, field, past, renames, ct))
             {
                 if (data.ContainsKey(key))
                 {
@@ -269,10 +269,14 @@ public class SensitivityService : ISensitivityService
 
     /// <summary>
     /// The keys of <paramref name="data"/> that hold a field's value: its name, the other name of a
-    /// rename that is running, and, for an earlier version, every name it had before.
+    /// rename that is running, and every name it had before. For the entry as it is now a former
+    /// name counts only while the type does not declare it, which is an entry the rename has not
+    /// finished with, or one read just before it finished. A name a later field took over is that
+    /// field's own.
     /// </summary>
     private async ValueTask<List<string>> KeysOfAsync(
-        IDictionary<string, object> data, string contentType, FieldDefinition field, bool past, bool renames, CancellationToken ct)
+        IDictionary<string, object> data, string contentType, ContentTypeDefinition definition, FieldDefinition field,
+        bool past, bool renames, CancellationToken ct)
     {
         var keys = MatchingKeys(data, field.Name);
         if (!renames)
@@ -286,12 +290,10 @@ public class SensitivityService : ISensitivityService
             keys.AddRange(MatchingKeys(data, running));
         }
 
-        if (past)
+        foreach (var former in lineage.FormerNamesOf(field.Name)
+                     .Where(n => past || !definition.Fields.Any(f => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase))))
         {
-            foreach (var former in lineage.FormerNamesOf(field.Name))
-            {
-                keys.AddRange(MatchingKeys(data, former));
-            }
+            keys.AddRange(MatchingKeys(data, former));
         }
 
         return keys.Distinct(StringComparer.Ordinal).ToList();

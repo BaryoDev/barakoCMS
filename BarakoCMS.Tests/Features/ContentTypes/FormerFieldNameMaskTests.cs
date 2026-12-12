@@ -350,7 +350,7 @@ public class FormerFieldNameMaskTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_finished_rename_is_read_as_before()
+    public async Task A_finished_rename_masks_the_old_name_an_entry_still_holds()
     {
         var (type, id) = await RunningRenameAsync("Phone2", "Phone");
         using (var scope = _fixture.Services.CreateScope())
@@ -370,7 +370,10 @@ public class FormerFieldNameMaskTests : IAsyncLifetime
 
         var seen = await reader.GetStringAsync($"/api/contents/{id}", Ct);
 
-        seen.Should().Contain("\"Phone\"", "a key the type does not declare is served as it always was once the rename is over");
+        seen.Should().Contain("second", "the control: the entry is served");
+        seen.Should().NotContain("\"Phone\"", "the type does not declare it and it is what Phone2 was");
         seen.Should().NotContain("\"Phone2\"", "the declared field is hidden by its owner as before");
+        var control = await _client.GetStringAsync($"/api/contents/{id}", Ct);
+        control.Should().Contain("\"Phone\"").And.Contain("\"Phone2\"", "the control: a SuperAdmin still reads both");
     }
 }

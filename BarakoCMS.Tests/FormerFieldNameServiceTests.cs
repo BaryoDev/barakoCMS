@@ -215,7 +215,7 @@ public sealed class FormerFieldNameServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task The_scrub_of_the_entry_as_it_is_now_knows_no_former_names()
+    public async Task The_scrub_of_the_entry_as_it_is_now_masks_an_undeclared_name_a_field_had_before()
     {
         var type = await OwnerHiddenTypeAsync();
         var caller = await PlainCallerAsync();
@@ -228,7 +228,8 @@ public sealed class FormerFieldNameServiceTests : IDisposable
 
         await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
 
-        data.Should().ContainKey("Cell", "only a read of an earlier version asks for the old names");
+        data.Should().ContainKey("Name");
+        data.Should().NotContainKey("Cell", "the type does not declare Cell and it is what Phone was, so a read just before a rename finished is masked");
     }
 
     [Fact]
@@ -364,7 +365,7 @@ public sealed class FormerFieldNameServiceTests : IDisposable
     [Theory]
     [InlineData(FieldChangeState.Completed)]
     [InlineData(FieldChangeState.Abandoned)]
-    public async Task A_rename_that_is_not_running_leaves_a_key_the_type_does_not_declare_alone(FieldChangeState state)
+    public async Task A_rename_that_is_not_running_masks_the_old_name_an_entry_still_holds(FieldChangeState state)
     {
         var type = await TypeDeclaringAsync(OwnerHidden("Phone2"));
         await StoreChangeAsync(type, "Phone", "Phone2", state: state);
@@ -374,8 +375,45 @@ public sealed class FormerFieldNameServiceTests : IDisposable
 
         await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
 
+        data.Should().ContainKey("Name");
         data.Should().NotContainKey("Phone2", "the declared field is hidden as before");
-        data.Should().ContainKey("Phone", "the rename is over, so only a read of an earlier version asks for the old name");
+        data.Should().NotContainKey("Phone", "the type does not declare it and it is what Phone2 was");
+    }
+
+    [Fact]
+    public async Task A_read_of_an_entry_that_still_holds_the_old_name_when_the_rename_finishes_masks_it()
+    {
+        // The entry was read before the job dropped its old name, and the type and the renames are
+        // read after the job finished.
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone2"));
+        await StoreChangeAsync(type, "Phone", "Phone2");
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var data = Holding("Phone");
+
+        await service.ApplyAsync(type, SensitivityLevel.Public, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Name").And.NotContainKey("Phone");
+        service.LineageLoads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_name_a_later_field_took_over_is_not_masked_by_the_earlier_field_on_a_live_read()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone2"));
+        var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var definition = await session.Query<ContentTypeDefinition>().SingleAsync(d => d.Name == type, Ct);
+        definition.Fields.Add(new FieldDefinition { Name = "Phone", DisplayName = "Phone", Type = "string" });
+        session.Store(definition);
+        await session.SaveChangesAsync(Ct);
+        await StoreChangeAsync(type, "Phone", "Phone2");
+        var caller = await PlainCallerAsync();
+        var data = Holding("Phone", "Phone2", "Legacy");
+
+        await Service().ApplyAsync(type, SensitivityLevel.Public, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().NotContainKey("Phone2", "the control: the earlier field is hidden by its owner");
+        data.Should().ContainKey("Phone", "a declared field is judged by its own rules, as the later field it now is");
     }
 
     [Fact]
