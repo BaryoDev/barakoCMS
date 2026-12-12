@@ -26,15 +26,15 @@ public class DashboardModuleTileConcurrencyTests(IntegrationTestFixture fixture)
         saved.Status.Should().Be(HttpStatusCode.OK, saved.Text);
 
         var fetches = Enumerable.Range(0, 17).Select(_ => FetchAsync(viewer.Client, Url(slug, "gated"))).ToList();
-        var first = await Task.WhenAny(fetches).WaitAsync(Bound, TestContext.Current.CancellationToken);
+        var first = await await Task.WhenAny(fetches).WaitAsync(Bound, TestContext.Current.CancellationToken);
         await probe.FourRunning.Task.WaitAsync(Bound, TestContext.Current.CancellationToken);
         var runningNow = probe.Running;
         var answeredWhileHeld = fetches.Count(f => f.IsCompleted);
         probe.Release.TrySetResult();
         var all = await Task.WhenAll(fetches).WaitAsync(Bound, TestContext.Current.CancellationToken);
 
-        first.Result.Status.Should().Be(HttpStatusCode.TooManyRequests, "17 fetches: four run, twelve wait, and the seventeenth is over");
-        first.Result.Response.Headers.RetryAfter.Should().NotBeNull();
+        first.Status.Should().Be(HttpStatusCode.TooManyRequests, "17 fetches: four run, twelve wait, and the seventeenth is over");
+        first.Response.Headers.RetryAfter.Should().NotBeNull();
         runningNow.Should().Be(4);
         answeredWhileHeld.Should().Be(1, "the other sixteen are held by the source, four in it and twelve waiting");
         all.Count(a => a.Status == HttpStatusCode.OK).Should().Be(16);

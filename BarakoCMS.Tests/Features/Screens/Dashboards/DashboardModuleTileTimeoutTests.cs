@@ -65,7 +65,7 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
 
         var stillRunning = s.Probe.Running;
         var waiting = Enumerable.Range(0, 13).Select(_ => FetchAsync(s.Viewer, Url(s.Slug, "quick"))).ToList();
-        var first = await Task.WhenAny(waiting).WaitAsync(Bound, TestContext.Current.CancellationToken);
+        var first = await await Task.WhenAny(waiting).WaitAsync(Bound, TestContext.Current.CancellationToken);
         var doneBeforeRelease = waiting.Count(w => w.IsCompleted);
         s.Probe.Release.TrySetResult();
         var all = await Task.WhenAll(waiting).WaitAsync(Bound, TestContext.Current.CancellationToken);
@@ -73,8 +73,8 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
 
         answered.Should().HaveCount(4).And.OnlyContain(a => a.Status == HttpStatusCode.BadRequest, "each caller was told the time was up");
         stillRunning.Should().Be(4, "the four sources went on after their callers were answered");
-        first.Result.Status.Should().Be(HttpStatusCode.TooManyRequests, "four places are held by running sources, twelve fetches wait, and the next is refused");
-        first.Result.Response.Headers.RetryAfter.Should().NotBeNull();
+        first.Status.Should().Be(HttpStatusCode.TooManyRequests, "four places are held by running sources, twelve fetches wait, and the next is refused");
+        first.Response.Headers.RetryAfter.Should().NotBeNull();
         doneBeforeRelease.Should().Be(1, "nothing else could be answered while the four sources held their places");
         all.Count(a => a.Status == HttpStatusCode.OK).Should().Be(12, "the twelve that waited ran once the sources ended and gave their places back");
         s.Probe.LateError.Should().BeNull("the source kept its own scope, so a service it was made with still worked after the request ended");
