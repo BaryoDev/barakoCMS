@@ -39,6 +39,31 @@ public class ShareLinkScopeTests
     }
 
     [Fact]
+    public async Task An_entry_whose_type_is_spelled_with_capitals_opens_with_public_fields_only_and_a_closed_one_stays_closed()
+    {
+        var tenant = await _host.TenantAsync();
+        var type = await _host.TypeAsync(tenant);
+        var closedType = await _host.TypeAsync(tenant, deliverable: false);
+        var wip = await _host.EntryAsync(tenant, type.ToUpperInvariant(), "wip");
+        var sensitive = await _host.EntryAsync(tenant, type.ToUpperInvariant(), "hidden", sensitivity: SensitivityLevel.Sensitive);
+        var closed = await _host.EntryAsync(tenant, closedType.ToUpperInvariant(), "closed");
+        var admin = await _host.SuperAdminInAsync(tenant);
+
+        var created = await ShareLinkTestHost.CreateEntryLinkAsync(admin, wip, new { label = "Capitals" });
+        (await admin.PostAsJsonAsync(ShareLinkTestHost.EntryLinks(sensitive), new { label = "Sensitive" }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await admin.PostAsJsonAsync(ShareLinkTestHost.EntryLinks(closed), new { label = "Not deliverable" }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var opened = await _host.OpenAsync(tenant, KeyOf(created));
+        var text = await opened.Content.ReadAsStringAsync(Ct);
+        var entry = (await OkJsonAsync(opened)).GetProperty("entry");
+        entry.GetProperty("id").GetGuid().Should().Be(wip);
+        entry.GetProperty("data").GetProperty("Body").GetString().Should().Be(ShareLinkTestHost.BodyOf("wip"));
+        text.Should().NotContain(ShareLinkTestHost.SecretValue, "a link gets Public fields only");
+    }
+
+    [Fact]
     public async Task An_entry_link_opens_that_draft_with_public_fields_only_and_leaves_a_referenced_draft_closed()
     {
         var tenant = await _host.TenantAsync();

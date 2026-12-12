@@ -209,8 +209,7 @@ internal sealed class ContentChangeBus(
 
             if (!definitions.TryGetValue(content.ContentType, out var def))
             {
-                def = await session.Query<ContentTypeDefinition>()
-                    .FirstOrDefaultAsync(d => d.Name == content.ContentType, ct);
+                def = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(content.ContentType, ct);
                 definitions[content.ContentType] = def;
             }
 

@@ -39,8 +39,8 @@ internal static class ActionLinkGate
         if (content is null)
             return null;
 
-        var definition = await session.Query<ContentTypeDefinition>()
-            .FirstOrDefaultAsync(d => d.Name == content.ContentType, ct);
+        // By name ignoring case: an entry keeps its type as it was written, a stored name is lowercase.
+        var definition = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(content.ContentType, ct);
         if (definition?.Lifecycle is not { } lifecycle)
             return null;
 

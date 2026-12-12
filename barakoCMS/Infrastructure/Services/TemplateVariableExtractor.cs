@@ -264,7 +264,7 @@ public class TemplateVariableExtractor(
             return null;
 
         var lifecycle = (await session.Query<ContentTypeDefinition>()
-            .FirstOrDefaultAsync(d => d.Name == content.ContentType, ct))?.Lifecycle;
+            .FirstNamedOrNullAsync(content.ContentType, ct))?.Lifecycle;
         if (lifecycle is null)
             return null;
 

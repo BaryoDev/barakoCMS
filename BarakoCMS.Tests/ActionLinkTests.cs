@@ -83,7 +83,7 @@ public class ActionLinkTests
     private sealed record Setup(string Type, Guid EntryId, User Reviewer, Role Role);
 
     /// <summary>A type with a lifecycle, an entry in Submitted, and a reviewer who may approve and reject it.</summary>
-    private async Task<Setup> SubmittedEntryAsync()
+    private async Task<Setup> SubmittedEntryAsync(bool spelledWithCapital = false)
     {
         using var scope = _factory.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
@@ -110,10 +110,13 @@ public class ActionLinkTests
             Email = $"alk_{Guid.NewGuid():n}@example.com",
             RoleIds = [role.Id],
         };
+        // The type is stored in lowercase, as POST /api/content-types stores it. An entry keeps the
+        // spelling its writer used.
+        var spelled = spelledWithCapital ? char.ToUpperInvariant(type[0]) + type[1..] : type;
         var entry = new Content
         {
             Id = Guid.NewGuid(),
-            ContentType = type,
+            ContentType = spelled,
             Data = new Dictionary<string, object> { ["Title"] = "a claim" },
             CreatedBy = Guid.NewGuid(),
             LifecycleState = "Submitted",
@@ -124,7 +127,7 @@ public class ActionLinkTests
         session.Events.StartStream<Content>(
             entry.Id,
             new ContentCreated(
-                entry.Id, type, entry.Data, ContentStatus.Draft, entry.CreatedBy, "a claim",
+                entry.Id, spelled, entry.Data, ContentStatus.Draft, entry.CreatedBy, "a claim",
                 SensitivityLevel.Public, DateTime.UtcNow),
             new ContentTransitioned(entry.Id, "Submit", "Draft", "Submitted", entry.CreatedBy, DateTime.UtcNow));
         await session.SaveChangesAsync();
@@ -172,6 +175,34 @@ public class ActionLinkTests
 
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK, await confirmed.Content.ReadAsStringAsync());
         (await EntryAsync(s.EntryId)).LifecycleState.Should().Be("Approved");
+    }
+
+    [Fact]
+    public async Task A_link_approves_an_entry_whose_type_is_spelled_with_a_capital_and_still_refuses_what_the_rules_refuse()
+    {
+        var s = await SubmittedEntryAsync(spelledWithCapital: true);
+        (await EntryAsync(s.EntryId)).ContentType.Should().NotBe(s.Type, "the entry is spelled differently from the stored type");
+        var client = EnabledClient();
+        var token = Token(s, "Approve");
+
+        (await client.GetAsync(Url(token))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            var user = (await session.LoadAsync<User>(s.Reviewer.Id))!;
+            user.RoleIds = [];
+            session.Store(user);
+            await session.SaveChangesAsync();
+        }
+
+        (await client.PostAsJsonAsync(Url(token), new { })).StatusCode.Should().Be(HttpStatusCode.NotFound, "the user lost the role, whatever the entry's spelling");
+        (await EntryAsync(s.EntryId)).LifecycleState.Should().Be("Submitted");
+
+        var other = await SubmittedEntryAsync(spelledWithCapital: true);
+        var confirmed = await client.PostAsJsonAsync(Url(Token(other, "Approve")), new { });
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK, await confirmed.Content.ReadAsStringAsync());
+        (await EntryAsync(other.EntryId)).LifecycleState.Should().Be("Approved");
     }
 
     [Fact]
@@ -353,6 +384,23 @@ public class ActionLinkTests
         var off = _factory.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) =>
             c.AddInMemoryCollection(new Dictionary<string, string?> { ["App:BaseUrl"] = "https://cms.example.com" })));
         (await ResolveAsync(off)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_placeholder_resolves_to_a_link_for_an_entry_whose_type_is_spelled_with_a_capital()
+    {
+        var s = await SubmittedEntryAsync(spelledWithCapital: true);
+        const string template = "{{links.action \"Approve\"}}";
+
+        using var scope = Enabled().Services.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var extractor = scope.ServiceProvider.GetRequiredService<ITemplateVariableExtractor>();
+        var entry = (await session.LoadAsync<Content>(s.EntryId))!;
+        entry.ContentType.Should().NotBe(s.Type, "the entry is spelled differently from the stored type");
+        await extractor.PrepareAsync(entry, null, 0, [template]);
+        await extractor.ForRecipientAsync(s.Reviewer.Email, entry);
+
+        extractor.ResolveVariables(template, entry).Should().StartWith("https://cms.example.com/api/public/action-links/");
     }
 
     [Fact]

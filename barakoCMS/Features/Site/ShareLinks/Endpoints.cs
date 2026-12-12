@@ -251,7 +251,7 @@ internal static class ShareLinkKeys
         }
 
         var type = entry.ContentType;
-        var definition = await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name == type, ct);
+        var definition = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(type, ct);
         var projected = barakoCMS.Features.Public.PublicDelivery.ToPublic(
             entry,
             definition,

@@ -15,4 +15,22 @@ public static class ContentTypeDefinitionQueries
         this IQueryable<ContentTypeDefinition> definitions, string? name, CancellationToken ct = default) =>
         barakoCMS.Core.ContentTypeName.Pick(
             await definitions.Where(barakoCMS.Core.ContentTypeName.Named(name)).ToListAsync(ct), name);
+
+    /// <summary>
+    /// <see cref="FirstNamedAsync"/>, but null when two stored names differ from <paramref name="name"/>
+    /// only by case and neither is exact. For a lookup that treats "no definition" as a refusal or a
+    /// skip, so an ambiguous name stays the refusal an exact match always gave it.
+    /// </summary>
+    public static async Task<ContentTypeDefinition?> FirstNamedOrNullAsync(
+        this IQueryable<ContentTypeDefinition> definitions, string? name, CancellationToken ct = default)
+    {
+        try
+        {
+            return await definitions.FirstNamedAsync(name, ct);
+        }
+        catch (barakoCMS.Core.AmbiguousContentTypeException)
+        {
+            return null;
+        }
+    }
 }

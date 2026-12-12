@@ -261,7 +261,7 @@ internal sealed class SiteSettingsConfigProvider(
     private async Task<Dictionary<string, object>?> VisibleAsync(ContentDoc entry, ConfigCaller caller, List<string> gaps, CancellationToken ct)
     {
         var data = new Dictionary<string, object>(entry.Data, StringComparer.OrdinalIgnoreCase);
-        var definition = await session.Query<ContentTypeDefinition>().FirstOrDefaultAsync(d => d.Name == entry.ContentType, ct);
+        var definition = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(entry.ContentType, ct);
         foreach (var field in (definition?.Fields ?? []).Where(f => barakoCMS.Core.Validation.FieldTypeRegistry.IsServerGenerated(f)))
         {
             data.Remove(field.Name);
