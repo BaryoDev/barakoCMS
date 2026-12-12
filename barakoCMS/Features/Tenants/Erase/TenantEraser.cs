@@ -154,6 +154,10 @@ internal sealed class TenantEraser(
             ? TenantEraseOutcome.Refuse(Imports.TenantImportJobs.ActiveMessage)
             : null;
 
+    /// <summary>The refusal for an export or an import of the tenant that is queued or running, or null.</summary>
+    private async Task<TenantEraseOutcome?> ActiveJobRefusalAsync(string slug, CancellationToken ct) =>
+        await ActiveExportRefusalAsync(slug, ct) ?? await ActiveImportRefusalAsync(slug, ct);
+
     /// <summary>Erases the tenant, or as much of it as one call is allowed to.</summary>
     /// <exception cref="ArgumentException"><paramref name="slug"/> is the default tenant or not a handle.</exception>
     public async Task<TenantEraseOutcome> EraseAsync(
@@ -175,14 +179,9 @@ internal sealed class TenantEraser(
             return refused;
         }
 
-        if (await ActiveExportRefusalAsync(slug, ct) is { } exporting)
+        if (await ActiveJobRefusalAsync(slug, ct) is { } busy)
         {
-            return exporting;
-        }
-
-        if (await ActiveImportRefusalAsync(slug, ct) is { } importing)
-        {
-            return importing;
+            return busy;
         }
 
         await using var lease = await AdvisoryLease.AcquireAsync(store, LockKey(slug), ct);
@@ -207,16 +206,10 @@ internal sealed class TenantEraser(
             return nowRefused;
         }
 
-        // Read again under the lock too: an export that was started while this call waited for it.
-        if (await ActiveExportRefusalAsync(slug, ct) is { } nowExporting)
+        // Read again under the lock too: an export or an import that was started while this call waited for it.
+        if (await ActiveJobRefusalAsync(slug, ct) is { } nowBusy)
         {
-            return nowExporting;
-        }
-
-        // The same for an import started while this call waited: the runner holds the lock only for one run.
-        if (await ActiveImportRefusalAsync(slug, ct) is { } nowImporting)
-        {
-            return nowImporting;
+            return nowBusy;
         }
 
         try

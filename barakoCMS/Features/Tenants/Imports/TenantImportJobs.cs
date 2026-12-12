@@ -20,7 +20,7 @@ internal static class TenantImportJobs
 
     /// <summary>The text a refusal gives for a handle whose newest job did not complete.</summary>
     public const string NotCompletedMessage =
-        "The newest import of this tenant did not complete, so its rows are not served or exported. Erase the tenant with POST /api/tenants/{handle}/erase and import again.";
+        "The newest import of this tenant has not completed, so its rows are not served or exported. If it failed or was cancelled, erase the tenant with POST /api/tenants/{handle}/erase and import again.";
 
     /// <summary>True when a job of the handle is queued or running.</summary>
     public static async Task<bool> ActiveAsync(IDocumentStore store, string slug, CancellationToken ct)
