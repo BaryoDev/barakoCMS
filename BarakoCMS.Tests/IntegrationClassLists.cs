@@ -546,6 +546,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Infrastructure.ContentTransitionLockTests"] = "Infrastructure/ContentTransitionLockTests.cs",
         ["BarakoCMS.Tests.Infrastructure.JobWorkerSchemaOrderTests"] = "Infrastructure/JobWorkerSchemaOrderTests.cs",
         ["BarakoCMS.Tests.Infrastructure.SchemaApplyLockTests"] = "Infrastructure/SchemaApplyLockTests.cs",
+        ["BarakoCMS.Tests.Infrastructure.SecretRouteTests"] = "Infrastructure/SecretRouteTests.cs",
         ["BarakoCMS.Tests.IntFieldRangeIntegrationTests"] = "IntFieldRangeIntegrationTests.cs",
         ["BarakoCMS.Tests.IntegrationTestFixtureRunnerTests"] = "IntegrationTestFixtureRunnerTests.cs",
         ["BarakoCMS.Tests.IntegrationTests"] = "IntegrationTests.cs",

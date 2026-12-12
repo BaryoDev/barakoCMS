@@ -37,7 +37,7 @@ internal sealed class Endpoint(CallbackReceiver receiver) : EndpointWithoutReque
 {
     public override void Configure()
     {
-        Post(CallbackIds.RoutePrefix + "/{tenant}/{id}");
+        Post(barakoCMS.Infrastructure.Logging.SecretRoutes.Callback);
         AllowAnonymous();
         Options(x => x.RequireRateLimiting(RateLimitSetup.WorkflowCallbackPolicy));
         Description(b => b

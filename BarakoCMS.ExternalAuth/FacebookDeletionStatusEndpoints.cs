@@ -88,7 +88,7 @@ internal sealed class FacebookDataDeletionStatusEndpoint(IQuerySession session)
 {
     public override void Configure()
     {
-        Get("/api/auth/facebook/data-deletion/status/{code}");
+        Get(barakoCMS.Infrastructure.Logging.SecretRoutes.FacebookDeletionStatus);
         AllowAnonymous();
         Options(x => x.RequireRateLimiting(SocialRateLimit.Policy));
     }
@@ -141,7 +141,7 @@ internal sealed class FacebookDeletionChoiceEndpoint(IDocumentSession session, I
 {
     public override void Configure()
     {
-        Post("/api/auth/facebook/data-deletion/status/{code}");
+        Post(barakoCMS.Infrastructure.Logging.SecretRoutes.FacebookDeletionStatus);
         AllowAnonymous();
         // The body is read by hand: AllowFormData would limit the route to form content types and
         // answer 415 to JSON. Both are declared here so the router lets both through.

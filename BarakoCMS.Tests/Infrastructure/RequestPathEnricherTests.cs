@@ -96,4 +96,34 @@ public class RequestPathEnricherTests
         Text(Written("Path", $"/api/workflow-callbacks/default/{Id}"), "Path").Should().Be("/api/workflow-callbacks/default/{id}");
         Text(Written("Path", "/var/data/file\nname"), "Path").Should().Be("/var/data/file\nname");
     }
+
+    [Theory]
+    [InlineData($"/api/auth/facebook/data-deletion/status/{Id}", "/api/auth/facebook/data-deletion/status/{code}")]
+    [InlineData($"/API/Auth/Facebook/Data-Deletion/Status/{Id}", "/api/auth/facebook/data-deletion/status/{code}")]
+    public void A_data_deletion_status_path_loses_its_code(string raw, string expected)
+    {
+        LogSafe.Path(raw).Should().Be(expected);
+        Text(Written("RequestPath", raw), "RequestPath").Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData($"/api/auth/magic-link/confirm?token={Id}", "/api/auth/magic-link/confirm?token={secret}")]
+    [InlineData($"/hub?x=1&access_token={Id}&y=2", "/hub?x=1&access_token={secret}&y=2")]
+    [InlineData($"/api/auth/callback?Code={Id}&State={Id}", "/api/auth/callback?Code={secret}&State={secret}")]
+    [InlineData($"/api/public/action-links/{Id}?token={Id}", "/api/public/action-links/{token}?token={secret}")]
+    [InlineData($"/a?%74oken={Id}", "/a?%74oken={secret}")]
+    public void A_credential_in_the_query_loses_its_value(string raw, string expected)
+    {
+        LogSafe.MaskSecrets(raw).Should().Be(expected);
+        Text(Written("QueryString", raw), "QueryString").Should().Be(expected);
+    }
+
+    [Fact]
+    public void A_query_with_no_credential_is_left_exactly_as_it_was()
+    {
+        var query = new string("/api/contents?type=post&page=2&tokens".AsSpan());
+
+        ReferenceEquals(LogSafe.MaskSecrets(query), query).Should().BeTrue();
+        Text(Written("QueryString", "?type=post"), "QueryString").Should().Be("?type=post");
+    }
 }

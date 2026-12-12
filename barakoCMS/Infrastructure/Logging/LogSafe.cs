@@ -28,8 +28,9 @@ internal static class LogSafe
 
     /// <summary>
     /// A request path, safe to log. The id in a workflow callback address is the credential for one send,
-    /// so that segment is written as <c>{id}</c> and the tenant is kept. The token of an action link is the
-    /// credential for one transition, so it is written as <c>{token}</c>. Anything else is <see cref="Value"/>.
+    /// so that segment is written as <c>{id}</c> and the tenant is kept. The rest of a route that carries a
+    /// credential, such as an action link's token, is written as a placeholder (<see cref="MaskSecrets"/>).
+    /// Anything else is <see cref="Value"/>.
     /// </summary>
     /// <remarks>
     /// This covers this application's own log lines. A reverse proxy's access log still holds the whole
@@ -37,29 +38,67 @@ internal static class LogSafe
     /// </remarks>
     public static string Path(string? path) => Value(MaskSecrets(path));
 
-    private const string CallbackPrefix = "/api/workflow-callbacks/";
-
-    private const string ActionLinkPrefix = "/api/public/action-links/";
+    private const string CallbackPrefix = barakoCMS.Features.Workflows.Callbacks.CallbackIds.RoutePrefix + "/";
 
     /// <summary>
-    /// The path with a callback address's id and an action link's token masked. A path with neither is returned as it
-    /// came, the same string.
+    /// The path, or a path with its query, with every credential it can carry masked: a callback address's id, the
+    /// rest of a <see cref="SecretRoutes.Tails"/> route, and the value of a <see cref="SecretRoutes.CredentialNames"/>
+    /// query parameter. A value with none of them is returned as it came, the same string.
     /// </summary>
-    public static string? MaskSecrets(string? path) => MaskActionLink(MaskCallback(path));
-
-    /// <summary>
-    /// The path with the token of an action link written as <c>{token}</c> and the route in lower case, whatever
-    /// comes before the route kept. A path with no action link is returned as it came, the same string.
-    /// </summary>
-    public static string? MaskActionLink(string? path)
+    public static string? MaskSecrets(string? path)
     {
         if (path is null)
         {
             return null;
         }
 
-        var at = path.AsSpan().IndexOf(ActionLinkPrefix, StringComparison.OrdinalIgnoreCase);
-        return at < 0 ? path : string.Concat(path.AsSpan(0, at), ActionLinkPrefix, "{token}");
+        var q = path.IndexOf('?', StringComparison.Ordinal);
+        var route = q < 0 ? path : path[..q];
+        var safeRoute = MaskSecretRoute(MaskCallback(route)!);
+        var query = q < 0 ? string.Empty : path[q..];
+        var safeQuery = MaskQuery(query);
+
+        return ReferenceEquals(safeRoute, route) && ReferenceEquals(safeQuery, query)
+            ? path
+            : safeRoute + safeQuery;
+    }
+
+    private static string MaskSecretRoute(string path)
+    {
+        foreach (var (prefix, placeholder) in SecretRoutes.Tails)
+        {
+            var at = path.AsSpan().IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+            if (at >= 0)
+            {
+                return string.Concat(path.AsSpan(0, at), prefix, placeholder);
+            }
+        }
+
+        return path;
+    }
+
+    /// <summary>A query (<c>?a=b&amp;c=d</c>) with the value of each credential parameter masked, or the same string.</summary>
+    private static string MaskQuery(string query)
+    {
+        if (query.Length < 2)
+        {
+            return query;
+        }
+
+        var pairs = query[1..].Split('&');
+        var changed = false;
+        for (var i = 0; i < pairs.Length; i++)
+        {
+            var eq = pairs[i].IndexOf('=', StringComparison.Ordinal);
+            var name = Uri.UnescapeDataString((eq < 0 ? pairs[i] : pairs[i][..eq]).Replace('+', ' ')).Trim();
+            if (eq >= 0 && SecretRoutes.CredentialNames.Contains(name))
+            {
+                pairs[i] = pairs[i][..eq] + "={secret}";
+                changed = true;
+            }
+        }
+
+        return changed ? "?" + string.Join('&', pairs) : query;
     }
 
     /// <summary>
