@@ -18,8 +18,8 @@ namespace barakoCMS.Infrastructure.Http;
 /// </para>
 /// <para>
 /// The handler's turn is told by <see cref="BindingFinished"/>, which runs ahead of every global pre-processor.
-/// A <see cref="JsonException"/> from a validator, or from a pre-processor an endpoint declares itself (those are
-/// placed ahead of it), is answered as before.
+/// A <see cref="JsonException"/> from a validator, or from a pre-processor an endpoint declares itself with
+/// <c>Order.Before</c> (those are placed ahead of it), is answered as before.
 /// </para>
 /// </remarks>
 internal sealed class JsonFaultAnswer

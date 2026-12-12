@@ -23,6 +23,9 @@ namespace BarakoCMS.Tests.Features.Config.TestRoute;
 [Collection("IntegrationSerial")]
 public class ConfigJsonFaultTests
 {
+    // ErrorOptions.ContentType with the charset SerializerOptions adds to a problem answer, as FastEndpoints 8.3.0 sends it.
+    private const string ProblemContentType = "application/problem+json; charset=utf-8";
+
     private const string Marker = "marker text of a stored document the answer may not repeat";
 
     private readonly IntegrationTestFixture _fixture;
@@ -62,6 +65,7 @@ public class ConfigJsonFaultTests
         var text = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        response.Content.Headers.ContentType!.ToString().Should().Be(ProblemContentType);
         text.Should().NotContain(Marker);
         text.Should().NotContain("LineNumber").And.NotContain("JsonException").And.NotContain("Path");
         var errors = JsonDocument.Parse(text).RootElement.GetProperty("errors").EnumerateArray().ToList();
@@ -90,6 +94,7 @@ public class ConfigJsonFaultTests
         var (response, text) = await PostRawAsync(client, route, "}");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        response.Content.Headers.ContentType!.ToString().Should().Be(ProblemContentType);
         var traceId = JsonDocument.Parse(text).RootElement.GetProperty("traceId").GetString()!;
         traceId.Should().NotBeEmpty();
         text.Replace(traceId, "TRACE", StringComparison.Ordinal).Should().Be(PinnedMalformedBody(route));
