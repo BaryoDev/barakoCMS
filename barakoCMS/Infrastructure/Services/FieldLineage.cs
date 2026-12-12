@@ -59,9 +59,6 @@ internal sealed class FieldLineage
         return from.Count == 0 ? None : new FieldLineage(from, running);
     }
 
-    /// <summary>Whether a rename of the type was running when the lineage was read.</summary>
-    public bool HasRunning => _running.Count > 0;
-
     /// <summary>
     /// The other name of a field whose rename is running, which an entry holds the value under as
     /// well. Empty when no rename of the field runs.

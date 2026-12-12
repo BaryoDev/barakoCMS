@@ -79,6 +79,10 @@ internal static class TenantBundle
             }
 
             last = page[^1].Id;
+
+            // The scrub caches each type and its renames, and this one serves every page. Read them again
+            // for each page, or a rename that starts or finishes between two pages misses the later one.
+            (sensitivity as barakoCMS.Infrastructure.Services.SensitivityService)?.ForgetSchemas();
             foreach (var entry in page)
             {
                 if (await RecordAsync(entry, types, caller, http, permissions, sensitivity, ct) is not { } record)

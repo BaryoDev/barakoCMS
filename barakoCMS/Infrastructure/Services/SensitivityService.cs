@@ -209,14 +209,6 @@ public class SensitivityService : ISensitivityService
         // version, or an entry while a rename runs. Otherwise there is no other name to look for.
         var renames = past || HoldsUndeclaredKey(data, definition);
 
-        // A lineage read while no rename ran says nothing about one that starts later, and a service
-        // that outlives the request, such as an export's, reads many pages. A live read that holds an
-        // undeclared key reads it again, once.
-        if (renames && !past)
-        {
-            ForgetIdleLineage(contentType);
-        }
-
         // 2. Field-level, from the content type's schema.
         if (definition != null && _mode != SensitivityMode.Off)
         {
@@ -319,12 +311,19 @@ public class SensitivityService : ISensitivityService
                 .All(f => set.Allows(f.Name));
     }
 
-    private void ForgetIdleLineage(string contentType)
+    /// <summary>
+    /// Drops the definitions and renames read so far, so the next read sees each type as it is now.
+    /// </summary>
+    /// <remarks>
+    /// They are cached for the life of the instance, which is one request. An export keeps one
+    /// instance for every page it reads, so it calls this at each page: a type changed, or a rename
+    /// started or finished, between two pages is read as it is on the later page, and a page still
+    /// reads each type, and its renames, at most once.
+    /// </remarks>
+    internal void ForgetSchemas()
     {
-        if (_lineageCache.TryGetValue(contentType, out var cached) && !cached.HasRunning)
-        {
-            _lineageCache.Remove(contentType);
-        }
+        _schemaCache.Clear();
+        _lineageCache.Clear();
     }
 
     private static bool HoldsUndeclaredKey(IDictionary<string, object> data, ContentTypeDefinition? definition) =>

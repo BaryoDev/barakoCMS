@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Tenants;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -19,9 +21,14 @@ namespace BarakoCMS.Tests;
 [Collection("Integration1")]
 public sealed class FormerFieldNameServiceTests : IDisposable
 {
+    private readonly IntegrationTestFixture _fixture;
     private readonly IServiceScope _scope;
 
-    public FormerFieldNameServiceTests(IntegrationTestFixture fixture) => _scope = fixture.Services.CreateScope();
+    public FormerFieldNameServiceTests(IntegrationTestFixture fixture)
+    {
+        _fixture = fixture;
+        _scope = fixture.Services.CreateScope();
+    }
 
     public void Dispose() => _scope.Dispose();
 
@@ -49,16 +56,18 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         return new ClaimsPrincipal(new ClaimsIdentity([new Claim("UserId", user.Id.ToString())], authenticationType: "test"));
     }
 
-    private async Task StoreChangeAsync(
+    private async Task<Guid> StoreChangeAsync(
         string type, string from, string to, FieldChangeKind kind = FieldChangeKind.Rename, string? typeAs = null,
         FieldChangeState state = FieldChangeState.Completed)
     {
         var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var id = Guid.NewGuid();
         session.Store(new FieldChange
         {
-            Id = Guid.NewGuid(), ContentType = typeAs ?? type, Field = from, NewName = to, Kind = kind, State = state,
+            Id = id, ContentType = typeAs ?? type, Field = from, NewName = to, Kind = kind, State = state,
         });
         await session.SaveChangesAsync(Ct);
+        return id;
     }
 
     private static string NewType() => "formerlineage" + Guid.NewGuid().ToString("n")[..10];
@@ -452,10 +461,159 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         service.LineageLoads.Should().Be(1, "a stray key reads the renames, and none runs yet");
 
         await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running);
+        service.ForgetSchemas();
         var later = HeldUnderBothNames();
         await service.ApplyAsync(type, SensitivityLevel.Public, later, http, Ct);
 
         later.Should().ContainKey("Name");
         later.Should().NotContainKey("Phone").And.NotContainKey("Phone2", "the rename started after the first pages were written");
+    }
+
+    private static Dictionary<string, object> Holding(params string[] names)
+    {
+        var data = new Dictionary<string, object> { ["Name"] = "Bea", ["ShownFields"] = new List<object>() };
+        foreach (var name in names)
+        {
+            data[name] = "0917";
+        }
+
+        return data;
+    }
+
+    [Fact]
+    public async Task A_page_of_entries_holding_a_key_the_type_does_not_declare_reads_the_renames_once()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var http = new DefaultHttpContext { User = caller };
+        var page = Enumerable.Range(0, 5).Select(_ => Holding("Phone", "Legacy")).ToList();
+
+        foreach (var data in page)
+        {
+            await service.ApplyAsync(type, SensitivityLevel.Public, data, http, Ct);
+        }
+
+        page.Should().NotBeEmpty().And.AllSatisfy(d => d.Should().ContainKey("Legacy").And.NotContainKey("Phone"));
+        service.LineageLoads.Should().Be(1, "a stray key on every entry of a page reads the renames once for the page");
+    }
+
+    private async Task RedeclareAsync(string type, string name, FieldDefinition field)
+    {
+        var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var definition = await session.Query<ContentTypeDefinition>().SingleAsync(d => d.Name == type, Ct);
+        definition.Fields[definition.Fields.FindIndex(f => f.Name == name)] = field;
+        session.Store(definition);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_rename_finished_between_two_pages_of_one_export_masks_the_later_page()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var http = new DefaultHttpContext { User = caller };
+        var first = Holding("Phone");
+        await service.ApplyAsync(type, SensitivityLevel.Public, first, http, Ct);
+        first.Should().ContainKey("Name").And.NotContainKey("Phone");
+
+        await RedeclareAsync(type, "Phone", OwnerHidden("Phone2"));
+        await StoreChangeAsync(type, "Phone", "Phone2");
+        service.ForgetSchemas();
+        var later = Holding("Phone2");
+        await service.ApplyAsync(type, SensitivityLevel.Public, later, http, Ct);
+
+        later.Should().ContainKey("Name");
+        later.Should().NotContainKey("Phone2", "the type declared the new name before the later page was read");
+    }
+
+    [Fact]
+    public async Task A_second_rename_started_between_two_pages_of_one_export_masks_the_later_page()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        var running = await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var http = new DefaultHttpContext { User = caller };
+        var first = Holding("Phone", "Phone2");
+        await service.ApplyAsync(type, SensitivityLevel.Public, first, http, Ct);
+        first.Should().ContainKey("Name").And.NotContainKey("Phone").And.NotContainKey("Phone2");
+
+        // The first rename finishes, and only then can a second one of the type start.
+        var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Delete<FieldChange>(running);
+        await session.SaveChangesAsync(Ct);
+        await StoreChangeAsync(type, "Phone", "Phone2");
+        await RedeclareAsync(type, "Phone", OwnerHidden("Phone2"));
+        await StoreChangeAsync(type, "Phone2", "Phone3", state: FieldChangeState.Running);
+        service.ForgetSchemas();
+        var later = Holding("Phone2", "Phone3");
+        await service.ApplyAsync(type, SensitivityLevel.Public, later, http, Ct);
+
+        later.Should().ContainKey("Name");
+        later.Should().NotContainKey("Phone2").And.NotContainKey("Phone3", "the second rename started after the first page");
+    }
+
+    [Fact]
+    public async Task An_export_reads_each_type_and_its_renames_again_for_every_page()
+    {
+        using var tenant = _fixture.Services.CreateScopeForTenant("former" + Guid.NewGuid().ToString("n")[..12]);
+        var session = tenant.ServiceProvider.GetRequiredService<IDocumentSession>();
+        var type = NewType();
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(), Name = type, DisplayName = type,
+            Fields =
+            [
+                new FieldDefinition { Name = "Name", DisplayName = "Name", Type = "string" },
+                OwnerHidden("Phone"),
+                new FieldDefinition { Name = "ShownFields", DisplayName = "Shown fields", Type = "array" },
+            ],
+        });
+
+        // A full page and one entry on the next, each holding the value under both names of the rename.
+        for (var i = 0; i <= TenantBundle.PageSize; i++)
+        {
+            session.Store(new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() });
+        }
+
+        await session.SaveChangesAsync(Ct);
+
+        using var stream = new MemoryStream();
+        await using var writer = new Utf8JsonWriter(stream);
+        writer.WriteStartArray();
+        var flushes = 0;
+        async Task FlushAsync()
+        {
+            await writer.FlushAsync(Ct);
+            if (flushes++ == 0)
+            {
+                session.Store(new FieldChange
+                {
+                    Id = Guid.NewGuid(), ContentType = type, Field = "Phone", NewName = "Phone2",
+                    Kind = FieldChangeKind.Rename, State = FieldChangeState.Running,
+                });
+                await session.SaveChangesAsync(Ct);
+            }
+        }
+
+        var superAdmin = new User { Id = Guid.NewGuid(), RoleIds = [SystemRoles.SuperAdminRoleId] };
+        var reader = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) };
+        await TenantBundle.WriteEntriesAsync(tenant.ServiceProvider, writer, FlushAsync, superAdmin, reader, Ct);
+        writer.WriteEndArray();
+        await writer.FlushAsync(Ct);
+
+        using var bundle = JsonDocument.Parse(stream.ToArray());
+        var records = bundle.RootElement.EnumerateArray().Select(r => r.GetProperty("data")).ToList();
+        records.Should().HaveCount(TenantBundle.PageSize + 1);
+        records.Take(TenantBundle.PageSize).Should().AllSatisfy(d =>
+        {
+            d.TryGetProperty("Phone", out _).Should().BeFalse();
+            d.TryGetProperty("Phone2", out _).Should().BeTrue("the control: no rename ran while the first page was read");
+        });
+        records[^1].TryGetProperty("Name", out _).Should().BeTrue();
+        records[^1].TryGetProperty("Phone", out _).Should().BeFalse();
+        records[^1].TryGetProperty("Phone2", out _).Should().BeFalse("the rename started after the first page was written");
     }
 }
