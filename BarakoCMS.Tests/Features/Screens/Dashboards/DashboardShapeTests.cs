@@ -137,7 +137,7 @@ public class DashboardShapeTests
         noMeasure.Measure = null;
         var badMeasure = Number(measure: "1total");
         var unit = Number();
-        unit.Unit = "PHP‎";
+        unit.Unit = "PHP\u200E";
         var badQuery = Number(query: "Orders Total");
 
         Errors(Dashboard(b => b.Tiles = [noMeasure])).Should().ContainSingle().Which.Should().Contain("needs a measure");
