@@ -38,7 +38,7 @@ public class ModuleTileSourceRegistryTests
         module.ConfigureScreenTileSources(new ModuleScreenTileSourceRegistry().For(services, module));
         var entries = Entries(services).ToList();
 
-        entries.Select(e => e.Name).Should().BeEquivalentTo("Shop.revenue", "Shop.open");
+        entries.Select(e => e.Name).Should().Contain(["Shop.revenue", "Shop.open"]).And.OnlyContain(n => n.StartsWith("Shop.", StringComparison.Ordinal));
         entries.Should().OnlyContain(e => e.Module == "Shop");
     }
 

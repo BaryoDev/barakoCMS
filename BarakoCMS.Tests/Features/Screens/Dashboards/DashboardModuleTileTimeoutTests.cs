@@ -96,6 +96,7 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
         var callsBefore = s.Probe.Calls;
         var fifth = await FetchAsync(s.Viewer, Url(s.Slug, "held"));
         var quick = await FetchAsync(s.Viewer, Url(s.Slug, "quick"));
+        var callsAfterRefused = s.Probe.Calls;
         var other = await FetchAsync(s.Viewer, Url(s.Slug, "other"));
         s.Probe.Release.TrySetResult();
 
@@ -104,7 +105,7 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
         fifth.Status.Should().Be(HttpStatusCode.InternalServerError, fifth.Text);
         fifth.Text.Should().Contain(TileMessages.SourceFailed).And.NotContain("Shop.");
         quick.Status.Should().Be(HttpStatusCode.InternalServerError, "the count is for the source, so another tile of it is refused too");
-        s.Probe.Calls.Should().Be(4, "the refused fetches never started the source");
+        callsAfterRefused.Should().Be(4, "the refused fetches never started the source");
         other.Status.Should().Be(HttpStatusCode.OK, "another source is not touched");
     }
 
@@ -161,12 +162,13 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
 
         var last = await SceneAsync(T("quick", "normal"), T("other", "normal", "Shop.open"));
         var refused = await FetchAsync(last.Viewer, Url(last.Slug, "quick"));
+        var callsAfterRefused = last.Probe.Calls;
         var other = await FetchAsync(last.Viewer, Url(last.Slug, "other"));
         full.ForEach(f => f.Probe.Release.TrySetResult());
 
         _kit.Strays.Count("Shop.revenue").Should().BeLessThanOrEqualTo(16);
         refused.Status.Should().Be(HttpStatusCode.InternalServerError, "four tenants hold sixteen, and a fifth is refused with none of its own");
-        last.Probe.Calls.Should().Be(0, "the source was not started");
+        callsAfterRefused.Should().Be(0, "the source was not started");
         other.Status.Should().Be(HttpStatusCode.OK, "another source is not touched");
     }
 
