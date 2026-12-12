@@ -1,0 +1,1 @@
+- **A failed field change now stores the error's kind and code, not its text.** The `error` on a field change is the exception type, with the SQLSTATE of a database error or the rule of a uniqueness failure, up to 1000 characters. A change stored before this shows only the type.

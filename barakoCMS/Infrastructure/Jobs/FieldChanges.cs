@@ -4,6 +4,7 @@ using barakoCMS.Core.Validation;
 using barakoCMS.Events;
 using barakoCMS.Features.Blocks.Bindings;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Logging;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -25,7 +26,8 @@ internal sealed class FieldChangeCommand : ICommand
 /// command names. A failure is written onto the change and thrown again, so the queue retries it;
 /// whatever batches committed before it stay done.
 /// </remarks>
-internal sealed class FieldChangeCommandHandler(IDocumentStore store, IConfiguration configuration)
+internal sealed class FieldChangeCommandHandler(
+    IDocumentStore store, IConfiguration configuration, ILogger<FieldChangeCommandHandler> logger)
     : ICommandHandler<FieldChangeCommand>
 {
     public async Task ExecuteAsync(FieldChangeCommand command, CancellationToken ct)
@@ -36,11 +38,19 @@ internal sealed class FieldChangeCommandHandler(IDocumentStore store, IConfigura
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            await FieldChanges.RecordErrorAsync(store, command.TenantId, command.ChangeId, e, ct);
-            throw;
+            await FieldChanges.RecordErrorAsync(store, command.TenantId, command.ChangeId, e, logger, ct);
+
+            // The queue stores what is thrown as the job's error, so what it gets is the reason.
+            throw new FieldChangeFailure(FieldChanges.ErrorReason(e), e);
         }
     }
 }
+
+/// <summary>
+/// What a failed field change job throws. Its message is the reason the change stores, and the
+/// failure is its cause, so the queue's record of the job carries the reason and nothing more.
+/// </summary>
+internal sealed class FieldChangeFailure(string reason, Exception inner) : Exception(reason, inner);
 
 /// <summary>
 /// A recompute could not rewrite one entry. Thrown out of a batch so its session is dropped
@@ -359,7 +369,7 @@ internal static class FieldChanges
 
     /// <summary>
     /// Why an entry was skipped: the exception type, and the rule's name for a uniqueness failure.
-    /// Never the message or a value, which an admin who manages types may not be allowed to read.
+    /// Never the message or a value.
     /// </summary>
     internal static string SkipReason(Exception error)
     {
@@ -399,13 +409,77 @@ internal static class FieldChanges
             j => (j.State == JobState.Pending || j.State == JobState.Running) && j.CommandJson.Contains(id), ct);
     }
 
-    public static async Task RecordErrorAsync(IDocumentStore store, string tenant, Guid id, Exception error, CancellationToken ct)
+    /// <summary>The longest <c>FieldChange.Error</c>, in characters.</summary>
+    internal const int ErrorMaxLength = 1000;
+
+    /// <summary>
+    /// What is stored about why a change stopped: the exception type, the SQLSTATE of a database
+    /// error (also one a wrapper carries) and the rule's name for a uniqueness failure. Never the
+    /// message.
+    /// </summary>
+    internal static string ErrorReason(Exception error)
     {
+        var cause = error is EntryFailure { InnerException: { } inner } ? inner : error;
+        var type = cause.GetType().Name;
+        type = type.Length > 200 ? type[..200] : type;
+        for (var e = cause; e is not null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException { SqlState: { Length: > 0 } state })
+            {
+                return $"{type} (SQLSTATE {state})";
+            }
+
+            if (e is ContentUniquenessException u)
+            {
+                const string open = " (rule '";
+                const string close = "')";
+                var room = ErrorMaxLength - type.Length - open.Length - close.Length;
+                var rule = u.Rule.Length > room ? u.Rule[..room] : u.Rule;
+                if (rule.Length > 0 && char.IsHighSurrogate(rule[^1]) && rule.Length < u.Rule.Length)
+                {
+                    rule = rule[..^1];
+                }
+
+                return type + open + rule + close;
+            }
+        }
+
+        return type;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ReasonShape = new(
+        @"^[\w`]+( \(SQLSTATE \w+\)| \(rule '[\s\S]*'\))?\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The error of a stored change as a route may serve it. A row stored before the error was a
+    /// reason holds the exception type, a colon and more, so only the type is kept of it.
+    /// </summary>
+    internal static string? ServedError(string? stored)
+    {
+        if (string.IsNullOrEmpty(stored) || ReasonShape.IsMatch(stored))
+        {
+            return stored;
+        }
+
+        var cut = stored.IndexOf(':');
+        var kept = cut < 0 ? stored : stored[..cut];
+        return kept.Length > ErrorMaxLength ? kept[..ErrorMaxLength] : kept;
+    }
+
+    /// <summary>
+    /// Stops the change with <see cref="ErrorReason"/> as its error, and logs the reason at the level
+    /// a failed job attempt is logged at.
+    /// </summary>
+    public static async Task RecordErrorAsync(
+        IDocumentStore store, string tenant, Guid id, Exception error, ILogger logger, CancellationToken ct)
+    {
+        var reason = ErrorReason(error);
+        logger.LogWarning(
+            "Field change {ChangeId} in tenant {Tenant} failed: {Reason}", id, LogSafe.Value(tenant), LogSafe.Value(reason));
         await using var session = store.LightweightSession(tenant);
         if (await session.LoadAsync<FieldChange>(id, ct) is { } change)
         {
-            var text = $"{error.GetType().Name}: {error.Message}";
-            change.Error = text.Length > 1000 ? text[..1000] : text;
+            change.Error = reason;
             change.UpdatedAt = DateTimeOffset.UtcNow;
             session.Store(change);
             await session.SaveChangesAsync(ct);

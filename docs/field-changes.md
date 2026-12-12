@@ -130,7 +130,10 @@ The last is a recompute that finished but skipped entries (see below). A change 
 `running` leaves the type free for writes and edits.
 
 A job that fails is retried by the queue, and the error it hit is on the change until a batch
-commits again. A job the queue gave up on stays `running`, and resuming it starts from the step
+commits again. The `error` is the exception's type, with the SQLSTATE of a database error
+(`MartenCommandException (SQLSTATE 23505)`) or the rule of a uniqueness failure
+(`ContentUniquenessException (rule 'badge')`). It never carries the exception's message. A change
+stored before this release shows only the type. A job the queue gave up on stays `running`, and resuming it starts from the step
 and entry it last recorded, so nothing done is done twice. Two runs of one change cannot both
 commit a batch: the second finds the change moved on and its batch is rolled back.
 

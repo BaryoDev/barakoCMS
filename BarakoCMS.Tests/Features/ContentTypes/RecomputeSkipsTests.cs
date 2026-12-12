@@ -5,6 +5,8 @@ using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Jobs;
@@ -443,10 +445,11 @@ public class RecomputeSkipsTests : IDisposable
             c.Total = 3;
         });
 
-        var handler = new FieldChangeCommandHandler(Store, _fixture.Services.GetRequiredService<IConfiguration>());
+        var handler = new FieldChangeCommandHandler(
+            Store, _fixture.Services.GetRequiredService<IConfiguration>(), NullLogger<FieldChangeCommandHandler>.Instance);
         var run = () => handler.ExecuteAsync(new FieldChangeCommand { TenantId = seeded.Slug, ChangeId = id }, Ct);
 
-        await run.Should().ThrowAsync<InvalidOperationException>();
+        await run.Should().ThrowAsync<FieldChangeFailure>();
         var stored = await StoredAsync(seeded.Slug, id);
         stored.State.Should().Be(FieldChangeState.Running);
         stored.Error.Should().Contain("InvalidOperationException");
@@ -464,16 +467,271 @@ public class RecomputeSkipsTests : IDisposable
             : Task.CompletedTask;
         var id = await StoreRunningAsync(seeded);
 
-        var handler = new FieldChangeCommandHandler(Store, _fixture.Services.GetRequiredService<IConfiguration>());
+        var handler = new FieldChangeCommandHandler(
+            Store, _fixture.Services.GetRequiredService<IConfiguration>(), NullLogger<FieldChangeCommandHandler>.Instance);
         var run = () => handler.ExecuteAsync(new FieldChangeCommand { TenantId = seeded.Slug, ChangeId = id }, Ct);
 
-        await run.Should().ThrowAsync<TimeoutException>();
+        await run.Should().ThrowAsync<FieldChangeFailure>();
         FieldChanges.BeforeEntryForTests = before;
         var stored = await StoredAsync(seeded.Slug, id);
         stored.State.Should().Be(FieldChangeState.Running);
         stored.Error.Should().Contain("TimeoutException");
         stored.SkippedCount.Should().Be(0);
         stored.Skipped.Should().BeNull();
+    }
+
+    // What a failed change says about why.
+
+    private const string KeyValue = "someone@example.com";
+
+    private static PostgresException KeyViolation() => new(
+        $"duplicate key value violates unique constraint: Key (Email)=({KeyValue}) already exists", "ERROR", "ERROR", "23505");
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<(LogLevel Level, Exception? Error, string Text)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, exception, formatter(state, exception)));
+    }
+
+    private async Task<(Seeded Seeded, Guid Id)> RecordAsync(Exception error, ILogger? logger = null)
+    {
+        var seeded = await SeedAsync(1);
+        var id = await StoreRunningAsync(seeded);
+        await FieldChanges.RecordErrorAsync(Store, seeded.Slug, id, error, logger ?? NullLogger.Instance, Ct);
+        return (seeded, id);
+    }
+
+    [Fact]
+    public async Task RecordErrorAsync_keeps_no_exception_message_on_the_change()
+    {
+        var (seeded, id) = await RecordAsync(new InvalidOperationException($"Key (Email)=({KeyValue}) already exists"));
+
+        var stored = await StoredAsync(seeded.Slug, id);
+        stored.Error.Should().NotBeNullOrEmpty();
+        stored.Error.Should().Contain("InvalidOperationException").And.NotContain(KeyValue);
+    }
+
+    [Fact]
+    public async Task A_database_error_keeps_its_sqlstate_and_not_its_message()
+    {
+        var (seeded, id) = await RecordAsync(KeyViolation());
+
+        var stored = await StoredAsync(seeded.Slug, id);
+        stored.Error.Should().Be("PostgresException (SQLSTATE 23505)");
+    }
+
+    [Fact]
+    public async Task A_database_error_inside_a_marten_command_exception_keeps_its_sqlstate_and_not_its_message()
+    {
+        var (seeded, id) = await RecordAsync(new Marten.Exceptions.MartenCommandException(new NpgsqlCommand("select 1"), KeyViolation()));
+
+        var stored = await StoredAsync(seeded.Slug, id);
+        stored.Error.Should().NotBeNullOrEmpty();
+        stored.Error.Should().Be("MartenCommandException (SQLSTATE 23505)");
+    }
+
+    [Fact]
+    public async Task A_uniqueness_failure_keeps_its_rule_name_and_not_its_message()
+    {
+        var (seeded, id) = await RecordAsync(new ContentUniquenessException("register", "badge-rule", null));
+
+        var stored = await StoredAsync(seeded.Slug, id);
+        stored.Error.Should().Be("ContentUniquenessException (rule 'badge-rule')");
+    }
+
+    [Fact]
+    public async Task An_entry_failure_is_recorded_as_the_exception_it_wraps()
+    {
+        var (seeded, id) = await RecordAsync(new EntryFailure(Guid.NewGuid(), new TimeoutException(KeyValue)));
+
+        var stored = await StoredAsync(seeded.Slug, id);
+        stored.Error.Should().Be("TimeoutException");
+    }
+
+    [Fact]
+    public async Task A_recorded_error_is_clipped_to_a_thousand_characters()
+    {
+        var (seeded, id) = await RecordAsync(new ContentUniquenessException("register", new string('r', 2000), null));
+
+        var stored = await StoredAsync(seeded.Slug, id);
+        stored.Error.Should().HaveLength(1000);
+        stored.Error.Should().StartWith("ContentUniquenessException (rule 'rrr").And.EndWith("')");
+    }
+
+    [Fact]
+    public async Task A_recorded_error_is_logged_as_a_warning_with_its_reason_and_not_its_message()
+    {
+        var logger = new CapturingLogger();
+
+        var (_, id) = await RecordAsync(new InvalidOperationException($"Key (Email)=({KeyValue}) already exists"), logger);
+
+        var entry = logger.Entries.Should().ContainSingle().Subject;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Error.Should().BeNull();
+        entry.Text.Should().Contain(id.ToString()).And.Contain("InvalidOperationException").And.NotContain(KeyValue);
+    }
+
+    [Fact]
+    public void A_row_stored_before_the_reason_was_stored_is_served_as_its_exception_type()
+    {
+        FieldChanges.ServedError($"InvalidOperationException: Key (Email)=({KeyValue}) already exists").Should().Be("InvalidOperationException");
+        FieldChanges.ServedError("NoColonAtAll").Should().Be("NoColonAtAll");
+        FieldChanges.ServedError(null).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_reason_is_served_as_it_was_stored_even_when_a_rule_name_holds_a_colon()
+    {
+        FieldChanges.ServedError("PostgresException (SQLSTATE 23505)").Should().Be("PostgresException (SQLSTATE 23505)");
+        FieldChanges.ServedError("ContentUniquenessException (rule 'a:b')").Should().Be("ContentUniquenessException (rule 'a:b')");
+        FieldChanges.ServedError("TimeoutException").Should().Be("TimeoutException");
+    }
+
+    [Fact]
+    public async Task The_routes_serve_an_old_row_as_its_exception_type_only()
+    {
+        var seeded = await SeedAsync(1);
+        var id = await StoreChangeAsync(seeded.Slug, seeded.Type, c => c.Error = $"InvalidOperationException: Key (Email)=({KeyValue}) already exists");
+        var client = await CallerHoldingAsync(seeded.Slug, "manage_content_types");
+
+        var status = await client.GetAsync($"/api/content-types/field-changes/{id}", Ct);
+        var wire = await status.Content.ReadAsStringAsync(Ct);
+        status.StatusCode.Should().Be(HttpStatusCode.OK, wire);
+        wire.Should().Contain("\"error\":\"InvalidOperationException\"").And.NotContain(KeyValue);
+
+        var list = await client.GetAsync($"/api/content-types/{seeded.Type}/field-changes", Ct);
+        var listed = await list.Content.ReadAsStringAsync(Ct);
+        list.StatusCode.Should().Be(HttpStatusCode.OK, listed);
+        listed.Should().Contain("\"error\":\"InvalidOperationException\"").And.NotContain(KeyValue);
+    }
+
+    [Fact]
+    public async Task A_failing_field_change_job_leaves_the_reason_and_not_the_message_on_the_job_the_queue_lists()
+    {
+        var seeded = await SeedAsync(3);
+        _failing.Add(seeded.Ids[1]);
+        var id = await StoreChangeAsync(seeded.Slug, seeded.Type, c =>
+        {
+            c.Kind = FieldChangeKind.Rename;
+            c.Field = "Name";
+            c.NewName = "FullName";
+            c.Total = 3;
+        });
+        var handler = new FieldChangeCommandHandler(
+            Store, _fixture.Services.GetRequiredService<IConfiguration>(), NullLogger<FieldChangeCommandHandler>.Instance);
+        var thrown = await Record.ExceptionAsync(() => handler.ExecuteAsync(new FieldChangeCommand { TenantId = seeded.Slug, ChangeId = id }, Ct));
+        thrown.Should().BeOfType<FieldChangeFailure>();
+
+        var job = new JobRecord
+        {
+            TrackingID = Guid.NewGuid(), TenantId = seeded.Slug, QueueID = "fc-error", CommandType = "fc-error", CommandJson = "{}",
+            CreatedAt = DateTime.UtcNow, ExecuteAfter = DateTime.UtcNow.AddMinutes(-1), DequeueAfter = DateTime.UtcNow.AddMinutes(-1),
+            ExpireOn = DateTime.UtcNow.AddHours(4), MaxAttempts = 3, State = JobState.Running,
+        };
+        await using (var session = Store.LightweightSession(seeded.Slug))
+        {
+            session.Store(job);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await JobProvider().OnHandlerExecutionFailureAsync(job, thrown!, Ct);
+
+        var client = await CallerHoldingAsync(seeded.Slug, "view_jobs");
+        var response = await client.GetAsync("/api/jobs?pageSize=100", Ct);
+        var wire = await response.Content.ReadAsStringAsync(Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, wire);
+        wire.Should().Contain(job.TrackingID.ToString(), "the control: the job is on the page");
+        wire.Should().Contain("InvalidOperationException").And.NotContain(Secret).And.NotContain("cannot rewrite");
+    }
+
+    [Fact]
+    public async Task The_sensitivity_route_records_the_reason_of_an_inline_failure_and_not_its_message()
+    {
+        var seeded = await SeedAsync(2);
+        await using (var session = Store.LightweightSession(seeded.Slug))
+        {
+            var definition = await session.Query<ContentTypeDefinition>().SingleAsync(d => d.Name == seeded.Type, Ct);
+            definition.Fields.Add(Plain("Other"));
+            session.Store(definition);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var admin = await TenantProfileSeed.AdminInAsync(_fixture, seeded.Slug, Ct);
+        _failing.Add(seeded.Ids[0]);
+
+        var response = await admin.PutAsJsonAsync(
+            $"/api/content-types/{seeded.Type}/fields/Other/sensitivity", new { sensitivity = "Sensitive" }, Ct);
+
+        var wire = await response.Content.ReadAsStringAsync(Ct);
+        wire.Should().NotContain(Secret).And.NotContain("cannot rewrite");
+        await using var read = Store.QuerySession(seeded.Slug);
+        var change = (await read.Query<FieldChange>().Where(c => c.ContentType == seeded.Type).ToListAsync(Ct)).Should().ContainSingle().Subject;
+        change.Kind.Should().Be(FieldChangeKind.Sensitivity);
+        change.Error.Should().Be("InvalidOperationException", wire);
+    }
+
+    private MartenJobStorageProvider JobProvider()
+    {
+        var gate = new JobStorageGate();
+        gate.Open();
+        return new MartenJobStorageProvider(
+            Store, new Microsoft.AspNetCore.Http.HttpContextAccessor(), new JobOptions(), NullLogger<MartenJobStorageProvider>.Instance,
+            gate, _fixture.Services.GetRequiredService<IConfiguration>(), new JobMetrics(Prometheus.Metrics.NewCustomRegistry()));
+    }
+
+    [Fact]
+    public async Task The_status_route_serves_the_reason_and_not_the_message_to_a_caller_who_cannot_read_the_type()
+    {
+        var (seeded, id) = await RecordAsync(KeyViolation());
+        var client = await CallerHoldingAsync(seeded.Slug, "manage_content_types");
+
+        var response = await client.GetAsync($"/api/content-types/field-changes/{id}", Ct);
+
+        var wire = await response.Content.ReadAsStringAsync(Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, wire);
+        wire.Should().Contain("PostgresException (SQLSTATE 23505)").And.NotContain(KeyValue);
+        var list = await client.GetAsync($"/api/content-types/{seeded.Type}/field-changes", Ct);
+        var listed = await list.Content.ReadAsStringAsync(Ct);
+        list.StatusCode.Should().Be(HttpStatusCode.OK, listed);
+        listed.Should().Contain("PostgresException (SQLSTATE 23505)").And.NotContain(KeyValue);
+    }
+
+    /// <summary>A member of the tenant whose only role holds these capabilities, with no right to read any entry.</summary>
+    private async Task<HttpClient> CallerHoldingAsync(string slug, params string[] capabilities)
+    {
+        var userId = Guid.NewGuid();
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            var role = new Role
+            {
+                Id = Guid.NewGuid(), Name = $"TypeManager_{Guid.NewGuid():n}", SystemCapabilities = [.. capabilities],
+            };
+            session.Store(role);
+            session.Store(new User
+            {
+                Id = userId, Username = $"tm-{Guid.NewGuid():n}"[..14], Email = $"tm-{Guid.NewGuid():n}@example.com", RoleIds = [role.Id],
+            });
+            session.Store(new Membership
+            {
+                Id = Guid.NewGuid(), UserId = userId, TenantSlug = slug, Status = MembershipStatus.Active, RoleIds = [role.Id],
+            });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", _fixture.CreateToken(
+                roles: ["Holder"], userId: userId.ToString(),
+                additionalClaims: new Dictionary<string, string> { ["tenant"] = slug }));
+        client.DefaultRequestHeaders.Add("X-Tenant", slug);
+        return client;
     }
 
     // Retry.
