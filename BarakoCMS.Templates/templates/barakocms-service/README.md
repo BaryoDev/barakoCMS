@@ -11,6 +11,9 @@ entry. Replace the arithmetic in `src/MyBarakoService/PayComputeHandler.cs` with
 Not sure a service is what you want? See "Service, workflow step or module" in the barakoCMS docs
 (`docs/service-workflow-or-module.md`).
 
+To follow it from this template to a teacher's time out that makes a journal entry and an email, see
+the tutorial in the barakoCMS docs (`docs/tutorial-night-differential.md`).
+
 ## What is where
 
 | File | What it does |

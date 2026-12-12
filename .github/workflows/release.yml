@@ -472,6 +472,18 @@ jobs:
           BARAKO_TEMPLATE_FEED: ${{ github.workspace }}/feed
           DOCKER_HOST: unix:///var/run/docker.sock
 
+  # The service tutorial, run end to end on a runner with Docker. It is a page people follow from
+  # `dotnet new barakocms-service` to a mail, and a release that breaks it should not publish its packages (#834). The images are not held: a tag can be moved, and a NuGet version cannot.
+  # It runs this checkout's templates and Suite image, not the published ones, so it can run before
+  # anything is published. The same workflow runs nightly and on a pull request that touches it.
+  service-tutorial:
+    name: Service tutorial
+    needs: [gate, test]
+    if: needs.gate.outputs.should_release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/service-tutorial.yml
+
   # Pushes the exact files that were tested and install-verified. Deliberately has no
   # actions/checkout: without the source this job *cannot* rebuild, even by accident. If you find
   # yourself adding a checkout here, what you actually want is a step in the test job.
@@ -482,7 +494,7 @@ jobs:
     name: Publish packages ${{ needs.gate.outputs.version }} to NuGet
     # Waits on the playground, which is the ordering change in #157: the irreversible step runs
     # last. NuGet has no delete, only unlist, and anyone who already resolved a version keeps it.
-    needs: [gate, test, verify-packages, verify-template, deploy-playground, release-assets]
+    needs: [gate, test, verify-packages, verify-template, service-tutorial, deploy-playground, release-assets]
     if: needs.gate.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     # The approval (#203). The gate job has already checked this environment has a required
@@ -1154,7 +1166,7 @@ jobs:
 
   # A failed release (bad publish, deploy, or smoke) should ping. Best-effort; never fails the run.
   notify-failure:
-    needs: [gate, test, verify-packages, verify-template, publish-packages, publish-images, build-playground-images, deploy-playground, release-assets, tag-release]
+    needs: [gate, test, verify-packages, verify-template, service-tutorial, publish-packages, publish-images, build-playground-images, deploy-playground, release-assets, tag-release]
     if: failure()
     runs-on: ubuntu-latest
     steps:

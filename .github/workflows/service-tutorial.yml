@@ -1,0 +1,65 @@
+name: Service tutorial
+
+# Runs docs/tutorial-night-differential.md from `dotnet new barakocms-service` to the journal entry
+# and the mail, on a runner with Docker, the way a reader would (#834). The page is the test:
+# scripts/service-tutorial-check.sh runs the command blocks and writes the file blocks on it, and
+# fails when a step fails, when the run does not end in exactly one journal entry and one mail, when
+# it takes longer than 15 minutes from the first command, or when a secret reaches the log.
+#
+# Where it runs:
+#   ci.yml        on a pull request or a merge group that touches the tutorial, the templates, the
+#                 conformance pack, the SMTP module or this check. ci.yml decides, then calls this file.
+#   release.yml   always, before anything is published. A release does not go out with a tutorial
+#                 that no longer works.
+#   nightly       so a change to the Suite, an image or a package that no pull request touched is
+#                 noticed the next morning.
+#   by hand       workflow_dispatch.
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  tutorial:
+    name: Service tutorial runs end to end
+    runs-on: ubuntu-latest
+    # The tutorial's own budget is 15 minutes from its first command. This is the image build, the
+    # two packs, the final wait and the clean up on top of it. The script stops itself at 20 minutes.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      # The generated compose.yml names the release tag of barakoCMS. The check runs this checkout's
+      # Suite instead, under the name ghcr.io/baryodev/barako-cms:ci, and never pulls it. The image
+      # is built before the clock starts, because a reader pulls it and nothing here can. The pulls
+      # of the pinned images and the .NET base images are inside the 15 minutes, as the owner asked
+      # (a fresh machine pays them, and so does this run).
+      - name: Build the Suite image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile.suite
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ghcr.io/baryodev/barako-cms:ci
+          build-args: |
+            BARAKO_BUILD_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=barako-cms-amd64
+
+      - name: Run the tutorial
+        run: bash scripts/service-tutorial-check.sh
