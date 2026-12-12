@@ -50,6 +50,7 @@ internal static class TenantImportArchive
     public const string TooManyEntries = "The archive holds more entries than an import reads.";
     public const string DirectoryTooLarge = "The zip directory is larger than this host reads.";
     public const string DirectoryMismatch = "The zip directory does not hold the entries its end record states.";
+    public const string AmbiguousEnd = "The end record of the zip is ambiguous.";
     public const string Unreadable = "The file could not be read as a zip archive.";
     public const string BadName = "An entry has a name this import does not accept.";
     public const string DuplicateName = "Two entries have the same name, or names that differ only in case.";
@@ -86,13 +87,16 @@ internal static class TenantImportArchive
         }
     }
 
-    /// <summary>Where the central directory is and how many headers the end record says it holds.</summary>
-    internal readonly record struct DirectoryLocation(ulong Offset, ulong Size, ulong Count);
+    /// <summary>Where the central directory is, how many headers the end record says it holds, and where it has to end: at the end record or the ZIP64 record.</summary>
+    internal readonly record struct DirectoryLocation(ulong Offset, ulong Size, ulong Count, ulong EndsAt);
+
+    /// <summary>The fields of a ZIP64 end of central directory record that an end record is compared with.</summary>
+    private readonly record struct Zip64Record(uint Disk, uint DirectoryDisk, ulong OnDisk, ulong Total, ulong Size, ulong Offset, ulong At);
 
     /// <summary>
     /// The central directory's place and size from the end of central directory record, ZIP64 aware, reading at most the last 64 KB and
     /// two small records whatever the file claims. A null directory with no sentence means the file has no such record. A ZIP64 marker
-    /// with no valid ZIP64 locator and record is a refusal.
+    /// with no valid ZIP64 locator and record is a refusal, and so is an end record that is ambiguous (see <see cref="Resolve"/>).
     /// </summary>
     internal static (DirectoryLocation? Directory, string? Problem) Locate(Stream file)
     {
@@ -109,27 +113,63 @@ internal static class TenantImportArchive
         file.ReadExactly(tail);
         for (var i = take - record; i >= 0; i--)
         {
-            if (BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(i)) != EndOfDirectory)
+            if (BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(i)) == EndOfDirectory)
             {
-                continue;
+                return Resolve(file, tail.AsSpan(i, record), length - take + i);
             }
-
-            var total = BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(i + 10));
-            var size = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(i + 12));
-            var offset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(i + 16));
-            if (total != ushort.MaxValue && size != uint.MaxValue && offset != uint.MaxValue)
-            {
-                return (new DirectoryLocation(offset, size, total), null);
-            }
-
-            return Zip64Directory(file, length - take + i) is { } zip64 ? (zip64, null) : (null, Unreadable);
         }
 
         return (null, null);
     }
 
+    /// <summary>
+    /// One reading of the end record. The disk numbers are 0 (0xFFFF only as a ZIP64 marker), the entries on this disk are all of them,
+    /// a ZIP64 locator is there only when a marker asks for it, and every field that is not a marker equals its ZIP64 value.
+    /// </summary>
+    private static (DirectoryLocation? Directory, string? Problem) Resolve(Stream file, ReadOnlySpan<byte> end, long endAt)
+    {
+        var disk = BinaryPrimitives.ReadUInt16LittleEndian(end[4..]);
+        var directoryDisk = BinaryPrimitives.ReadUInt16LittleEndian(end[6..]);
+        var onDisk = BinaryPrimitives.ReadUInt16LittleEndian(end[8..]);
+        var total = BinaryPrimitives.ReadUInt16LittleEndian(end[10..]);
+        var size = BinaryPrimitives.ReadUInt32LittleEndian(end[12..]);
+        var offset = BinaryPrimitives.ReadUInt32LittleEndian(end[16..]);
+        var marked = total == ushort.MaxValue || size == uint.MaxValue || offset == uint.MaxValue;
+        if (!marked)
+        {
+            return HasLocator(file, endAt) || disk != 0 || directoryDisk != 0 || onDisk != total
+                ? (null, AmbiguousEnd)
+                : (new DirectoryLocation(offset, size, total, (ulong)endAt), null);
+        }
+
+        if (Zip64Directory(file, endAt) is not { } z)
+        {
+            return (null, Unreadable);
+        }
+
+        var agrees = (disk is 0 or ushort.MaxValue) && (directoryDisk is 0 or ushort.MaxValue) && z.Disk == 0 && z.DirectoryDisk == 0
+                     && z.OnDisk == z.Total && (onDisk == ushort.MaxValue || onDisk == z.OnDisk)
+                     && (total == ushort.MaxValue || total == z.Total) && (size == uint.MaxValue || size == z.Size)
+                     && (offset == uint.MaxValue || offset == z.Offset);
+        return agrees ? (new DirectoryLocation(z.Offset, z.Size, z.Total, z.At), null) : (null, AmbiguousEnd);
+    }
+
+    /// <summary>Whether a ZIP64 locator sits where it would before the end record, valid or not.</summary>
+    private static bool HasLocator(Stream file, long endRecordAt)
+    {
+        if (endRecordAt < 20)
+        {
+            return false;
+        }
+
+        var signature = new byte[4];
+        file.Seek(endRecordAt - 20, SeekOrigin.Begin);
+        file.ReadExactly(signature);
+        return BinaryPrimitives.ReadUInt32LittleEndian(signature) == Zip64Locator;
+    }
+
     /// <summary>The ZIP64 record the locator before the end record points to, or null when there is no valid one.</summary>
-    private static DirectoryLocation? Zip64Directory(Stream file, long endRecordAt)
+    private static Zip64Record? Zip64Directory(Stream file, long endRecordAt)
     {
         const int locator = 20;
         const int record = 56;
@@ -141,7 +181,8 @@ internal static class TenantImportArchive
         var found = new byte[locator];
         file.Seek(endRecordAt - locator, SeekOrigin.Begin);
         file.ReadExactly(found);
-        if (BinaryPrimitives.ReadUInt32LittleEndian(found) != Zip64Locator)
+        if (BinaryPrimitives.ReadUInt32LittleEndian(found) != Zip64Locator
+            || BinaryPrimitives.ReadUInt32LittleEndian(found.AsSpan(4)) != 0 || BinaryPrimitives.ReadUInt32LittleEndian(found.AsSpan(16)) != 1)
         {
             return null;
         }
@@ -156,10 +197,14 @@ internal static class TenantImportArchive
         file.Seek((long)at, SeekOrigin.Begin);
         file.ReadExactly(header);
         return BinaryPrimitives.ReadUInt32LittleEndian(header) == Zip64EndOfDirectory
-            ? new DirectoryLocation(
-                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(48)),
+            ? new Zip64Record(
+                BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(16)),
+                BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(20)),
+                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(24)),
+                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(32)),
                 BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(40)),
-                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(32)))
+                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(48)),
+                at)
             : null;
     }
 
@@ -182,6 +227,11 @@ internal static class TenantImportArchive
         if (directory.Offset > (ulong)file.Length || directory.Size > (ulong)file.Length - directory.Offset)
         {
             return Unreadable;
+        }
+
+        if (directory.Offset + directory.Size != directory.EndsAt)
+        {
+            return DirectoryMismatch;
         }
 
         const int header = 46;

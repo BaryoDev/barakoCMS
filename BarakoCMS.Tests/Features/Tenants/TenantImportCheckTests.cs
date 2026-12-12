@@ -55,7 +55,7 @@ public class TenantImportCheckTests : IAsyncLifetime
 
     private string ExportDir => Path.Combine(_root, "export");
 
-    private string ImportDir => Path.Combine(_root, "import");
+    private string ImportDir => Directory.CreateDirectory(Path.Combine(_root, "import")).FullName;
 
     private WebApplicationFactory<Program> Host => _host ??= BuildHost();
 
@@ -65,7 +65,6 @@ public class TenantImportCheckTests : IAsyncLifetime
 
     private WebApplicationFactory<Program> BuildHost()
     {
-        Directory.CreateDirectory(ImportDir);
         var settings = new Dictionary<string, string?>
         {
             ["Tenants:Export:Directory"] = ExportDir,
@@ -338,7 +337,9 @@ public class TenantImportCheckTests : IAsyncLifetime
         before.Walker.Should().NotBeEmpty();
         after.Walker.Should().Equal(before.Walker);
         before.Tables.Keys.Should().Contain(k => k.EndsWith("mt_doc_auditevent"));
-        var changed = after.Tables.Where(a => before.Tables[a.Key] != a.Value).ToDictionary(a => a.Key, a => a.Value - before.Tables[a.Key]);
+        // Other classes in the database make tables of their own while this runs, so only a table that was there before is compared.
+        var changed = after.Tables.Where(a => before.Tables.TryGetValue(a.Key, out var was) && was != a.Value)
+            .ToDictionary(a => a.Key, a => a.Value - before.Tables[a.Key]);
         changed.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, long>(before.Tables.Keys.Single(k => k.EndsWith("mt_doc_auditevent")), 1));
         Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(ImportDir, free.File), Ct))).Should().Be(hash);
     }
@@ -707,6 +708,102 @@ public class TenantImportCheckTests : IAsyncLifetime
         Refusals(plan).Should().ContainSingle().Which.Should().Be(TenantImportArchive.DirectoryTooLarge);
     }
 
+    /// <summary>A zip made of central directory headers and the records after them, with every field of the end record overridable.</summary>
+    private static byte[] RawZip(
+        int headers, ushort disk = 0, ushort? onDisk = null, ushort? total = null, uint? size = null, bool zip64 = false,
+        bool markers = false, ulong? zip64Size = null)
+    {
+        var name = Encoding.ASCII.GetBytes("files/x");
+        var directory = (uint)(headers * (46 + name.Length));
+        using var memory = new MemoryStream();
+        using var w = new BinaryWriter(memory, Encoding.UTF8, leaveOpen: true);
+        for (var i = 0; i < headers; i++)
+        {
+            w.Write(0x02014b50u);
+            w.Write(new byte[24]);
+            w.Write((ushort)name.Length);
+            w.Write(new byte[16]);
+            w.Write(name);
+        }
+
+        if (zip64)
+        {
+            w.Write(0x06064b50u);
+            w.Write(44UL);
+            w.Write((ushort)45);
+            w.Write((ushort)45);
+            w.Write(0u);
+            w.Write(0u);
+            w.Write((ulong)headers);
+            w.Write((ulong)headers);
+            w.Write(zip64Size ?? directory);
+            w.Write(0UL);
+            w.Write(0x07064b50u);
+            w.Write(0u);
+            w.Write((ulong)directory);
+            w.Write(1u);
+        }
+
+        w.Write(0x06054b50u);
+        w.Write(disk);
+        w.Write(disk);
+        w.Write(onDisk ?? (markers ? ushort.MaxValue : (ushort)headers));
+        w.Write(total ?? (markers ? ushort.MaxValue : (ushort)headers));
+        w.Write(size ?? (markers ? uint.MaxValue : directory));
+        w.Write(markers ? uint.MaxValue : 0u);
+        w.Write((ushort)0);
+        w.Flush();
+        return memory.ToArray();
+    }
+
+    private async Task<List<string>> RefusalsOfRawAsync(byte[] bytes)
+    {
+        var file = $"raw-{Guid.NewGuid():N}.zip";
+        await File.WriteAllBytesAsync(Path.Combine(ImportDir, file), bytes, Ct);
+        var plan = await PlanAsync(NewHandle(), file);
+        plan.GetProperty("canImport").GetBoolean().Should().BeFalse();
+        return Refusals(plan);
+    }
+
+    [Fact]
+    public async Task A_directory_that_does_not_end_at_the_end_record_is_refused_even_when_its_size_and_count_are_both_understated()
+    {
+        // Two hundred real headers, an end record that says three of them, and the end record after all two hundred.
+        var bytes = RawZip(200, onDisk: 3, total: 3, size: 3 * 53);
+
+        (await RefusalsOfRawAsync(bytes)).Should().ContainSingle().Which.Should().Be(TenantImportArchive.DirectoryMismatch);
+    }
+
+    [Fact]
+    public async Task An_end_record_with_a_disk_number_or_entries_missing_from_its_disk_is_refused()
+    {
+        (await RefusalsOfRawAsync(RawZip(3, disk: 1))).Should().ContainSingle().Which.Should().Be(TenantImportArchive.AmbiguousEnd);
+        (await RefusalsOfRawAsync(RawZip(3, onDisk: 2))).Should().ContainSingle().Which.Should().Be(TenantImportArchive.AmbiguousEnd);
+    }
+
+    [Fact]
+    public async Task An_end_record_with_a_ZIP64_locator_it_does_not_use_is_refused()
+    {
+        (await RefusalsOfRawAsync(RawZip(3, zip64: true))).Should().ContainSingle().Which.Should().Be(TenantImportArchive.AmbiguousEnd);
+    }
+
+    [Fact]
+    public async Task An_end_record_that_disagrees_with_its_ZIP64_record_is_refused()
+    {
+        // The count and the offset are markers, the size is stated twice and differs.
+        var bytes = RawZip(3, size: 3 * 53, zip64: true, markers: true, zip64Size: 3 * 53 + 1);
+
+        (await RefusalsOfRawAsync(bytes)).Should().ContainSingle().Which.Should().Be(TenantImportArchive.AmbiguousEnd);
+    }
+
+    [Fact]
+    public async Task An_end_record_that_agrees_with_its_ZIP64_record_is_read_on_to_the_manifest()
+    {
+        var bytes = RawZip(3, zip64: true, markers: true);
+
+        (await RefusalsOfRawAsync(bytes)).Should().NotContain(TenantImportArchive.AmbiguousEnd).And.NotContain(TenantImportArchive.DirectoryMismatch);
+    }
+
     [Fact]
     public async Task Declared_sizes_over_the_cap_and_a_manifest_over_the_part_size_are_refused()
     {
@@ -831,7 +928,16 @@ public class TenantImportCheckTests : IAsyncLifetime
         var admin = Host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await _fixture.StoredUserTokenAsync("Admin"));
         (await admin.PostAsJsonAsync(route, body, Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "a tenant's own admin does not hold manage_tenants");
-        var member = await MemberOnlySuperAdminAsync(t.Handle);
+        // The member's own tenant is an active one: a suspended tenant is refused by another gate before this route is reached.
+        var home = NewHandle();
+        _rows.Add(home);
+        await using (var write = Store.LightweightSession())
+        {
+            write.Store(new Tenant { Id = Guid.NewGuid(), Slug = home, Name = "home", Status = TenantStatus.Active });
+            await write.SaveChangesAsync(Ct);
+        }
+
+        var member = await MemberOnlySuperAdminAsync(home);
         var refused = await member.PostAsJsonAsync(route, body, Ct);
         refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a SuperAdmin membership inside a tenant is not a platform role");
         (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain(PlatformScope.DeploymentWideMessage);
@@ -855,13 +961,17 @@ public class TenantImportCheckTests : IAsyncLifetime
         first.Status.Should().Be(HttpStatusCode.OK);
         first.Body.GetProperty("canImport").GetBoolean().Should().BeTrue();
 
-        // The operator replaces the file. A replayed answer would still say the first archive was fine.
+        // The route keeps no copy of an answer: a retry with a used key is a 409 and never the first plan again.
         File.WriteAllText(Path.Combine(ImportDir, free.File), "now it is something else");
         var second = await CheckAsync(client, free.Handle, free.File, key);
+        second.Status.Should().Be(HttpStatusCode.Conflict, "a used key is answered 409 and not with a stored copy of the first plan");
+        second.Text.Should().NotContain("canImport");
 
-        second.Status.Should().Be(HttpStatusCode.OK);
-        second.Body.GetProperty("canImport").GetBoolean().Should().BeFalse("the file was read again");
-        Refusals(second.Body).Should().ContainSingle().Which.Should().Be(TenantImportArchive.NotAZip);
+        // And the file is read as it is now by every call that is allowed to run.
+        var fresh = await CheckAsync(client, free.Handle, free.File, Guid.NewGuid().ToString("N"));
+        fresh.Status.Should().Be(HttpStatusCode.OK);
+        fresh.Body.GetProperty("canImport").GetBoolean().Should().BeFalse();
+        Refusals(fresh.Body).Should().ContainSingle().Which.Should().Be(TenantImportArchive.NotAZip);
     }
 
     [Fact]
