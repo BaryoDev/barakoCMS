@@ -98,7 +98,7 @@ public class PackageDataStepInstallTests
         both.Select(r => r.Response.StatusCode).Should().Contain(HttpStatusCode.OK);
         (await RowAsync(_callers, tenant))!.Version.Should().Be("1.1.0");
         (await StreamVersionsAsync(_callers, tenant, type)).Should().Equal(1, 1, 1);
-        (await EntryListAsync(_callers, tenant, type)).Should().OnlyContain(e => e.Data["Level"].ToString() == "low");
+        (await EntryListAsync(_callers, tenant, type)).Should().HaveCount(3).And.OnlyContain(e => e.Data["Level"].ToString() == "low");
         (await AuditAsync(_callers, tenant, "package.upgraded")).Should().ContainSingle();
     }
 

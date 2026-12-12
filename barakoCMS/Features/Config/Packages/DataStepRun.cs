@@ -21,7 +21,7 @@ internal sealed record DataStepOutcome(int Steps, int Entries, List<string> Erro
 /// Runs the data steps an upgrade lists, inside the upgrade's own transaction, after the configuration
 /// is staged. The entries are rewritten with <see cref="ContentFieldChanged"/> events through the content
 /// writer, the event a field change job writes, so the projections, workflows that wait on a field,
-/// realtime, webhooks and rollup drains react as they do for a rename.
+/// realtime and rollup drains react as they do for a rename. The reactions run after the upgrade commits.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -31,10 +31,11 @@ internal sealed record DataStepOutcome(int Steps, int Entries, List<string> Erro
 /// cap on entries or the time budget end the run with errors, and the engine rolls the whole upgrade back.
 /// </para>
 /// <para>
-/// A field change running on a step's type is refused before this runs: every step type is in the file's
-/// <c>contentTypes</c> section, so the apply took its exclusive lock and the config provider refuses the
-/// whole apply while a change runs on it. A recompute the same apply started is its own, and is written
-/// after the commit, so the writer here does not wait for it.
+/// The apply takes the exclusive type lock of every type a step names, whether or not the file changes
+/// the type (<see cref="ConfigEngine"/>, <c>rewrittenTypes</c>), in the order of the configuration locks.
+/// A type the file's <c>contentTypes</c> section names was checked for a field change running by the
+/// config provider. Any other is checked here. A recompute the same apply started is on a type of the
+/// section, is written after the commit, and the writer here does not wait for it.
 /// </para>
 /// </remarks>
 internal static class DataStepRun
@@ -49,6 +50,9 @@ internal static class DataStepRun
     /// </summary>
     internal static Func<DataStep, CancellationToken, Task>? BeforeStepForTests { get; set; }
 
+    /// <summary>Runs before each entry a step writes. A test uses it to pass the time budget in the middle of a batch.</summary>
+    internal static Func<DataStep, CancellationToken, Task>? BeforeEntryForTests { get; set; }
+
     /// <summary>Why a plan that rewrites this many entries cannot be installed, or null when it fits.</summary>
     public static string? OverCap(IEnumerable<UpgradeDataStep> counted)
     {
@@ -60,17 +64,16 @@ internal static class DataStepRun
 
     public static async Task<DataStepOutcome> RunAsync(
         IServiceProvider scope, IDocumentSession session, IReadOnlyList<DataStep> steps, IReadOnlyList<UpgradeDataStep> planned,
-        IReadOnlySet<string> locked, Guid by, TimeSpan budget, CancellationToken ct)
+        IReadOnlySet<string> locked, IReadOnlySet<string> applied, Guid by, TimeSpan budget, CancellationToken ct)
     {
         if (steps.Count == 0)
         {
             return new DataStepOutcome(0, 0, []);
         }
 
-        // Not taken on the word of the listing: a type the apply did not lock could take writes while its entries are rewritten.
-        if (steps.FirstOrDefault(s => !locked.Contains(ContentTypeName.Normalize(s.Type))) is { } unlocked)
+        if (await RefusedTypeAsync(session, steps, locked, applied, ct) is { } refusal)
         {
-            return DataStepOutcome.Refused($"Data step '{unlocked.Id}': '{unlocked.Type}' is not a content type this upgrade locked, so its entries are not rewritten. Nothing was applied.");
+            return DataStepOutcome.Refused(refusal);
         }
 
         var counted = await DataStepCounts.CountAsync(session, steps, ct);
@@ -90,8 +93,9 @@ internal static class DataStepRun
         };
         var clock = Stopwatch.StartNew();
         var changed = 0;
-        foreach (var (step, expected) in steps.Zip(counted))
+        for (var i = 0; i < steps.Count; i++)
         {
+            var step = steps[i];
             var (entries, error) = await RunStepAsync(session, writer, step, by, clock, budget, ct);
             if (error is not null)
             {
@@ -99,14 +103,64 @@ internal static class DataStepRun
             }
 
             changed += entries;
-            if (entries != expected.Entries)
+
+            // A step that names a field an earlier step of the same type wrote is counted by the plan before that
+            // step ran, so it can rewrite fewer entries than counted, and never more.
+            var dependent = DependsOnEarlier(steps, i);
+            if (dependent ? entries > counted[i].Entries : entries != counted[i].Entries)
             {
-                return DataStepOutcome.Refused($"Data step '{step.Id}': it rewrote {entries} entries of '{step.Type}' and the count said {expected.Entries}. Nothing was applied. Plan again.");
+                return DataStepOutcome.Refused($"Data step '{step.Id}': it rewrote {entries} entries of '{step.Type}' and the count said {counted[i].Entries}. Nothing was applied. Plan again.");
             }
         }
 
         return new DataStepOutcome(steps.Count, changed, []);
     }
+
+    /// <summary>The normalized names of the types the steps rewrite, lowest first. The apply takes their exclusive type lock.</summary>
+    public static List<string> TypesOf(IEnumerable<DataStep> steps) =>
+        [.. steps.Select(s => ContentTypeName.Normalize(s.Type)).Distinct().Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Why the steps cannot run on the types they name, or null. The apply took the exclusive lock of each type
+    /// the steps name (<paramref name="locked"/>), whether or not the file's section changes it, and the run
+    /// does not take that on the word of the listing: a type the apply did not lock could take a write while
+    /// its entries are rewritten. A type the file's own <c>contentTypes</c> section names
+    /// (<paramref name="applied"/>) was checked for a field change running by the config provider. Any other is
+    /// checked here, since the provider never looked at it. A recompute the apply itself started is on a type of
+    /// that section, so it is not read as another change.
+    /// </summary>
+    private static async Task<string?> RefusedTypeAsync(
+        IDocumentSession session, IReadOnlyList<DataStep> steps, IReadOnlySet<string> locked, IReadOnlySet<string> applied, CancellationToken ct)
+    {
+        foreach (var step in steps)
+        {
+            if (!locked.Contains(ContentTypeName.Normalize(step.Type)))
+            {
+                return $"Data step '{step.Id}': '{step.Type}' is not a content type this upgrade locked, so its entries are not rewritten. Nothing was applied.";
+            }
+
+            if (!applied.Contains(ContentTypeName.Normalize(step.Type))
+                && await FieldChanges.RunningAsync(session, step.Type, ct) is { } running)
+            {
+                return $"Data step '{step.Id}': {FieldChanges.Busy(running)} Nothing was applied.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a step before this one, on the same type, names a field this step names, so what this one finds depends on what that one wrote.</summary>
+    internal static bool DependsOnEarlier(IReadOnlyList<DataStep> steps, int index)
+    {
+        var step = steps[index];
+        var mine = FieldsOf(step);
+        return steps.Take(index).Any(earlier =>
+            string.Equals(ContentTypeName.Normalize(earlier.Type), ContentTypeName.Normalize(step.Type), StringComparison.Ordinal)
+            && FieldsOf(earlier).Any(f => mine.Contains(f)));
+    }
+
+    private static HashSet<string> FieldsOf(DataStep step) =>
+        new(new[] { step.From, step.To, step.Field }.OfType<string>(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The counts the plan carried that the tenant no longer has, one line per step. Names a step and numbers, never a value.</summary>
     private static List<string> Moved(IReadOnlyList<UpgradeDataStep> planned, List<UpgradeDataStep> counted)
@@ -147,7 +201,7 @@ internal static class DataStepRun
         {
             if (clock.Elapsed > budget)
             {
-                return (written, $"Data step '{step.Id}': the steps ran past {DataStep.MaxRunSeconds} seconds, after {written} entries of '{step.Type}'. Nothing was applied.");
+                return (written, OutOfTime(step, written));
             }
 
             var matching = DataStepCounts.Matching(session, step, type);
@@ -165,13 +219,24 @@ internal static class DataStepRun
                     continue;
                 }
 
+                if (BeforeEntryForTests is { } beforeEntry)
+                {
+                    await beforeEntry(step, ct);
+                }
+
+                if (clock.Elapsed > budget)
+                {
+                    return (written, OutOfTime(step, written));
+                }
+
                 try
                 {
                     await writer.AppendAsync(content, @event, ct);
                 }
-                catch (Exception e) when (e is ContentUniquenessException or ContentTypeBusyException)
+                catch (ContentUniquenessException)
                 {
-                    return (written, $"Data step '{step.Id}': an entry of '{step.Type}' cannot be written ({Reason(e)}). Nothing was applied.");
+                    // Never the writer's refusal while a field change runs: this writer is the one that change's own job uses.
+                    return (written, $"Data step '{step.Id}': an entry of '{step.Type}' cannot be written (a uniqueness rule of the type refuses it). Nothing was applied.");
                 }
 
                 written++;
@@ -216,15 +281,17 @@ internal static class DataStepRun
     private static ContentFieldChanged? Rewrite(DataStep step, ContentTypeDefinition definition, barakoCMS.Models.Content content, Guid by)
     {
         var data = step.Kind == DataStepKinds.RenameField
-            ? DataStepRewrite.Rename(content.Data, step.From!, step.To!)
-            : DataStepRewrite.SetDefault(content.Data, step.Field!, DataStepRewrite.ValueOf(step.Value));
+            ? DataStepRewrite.Rename(content.Data, step.From!, Declared(definition, step.To!))
+            : DataStepRewrite.SetDefault(content.Data, Declared(definition, step.Field!), DataStepRewrite.ValueOf(step.Value));
         return data is null
             ? null
             : new ContentFieldChanged(content.Id, step.From ?? step.Field!, data, FieldChanges.SearchText(content, definition, data), by, DateTime.UtcNow);
     }
 
-    /// <summary>Why a write was refused, in words that hold nothing of the entry.</summary>
-    private static string Reason(Exception e) => e is ContentUniquenessException
-        ? "a uniqueness rule of the type refuses it"
-        : "a change to the type is running";
+    /// <summary>The field's name as the type spells it, since a file may name it in another case and the field routes write the declared one.</summary>
+    private static string Declared(ContentTypeDefinition definition, string name) =>
+        definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))?.Name ?? name;
+
+    private static string OutOfTime(DataStep step, int written) =>
+        $"Data step '{step.Id}': the steps ran past {DataStep.MaxRunSeconds} seconds, after {written} entries of '{step.Type}'. Nothing was applied.";
 }

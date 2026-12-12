@@ -60,6 +60,13 @@ internal static class TypeLockPlan
     public static IReadOnlyList<TypeLock> ForDocuments(IReadOnlyDictionary<string, JsonElement> documents) =>
         For(documents.Keys, documents.Values.SelectMany(SourcesOf));
 
+    /// <summary>
+    /// The plan for config documents and for types whose entries the same save rewrites without changing
+    /// the type: those take the exclusive lock too, in the one order.
+    /// </summary>
+    public static IReadOnlyList<TypeLock> ForDocuments(IReadOnlyDictionary<string, JsonElement>? documents, IEnumerable<string> rewritten) =>
+        For((documents?.Keys ?? Enumerable.Empty<string>()).Concat(rewritten), documents?.Values.SelectMany(SourcesOf) ?? []);
+
     /// <summary>The names the rollups of one config document read. Empty for anything that is not shaped like a type.</summary>
     public static IEnumerable<string?> SourcesOf(JsonElement document)
     {

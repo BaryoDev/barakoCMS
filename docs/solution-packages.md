@@ -150,21 +150,26 @@ entry commit together, or none of them does. The audit entry gains two counts wh
 
 - A step reads only the entries that still need it, so running it again over what it wrote changes nothing.
   The same install sent again is `same` and writes nothing.
-- The install counts again inside the transaction, under the type locks the configuration apply takes (every
-  step type is in the file's `contentTypes` section, so each is locked). Counts that are not the plan's
-  answer 409 and say to plan again, and nothing is applied. An entry added after the plan does this.
+- The install takes the exclusive type lock of every type a step names, as a field change does, whether or not
+  the file changes that type, together with the locks of the `contentTypes` section in one order (lowest
+  name first). It counts again inside the transaction, under those locks. Counts that are not the plan's
+  answer 409 and say to plan again, and nothing is applied. An entry added after the plan does this. A write
+  to an entry of the type, such as a `PUT`, waits for the commit and then applies to the rewritten entry.
 - A rename keeps a value already under the new name and drops the old one. A default is set where an entry
   holds no value or a null, and not on an empty string.
 - Entries are rewritten with `ContentFieldChanged` events, the event a field rename writes, in the
-  installing tenant only. The history, realtime, webhook, CDN purge and rollup paths react as they do for a
-  rename. A workflow does not start, since nobody edited the entry, but a `Wait` on a field of the entry may
-  resume when a step changes that field. A rename is also recorded as a completed field rename, so the
-  history of a field raised above Public masks the old name as it does after a rename by the field route.
+  installing tenant only. The history, realtime, CDN purge and rollup paths react as they do for a rename,
+  and they run after the upgrade commits. A workflow does not start, since nobody edited the entry, but a
+  `Wait` on a field of the entry may resume when a step changes that field. A rename is also recorded as a
+  completed field rename, so the history of a field raised above Public masks the old name as it does after
+  a rename by the field route. A rename writes the field name as the type declares it.
+- Steps run in file order, and a later step sees what an earlier one wrote. A step that names a field an
+  earlier step of the same type renamed to or set is counted by the plan before that step runs, so it may
+  rewrite fewer entries than the plan counted, never more. The cap counts the plan's numbers.
 - One upgrade rewrites at most 5000 entries across its steps and its steps run for at most 30 seconds. A
   plan that would pass the first says so in its notes, and an install of it answers 409 with the count.
   Nothing is applied in either case.
-- A field change running on a step's type answers 409 and applies nothing, since the apply refuses a type
-  while one runs.
+- A field change running on a step's type answers 409 and applies nothing.
 - A step the writer refuses, such as an entry a uniqueness rule of the type refuses, answers 409 with the
   step's id and no value, and nothing is applied.
 
@@ -499,7 +504,7 @@ plan and for the install, and nothing is applied.
 | 200 | The upgrade was applied and recorded, or the same file is already installed (the no-op, nothing written). | Yes, or nothing to do |
 | 400 | A bad body, `resolutions` that cannot be read, a requirement of the file that is not met, a platform role or rule, `upgrade.from` that is not the installed file. | No |
 | 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
-| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, or the tenant's entries are not the ones the plan counted, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
+| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step's entry is refused by a uniqueness rule of the type, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
 
 Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
 read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that

@@ -44,6 +44,22 @@ internal static class PackageDataStepCalls
         return document;
     }
 
+    /// <summary>The same package with a uniqueness rule over <paramref name="unique"/>, one of its fields.</summary>
+    public static Dictionary<string, object> PackUnique(string version, string type, string unique, string[] fields, params object[] steps)
+    {
+        var document = Pack(version, type, fields, steps);
+        document["contentTypes"] = new Dictionary<string, object>
+        {
+            [type] = new
+            {
+                displayName = "Post",
+                fields = fields.Select(f => new { name = f, displayName = f, type = "string" }).ToArray(),
+                uniqueness = new[] { new { name = "value-unique", fields = new[] { unique } } },
+            },
+        };
+        return document;
+    }
+
     public static Task SeedAsync(ConfigCallers callers, string? tenant, string type, params Dictionary<string, object>[] entries) =>
         callers.StoreInTenantAsync(tenant, [.. entries.Select(d => (object)new Content
         {

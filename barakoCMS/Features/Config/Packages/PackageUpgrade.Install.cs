@@ -113,7 +113,8 @@ internal sealed partial class PackageUpgrade
         var by = Guid.TryParse(caller.Principal?.FindFirst("UserId")?.Value, out var id) ? id : Guid.Empty;
         var run = await engine.RunAsync(
             UpgradeBody.Of(built.Effective), caller, apply: true, options.AllowDestructive, ct,
-            (scope, inTransaction, token) => RunStepsAndRecordAsync(scope, inTransaction, to, built, caller, tenantSlug, by, token), Staged, context);
+            (scope, inTransaction, token) => RunStepsAndRecordAsync(scope, inTransaction, to, built, caller, tenantSlug, by, token), Staged, context,
+            DataStepRun.TypesOf(built.Listed ?? []));
         return Answer(to.Identity, run.StatusCode, run.Response, run.StatusCode is 200 or 409 ? BlockOf(to, baseline, built) : null);
     }
 
@@ -172,7 +173,8 @@ internal sealed partial class PackageUpgrade
         Guid by, CancellationToken ct)
     {
         var steps = await DataStepRun.RunAsync(
-            scope, inTransaction, built.Listed ?? [], built.DataSteps ?? [], LockedTypes(built), by, DataStepRun.Budget, ct);
+            scope, inTransaction, built.Listed ?? [], built.DataSteps ?? [],
+            new HashSet<string>(AppliedTypes(built).Concat(DataStepRun.TypesOf(built.Listed ?? []))), AppliedTypes(built), by, DataStepRun.Budget, ct);
         if (steps.Errors.Count > 0)
         {
             return steps.Errors;
@@ -182,8 +184,13 @@ internal sealed partial class PackageUpgrade
         return [];
     }
 
-    /// <summary>The normalized names of the types the apply of this upgrade takes the exclusive lock of: the types of the effective document.</summary>
-    private static HashSet<string> LockedTypes(Built built) => built.Effective.TryGetValue("contentTypes", out var documents)
+    /// <summary>
+    /// The normalized names of the types the apply of this upgrade takes the exclusive lock of for the file's own
+    /// <c>contentTypes</c> section, and checks for a field change running. A step's type that the file leaves as
+    /// it is, or that the tenant changed, is not among them: the apply locks it for the steps (see
+    /// <see cref="ConfigEngine"/>) and the runner checks it.
+    /// </summary>
+    private static HashSet<string> AppliedTypes(Built built) => built.Effective.TryGetValue("contentTypes", out var documents)
         ? [.. TypeLockPlan.ForDocuments(documents).Where(l => l.Exclusive).Select(l => l.Name)]
         : [];
 
