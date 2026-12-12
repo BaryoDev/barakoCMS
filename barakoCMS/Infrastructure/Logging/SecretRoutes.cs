@@ -19,6 +19,17 @@ internal static class SecretRoutes
     /// <summary>A workflow callback address: the id is the credential for one send. The tenant is kept in the log.</summary>
     public const string Callback = CallbackIds.RoutePrefix + "/{tenant}/{id}";
 
+    /// <summary>The realtime hub's route. Its transport sends a per connection token in the query.</summary>
+    public const string Hub = barakoCMS.Infrastructure.Realtime.RealtimeHub.Path;
+
+    /// <summary>
+    /// Query parameters that are a credential on the hub's route only. SignalR's connect, send and poll requests
+    /// name the connection by <c>id</c>, which holds the connection token for the protocol version this
+    /// application negotiates, and ASP.NET Core's guidance says that token must stay secret. On any other route
+    /// <c>id</c> is an ordinary parameter.
+    /// </summary>
+    public static readonly IReadOnlySet<string> HubQueryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "id" };
+
     /// <summary>Each route with the name of the parameter that holds its credential.</summary>
     public static readonly IReadOnlyDictionary<string, string> Credentials = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {

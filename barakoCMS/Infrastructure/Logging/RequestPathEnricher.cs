@@ -20,6 +20,12 @@ internal sealed class RequestPathEnricher : ILogEventEnricher
 {
     private static readonly string[] Paths = ["RequestPath", "Path", "RawTarget", "QueryString"];
 
+    /// <summary>The request's own path, from the event, for a query that is logged apart from its path.</summary>
+    private static string? RouteOf(LogEvent logEvent) =>
+        logEvent.Properties.TryGetValue("Path", out var path) && path is ScalarValue { Value: string p } ? p
+        : logEvent.Properties.TryGetValue("RequestPath", out var request) && request is ScalarValue { Value: string r } ? r
+        : null;
+
     public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
     {
         foreach (var name in Paths)
@@ -27,7 +33,7 @@ internal sealed class RequestPathEnricher : ILogEventEnricher
             // Only a value that holds a credential is touched; every other value stays as it was.
             if (!logEvent.Properties.TryGetValue(name, out var found)
                 || found is not ScalarValue { Value: string path }
-                || LogSafe.MaskSecrets(path) is not { } safe
+                || LogSafe.MaskSecrets(path, RouteOf(logEvent)) is not { } safe
                 || ReferenceEquals(safe, path))
             {
                 continue;
