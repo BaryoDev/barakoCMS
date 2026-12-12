@@ -98,20 +98,24 @@ internal class UpdateFieldAction : IWorkflowAction
     /// no such entry.
     /// </summary>
     /// <remarks>
-    /// The entry names its type, so it is read once to learn which lock to take. The copy this
-    /// returns is read after the lock: a field change that finished while the lock was awaited has
-    /// rewritten the entry, and the first copy holds its old shape. The lock is held until the save
+    /// The entry names its type, so only the type's name is read first, to learn which lock to take.
+    /// The entry is read after the lock: a field change that finished while the lock was awaited has
+    /// rewritten it, and a copy read earlier holds its old shape. The lock is held until the save
     /// below, so it covers the type's definition, the save rules and the append, and a change that
     /// starts waits for this write. It comes before any hook runs, as it does for an entry update.
     /// </remarks>
     private async Task<barakoCMS.Models.Content?> LockAndLoadAsync(Guid targetId, CancellationToken ct)
     {
-        if (await _session.LoadAsync<barakoCMS.Models.Content>(targetId, ct) is not { } named)
+        var type = await _session.Query<barakoCMS.Models.Content>()
+            .Where(c => c.Id == targetId)
+            .Select(c => c.ContentType)
+            .FirstOrDefaultAsync(ct);
+        if (type is null)
         {
             return null;
         }
 
-        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(_session, named.ContentType, ct);
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(_session, type, ct);
         return await _session.LoadAsync<barakoCMS.Models.Content>(targetId, ct);
     }
 
