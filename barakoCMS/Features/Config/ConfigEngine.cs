@@ -382,19 +382,21 @@ internal sealed class ConfigEngine(
     /// <summary>
     /// The type locks a document needs from more than one section, taken in name order before any
     /// section plans. The <c>siteSettings</c> section writes the <c>site</c> entry, so it asks for that
-    /// type's shared lock when it applies, and the <c>connectors</c> section asks for the exclusive
-    /// lock of every type its grants name, both after <c>contentTypes</c> has taken its own locks
-    /// lowest name first. Asked for here, in one plan with the types' own, every lock of the apply is
-    /// asked for in one order and once, so two applies, or an apply and a field change, cannot each
-    /// hold what the other waits for, and <c>site</c> is never held shared and then asked for exclusive.
+    /// type's shared lock when it applies, after <c>contentTypes</c> has taken its own locks lowest
+    /// name first. The <c>connectors</c> section asks for the exclusive lock of every type its grants
+    /// name, and for <c>site</c> that would follow the shared one. So <c>site</c> is asked for here, in
+    /// one plan with the types' own: exclusive when any connector's grants name it, shared otherwise.
+    /// Every lock of the apply is then asked for in one order, and <c>site</c> is never held shared
+    /// and then asked for exclusive.
     /// </summary>
     /// <remarks>
-    /// Empty for a document with no <c>siteSettings</c>. Empty too for one the sections refuse
-    /// before they lock anything: a <c>contentTypes</c> section over
-    /// <see cref="ContentTypeConfigProvider.MaxPerApply"/> types, and a plan over
-    /// <see cref="MaxUpFrontLocks"/> names, which is the types it may name, the grants one connector
-    /// may list and <c>site</c>. Each section then locks as it did before this plan existed. The
-    /// connectors' grants are read from every connector the document names, not only the ones that change.
+    /// Empty for a document with no <c>siteSettings</c>. Empty too for one the section refuses before
+    /// it locks anything, a <c>contentTypes</c> section over
+    /// <see cref="ContentTypeConfigProvider.MaxPerApply"/> types, and for a plan over
+    /// <see cref="MaxUpFrontLocks"/> names. Each section then locks as it did before this plan existed.
+    /// The other types a connector's grants name are left to the connectors section, which locks them
+    /// itself. The grants are only scanned for the <c>site</c> type, which takes no lock, so there is
+    /// no limit on how many are read.
     /// </remarks>
     internal static IReadOnlyList<TypeLock> UpFrontLocks(ParsedConfig parsed)
     {
@@ -409,17 +411,21 @@ internal sealed class ConfigEngine(
             return [];
         }
 
-        var granted = parsed.Sections.TryGetValue(ConnectorsSection, out var connectors)
-            ? ConnectorGrantRules.TypesOf(connectors.Values.SelectMany(c => ConnectorConfigProvider.GrantsOf(c)))
-            : [];
+        var site = barakoCMS.Features.Site.ShareLinks.ShareLinkKeys.SiteType;
+        var grantsOnSite = parsed.Sections.TryGetValue(ConnectorsSection, out var connectors)
+            && connectors.Values.Any(c => ConnectorConfigProvider.GrantsOf(c).Any(
+                g => ConnectorGrants.TryParse(g, out var type, out _) && barakoCMS.Core.ContentTypeName.Same(type, site)));
         var plan = TypeLockPlan.For(
-            (types?.Keys ?? []).Concat(granted),
-            (types?.Values.SelectMany(TypeLockPlan.SourcesOf) ?? []).Append(barakoCMS.Features.Site.ShareLinks.ShareLinkKeys.SiteType));
+            (types?.Keys ?? []).Concat(grantsOnSite ? [site] : []),
+            (types?.Values.SelectMany(TypeLockPlan.SourcesOf) ?? []).Append(site));
+
+        // Rollup sources are not capped, so a plan can pass the bound. It then takes no lock up front
+        // and each section locks late, as before: at worst the apply answers 409 with nothing written.
         return plan.Count > MaxUpFrontLocks ? [] : plan;
     }
 
-    /// <summary>The most names the up-front plan holds: the types a document may name, the grants a connector may list, and <c>site</c>.</summary>
-    internal const int MaxUpFrontLocks = ContentTypeConfigProvider.MaxPerApply + ConnectorGrants.MaxEntries + 1;
+    /// <summary>The most names the up-front plan holds: the types a document may name and <c>site</c>.</summary>
+    internal const int MaxUpFrontLocks = ContentTypeConfigProvider.MaxPerApply + 1;
 
     private const string SiteSettingsSection = "siteSettings";
     private const string TypesSection = "contentTypes";

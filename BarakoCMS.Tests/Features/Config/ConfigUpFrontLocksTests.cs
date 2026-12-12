@@ -18,6 +18,9 @@ public class ConfigUpFrontLocksTests
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 
+    private static JsonElement Grants(string[] grants) =>
+        Json("{\"allowedFields\":[" + string.Join(",", grants.Select(g => "\"" + g + "\"")) + "]}");
+
     private static ParsedConfig Document(
         string[]? types, bool siteSettings, string[]? grants = null, Dictionary<string, JsonElement>? typeDocuments = null)
     {
@@ -35,7 +38,7 @@ public class ConfigUpFrontLocksTests
         {
             sections["connectors"] = new Dictionary<string, JsonElement>
             {
-                ["crm"] = Json("{\"allowedFields\":[" + string.Join(",", grants.Select(g => "\"" + g + "\"")) + "]}"),
+                ["crm"] = Grants(grants),
             };
         }
 
@@ -82,10 +85,25 @@ public class ConfigUpFrontLocksTests
     }
 
     [Fact]
-    public void The_types_a_connector_grants_on_are_locked_exclusive_in_the_same_pass()
+    public void The_other_types_a_connector_grants_on_are_left_to_the_connectors_section()
     {
         ConfigEngine.UpFrontLocks(Document(["apple"], siteSettings: true, grants: ["zebra.Title", "zebra.Note", "bad grant"]))
-            .Should().Equal(new TypeLock("apple", true), new TypeLock("site", false), new TypeLock("zebra", true));
+            .Should().Equal(new TypeLock("apple", true), new TypeLock("site", false))
+            .And.NotContain(l => l.Name == "zebra");
+    }
+
+    [Fact]
+    public void A_grant_on_site_in_one_of_two_connectors_with_150_grants_each_makes_the_site_lock_exclusive()
+    {
+        var first = Enumerable.Range(0, 150).Select(i => $"other{i}.Field").ToArray();
+        var second = Enumerable.Range(0, 149).Select(i => $"more{i}.Field").Append("Site.Name").ToArray();
+        var parsed = Document(null, siteSettings: true);
+        var sections = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(parsed.Sections)
+        {
+            ["connectors"] = new Dictionary<string, JsonElement> { ["one"] = Grants(first), ["two"] = Grants(second) },
+        };
+
+        ConfigEngine.UpFrontLocks(new ParsedConfig(sections, [])).Should().Equal(new TypeLock("site", true));
     }
 
     [Fact]
