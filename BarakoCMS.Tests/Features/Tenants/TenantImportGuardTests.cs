@@ -339,6 +339,87 @@ public class TenantImportGuardTests : IAsyncLifetime
         }
     }
 
+    // ---------------------------------------------------------------- the runner's guard, and which job decides
+
+    [Fact]
+    public async Task The_guard_the_runner_takes_is_not_refused_by_its_own_job_and_still_refuses_an_erase_and_a_missing_tenant()
+    {
+        var slug = await TenantAsync();
+        await JobAsync(slug, TenantImportState.Running);
+
+        await using (var runner = await TenantWriteGuard.TakeForImportAsync(Store, slug, Ct))
+        {
+            runner.Refusal.Should().BeNull("the runner is the import, so its own job does not stop it");
+        }
+
+        await using (var other = await TenantWriteGuard.TakeAsync(Store, slug, Ct))
+        {
+            other.Refusal.Should().NotBeNull("every other writer is refused while the job runs");
+            other.Refusal!.Status.Should().Be(409);
+            other.Refusal.Message.Should().Contain(ActiveSentence);
+        }
+
+        await using (var missing = await TenantWriteGuard.TakeForImportAsync(Store, TestNames.Slug("nobody"), Ct))
+        {
+            missing.Refusal.Should().NotBeNull();
+            missing.Refusal!.Status.Should().Be(404, "a tenant that is gone is gone for the runner too");
+        }
+
+        await using (var edit = Store.LightweightSession())
+        {
+            var row = await StoredAsync(slug);
+            row.Erasure = new TenantErasure { StartedBy = Guid.NewGuid() };
+            edit.Store(row);
+            await edit.SaveChangesAsync(Ct);
+        }
+
+        await using var erasing = await TenantWriteGuard.TakeForImportAsync(Store, slug, Ct);
+        erasing.Refusal.Should().NotBeNull();
+        erasing.Refusal!.Status.Should().Be(409, "an erase that has started stops the runner, which then fails the job");
+    }
+
+    [Fact]
+    public async Task The_newest_job_of_the_handle_decides_and_a_job_of_another_handle_is_not_seen()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var healed = await TenantAsync();
+        await JobAsync(healed, TenantImportState.Failed, now.AddHours(-2));
+        var newer = await JobAsync(healed, TenantImportState.Completed, now.AddHours(-1));
+        var broken = await TenantAsync();
+        await JobAsync(broken, TenantImportState.Completed, now.AddHours(-2));
+        await JobAsync(broken, TenantImportState.Failed, now.AddHours(-1));
+        var other = await TenantAsync();
+        await JobAsync(other, TenantImportState.Queued);
+        var none = await TenantAsync();
+
+        (await TenantImportJobs.NewestAsync(Store, healed, Ct))!.Id.Should().Be(newer);
+        (await TenantImportJobs.BlocksServingAsync(Store, healed, Ct)).Should().BeFalse("an older failed job does not outvote a newer completed one");
+        (await TenantImportJobs.BlocksServingAsync(Store, broken, Ct)).Should().BeTrue("the newest job is the one that failed");
+        (await TenantImportJobs.ActiveAsync(Store, healed, Ct)).Should().BeFalse();
+        (await TenantImportJobs.ActiveAsync(Store, other, Ct)).Should().BeTrue();
+
+        (await TenantImportJobs.NewestAsync(Store, none, Ct)).Should().BeNull("a handle that never had a job has none, whatever another handle holds");
+        (await TenantImportJobs.BlocksServingAsync(Store, none, Ct)).Should().BeFalse();
+        (await TenantImportJobs.ActiveAsync(Store, none, Ct)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_job_stored_from_a_stale_load_is_refused_so_a_cancel_is_never_written_over()
+    {
+        var slug = await TenantAsync();
+        var id = await JobAsync(slug, TenantImportState.Running);
+        await using var runner = Store.LightweightSession(slug);
+        var loaded = (await runner.LoadAsync<TenantImportJob>(id, Ct))!;
+
+        await SetStateAsync(slug, id, TenantImportState.Cancelled);
+        loaded.State = TenantImportState.Completed;
+        runner.Store(loaded);
+        var save = async () => await runner.SaveChangesAsync(Ct);
+
+        await save.Should().ThrowAsync<JasperFx.ConcurrencyException>("the session remembers the version it loaded");
+        (await TenantImportJobs.NewestAsync(Store, slug, Ct))!.State.Should().Be(TenantImportState.Cancelled);
+    }
+
     // ---------------------------------------------------------------- every writer of Active
 
     /// <summary>
