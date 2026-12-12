@@ -1400,7 +1400,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         var body = await (await admin.GetAsync($"/api/workflow-runs/{run.Id}", Ct)).Content.ReadAsStringAsync(Ct);
 
         body.Should().Contain(s.EntryId.ToString(), "every run view serves the run's own entry as contentId");
-        body.Should().NotContain(baseline).And.NotContain("link:");
+        body.Should().NotContain("link:");
         body.Should().NotContain(watched.ToString("N")).And.NotContain(watched.ToString());
         body.ToLowerInvariant().Should().NotContain("baseline").And.NotContain("answeredat");
         using var doc = JsonDocument.Parse(body);
@@ -1410,6 +1410,14 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         var names = served.EnumerateObject().Select(p => p.Name).ToList();
         names.Should().NotBeEmpty();
         names.Should().BeSubsetOf(["kind", "description", "expect", "deadline", "parkedAt", "resumedBy", "resumedAt", "answer"], "a link wait serves what every wait serves");
+
+        // The baseline is the run's start, which the run view serves as createdAt, so its text can equal a served time
+        // to the tick on a clock that has 100 ns ticks. It is asked of the values that are not times.
+        var times = new[] { "deadline", "parkedAt", "resumedAt" };
+        foreach (var property in served.EnumerateObject().Where(p => !times.Contains(p.Name)))
+        {
+            property.Value.GetRawText().Should().NotContain(baseline, $"the wait's {property.Name} is not where its start is kept");
+        }
     }
 
     /// <summary>
