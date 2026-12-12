@@ -12,7 +12,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// <c>Until</c> names a wait trigger, <c>Timeout</c> says how long to wait at most (a whole number
 /// and m, h or d, no more than 30d), and what else the step takes depends on the trigger. Core ships
 /// <c>EntryState</c>: <c>State</c> is the lifecycle state, and <c>Target</c> and <c>ContentType</c>
-/// name another entry as a Transition step does.
+/// name another entry as a Transition step does. It also ships <c>EntryField</c>: <c>Field</c> names a
+/// field of the entry and <c>Equals</c> a value it has to hold. Without <c>Equals</c> the step waits
+/// for the field to change from what it held when the step began.
 /// </para>
 /// <para>
 /// The first call asks the trigger what to watch. If it already happened the step succeeds at once,
@@ -30,10 +32,10 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// </para>
 /// </remarks>
 [WorkflowActionMetadata(
-    Description = "Waits for an entry to reach a lifecycle state, or for a deadline, then carries on or runs the OnTimeout steps",
+    Description = "Waits for an entry to reach a lifecycle state or for one of its fields to change or equal a value, or for a deadline, then carries on or runs the OnTimeout steps",
     Group = WorkflowActionGroup.Flow,
     RequiredParameters = new[] { "Timeout", "Until" },
-    OptionalParameters = new[] { "State", "Target", "ContentType", "OnTimeout" },
+    OptionalParameters = new[] { "State", "Field", "Equals", "Target", "ContentType", "OnTimeout" },
     SelfResolvedParameters = new[] { "OnTimeout" },
     ExampleJson = @"{""Type"":""Wait"",""Parameters"":{""Until"":""EntryState"",""State"":""Approved"",""Timeout"":""48h"",""OnTimeout"":""[{\""Type\"":\""Email\"",\""Parameters\"":{\""To\"":\""admin@example.com\"",\""Subject\"":\""Still waiting\"",\""Body\"":\""No decision yet.\""}}]""}}")]
 internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
@@ -102,6 +104,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
             Key = target.Key,
             Expect = target.Expect,
             Description = target.Description,
+            Baseline = target.Baseline,
             Deadline = DateTimeOffset.UtcNow + timeout,
         };
 

@@ -25,7 +25,7 @@ namespace barakoCMS.Features.Workflows;
 /// wait on that key, a page at a time by id. For a trigger that reads the truth
 /// (<see cref="IWorkflowWaitTrigger.ChecksCurrentState"/>) one signal does a bounded amount of work,
 /// since it can run inside the shared projection daemon: the condition is asked once per expected
-/// value, at most <see cref="WorkflowWaitLimits.MaxSignalFanOut"/> runs are resumed here, and the
+/// value and baseline, at most <see cref="WorkflowWaitLimits.MaxSignalFanOut"/> runs are resumed here, and the
 /// rest, with any run this call failed on, are marked due in one statement for the runner, which asks
 /// the trigger again for each. A trigger trusted on the signal's value cannot be asked later, so its
 /// signal reads every page and resumes every run that matches, in the caller's time.
@@ -76,7 +76,7 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
 
     /// <summary>
     /// The first page of runs on the key is resumed here, with the condition asked once per expected
-    /// value. Runs past the page, and runs this call failed on, are marked due for the runner.
+    /// value and baseline. Runs past the page, and runs this call failed on, are marked due for the runner.
     /// </summary>
     private async Task SignalCheckedAsync(IWorkflowWaitTrigger trigger, string kind, string key, Tally tally, CancellationToken ct)
     {
@@ -94,7 +94,7 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
 
             var holds = await HoldsAsync(trigger, wait, asked, ct);
             var resumed = holds is true
-                ? await TryResumeAsync(id, w => Matches(w, kind, key) && string.Equals(w.Expect, wait.Expect, StringComparison.Ordinal), ct)
+                ? await TryResumeAsync(id, w => Matches(w, kind, key) && SameAnswer(w, wait), ct)
                 : holds;
 
             if (resumed is null)
@@ -152,12 +152,14 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
     }
 
     /// <summary>
-    /// Whether the condition of <paramref name="wait"/> holds, asked once per expected value for one
-    /// signal. Null when the trigger could not answer, which is logged.
+    /// Whether the condition of <paramref name="wait"/> holds, asked once per expected value and
+    /// baseline for one signal. Null when the trigger could not answer, which is logged.
     /// </summary>
     private async Task<bool?> HoldsAsync(IWorkflowWaitTrigger trigger, WorkflowWait wait, Dictionary<string, bool?> asked, CancellationToken ct)
     {
-        var expect = wait.Expect is null ? "none" : "value:" + wait.Expect;
+        // A wait is judged by what it expects and what it was parked against: two runs on one entry and
+        // field at different times hold different baselines, and one's answer is not the other's.
+        var expect = (wait.Expect is null ? "none" : "value:" + wait.Expect) + "\u0000" + (wait.Baseline ?? string.Empty);
         if (asked.TryGetValue(expect, out var known)) return known;
 
         bool? holds;
@@ -220,6 +222,11 @@ internal sealed class WorkflowWaits(IDocumentStore store, IDocumentSession scope
         wait.ResumedBy is null
         && string.Equals(wait.Kind, kind, StringComparison.Ordinal)
         && string.Equals(wait.Key, key, StringComparison.Ordinal);
+
+    /// <summary>Whether two waits ask the same question of the trigger: the same expected value and the same baseline.</summary>
+    private static bool SameAnswer(WorkflowWait one, WorkflowWait other) =>
+        string.Equals(one.Expect, other.Expect, StringComparison.Ordinal)
+        && string.Equals(one.Baseline, other.Baseline, StringComparison.Ordinal);
 
     /// <summary>A trigger that does not read the truth is trusted on the value and the time of the signal.</summary>
     private static bool Trusts(WorkflowWait wait, string? value, DateTimeOffset? occurredAt) =>

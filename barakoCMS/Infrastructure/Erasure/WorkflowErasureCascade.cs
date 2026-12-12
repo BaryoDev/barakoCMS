@@ -1,30 +1,50 @@
+using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
 using Marten;
+using Marten.Linq.MatchesSql;
 
 namespace barakoCMS.Infrastructure.Erasure;
 
 /// <summary>
-/// Removes what workflows copied out of an erased entry: its outbox messages, and the captured
-/// outputs and error text on its runs.
+/// Removes what workflows copied out of an erased entry: its outbox messages, the captured
+/// outputs and error text on its runs, and the baseline of any run waiting on one of its fields.
 /// </summary>
 /// <remarks>
 /// An outbox message body is the exact JSON that was or would be sent, so the row goes, and a
 /// pending one cannot send afterwards. A run stays as history with its values blanked, and so do the
-/// response bodies of its webhook deliveries. Execution
+/// response bodies of its webhook deliveries. A baseline is a hash of the entry's data, so it goes from
+/// the runs of the entry and from the runs of other entries that wait on one of its fields, whether
+/// they are parked on it or resumed and waiting to be called again. Execution
 /// logs and missed triggers hold only ids and event names and are left alone.
 /// </remarks>
 internal sealed class WorkflowErasureCascade : IContentErasureCascade
 {
+    private const int Page = barakoCMS.Features.Workflows.WorkflowWaitLimits.MaxSignalFanOut;
+
+    // Any step of the run holds a wait on the key. Status and ParkedKey are indexed; this is not, and
+    // runs only on the open runs the status index finds.
+    private const string WaitsOnSql = "d.data -> 'Actions' @> ?::jsonb";
+
     public async Task QueueAsync(IDocumentSession session, Guid contentId, string contentType, CancellationToken ct)
     {
         session.DeleteWhere<OutboxMessage>(m => m.ContentId == contentId);
 
-        var runs = await session.Query<WorkflowRun>().Where(r => r.ContentId == contentId).ToListAsync(ct);
+        var runs = await RunsOfAsync(session, contentId, ct);
         foreach (var run in runs)
         {
             foreach (var action in run.Actions)
             {
+                if (action.Wait is { } wait)
+                {
+                    wait.Baseline = null;
+                }
+
+                if (run.ContentId != contentId)
+                {
+                    continue;
+                }
+
                 action.Outputs = null;
                 action.Error = null;
                 action.History = action.History.Select(h => h with { Error = null }).ToList();
@@ -39,7 +59,7 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
 
         // A delivery keeps the first bytes of what the provider answered, which can echo the entry.
         // The row stays as the record of the attempt.
-        var runIds = runs.Select(r => r.Id).ToList();
+        var runIds = runs.Where(r => r.ContentId == contentId).Select(r => r.Id).ToList();
         if (runIds.Count > 0)
         {
             var deliveries = await session.Query<WebhookDelivery>()
@@ -51,5 +71,42 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
                 session.Store(delivery);
             }
         }
+    }
+
+    /// <summary>
+    /// The runs of the entry, and the runs that hold a wait on one of its fields, whether parked on it or
+    /// resumed and waiting to be called again.
+    /// </summary>
+    private static async Task<List<WorkflowRun>> RunsOfAsync(IDocumentSession session, Guid contentId, CancellationToken ct)
+    {
+        var fieldKey = barakoCMS.Features.Workflows.EntryFieldWaitTrigger.KeyOf(contentId);
+        var waitsOn = JsonSerializer.Serialize(new[] { new { Wait = new { Key = fieldKey } } });
+
+        // A run resumed and waiting to be called again has no parked key, and its wait still holds the
+        // baseline until the step ends, which can be hours when a timeout branch keeps failing. So a run
+        // neither parked nor final is matched in SQL on the key of its waits: the status index finds the
+        // open runs and the containment keeps the ones on this entry, so the others are never loaded.
+        // Read a page at a time, in id order.
+        var runs = new List<WorkflowRun>();
+        var after = Guid.Empty;
+        while (true)
+        {
+            var page = await session.Query<WorkflowRun>()
+                .Where(r => r.ContentId == contentId || r.ParkedKey == fieldKey
+                    || ((r.Status == RunStatus.Pending || r.Status == RunStatus.Running) && r.MatchesSql(WaitsOnSql, waitsOn)))
+                .Where(r => r.MatchesSql("d.id > ?", after))
+                .OrderBy(r => r.Id)
+                .Take(Page)
+                .ToListAsync(ct);
+            runs.AddRange(page);
+            if (page.Count < Page)
+            {
+                break;
+            }
+
+            after = page[^1].Id;
+        }
+
+        return runs;
     }
 }

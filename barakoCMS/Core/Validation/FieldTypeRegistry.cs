@@ -279,12 +279,38 @@ public static class FieldTypeRegistry
         return false;
     }
 
-    private static bool IsDateTime(object value)
+    private static bool IsDateTime(object value) => TryReadDateTime(value, out _);
+
+    /// <summary>
+    /// A value of a <c>date</c> or <c>datetime</c> field as the instant it names, in UTC, read the way
+    /// the field's type check accepts it: a DateTime or DateTimeOffset, ISO 8601 text in a JsonElement,
+    /// or text <see cref="DateTime.TryParse(string?, out DateTime)"/> reads in the current culture. Text
+    /// with no offset is read as UTC. False exactly when the type check refuses the value.
+    /// </summary>
+    internal static bool TryReadDateTime(object? value, out DateTime utc)
     {
-        if (value is DateTime or DateTimeOffset) return true;
-        if (value is JsonElement { ValueKind: JsonValueKind.String } je) return je.TryGetDateTime(out _);
-        if (value is string s) return DateTime.TryParse(s, out _);
-        return false;
+        DateTime read;
+        switch (value)
+        {
+            case DateTimeOffset moment:
+                utc = moment.UtcDateTime;
+                return true;
+            case DateTime time:
+                read = time;
+                break;
+            case JsonElement { ValueKind: JsonValueKind.String } je when je.TryGetDateTime(out var fromJson):
+                read = fromJson;
+                break;
+            case string s when DateTime.TryParse(s, out var parsed):
+                read = parsed;
+                break;
+            default:
+                utc = default;
+                return false;
+        }
+
+        utc = read.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(read, DateTimeKind.Utc) : read.ToUniversalTime();
+        return true;
     }
 
     private static bool IsDecimal(object value)

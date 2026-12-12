@@ -15,7 +15,7 @@ namespace barakoCMS.Models;
 /// </remarks>
 public sealed class WorkflowWait
 {
-    /// <summary>The most characters <see cref="Kind"/>, <see cref="Key"/> and <see cref="Expect"/> may hold each.</summary>
+    /// <summary>The most characters <see cref="Kind"/>, <see cref="Key"/>, <see cref="Expect"/> and <see cref="Baseline"/> may hold each.</summary>
     public const int MaxTextLength = 200;
 
     /// <summary>The most characters <see cref="Description"/> may hold.</summary>
@@ -89,6 +89,15 @@ public sealed class WorkflowWait
     /// Null for every other wait. Plain text: core never renders it as HTML.
     /// </summary>
     public string? Title { get; set; }
+
+    /// <summary>
+    /// What a trigger that compares against a past moment took when the step began, so two waits on the
+    /// same key can hold different answers. The entry field trigger keeps a fingerprint of the field's
+    /// value here, which is a hash of entry data. Null for every other wait. At most
+    /// <see cref="MaxTextLength"/> characters: a longer one fails the step. Never served over the API,
+    /// blanked in a tenant export, cleared when a met wait resumes or when the step ends.
+    /// </summary>
+    public string? Baseline { get; set; }
 }
 
 /// <summary>Why a parked step was resumed.</summary>

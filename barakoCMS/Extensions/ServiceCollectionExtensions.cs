@@ -2086,6 +2086,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.WaitAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowAction, barakoCMS.Features.Workflows.Actions.DecisionAction>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryStateWaitTrigger>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryFieldWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.WorkflowWaits>();
         services.AddScoped<barakoCMS.Features.Workflows.Callbacks.Receive.CallbackReceiver>();
         services.AddScoped<barakoCMS.Core.Interfaces.IWorkflowWaits>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowWaits>());
@@ -2129,6 +2130,8 @@ public static class ServiceCollectionExtensions
     private static void AddConfigEngine(IServiceCollection services)
     {
         services.AddScoped<barakoCMS.Features.Config.ConfigEngine>();
+        services.AddSingleton(sp => barakoCMS.Features.Config.Test.ConfigTestRouteOptions.From(sp.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<barakoCMS.Features.Config.Test.ConfigTestRunner>();
         services.AddScoped<barakoCMS.Features.Config.Packages.PackageUpgrade>();
         services.AddScoped<barakoCMS.Features.Config.Packages.PackageInstaller>();
         services.AddHostedService<barakoCMS.Features.Config.ConfigSectionCheck>();

@@ -47,6 +47,24 @@ internal sealed class HiLoNumberAllocator(IDocumentStore store, TimeProvider clo
         public long Last = -1;
     }
 
+    /// <summary>
+    /// Drops every block this instance holds for a scratch tenant, so its next number comes from the counter again. A
+    /// configuration test calls it between cases, and only a scratch tenant's blocks are ever dropped.
+    /// </summary>
+    internal void Forget(string tenantId)
+    {
+        if (!barakoCMS.Infrastructure.Multitenancy.ScratchTenants.IsScratch(barakoCMS.Infrastructure.Multitenancy.TenantScopes.SlugFor(tenantId)))
+        {
+            throw new ArgumentException("Only the blocks of a scratch tenant are dropped.", nameof(tenantId));
+        }
+
+        var prefix = tenantId + "\u001f";
+        foreach (var key in _blocks.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            _blocks.TryRemove(key, out _);
+        }
+    }
+
     public Task<AllocatedNumber> NextAsync(IDocumentSession session, NumberSeries series, CancellationToken ct = default) =>
         NextAsync(session, series, clock.GetUtcNow(), ct);
 
