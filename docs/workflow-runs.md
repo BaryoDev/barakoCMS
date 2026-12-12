@@ -424,7 +424,7 @@ cancel answers 409 and can be sent again for what is left.
 
 ## Waiting for an entry
 
-A `Wait` step parks the run until an entry reaches a lifecycle state, until a field of an entry changes or equals a value, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
+A `Wait` step parks the run until an entry reaches a lifecycle state, until a field of an entry changes or equals a value, until a link for a transition of an entry is confirmed, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
 
 A `Webhook` step can do the same, with the address in its body: see [A `Webhook` step](#a-webhook-step).
 
@@ -437,9 +437,10 @@ A `Webhook` step can do the same, with the address in its body: see [A `Webhook`
 | Parameter | |
 | --- | --- |
 | `Timeout` | Required. A whole number and `m`, `h` or `d`: `30m`, `48h`, `7d`. At least 1 minute and at most 30 days. A save naming more is refused with a 400, and so is one with no unit. |
-| `Until` | Required. The trigger. Core ships `EntryState` and `EntryField`. `GET /api/workflows/actions` lists the step with these parameters. |
+| `Until` | Required. The trigger. Core ships `EntryState`, `EntryField` and `ActionLink`. `GET /api/workflows/actions` lists the step with these parameters. |
 | `State` | Required for `EntryState`. A state the entry's content type declares. |
 | `Field`, `Equals` | `Field` is required for `EntryField`, and `Equals` is optional. See [Waiting for a field](#waiting-for-a-field). |
+| `Transition` | Required for `ActionLink`. A transition the entry's content type declares. See [Waiting for a link](#waiting-for-a-link). |
 | `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. Saving a workflow that names another entry needs the read right on that `ContentType`, and a run that acts as a person is held to that person's read right. A target that is missing, of another type, in another branch or unreadable gets one answer, so the step tells its author nothing about an entry they cannot read. A workflow started only by a schedule has no entry, so it has to name a `Target`, and a save without one is refused. |
 | `OnTimeout` | Optional. A list of child actions as a `Conditional` branch holds, run when the deadline passes first. Without it the step fails when the deadline passes. |
 
@@ -515,9 +516,37 @@ One signal resumes at most 50 runs itself, and the runs on the entry past that a
 
 Upgrade every node before a workflow with an `EntryField` wait is saved. A node from a release without it fails the step with "No wait trigger is registered for Until".
 
+### Waiting for a link
+
+`Until: ActionLink` parks the run until a link for one transition of an entry is confirmed after the run began. It is how a workflow says "email the approver a link, then wait for them to use it, and chase them if they never do". Action links are off unless `Workflows:ActionLinks:Enabled` is true.
+
+```json
+{ "Type": "Wait", "Parameters": { "Until": "ActionLink", "Transition": "Approve", "Timeout": "72h" } }
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `Transition` | Required. The name of a transition the entry's content type declares, written out and at most 100 characters. A placeholder is refused at save, since `expect` is served on the run. |
+| `Target`, `ContentType`, `Timeout`, `OnTimeout` | As for `EntryState`. A workflow started only by a schedule has to name a `Target`. |
+
+- The wait is tied to the entry and the transition, not to one link. The step ends when a link for that transition of that entry was confirmed at or after the moment the run was created, whoever issued the link and whichever way it reached the person. The moment is the run's stored start, so it does not depend on the clock of the node that parks the run. A link confirmed after the run was made and before the step began counts, and one confirmed before the run was made does not. A mark at exactly that moment counts.
+- A run that waits for `Approve`, reopens the entry and waits for `Approve` again asks the second time: the first answer does not end the second wait. When the run has an earlier link wait for the same entry and transition that has ended, the second wait needs a link confirmed at or after the instant the latest such wait ended, met or timed out, and strictly after the newest answer such a wait took. The instant is the wait's own, not the end of its step, so a link sent by an `OnTimeout` branch and confirmed while the branch still runs ends the next wait. A wait that was met keeps the time of that answer, read from the answer's own mark when the step ended, and the run view does not serve it. That read is a second one, after the read that met the wait, and the time is stored when the step ends. A second confirmation made in between, or one at the same instant as the first, is then taken as the first wait's answer too, and a crash before the step ends reads again and can do the same: the second wait then waits to its deadline. It never ends early. The second rule compares the time one confirmation stored with the time another stored, so it holds when the node that ended the first wait has a clock behind the node that confirmed the link. What is left is two confirmations made on two nodes whose clocks differ by more than the time between them: the second can read as older than the first and is then not seen, and the wait ends at its deadline. It never ends a wait with the earlier answer.
+- The earlier waits are matched on the entry each one resolved to and the transition the type declares, not on how the step wrote `Target`: no `Target`, `subject`, the entry's id in any form, a placeholder that resolves to it, and `ContentType` given or left out are one entry, and a `Target` that resolves to another entry the second time is another entry. An earlier link wait for the same transition that kept no entry, as a wait in an imported run does, is taken to be for the same entry. The runner reads all this from the run's own stored attempts. A retry of a step keeps the bounds it had, since only the steps before it count. A confirmation that lands between the first wait's answer and its end is not seen by the second wait.
+- A confirmation stores a mark of the link in the same commit as the transition: the entry's id and the transition's name join the key that already stops a link being used twice. The step reads those marks for the tenant, never the token. The wait does not read, store or log a token, and the run view does not serve one.
+- The signal comes from the projection that observes `ContentTransitioned`. A transition made without a link, by a person, a workflow or an import, signals too. The step reads the marks, finds none that match and the run stays parked with its tries and its deadline as they were. A signal only says look again, so a late, repeated or replayed one does no harm, and one run resumes once, through the same claim as the deadline.
+- A link that has expired, been revoked, or whose entry has left the state it was issued for is not confirmed and stores no mark, so nothing tells the wait. It ends at its deadline and takes `OnTimeout`. Set `Timeout` no longer than the lifetime of a link (`Workflows:ActionLinks:ExpiryHours`, 72 by default). A longer one is saved with a warning on `Until`, and so is one saved while action links are off in this host.
+- With action links off, or on with no signing key set, the step fails for good when it runs, with "Action links are not turned on, or no signing key is set, so no link can answer this step.", and a retry fails the same way. As for the other kinds, a `Wait` that fails halts the run unless `onFailure` is `Continue`, so the steps after it do not run. The save warns when the setting is off, and does not see a missing signing key. The save is not refused, since the setting can differ between the host that saves and the host that runs.
+- Saving needs the right to read every type the step can watch. A type the saver may not read and a type that does not exist get one answer, status 403 and "You cannot read '{type}' entries, so you cannot save a workflow that waits on one.". When the step begins, a transition the type does not declare, a type with no lifecycle, and a type the user the run acts as may not read get one stored reason, "Transition is not one this step can wait on.", so the run does not say which. A target that is missing, of another type or one the user may not read gets the answer `Target` gives for the other kinds.
+- A run with no entry and no `Target` fails as for the other kinds. A run for a `ForEach` item has the item as its entry and the user its parent acts as. Two runs on one entry and transition are judged each by its own start. A `Wait` inside a branch is refused at save, as for every kind.
+- On success the step has the output `result` (`ConditionMet` or `TimedOut`). The run view gives `kind` `ActionLink`, a `description` such as "a link for the 'Approve' transition on an entry of type 'Claim' to be answered", and `expect` as the transition's name, as it gives them for the other kinds. An `ActionLink` step that was met when it began keeps its wait too, with no `parkedAt`; an `EntryState` or `EntryField` step met when it began serves no `wait`, as before. The start, the time of the answer, the key and so the id of a `Target` entry are not served. The run's own entry is served as `contentId`, as for every run. The stored start is blanked in a tenant export and cleared when the step ends. The time of the answer is blanked in a tenant export too, and the erasure of an entry clears it from the waits on that entry, with the start; a wait on another entry keeps its own, since a later wait on that entry needs it.
+- The erasure of an entry removes its marks, and clears the start from the entry's own runs and from runs of other entries that wait on its links.
+- A mark is read by an index on the entry's id that holds only the marks that name an entry. Marks stored before this release name none, still stop their link being used twice, and never answer a wait. A database that already has the table needs `migrations/6.0.0/action-link-use-content-id-index.sql` (see `docs/migrations.md`). Without it every read scans the tenant's marks.
+
+Upgrade every node before a workflow with an `ActionLink` wait is saved. A node from a release without it fails the step with "No wait trigger is registered for Until".
+
 ### Writing a trigger in a module
 
-`EntryState` and `EntryField` are `IWorkflowWaitTrigger`s. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
+`EntryState`, `EntryField` and `ActionLink` are `IWorkflowWaitTrigger`s. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
 
 ```csharp
 public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>

@@ -27434,7 +27434,7 @@
         ]
       },
       "post": {
-        "description": "The permission and row conditions are checked by the transitioner at this moment, not read from\nthe link. The mark that spends the link is stored in the same commit as the transition, so a\nrefused move leaves the link usable and a second use finds it spent. A bad, expired, spent or\nrevoked link, and a user who may no longer make the move, all answer 404.",
+        "description": "The permission and row conditions are checked by the transitioner at this moment, not read from\nthe link. The mark that spends the link is stored in the same commit as the transition, so a\nrefused move leaves the link usable and a second use finds it spent. A bad, expired, spent or\nrevoked link, and a user who may no longer make the move, all answer 404.\n            \nThe mark also names the entry and the transition, so a run waiting for a link to be answered can tell\nthat one was. Only the mark stored with a transition says so: a preview stores nothing.",
         "operationId": "barakoCMSFeaturesWorkflowsActionLinksConfirmEndpoint",
         "parameters": [
           {

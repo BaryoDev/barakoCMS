@@ -14,7 +14,9 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// <c>EntryState</c>: <c>State</c> is the lifecycle state, and <c>Target</c> and <c>ContentType</c>
 /// name another entry as a Transition step does. It also ships <c>EntryField</c>: <c>Field</c> names a
 /// field of the entry and <c>Equals</c> a value it has to hold. Without <c>Equals</c> the step waits
-/// for the field to change from what it held when the step began.
+/// for the field to change from what it held when the step began. And it ships <c>ActionLink</c>:
+/// <c>Transition</c> names a transition, and the step waits for a link for it to be confirmed after the
+/// run began.
 /// </para>
 /// <para>
 /// The first call asks the trigger what to watch. If it already happened the step succeeds at once,
@@ -32,10 +34,10 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// </para>
 /// </remarks>
 [WorkflowActionMetadata(
-    Description = "Waits for an entry to reach a lifecycle state or for one of its fields to change or equal a value, or for a deadline, then carries on or runs the OnTimeout steps",
+    Description = "Waits for an entry to reach a lifecycle state, for one of its fields to change or equal a value, or for an action link for one of its transitions to be confirmed, or for a deadline, then carries on or runs the OnTimeout steps",
     Group = WorkflowActionGroup.Flow,
     RequiredParameters = new[] { "Timeout", "Until" },
-    OptionalParameters = new[] { "State", "Field", "Equals", "Target", "ContentType", "OnTimeout" },
+    OptionalParameters = new[] { "State", "Field", "Equals", "Transition", "Target", "ContentType", "OnTimeout" },
     SelfResolvedParameters = new[] { "OnTimeout" },
     ExampleJson = @"{""Type"":""Wait"",""Parameters"":{""Until"":""EntryState"",""State"":""Approved"",""Timeout"":""48h"",""OnTimeout"":""[{\""Type\"":\""Email\"",\""Parameters\"":{\""To\"":\""admin@example.com\"",\""Subject\"":\""Still waiting\"",\""Body\"":\""No decision yet.\""}}]""}}")]
 internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
@@ -110,7 +112,9 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
         if (await trigger.IsMetAsync(wait, ct))
         {
-            return WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "It had already happened when the step began." };
+            return await KeptAsync(
+                WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "It had already happened when the step began." },
+                trigger, wait, ct);
         }
 
         return WorkflowActionResult.Park(wait);
@@ -120,7 +124,8 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
     {
         if (why == WorkflowResume.ConditionMet)
         {
-            return WorkflowActionResult.Success(Result(why));
+            var met = WorkflowActionResult.Success(Result(why));
+            return context.Wait is { } resumed ? await KeptAsync(met, trigger, resumed, ct) : met;
         }
 
         // The deadline passed, but a signal can fail to arrive: the projection logs and drops one it
@@ -128,7 +133,9 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         // is met, whatever woke the step.
         if (context.Wait is { } stored && await trigger.IsMetAsync(stored, ct))
         {
-            return WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "The wait ended at its deadline, and what it waited for had happened." };
+            return await KeptAsync(
+                WorkflowActionResult.Success(Result(WorkflowResume.ConditionMet)) with { Note = "The wait ended at its deadline, and what it waited for had happened." },
+                trigger, stored, ct);
         }
 
         var branch = context.Parameters.GetValueOrDefault(OnTimeoutParameter);
@@ -145,6 +152,14 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
         return ran.Succeeded ? WorkflowActionResult.Success(Result(why)) with { Note = ran.Note } : ran;
     }
+
+    /// <summary>
+    /// A link wait that was met keeps what it waited for and the newest answer it saw, a wait met when it began
+    /// included, so a later link wait of the run for the same entry and transition asks for a newer answer.
+    /// </summary>
+    private static async Task<WorkflowActionResult> KeptAsync(
+        WorkflowActionResult met, IWorkflowWaitTrigger trigger, WorkflowWait wait, CancellationToken ct) =>
+        trigger is ActionLinkWaitTrigger link ? met with { Ended = await link.EndedAsync(wait, ct) } : met;
 
     private static Dictionary<string, string> Result(WorkflowResume why) => new() { [ResultOutput] = why.ToString() };
 }

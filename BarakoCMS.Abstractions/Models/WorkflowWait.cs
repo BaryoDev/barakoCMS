@@ -98,6 +98,14 @@ public sealed class WorkflowWait
     /// blanked in a tenant export, cleared when a met wait resumes or when the step ends.
     /// </summary>
     public string? Baseline { get; set; }
+
+    /// <summary>
+    /// For an <c>ActionLink</c> wait that was met, when the newest link confirmed for its entry and transition was
+    /// confirmed, read from that link's own mark when the step ended. A later link wait of the run for the same entry
+    /// and transition is met only by a link confirmed after this, so the answer this wait took never ends that one,
+    /// whatever the clock of the node that ended this step. Null for every other wait. Never served over the API.
+    /// </summary>
+    public DateTimeOffset? AnsweredAt { get; set; }
 }
 
 /// <summary>Why a parked step was resumed.</summary>

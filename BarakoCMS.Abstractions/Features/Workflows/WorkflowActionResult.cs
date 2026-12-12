@@ -103,6 +103,13 @@ public sealed record WorkflowActionResult
     /// <summary>Whether the step parked the run. True exactly when <see cref="Wait"/> is set.</summary>
     public bool Parked => Wait is not null;
 
+    /// <summary>
+    /// For a core <c>Wait</c> step that succeeded, the wait as the attempt keeps it from then on, which replaces the
+    /// one it parked with, or is the only one when the step was met when it began. Null leaves the attempt's wait as
+    /// it is. Core's own: a later step of the run reads it from the run.
+    /// </summary>
+    internal barakoCMS.Models.WorkflowWait? Ended { get; init; }
+
     /// <summary>What <see cref="Error"/> says on a parked result, for a caller that cannot park.</summary>
     public const string ParkedError =
         "The step waits for something, and only a step of the run itself may wait, not one inside another step.";
