@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Infrastructure.Sync;
+using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -940,6 +941,34 @@ public class CollectionSyncRunLockTests : IDisposable
                 return (long)(await alive.ExecuteScalarAsync(ct))! == 0;
             },
             "the terminated backend should be gone");
+    }
+
+    /// <remarks>
+    /// A run that meets a running field change is a failed run like any other: 200, with the
+    /// outcome saying why and the sync recording it. It used to be an exception, so 500.
+    /// </remarks>
+    [Fact]
+    public async Task A_manual_run_on_a_type_with_a_running_field_change_answers_200_with_a_failed_run()
+    {
+        var setup = await _syncs.ArrangeAsync(() => (HttpStatusCode.OK, TwoPackages));
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            session.Store(new FieldChange
+            {
+                Id = Guid.NewGuid(), ContentType = setup.Type, Field = "downloads", Kind = FieldChangeKind.Rename,
+                NewName = "installs", State = FieldChangeState.Running, Total = 1,
+                StartedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var answer = await _syncs.RunAsync(setup);
+
+        answer.GetProperty("succeeded").GetBoolean().Should().BeFalse();
+        answer.GetProperty("error").GetString().Should().Contain("field change running");
+        (await _syncs.EntriesAsync(setup.Type)).Should().BeEmpty("nothing is written");
+        (await _syncs.GetSyncAsync(setup)).GetProperty("lastError").GetString().Should().Contain("field change running");
     }
 
     private static async Task UntilAsync(Func<Task<bool>> condition, string because)

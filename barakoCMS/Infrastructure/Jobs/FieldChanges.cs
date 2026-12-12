@@ -163,9 +163,12 @@ internal static class FieldChanges
     {
         await session.BeginTransactionAsync(ct);
         await session.QueryAsync<int>(
-            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct,
-            $"barakocms:field-change:{session.TenantId}:{barakoCMS.Core.ContentTypeName.Normalize(contentType)}");
+            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, TypeLockKey(session.TenantId, contentType));
     }
+
+    /// <summary>The text the type's lock is hashed from. The key names the tenant, as a type is per tenant.</summary>
+    internal static string TypeLockKey(string tenantId, string contentType) =>
+        $"barakocms:field-change:{tenantId}:{barakoCMS.Core.ContentTypeName.Normalize(contentType)}";
 
     /// <summary>
     /// Takes the same lock as <see cref="LockTypeAsync"/> shared, held until the session's transaction ends.
@@ -183,8 +186,7 @@ internal static class FieldChanges
     {
         await session.BeginTransactionAsync(ct);
         await session.QueryAsync<int>(
-            "select 1 from pg_advisory_xact_lock_shared(hashtextextended(?, 0))", ct,
-            $"barakocms:field-change:{session.TenantId}:{barakoCMS.Core.ContentTypeName.Normalize(contentType)}");
+            "select 1 from pg_advisory_xact_lock_shared(hashtextextended(?, 0))", ct, TypeLockKey(session.TenantId, contentType));
     }
 
     /// <summary>The type's definition, read after <see cref="LockTypeSharedAsync"/> so a committed edit is seen.</summary>

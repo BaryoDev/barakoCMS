@@ -4,6 +4,7 @@ using System.Text;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Events;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Jobs;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -173,13 +174,16 @@ internal sealed class CollectionSyncRunner(
 
     private async Task<CollectionSyncOutcome> ApplyAsync(CollectionSync sync, CancellationToken ct)
     {
-        var schema = await session.Query<ContentTypeDefinition>()
-            .FirstNamedAsync(sync.ContentType, ct);
-
-        if (schema is null)
+        // Looked at before the fetch so a run that cannot write does not ask the provider. Each row
+        // checks again under the type lock, which is the check that counts.
+        if (await FieldChanges.RunningAsync(session, sync.ContentType, ct) is { } running)
         {
-            return CollectionSyncOutcome.Failed(
-                $"Content type '{sync.ContentType}' no longer exists, so there is nowhere to write entries.");
+            return CollectionSyncOutcome.Failed(FieldChanges.WritesWait(running));
+        }
+
+        if (await session.Query<ContentTypeDefinition>().FirstNamedAsync(sync.ContentType, ct) is null)
+        {
+            return CollectionSyncOutcome.Failed(TypeGone(sync));
         }
 
         var fetched = await FetchAsync(sync, ct);
@@ -197,117 +201,204 @@ internal sealed class CollectionSyncRunner(
             return CollectionSyncOutcome.Failed(payload.Error!);
         }
 
-        var created = 0;
-        var updated = 0;
-        var produced = new HashSet<string>(StringComparer.Ordinal);
-        var unchanged = 0;
-        var skipped = 0;
-        string? firstSkip = null;
+        var tally = new RunTally();
 
         foreach (var row in payload.Rows)
         {
             ct.ThrowIfCancellationRequested();
 
-            Dictionary<string, object>? mapped;
-            string? key, reason;
-
-            // The rules are checked when a sync is saved, but a stored sync can predate a check, and
-            // a failure here must still reach LastRunAt and LastError rather than leave it due.
-            try
+            var result = await ApplyRowAsync(sync, row, ct);
+            if (result.Kind == RowKind.Stopped)
             {
-                if (SyncRules.Excluded(sync.Exclude, row)) continue;
-
-                mapped = Map(sync, schema, row, out key, out reason);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "Collection sync {Slug} could not apply its rules to an item", sync.Slug);
-                return CollectionSyncOutcome.Failed(
-                    $"A field rule or exclude rule failed on an item ({ex.GetType().Name}), so the run stopped there.");
+                return CollectionSyncOutcome.Failed(result.Reason!);
             }
 
-            if (mapped is null || string.IsNullOrWhiteSpace(key))
-            {
-                skipped++;
-                firstSkip ??= reason;
-                continue;
-            }
-
-            var id = EntryId(sync.ContentType, key);
-            var existing = await session.LoadAsync<Content>(id, ct);
-            produced.Add(key);
-
-            if (existing is null)
-            {
-                await CreateEntryAsync(sync, schema, id, mapped, ct);
-                created++;
-                continue;
-            }
-
-            var merged = Merged(sync, existing.Data, mapped);
-            var changed = Changed(existing.Data, merged);
-            var restore = sync.ArchiveMissing
-                && existing.Status == ContentStatus.Archived
-                && sync.ArchivedKeys.Contains(key, StringComparer.Ordinal);
-
-            if (!changed && !restore)
-            {
-                unchanged++;
-                continue;
-            }
-
-            // The entry's number is written once, on create. A source row that sends a different one
-            // is skipped, as an update with one is refused.
-            if (changed && ContentValidatorService.KeepStoredNumber(schema, merged, existing, refuseDifferent: true) is { } numbered)
-            {
-                skipped++;
-                firstSkip ??= numbered;
-                continue;
-            }
-
-            if (changed && await RefusalAsync(sync.ContentType, id, merged, existing.Data, ct) is { } refusal)
-            {
-                session.EjectAllPendingChanges(); // drop what this row's hooks staged, or the next save commits it
-                skipped++;
-                firstSkip ??= refusal;
-                continue;
-            }
-
-            if (changed)
-            {
-                await writer.AppendAsync(
-                    existing,
-                    new ContentUpdated(id, merged, SystemActor, SearchText(merged, schema), DateTime.UtcNow),
-                    ct);
-            }
-
-            if (restore)
-            {
-                await writer.AppendAsync(
-                    existing, new ContentStatusChanged(id, sync.EntryStatus, SystemActor, DateTime.UtcNow), ct);
-            }
-
-            await session.SaveChangesAsync(ct);
-            updated++;
+            tally.Add(result);
         }
 
-        if (created + updated + unchanged == 0 && skipped > 0)
+        if (tally.Created + tally.Updated + tally.Unchanged == 0 && tally.Skipped > 0)
         {
             // Every item was unusable, which is a broken mapping rather than a quiet run. Reported
             // as a failure so it shows up where an operator looks, and so the entries from the last
             // good run are what the site keeps serving.
             return CollectionSyncOutcome.Failed(
-                $"None of the {skipped} item(s) in the response could be mapped: {firstSkip}.");
+                $"None of the {tally.Skipped} item(s) in the response could be mapped: {tally.FirstSkip}.");
         }
 
         // Every row lands in exactly one of the other four, so the rest were excluded.
-        var excluded = payload.Rows.Count - created - updated - unchanged - skipped;
+        var excluded = payload.Rows.Count - tally.Created - tally.Updated - tally.Unchanged - tally.Skipped;
 
-        return new CollectionSyncOutcome(true, created, updated, unchanged, skipped, null, excluded)
+        return new CollectionSyncOutcome(true, tally.Created, tally.Updated, tally.Unchanged, tally.Skipped, null, excluded)
         {
-            Produced = produced,
-            ReadAll = (payload.Rows.Count > 0 || (sync.EmptyIsComplete && !payload.MarkerMissing)) && !payload.Truncated && !fetched.HasNextPage && skipped == 0,
+            Produced = tally.Produced,
+            ReadAll = (payload.Rows.Count > 0 || (sync.EmptyIsComplete && !payload.MarkerMissing)) && !payload.Truncated && !fetched.HasNextPage && tally.Skipped == 0,
         };
+    }
+
+    private const string LockUnavailable =
+        "The type's lock could not be taken, so the run stopped there. It runs again when it is next due.";
+
+    private static string TypeGone(CollectionSync sync) =>
+        $"Content type '{sync.ContentType}' no longer exists, so there is nowhere to write entries.";
+
+    private enum RowKind { Excluded, Skipped, Unchanged, Created, Updated, Stopped }
+
+    /// <summary>What one row did. The key is set when the row counts as produced, whether or not it was written.</summary>
+    private readonly record struct RowResult(RowKind Kind, string? Key = null, string? Reason = null);
+
+    private sealed class RunTally
+    {
+        public int Created { get; private set; }
+        public int Updated { get; private set; }
+        public int Unchanged { get; private set; }
+        public int Skipped { get; private set; }
+        public string? FirstSkip { get; private set; }
+        public HashSet<string> Produced { get; } = new(StringComparer.Ordinal);
+
+        public void Add(RowResult result)
+        {
+            if (result.Key is not null) Produced.Add(result.Key);
+
+            switch (result.Kind)
+            {
+                case RowKind.Created: Created++; break;
+                case RowKind.Updated: Updated++; break;
+                case RowKind.Unchanged: Unchanged++; break;
+                case RowKind.Skipped:
+                    Skipped++;
+                    FirstSkip ??= result.Reason;
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// One row, from the type's lock to the commit. The lock is taken per row, shared, and the type
+    /// is read after it, so the row is mapped with the type that holds when it is written.
+    /// </summary>
+    /// <remarks>
+    /// A field change takes the same lock exclusive when it starts, so it waits for the row in
+    /// flight and the next row waits for it. Once a change is running the writer refuses entry
+    /// writes to the type, so the row stops the run and the sync records why, as a failed run does.
+    /// The entries are left as they are and the sync runs again when it is next due.
+    /// </remarks>
+    private async Task<RowResult> ApplyRowAsync(CollectionSync sync, IReadOnlyDictionary<string, string> row, CancellationToken ct)
+    {
+        // The rules are checked when a sync is saved, but a stored sync can predate a check, and
+        // a failure here must still reach LastRunAt and LastError rather than leave it due.
+        try
+        {
+            if (SyncRules.Excluded(sync.Exclude, row)) return new RowResult(RowKind.Excluded);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return RuleFailure(sync, ex);
+        }
+
+        TypeSharedLock lockTaken;
+        try
+        {
+            lockTaken = await TypeSharedLock.TakeAsync(session.DocumentStore, session.TenantId, sync.ContentType, logger, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A timeout or no connection to give. The reason stays in the log: what is recorded on the
+            // sync is shown to the people who manage it.
+            logger.LogWarning(ex, "Collection sync {Slug} could not take the lock on '{ContentType}'", sync.Slug, sync.ContentType);
+            return new RowResult(RowKind.Stopped, Reason: LockUnavailable);
+        }
+
+        await using var held = lockTaken;
+
+        if (await FieldChanges.RunningAsync(session, sync.ContentType, ct) is { } running)
+        {
+            return new RowResult(RowKind.Stopped, Reason: FieldChanges.WritesWait(running));
+        }
+
+        var schema = await session.Query<ContentTypeDefinition>().FirstNamedAsync(sync.ContentType, ct);
+        if (schema is null)
+        {
+            return new RowResult(RowKind.Stopped, Reason: TypeGone(sync));
+        }
+
+        Dictionary<string, object>? mapped;
+        string? key, reason;
+
+        try
+        {
+            mapped = Map(sync, schema, row, out key, out reason);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return RuleFailure(sync, ex);
+        }
+
+        return mapped is null || string.IsNullOrWhiteSpace(key)
+            ? new RowResult(RowKind.Skipped, Reason: reason)
+            : await WriteRowAsync(sync, schema, key, mapped, ct);
+    }
+
+    private RowResult RuleFailure(CollectionSync sync, Exception ex)
+    {
+        logger.LogError(ex, "Collection sync {Slug} could not apply its rules to an item", sync.Slug);
+        return new RowResult(
+            RowKind.Stopped,
+            Reason: $"A field rule or exclude rule failed on an item ({ex.GetType().Name}), so the run stopped there.");
+    }
+
+    /// <summary>Creates the entry, or updates it with the mapped fields, and saves. Runs under the type lock.</summary>
+    private async Task<RowResult> WriteRowAsync(
+        CollectionSync sync, ContentTypeDefinition schema, string key, Dictionary<string, object> mapped, CancellationToken ct)
+    {
+        var id = EntryId(sync.ContentType, key);
+        var existing = await session.LoadAsync<Content>(id, ct);
+
+        if (existing is null)
+        {
+            await CreateEntryAsync(sync, schema, id, mapped, ct);
+            return new RowResult(RowKind.Created, key);
+        }
+
+        var merged = Merged(sync, existing.Data, mapped);
+        var changed = Changed(existing.Data, merged);
+        var restore = sync.ArchiveMissing
+            && existing.Status == ContentStatus.Archived
+            && sync.ArchivedKeys.Contains(key, StringComparer.Ordinal);
+
+        if (!changed && !restore)
+        {
+            return new RowResult(RowKind.Unchanged, key);
+        }
+
+        // The entry's number is written once, on create. A source row that sends a different one
+        // is skipped, as an update with one is refused.
+        if (changed && ContentValidatorService.KeepStoredNumber(schema, merged, existing, refuseDifferent: true) is { } numbered)
+        {
+            return new RowResult(RowKind.Skipped, key, numbered);
+        }
+
+        if (changed && await RefusalAsync(sync.ContentType, id, merged, existing.Data, ct) is { } refusal)
+        {
+            session.EjectAllPendingChanges(); // drop what this row's hooks staged, or the next save commits it
+            return new RowResult(RowKind.Skipped, key, refusal);
+        }
+
+        if (changed)
+        {
+            await writer.AppendAsync(
+                existing,
+                new ContentUpdated(id, merged, SystemActor, SearchText(merged, schema), DateTime.UtcNow),
+                ct);
+        }
+
+        if (restore)
+        {
+            await writer.AppendAsync(
+                existing, new ContentStatusChanged(id, sync.EntryStatus, SystemActor, DateTime.UtcNow), ct);
+        }
+
+        await session.SaveChangesAsync(ct);
+        return new RowResult(RowKind.Updated, key);
     }
 
     private async Task CreateEntryAsync(

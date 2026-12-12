@@ -82,7 +82,6 @@
 98 barakoCMS/Infrastructure/Services/SensitivityService.cs::SensitivityService.GuardWriteAsync
 96 barakoCMS/Infrastructure/Services/WorkflowSchemaValidator.cs::WorkflowSchemaValidator.Validate
 89 barakoCMS/Infrastructure/Services/WorkflowSchemaValidator.cs::WorkflowSchemaValidator.ValidateAction
-138 barakoCMS/Infrastructure/Sync/CollectionSyncRunner.cs::CollectionSyncRunner.ApplyAsync
 99 barakoCMS/Infrastructure/Sync/CollectionSyncRunner.cs::CollectionSyncRunner.Map
 118 barakoCMS/Infrastructure/Sync/CollectionSyncService.cs::CollectionSyncService.SweepTenantAsync
 96 barakoCMS/Infrastructure/Sync/SyncRules.cs::SyncRules.ShapeProblem
