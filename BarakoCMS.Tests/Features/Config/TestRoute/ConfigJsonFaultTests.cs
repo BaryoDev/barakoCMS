@@ -6,6 +6,7 @@ using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Http;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Serilog.Events;
 using static BarakoCMS.Tests.Features.Config.TestRoute.ConfigTestHost;
 
@@ -82,6 +83,9 @@ public class ConfigJsonFaultTests
     {
         await using var host = NewHost();
         var (_, client) = await host.TenantAsync();
+        const string control = "control line written by the test through the application's logger";
+        host.Host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ConfigJsonFaultTests").LogError(control);
+        host.Logs.Lines.Should().Contain(l => l.Message == control, "the capture holds what the host logs, so its silence below means something");
 
         var (response, text) = await PostRawAsync(client, route, "}");
 
@@ -93,12 +97,12 @@ public class ConfigJsonFaultTests
     }
 
     /// <summary>
-    /// What these routes answered to a body of one closing brace before the change, written out from the serializer's
-    /// message and FastEndpoints' problem details, not from a run.
+    /// What these routes answer to a body of one closing brace, as a run of this branch wrote it. The answer before the
+    /// mark is built and written by FastEndpoints with the same options as its own default answer, so it is master's too.
     /// </summary>
     private static string PinnedMalformedBody(string route)
     {
-        const string reason = "\\u0027}\\u0027 is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 0.";
+        const string reason = "'}' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 0.";
         return "{\"type\":\"https://www.rfc-editor.org/rfc/rfc7231#section-6.5.1\",\"title\":\"Bad Request\",\"status\":400,"
             + $"\"instance\":\"/api/config/{route}\",\"traceId\":\"TRACE\",\"detail\":\"{reason}\","
             + $"\"errors\":[{{\"name\":\"serializerErrors\",\"reason\":\"{reason}\"}}]}}";
