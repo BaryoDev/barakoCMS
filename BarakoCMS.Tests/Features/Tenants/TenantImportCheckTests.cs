@@ -636,6 +636,78 @@ public class TenantImportCheckTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_entry_count_the_end_record_understates_is_refused_before_the_directory_is_loaded()
+    {
+        // Two hundred thousand real central directory headers and an end record that says there are sixty thousand.
+        const int real = 200_000;
+        const int declared = 60_000;
+        var name = Encoding.ASCII.GetBytes("files/x");
+        using var memory = new MemoryStream();
+        using (var w = new BinaryWriter(memory, Encoding.UTF8, leaveOpen: true))
+        {
+            for (var i = 0; i < real; i++)
+            {
+                w.Write(0x02014b50u);
+                w.Write(new byte[24]);
+                w.Write((ushort)name.Length);
+                w.Write(new byte[16]);
+                w.Write(name);
+            }
+
+            w.Write(0x06054b50u);
+            w.Write((ushort)0);
+            w.Write((ushort)0);
+            w.Write((ushort)declared);
+            w.Write((ushort)declared);
+            w.Write((uint)(real * (46 + name.Length)));
+            w.Write(0u);
+            w.Write((ushort)0);
+        }
+
+        var file = $"understated-{Guid.NewGuid():N}.zip";
+        await File.WriteAllBytesAsync(Path.Combine(ImportDir, file), memory.ToArray(), Ct);
+        var handle = NewHandle();
+        await PlanAsync(handle, file);
+
+        var watch = Stopwatch.StartNew();
+        var plan = await PlanAsync(handle, file);
+        watch.Stop();
+        Refusals(plan).Should().ContainSingle().Which.Should().Be(TenantImportArchive.DirectoryMismatch);
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1));
+
+        await using var stream = new FileStream(Path.Combine(ImportDir, file), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var read = TenantImportArchive.Read(stream, 50 * 1024 * 1024);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        read.Refusals.Should().ContainSingle().Which.Should().Be(TenantImportArchive.DirectoryMismatch);
+        allocated.Should().BeLessThan(50L * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task A_directory_size_over_the_bound_is_refused_before_the_directory_is_loaded()
+    {
+        using var memory = new MemoryStream();
+        using (var w = new BinaryWriter(memory, Encoding.UTF8, leaveOpen: true))
+        {
+            w.Write(0x06054b50u);
+            w.Write((ushort)0);
+            w.Write((ushort)0);
+            w.Write((ushort)1);
+            w.Write((ushort)1);
+            w.Write(4_000_000_000u);
+            w.Write(0u);
+            w.Write((ushort)0);
+        }
+
+        var file = $"bigdirectory-{Guid.NewGuid():N}.zip";
+        await File.WriteAllBytesAsync(Path.Combine(ImportDir, file), memory.ToArray(), Ct);
+
+        var plan = await PlanAsync(NewHandle(), file);
+
+        Refusals(plan).Should().ContainSingle().Which.Should().Be(TenantImportArchive.DirectoryTooLarge);
+    }
+
+    [Fact]
     public async Task Declared_sizes_over_the_cap_and_a_manifest_over_the_part_size_are_refused()
     {
         var t = await TemplateAsync();

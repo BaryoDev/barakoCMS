@@ -48,6 +48,8 @@ internal static class TenantImportArchive
 {
     public const string NotAZip = "The file is not a zip archive.";
     public const string TooManyEntries = "The archive holds more entries than an import reads.";
+    public const string DirectoryTooLarge = "The zip directory is larger than this host reads.";
+    public const string DirectoryMismatch = "The zip directory does not hold the entries its end record states.";
     public const string Unreadable = "The file could not be read as a zip archive.";
     public const string BadName = "An entry has a name this import does not accept.";
     public const string DuplicateName = "Two entries have the same name, or names that differ only in case.";
@@ -55,6 +57,7 @@ internal static class TenantImportArchive
     public const string ManifestTooLarge = "The manifest is larger than this host reads.";
     public const string ManifestNotJson = "The manifest is not valid JSON.";
 
+    private const uint CentralHeader = 0x02014b50;
     private const uint EndOfDirectory = 0x06054b50;
     private const uint Zip64Locator = 0x07064b50;
     private const uint Zip64EndOfDirectory = 0x06064b50;
@@ -66,19 +69,15 @@ internal static class TenantImportArchive
     {
         try
         {
-            var count = EntryCount(file);
-            if (count is null)
+            var (directory, problem) = Locate(file);
+            problem ??= directory is { } found ? CheckDirectory(file, found) : NotAZip;
+            if (problem is not null)
             {
-                return TenantImportArchiveRead.Refuse(NotAZip);
-            }
-
-            if (count > TenantImportLimits.MaxEntries)
-            {
-                return TenantImportArchiveRead.Refuse(TooManyEntries);
+                return TenantImportArchiveRead.Refuse(problem);
             }
 
             using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
-            var names = ReadNames(zip, out var problem);
+            var names = ReadNames(zip, out problem);
             return problem is not null ? TenantImportArchiveRead.Refuse(problem) : ReadManifest(zip, names, manifestLimit);
         }
         catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException or ArgumentException or OverflowException or UnauthorizedAccessException)
@@ -87,18 +86,22 @@ internal static class TenantImportArchive
         }
     }
 
+    /// <summary>Where the central directory is and how many headers the end record says it holds.</summary>
+    internal readonly record struct DirectoryLocation(ulong Offset, ulong Size, ulong Count);
+
     /// <summary>
-    /// The number of entries the end of central directory record states, from the end of the file and ZIP64 aware. Null when
-    /// the file has no such record. Reads at most the last 64 KB and two small records, whatever the file claims.
+    /// The central directory's place and size from the end of central directory record, ZIP64 aware, reading at most the last 64 KB and
+    /// two small records whatever the file claims. A null directory with no sentence means the file has no such record. A ZIP64 marker
+    /// with no valid ZIP64 locator and record is a refusal.
     /// </summary>
-    internal static ulong? EntryCount(Stream file)
+    internal static (DirectoryLocation? Directory, string? Problem) Locate(Stream file)
     {
         const int record = 22;
         var length = file.Length;
         var take = (int)Math.Min(length, record + ushort.MaxValue);
         if (take < record)
         {
-            return null;
+            return (null, null);
         }
 
         var tail = new byte[take];
@@ -112,20 +115,21 @@ internal static class TenantImportArchive
             }
 
             var total = BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(i + 10));
+            var size = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(i + 12));
             var offset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(i + 16));
-            if (total != ushort.MaxValue && offset != uint.MaxValue)
+            if (total != ushort.MaxValue && size != uint.MaxValue && offset != uint.MaxValue)
             {
-                return total;
+                return (new DirectoryLocation(offset, size, total), null);
             }
 
-            return Zip64Count(file, length - take + i) ?? total;
+            return Zip64Directory(file, length - take + i) is { } zip64 ? (zip64, null) : (null, Unreadable);
         }
 
-        return null;
+        return (null, null);
     }
 
-    /// <summary>The total entries of the ZIP64 record the locator before the end record points to, or null when there is none.</summary>
-    private static ulong? Zip64Count(Stream file, long endRecordAt)
+    /// <summary>The ZIP64 record the locator before the end record points to, or null when there is no valid one.</summary>
+    private static DirectoryLocation? Zip64Directory(Stream file, long endRecordAt)
     {
         const int locator = 20;
         const int record = 56;
@@ -152,8 +156,73 @@ internal static class TenantImportArchive
         file.Seek((long)at, SeekOrigin.Begin);
         file.ReadExactly(header);
         return BinaryPrimitives.ReadUInt32LittleEndian(header) == Zip64EndOfDirectory
-            ? BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(32))
+            ? new DirectoryLocation(
+                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(48)),
+                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(40)),
+                BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(32)))
             : null;
+    }
+
+    /// <summary>
+    /// Refuses a directory that states too many entries or is too large, then counts the real headers with a fixed buffer, so a count
+    /// the end record understates is found before <see cref="ZipArchive"/> loads them. Null when the directory is what it says.
+    /// </summary>
+    private static string? CheckDirectory(Stream file, DirectoryLocation directory)
+    {
+        if (directory.Count > TenantImportLimits.MaxEntries)
+        {
+            return TooManyEntries;
+        }
+
+        if (directory.Size > TenantImportLimits.MaxDirectoryBytes)
+        {
+            return DirectoryTooLarge;
+        }
+
+        if (directory.Offset > (ulong)file.Length || directory.Size > (ulong)file.Length - directory.Offset)
+        {
+            return Unreadable;
+        }
+
+        const int header = 46;
+        var buffer = new byte[header];
+        var at = (long)directory.Offset;
+        var end = at + (long)directory.Size;
+        ulong count = 0;
+        while (at < end)
+        {
+            if (end - at < header)
+            {
+                return DirectoryMismatch;
+            }
+
+            file.Seek(at, SeekOrigin.Begin);
+            file.ReadExactly(buffer);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(buffer) != CentralHeader)
+            {
+                return DirectoryMismatch;
+            }
+
+            var name = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(28));
+            if (name > TenantImportLimits.MaxEntryName)
+            {
+                return BadName;
+            }
+
+            if (++count > TenantImportLimits.MaxEntries)
+            {
+                return TooManyEntries;
+            }
+
+            if (count > directory.Count)
+            {
+                return DirectoryMismatch;
+            }
+
+            at += header + name + BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(30)) + BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(32));
+        }
+
+        return at == end && count == directory.Count ? null : DirectoryMismatch;
     }
 
     /// <summary>The entries by name with their uncompressed sizes. <paramref name="problem"/> is set for a name that is not allowed or that repeats.</summary>

@@ -49,6 +49,9 @@ internal static class TenantImportLimits
     /// <summary>Entries an archive may hold. Read from the end of the zip before its directory is loaded, so a lie costs nothing.</summary>
     public const long MaxEntries = 1_000_000;
 
+    /// <summary>The most bytes a central directory may take: every entry at a longest name, a small extra field and its 46 byte header.</summary>
+    public const long MaxDirectoryBytes = MaxEntries * (46 + MaxEntryName + 256);
+
     /// <summary>How deep the manifest's JSON may nest.</summary>
     public const int MaxJsonDepth = 32;
 
