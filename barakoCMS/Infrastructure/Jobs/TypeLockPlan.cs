@@ -60,21 +60,6 @@ internal static class TypeLockPlan
     public static IReadOnlyList<TypeLock> ForDocuments(IReadOnlyDictionary<string, JsonElement> documents) =>
         For(documents.Keys, documents.Values.SelectMany(SourcesOf));
 
-    /// <summary>
-    /// <paramref name="plan"/> with the shared lock of <paramref name="name"/> added, in name order,
-    /// unless the plan already holds that type, in which case its own lock stands.
-    /// </summary>
-    public static IReadOnlyList<TypeLock> WithShared(IReadOnlyList<TypeLock> plan, string name)
-    {
-        var clean = Clean(name);
-        if (clean is null || plan.Any(l => l.Name == clean))
-        {
-            return plan;
-        }
-
-        return plan.Append(new TypeLock(clean, false)).OrderBy(l => l.Name, StringComparer.Ordinal).ToList();
-    }
-
     /// <summary>The names the rollups of one config document read. Empty for anything that is not shaped like a type.</summary>
     public static IEnumerable<string?> SourcesOf(JsonElement document)
     {

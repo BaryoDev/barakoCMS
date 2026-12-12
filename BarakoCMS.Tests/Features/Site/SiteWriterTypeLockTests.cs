@@ -182,4 +182,35 @@ public class SiteWriterTypeLockTests(IntegrationTestFixture fixture)
         await using var read = Store.QuerySession(slug);
         (await read.Query<ContentTypeDefinition>().AnyAsync(d => d.Name == zebra, Ct)).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task A_document_over_the_content_type_cap_with_siteSettings_answers_400_without_waiting_for_any_type_lock()
+    {
+        var callers = new Features.Config.ConfigCallers(fixture);
+        var slug = await callers.TenantAsync();
+        await callers.StoreInTenantAsync(slug, Type("site", ("Name", "string")));
+
+        var types = Enumerable.Range(0, barakoCMS.Features.ContentType.ContentTypeConfigProvider.MaxPerApply + 1)
+            .ToDictionary(i => $"cap{i:D4}", i => (object)new { name = $"cap{i:D4}", displayName = $"cap{i:D4}", fields = new object[] { new { name = "Title", type = "string" } } });
+        var document = new
+        {
+            version = 1,
+            contentTypes = types,
+            siteSettings = new Dictionary<string, object>
+            {
+                ["site"] = new { status = "Published", data = new Dictionary<string, object> { ["Name"] = "New" } },
+            },
+        };
+        var client = await callers.SuperAdminAsync(slug);
+
+        await using var holder = Store.LightweightSession(slug);
+        await FieldChanges.LockTypeAsync(holder, "site", Ct);
+
+        // The holder keeps the exclusive lock the whole time: an apply that asked for it would wait here.
+        var (response, body) = await Task.Run(() => ApplyAsync(client, document), Ct).WaitAsync(TypeLockProbe.Limit, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        body.ToString().Should().Contain("at most");
+        (await TypeLockProbe.LocksAsync(Store, slug, "site", granted: false, Ct)).Should().Be(0, "nothing queued for the site lock");
+    }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using barakoCMS.Features.Config;
+using barakoCMS.Features.ContentType;
 using barakoCMS.Infrastructure.Jobs;
 using FluentAssertions;
 using Xunit;
@@ -15,12 +16,27 @@ public class ConfigUpFrontLocksTests
 {
     private static JsonElement Empty() => JsonDocument.Parse("{}").RootElement.Clone();
 
-    private static ParsedConfig Document(string[]? types, bool siteSettings)
+    private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
+
+    private static ParsedConfig Document(
+        string[]? types, bool siteSettings, string[]? grants = null, Dictionary<string, JsonElement>? typeDocuments = null)
     {
         var sections = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>();
-        if (types is not null)
+        if (typeDocuments is not null)
+        {
+            sections["contentTypes"] = typeDocuments;
+        }
+        else if (types is not null)
         {
             sections["contentTypes"] = types.ToDictionary(t => t, _ => Empty());
+        }
+
+        if (grants is not null)
+        {
+            sections["connectors"] = new Dictionary<string, JsonElement>
+            {
+                ["crm"] = Json("{\"allowedFields\":[" + string.Join(",", grants.Select(g => "\"" + g + "\"")) + "]}"),
+            };
         }
 
         if (siteSettings)
@@ -56,5 +72,39 @@ public class ConfigUpFrontLocksTests
     public void A_document_with_no_site_settings_asks_for_nothing_up_front()
     {
         ConfigEngine.UpFrontLocks(Document(["zebra"], siteSettings: false)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_grant_on_the_site_type_makes_its_lock_exclusive_so_it_is_never_asked_for_again_later()
+    {
+        ConfigEngine.UpFrontLocks(Document(null, siteSettings: true, grants: ["site.Name"]))
+            .Should().Equal(new TypeLock("site", true));
+    }
+
+    [Fact]
+    public void The_types_a_connector_grants_on_are_locked_exclusive_in_the_same_pass()
+    {
+        ConfigEngine.UpFrontLocks(Document(["apple"], siteSettings: true, grants: ["zebra.Title", "zebra.Note", "bad grant"]))
+            .Should().Equal(new TypeLock("apple", true), new TypeLock("site", false), new TypeLock("zebra", true));
+    }
+
+    [Fact]
+    public void A_contentTypes_section_over_the_cap_takes_no_lock_up_front()
+    {
+        var types = Enumerable.Range(0, ContentTypeConfigProvider.MaxPerApply + 1).Select(i => $"t{i:D4}").ToArray();
+
+        ConfigEngine.UpFrontLocks(Document(types, siteSettings: true)).Should().BeEmpty();
+        ConfigEngine.UpFrontLocks(Document(types.Take(ContentTypeConfigProvider.MaxPerApply).ToArray(), siteSettings: true))
+            .Should().HaveCount(ContentTypeConfigProvider.MaxPerApply + 1, "a document at the cap is locked as before, with site");
+    }
+
+    [Fact]
+    public void A_plan_over_its_bound_takes_no_lock_up_front()
+    {
+        var sources = Enumerable.Range(0, ConfigEngine.MaxUpFrontLocks + 1).Select(i => $"{{\"rollup\":{{\"from\":\"s{i:D4}\"}}}}");
+        var rolled = Json("{\"fields\":[" + string.Join(",", sources) + "]}");
+
+        ConfigEngine.UpFrontLocks(Document(null, siteSettings: true, typeDocuments: new() { ["header"] = rolled }))
+            .Should().BeEmpty();
     }
 }

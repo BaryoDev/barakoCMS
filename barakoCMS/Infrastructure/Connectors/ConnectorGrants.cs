@@ -220,13 +220,22 @@ internal static class ConnectorGrantRules
     /// </summary>
     public static async Task LockTypesAsync(IDocumentSession writer, IEnumerable<string>? requested, CancellationToken ct)
     {
-        var list = requested?.ToList() ?? [];
-        if (list.Count == 0 || list.Count > ConnectorGrants.MaxEntries) return;
+        await FieldChanges.LockTypesExclusiveAsync(writer, TypesOf(requested), ct);
+    }
 
-        var types = list
+    /// <summary>
+    /// The types a list of grants names, as <see cref="LockTypesAsync"/> locks them. Empty for an
+    /// empty list and for one over the limit, which the save refuses before it locks anything.
+    /// </summary>
+    public static List<string> TypesOf(IEnumerable<string>? requested)
+    {
+        var list = requested?.ToList() ?? [];
+        if (list.Count == 0 || list.Count > ConnectorGrants.MaxEntries) return [];
+
+        return list
             .Where(raw => ConnectorGrants.TryParse(raw, out _, out _))
-            .Select(raw => { ConnectorGrants.TryParse(raw, out var type, out _); return type; });
-        await FieldChanges.LockTypesExclusiveAsync(writer, types, ct);
+            .Select(raw => { ConnectorGrants.TryParse(raw, out var type, out _); return type; })
+            .ToList();
     }
 
     private static GrantOutcome Refused(string reason) => new(null, reason);
