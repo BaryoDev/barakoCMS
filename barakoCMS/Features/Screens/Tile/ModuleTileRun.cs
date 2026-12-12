@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.RegularExpressions;
 using barakoCMS.Features.Queries.Run;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Modules;
 
 namespace barakoCMS.Features.Screens.Tile;
@@ -26,16 +27,21 @@ internal sealed record TileOutcome(Response? Answer, int Status, string? Message
 /// a sentence core wrote, so the caller never reads text a module produced.
 /// </summary>
 internal sealed partial class ModuleTileRun(
-    ScreenTileSources sources, ScreenTileSourceLimits limits, TenantContext tenant, ILogger<ModuleTileRun> log)
+    ScreenTileSources sources, ScreenTileSourceLimits limits, TenantContext tenant, IServiceProvider services, ILogger<ModuleTileRun> log)
 {
     private const int ColumnsMax = 24;
 
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]{0,63}\z", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex ColumnPattern();
 
-    public async Task<TileOutcome> RunAsync(ScreenTile tile, TileDates dates, ClaimsPrincipal caller, CancellationToken ct)
+    /// <summary>
+    /// Runs the tile's source for the caller. <paramref name="hold"/> keeps the fetch's place under the cap until the source has
+    /// really ended, and <paramref name="aborted"/> is cancelled when the caller leaves, which the source is told through its token.
+    /// </summary>
+    public async Task<TileOutcome> RunAsync(
+        ScreenTile tile, TileDates dates, ClaimsPrincipal caller, TileHold hold, CancellationToken aborted)
     {
-        if (dates.Broken || sources.Create(tile.Source!) is not { } source)
+        if (dates.Broken || !sources.IsInstalled(tile.Source!))
         {
             return TileOutcome.Unavailable;
         }
@@ -43,9 +49,9 @@ internal sealed partial class ModuleTileRun(
         ScreenTileData? data;
         try
         {
-            data = await AskAsync(source, tile, dates, caller, ct);
+            data = await Start(tile, dates, caller, hold, aborted).WaitAsync(limits.Timeout, aborted);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
         {
             throw;
         }
@@ -63,15 +69,36 @@ internal sealed partial class ModuleTileRun(
         return Answer(tile, data);
     }
 
-    private async Task<ScreenTileData?> AskAsync(IScreenTileSource source, ScreenTile tile, TileDates dates, ClaimsPrincipal caller, CancellationToken ct)
+    /// <summary>
+    /// Starts the source on the thread pool, so one that blocks before its first await still meets the timeout, with a scope of its
+    /// own, so a service it uses is not disposed with the request while it runs. The scope, the token and the fetch's place under
+    /// the cap are all given up when the source's task ends and not before, however long after the answer that is.
+    /// </summary>
+    private Task<ScreenTileData> Start(ScreenTile tile, TileDates dates, ClaimsPrincipal caller, TileHold hold, CancellationToken aborted)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        linked.CancelAfter(limits.Timeout);
+        var scope = services.CreateScopeForTenant(tenant.Slug);
+        var cancel = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+        cancel.CancelAfter(limits.Timeout);
         var settings = new Dictionary<string, string>(tile.Settings ?? [], StringComparer.Ordinal);
         var context = new ScreenTileContext(caller, tenant.Slug, settings, Day(dates.From), Day(dates.To));
 
-        // A source that ignores its token is left behind, and the caller is answered when the time is up.
-        return await source.ComputeAsync(context, linked.Token).WaitAsync(limits.Timeout, ct);
+        var running = Task.Run(async () =>
+        {
+            var source = scope.ServiceProvider.GetRequiredService<ScreenTileSources>().Create(tile.Source!)
+                ?? throw new InvalidOperationException("The tile source is not installed.");
+            return await source.ComputeAsync(context, cancel.Token);
+        });
+
+        // Reading the exception marks a late fault as seen, so a source that fails after the answer does not surface as an unobserved one.
+        hold.Hold(running.ContinueWith(
+            finished =>
+            {
+                _ = finished.Exception;
+                cancel.Dispose();
+                scope.Dispose();
+            },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+        return running;
     }
 
     private static DateOnly? Day(string? text) =>
