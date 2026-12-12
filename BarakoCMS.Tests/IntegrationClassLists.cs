@@ -835,6 +835,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.Features.ContentTypes.FieldSensitivityChangeTests",
         "BarakoCMS.Tests.Features.ContentTypes.FormerFieldNameMaskTests",
         "BarakoCMS.Tests.Features.ContentTypes.MembersFieldTests",
+        "BarakoCMS.Tests.Features.ContentTypes.OwnerHiddenFieldDropTests",
         "BarakoCMS.Tests.Features.ContentTypes.RecomputeSkipsTests",
         "BarakoCMS.Tests.Features.ContentTypes.UniquenessExistingEntriesTests",
         "BarakoCMS.Tests.Features.Diagnostics.ClientErrorForwardingTests",

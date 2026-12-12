@@ -16,7 +16,7 @@ namespace BarakoCMS.Tests.Features.ContentTypes;
 /// under its name to callers who could not read it a moment before, so a config apply and the
 /// remove route refuse the drop as they refuse a field above Public.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class OwnerHiddenFieldDropTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;
