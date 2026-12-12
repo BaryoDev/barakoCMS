@@ -116,7 +116,7 @@ internal sealed class RateLimitAfterAuthentication
         {
             if (!place.IsAcquired)
             {
-                await RateLimitSetup.Reject(context, place.Refusal, context.RequestAborted, RateLimitSetup.ScreenTileBusyRetryAfterSeconds);
+                await RateLimitSetup.Reject(context, place.Refusal!, context.RequestAborted, RateLimitSetup.ScreenTileBusyRetryAfterSeconds);
                 return;
             }
 

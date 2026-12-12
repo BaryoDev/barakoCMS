@@ -243,6 +243,31 @@ public class DashboardTileConcurrencyTests
     }
 
     [Fact]
+    public async Task A_fetch_waiting_at_the_host_whose_caller_leaves_gives_its_place_back_to_the_user()
+    {
+        var rig = new Rig();
+        var running = new List<Fetch>();
+        for (var i = 0; i < HostRuns / UserRuns; i++)
+        {
+            running.AddRange(rig.Start(Guid.NewGuid(), UserRuns));
+        }
+
+        var user = Guid.NewGuid();
+        var leaving = rig.Start(user);
+        leaving.Waiting.Should().BeTrue("it has the user's place and waits for the host");
+
+        leaving.Caller.Cancel();
+        await leaving.Done.WaitAsync(Bound, TestContext.Current.CancellationToken);
+        await DrainAsync(running);
+        var next = rig.Start(user, UserRuns);
+
+        running.Should().HaveCount(HostRuns);
+        next.Should().HaveCount(UserRuns).And.OnlyContain(f => f.Running, "all four of the user's places are free, so none waits");
+
+        await DrainAsync(next);
+    }
+
+    [Fact]
     public async Task The_window_of_sixty_a_minute_answers_as_before_with_the_windows_Retry_After()
     {
         var rig = new Rig();

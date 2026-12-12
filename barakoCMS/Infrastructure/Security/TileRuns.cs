@@ -21,11 +21,11 @@ internal sealed class TileRuns : IDisposable
             : RateLimitPartition.GetConcurrencyLimiter(key, _ => Options(RateLimitSetup.ScreenTileUserRunning, RateLimitSetup.ScreenTileUserWaiting)));
 
     /// <summary>The place of one fetch. When <see cref="IsAcquired"/> is false, <see cref="Refusal"/> is the lease that was refused.</summary>
-    internal sealed class Place(RateLimitLease refusal, RateLimitLease? user, RateLimitLease? host) : IDisposable
+    internal sealed class Place(RateLimitLease? refusal, RateLimitLease? user, RateLimitLease? host) : IDisposable
     {
         public bool IsAcquired => user is not null;
 
-        public RateLimitLease Refusal => refusal;
+        public RateLimitLease? Refusal => refusal;
 
         public void Dispose()
         {
@@ -60,7 +60,7 @@ internal sealed class TileRuns : IDisposable
             return new Place(host, null, null);
         }
 
-        return new Place(host, user, host);
+        return new Place(null, user, host);
     }
 
     public void Dispose() => _limiter.Dispose();
