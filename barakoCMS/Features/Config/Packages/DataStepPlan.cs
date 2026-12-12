@@ -15,9 +15,6 @@ internal sealed record DataStepListing(List<DataStep> Listed, List<string> Error
 /// </summary>
 internal static class DataStepPlan
 {
-    public const string NotRunYet =
-        "The server does not run data steps yet, so an upgrade that lists one is refused. Nothing was applied.";
-
     public static DataStepListing Listing(UpgradeTarget to, PackageManifest installed, ParsedConfig installedParsed, bool upgrade)
     {
         if (to.Manifest.DataSteps.Count == 0)
@@ -36,23 +33,12 @@ internal static class DataStepPlan
         return new DataStepListing(listed, [.. DataStepRules.Check(listed, to.Parsed), .. DataStepRules.AgainstInstalled(listed, installedParsed, to.Parsed)]);
     }
 
-    /// <summary>The status and the errors that refuse an install, or null when it lists no step and the listing has no error.</summary>
-    public static (int Status, string[] Errors)? Refusal(DataStepListing listing)
-    {
-        if (listing.Errors.Count > 0)
-        {
-            return (400, [.. listing.Errors]);
-        }
+    /// <summary>The 400 that refuses an install or a plan, or null when the listing has no error.</summary>
+    public static string[]? Refusal(DataStepListing listing) => listing.Errors.Count > 0 ? [.. listing.Errors] : null;
 
-        if (listing.Listed.Count == 0)
-        {
-            return null;
-        }
-
-        var ids = string.Join(", ", listing.Listed.Take(20).Select(s => s.Id));
-        var more = listing.Listed.Count > 20 ? ", ..." : string.Empty;
-        return (409, [$"This version lists {listing.Listed.Count} data step(s) the installed version does not hold: {ids}{more}. {NotRunYet}"]);
-    }
+    /// <summary>What a plan says when the listed steps rewrite more entries than one upgrade may.</summary>
+    public static List<string> CapNotes(IEnumerable<UpgradeDataStep>? counted) =>
+        counted is not null && DataStepRun.OverCap(counted) is { } over ? [$"{over} An install of this plan is refused."] : [];
 
     /// <summary>The errors of a file whose steps cannot be compared with an installed file: they are checked in full, as a first install checks them.</summary>
     public static List<string> ErrorsWithoutBaseline(PackageManifest manifest, ParsedConfig parsed) =>

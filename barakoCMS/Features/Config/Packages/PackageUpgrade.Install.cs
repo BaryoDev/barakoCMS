@@ -1,5 +1,6 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Jobs;
 using Marten;
 
 namespace barakoCMS.Features.Config.Packages;
@@ -58,6 +59,12 @@ internal sealed partial class PackageUpgrade
             return await UpgradeAudit.RefusedAsync(session, tenantSlug, caller, undecided, context, ct);
         }
 
+        if (built.DataSteps is { } counted && DataStepRun.OverCap(counted) is { } over)
+        {
+            var tooMany = Answer(to.Identity, 409, Errors($"{over} Nothing was applied."), BlockOf(to, loaded!.Source, built));
+            return await UpgradeAudit.RefusedAsync(session, tenantSlug, caller, tooMany, context, ct);
+        }
+
         return await CommitAsync(to, options, built, loaded!.Source, caller, tenantSlug, context, ct);
     }
 
@@ -89,8 +96,8 @@ internal sealed partial class PackageUpgrade
         }
 
         var steps = await ListingAsync(to, loaded.Installed.Manifest, loaded.Installed.Parsed, upgrade: true, caller, ct);
-        return DataStepPlan.Refusal(steps) is (var status, var errors)
-            ? (Answer(to.Identity, status, Errors(errors), null), null)
+        return DataStepPlan.Refusal(steps) is { } errors
+            ? (Answer(to.Identity, 400, Errors(errors), null), null)
             : (null, loaded);
     }
 
@@ -99,13 +106,15 @@ internal sealed partial class PackageUpgrade
         IReadOnlyDictionary<string, object> context, CancellationToken ct)
     {
         string? Staged(ConfigPlanResponse staged) =>
-            string.Equals(PackageUpgradeToken.Compute(staged.Sections, built.Items, to.Stored.Hash, to.Identity.Hash), options.ExpectPlan, StringComparison.OrdinalIgnoreCase)
+            string.Equals(PackageUpgradeToken.Compute(staged.Sections, built.Items, to.Stored.Hash, to.Identity.Hash, built.DataSteps), options.ExpectPlan, StringComparison.OrdinalIgnoreCase)
                 ? null
                 : StaleToken;
 
+        var by = Guid.TryParse(caller.Principal?.FindFirst("UserId")?.Value, out var id) ? id : Guid.Empty;
         var run = await engine.RunAsync(
             UpgradeBody.Of(built.Effective), caller, apply: true, options.AllowDestructive, ct,
-            (inTransaction, token) => RecordAsync(inTransaction, to, built, caller, tenantSlug, token), Staged, context);
+            (scope, inTransaction, token) => RunStepsAndRecordAsync(scope, inTransaction, to, built, caller, tenantSlug, by, token), Staged, context,
+            DataStepRun.TypesOf(built.Listed ?? []));
         return Answer(to.Identity, run.StatusCode, run.Response, run.StatusCode is 200 or 409 ? BlockOf(to, baseline, built) : null);
     }
 
@@ -123,10 +132,10 @@ internal sealed partial class PackageUpgrade
     /// What the upgrade did, in counts: from the plan the token covers, and from the choices. A document kept
     /// is one the tenant holds that the package did not change, or one a resolution kept.
     /// </summary>
-    private static Dictionary<string, object> UpgradedMetadata(UpgradeTarget to, Built built)
+    private static Dictionary<string, object> UpgradedMetadata(UpgradeTarget to, Built built, DataStepOutcome steps)
     {
         var changes = built.Plan.Sections.SelectMany(s => s.Changes).ToList();
-        return new Dictionary<string, object>
+        var metadata = new Dictionary<string, object>
         {
             ["name"] = to.Identity.Name,
             ["fromPackage"] = to.Stored.Name,
@@ -142,9 +151,47 @@ internal sealed partial class PackageUpgrade
             ["destructive"] = changes.Count(c => c.Kind == ConfigChangeResponse.DestructiveKind),
             ["resolutions"] = built.Items.Count(i => i.Resolution is not null),
         };
+
+        // Counts only, and only for an upgrade that ran steps, so one without is recorded as it always was.
+        if (steps.Steps > 0)
+        {
+            metadata["dataSteps"] = steps.Steps;
+            metadata["entriesChanged"] = steps.Entries;
+        }
+
+        return metadata;
     }
 
     private static ConfigPlanResponse Errors(params string[] errors) => new() { Errors = [.. errors] };
+
+    /// <summary>
+    /// Runs the data steps the upgrade lists, then writes the record, the kept file and the audit entry, in the
+    /// engine's transaction. A step that cannot run answers why, and the engine rolls the upgrade back.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> RunStepsAndRecordAsync(
+        IServiceProvider scope, IDocumentSession inTransaction, UpgradeTarget to, Built built, ConfigCaller caller, string tenantSlug,
+        Guid by, CancellationToken ct)
+    {
+        var steps = await DataStepRun.RunAsync(
+            scope, inTransaction, built.Listed ?? [], built.DataSteps ?? [], AppliedTypes(built), by, DataStepRun.Budget, ct);
+        if (steps.Errors.Count > 0)
+        {
+            return steps.Errors;
+        }
+
+        await RecordAsync(inTransaction, to, built, steps, caller, tenantSlug, ct);
+        return [];
+    }
+
+    /// <summary>
+    /// The normalized names of the types the apply of this upgrade takes the exclusive lock of for the file's own
+    /// <c>contentTypes</c> section, and checks for a field change running. A step's type that the file leaves as
+    /// it is, or that the tenant changed, is not among them: the apply locks it for the steps (see
+    /// <see cref="ConfigEngine"/>) and the runner checks it.
+    /// </summary>
+    private static HashSet<string> AppliedTypes(Built built) => built.Effective.TryGetValue("contentTypes", out var documents)
+        ? [.. TypeLockPlan.ForDocuments(documents).Where(l => l.Exclusive).Select(l => l.Name)]
+        : [];
 
     /// <summary>
     /// Writes the record, the kept file and the audit entry, in the engine's transaction. The record is
@@ -152,7 +199,7 @@ internal sealed partial class PackageUpgrade
     /// installed it and when stay, and the store's version check fails the write of a loser.
     /// </summary>
     private async Task RecordAsync(
-        IDocumentSession inTransaction, UpgradeTarget to, Built built, ConfigCaller caller, string tenantSlug, CancellationToken ct)
+        IDocumentSession inTransaction, UpgradeTarget to, Built built, DataStepOutcome steps, ConfigCaller caller, string tenantSlug, CancellationToken ct)
     {
         var row = await inTransaction.LoadAsync<TenantPackage>(TenantPackage.SingletonId, ct);
         if (row is null || row.Name != to.Stored.Name || row.Version != to.Stored.Version || row.Hash != to.Stored.Hash)
@@ -181,7 +228,7 @@ internal sealed partial class PackageUpgrade
         inTransaction.Store(new TenantPackageFile { Json = to.Canonical, Sha256 = to.Identity.Hash });
         await AuditLog.RecordAsync(inTransaction, tenantSlug, "package.upgraded", userId, username,
             targetType: nameof(TenantPackage), targetId: TenantPackage.SingletonId.ToString(),
-            metadata: UpgradedMetadata(to, built), ct: ct);
+            metadata: UpgradedMetadata(to, built, steps), ct: ct);
 
         await inTransaction.SaveChangesAsync(ct);
     }

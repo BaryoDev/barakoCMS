@@ -61,6 +61,15 @@ internal static class PackageDataStepCalls
         await session.SaveChangesAsync(Ct);
     }
 
+    /// <summary>Deletes one entry of the type, so a count taken before is one too many.</summary>
+    public static async Task DeleteOneEntryAsync(IntegrationTestFixture fixture, string tenant, string type)
+    {
+        var store = fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(tenant);
+        session.Delete<Content>((await session.Query<Content>().Where(c => c.ContentType == type).Select(c => c.Id).ToListAsync(Ct)).First());
+        await session.SaveChangesAsync(Ct);
+    }
+
     /// <summary>The same entry <paramref name="count"/> times, each its own document.</summary>
     public static Dictionary<string, object>[] Entries(int count, Func<Dictionary<string, object>> data) =>
         [.. Enumerable.Range(0, count).Select(_ => data())];
@@ -73,6 +82,39 @@ internal static class PackageDataStepCalls
             Name = TestNames.Compact("report"),
             Fields = [new() { Name = "Total", Type = "int", Rollup = new() { From = type, Via = "Post", Fn = "sum", Field = field } }],
         });
+
+    /// <summary>A package of two content types, with the steps its header declares.</summary>
+    public static Dictionary<string, object> PackTwo(string version, string first, string[] firstFields, string second, string[] secondFields, params object[] steps)
+    {
+        var document = Manifest("data-pack", version, null, ("contentTypes", new Dictionary<string, object>
+        {
+            [first] = TypeDoc("First", firstFields),
+            [second] = TypeDoc("Second", secondFields),
+        }));
+        if (steps.Length > 0)
+        {
+            ((Dictionary<string, object>)document["package"])["dataSteps"] = steps;
+        }
+
+        return document;
+    }
+
+    /// <summary>The entries of the type in the tenant, as stored.</summary>
+    public static async Task<List<Content>> EntryListAsync(ConfigCallers callers, string tenant, string type) =>
+        [.. (await callers.InTenantAsync(tenant, s => s.Query<Content>().Where(c => c.ContentType == type).ToListAsync(Ct)))!.OrderBy(e => e.Id)];
+
+    /// <summary>The number of events each entry of the type has, in id order. A seeded entry has none until something writes it.</summary>
+    public static async Task<List<long>> StreamVersionsAsync(ConfigCallers callers, string tenant, string type) =>
+        (await callers.InTenantAsync(tenant, async s =>
+        {
+            var versions = new List<long>();
+            foreach (var entry in await s.Query<Content>().Where(c => c.ContentType == type).OrderBy(c => c.Id).ToListAsync(Ct))
+            {
+                versions.Add((await s.Events.FetchStreamStateAsync(entry.Id, Ct))?.Version ?? 0);
+            }
+
+            return versions;
+        }))!;
 
     public static JsonElement PackageOf(JsonElement body) => body.GetProperty("package");
 

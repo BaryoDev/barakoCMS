@@ -34,6 +34,12 @@ internal sealed record DataStep(string Id, string Kind, string Type, string? Fro
 
     /// <summary>The most characters of a type or a field name in a step.</summary>
     public const int MaxNameLength = 128;
+
+    /// <summary>The most entries the steps of one upgrade rewrite, the number of documents a config section takes.</summary>
+    public const int MaxEntriesPerUpgrade = 5000;
+
+    /// <summary>The most seconds the steps of one upgrade run for, held in the upgrade's transaction.</summary>
+    public const int MaxRunSeconds = 30;
 }
 
 /// <summary>Reads the <c>package.dataSteps</c> array of a header, or says each thing wrong with it.</summary>

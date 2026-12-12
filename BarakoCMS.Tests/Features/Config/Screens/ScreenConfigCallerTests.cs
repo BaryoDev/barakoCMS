@@ -153,7 +153,11 @@ public class ScreenConfigCallerTests(IntegrationTestFixture fixture)
         var inside = new List<(bool Own, bool Other)>();
 
         var result = await engine.RunAsync(document, ConfigCaller.ForUser(person), apply: true, allowDestructive: false, Ct,
-            beforeCommit: async (_, token) => inside.Add((await TryLockAsync(w.Tenant, token), await TryLockAsync(elsewhere, token))));
+            beforeCommit: async (_, _, token) =>
+            {
+                inside.Add((await TryLockAsync(w.Tenant, token), await TryLockAsync(elsewhere, token)));
+                return [];
+            });
         var after = await TryLockAsync(w.Tenant, Ct);
 
         result.StatusCode.Should().Be(200, result.Response.Errors.Concat(result.Response.Sections.SelectMany(s => s.Errors)).FirstOrDefault());

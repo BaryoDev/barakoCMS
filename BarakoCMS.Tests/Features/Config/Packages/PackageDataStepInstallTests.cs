@@ -10,8 +10,8 @@ using static BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeInstallCalls
 namespace BarakoCMS.Tests.Features.Config.Packages;
 
 /// <summary>
-/// An install of an upgrade that lists a data step answers 409 and applies nothing, because the server does
-/// not run data steps yet. A file whose steps the checks refuse is refused alike on plan and install (#1204).
+/// An install of an upgrade that lists a data step runs it with the configuration, the record and the kept
+/// file, and runs it once. A file whose steps the checks refuse is refused alike on plan and install (#1204).
 /// </summary>
 [Collection("Integration1")]
 public class PackageDataStepInstallTests
@@ -33,34 +33,30 @@ public class PackageDataStepInstallTests
     }
 
     [Fact]
-    public async Task An_upgrade_with_a_listed_step_answers_409_and_applies_nothing()
+    public async Task An_upgrade_with_a_listed_step_runs_it_and_commits_the_configuration_the_entries_and_the_record_together()
     {
         var (tenant, client) = await NewTenantAsync();
         var type = TestNames.Compact("post");
-        var first = Pack("1.0.0", type, ["Title", "OldName"]);
-        await InstallAsync(client, first);
+        await InstallAsync(client, Pack("1.0.0", type, ["Title", "OldName"]));
         await SeedAsync(_callers, tenant, type, Entries(3, () => new() { ["Title"] = "t", ["OldName"] = "x" }));
         var next = Pack("1.1.0", type, ["Title", "NewName"], Rename("rename-name", type, "OldName", "NewName"));
-        var token = TokenOf(await PlanTokenBodyAsync(client, next));
-        var before = await SnapshotAsync(_callers, tenant, type, audit: false);
 
-        var (response, body) = await UpgradeAsync(client, next, token, allowDestructive: true);
+        var (response, body) = await PlanThenUpgradeAsync(client, next, allowDestructive: true);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
-        body.GetProperty("plan").GetProperty("applied").GetBoolean().Should().BeFalse();
-        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("1 data step(s)").And.Contain("rename-name").And.Contain("does not run data steps yet");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("plan").GetProperty("applied").GetBoolean().Should().BeTrue();
         PackageOf(body).GetProperty("dataSteps").GetInt32().Should().Be(1);
-        (await TypesAsync(_callers, tenant)).Should().Contain("OldName").And.NotContain("NewName");
-        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.0");
-        (await FileAsync(_callers, tenant))!.Sha256.Should().Be(HashOf(first));
-        (await AuditAsync(_callers, tenant, "package.upgraded")).Should().BeEmpty();
-        var refused = (await AuditAsync(_callers, tenant, "config.refused")).Should().ContainSingle().Subject;
-        refused.Metadata!["status"].ToString().Should().Be("409");
-        refused.Metadata["package"].ToString().Should().Be("data-pack");
-        refused.Metadata["version"].ToString().Should().Be("1.1.0");
-        refused.Metadata["fromVersion"].ToString().Should().Be("1.0.0");
-        (await SnapshotAsync(_callers, tenant, type, audit: false)).Should().Be(before, "the configuration, the entries, the record and the kept file are as they were");
-        (await EntriesAsync(_callers, tenant, type)).Should().Contain("\"OldName\":\"x\"").And.NotContain("NewName");
+        (await TypesAsync(_callers, tenant)).Should().Contain("NewName").And.NotContain("OldName");
+        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.1.0");
+        (await FileAsync(_callers, tenant))!.Sha256.Should().Be(HashOf(next));
+        var entries = await EntryListAsync(_callers, tenant, type);
+        entries.Should().HaveCount(3);
+        entries.Should().OnlyContain(e => e.Data.ContainsKey("NewName") && !e.Data.ContainsKey("OldName"));
+        entries.Select(e => e.Data["NewName"].ToString()).Should().OnlyContain(v => v == "x");
+        var upgraded = (await AuditAsync(_callers, tenant, "package.upgraded")).Should().ContainSingle().Subject;
+        upgraded.Metadata!["dataSteps"].ToString().Should().Be("1");
+        upgraded.Metadata["entriesChanged"].ToString().Should().Be("3");
+        (await AuditAsync(_callers, tenant, "config.refused")).Should().BeEmpty();
     }
 
     [Fact]
@@ -86,25 +82,24 @@ public class PackageDataStepInstallTests
     }
 
     [Fact]
-    public async Task Two_upgrade_requests_for_one_tenant_with_steps_both_answer_409_and_leave_the_record_alone()
+    public async Task Two_upgrade_requests_for_one_tenant_with_steps_rewrite_each_entry_once()
     {
         var (tenant, client) = await NewTenantAsync();
         var type = TestNames.Compact("post");
         await InstallAsync(client, Pack("1.0.0", type, ["Title", "Level"]));
+        await SeedAsync(_callers, tenant, type, Entries(3, () => new() { ["Title"] = "t" }));
         var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
         var token = TokenOf(await PlanTokenBodyAsync(client, next));
-        var row = await RowAsync(_callers, tenant);
 
         var both = await Task.WhenAll(UpgradeAsync(client, next, token), UpgradeAsync(client, next, token));
 
         both.Should().HaveCount(2);
-        both.Select(r => r.Response.StatusCode).Should().OnlyContain(s => s == HttpStatusCode.Conflict);
-        ErrorsOf(both[0].Body).Should().ContainSingle().Which.Should().Contain("does not run data steps yet");
-        ErrorsOf(both[1].Body).Should().ContainSingle().Which.Should().Contain("does not run data steps yet");
-        var after = await RowAsync(_callers, tenant);
-        (after!.Version, after.Hash, after.PreviousVersion, after.UpgradedAt).Should().Be((row!.Version, row.Hash, row.PreviousVersion, row.UpgradedAt));
-        (await AuditAsync(_callers, tenant, "config.refused")).Should().HaveCount(2);
-        (await AuditAsync(_callers, tenant, "package.upgraded")).Should().BeEmpty();
+        both.Select(r => r.Response.StatusCode).Should().OnlyContain(s => s == HttpStatusCode.OK || s == HttpStatusCode.Conflict);
+        both.Select(r => r.Response.StatusCode).Should().Contain(HttpStatusCode.OK);
+        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.1.0");
+        (await StreamVersionsAsync(_callers, tenant, type)).Should().Equal(1, 1, 1);
+        (await EntryListAsync(_callers, tenant, type)).Should().HaveCount(3).And.OnlyContain(e => e.Data["Level"].ToString() == "low");
+        (await AuditAsync(_callers, tenant, "package.upgraded")).Should().ContainSingle();
     }
 
     [Fact]

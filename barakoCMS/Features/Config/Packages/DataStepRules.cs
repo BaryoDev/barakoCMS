@@ -27,6 +27,8 @@ namespace barakoCMS.Features.Config.Packages;
 internal static class DataStepRules
 {
     private const string TypesSection = "contentTypes";
+    private const string InFile = "in this file";
+    private const string Live = "in the type as this tenant holds it now";
 
     /// <summary>A content type a rule reads from: one the file declares, named by its key, or one the tenant holds, which an error does not name.</summary>
     private sealed record Declared(string? Name, ContentTypeDefinition Type)
@@ -73,6 +75,27 @@ internal static class DataStepRules
             {
                 errors.AddRange(Guarded(step, () => step.Kind == DataStepKinds.RenameField ? RenameErrors(step, type, all) : DefaultErrors(step, type, all)));
             }
+        }
+
+        return errors;
+    }
+
+    /// <summary>
+    /// The steps checked again against the content types the tenant holds now, the way <see cref="Check"/> checks them
+    /// against the file: for a type the apply wrote from the file the two are one, and for a type it left as it is (the
+    /// same in both files, or one the tenant edited and kept) the tenant's own definition is what the entries are
+    /// written under. An error names the step and never a value.
+    /// </summary>
+    public static List<string> CheckLive(IReadOnlyList<DataStep> steps, IReadOnlyList<ContentTypeDefinition> live)
+    {
+        var errors = new List<string>();
+        var all = live.Where(t => t is not null).Select(t => new Declared(t.Name, t)).ToList();
+        foreach (var step in steps)
+        {
+            var type = all.FirstOrDefault(d => ContentTypeName.Normalize(d.Type.Name) == ContentTypeName.Normalize(step.Type))?.Type;
+            errors.AddRange(type is null
+                ? [$"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of."]
+                : Guarded(step, () => step.Kind == DataStepKinds.RenameField ? RenameErrors(step, type, all, Live) : DefaultErrors(step, type, all, Live)));
         }
 
         return errors;
@@ -143,7 +166,7 @@ internal static class DataStepRules
         return types;
     }
 
-    private static List<string> RenameErrors(DataStep step, ContentTypeDefinition type, List<Declared> all)
+    private static List<string> RenameErrors(DataStep step, ContentTypeDefinition type, List<Declared> all, string where = InFile)
     {
         if (string.Equals(step.From, step.To, StringComparison.OrdinalIgnoreCase))
         {
@@ -163,20 +186,20 @@ internal static class DataStepRules
             return errors;
         }
 
-        errors.AddRange(KindErrors(step, target, "in this file"));
-        errors.AddRange(PublicErrors(step, target, "in this file"));
+        errors.AddRange(KindErrors(step, target, where));
+        errors.AddRange(PublicErrors(step, target, where));
         errors.AddRange(NamedErrors(step, target.Name, type, all));
         return errors;
     }
 
-    private static List<string> DefaultErrors(DataStep step, ContentTypeDefinition type, List<Declared> all)
+    private static List<string> DefaultErrors(DataStep step, ContentTypeDefinition type, List<Declared> all, string where = InFile)
     {
         if (type.Fields.FieldNamed(step.Field) is not { } field)
         {
             return [$"Data step '{step.Id}': '{step.Field}' is not a field of '{step.Type}'."];
         }
 
-        var errors = KindErrors(step, field, "in this file");
+        var errors = KindErrors(step, field, where);
         errors.AddRange(NamedErrors(step, field.Name, type, all));
         errors.AddRange(ValueErrors(step, field));
         return errors;
