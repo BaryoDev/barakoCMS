@@ -153,8 +153,16 @@ entry commit together, or none of them does. The audit entry gains two counts wh
 - The install takes the exclusive type lock of every type a step names, as a field change does, whether or not
   the file changes that type, together with the locks of the `contentTypes` section in one order (lowest
   name first). It counts again inside the transaction, under those locks. Counts that are not the plan's
-  answer 409 and say to plan again, and nothing is applied. An entry added after the plan does this. A write
-  to an entry of the type, such as a `PUT`, waits for the commit and then applies to the rewritten entry.
+  answer 409 and say to plan again, and nothing is applied. An entry added after the plan does this. The lock is
+  held for the whole upgrade, up to the 30 second cap on the steps and the time the configuration apply takes, so
+  a write to an entry of the type that takes the shared type lock (create, `PUT`, rollback, batch, a rollup
+  drain) waits for the commit and then applies to the rewritten entry.
+- A step is checked again, in the transaction, against the content type as the tenant holds it then, with the
+  checks the plan makes against the file. For a type the upgrade writes from the file the two are one. For a
+  type it leaves as it is (the same in both files, or one the tenant edited and kept) the tenant's definition
+  counts: a field the step moves from that the type still declares, a field it moves to or sets that the type
+  does not declare, or holds as a token, a computed field or a rollup, answers 409 with the step's id and
+  applies nothing. The plan says so in its notes.
 - A rename keeps a value already under the new name and drops the old one. A default is set where an entry
   holds no value or a null, and not on an empty string.
 - Entries are rewritten with `ContentFieldChanged` events, the event a field rename writes, in the
@@ -504,7 +512,7 @@ plan and for the install, and nothing is applied.
 | 200 | The upgrade was applied and recorded, or the same file is already installed (the no-op, nothing written). | Yes, or nothing to do |
 | 400 | A bad body, `resolutions` that cannot be read, a requirement of the file that is not met, a platform role or rule, `upgrade.from` that is not the installed file. | No |
 | 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
-| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step's entry is refused by a uniqueness rule of the type, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
+| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step does not fit the content type as the tenant holds it, a step's entry is refused by a uniqueness rule of the type, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
 
 Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
 read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that

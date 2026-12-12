@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using barakoCMS.Core.Validation;
 using barakoCMS.Events;
 using barakoCMS.Features.Config.Packages;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -428,6 +429,69 @@ public class PackageDataStepRunTests
             .Should().BeEquivalentTo(["OldName"]);
     }
 
+    /// <summary>A tenant that runs 1.0.0 with a type of Title, Level and Moved, two entries holding OldName, and the 1.1.0 that renames it. The type is the same in both files.</summary>
+    private async Task<(string Tenant, HttpClient Client, string Type, object Next)> UnchangedTypeAsync()
+    {
+        var tenant = await _callers.TenantAsync();
+        var client = await _callers.SuperAdminAsync(tenant);
+        var type = TestNames.Compact("post");
+        await InstallAsync(client, Pack("1.0.0", type, ["Title", "Level", "Moved"]));
+        await SeedAsync(_callers, tenant, type, Entry("one", ("OldName", SecretValue)), Entry("two", ("OldName", SecretValue)));
+        return (tenant, client, type, Pack("1.1.0", type, ["Title", "Level", "Moved"], Rename("move", type, "OldName", "Moved")));
+    }
+
+    private const string SecretValue = "live-value-31c7a5";
+
+    private async Task EditLiveTypeAsync(string tenant, string type, Action<ContentTypeDefinition> edit)
+    {
+        var definition = (await _callers.InTenantAsync(tenant, s => s.Query<ContentTypeDefinition>().ToListAsync(Ct)))!
+            .Single(d => string.Equals(d.Name, type, StringComparison.OrdinalIgnoreCase));
+        edit(definition);
+        await _callers.StoreInTenantAsync(tenant, definition);
+    }
+
+    [Fact]
+    public async Task A_rename_from_a_field_the_tenants_own_type_still_declares_is_refused_and_the_plan_says_so()
+    {
+        var (_, controlClient, _, controlNext) = await UnchangedTypeAsync();
+        var (tenant, client, type, next) = await UnchangedTypeAsync();
+        await EditLiveTypeAsync(tenant, type, d => d.Fields.Add(new FieldDefinition { Name = "OldName", DisplayName = "OldName", Type = "string", Sensitivity = SensitivityLevel.Hidden }));
+        var before = await SnapshotAsync(_callers, tenant, type, audit: false);
+
+        var (controlResponse, controlBody) = await PlanThenUpgradeAsync(controlClient, controlNext);
+        var plan = await PlanUpgradeAsync(client, next);
+        var (response, body) = await UpgradeAsync(client, next, TokenOf(plan));
+
+        controlResponse.StatusCode.Should().Be(HttpStatusCode.OK, "the control: the same file on a tenant that left the type alone installs " + controlBody);
+        NotesOf(plan).Should().Contain(n => n.Contains("'move'") && n.Contains("'OldName' is still a field") && n.Contains("An install of this plan is refused"));
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        ErrorsOf(body).Should().Contain(e => e.Contains("'move'") && e.Contains("Nothing was applied"));
+        body.ToString().Should().NotContain(SecretValue);
+        (await SnapshotAsync(_callers, tenant, type, audit: false)).Should().Be(before);
+        (await StreamVersionsAsync(_callers, tenant, type)).Should().Equal(0, 0);
+        (await AuditTextAsync(_callers, tenant)).Should().NotContain(SecretValue);
+    }
+
+    [Fact]
+    public async Task A_rename_onto_a_field_the_tenants_own_type_holds_as_a_token_is_refused()
+    {
+        var (tenant, client, type, next) = await UnchangedTypeAsync();
+        NotesOf(await PlanUpgradeAsync(client, next)).Should().NotContain(n => n.Contains("An install of this plan is refused"), "the control: before the edit nothing is in the way");
+        await EditLiveTypeAsync(tenant, type, d => d.Fields.Single(f => f.Name == "Moved").Type = TokenFields.TypeName);
+        var before = await SnapshotAsync(_callers, tenant, type, audit: false);
+
+        var plan = await PlanUpgradeAsync(client, next);
+        var (response, body) = await UpgradeAsync(client, next, TokenOf(plan));
+
+        NotesOf(plan).Should().Contain(n => n.Contains("'move'") && n.Contains("'Moved' holds a token") && n.Contains("An install of this plan is refused"));
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        ErrorsOf(body).Should().Contain(e => e.Contains("'move'") && e.Contains("holds a token"));
+        body.ToString().Should().NotContain(SecretValue);
+        (await SnapshotAsync(_callers, tenant, type, audit: false)).Should().Be(before);
+        (await EntryListAsync(_callers, tenant, type)).Should().HaveCount(2).And.OnlyContain(e => Held(e, "OldName") == SecretValue);
+        (await StreamVersionsAsync(_callers, tenant, type)).Should().Equal(0, 0);
+    }
+
     [Fact]
     public async Task A_step_run_again_over_what_it_wrote_writes_no_entry_twice()
     {
@@ -467,7 +531,7 @@ public class PackageDataStepRunTests
     {
         var (tenant, _, type) = await RunningAsync();
         await SeedAsync(_callers, tenant, type, Entries(2, () => Entry("t")));
-        var steps = new[] { DefaultStep(type, "Level", "first"), DefaultStep(type, "Mood", "second") };
+        var steps = new[] { DefaultStep(type, "Level", "first"), DefaultStep(type, "OldName", "second") };
 
         var (outcome, _) = await DirectAsync(tenant, steps, planned => { planned[1].Entries++; return planned; }, [type], TimeSpan.FromSeconds(30));
 
@@ -545,7 +609,8 @@ public class PackageDataStepRunTests
     {
         const string shared = "duplicate-9f2c41";
         var (tenant, client, type) = await RunningAsync();
-        await InstallAsync(client, PackUnique("1.0.1", type, "OldName", ["Title", "OldName", "Level"]));
+        var (rule, ruleBody) = await PlanThenUpgradeAsync(client, PackUnique("1.0.1", type, "OldName", ["Title", "OldName", "Level"]));
+        rule.StatusCode.Should().Be(HttpStatusCode.OK, ruleBody.ToString());
         await SeedAsync(_callers, tenant, type, Entry("one", ("OldName", shared)), Entry("two", ("OldName", shared)));
         var next = PackUnique("1.1.0", type, "OldName", ["Title", "OldName", "Level"], Default("set-level", type, "Level", "low"));
         var token = TokenOf(await PlanTokenBodyAsync(client, next));

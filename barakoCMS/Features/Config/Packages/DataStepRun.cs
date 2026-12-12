@@ -76,6 +76,14 @@ internal static class DataStepRun
             return DataStepOutcome.Refused(refusal);
         }
 
+        // The plan checked the steps against the files. The entries are written under the type as the tenant holds it
+        // now, which is not the file's for a type the apply left as it is, so the checks are made again on that.
+        var live = await session.Query<ContentTypeDefinition>().ToListAsync(ct);
+        if (DataStepRules.CheckLive(steps, live) is { Count: > 0 } stale)
+        {
+            return new DataStepOutcome(0, 0, [.. stale.Select(e => $"{e} Nothing was applied.")]);
+        }
+
         var counted = await DataStepCounts.CountAsync(session, steps, ct);
         if (Moved(planned, counted) is { Count: > 0 } moved)
         {
@@ -189,6 +197,11 @@ internal static class DataStepRun
             return (0, $"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of. Nothing was applied.");
         }
 
+        if (Declared(definition, step.To ?? step.Field!) is not { } target)
+        {
+            return (0, $"Data step '{step.Id}': '{step.To ?? step.Field}' is not a field of '{step.Type}' as this tenant holds it now. Nothing was applied.");
+        }
+
         if (BeforeStepForTests is { } hook)
         {
             await hook(step, ct);
@@ -214,7 +227,7 @@ internal static class DataStepRun
 
             foreach (var content in batch)
             {
-                if (Rewrite(step, definition, content, by) is not { } @event)
+                if (Rewrite(step, definition, target, content, by) is not { } @event)
                 {
                     continue;
                 }
@@ -278,19 +291,19 @@ internal static class DataStepRun
     }
 
     /// <summary>The event that rewrites one entry for a step, or null when the entry needs nothing.</summary>
-    private static ContentFieldChanged? Rewrite(DataStep step, ContentTypeDefinition definition, barakoCMS.Models.Content content, Guid by)
+    private static ContentFieldChanged? Rewrite(DataStep step, ContentTypeDefinition definition, string target, barakoCMS.Models.Content content, Guid by)
     {
         var data = step.Kind == DataStepKinds.RenameField
-            ? DataStepRewrite.Rename(content.Data, step.From!, Declared(definition, step.To!))
-            : DataStepRewrite.SetDefault(content.Data, Declared(definition, step.Field!), DataStepRewrite.ValueOf(step.Value));
+            ? DataStepRewrite.Rename(content.Data, step.From!, target)
+            : DataStepRewrite.SetDefault(content.Data, target, DataStepRewrite.ValueOf(step.Value));
         return data is null
             ? null
             : new ContentFieldChanged(content.Id, step.From ?? step.Field!, data, FieldChanges.SearchText(content, definition, data), by, DateTime.UtcNow);
     }
 
-    /// <summary>The field's name as the type spells it, since a file may name it in another case and the field routes write the declared one.</summary>
-    private static string Declared(ContentTypeDefinition definition, string name) =>
-        definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))?.Name ?? name;
+    /// <summary>The field's name as the type spells it, since a file may name it in another case and the field routes write the declared one. Null for a field the type does not declare.</summary>
+    private static string? Declared(ContentTypeDefinition definition, string name) =>
+        definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))?.Name;
 
     private static string OutOfTime(DataStep step, int written) =>
         $"Data step '{step.Id}': the steps ran past {DataStep.MaxRunSeconds} seconds, after {written} entries of '{step.Type}'. Nothing was applied.";
