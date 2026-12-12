@@ -37,8 +37,14 @@ internal sealed record AggregateResult(
     /// <summary>The names of the measure columns of a run, in the order the query measures, as the rows and totals key them.</summary>
     public IReadOnlyList<string> MeasureColumns { get; init; } = [];
 
-    public static AggregateResult Refused(string reason, bool fromTenantSetting = false, bool capacity = false) =>
-        new([], new Dictionary<string, object?>(), reason, fromTenantSetting) { Capacity = capacity };
+    /// <summary>
+    /// True when the refusal is that a day the caller sent (<c>from</c> or <c>to</c>) leaves the range starting after it ends
+    /// against the other end the saved range holds. The text names no day, and says nothing the caller did not send.
+    /// </summary>
+    public bool SentDays { get; init; }
+
+    public static AggregateResult Refused(string reason, bool fromTenantSetting = false, bool capacity = false, bool sentDays = false) =>
+        new([], new Dictionary<string, object?>(), reason, fromTenantSetting) { Capacity = capacity, SentDays = sentDays };
 }
 
 /// <summary>
@@ -61,6 +67,14 @@ internal sealed partial class AggregateQuery(
     ISensitivityService sensitivity)
 {
     public const int MaxGroups = 1000;
+
+    /// <summary>
+    /// When true, a measure that follows a reference into a type the caller has no Read rule on is refused, where it is
+    /// otherwise planned to read nothing. A dashboard tile sets it, so the answer for a type the caller cannot read is a refusal
+    /// and not a figure of zero. The run route leaves it off and answers as it always has.
+    /// </summary>
+    public bool RequireReadRules { get; init; }
+
     private const int MaxFilters = 10;
     internal const int MaxMeasures = 20;
     private const int MaxGroupBy = 3;
@@ -102,7 +116,7 @@ internal sealed partial class AggregateQuery(
         }
 
         var plan = await PlanAsync(definition, user, caller, from, to, hiddenMeasures, ct);
-        if (plan.Refusal is not null) return AggregateResult.Refused(plan.Refusal, plan.FromTenantSetting);
+        if (plan.Refusal is not null) return AggregateResult.Refused(plan.Refusal, plan.FromTenantSetting, sentDays: plan.SentDays);
         if (!execute) return new AggregateResult([], new Dictionary<string, object?>(), null);
 
         try
@@ -161,6 +175,7 @@ internal sealed partial class AggregateQuery(
     {
         public string? Refusal;
         public bool FromTenantSetting;
+        public bool SentDays;
         public string ContentType = string.Empty;
         public IQueryable<Entry> Header = null!;
         public readonly List<GroupPlan> Groups = [];
@@ -328,6 +343,10 @@ internal sealed partial class AggregateQuery(
 
             var (target, targetRefusal) = await ScopeAsync(link.ReferenceType, user, caller, ct);
             if (target is null) return targetRefusal;
+            if (RequireReadRules && !await permissions.CanPerformActionAsync(user, link.ReferenceType, "read", null, ct))
+            {
+                return $"The caller has no read rule on '{link.ReferenceType}'.";
+            }
 
             via = link.Name;
             fieldScope = target;
@@ -392,7 +411,10 @@ internal sealed partial class AggregateQuery(
             (windowStart, windowEnd) = RelativeDateWindow.Resolve(relative!, today);
 
         if (windowStart is { } a && windowEnd is { } b && a > b)
+        {
+            plan.SentDays = runFrom is not null || runTo is not null;
             return "The range starts after it ends.";
+        }
 
         plan.RangeFrom = windowStart is { } s ? RelativeDateWindow.ToUtc(s.ToDateTime(TimeOnly.MinValue), zone) : null;
         plan.RangeTo = windowEnd is { } e ? RelativeDateWindow.ToUtc(e.AddDays(1).ToDateTime(TimeOnly.MinValue), zone) : null;

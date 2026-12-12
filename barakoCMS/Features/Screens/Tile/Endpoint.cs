@@ -38,10 +38,14 @@ internal sealed class Endpoint(
         var slug = Route<string>("slug") ?? string.Empty;
         var name = Route<string>("tile") ?? string.Empty;
         var screen = await session.Query<ScreenDefinition>().FirstOrDefaultAsync(s => s.Slug == slug, ct);
+
+        // Read before the tile is looked for, so a slug that is not there, a hidden dashboard and a tile that is not there
+        // each do the same reads and the time does not tell them apart.
+        var held = await reader.CallerRoleIdsAsync(User, ct);
         var tile = screen?.Kind == ScreenKinds.Dashboard
             ? screen.Tiles?.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal))
             : null;
-        if (screen is null || tile is null || !ScreenReader.IsFor(screen, await reader.CallerRoleIdsAsync(User, ct)))
+        if (screen is null || tile is null || !ScreenReader.IsFor(screen, held))
         {
             await Send.NotFoundAsync(ct);
             return;
@@ -64,10 +68,10 @@ internal sealed class Endpoint(
             return;
         }
 
-        var result = await new AggregateQuery(session, permissions, sensitivity).RunAsync(query, User, dates.From, dates.To, execute: true, ct);
+        var result = await new AggregateQuery(session, permissions, sensitivity) { RequireReadRules = true }.RunAsync(query, User, dates.From, dates.To, execute: true, ct);
         if (!result.Ok)
         {
-            await RefuseAsync(result, ct);
+            await RefuseAsync(result, tile, dates, ct);
             return;
         }
 
@@ -89,15 +93,23 @@ internal sealed class Endpoint(
         await ActingCaller.LoadAsync(session, User, ct) is { } user
         && await permissions.CanPerformActionAsync(user, query.ContentType, "read", null, ct);
 
-    private async Task RefuseAsync(AggregateResult result, CancellationToken ct)
+    private async Task RefuseAsync(AggregateResult result, ScreenTile tile, TileDates dates, CancellationToken ct)
     {
+        if (result.SentDays)
+        {
+            // A day the caller sent clashes with the other end of the saved range. The parameter is named, the day and the saved end are not.
+            AddError(dates.From is not null ? $"The parameter '{tile.From}' is later than the end of the range." : $"The parameter '{tile.To}' is earlier than the start of the range.");
+            await Send.ErrorsAsync(400, ct);
+            return;
+        }
+
         if (!result.Capacity)
         {
             await UnavailableAsync(ct);
             return;
         }
 
-        AddError(result.Refusal!);
+        AddError(TileMessages.Capacity(result.Refusal!));
         await Send.ErrorsAsync(400, ct);
     }
 

@@ -133,4 +133,49 @@ public class DashboardTileRefusalTests(IntegrationTestFixture fixture)
         exact.Json.GetProperty("truncated").GetBoolean().Should().BeFalse("exactly 100 groups is not cut");
         exactChart.Status.Should().Be(HttpStatusCode.OK, "exactly 100 groups is drawn");
     }
+
+    [Fact]
+    public async Task A_measure_that_follows_a_reference_into_a_type_the_caller_has_no_read_rule_on_is_refused_and_not_zero()
+    {
+        var tenant = await _tiles.Screens.TenantAsync();
+        var line = TestNames.Compact("line");
+        var invoice = TestNames.Compact("inv");
+        var manager = await _tiles.Screens.ManagerAsync(tenant, SystemCapabilities.ManageQueries);
+        var lineId = Guid.NewGuid();
+        await _tiles.Screens.StoreAsync(tenant,
+            new ContentTypeDefinition
+            {
+                Id = Guid.NewGuid(), Name = line, DisplayName = line,
+                Fields = [new FieldDefinition { Name = "Amount", Type = "decimal" }],
+            },
+            new ContentTypeDefinition
+            {
+                Id = Guid.NewGuid(), Name = invoice, DisplayName = invoice,
+                Fields = [new FieldDefinition { Name = "Lines", Type = "reference", ReferenceType = line, Multiple = true }],
+            },
+            new Content
+            {
+                Id = lineId, ContentType = line, Status = ContentStatus.Published,
+                Data = new Dictionary<string, object> { ["Amount"] = 10m }, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+            },
+            new Content
+            {
+                Id = Guid.NewGuid(), ContentType = invoice, Status = ContentStatus.Published,
+                Data = new Dictionary<string, object> { ["Lines"] = new List<string> { lineId.ToString() } },
+                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+            });
+        var both = await _tiles.Screens.RoleAsync(tenant, [ScreenKit.Reads(invoice), ScreenKit.Reads(line)]);
+        var invoicesOnly = await _tiles.Screens.RoleAsync(tenant, [ScreenKit.Reads(invoice)]);
+        var query = await _tiles.Kit.QueryAsync(tenant, invoice,
+            [new QueryMeasure { Fn = "sum", Field = "Amount", As = "total", Via = "Lines" }]);
+        var slug = await _tiles.SaveAsync(new TileKit.Shop(tenant, null!, manager), [both.Name, invoicesOnly.Name], [Number("billed", query)]);
+
+        var control = await FetchAsync(await _tiles.Screens.ClientAsync(tenant, both), Url(slug, "billed"));
+        var refused = await FetchAsync(await _tiles.Screens.ClientAsync(tenant, invoicesOnly), Url(slug, "billed"));
+
+        control.Status.Should().Be(HttpStatusCode.OK, control.Text);
+        Total(control.Json).Should().Be(10m, "the control: a caller who reads both types gets the figure");
+        refused.Status.Should().Be(HttpStatusCode.Forbidden, "a caller with no rule on the referenced type is refused, not given a zero");
+        refused.Text.Should().Contain(TileMessages.Unavailable).And.NotContain(line);
+    }
 }

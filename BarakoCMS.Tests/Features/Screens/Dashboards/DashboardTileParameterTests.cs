@@ -158,4 +158,26 @@ public class DashboardTileParameterTests(IntegrationTestFixture fixture)
         Total(since.Json).Should().Be(105m, "a start 80 days back and no end reaches both entries");
         Total(until.Json).Should().Be(100m, "an end 30 days back and no start reaches only the old entry");
     }
+
+    [Fact]
+    public async Task A_day_that_clashes_with_the_saved_range_is_a_400_naming_the_parameter_and_giving_no_day()
+    {
+        var shop = await _tiles.ShopAsync();
+        await _tiles.EntriesAsync(shop, Row("a", 1, "n", At(2026, 2, 1)), Row("a", 2, "n", At(2026, 3, 15)));
+        var viewer = await _tiles.ViewerAsync(shop);
+        var saved = await _tiles.QueryAsync(shop, Measures(), range: new QueryRange { Field = "Day", From = "2026-01-01", To = "2026-03-31" });
+        var slug = await _tiles.SaveAsync(shop, [viewer.Role.Name],
+            [Number("since", saved, "total", "start"), Number("until", saved, "total", bindTo: "end")], [Day("start"), Day("end")]);
+
+        var late = await TileKit.FetchAsync(viewer.Client, Url(slug, "since", "?start=2026-06-01"));
+        var early = await TileKit.FetchAsync(viewer.Client, Url(slug, "until", "?end=2025-12-01"));
+        var inside = await TileKit.FetchAsync(viewer.Client, Url(slug, "since", "?start=2026-03-10"));
+
+        inside.Status.Should().Be(HttpStatusCode.OK, "the control: a day inside the saved range runs");
+        Total(inside.Json).Should().Be(2m);
+        late.Status.Should().Be(HttpStatusCode.BadRequest, late.Text);
+        late.Text.Should().Contain("'start'").And.NotContain("2026-03-31").And.NotContain("2026-06-01");
+        early.Status.Should().Be(HttpStatusCode.BadRequest, early.Text);
+        early.Text.Should().Contain("'end'").And.NotContain("2026-01-01").And.NotContain("2025-12-01");
+    }
 }
