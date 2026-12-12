@@ -99,7 +99,7 @@ change's definition step would undo that step.
 
 A change takes the type's lock when it starts. Creating an entry, a batch, a lifecycle move, a
 collection push, updating an entry and rolling one back each take the same lock, shared, before
-they check the data, and read the type after taking it. A change that starts therefore waits for
+they check the data, and read the type after taking it (an update or rollback reads the entry again too). A change that starts therefore waits for
 the writes in flight, and a write that starts waits for the change to commit, so a write never
 checks the type's shape from before a change that has since finished. Writes do not wait on each
 other.

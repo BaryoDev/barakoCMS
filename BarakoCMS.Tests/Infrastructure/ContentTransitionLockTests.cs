@@ -95,7 +95,7 @@ public class ContentTransitionLockTests(IntegrationTestFixture factory)
     }
 
     /// <summary>An entry in the type's initial state, created by a user who is not the one that moves it.</summary>
-    private async Task<Guid> EntryAsync(string type)
+    private async Task<Guid> EntryAsync(string type, string title = "a claim")
     {
         using var scope = factory.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
@@ -103,7 +103,7 @@ public class ContentTransitionLockTests(IntegrationTestFixture factory)
             new ContentCreateRequest
             {
                 ContentType = type,
-                Data = new Dictionary<string, object> { ["Title"] = "a claim" },
+                Data = new Dictionary<string, object> { ["Title"] = title },
             },
             Guid.NewGuid(), batch: null, Ct);
         await session.SaveChangesAsync(Ct);
@@ -713,9 +713,7 @@ public class ContentTransitionLockTests(IntegrationTestFixture factory)
     {
         var type = await TypeAsync(Review());
         var id = await EntryAsync(type);
-        var client = PauseHost().CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", await factory.StoredUserTokenAsync("SuperAdmin", "Admin"));
+        var client = await PauseClientAsync();
         var gate = PauseGate.Arm();
 
         // The update stands in a hook, after the validator, with the type's lock taken.
@@ -743,6 +741,99 @@ public class ContentTransitionLockTests(IntegrationTestFixture factory)
     }
 
     private const string PausedTitle = "paused update";
+    private const string ProbeTitle = "reload probe";
+
+    /// <summary>The keys of the entry as the last probe write's hooks were given it.</summary>
+    private static volatile string[]? ExistingSeen;
+
+    /// <summary>
+    /// A write that stands queued behind a second session's exclusive lock while that session
+    /// changes the entry and commits, as a field change that finishes does. Returns the keys the
+    /// write's hooks were given for the entry.
+    /// </summary>
+    private async Task<string[]> ExistingKeysAfterAChangeWhileQueuedAsync(
+        string type, Guid id, Func<Task<HttpResponseMessage>> write)
+    {
+        ExistingSeen = null;
+        using var scope = factory.Services.CreateScope();
+        var changing = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        await FieldChanges.LockTypeAsync(changing, type, Ct);
+
+        var request = write();
+        await WaitForQueuedAsync(type);
+        request.IsCompleted.Should().BeFalse("the write is queued behind the exclusive lock");
+
+        var stored = await changing.LoadAsync<Content>(id, Ct);
+        stored!.Data["Moved"] = "kept";
+        changing.Store(stored);
+        await changing.SaveChangesAsync(Ct);
+
+        var response = await request.WaitAsync(Limit, Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        ExistingSeen.Should().NotBeNull("the hooks ran for the probe write");
+        return ExistingSeen!;
+    }
+
+    private async Task<HttpClient> PauseClientAsync()
+    {
+        var client = PauseHost().CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", await factory.StoredUserTokenAsync("SuperAdmin", "Admin"));
+        return client;
+    }
+
+    [Fact]
+    public async Task Update_reads_the_entry_again_after_taking_the_type_lock()
+    {
+        var type = await TypeAsync(Review());
+        var id = await EntryAsync(type);
+        var client = await PauseClientAsync();
+
+        var seen = await ExistingKeysAfterAChangeWhileQueuedAsync(
+            type, id, () => client.PutAsJsonAsync($"/api/contents/{id}", TitleOnly(ProbeTitle), Ct));
+
+        seen.Should().Contain("Moved", "the entry the hooks see is the one the change left, not the one loaded before the lock");
+        seen.Should().Contain("Title");
+    }
+
+    [Fact]
+    public async Task Rollback_reads_the_entry_again_after_taking_the_type_lock()
+    {
+        var type = await TypeAsync(Review());
+        var id = await EntryAsync(type, ProbeTitle);
+        var client = await PauseClientAsync();
+        var edit = await client.PutAsJsonAsync($"/api/contents/{id}", TitleOnly("edited"), Ct);
+        edit.StatusCode.Should().Be(HttpStatusCode.OK, await edit.Content.ReadAsStringAsync(Ct));
+        var original = await CreatedEventAsync(id);
+
+        var seen = await ExistingKeysAfterAChangeWhileQueuedAsync(
+            type, id, () => client.PostAsync($"/api/contents/{id}/rollback/{original}", null, Ct));
+
+        seen.Should().Contain("Moved", "the entry the hooks see is the one the change left, not the one loaded before the lock");
+        (await LoadAsync(id)).Data["Title"].ToString().Should().Be(ProbeTitle);
+    }
+
+    [Fact]
+    public async Task Two_updates_to_entries_of_one_type_run_together()
+    {
+        var type = await TypeAsync(Review());
+        var (first, second) = (await EntryAsync(type), await EntryAsync(type));
+        var client = await PauseClientAsync();
+        var gate = PauseGate.Arm();
+
+        var held = client.PutAsJsonAsync($"/api/contents/{first}", TitleOnly(PausedTitle), Ct);
+        await gate.Inside.Task.WaitAsync(Limit, Ct);
+        (await LocksAsync(type, granted: true, "ShareLock")).Should().Be(1, "the first update holds the lock shared");
+
+        // The first still holds its lock. An exclusive lock in the update would hold this one forever.
+        var other = await client.PutAsJsonAsync($"/api/contents/{second}", TitleOnly("other edit"), Ct).WaitAsync(Limit, Ct);
+        other.StatusCode.Should().Be(HttpStatusCode.OK, await other.Content.ReadAsStringAsync(Ct));
+        held.IsCompleted.Should().BeFalse("the first update is still held in its hook");
+
+        gate.Release.TrySetResult();
+        (await held.WaitAsync(Limit, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LoadAsync(second)).Data["Title"].ToString().Should().Be("other edit");
+    }
 
     private static readonly Lock PauseHostGate = new();
     private static WebApplicationFactory<Program>? _pauseHost;
@@ -787,9 +878,16 @@ public class ContentTransitionLockTests(IntegrationTestFixture factory)
 
         public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
         {
-            if (!context.IsCreate && context.Data.TryGetValue("Title", out var title) && title?.ToString() == PausedTitle)
+            if (!context.IsCreate && context.Data.TryGetValue("Title", out var title))
             {
-                await PauseGate.PassAsync(ct);
+                if (title?.ToString() == PausedTitle)
+                {
+                    await PauseGate.PassAsync(ct);
+                }
+                else if (title?.ToString() == ProbeTitle)
+                {
+                    ExistingSeen = context.Existing!.Keys.ToArray();
+                }
             }
 
             return [];
