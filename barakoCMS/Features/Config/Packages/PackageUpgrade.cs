@@ -92,7 +92,7 @@ internal sealed partial class PackageUpgrade(
     {
         var installed = loaded.Installed!;
         var notes = new List<string>(loaded.Notes);
-        var listing = DataStepPlan.Listing(to, installed.Manifest, installed.Parsed, DirectionOf(to.Stored.Version, to.Manifest.Version) == UpgradeDirections.Upgrade);
+        var listing = await ListingAsync(to, installed.Manifest, installed.Parsed, DirectionOf(to.Stored.Version, to.Manifest.Version) == UpgradeDirections.Upgrade, caller, ct);
         if (listing.Errors.Count > 0)
         {
             return Built.Fail(Answer(to.Identity, 400, new ConfigPlanResponse { Errors = listing.Errors }, null));
@@ -255,6 +255,28 @@ internal sealed partial class PackageUpgrade(
     /// Checked before anything of the tenant is read: the engine checks a section only when it plans it, and
     /// by then the tenant's documents of every section the new file names have been exported.
     /// </summary>
+    /// <summary>
+    /// The steps an upgrade lists, with what is wrong with them. Only a caller who may read the tenant's
+    /// content types has the steps checked against them, so a 400 never tells another caller about a rollup.
+    /// </summary>
+    private async Task<DataStepListing> ListingAsync(
+        UpgradeTarget to, PackageManifest installed, ParsedConfig installedParsed, bool upgrade, ConfigCaller caller, CancellationToken ct)
+    {
+        var listing = DataStepPlan.Listing(to, installed, installedParsed, upgrade);
+        return listing.Errors.Count == 0 && listing.Listed.Count > 0
+            ? listing with { Errors = await StepErrorsAsync(listing.Listed, to.Parsed, caller, ct) }
+            : listing;
+    }
+
+    /// <summary>What the tenant's own content types add to the errors of steps whose file checks passed. Nothing for a caller who may not read them.</summary>
+    public async Task<List<string>> StepErrorsAsync(IReadOnlyList<DataStep> steps, ParsedConfig parsed, ConfigCaller caller, CancellationToken ct)
+    {
+        var provider = providers.FirstOrDefault(p => p.Section == "contentTypes");
+        var mayRead = provider is not null
+            && (caller.Principal is not { } principal || await capabilities.HoldsAsync(principal, provider.ReadCapability, ct));
+        return mayRead ? await DataStepRules.CheckAsync(steps, parsed, session, ct) : [];
+    }
+
     private async Task<List<string>> MissingAsync(ParsedConfig installed, ParsedConfig incoming, ConfigCaller caller, bool write, CancellationToken ct)
     {
         var named = installed.Sections.Keys.Concat(incoming.Sections.Keys).ToHashSet(StringComparer.Ordinal);

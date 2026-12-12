@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using barakoCMS.Core;
 using barakoCMS.Core.Validation;
@@ -65,7 +66,7 @@ internal static class DataStepRules
             }
             else
             {
-                errors.AddRange(step.Kind == DataStepKinds.RenameField ? RenameErrors(step, type, all) : DefaultErrors(step, type, all));
+                errors.AddRange(Guarded(step, () => step.Kind == DataStepKinds.RenameField ? RenameErrors(step, type, all) : DefaultErrors(step, type, all)));
             }
         }
 
@@ -73,24 +74,54 @@ internal static class DataStepRules
     }
 
     /// <summary>
-    /// What the installed file says about the field a listed rename moves values from: it is not a field
-    /// the server fills, and it is Public, as the field change route requires of the field it renames.
+    /// The engine accepts a definition with a null where a list or an item belongs, and strips it later, so
+    /// the rules that walk a definition can meet one. That is an error naming the step, not a 500, and the
+    /// exception text stays out of it.
     /// </summary>
-    public static List<string> AgainstInstalled(IEnumerable<DataStep> listed, ParsedConfig installed)
+    private static List<string> Guarded(DataStep step, Func<List<string>> check)
+    {
+        try
+        {
+            return check();
+        }
+        catch (Exception e) when (e is NullReferenceException or ArgumentNullException)
+        {
+            return [$"Data step '{step.Id}': a content type of this file or of this tenant holds a null where a definition is expected, so the step cannot be checked. Correct that type first."];
+        }
+    }
+
+    /// <summary>
+    /// What the installed file says about the field a listed rename moves values from: it is not a field
+    /// the server fills, it is Public, as the field change route requires of the field it renames, and it has the shape of the field it moves to.
+    /// </summary>
+    public static List<string> AgainstInstalled(IEnumerable<DataStep> listed, ParsedConfig installed, ParsedConfig incoming)
     {
         var errors = new List<string>();
         var types = TypesOf(installed);
+        var target = TypesOf(incoming);
         foreach (var step in listed.Where(s => s.Kind == DataStepKinds.RenameField))
         {
             if (types.GetValueOrDefault(ContentTypeName.Normalize(step.Type)) is { } type && type.Fields.FieldNamed(step.From) is { } field)
             {
                 errors.AddRange(KindErrors(step, field, "in the installed file"));
                 errors.AddRange(PublicErrors(step, field, "in the installed file"));
+                errors.AddRange(SameShapeErrors(step, field, target.GetValueOrDefault(ContentTypeName.Normalize(step.Type))?.Fields.FieldNamed(step.To)));
             }
         }
 
         return errors;
     }
+
+    /// <summary>A rename keeps a value as it is, as the field rename route does, so the field it moves to has the type, the list-ness and the currency of the one it leaves. Converting is a later step.</summary>
+    private static List<string> SameShapeErrors(DataStep step, FieldDefinition from, FieldDefinition? to) =>
+        to is null || (string.Equals(FieldTypeRegistry.CanonicalName(from.Type) ?? from.Type, FieldTypeRegistry.CanonicalName(to.Type) ?? to.Type, StringComparison.OrdinalIgnoreCase)
+            && from.Multiple == to.Multiple
+            && string.Equals(from.Currency ?? string.Empty, to.Currency ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            ? []
+            : [$"Data step '{step.Id}': '{step.From}' is a {Shape(from)} in the installed file and '{step.To}' is a {Shape(to)} in this file. A rename keeps the values as they are, so the two have to match."];
+
+    private static string Shape(FieldDefinition field) =>
+        $"{field.Type}{(field.Multiple ? " list" : string.Empty)} field{(string.IsNullOrWhiteSpace(field.Currency) ? string.Empty : $" in {field.Currency}")}";
 
     /// <summary>The file's content types by normalized name, or null for one that cannot be read (the engine says why).</summary>
     private static Dictionary<string, ContentTypeDefinition?> TypesOf(ParsedConfig parsed)
@@ -181,7 +212,7 @@ internal static class DataStepRules
         named.AddRange(all.Where(h => h.Type.Lines is { } l && SameType(l.ContentType, step.Type)
                 && (Same(l.ParentField, field) || Same(l.LineAmountField, field)))
             .Select(h => $"the lines of {h.Label}"));
-        named.AddRange(all.SelectMany(h => h.Type.Fields
+        named.AddRange(all.SelectMany(h => (h.Type.Fields ?? [])
             .Where(f => f?.Rollup is { } r && SameType(r.From, step.Type)
                 && (Same(r.Via, field) || Same(r.Field, field) || Same(RollupFields.WindowFieldOf(r), field)))
             .Select(f => h.Name is null ? "a rollup of a content type this tenant holds" : $"the rollup '{h.Name}.{f.Name}'")));
@@ -194,6 +225,11 @@ internal static class DataStepRules
     private static List<string> ValueErrors(DataStep step, FieldDefinition field)
     {
         var value = step.Value;
+        if (string.IsNullOrWhiteSpace(field.Type))
+        {
+            return [$"Data step '{step.Id}': '{field.Name}' has no type, so a default for it cannot be checked."];
+        }
+
         if (field.Multiple)
         {
             return [$"Data step '{step.Id}': '{field.Name}' holds a list, and a default is one value."];
@@ -209,6 +245,11 @@ internal static class DataStepRules
             return [$"Data step '{step.Id}': the value is text of at most {DataStep.MaxValueLength} characters."];
         }
 
+        if (!IsExactNumber(value))
+        {
+            return [$"Data step '{step.Id}': the number is not one the file's hash tells apart from its neighbours. Use at most 15 digits, or write it as text."];
+        }
+
         if (!FieldTypeRegistry.IsValidValue(field.Type, value))
         {
             return [$"Data step '{step.Id}': the value is not a value of type '{field.Type}', the type of '{field.Name}'."];
@@ -219,6 +260,16 @@ internal static class DataStepRules
             ? [$"Data step '{step.Id}': the value is not one of the options of '{field.Name}'."]
             : [];
     }
+
+    /// <summary>
+    /// Whether a number is read back as written by the hash, which writes every number as a double: a default
+    /// of 9007199254740993 would share a hash with 9007199254740992, and the hash is what a reviewer binds.
+    /// </summary>
+    private static bool IsExactNumber(JsonElement value) =>
+        value.ValueKind != JsonValueKind.Number
+        || (value.TryGetDouble(out var d) && double.IsFinite(d) && Math.Abs(d) < 1e28
+            && decimal.TryParse(value.GetRawText(), NumberStyles.Float, CultureInfo.InvariantCulture, out var written)
+            && written == (decimal)d);
 
     /// <summary>The characters of a string value, or of a number or boolean as written. Null for text that is not valid Unicode.</summary>
     private static int? LengthOf(JsonElement value)

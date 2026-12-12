@@ -88,7 +88,7 @@ internal sealed partial class PackageUpgrade
             return (Answer(to.Identity, 403, new ConfigPlanResponse { Refusals = missing }, null), null);
         }
 
-        var steps = DataStepPlan.Listing(to, loaded.Installed.Manifest, loaded.Installed.Parsed, upgrade: true);
+        var steps = await ListingAsync(to, loaded.Installed.Manifest, loaded.Installed.Parsed, upgrade: true, caller, ct);
         return DataStepPlan.Refusal(steps) is (var status, var errors)
             ? (Answer(to.Identity, status, Errors(errors), null), null)
             : (null, loaded);

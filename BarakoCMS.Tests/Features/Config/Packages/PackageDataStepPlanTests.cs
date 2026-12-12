@@ -292,6 +292,87 @@ public class PackageDataStepPlanTests
     }
 
     [Fact]
+    public async Task A_step_the_installed_file_holds_is_not_checked_again_when_a_later_step_moved_its_field()
+    {
+        var (_, client) = await NewTenantAsync();
+        var type = TestNames.Compact("post");
+        await InstallAsync(client, Pack("1.0.0", type, ["Title", "Beta"], Rename("rename-alpha", type, "Alpha", "Beta")));
+        var next = Pack("1.1.0", type, ["Title", "Gamma"], Rename("rename-alpha", type, "Alpha", "Beta"), Rename("rename-beta", type, "Beta", "Gamma"));
+
+        var body = await PlanUpgradeAsync(client, next);
+
+        StepsOf(body).Should().ContainSingle("only the step the installed file does not hold is listed").Which.GetProperty("id").GetString().Should().Be("rename-beta");
+        PackageOf(body).GetProperty("dataSteps").GetInt32().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_step_the_installed_file_holds_is_not_checked_against_types_the_tenant_added_since()
+    {
+        var (tenant, client, type) = await RunningAsync(type => [Default("shared-default", type, "Level", "low")]);
+        await StoreRollupOverAsync(_callers, tenant, type, "Level");
+        var next = Pack("1.1.0", type, ["Title", "Level", "Extra"], Default("shared-default", type, "Level", "low"), Default("new-extra", type, "Extra", "x"));
+
+        var body = await PlanUpgradeAsync(client, next);
+
+        StepsOf(body).Should().ContainSingle("the rollup is not the held step's concern, it ran before the rollup existed").Which.GetProperty("id").GetString().Should().Be("new-extra");
+    }
+
+    [Fact]
+    public async Task The_same_file_again_is_the_same_after_the_tenant_added_a_rollup_over_a_field_a_step_names()
+    {
+        var (tenant, client, type) = await RunningAsync(type => [Default("shared-default", type, "Level", "low")]);
+        await StoreRollupOverAsync(_callers, tenant, type, "Level");
+        var again = Pack("1.0.0", type, ["Title", "Level"], Default("shared-default", type, "Level", "low"));
+
+        var (planned, plan) = await PackagePlanAsync(client, again);
+        var (installed, body) = await PackageInstallAsync(client, again, HashOf(again));
+
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        installed.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        PackageOf(plan).GetProperty("state").GetString().Should().Be("same");
+        PackageOf(body).GetProperty("state").GetString().Should().Be("same");
+    }
+
+    [Fact]
+    public async Task A_new_step_on_a_field_a_rollup_the_tenant_holds_reads_is_refused_for_a_caller_who_reads_content_types_and_not_named_to_one_who_does_not()
+    {
+        var (tenant, admin, type) = await RunningAsync();
+        await StoreRollupOverAsync(_callers, tenant, type, "Level");
+        var configOnly = await _callers.ClientAsync(tenant, [await _callers.RoleAsync(SystemCapabilities.ManageConfig)]);
+        var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
+
+        var (refused, refusedBody) = await PackagePlanAsync(admin, next);
+        var (upgradePlan, upgradeBody) = await PackagePlanAsync(configOnly, next);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refusedBody.ToString());
+        refusedBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Should().ContainSingle()
+            .Which.GetString().Should().Contain("'set-level'").And.Contain("a rollup of a content type this tenant holds");
+        upgradePlan.StatusCode.Should().Be(HttpStatusCode.Forbidden, upgradeBody.ToString());
+        upgradeBody.ToString().Should().NotContain("this tenant holds");
+    }
+
+    [Fact]
+    public async Task A_first_install_with_a_step_on_a_field_a_rollup_the_tenant_holds_reads_is_refused_only_for_a_caller_who_reads_content_types()
+    {
+        var (tenant, admin) = await NewTenantAsync();
+        var type = TestNames.Compact("post");
+        await StoreRollupOverAsync(_callers, tenant, type, "Level");
+        var configOnly = await _callers.ClientAsync(tenant, [await _callers.RoleAsync(SystemCapabilities.ManageConfig)]);
+        var first = Pack("1.0.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
+
+        var (refused, refusedBody) = await PackagePlanAsync(admin, first);
+        var (installRefused, installBody) = await PackageInstallAsync(admin, first, HashOf(first));
+        var (plan, planBody) = await PackagePlanAsync(configOnly, first);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refusedBody.ToString());
+        installRefused.StatusCode.Should().Be(HttpStatusCode.BadRequest, installBody.ToString());
+        installBody.GetProperty("plan").GetProperty("errors").EnumerateArray().Should().ContainSingle().Which.GetString().Should().Contain("a rollup of a content type this tenant holds");
+        (await RowAsync(_callers, tenant)).Should().BeNull();
+        plan.StatusCode.Should().NotBe(HttpStatusCode.BadRequest, planBody.ToString());
+        planBody.ToString().Should().NotContain("this tenant holds");
+    }
+
+    [Fact]
     public async Task A_downgrade_plan_lists_no_step()
     {
         var (_, client, type) = await RunningAsync();

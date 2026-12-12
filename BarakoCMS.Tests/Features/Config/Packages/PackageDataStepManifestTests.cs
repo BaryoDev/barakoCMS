@@ -356,11 +356,110 @@ public class PackageDataStepManifestTests
         var parsed = ConfigDocument.Parse(Read(Body(installed)), Known);
         var steps = PackageManifest.Parse(Read(Document(Steps(Rename("from-name", from: "Name", to: "Title"), Rename("from-hits", from: "Hits", to: "Views")))), Sections).Manifest!.DataSteps;
 
-        var errors = DataStepRules.AgainstInstalled(steps, parsed);
+        var errors = DataStepRules.AgainstInstalled(steps, parsed, ConfigDocument.Parse(Read(Body(Types)), Known));
 
-        errors.Should().HaveCount(2);
         errors.Should().Contain(e => e.Contains("'from-name'") && e.Contains("'Name' is Sensitive in the installed file"));
         errors.Should().Contain(e => e.Contains("'from-hits'") && e.Contains("'Hits' holds a token in the installed file"));
+        errors.Should().HaveCount(3, "the token field also differs in type from the field it would move to");
+    }
+
+    private static List<string> AgainstInstalled(string installedFields, string incomingFields)
+    {
+        string Doc(string fields) => Body("{\"post\":{\"displayName\":\"Post\",\"fields\":" + fields + "}}");
+        var steps = PackageManifest.Parse(Read(Document(Steps(Rename("move-it", from: "Old", to: "New")))), Sections).Manifest!.DataSteps;
+        return DataStepRules.AgainstInstalled(steps, ConfigDocument.Parse(Read(Doc(installedFields)), Known), ConfigDocument.Parse(Read(Doc(incomingFields)), Known));
+    }
+
+    private static string One(string name, string type, string extra = "") =>
+        "[{" + $"\"name\":\"{name}\",\"displayName\":\"{name}\",\"type\":\"{type}\"{extra}" + "}]";
+
+    [Fact]
+    public void A_rename_into_a_field_of_another_type_list_or_currency_than_the_one_it_leaves_is_refused()
+    {
+        var control = AgainstInstalled(One("Old", "string"), One("New", "string"));
+        var other = AgainstInstalled(One("Old", "int"), One("New", "string"));
+        var list = AgainstInstalled(One("Old", "string"), One("New", "string", ",\"multiple\":true"));
+        var currency = AgainstInstalled(One("Old", "money", ",\"currency\":\"USD\""), One("New", "money", ",\"currency\":\"EUR\""));
+
+        control.Should().BeEmpty();
+        other.Should().ContainSingle().Which.Should().Contain("'move-it'").And.Contain("'Old' is a int field").And.Contain("'New' is a string field");
+        list.Should().ContainSingle().Which.Should().Contain("string list field");
+        currency.Should().ContainSingle().Which.Should().Contain("money field in USD").And.Contain("money field in EUR");
+    }
+
+    [Fact]
+    public void A_rename_between_two_spellings_of_one_type_is_not_a_change_of_type()
+    {
+        AgainstInstalled(One("Old", "int"), One("New", "Integer")).Should().BeEmpty();
+        AgainstInstalled(One("Old", "money", ",\"currency\":\"usd\""), One("New", "money", ",\"currency\":\"USD\"")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_field_without_a_type_is_an_error_naming_the_step_and_not_an_exception()
+    {
+        const string types = """{"post":{"displayName":"Post","fields":[{"name":"Title","displayName":"Title","type":"string"},{"name":"Headline","displayName":"Headline","type":null}]}}""";
+
+        var (_, errors) = Run(Steps(Default("default-headline")), types);
+
+        errors.Should().ContainSingle().Which.Should().Contain("'default-headline'").And.Contain("'Headline' has no type");
+    }
+
+    [Theory]
+    [InlineData("""{"post":{"displayName":"Post","fields":[null,{"name":"Headline","displayName":"Headline","type":"string"}]}}""")]
+    [InlineData("""{"post":{"displayName":"Post","fields":[{"name":"Headline","displayName":"Headline","type":"string"}],"uniqueness":[{"name":"u","fields":null}]}}""")]
+    [InlineData("""{"post":{"displayName":"Post","fields":[{"name":"Headline","displayName":"Headline","type":"string"}],"lifecycle":{"transitions":[{"name":"t","requiredFields":null}]}}}""")]
+    public void A_null_where_a_list_or_an_item_of_a_definition_belongs_is_an_error_naming_the_step(string types)
+    {
+        var (_, errors) = Run(Steps(Default("default-headline")), types);
+
+        errors.Should().NotBeEmpty();
+        errors.Should().OnlyContain(e => e.Contains("'default-headline'") && e.Contains("holds a null"));
+    }
+
+    [Fact]
+    public void A_type_without_a_field_list_is_not_a_field_of_the_step_and_does_not_stop_the_other_checks()
+    {
+        const string types = """{"post":{"displayName":"Post","fields":null},"other":{"displayName":"Other","fields":[{"name":"Headline","displayName":"Headline","type":"string"}]}}""";
+
+        var (_, errors) = Run(Steps(Default("on-other", type: "other"), Default("on-post")), types);
+
+        errors.Should().ContainSingle().Which.Should().Contain("'on-post'").And.Contain("'Headline' is not a field of 'post'");
+    }
+
+    [Theory]
+    [InlineData("123456789012345", true)]
+    [InlineData("1.5", true)]
+    [InlineData("0.1", true)]
+    [InlineData("1e3", true)]
+    [InlineData("9007199254740993", false)]
+    [InlineData("1234567890123456", false)]
+    [InlineData("0.12345678901234567", false)]
+    [InlineData("1e300", false)]
+    public void A_number_default_is_one_the_hash_tells_from_its_neighbours(string number, bool accepted)
+    {
+        const string types = """{"post":{"displayName":"Post","fields":[{"name":"Amount","displayName":"Amount","type":"decimal"}]}}""";
+
+        var (_, errors) = Run(Steps(Default("set-amount", field: "Amount", value: number)), types);
+
+        if (accepted)
+        {
+            errors.Should().BeEmpty();
+        }
+        else
+        {
+            errors.Should().ContainSingle().Which.Should().Contain("'set-amount'").And.Contain("the file's hash").And.NotContain(number);
+        }
+    }
+
+    [Fact]
+    public void A_key_name_with_a_control_character_is_not_echoed_as_it_is()
+    {
+        var step = """{"id":"set-title","kind":"setDefault","type":"post","field":"Headline","value":"x","bad\u001b[31mkey":1}""";
+
+        var (manifest, errors) = Run(Steps(step));
+
+        manifest.Should().BeNull();
+        errors.Should().ContainSingle().Which.Should().Contain("bad?[31mkey").And.NotContain("\u001b");
     }
 
     [Fact]

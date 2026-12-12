@@ -9,7 +9,9 @@ internal sealed record DataStepListing(List<DataStep> Listed, List<string> Error
 /// <summary>
 /// Which data steps an upgrade would run: those the new file holds whose id the installed file does not.
 /// The installed file is the record of what already ran, so a tenant that skips a version still gets
-/// every step, and a step both files hold is not listed. A downgrade lists none.
+/// every step, and a step both files hold is not listed. A downgrade lists none. Only the steps it lists
+/// are checked against the file's types: a step the installed file holds already ran, and a later step
+/// may have renamed the field it names.
 /// </summary>
 internal static class DataStepPlan
 {
@@ -25,7 +27,7 @@ internal static class DataStepPlan
 
         var held = installed.DataSteps.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var listed = to.Manifest.DataSteps.Where(s => !held.Contains(s.Id)).ToList();
-        return new DataStepListing(listed, DataStepRules.AgainstInstalled(listed, installedParsed));
+        return new DataStepListing(listed, [.. DataStepRules.Check(listed, to.Parsed), .. DataStepRules.AgainstInstalled(listed, installedParsed, to.Parsed)]);
     }
 
     /// <summary>The status and the errors that refuse an install, or null when it lists no step and the listing has no error.</summary>

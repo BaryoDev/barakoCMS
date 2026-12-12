@@ -172,5 +172,7 @@ internal static class DataStepReader
         id.Length is >= 2 and <= DataStep.MaxIdLength
         && id.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
 
-    private static string Clip(string value) => value.Length <= 40 ? value : value[..40] + "...";
+    /// <summary>A key name of a file as an error may echo it: cut short, with a control character shown as a question mark.</summary>
+    private static string Clip(string value) =>
+        string.Concat(value.Take(40).Select(c => char.IsControl(c) ? '?' : c)) + (value.Length > 40 ? "..." : string.Empty);
 }

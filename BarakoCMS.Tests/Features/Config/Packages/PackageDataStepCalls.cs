@@ -53,6 +53,15 @@ internal static class PackageDataStepCalls
     public static Dictionary<string, object>[] Entries(int count, Func<Dictionary<string, object>> data) =>
         [.. Enumerable.Range(0, count).Select(_ => data())];
 
+    /// <summary>A content type the tenant holds, outside every package, with a rollup that sums <paramref name="field"/> of <paramref name="type"/>.</summary>
+    public static Task StoreRollupOverAsync(ConfigCallers callers, string tenant, string type, string field) =>
+        callers.StoreInTenantAsync(tenant, new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = TestNames.Compact("report"),
+            Fields = [new() { Name = "Total", Type = "int", Rollup = new() { From = type, Via = "Post", Fn = "sum", Field = field } }],
+        });
+
     public static JsonElement PackageOf(JsonElement body) => body.GetProperty("package");
 
     public static List<JsonElement> StepsOf(JsonElement body) => [.. UpgradeOf(body).GetProperty("dataSteps").EnumerateArray()];

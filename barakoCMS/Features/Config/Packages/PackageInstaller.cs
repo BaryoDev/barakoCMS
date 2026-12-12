@@ -61,6 +61,11 @@ internal sealed class PackageInstaller(
         }
 
         var identity = prepared.Identity!;
+        if (identity.State == PackageStates.None && await upgrade.StepErrorsAsync(prepared.Manifest!.DataSteps, prepared.Parsed!, caller, ct) is { Count: > 0 } tenantErrors)
+        {
+            return Refuse(400, identity, [.. tenantErrors]);
+        }
+
         if (identity.State != PackageStates.OtherVersion)
         {
             if (resolutions is { Count: > 0 })
@@ -123,6 +128,11 @@ internal sealed class PackageInstaller(
         {
             return await RecordRefusalAsync(Refuse(409, identity,
                 "upgrade is for another version of the package this tenant runs, and this tenant runs none. Install the file without upgrade."), caller, ct, ContextOf(prepared));
+        }
+
+        if (await upgrade.StepErrorsAsync(prepared.Manifest!.DataSteps, prepared.Parsed!, caller, ct) is { Count: > 0 } tenantErrors)
+        {
+            return await RecordRefusalAsync(Refuse(400, identity, [.. tenantErrors]), caller, ct, ContextOf(prepared));
         }
 
         return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
@@ -217,11 +227,6 @@ internal sealed class PackageInstaller(
             return Prepared.Refused(Refuse(400, named, [.. parsed.Errors]));
         }
 
-        if (await DataStepRules.CheckAsync(manifest.DataSteps, parsed, session, ct) is { Count: > 0 } stepErrors)
-        {
-            return Prepared.Refused(Refuse(400, named, [.. stepErrors]));
-        }
-
         var stored = await session.LoadAsync<TenantPackage>(TenantPackage.SingletonId, ct);
         var identity = new PackageIdentity
         {
@@ -231,6 +236,12 @@ internal sealed class PackageInstaller(
             State = PackageStates.Of(stored, manifest.Name, manifest.Version, hash),
             DataSteps = named.DataSteps,
         };
+
+        // The same file again was accepted once, and an upgrade checks the steps it lists once it has the installed file.
+        if (identity.State is not (PackageStates.Same or PackageStates.OtherVersion) && DataStepRules.Check(manifest.DataSteps, parsed) is { Count: > 0 } stepErrors)
+        {
+            return Prepared.Refused(Refuse(400, identity, [.. stepErrors]));
+        }
 
         return new Prepared(null, manifest, identity, stored, body, parsed, canonical);
     }
