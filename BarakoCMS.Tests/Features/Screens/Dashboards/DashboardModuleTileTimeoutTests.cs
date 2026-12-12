@@ -134,6 +134,51 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_source_is_made_in_a_scope_of_its_own_so_a_service_it_holds_is_not_disposed_with_the_request()
+    {
+        var s = await SceneAsync(T("scoped", "normal", "Shop.scoped"), T("quick", "normal", "Shop.open"));
+
+        var timedOut = await FetchAsync(s.Viewer, Url(s.Slug, "scoped"));
+        // A second request on the same host, so the first has finished and its scope is closed.
+        var next = await FetchAsync(s.Viewer, Url(s.Slug, "quick"));
+        s.Probe.Release.TrySetResult();
+        await s.Probe.ScopedDone.Task.WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        timedOut.Status.Should().Be(HttpStatusCode.BadRequest, timedOut.Text);
+        next.Status.Should().Be(HttpStatusCode.OK, next.Text);
+        s.Probe.ScopedDisposedLate.Should().BeFalse("the source's scope lasts until its task ends, and the request's scope was closed long before");
+    }
+
+    [Fact]
+    public async Task Places_held_for_callers_who_left_come_back_when_the_limit_passes_though_the_sources_never_end()
+    {
+        var s = await SceneAsync(T("held", "held"), T("other", "normal", "Shop.open"));
+        using var leaves = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var calls = Enumerable.Range(0, 4).Select(_ => s.Viewer.GetAsync(Url(s.Slug, "held"), leaves.Token)).ToList();
+        await s.Probe.FourRunning.Task.WaitAsync(Bound, TestContext.Current.CancellationToken);
+        await leaves.CancelAsync();
+        foreach (var call in calls)
+        {
+            try
+            {
+                (await call).Dispose();
+            }
+            catch (OperationCanceledException)
+            {
+                // The caller left.
+            }
+        }
+
+        // All four places of the user are held by sources that never end. This waits for one, which comes back when the limit passes.
+        var other = await FetchAsync(s.Viewer, Url(s.Slug, "other")).WaitAsync(Bound, TestContext.Current.CancellationToken);
+        var strays = _kit.Strays.Count("Shop.revenue");
+        s.Probe.Release.TrySetResult();
+
+        other.Status.Should().Be(HttpStatusCode.OK, other.Text);
+        strays.Should().Be(ScreenLimits.TileSourceStraysPerTenant, "the four runs went past the limit and are counted as strays, and no longer hold places");
+    }
+
+    [Fact]
     public async Task A_tenant_with_four_runs_still_going_is_refused_while_another_tenant_is_served()
     {
         var a = await SceneAsync(T("held", "held"), T("quick", "normal"));

@@ -42,6 +42,9 @@ public sealed class ShopProbe
     public TaskCompletionSource Watching { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public ConcurrentQueue<string> SettingKeys { get; } = new();
+    /// <summary>What a <c>Shop.scoped</c> source found after it had waited: whether the scoped service it was made with was already disposed.</summary>
+    public bool? ScopedDisposedLate { get; set; }
+    public TaskCompletionSource ScopedDone { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public string? LateError { get; set; }
     public bool LateRead { get; set; }
 
@@ -266,6 +269,30 @@ public sealed class AsyncOnlyService : IAsyncDisposable
     }
 }
 
+/// <summary>A scoped service that says whether its scope has been closed.</summary>
+public sealed class ScopedFlag : IDisposable
+{
+    public bool Disposed { get; private set; }
+
+    public void Dispose() => Disposed = true;
+}
+
+/// <summary>Takes a scoped service, ignores its token, waits for a test, then says whether that service was disposed meanwhile.</summary>
+public sealed class ScopedSource(ScopedFlag flag) : IScreenTileSource
+{
+    public IReadOnlyList<string> Validate(IReadOnlyDictionary<string, string> settings, ScreenTileShapeInfo shape) => [];
+
+    public async Task<ScreenTileData> ComputeAsync(ScreenTileContext context, CancellationToken ct)
+    {
+        var probe = ShopProbe.Of(context.Settings);
+        Interlocked.Increment(ref probe.Calls);
+        await probe.Release.Task;
+        probe.ScopedDisposedLate = flag.Disposed;
+        probe.ScopedDone.TrySetResult();
+        return new ScreenTileData([], new Dictionary<string, object?> { ["total"] = 1 }, [], ["total"]);
+    }
+}
+
 /// <summary>A source that is <see cref="IDisposable"/>, and counts the disposals.</summary>
 public sealed class DisposableSource(IQuerySession session) : IScreenTileSource, IDisposable
 {
@@ -313,7 +340,11 @@ public sealed class ShopModule : IBarakoModule
 
     public string Version => "1.0.0";
 
-    public void ConfigureServices(IServiceCollection services, IConfiguration configuration) => services.AddScoped<AsyncOnlyService>();
+    public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped<AsyncOnlyService>();
+        services.AddScoped<ScopedFlag>();
+    }
 
     public void ConfigureScreenTileSources(IModuleScreenTileSources sources)
     {
@@ -322,6 +353,7 @@ public sealed class ShopModule : IBarakoModule
         sources.Add<DisposableSource>("Shop.disposable");
         sources.Add<AsyncDisposableSource>("Shop.asyncdisposable");
         sources.Add<BrokenSource>("Shop.broken");
+        sources.Add<ScopedSource>("Shop.scoped");
     }
 }
 
