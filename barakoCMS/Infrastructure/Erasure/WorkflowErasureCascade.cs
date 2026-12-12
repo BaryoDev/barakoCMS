@@ -17,6 +17,7 @@ namespace barakoCMS.Infrastructure.Erasure;
 /// response bodies of its webhook deliveries. A baseline is a hash of the entry's data or, for a link, the
 /// start of a run, so it goes from the runs of the entry and from the runs of other entries that wait on
 /// one of its fields or links, whether they are parked on it or resumed and waiting to be called again.
+/// The time a link wait on the entry took its answer goes with them; a wait on another entry keeps its own.
 /// A run keeps the key of its wait, as it does for a field, and a wait on an erased entry is never met. Execution
 /// logs and missed triggers hold only ids and event names and are left alone.
 /// </remarks>
@@ -36,6 +37,7 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
         // mark's work as a replay guard is over.
         session.DeleteWhere<ActionLinkUse>(u => u.ContentId == contentId);
 
+        var linkKey = barakoCMS.Features.Workflows.ActionLinkWaitTrigger.KeyOf(contentId);
         var runs = await RunsOfAsync(session, contentId, ct);
         foreach (var run in runs)
         {
@@ -44,6 +46,14 @@ internal sealed class WorkflowErasureCascade : IContentErasureCascade
                 if (action.Wait is { } wait)
                 {
                     wait.Baseline = null;
+
+                    // The time a link for the erased entry was confirmed goes with the start. A wait on another
+                    // entry keeps its own: it is the floor a later wait on that entry needs, and without it that
+                    // wait could take the same answer again.
+                    if (string.Equals(wait.Key, linkKey, StringComparison.Ordinal))
+                    {
+                        wait.AnsweredAt = null;
+                    }
                 }
 
                 if (run.ContentId != contentId)

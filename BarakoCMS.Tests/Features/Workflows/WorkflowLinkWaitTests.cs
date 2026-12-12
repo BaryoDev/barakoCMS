@@ -1489,7 +1489,14 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
             await DrainAsync(run.Id);
         });
 
-        (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!.Baseline.Should().BeNull();
+        var ended = await _harness.LoadRunAsync(run.Id);
+        ended.Actions[0].Wait!.Baseline.Should().BeNull();
+        ended.Actions[0].Wait!.AnsweredAt.Should().NotBeNull("the step keeps the time of the answer it took");
+
+        var exported = JsonSerializer.SerializeToNode(ended)!.AsObject();
+        TenantExportRedactors.WorkflowRun(exported).Should().Contain("Actions.Wait.AnsweredAt");
+        exported["Actions"]![0]!["Wait"]!["AnsweredAt"].Should().BeNull("the export blanks it with the key and the start");
+        exported["Actions"]![0]!["Wait"]!["ResumedAt"].Should().NotBeNull("the end of the wait is the run's own history");
     }
 
     /// <summary>
@@ -1542,6 +1549,85 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
     /// A mark with no entry or no transition, as one stored before the columns were kept is, spends its link
     /// as it always did and never matches a wait. The gate does not read the columns.
     /// </summary>
+    /// <summary>
+    /// The time a link for the erased entry was confirmed goes with the start the erasure clears, on the entry's own
+    /// runs and on the open runs that wait on its links. A wait of the same run on another entry keeps its own, which
+    /// is the floor a later wait on that entry needs, and a run that waits only on another entry is not touched.
+    /// </summary>
+    [Fact]
+    public async Task The_erasure_of_an_entry_clears_the_answer_time_of_the_waits_on_it_and_keeps_the_others()
+    {
+        var tenant = $"era-{Guid.NewGuid():N}"[..20];
+        var type = "lnk-" + Guid.NewGuid().ToString("n")[..10];
+        var erased = Guid.NewGuid();
+        var elsewhere = Guid.NewGuid();
+        var answered = DateTimeOffset.UtcNow.AddMinutes(-30);
+
+        WorkflowActionAttempt ParkedOn(Guid on)
+        {
+            var step = WaitStep(LinkWait(Approve), due: false);
+            step.Status = AttemptStatus.Parked;
+            step.Attempts = 1;
+            step.Wait = new WorkflowWait
+            {
+                Kind = ActionLinkWaitTrigger.KindName,
+                Key = ActionLinkWaitTrigger.KeyOf(on),
+                Expect = Approve,
+                Baseline = answered.AddMinutes(1).ToString("O", CultureInfo.InvariantCulture),
+                Description = "a link to be answered",
+                Deadline = DateTimeOffset.UtcNow.AddHours(2),
+                ParkedAt = DateTimeOffset.UtcNow,
+            };
+            return step;
+        }
+
+        Task<WorkflowRun> SeedInTenantAsync(Guid entry, params WorkflowActionAttempt[] steps) =>
+            _harness.SeedRunAsync(Guid.NewGuid(), entry, steps, createdAt: answered.AddHours(-1), shape: r => r.ContentType = type, tenant: tenant);
+
+        var own = await SeedInTenantAsync(erased, Ended(erased, answered), Ended(elsewhere, answered), ParkedOn(erased));
+        var waiting = await SeedInTenantAsync(Guid.NewGuid(), Ended(erased, answered), ParkedOn(erased));
+        var bystander = await SeedInTenantAsync(Guid.NewGuid(), Ended(elsewhere, answered), ParkedOn(elsewhere));
+
+        await using (var session = _harness.Store.LightweightSession(tenant))
+        {
+            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var read = _harness.Store.QuerySession(tenant);
+        var ownAfter = (await read.LoadAsync<WorkflowRun>(own.Id, Ct))!;
+        ownAfter.Actions[0].Wait!.AnsweredAt.Should().BeNull("the wait was on the erased entry");
+        ownAfter.Actions[1].Wait!.AnsweredAt.Should().Be(answered, "the wait was on another entry");
+        ownAfter.Actions[2].Wait!.Baseline.Should().BeNull();
+        ownAfter.Actions[0].Wait!.Key.Should().Be(ActionLinkWaitTrigger.KeyOf(erased), "a run keeps the key of its wait, as the erasure does for every wait");
+        ownAfter.Actions[0].Wait!.ResumedAt.Should().NotBeNull("the end of the wait is the run's own history");
+
+        (await read.LoadAsync<WorkflowRun>(waiting.Id, Ct))!.Actions[0].Wait!.AnsweredAt.Should().BeNull("the run waits on the erased entry's links");
+        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.AnsweredAt.Should().Be(answered, "it waits on another entry");
+    }
+
+    /// <summary>A link wait of the run that ended met, with the time of the answer it took.</summary>
+    private static WorkflowActionAttempt Ended(Guid entry, DateTimeOffset answered)
+    {
+        var step = WaitStep(LinkWait(Approve));
+        step.Status = AttemptStatus.Succeeded;
+        step.Attempts = 1;
+        step.CompletedAt = answered.AddMinutes(1);
+        step.Wait = new WorkflowWait
+        {
+            Kind = ActionLinkWaitTrigger.KindName,
+            Key = ActionLinkWaitTrigger.KeyOf(entry),
+            Expect = Approve,
+            Description = "a link to be answered",
+            Deadline = answered.AddHours(1),
+            ParkedAt = answered.AddMinutes(-20),
+            ResumedBy = WorkflowResume.ConditionMet,
+            ResumedAt = answered.AddMinutes(1),
+            AnsweredAt = answered,
+        };
+        return step;
+    }
+
     [Fact]
     public async Task An_old_mark_with_no_entry_still_blocks_its_link_and_never_matches_a_wait()
     {
