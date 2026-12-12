@@ -58,6 +58,9 @@ internal static class TenantImportArchive
     public const string ManifestTooLarge = "The manifest is larger than this host reads.";
     public const string ManifestNotJson = "The manifest is not valid JSON.";
 
+    /// <summary>The token is looked at once in this many headers or names (a mask, so 4096).</summary>
+    private const ulong CancelEvery = 0xFFF;
+
     private const uint CentralHeader = 0x02014b50;
     private const uint EndOfDirectory = 0x06054b50;
     private const uint Zip64Locator = 0x07064b50;
@@ -66,19 +69,20 @@ internal static class TenantImportArchive
     /// <summary>Reads the directory and the manifest. Never throws for what the file holds.</summary>
     /// <param name="file">A seekable read only stream of the archive. Left open.</param>
     /// <param name="manifestLimit">The most bytes the manifest may take, the export's part size.</param>
-    public static TenantImportArchiveRead Read(Stream file, long manifestLimit)
+    /// <param name="ct">Checked every few thousand headers and names. A cancelled read throws <see cref="OperationCanceledException"/>.</param>
+    public static TenantImportArchiveRead Read(Stream file, long manifestLimit, CancellationToken ct = default)
     {
         try
         {
             var (directory, problem) = Locate(file);
-            problem ??= directory is { } found ? CheckDirectory(file, found) : NotAZip;
+            problem ??= directory is { } found ? CheckDirectory(file, found, ct) : NotAZip;
             if (problem is not null)
             {
                 return TenantImportArchiveRead.Refuse(problem);
             }
 
             using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
-            var names = ReadNames(zip, out problem);
+            var names = ReadNames(zip, ct, out problem);
             return problem is not null ? TenantImportArchiveRead.Refuse(problem) : ReadManifest(zip, names, manifestLimit);
         }
         catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException or ArgumentException or OverflowException or UnauthorizedAccessException)
@@ -212,7 +216,7 @@ internal static class TenantImportArchive
     /// Refuses a directory that states too many entries or is too large, then counts the real headers with a fixed buffer, so a count
     /// the end record understates is found before <see cref="ZipArchive"/> loads them. Null when the directory is what it says.
     /// </summary>
-    private static string? CheckDirectory(Stream file, DirectoryLocation directory)
+    private static string? CheckDirectory(Stream file, DirectoryLocation directory, CancellationToken ct)
     {
         if (directory.Count > TenantImportLimits.MaxEntries)
         {
@@ -264,6 +268,11 @@ internal static class TenantImportArchive
                 return TooManyEntries;
             }
 
+            if ((count & CancelEvery) == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             if (count > directory.Count)
             {
                 return DirectoryMismatch;
@@ -276,12 +285,18 @@ internal static class TenantImportArchive
     }
 
     /// <summary>The entries by name with their uncompressed sizes. <paramref name="problem"/> is set for a name that is not allowed or that repeats.</summary>
-    private static Dictionary<string, long> ReadNames(ZipArchive zip, out string? problem)
+    private static Dictionary<string, long> ReadNames(ZipArchive zip, CancellationToken ct, out string? problem)
     {
         var names = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         problem = null;
+        ulong seen = 0;
         foreach (var entry in zip.Entries)
         {
+            if ((++seen & CancelEvery) == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             if (!TenantImportEntryNames.IsAllowed(entry.FullName))
             {
                 problem = BadName;

@@ -641,6 +641,96 @@ public class TenantImportCheckTests : IAsyncLifetime
         allocated.Should().BeLessThan(50L * 1024 * 1024);
     }
 
+    /// <summary>A memory stream that counts seeks and runs a hook after each read.</summary>
+    private sealed class WatchedStream(byte[] bytes, Action<MemoryStream>? afterRead = null) : MemoryStream(bytes)
+    {
+        public int Seeks { get; private set; }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            Seeks++;
+            return base.Seek(offset, origin);
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = base.Read(buffer);
+            afterRead?.Invoke(this);
+            return read;
+        }
+    }
+
+    [Fact]
+    public void A_cancelled_token_stops_the_directory_walk_before_the_last_header()
+    {
+        const int headers = 20_000;
+        using var stream = new WatchedStream(RawZip(headers));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var act = () => TenantImportArchive.Read(stream, 50 * 1024 * 1024, cancelled.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+        stream.Seeks.Should().BeGreaterThan(0).And.BeLessThan(headers / 2, "the walk looks at the token every few thousand headers");
+    }
+
+    [Fact]
+    public void A_token_cancelled_after_the_directory_walk_stops_the_name_loop()
+    {
+        const int entries = 10_000;
+        using var built = new MemoryStream();
+        using (var zip = new ZipArchive(built, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            for (var i = 0; i < entries; i++)
+            {
+                zip.CreateEntry($"files/{i:D5}");
+            }
+        }
+
+        var bytes = built.ToArray();
+        using var cancel = new CancellationTokenSource();
+
+        // The last header is read: the walk is over, and only the name loop is left to look at the token.
+        var endOfDirectory = bytes.Length - 22;
+        using var stream = new WatchedStream(bytes, s =>
+        {
+            if (s.Position < endOfDirectory && s.Position > endOfDirectory - 20)
+            {
+                cancel.Cancel();
+            }
+        });
+
+        var act = () => TenantImportArchive.Read(stream, 50 * 1024 * 1024, cancel.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task An_archive_the_export_writes_with_65536_entries_has_ZIP64_end_records_the_check_accepts()
+    {
+        // ZipArchive in Create mode over a FileStream, as TenantExportArchive writes, adds a ZIP64 record from 65,535 entries.
+        var file = $"zip64-{Guid.NewGuid():N}.zip";
+        await using (var stream = new FileStream(Path.Combine(ImportDir, file), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
+        {
+            for (var i = 0; i < 65_536; i++)
+            {
+                zip.CreateEntry($"files/{i:D5}");
+            }
+        }
+
+        var plan = await PlanAsync(NewHandle(), file);
+
+        var refusals = Refusals(plan);
+        refusals.Should().NotBeEmpty("an archive with no manifest is refused, for that reason");
+        refusals.Should().Contain(TenantImportArchive.NoManifest);
+        refusals.Should().NotContain(new[]
+        {
+            TenantImportArchive.NotAZip, TenantImportArchive.Unreadable, TenantImportArchive.AmbiguousEnd,
+            TenantImportArchive.DirectoryMismatch, TenantImportArchive.TooManyEntries, TenantImportArchive.DirectoryTooLarge,
+        });
+    }
+
     [Fact]
     public async Task An_entry_count_the_end_record_understates_is_refused_before_the_directory_is_loaded()
     {

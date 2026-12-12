@@ -100,7 +100,7 @@ internal sealed class Endpoint(
             read = await Task.Run(() =>
             {
                 using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None);
-                return TenantImportArchive.Read(file, limits.PartMaxBytes);
+                return TenantImportArchive.Read(file, limits.PartMaxBytes, ct);
             }, ct);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
