@@ -117,6 +117,15 @@ internal static class ScreenLimits
     public const int SourceMessageLength = 300;
 
     /// <summary>The most rows a module tile source may return. A saved query makes at most this many groups too.</summary>
+    /// <summary>
+    /// How many runs of one module tile source, for one tenant, may still be going after their callers were answered before
+    /// that tenant's tiles of the source are refused until one ends.
+    /// </summary>
+    public const int TileSourceStraysPerTenant = 4;
+
+    /// <summary>The same count for the host, over all tenants, for one source. It is the hard ceiling: what leaks (a scope, a thread) is the host's.</summary>
+    public const int TileSourceStraysPerHost = 16;
+
     public const int TileSourceRows = barakoCMS.Features.Queries.Run.AggregateQuery.MaxGroups;
 
     /// <summary>The most rows one tile answers with. A table tile past it is cut and says so, and a chart past it is refused.</summary>

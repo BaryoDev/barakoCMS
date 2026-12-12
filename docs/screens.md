@@ -247,10 +247,11 @@ draws any other.
   a date range."). The source's token is cancelled then. A timeout the source raises itself (its own client or
   database) is a failure of the source, a 500 as above, and not the tile's limit.
 - **A source that ignores its token.** The fetch is answered at the limit and gives its place under the fetch caps
-  back, so a source that never ends cannot hold up other tiles or other users. The run that is still going is a
-  stray of its source. A source with 4 strays on the host is not started again: its tiles answer the 500 above at
-  once until one of them ends (the log names the source once a minute). Other sources and tiles over saved queries
-  keep working. The count is for the host, not a tenant.
+  back, so a source that never ends cannot hold up other tiles or other users. A run that is still going past the
+  limit is a stray of its source (a caller who leaves early does not make one). A tenant with 4 strays of a source is
+  not served that source: its tiles answer the 500 above at once until one of them ends, and other tenants are
+  served. When the host holds 16 strays of a source, no tenant is. The log names the source once a minute. Other
+  sources and tiles over saved queries keep working.
 - **A source that is not installed** (the module was removed or switched off) answers 403 with "This tile is not
   available to you.", as a tile the caller may not read does. A tile name the dashboard does not have, and a
   dashboard the caller is not on, stay 404. The manager view says in `problem` that the module is not installed, and

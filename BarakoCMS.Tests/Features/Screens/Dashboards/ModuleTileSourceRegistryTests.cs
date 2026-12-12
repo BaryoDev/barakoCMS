@@ -124,4 +124,41 @@ public class ModuleTileSourceRegistryTests
             .Should().BeFalse("the member has a default, so a module compiled before it keeps working");
         ModuleContract.Version.Should().Be(2, "an additive member does not move the module contract");
     }
+
+    [Fact]
+    public void A_run_that_ends_while_it_is_being_counted_never_leaves_the_count_raised()
+    {
+        var strays = new ScreenTileStrays();
+
+        for (var i = 0; i < 20000; i++)
+        {
+            var run = strays.Begin("Shop.revenue", "t1");
+            Parallel.Invoke(run.GaveUp, run.Ended);
+        }
+
+        strays.Count("Shop.revenue").Should().Be(0, "every run ended, whichever of the two came first");
+        strays.Count("Shop.revenue", "t1").Should().Be(0);
+        strays.Full("Shop.revenue", "t1").Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_tenant_is_full_at_four_and_the_host_at_sixteen_and_a_run_that_ends_frees_its_place()
+    {
+        var strays = new ScreenTileStrays();
+        var runs = Enumerable.Range(0, 4).Select(_ => strays.Begin("Shop.revenue", "a")).ToList();
+        runs.ForEach(r => r.GaveUp());
+        var others = Enumerable.Range(0, 12).Select(i => strays.Begin("Shop.revenue", "t" + i)).ToList();
+        others.ForEach(r => r.GaveUp());
+        runs[0].GaveUp();
+
+        strays.Count("Shop.revenue", "a").Should().Be(4, "a run is counted once however often it is asked");
+        strays.Full("Shop.revenue", "a").Should().BeTrue();
+        strays.Full("Shop.revenue", "b").Should().BeTrue("the host holds 16");
+        strays.Full("Shop.other", "b").Should().BeFalse("another source is not touched");
+        runs[0].Ended();
+        runs[0].GaveUp();
+        strays.Count("Shop.revenue").Should().Be(15, "a run that ended is not counted if it is asked late");
+        strays.Full("Shop.revenue", "b").Should().BeFalse();
+        strays.Full("Shop.revenue", "a").Should().BeFalse();
+    }
 }

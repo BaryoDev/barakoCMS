@@ -35,23 +35,16 @@ internal sealed partial class ModuleTileRun(
     private static partial Regex ColumnPattern();
 
     /// <summary>One run of a source: its task, and what has to be given up when the task ends, which may be long after the answer.</summary>
-    private sealed class SourceRun(string name, ScreenTileStrays strays, CancellationTokenSource cancel, IServiceScope scope, ILogger log)
+    private sealed class SourceRun(
+        string name, ScreenTileStrays.Stray stray, CancellationTokenSource cancel, CancellationTokenSource limit, IServiceScope scope, ILogger log)
     {
-        private int _state;
-
         public Task<ScreenTileData> Task { get; set; } = System.Threading.Tasks.Task.FromResult<ScreenTileData>(null!);
 
         /// <summary>True once the timeout (and not the caller leaving, or the source's own timeout) has cancelled the source's token.</summary>
         public bool TimedOut => cancel.IsCancellationRequested;
 
-        /// <summary>The caller is answered and the task is still going: it is a stray until it ends.</summary>
-        public void GaveUp()
-        {
-            if (Interlocked.CompareExchange(ref _state, 1, 0) == 0)
-            {
-                strays.Add(name);
-            }
-        }
+        /// <summary>The task is past the source's limit and still going: it is a stray until it ends. A caller that left early does not make it one.</summary>
+        public void GaveUp() => stray.GaveUp();
 
         /// <summary>Reads a late fault so it is seen, counts the stray off, and gives up the token and the scope, whatever each throws.</summary>
         public async Task EndedAsync(Task finished)
@@ -59,6 +52,7 @@ internal sealed partial class ModuleTileRun(
             _ = finished.Exception;
             try
             {
+                limit.Dispose();
                 cancel.Dispose();
                 if (scope is IAsyncDisposable async)
                 {
@@ -75,18 +69,15 @@ internal sealed partial class ModuleTileRun(
             }
             finally
             {
-                if (Interlocked.Exchange(ref _state, 2) == 1)
-                {
-                    strays.Remove(name);
-                }
+                stray.Ended();
             }
         }
     }
 
     /// <summary>
     /// Runs the tile's source for the caller. <paramref name="aborted"/> is cancelled when the caller leaves, which the source
-    /// is told through its token. The caller is answered at the timeout whether or not the source has ended; a source that has
-    /// not counts as a stray, and one with <see cref="ScreenTileStrays.PerSource"/> of them is refused until one ends.
+    /// is told through its token. The caller is answered at the timeout whether or not the source has ended; a source that is
+    /// still going past its limit counts as a stray, and a tenant or a host with too many of them is refused the source until one ends.
     /// </summary>
     public async Task<TileOutcome> RunAsync(ScreenTile tile, TileDates dates, ClaimsPrincipal caller, CancellationToken aborted)
     {
@@ -96,11 +87,11 @@ internal sealed partial class ModuleTileRun(
             return TileOutcome.Unavailable;
         }
 
-        if (strays.Full(name))
+        if (strays.Full(name, tenant.Slug))
         {
             if (strays.ShouldWarn(name))
             {
-                log.LogWarning("The tile source {Source} has {Count} runs that have not ended and is not started again until one does", name, strays.Count(name));
+                log.LogWarning("The tile source {Source} has {Count} runs that have not ended and is not started again until one does", name, strays.Count(name, tenant.Slug));
             }
 
             return TileOutcome.Failed;
@@ -114,7 +105,6 @@ internal sealed partial class ModuleTileRun(
         }
         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
         {
-            run?.GaveUp();
             throw;
         }
         catch (Exception e)
@@ -153,7 +143,9 @@ internal sealed partial class ModuleTileRun(
         cancel.CancelAfter(limits.Timeout);
         var settings = new Dictionary<string, string>(tile.Settings ?? [], StringComparer.Ordinal);
         var context = new ScreenTileContext(caller, tenant.Slug, settings, Day(dates.From), Day(dates.To));
-        var run = new SourceRun(tile.Source!, strays, cancel, scope, log);
+        var limit = new CancellationTokenSource(limits.Timeout);
+        var run = new SourceRun(tile.Source!, strays.Begin(tile.Source!, tenant.Slug), cancel, limit, scope, log);
+        limit.Token.Register(run.GaveUp);
 
         run.Task = Task.Run(async () =>
         {

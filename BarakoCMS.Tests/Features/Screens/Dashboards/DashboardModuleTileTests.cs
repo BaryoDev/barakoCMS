@@ -315,6 +315,40 @@ public class DashboardModuleTileTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task Callers_who_leave_early_from_a_source_that_stops_at_its_token_do_not_make_strays()
+    {
+        var s = await SceneAsync();
+        var slug = await SaveAsync(s, [SourceTile(s, "paid", "number", ("mode", "watch")), SourceTile(s, "fine", "number")]);
+        var changes = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        _kit.Strays.Changed += (_, count) => changes.Enqueue(count);
+
+        for (var i = 0; i < 4; i++)
+        {
+            using var leaves = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var call = s.Viewer.Client.GetAsync(Url(slug, "paid"), leaves.Token);
+            while (s.Probe.Calls < i + 1)
+            {
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            }
+
+            await leaves.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        }
+
+        while (s.Probe.Ends < 4)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        var fifth = await FetchAsync(s.Viewer.Client, Url(slug, "fine"));
+
+        changes.Should().BeEmpty("a caller who leaves early is not counted, so the count never moved");
+        fifth.Status.Should().Be(HttpStatusCode.OK, "the callers left and the source stopped at its token inside its limit, so none of the four is a stray: " + fifth.Text);
+        _kit.Strays.Count("Shop.revenue").Should().Be(0);
+    }
+
+    [Fact]
     public async Task A_tile_source_runs_as_the_caller_in_the_callers_tenant_and_no_other()
     {
         var a = await SceneAsync();

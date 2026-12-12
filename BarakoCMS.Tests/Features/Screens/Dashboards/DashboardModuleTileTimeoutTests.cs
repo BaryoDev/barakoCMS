@@ -133,6 +133,44 @@ public class DashboardModuleTileTimeoutTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task A_tenant_with_four_runs_still_going_is_refused_while_another_tenant_is_served()
+    {
+        var a = await SceneAsync(T("held", "held"), T("quick", "normal"));
+        var b = await SceneAsync(T("quick", "normal"));
+
+        await FourTimeoutsAsync(a, "held");
+        var refused = await FetchAsync(a.Viewer, Url(a.Slug, "quick"));
+        var served = await FetchAsync(b.Viewer, Url(b.Slug, "quick"));
+        a.Probe.Release.TrySetResult();
+
+        refused.Status.Should().Be(HttpStatusCode.InternalServerError, "the tenant has used its four");
+        served.Status.Should().Be(HttpStatusCode.OK, "the same source is still there for a tenant that has none going: " + served.Text);
+        b.Probe.Calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_host_with_sixteen_runs_of_a_source_still_going_refuses_every_tenant_for_it()
+    {
+        var full = new List<Scene>();
+        for (var i = 0; i < 4; i++)
+        {
+            var scene = await SceneAsync(T("held", "held"));
+            await FourTimeoutsAsync(scene, "held");
+            full.Add(scene);
+        }
+
+        var last = await SceneAsync(T("quick", "normal"), T("other", "normal", "Shop.open"));
+        var refused = await FetchAsync(last.Viewer, Url(last.Slug, "quick"));
+        var other = await FetchAsync(last.Viewer, Url(last.Slug, "other"));
+        full.ForEach(f => f.Probe.Release.TrySetResult());
+
+        _kit.Strays.Count("Shop.revenue").Should().BeLessThanOrEqualTo(16);
+        refused.Status.Should().Be(HttpStatusCode.InternalServerError, "four tenants hold sixteen, and a fifth is refused with none of its own");
+        last.Probe.Calls.Should().Be(0, "the source was not started");
+        other.Status.Should().Be(HttpStatusCode.OK, "another source is not touched");
+    }
+
+    [Fact]
     public async Task A_source_that_blocks_before_its_first_await_is_answered_within_the_timeout()
     {
         var s = await SceneAsync(T("blocked", "block"));

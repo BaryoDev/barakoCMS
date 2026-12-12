@@ -158,6 +158,7 @@ internal static class ShopAnswers
         finally
         {
             probe.Cancelled.TrySetResult();
+            Interlocked.Increment(ref probe.Ends);
         }
 
         return new ScreenTileData([], new Dictionary<string, object?> { ["total"] = 1 }, [], ["total"]);
