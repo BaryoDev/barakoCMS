@@ -569,12 +569,36 @@ public class RecomputeSkipsTests : IDisposable
     {
         var logger = new CapturingLogger();
 
-        var (_, id) = await RecordAsync(new InvalidOperationException($"Key (Email)=({KeyValue}) already exists"), logger);
+        var error = Record.Exception((Action)(() => throw new InvalidOperationException($"Key (Email)=({KeyValue}) already exists")))!;
+        var (_, id) = await RecordAsync(error, logger);
 
         var entry = logger.Entries.Should().ContainSingle().Subject;
         entry.Level.Should().Be(LogLevel.Warning);
         entry.Error.Should().BeNull();
-        entry.Text.Should().Contain(id.ToString()).And.Contain("InvalidOperationException").And.NotContain(KeyValue);
+        entry.Text.Should().Contain(id.ToString()).And.Contain("InvalidOperationException").And.Contain(" at ").And.NotContain(KeyValue);
+    }
+
+    [Fact]
+    public async Task The_failure_a_job_throws_has_no_inner_exception_and_no_message_in_its_text()
+    {
+        var seeded = await SeedAsync(3);
+        _failing.Add(seeded.Ids[1]);
+        var id = await StoreChangeAsync(seeded.Slug, seeded.Type, c =>
+        {
+            c.Kind = FieldChangeKind.Rename;
+            c.Field = "Name";
+            c.NewName = "FullName";
+            c.Total = 3;
+        });
+        var handler = new FieldChangeCommandHandler(
+            Store, _fixture.Services.GetRequiredService<IConfiguration>(), NullLogger<FieldChangeCommandHandler>.Instance);
+
+        var thrown = await Record.ExceptionAsync(() => handler.ExecuteAsync(new FieldChangeCommand { TenantId = seeded.Slug, ChangeId = id }, Ct));
+
+        thrown.Should().BeOfType<FieldChangeFailure>();
+        thrown!.Message.Should().Be("InvalidOperationException");
+        thrown.InnerException.Should().BeNull();
+        thrown.ToString().Should().Contain("InvalidOperationException").And.NotContain(Secret).And.NotContain("cannot rewrite");
     }
 
     [Fact]

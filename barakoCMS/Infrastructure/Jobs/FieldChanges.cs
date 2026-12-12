@@ -41,16 +41,17 @@ internal sealed class FieldChangeCommandHandler(
             await FieldChanges.RecordErrorAsync(store, command.TenantId, command.ChangeId, e, logger, ct);
 
             // The queue stores what is thrown as the job's error, so what it gets is the reason.
-            throw new FieldChangeFailure(FieldChanges.ErrorReason(e), e);
+            throw new FieldChangeFailure(FieldChanges.ErrorReason(e));
         }
     }
 }
 
 /// <summary>
-/// What a failed field change job throws. Its message is the reason the change stores, and the
-/// failure is its cause, so the queue's record of the job carries the reason and nothing more.
+/// What a failed field change job throws. Its message is the reason the change stores, and it has no
+/// inner exception, so the queue's record of the job and whatever logs the thrown exception carry
+/// the reason and nothing more. The failure's own stack trace is logged by <see cref="FieldChanges.RecordErrorAsync"/>.
 /// </summary>
-internal sealed class FieldChangeFailure(string reason, Exception inner) : Exception(reason, inner);
+internal sealed class FieldChangeFailure(string reason) : Exception(reason);
 
 /// <summary>
 /// A recompute could not rewrite one entry. Thrown out of a batch so its session is dropped
@@ -475,7 +476,9 @@ internal static class FieldChanges
     {
         var reason = ErrorReason(error);
         logger.LogWarning(
-            "Field change {ChangeId} in tenant {Tenant} failed: {Reason}", id, LogSafe.Value(tenant), LogSafe.Value(reason));
+            "Field change {ChangeId} in tenant {Tenant} failed: {Reason}{NewLine}{Stack}",
+            id, LogSafe.Value(tenant), LogSafe.Value(reason), Environment.NewLine,
+            barakoCMS.Infrastructure.Security.LogSafe.Text(error.StackTrace, 4000));
         await using var session = store.LightweightSession(tenant);
         if (await session.LoadAsync<FieldChange>(id, ct) is { } change)
         {
