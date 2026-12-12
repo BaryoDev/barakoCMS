@@ -105,6 +105,38 @@ public class DashboardTileRefusalTests(IntegrationTestFixture fixture)
         answer.Text.Should().NotContain(query).And.NotContain("Title");
     }
 
+    /// <summary>
+    /// A stored amount of 1e30 sums to a numeric the .NET decimal cannot hold, so reading it throws an
+    /// <see cref="OverflowException"/> inside the run. Only the run's catch turns that into a refusal about the size of the
+    /// work, and only the tile's own text adds what to do, since the run route's text does not say it.
+    /// </summary>
+    [Fact]
+    public async Task A_total_too_large_to_report_is_answered_400_with_the_text_that_says_to_narrow_it()
+    {
+        var shop = await _tiles.ShopAsync();
+        var viewer = await _tiles.ViewerAsync(shop);
+        await _tiles.EntriesAsync(shop, Row("a", 10));
+        var query = await _tiles.QueryAsync(shop, Measures());
+        var slug = await _tiles.SaveAsync(shop, [viewer.Role.Name], [Number("paid", query)]);
+        var control = await FetchAsync(viewer.Client, Url(slug, "paid"));
+        await _tiles.Screens.StoreAsync(shop.Tenant, new Content
+        {
+            Id = Guid.NewGuid(), ContentType = shop.Type.Name, Status = ContentStatus.Published,
+            Data = new Dictionary<string, object> { ["Title"] = "huge", ["Notes"] = "n", ["Amount"] = 1e30, ["Secret"] = "s", ["Day"] = DateTime.UtcNow.ToString("O") },
+            CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+        });
+
+        var answer = await FetchAsync(viewer.Client, Url(slug, "paid"));
+
+        control.Status.Should().Be(HttpStatusCode.OK, "the control: the same tile runs before the huge amount is stored: " + control.Text);
+        Total(control.Json).Should().Be(10m);
+        answer.Status.Should().Be(HttpStatusCode.BadRequest, answer.Text);
+        var errors = answer.Json.GetProperty("errors").EnumerateArray().ToList();
+        errors.Should().HaveCount(1, answer.Text);
+        errors[0].GetProperty("reason").GetString().Should().Be("A total is too large to report. Narrow it with a filter or a date range.");
+        answer.Text.Should().NotContain(query).And.NotContain("Amount").And.NotContain("1E+30");
+    }
+
     [Fact]
     public async Task A_table_tile_returns_100_rows_with_the_real_count_and_truncated_and_a_chart_over_100_groups_is_refused_with_100_in_the_message()
     {
@@ -134,13 +166,16 @@ public class DashboardTileRefusalTests(IntegrationTestFixture fixture)
         exactChart.Status.Should().Be(HttpStatusCode.OK, "exactly 100 groups is drawn");
     }
 
+    /// <summary>
+    /// The dashboard is stored as it is, not saved, since a save now refuses a role that cannot read the referenced type. A
+    /// dashboard stored before that is still answered by the route, with the fixed 403.
+    /// </summary>
     [Fact]
     public async Task A_measure_that_follows_a_reference_into_a_type_the_caller_has_no_read_rule_on_is_refused_and_not_zero()
     {
         var tenant = await _tiles.Screens.TenantAsync();
         var line = TestNames.Compact("line");
         var invoice = TestNames.Compact("inv");
-        var manager = await _tiles.Screens.ManagerAsync(tenant, SystemCapabilities.ManageQueries);
         var lineId = Guid.NewGuid();
         await _tiles.Screens.StoreAsync(tenant,
             new ContentTypeDefinition
@@ -168,7 +203,8 @@ public class DashboardTileRefusalTests(IntegrationTestFixture fixture)
         var invoicesOnly = await _tiles.Screens.RoleAsync(tenant, [ScreenKit.Reads(invoice)]);
         var query = await _tiles.Kit.QueryAsync(tenant, invoice,
             [new QueryMeasure { Fn = "sum", Field = "Amount", As = "total", Via = "Lines" }]);
-        var slug = await _tiles.SaveAsync(new TileKit.Shop(tenant, null!, manager), [both.Name, invoicesOnly.Name], [Number("billed", query)]);
+        var slug = DashboardKit.NewSlug();
+        await _tiles.Kit.StoreAsync(tenant, slug, [both.Id, invoicesOnly.Id], NumberTile("billed", query));
 
         var control = await FetchAsync(await _tiles.Screens.ClientAsync(tenant, both), Url(slug, "billed"));
         var refused = await FetchAsync(await _tiles.Screens.ClientAsync(tenant, invoicesOnly), Url(slug, "billed"));
