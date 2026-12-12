@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json;
+using barakoCMS.Core;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Services;
+using barakoCMS.Models;
 using Marten;
 
 namespace barakoCMS.Features.Config.Packages;
@@ -87,7 +89,8 @@ internal sealed partial class PackageUpgrade(
         ConfigPlanResponse Plan,
         List<string> Notes,
         SortedDictionary<string, int> Kept,
-        List<UpgradeDataStep>? DataSteps = null)
+        List<UpgradeDataStep>? DataSteps = null,
+        IReadOnlyList<DataStep>? Listed = null)
     {
         public static Built Fail(PackageRunResult failed) => new(failed, [], [], new ConfigPlanResponse(), [], []);
     }
@@ -151,7 +154,9 @@ internal sealed partial class PackageUpgrade(
 
         notes.AddRange(Notes(to, installed, run.Response, described));
         var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct);
-        return new Built(null, effective, described, run.Response, notes, kept, steps);
+        notes.AddRange(DataStepPlan.CapNotes(steps));
+        notes.AddRange(await LiveStepNotesAsync(listing.Listed, effective, caller, ct));
+        return new Built(null, effective, described, run.Response, notes, kept, steps, listing.Errors.Count == 0 ? listing.Listed : []);
     }
 
     private static UpgradeBlock BlockOf(UpgradeTarget to, string baseline, Built built) => new()
@@ -268,12 +273,31 @@ internal sealed partial class PackageUpgrade(
     }
 
     /// <summary>What the tenant's own content types add to the errors of steps whose file checks passed. Nothing for a caller who may not read them.</summary>
-    public async Task<List<string>> StepErrorsAsync(IReadOnlyList<DataStep> steps, ParsedConfig parsed, ConfigCaller caller, CancellationToken ct)
+    public async Task<List<string>> StepErrorsAsync(IReadOnlyList<DataStep> steps, ParsedConfig parsed, ConfigCaller caller, CancellationToken ct) =>
+        await MayReadTypesAsync(caller, ct) ? await DataStepRules.CheckAsync(steps, parsed, session, ct) : [];
+
+    private async Task<bool> MayReadTypesAsync(ConfigCaller caller, CancellationToken ct)
     {
         var provider = providers.FirstOrDefault(p => p.Section == "contentTypes");
-        var mayRead = provider is not null
+        return provider is not null
             && (caller.Principal is not { } principal || await capabilities.HoldsAsync(principal, provider.ReadCapability, ct));
-        return mayRead ? await DataStepRules.CheckAsync(steps, parsed, session, ct) : [];
+    }
+
+    /// <summary>
+    /// A step on a type the apply leaves as it is, the same in both files or one the tenant edited and kept, writes
+    /// under the tenant's own definition, which the file's checks never saw. A plan says so when the install of it
+    /// would be refused for that. Nothing for a caller who may not read the tenant's content types.
+    /// </summary>
+    private async Task<List<string>> LiveStepNotesAsync(
+        IReadOnlyList<DataStep> listed, Dictionary<string, IReadOnlyDictionary<string, JsonElement>> effective, ConfigCaller caller, CancellationToken ct)
+    {
+        var written = effective.TryGetValue("contentTypes", out var documents)
+            ? documents.Keys.Select(ContentTypeName.Normalize).ToHashSet(StringComparer.Ordinal)
+            : [];
+        var left = listed.Where(s => !written.Contains(ContentTypeName.Normalize(s.Type))).ToList();
+        return left.Count == 0 || !await MayReadTypesAsync(caller, ct)
+            ? []
+            : [.. DataStepRules.CheckLive(left, await session.Query<ContentTypeDefinition>().ToListAsync(ct)).Select(e => $"{e} An install of this plan is refused.")];
     }
 
     /// <summary>

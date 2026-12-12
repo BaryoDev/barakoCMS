@@ -135,7 +135,11 @@ internal sealed class PackageInstaller(
             return await RecordRefusalAsync(Refuse(400, identity, [.. tenantErrors]), caller, ct, ContextOf(prepared));
         }
 
-        return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
+        return await RunEngineAsync(prepared, caller, apply: true, async (_, inTransaction, token) =>
+        {
+            await RecordAsync(inTransaction, prepared, caller, token);
+            return [];
+        }, ct);
     }
 
     private async Task<PackageRunResult> UpgradeAsync(Prepared prepared, UpgradeOptions options, ConfigCaller caller, CancellationToken ct)
@@ -148,7 +152,7 @@ internal sealed class PackageInstaller(
 
     private async Task<PackageRunResult> RunEngineAsync(
         Prepared prepared, ConfigCaller caller, bool apply,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit, CancellationToken ct)
+        CommitHook? beforeCommit, CancellationToken ct)
     {
         if (await CheckRequirementsAsync(prepared, ct) is { } refused)
         {

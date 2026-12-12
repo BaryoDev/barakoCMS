@@ -303,14 +303,14 @@ public class PackageDataStepPlanTests
         var (badStatus, bad) = await PackagePlanAsync(client, wrongType);
 
         StepsOf(planned).Single().GetProperty("entries").GetInt32().Should().Be(1, "the control: the step was counted");
-        upgraded.StatusCode.Should().Be(HttpStatusCode.Conflict, refused.ToString());
+        upgraded.StatusCode.Should().Be(HttpStatusCode.OK, refused.ToString());
         badStatus.StatusCode.Should().Be(HttpStatusCode.BadRequest, bad.ToString());
         bad.GetProperty("plan").GetProperty("errors").GetArrayLength().Should().BeGreaterThan(0);
         planned.ToString().Should().NotContain(sentinel);
         refused.ToString().Should().NotContain(sentinel);
         bad.ToString().Should().NotContain(sentinel);
         var audit = await AuditTextAsync(_callers, tenant);
-        audit.Should().Contain("config.refused", "the control: the refusal was recorded");
+        audit.Should().Contain("package.upgraded", "the control: the upgrade ran and was recorded");
         audit.Should().NotContain(sentinel);
     }
 
