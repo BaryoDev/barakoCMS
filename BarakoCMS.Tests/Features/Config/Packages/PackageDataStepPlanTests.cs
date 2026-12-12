@@ -19,8 +19,13 @@ namespace BarakoCMS.Tests.Features.Config.Packages;
 public class PackageDataStepPlanTests
 {
     private readonly ConfigCallers _callers;
+    private readonly IntegrationTestFixture _fixture;
 
-    public PackageDataStepPlanTests(IntegrationTestFixture fixture) => _callers = new ConfigCallers(fixture);
+    public PackageDataStepPlanTests(IntegrationTestFixture fixture)
+    {
+        _fixture = fixture;
+        _callers = new ConfigCallers(fixture);
+    }
 
     private async Task<(string Tenant, HttpClient Client)> NewTenantAsync()
     {
@@ -208,9 +213,7 @@ public class PackageDataStepPlanTests
         await SeedAsync(_callers, tenant, type, Entries(3, () => new() { ["Title"] = "t" }));
         var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
         var before = await PlanUpgradeAsync(client, next);
-        var held = (await _callers.InTenantAsync(tenant, s => s.Query<Content>().Where(c => c.ContentType == type).ToListAsync(Ct)))!.First();
-        held.Data["Level"] = "high";
-        await _callers.StoreInTenantAsync(tenant, held);
+        await ReplaceOneEntryAsync(_fixture, tenant, type, new() { ["Title"] = "t", ["Level"] = "high" });
 
         var after = await PlanUpgradeAsync(client, next);
 

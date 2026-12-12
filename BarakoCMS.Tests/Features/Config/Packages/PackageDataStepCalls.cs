@@ -2,6 +2,7 @@ using System.Text.Json;
 using barakoCMS.Features.Config.Packages;
 using barakoCMS.Models;
 using Marten;
+using Microsoft.Extensions.DependencyInjection;
 using static BarakoCMS.Tests.Features.Config.ConfigCallers;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageCalls;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeCalls;
@@ -48,6 +49,17 @@ internal static class PackageDataStepCalls
         {
             Id = Guid.NewGuid(), ContentType = type, Status = ContentStatus.Published, Data = d,
         })]);
+
+    /// <summary>Deletes one entry of the type and stores another with <paramref name="data"/>, so the count stays and one entry differs. Content is versioned, so it is not edited in place.</summary>
+    public static async Task ReplaceOneEntryAsync(IntegrationTestFixture fixture, string tenant, string type, Dictionary<string, object> data)
+    {
+        var store = fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(tenant);
+        var id = (await session.Query<Content>().Where(c => c.ContentType == type).Select(c => c.Id).ToListAsync(Ct)).First();
+        session.Delete<Content>(id);
+        session.Store(new Content { Id = Guid.NewGuid(), ContentType = type, Status = ContentStatus.Published, Data = data });
+        await session.SaveChangesAsync(Ct);
+    }
 
     /// <summary>The same entry <paramref name="count"/> times, each its own document.</summary>
     public static Dictionary<string, object>[] Entries(int count, Func<Dictionary<string, object>> data) =>
