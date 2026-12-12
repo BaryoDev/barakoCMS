@@ -391,6 +391,7 @@ public class PackageDataStepManifestTests
     public void A_rename_between_two_spellings_of_one_type_is_not_a_change_of_type()
     {
         AgainstInstalled(One("Old", "int"), One("New", "Integer")).Should().BeEmpty();
+        AgainstInstalled(One("Old", "Integer"), One("New", "int")).Should().BeEmpty();
         AgainstInstalled(One("Old", "money", ",\"currency\":\"usd\""), One("New", "money", ",\"currency\":\"USD\"")).Should().BeEmpty();
     }
 
@@ -435,6 +436,7 @@ public class PackageDataStepManifestTests
     [InlineData("1234567890123456", false)]
     [InlineData("0.12345678901234567", false)]
     [InlineData("1e300", false)]
+    [InlineData("79228162514264337593543950335", false)]
     public void A_number_default_is_one_the_hash_tells_from_its_neighbours(string number, bool accepted)
     {
         const string types = """{"post":{"displayName":"Post","fields":[{"name":"Amount","displayName":"Amount","type":"decimal"}]}}""";

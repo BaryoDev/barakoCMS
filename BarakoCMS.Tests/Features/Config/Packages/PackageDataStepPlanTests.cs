@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using barakoCMS.Models;
 using FluentAssertions;
+using Marten;
 using static BarakoCMS.Tests.Features.Config.ConfigCallers;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageCalls;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageDataStepCalls;
@@ -165,18 +166,22 @@ public class PackageDataStepPlanTests
         var type = TestNames.Compact("post");
         var (tenantOne, one) = await NewTenantAsync();
         var (tenantTwo, two) = await NewTenantAsync();
-        await InstallAsync(one, Pack("1.0.0", type, ["Title", "Level"]));
-        await InstallAsync(two, Pack("1.0.0", type, ["Title", "Level"]));
-        await SeedAsync(_callers, tenantOne, type, Entries(2, () => new() { ["Title"] = "one" }));
-        await SeedAsync(_callers, tenantTwo, type, Entries(5, () => new() { ["Title"] = "two" }));
-        await SeedAsync(_callers, null, type, Entries(9, () => new() { ["Title"] = "default" }));
-        var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
+        await InstallAsync(one, Pack("1.0.0", type, ["Title", "OldName"]));
+        await InstallAsync(two, Pack("1.0.0", type, ["Title", "OldName"]));
+        await SeedAsync(_callers, tenantOne, type, Entries(2, () => new() { ["Title"] = "one", ["OldName"] = "x" }));
+        await SeedAsync(_callers, tenantTwo, type, Entries(5, () => new() { ["Title"] = "two", ["OldName"] = "x" }));
+        await SeedAsync(_callers, null, type, Entries(9, () => new() { ["Title"] = "default", ["OldName"] = "x" }));
+        var next = Pack("1.1.0", type, ["Title", "NewName", "Level"], Rename("rename-name", type, "OldName", "NewName"), Default("set-level", type, "Level", "low"));
 
-        var first = StepsOf(await PlanUpgradeAsync(one, next)).Should().ContainSingle().Subject;
-        var second = StepsOf(await PlanUpgradeAsync(two, next)).Should().ContainSingle().Subject;
+        var first = StepsOf(await PlanUpgradeAsync(one, next));
+        var second = StepsOf(await PlanUpgradeAsync(two, next));
 
-        (first.GetProperty("entries").GetInt32(), first.GetProperty("total").GetInt32()).Should().Be((2, 2));
-        (second.GetProperty("entries").GetInt32(), second.GetProperty("total").GetInt32()).Should().Be((5, 5));
+        first.Should().HaveCount(2);
+        second.Should().HaveCount(2);
+        first.Select(s => (s.GetProperty("entries").GetInt32(), s.GetProperty("skipped").GetInt32(), s.GetProperty("total").GetInt32()))
+            .Should().Equal((2, 0, 2), (2, 0, 2));
+        second.Select(s => (s.GetProperty("entries").GetInt32(), s.GetProperty("skipped").GetInt32(), s.GetProperty("total").GetInt32()))
+            .Should().Equal((5, 0, 5), (5, 0, 5));
     }
 
     [Fact]
@@ -194,6 +199,41 @@ public class PackageDataStepPlanTests
         again.Should().Be(before, "the control: nothing changed, so the token did not");
         StepsOf(after).Single().GetProperty("entries").GetInt32().Should().Be(3);
         TokenOf(after).Should().NotBe(before);
+    }
+
+    [Fact]
+    public async Task The_token_changes_when_an_entry_is_changed_so_that_the_step_would_change_one_less_and_the_total_stays()
+    {
+        var (tenant, client, type) = await RunningAsync();
+        await SeedAsync(_callers, tenant, type, Entries(3, () => new() { ["Title"] = "t" }));
+        var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-level", type, "Level", "low"));
+        var before = await PlanUpgradeAsync(client, next);
+        var held = (await _callers.InTenantAsync(tenant, s => s.Query<Content>().Where(c => c.ContentType == type).ToListAsync(Ct)))!.First();
+        held.Data["Level"] = "high";
+        await _callers.StoreInTenantAsync(tenant, held);
+
+        var after = await PlanUpgradeAsync(client, next);
+
+        (StepsOf(before).Single().GetProperty("entries").GetInt32(), StepsOf(before).Single().GetProperty("total").GetInt32()).Should().Be((3, 3));
+        (StepsOf(after).Single().GetProperty("entries").GetInt32(), StepsOf(after).Single().GetProperty("total").GetInt32()).Should().Be((2, 3));
+        TokenOf(after).Should().NotBe(TokenOf(before), "the plan a reviewer saw said 3 entries, and the tenant now has 2");
+    }
+
+    [Fact]
+    public async Task A_first_install_of_a_file_with_a_step_the_checks_refuse_is_a_400_for_a_caller_who_may_not_read_content_types()
+    {
+        var (tenant, _) = await NewTenantAsync();
+        var type = TestNames.Compact("post");
+        var configOnly = await _callers.ClientAsync(tenant, [await _callers.RoleAsync(SystemCapabilities.ManageConfig)]);
+        var bad = Pack("1.0.0", type, ["Title", "Level"], Default("set-missing", type, "Missing", "x"));
+
+        var (planned, plan) = await PackagePlanAsync(configOnly, bad);
+        var (installed, body) = await PackageInstallAsync(configOnly, bad, HashOf(bad));
+
+        planned.StatusCode.Should().Be(HttpStatusCode.BadRequest, plan.ToString());
+        installed.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("'set-missing'");
+        (await RowAsync(_callers, tenant)).Should().BeNull();
     }
 
     [Fact]
