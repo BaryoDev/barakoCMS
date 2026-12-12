@@ -980,20 +980,20 @@ public class TenantImportCheckTests : IAsyncLifetime
         }
 
         var client = await PlatformAsync();
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        var call = client.PostAsJsonAsync(string.Format(Route, NewHandle()), new { file = "pipe.zip" }, Ct);
         try
         {
-            var response = await client.PostAsJsonAsync(string.Format(Route, NewHandle()), new { file = "pipe.zip" }, limit.Token);
+            // WaitAsync gives up on its own after 10 seconds, whether or not the request ever finishes.
+            var response = await call.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             var body = await response.Content.ReadAsStringAsync(Ct);
             response.StatusCode.Should().Be(HttpStatusCode.OK, body);
             body.Should().Contain(TenantImportArchive.NotAZip);
         }
-        catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
+        catch (TimeoutException)
         {
-            // Release the reader that is waiting for a writer, then fail.
+            // Release the reader that is waiting for a writer, so the request ends, then fail.
             await using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-            Assert.Fail("The route waited on a named pipe.");
+            Assert.Fail("The route waited on a named pipe for more than 10 seconds.");
         }
     }
 
