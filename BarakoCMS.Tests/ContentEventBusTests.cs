@@ -135,6 +135,29 @@ public class ContentEventBusTests
     }
 
     [Fact]
+    public async Task An_unpublish_of_an_entry_spelled_with_capitals_reaches_a_subscriber_on_another_instance_as_identity_only()
+    {
+        var (writer, reader) = await TwoInstancesAsync();
+        var tenant = Unique("busc");
+        var type = Unique("bus_");
+        var slug = Unique("s-");
+        await SeedTypeAsync(writer, type, tenant);
+        var written = await PublishNewAsync(writer, tenant, type.ToUpperInvariant(), slug);
+        using var subscription = Subscribe(reader, tenant);
+
+        await WriteAsync(writer, tenant, async w =>
+        {
+            await w.AppendAsync(written, new ContentStatusChanged(written.Id, ContentStatus.Archived, Guid.NewGuid(), DateTime.UtcNow), default);
+            return written;
+        });
+
+        var change = await NextAsync(subscription);
+        change.EventName.Should().Be(ContentChangeEvents.Unpublished);
+        change.Id.Should().Be(written.Id);
+        change.Payload.Should().BeOfType<UnpublishedPayload>();
+    }
+
+    [Fact]
     public async Task A_change_on_another_tenant_over_the_bus_never_reaches_a_subscriber()
     {
         var (writer, reader) = await TwoInstancesAsync();
