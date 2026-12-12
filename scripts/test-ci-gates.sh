@@ -287,6 +287,11 @@ check "the error names the file and the image" pass $?
 out=$(bash "$lst" "$d/lc2" 2>/dev/null)
 printf '%s\n' "$out" | grep -x 'postgres:16' >/dev/null;                      check "the rest is still listed"             pass $?
 bash "$lst" "$d/lc3" > /dev/null 2>&1;                               check "no files at all"                      fail $?
+mkdir -p "$d/lc5/docs"
+printf 'services:\n  a:\n    image: caddy:2\n' > "$d/lc5/docker-compose.yml"
+printf '# A page\n\n```yaml file=compose.override.yml\nservices:\n  mail:\n    image: axllent/mailpit:v1.0.0@sha256:bbbb # axllent/mailpit:v1.0.0\n```\n' > "$d/lc5/docs/tutorial-night-differential.md"
+out=$(bash "$lst" "$d/lc5" 2>/dev/null)
+printf '%s\n' "$out" | grep -x 'axllent/mailpit@sha256:bbbb' >/dev/null;     check "the tutorial's pinned mail catcher is listed" pass $?
 bash "$lst" "$here/.." > /dev/null 2>&1;                             check "this repository's compose files"      pass $?
 
 echo

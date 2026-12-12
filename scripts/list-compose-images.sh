@@ -12,7 +12,9 @@
 #
 # The files it reads, which CI also uses to decide whether a change touches a pinned image:
 #   docker-compose*.yml, docker-compose*.yaml and quickstart/docker-compose*.yml|yaml,
-#   and every .yml and .yaml under k8s/.
+#   every .yml and .yaml under k8s/, and docs/tutorial-night-differential.md, whose compose block
+#   pins the mail catcher the tutorial runs. Dependabot does not read a pin inside a page, so this
+#   is what puts it under the scan.
 set -euo pipefail
 
 root=${1:-.}
@@ -22,6 +24,7 @@ for f in "$root"/docker-compose*.yml "$root"/docker-compose*.yaml \
          "$root"/quickstart/docker-compose*.yml "$root"/quickstart/docker-compose*.yaml; do
     [ -f "$f" ] && files+=("$f")
 done
+[ ! -f "$root/docs/tutorial-night-differential.md" ] || files+=("$root/docs/tutorial-night-differential.md")
 while IFS= read -r f; do files+=("$f"); done < <(find "$root/k8s" \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null | sort)
 
 [ "${#files[@]}" -gt 0 ] || { echo "::error::no compose files or manifests under $root" >&2; exit 1; }

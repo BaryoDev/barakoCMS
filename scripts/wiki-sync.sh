@@ -88,7 +88,7 @@ GROUP_ORDER=(
 
 group_of() {
   case "$1" in
-    delivering-a-client-project.md|approval-by-configuration.md|deploy-in-production.md|deploy-on-a-managed-platform.md|upgrading-to-4.0.md|configuring-email.md|your-first-module.md)
+    delivering-a-client-project.md|approval-by-configuration.md|deploy-in-production.md|deploy-on-a-managed-platform.md|upgrading-to-4.0.md|configuring-email.md|your-first-module.md|tutorial-night-differential.md)
       printf 'Start here' ;;
     blueprints.md|site-settings.md|choice-fields.md|money-fields.md|file-fields.md|field-hints-and-roles.md|uniqueness-rules.md|event-sourced-content-types.md|content-type-names.md|seo-fields.md|image-variants.md|url-redirects.md|delivery-api.md|scheduling.md|collection-syncs.md|collection-push.md)
       printf 'Content' ;;
