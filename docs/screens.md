@@ -137,8 +137,9 @@ since that view shows what is stored.
 For each tile the saved query must exist in the tenant, not be deleted, be an aggregate, and fit the kind (a
 number has no group, a chart has one, the measures it names are in the query, a bound parameter has a range
 to move). Then every role the dashboard is for must be able to run every query it names: the query is
-planned as each role, and a role with no Read rule on its content type, or one that cannot read a field the
-query groups, measures, filters or ranges on, refuses the save. The sentence names the tile and the role. One
+planned as each role, and a role with no Read rule on its content type or on a type a measure follows a
+reference into, or one that cannot read a field the query groups, measures, filters or ranges on, refuses the
+save, as the tile route would refuse that role. The sentence names the tile and the role. One
 role of two failing refuses the whole dashboard. These sentences name the query's fields, which is why a save
 needs `manage_queries`.
 

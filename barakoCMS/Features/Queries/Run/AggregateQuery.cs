@@ -71,7 +71,8 @@ internal sealed partial class AggregateQuery(
     /// <summary>
     /// When true, a measure that follows a reference into a type the caller has no Read rule on is refused, where it is
     /// otherwise planned to read nothing. A dashboard tile sets it, so the answer for a type the caller cannot read is a refusal
-    /// and not a figure of zero. The run route leaves it off and answers as it always has.
+    /// and not a figure of zero, and so does the save of a dashboard, so a save refuses what the tile would. The run route
+    /// leaves it off and answers as it always has.
     /// </summary>
     public bool RequireReadRules { get; init; }
 
@@ -345,7 +346,7 @@ internal sealed partial class AggregateQuery(
             if (target is null) return targetRefusal;
             if (RequireReadRules && !await permissions.CanPerformActionAsync(user, link.ReferenceType, "read", null, ct))
             {
-                return $"The caller has no read rule on '{link.ReferenceType}'.";
+                return $"A measure follows a reference into '{link.ReferenceType}', and there is no Read rule on it, so it reads nothing there.";
             }
 
             via = link.Name;
