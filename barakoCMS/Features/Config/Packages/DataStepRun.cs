@@ -43,6 +43,12 @@ internal static class DataStepRun
 
     public static readonly TimeSpan Budget = TimeSpan.FromSeconds(DataStep.MaxRunSeconds);
 
+    /// <summary>
+    /// Runs before each step reads its entries. A test uses it to change the tenant between two steps, since
+    /// no stored value makes the writer refuse an entry of a step that passed its checks.
+    /// </summary>
+    internal static Func<DataStep, CancellationToken, Task>? BeforeStepForTests { get; set; }
+
     /// <summary>Why a plan that rewrites this many entries cannot be installed, or null when it fits.</summary>
     public static string? OverCap(IEnumerable<UpgradeDataStep> counted)
     {
@@ -129,6 +135,11 @@ internal static class DataStepRun
             return (0, $"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of. Nothing was applied.");
         }
 
+        if (BeforeStepForTests is { } hook)
+        {
+            await hook(step, ct);
+        }
+
         var type = ContentTypeName.Normalize(step.Type);
         var written = 0;
         Guid? cursor = null;
@@ -143,6 +154,7 @@ internal static class DataStepRun
             var batch = await (cursor is { } at ? matching.Where(c => c.Id > at) : matching).OrderBy(c => c.Id).Take(BatchSize).ToListAsync(ct);
             if (batch.Count == 0)
             {
+                RecordRename(session, step, definition.Name, written, by);
                 return (written, null);
             }
 
@@ -168,6 +180,36 @@ internal static class DataStepRun
             cursor = batch[^1].Id;
             await session.SaveChangesAsync(ct);
         }
+    }
+
+    /// <summary>
+    /// A rename leaves the old name in every older version of every entry, so the type's lineage has to know it: the
+    /// history of a field masks the names it had before, and reads them from the type's completed renames. It is stored
+    /// whether or not an entry held a value, since a version written long ago may still hold the old name.
+    /// </summary>
+    private static void RecordRename(IDocumentSession session, DataStep step, string type, int rewritten, Guid by)
+    {
+        if (step.Kind != DataStepKinds.RenameField)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        session.Store(new FieldChange
+        {
+            Id = Guid.NewGuid(),
+            ContentType = type,
+            Field = step.From!,
+            Kind = FieldChangeKind.Rename,
+            NewName = step.To,
+            State = FieldChangeState.Completed,
+            Processed = rewritten,
+            Total = rewritten,
+            RequestedBy = by,
+            StartedAt = now,
+            UpdatedAt = now,
+            CompletedAt = now,
+        });
     }
 
     /// <summary>The event that rewrites one entry for a step, or null when the entry needs nothing.</summary>
