@@ -1634,7 +1634,7 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
     public async Task An_unknown_kind_is_still_refused_and_the_message_lists_the_new_kinds()
     {
         (await ErrorsAsync(WaitWorkflow(new() { ["Until"] = "Nope", ["Timeout"] = "1h" })))
-            .Should().Contain(e => e.Contains("Until must be one of") && e.Contains("EntryState") && e.Contains("EntryField"));
+            .Should().Contain(e => e.Contains("Until must be one of") && e.Contains("EntryState") && e.Contains("EntryField") && e.Contains("ActionLink"));
     }
 
     [Fact]

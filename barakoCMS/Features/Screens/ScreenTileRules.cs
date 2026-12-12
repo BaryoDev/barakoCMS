@@ -101,7 +101,8 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
             return $"The role has no Read rule on '{type.Name}', so it reads nothing there.";
         }
 
-        var planned = await new AggregateQuery(session, reading.Resolver, reading.Judge)
+        // RequireReadRules as the tile route sets it, so a role the tile would refuse is refused here and named.
+        var planned = await new AggregateQuery(session, reading.Resolver, reading.Judge) { RequireReadRules = true }
             .RunAsync(query, reading.Principal, null, null, execute: false, ct);
         return planned.Refusal is null ? null : ScreenShape.Quote(planned.Refusal, 300);
     }

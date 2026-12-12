@@ -106,6 +106,9 @@ internal static class ScreenLimits
     public const int ErrorsReported = 20;
 
     public const int TilesPerDashboard = 12;
+
+    /// <summary>The most rows one tile answers with. A table tile past it is cut and says so, and a chart past it is refused.</summary>
+    public const int TileRows = 100;
     public const int ParametersPerDashboard = barakoCMS.Modules.ModuleCatalogue.MaxScreenParameters;
     public const int SeriesPerChart = barakoCMS.Modules.ModuleCatalogue.MaxChartSeries;
 

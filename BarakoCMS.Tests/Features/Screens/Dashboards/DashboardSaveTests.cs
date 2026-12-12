@@ -430,6 +430,35 @@ public class DashboardSaveTests(IntegrationTestFixture fixture)
         refused.Text.Should().Contain($"the role '{titleOnly.Name}' cannot run the saved query").And.Contain($"'Amount' is not a field this caller may use in '{invoice.Name}'");
     }
 
+    /// <summary>The tile route refuses a role with no Read rule on the type a measure follows a reference into, so the save does too.</summary>
+    [Fact]
+    public async Task A_role_with_no_read_rule_on_the_type_a_measure_follows_a_reference_into_refuses_the_save()
+    {
+        var w = await _kit.WorldAsync();
+        var amount = Field("Amount");
+        amount.Type = "int";
+        var invoice = await _kit.Screens.TypeAsync(w.Tenant, amount);
+        var link = Field("Invoice");
+        link.Type = "reference";
+        link.ReferenceType = invoice.Name;
+        var line = await _kit.Screens.TypeAsync(w.Tenant, link);
+        var reader = await _kit.Screens.RoleAsync(w.Tenant, [Reads(line.Name), Reads(invoice.Name)]);
+        var linesOnly = await _kit.Screens.RoleAsync(w.Tenant, [Reads(line.Name)]);
+        var via = await _kit.QueryAsync(w.Tenant, line.Name, [new QueryMeasure { Fn = "sum", Field = "Amount", Via = "Invoice", As = "total" }]);
+
+        var control = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [reader.Name], [Number("paid", via)]));
+        var refused = await TrySaveAsync(w.Manager, Dashboard(NewSlug(), [linesOnly.Name], [Number("paid", via)]));
+
+        control.Status.Should().Be(HttpStatusCode.OK, "a role with a Read rule on both types runs the query: " + control.Text);
+        refused.Status.Should().Be(HttpStatusCode.BadRequest, refused.Text);
+        var errors = JsonDocument.Parse(refused.Text).RootElement.GetProperty("errors").EnumerateArray().ToList();
+        errors.Should().HaveCount(1, refused.Text);
+        errors[0].GetProperty("name").GetString().Should().Be("tiles");
+        errors[0].GetProperty("reason").GetString().Should().Be(
+            $"Tile 'paid': the role '{linesOnly.Name}' cannot run the saved query. "
+            + $"A measure follows a reference into '{invoice.Name}', and there is no Read rule on it, so it reads nothing there.");
+    }
+
     /// <summary>
     /// Sends a screen as raw JSON, with one member put into the body or the query string as the text given, or as a form
     /// with the member as one more field. A null value sends the same body or form without the member.

@@ -769,6 +769,8 @@ placeholders are shown as written.
 Links are built from configured bases only, never from a request, and carry no token. The approver
 signs in, and the transition's own permission and conditions decide whether it runs.
 
+A workflow can wait for the person to use a `links.action` link: a `Wait` step with `Until` set to `ActionLink` and `Transition` set to the transition's name parks the run until the link is confirmed, and `OnTimeout` handles a link that never is. See [Waiting for a link](workflow-runs.md#waiting-for-a-link).
+
 | Placeholder | Base |
 | :--- | :--- |
 | `links.console`, `links.edit`, `links.transition` | `App:ConsoleUrl`, the console's URL |
