@@ -63,7 +63,7 @@ internal sealed class Endpoint(
 
         if (tile.Source is not null)
         {
-            await SendOutcomeAsync(await moduleRun.RunAsync(tile, dates, User, ct), ct);
+            await SendOutcomeAsync(await moduleRun.RunAsync(tile, dates, User, TileHold.From(HttpContext), ct), ct);
             return;
         }
 

@@ -246,12 +246,13 @@ draws any other.
   30 seconds is a 400 as for a query that does ("The tile took longer than 30 seconds. Narrow it with a filter or
   a date range."). The source's token is cancelled then. A timeout the source raises itself (its own client or
   database) is a failure of the source, a 500 as above, and not the tile's limit.
-- **A source that ignores its token.** The fetch is answered at the limit and gives its place under the fetch caps
-  back, so a source that never ends cannot hold up other tiles or other users. A run that is still going past the
-  limit is a stray of its source (a caller who leaves early does not make one). A tenant with 4 strays of a source is
-  not served that source: its tiles answer the 500 above at once until one of them ends, and other tenants are
-  served. When the host holds 16 strays of a source, no tenant is. The log names the source once a minute. Other
-  sources and tiles over saved queries keep working.
+- **A source that ignores its token.** The fetch keeps its place under the fetch caps until the source ends or its
+  limit passes, whichever comes first, even when the caller leaves, so leaving and fetching again does not start more
+  runs than the caps allow. After the limit the place goes back, so a source that never ends cannot hold up other
+  tiles or other users, and a run still going is a stray of its source. A tenant with 4 strays of a source is not
+  served that source: its tiles answer the 500 above at once until one of them ends, and other tenants are served.
+  When the host holds 16 strays of a source, no tenant is. The log names the source once a minute. Other sources and
+  tiles over saved queries keep working.
 - **A source that is not installed** (the module was removed or switched off) answers 403 with "This tile is not
   available to you.", as a tile the caller may not read does. A tile name the dashboard does not have, and a
   dashboard the caller is not on, stay 404. The manager view says in `problem` that the module is not installed, and

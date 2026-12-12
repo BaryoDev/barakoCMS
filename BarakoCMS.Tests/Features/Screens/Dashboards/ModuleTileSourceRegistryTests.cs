@@ -142,6 +142,33 @@ public class ModuleTileSourceRegistryTests
     }
 
     [Fact]
+    public void A_run_counts_once_and_off_once_whichever_of_giving_up_and_ending_comes_first()
+    {
+        var strays = new ScreenTileStrays();
+
+        var counted = strays.Begin("Shop.revenue", "t1");
+        counted.GaveUp();
+        strays.Count("Shop.revenue").Should().Be(1);
+        counted.Ended();
+        strays.Count("Shop.revenue").Should().Be(0, "given up, then ended");
+        counted.Ended();
+        strays.Count("Shop.revenue").Should().Be(0, "ending twice counts off once");
+
+        var early = strays.Begin("Shop.revenue", "t1");
+        early.Ended();
+        early.GaveUp();
+        strays.Count("Shop.revenue").Should().Be(0, "ended, then asked to give up: never counted");
+        strays.Count("Shop.revenue", "t1").Should().Be(0);
+
+        var again = strays.Begin("Shop.revenue", "t1");
+        again.GaveUp();
+        again.GaveUp();
+        strays.Count("Shop.revenue").Should().Be(1, "counted once however often it is asked");
+        again.Ended();
+        strays.Count("Shop.revenue").Should().Be(0);
+    }
+
+    [Fact]
     public void A_tenant_is_full_at_four_and_the_host_at_sixteen_and_a_run_that_ends_frees_its_place()
     {
         var strays = new ScreenTileStrays();

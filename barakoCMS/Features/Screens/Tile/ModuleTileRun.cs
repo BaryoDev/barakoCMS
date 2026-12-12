@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.RegularExpressions;
 using barakoCMS.Features.Queries.Run;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Modules;
 
 namespace barakoCMS.Features.Screens.Tile;
@@ -38,6 +39,18 @@ internal sealed partial class ModuleTileRun(
     private sealed class SourceRun(
         string name, ScreenTileStrays.Stray stray, CancellationTokenSource cancel, CancellationTokenSource limit, IServiceScope scope, ILogger log)
     {
+        private readonly TaskCompletionSource _placeFree = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Done when the source has ended or its limit has passed, whichever comes first: the fetch's place under the cap is held until then.</summary>
+        public Task PlaceFree => _placeFree.Task;
+
+        /// <summary>The source's limit has passed: the run is a stray if it is still going, and no longer holds a place.</summary>
+        public void PastLimit()
+        {
+            GaveUp();
+            _placeFree.TrySetResult();
+        }
+
         public Task<ScreenTileData> Task { get; set; } = System.Threading.Tasks.Task.FromResult<ScreenTileData>(null!);
 
         /// <summary>True once the timeout (and not the caller leaving, or the source's own timeout) has cancelled the source's token.</summary>
@@ -50,6 +63,7 @@ internal sealed partial class ModuleTileRun(
         public async Task EndedAsync(Task finished)
         {
             _ = finished.Exception;
+            _placeFree.TrySetResult();
             try
             {
                 limit.Dispose();
@@ -79,7 +93,7 @@ internal sealed partial class ModuleTileRun(
     /// is told through its token. The caller is answered at the timeout whether or not the source has ended; a source that is
     /// still going past its limit counts as a stray, and a tenant or a host with too many of them is refused the source until one ends.
     /// </summary>
-    public async Task<TileOutcome> RunAsync(ScreenTile tile, TileDates dates, ClaimsPrincipal caller, CancellationToken aborted)
+    public async Task<TileOutcome> RunAsync(ScreenTile tile, TileDates dates, ClaimsPrincipal caller, TileHold hold, CancellationToken aborted)
     {
         var name = tile.Source!;
         if (dates.Broken || !sources.IsInstalled(name))
@@ -101,6 +115,7 @@ internal sealed partial class ModuleTileRun(
         try
         {
             run = Start(tile, dates, caller, aborted);
+            hold.Hold(run.PlaceFree);
             return Answer(tile, await run.Task.WaitAsync(limits.Timeout, aborted));
         }
         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
@@ -122,7 +137,7 @@ internal sealed partial class ModuleTileRun(
     {
         if (run is not null && ((e is TimeoutException && (run.TimedOut || !run.Task.IsCompleted)) || (e is OperationCanceledException && run.TimedOut)))
         {
-            run.GaveUp();
+            run.PastLimit();
             return TileOutcome.Capacity($"The tile took longer than {Math.Ceiling(limits.Timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture)} seconds.");
         }
 
@@ -145,7 +160,7 @@ internal sealed partial class ModuleTileRun(
         var context = new ScreenTileContext(caller, tenant.Slug, settings, Day(dates.From), Day(dates.To));
         var limit = new CancellationTokenSource(limits.Timeout);
         var run = new SourceRun(tile.Source!, strays.Begin(tile.Source!, tenant.Slug), cancel, limit, scope, log);
-        limit.Token.Register(run.GaveUp);
+        limit.Token.Register(run.PastLimit);
 
         run.Task = Task.Run(async () =>
         {

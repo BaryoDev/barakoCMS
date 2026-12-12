@@ -14,6 +14,48 @@ public class DashboardModuleTileConcurrencyTests(IntegrationTestFixture fixture)
     private readonly ModuleTileKit _kit = new(fixture);
 
     [Fact]
+    public async Task A_caller_who_leaves_keeps_the_place_until_the_source_ends_so_leaving_and_fetching_again_cannot_pile_up_runs()
+    {
+        var shop = await _kit.Tiles.ShopAsync();
+        var probe = ShopProbe.New(out var key);
+        var manager = await _kit.ManagerAsync(shop);
+        var viewer = await _kit.ViewerAsync(shop);
+        var slug = NewSlug();
+        var saved = await TrySaveAsync(manager, Dashboard(slug, [viewer.Role.Name],
+        [
+            ModuleTileKit.Tile("gated", "number", "Shop.revenue", ModuleTileKit.SourceSettings(probe, key, ("mode", "gate"))),
+            ModuleTileKit.Tile("quick", "number", "Shop.open", ModuleTileKit.SourceSettings(probe, key)),
+        ]));
+        saved.Status.Should().Be(HttpStatusCode.OK, saved.Text);
+
+        for (var round = 0; round < 3; round++)
+        {
+            using var leaves = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var calls = Enumerable.Range(0, 16).Select(_ => viewer.Client.GetAsync(Url(slug, "gated"), leaves.Token)).ToList();
+            if (round == 0)
+            {
+                await probe.FourRunning.Task.WaitAsync(Bound, TestContext.Current.CancellationToken);
+            }
+
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            await leaves.CancelAsync();
+            foreach (var call in calls)
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+            }
+        }
+
+        var startedWhileHeld = probe.Calls;
+        var maxWhileHeld = probe.MaxRunning;
+        probe.Release.TrySetResult();
+        var after = await FetchAsync(viewer.Client, Url(slug, "quick")).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        startedWhileHeld.Should().Be(4, "the four places stayed held by the running source after their callers left, so none of the 44 later fetches started it");
+        maxWhileHeld.Should().Be(4);
+        after.Status.Should().Be(HttpStatusCode.OK, "the places came back when the source ended: " + after.Text);
+    }
+
+    [Fact]
     public async Task At_most_four_source_fetches_of_one_user_run_at_once_twelve_wait_and_the_next_is_a_429()
     {
         var shop = await _kit.Tiles.ShopAsync();
