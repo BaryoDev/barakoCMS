@@ -101,9 +101,14 @@ internal static class CoreTenantImportPolicies
     /// <summary>The reason the file bytes of an archive are not imported by this version.</summary>
     public static string FilesNotImported => NotYet;
 
-    /// <summary>True for a source the core owns: a core document, or a table that is no document.</summary>
+    /// <summary>
+    /// True for a source the core owns: a table that is no document, or a document of the host or of the abstractions
+    /// assembly, where the core's own models (content, roles, settings) live. A module's document is in neither.
+    /// </summary>
     public static bool IsCore(TenantRowSource source) =>
-        source.DocumentType is null || source.DocumentType.Assembly == typeof(CoreTenantImportPolicies).Assembly;
+        source.DocumentType is null
+        || source.DocumentType.Assembly == typeof(CoreTenantImportPolicies).Assembly
+        || source.DocumentType.Assembly == typeof(Models.Content).Assembly;
 
     /// <summary>
     /// What this host does with a source, from its own tables and never from the archive. A source the export leaves out

@@ -635,7 +635,7 @@ public class TenantImportCheckTests : IAsyncLifetime
         // The read itself, on this thread, so its allocations are the ones counted.
         await using var stream = new FileStream(Path.Combine(ImportDir, file), FileMode.Open, FileAccess.Read, FileShare.Read);
         var allocated = GC.GetAllocatedBytesForCurrentThread();
-        var read = TenantImportArchive.Read(stream, 50 * 1024 * 1024);
+        var read = TenantImportArchive.Read(stream, 50 * 1024 * 1024, Ct);
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         read.Refusals.Should().ContainSingle().Which.Should().Be(TenantImportArchive.TooManyEntries);
         allocated.Should().BeLessThan(50L * 1024 * 1024);
@@ -778,7 +778,7 @@ public class TenantImportCheckTests : IAsyncLifetime
 
         await using var stream = new FileStream(Path.Combine(ImportDir, file), FileMode.Open, FileAccess.Read, FileShare.Read);
         var allocated = GC.GetAllocatedBytesForCurrentThread();
-        var read = TenantImportArchive.Read(stream, 50 * 1024 * 1024);
+        var read = TenantImportArchive.Read(stream, 50 * 1024 * 1024, Ct);
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         read.Refusals.Should().ContainSingle().Which.Should().Be(TenantImportArchive.DirectoryMismatch);
         allocated.Should().BeLessThan(50L * 1024 * 1024);

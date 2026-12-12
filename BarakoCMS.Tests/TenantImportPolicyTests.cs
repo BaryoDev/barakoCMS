@@ -34,6 +34,20 @@ public class TenantImportPolicyTests
         inventory.ExportPolicyOf(source) is { Mode: not TenantExportMode.Exclude };
 
     [Fact]
+    public void A_document_of_the_abstractions_assembly_is_core_and_a_module_document_is_not()
+    {
+        var inventory = TenantDocumentInventoryTests.ScannedInventory();
+
+        var core = inventory.Sources.Where(s => s.DocumentType?.Assembly == typeof(Content).Assembly).ToList();
+        var modules = inventory.Sources.Where(s => s.DocumentType is { } t && t.Namespace!.StartsWith("BarakoCMS.", StringComparison.Ordinal)).ToList();
+
+        core.Should().Contain(s => s.DocumentType == typeof(Content));
+        core.Should().OnlyContain(s => CoreTenantImportPolicies.IsCore(s));
+        modules.Should().NotBeEmpty();
+        modules.Should().OnlyContain(s => !CoreTenantImportPolicies.IsCore(s));
+    }
+
+    [Fact]
     public void Every_core_source_the_export_writes_has_an_import_decision_and_every_decision_names_a_source()
     {
         var inventory = TenantDocumentInventoryTests.ScannedInventory();
