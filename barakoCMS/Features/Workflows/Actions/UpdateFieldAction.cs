@@ -94,6 +94,28 @@ internal class UpdateFieldAction : IWorkflowAction
         RunAsync(context.Parameters, context.Content, context.RunAs, ct);
 
     /// <summary>
+    /// Takes the type's lock, shared, then loads the entry the write is made from. Null when there is
+    /// no such entry.
+    /// </summary>
+    /// <remarks>
+    /// The entry names its type, so it is read once to learn which lock to take. The copy this
+    /// returns is read after the lock: a field change that finished while the lock was awaited has
+    /// rewritten the entry, and the first copy holds its old shape. The lock is held until the save
+    /// below, so it covers the type's definition, the save rules and the append, and a change that
+    /// starts waits for this write. It comes before any hook runs, as it does for an entry update.
+    /// </remarks>
+    private async Task<barakoCMS.Models.Content?> LockAndLoadAsync(Guid targetId, CancellationToken ct)
+    {
+        if (await _session.LoadAsync<barakoCMS.Models.Content>(targetId, ct) is not { } named)
+        {
+            return null;
+        }
+
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(_session, named.ContentType, ct);
+        return await _session.LoadAsync<barakoCMS.Models.Content>(targetId, ct);
+    }
+
+    /// <summary>
     /// The refusal for a field that is a token, or a numbered field written with a different value,
     /// or null. Both are permanent: the same field and value fail on every retry.
     /// </summary>
@@ -179,7 +201,7 @@ internal class UpdateFieldAction : IWorkflowAction
             // claiming the lease; if this node then runs past that lease, another node can claim,
             // run and commit before this call gets far enough to check anything, and only a load
             // taken now can see that commit.
-            targetContent = await _session.LoadAsync<barakoCMS.Models.Content>(targetId, ct);
+            targetContent = await LockAndLoadAsync(targetId, ct);
 
             if (targetContent is not null
                 && parameters.TryGetValue("IdempotencyKey", out var rawKey)
