@@ -38,6 +38,75 @@ public class RequestLogMaskSourceTests
         }
     }
 
+    /// <summary>
+    /// The source with its comments removed, so a call that is commented out is not found. String and character
+    /// literals are skipped over, so a <c>//</c> inside a URL string does not start a comment.
+    /// </summary>
+    private static string WithoutComments(string source)
+    {
+        var text = new System.Text.StringBuilder(source.Length);
+        for (var i = 0; i < source.Length; i++)
+        {
+            var c = source[i];
+            if (c == '/' && i + 1 < source.Length && source[i + 1] == '/')
+            {
+                while (i < source.Length && source[i] != '\n')
+                {
+                    i++;
+                }
+
+                text.Append('\n');
+            }
+            else if (c == '/' && i + 1 < source.Length && source[i + 1] == '*')
+            {
+                var close = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = close < 0 ? source.Length : close + 1;
+                text.Append(' ');
+            }
+            else if (c is '"' or '\'')
+            {
+                var verbatim = c == '"' && i > 0 && source[i - 1] == '@';
+                text.Append(c);
+                for (i++; i < source.Length && source[i] != c; i++)
+                {
+                    text.Append(source[i]);
+                    if (source[i] == '\\' && !verbatim && i + 1 < source.Length)
+                    {
+                        text.Append(source[++i]);
+                    }
+                }
+
+                if (i < source.Length)
+                {
+                    text.Append(c);
+                }
+            }
+            else
+            {
+                text.Append(c);
+            }
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>Each logger setup in a source whose own statement does not call the mask.</summary>
+    private static List<string> BareSetups(string source, out int found)
+    {
+        var bare = new List<string>();
+        found = 0;
+        foreach (var setup in Setups(WithoutComments(source)))
+        {
+            found++;
+            if (!setup.Contains(Call, StringComparison.Ordinal))
+            {
+                bare.Add(setup.Split('\n')[0].Trim());
+            }
+        }
+
+        return bare;
+    }
+
     /// <summary>The text of each logger setup in a file: from the marker to the end of its statement.</summary>
     private static IEnumerable<string> Setups(string text)
     {
@@ -78,14 +147,8 @@ public class RequestLogMaskSourceTests
         foreach (var program in HostPrograms())
         {
             var relative = Path.GetRelativePath(RepoPaths.Root, program).Replace('\\', '/');
-            foreach (var setup in Setups(File.ReadAllText(program)))
-            {
-                setups[relative] = setups.GetValueOrDefault(relative) + 1;
-                if (!setup.Contains(Call, StringComparison.Ordinal))
-                {
-                    bare.Add(relative + ": " + setup.Split('\n')[0].Trim());
-                }
-            }
+            bare.AddRange(BareSetups(File.ReadAllText(program), out var found).Select(first => relative + ": " + first));
+            setups[relative] = setups.GetValueOrDefault(relative) + found;
         }
 
         bare.Should().BeEmpty("a logger setup without the mask writes a request line with its credentials");
@@ -93,5 +156,18 @@ public class RequestLogMaskSourceTests
         // Otherwise a scan that finds nothing passes, which is how this test would stop testing.
         setups.Should().ContainKey("barakoCMS/Program.cs").WhoseValue.Should().Be(2, "the core host has its static logger and its host logger");
         setups.Should().ContainKey("BarakoCMS.Suite/Program.cs").WhoseValue.Should().Be(2, "the image runs the Suite, which has both too");
+    }
+
+    [Theory]
+    [InlineData("Log.Logger = new LoggerConfiguration().MaskRequestCredentials().CreateLogger();", 0)]
+    [InlineData("Log.Logger = new LoggerConfiguration()\n    // .MaskRequestCredentials()\n    .CreateLogger();", 1)]
+    [InlineData("Log.Logger = new LoggerConfiguration()\n    /* .MaskRequestCredentials() */\n    .CreateLogger();", 1)]
+    [InlineData("builder.Host.UseSerilog((c, s, l) => { l /* .MaskRequestCredentials() */ .WriteTo.Console(); });", 1)]
+    [InlineData("builder.Host.UseSerilog((c, s, l) => { l.MaskRequestCredentials().WriteTo.Console(); });", 0)]
+    [InlineData("var url = \"http://x\"; Log.Logger = new LoggerConfiguration().MaskRequestCredentials().CreateLogger();", 0)]
+    public void A_call_that_is_commented_out_does_not_count_as_installing_the_mask(string source, int bare)
+    {
+        BareSetups(source, out var found).Should().HaveCount(bare);
+        found.Should().Be(1);
     }
 }
