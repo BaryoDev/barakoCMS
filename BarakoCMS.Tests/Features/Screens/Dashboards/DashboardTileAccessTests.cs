@@ -20,6 +20,9 @@ public class DashboardTileAccessTests(IntegrationTestFixture fixture)
 {
     private readonly TileKit _tiles = new(fixture);
 
+    /// <summary>The owner's number, written here and not read from the code, so a change to the code's constant fails these tests.</summary>
+    private const int OwnerLimit = 60;
+
     private static readonly Microsoft.AspNetCore.Http.Endpoint Route = new(
         _ => Task.CompletedTask,
         new EndpointMetadataCollection(new EnableRateLimitingAttribute(RateLimitSetup.ScreenTileDataPolicy)),
@@ -123,7 +126,7 @@ public class DashboardTileAccessTests(IntegrationTestFixture fixture)
             Mock.Of<IHostApplicationLifetime>(l => l.ApplicationStopped == CancellationToken.None));
 
         var first = Guid.NewGuid();
-        for (var i = 0; i < RateLimitSetup.ScreenTileData.PermitLimit; i++)
+        for (var i = 0; i < OwnerLimit; i++)
         {
             await middleware.InvokeAsync(Request(first));
         }
@@ -133,7 +136,7 @@ public class DashboardTileAccessTests(IntegrationTestFixture fixture)
         var other = Request(Guid.NewGuid());
         await middleware.InvokeAsync(other);
 
-        passed.Should().Be(RateLimitSetup.ScreenTileData.PermitLimit + 1, "the sixty and the other user's one, and not the 61st of the first");
+        passed.Should().Be(OwnerLimit + 1, "the sixty and the other user's one, and not the 61st of the first");
         refused.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
         other.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
     }
@@ -147,14 +150,14 @@ public class DashboardTileAccessTests(IntegrationTestFixture fixture)
         var url = Url(NewSlug(), "paid");
 
         var statuses = new List<HttpStatusCode>();
-        for (var i = 0; i < RateLimitSetup.ScreenTileData.PermitLimit + 1; i++)
+        for (var i = 0; i < OwnerLimit + 1; i++)
         {
             statuses.Add((await FetchAsync(busy.Client, url)).Status);
         }
 
         var other = await FetchAsync(calm.Client, url);
 
-        statuses.Take(RateLimitSetup.ScreenTileData.PermitLimit).Should().OnlyContain(s => s == HttpStatusCode.NotFound);
+        statuses.Take(OwnerLimit).Should().OnlyContain(s => s == HttpStatusCode.NotFound);
         statuses.Last().Should().Be(HttpStatusCode.TooManyRequests);
         other.Status.Should().Be(HttpStatusCode.NotFound, "another user has a bucket of their own");
     }
