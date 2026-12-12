@@ -244,12 +244,20 @@ draws any other.
 - **A source that fails.** One that throws, or answers columns, rows or values its kind cannot draw, is a 500 with
   the fixed sentence "This tile could not be computed." and none of the source's text. One that takes longer than
   30 seconds is a 400 as for a query that does ("The tile took longer than 30 seconds. Narrow it with a filter or
-  a date range."). The source's token is cancelled then, and a source that ignores it keeps running on its own:
-  the fetch keeps its place under the fetch caps until the source has ended, so repeated calls cannot pile up
-  running sources. A caller over the cap gets the cap's own answer.
-- **A source that is not installed** (the module was removed or switched off) answers 404, the same as a tile the
-  dashboard does not have, and does the same reads. The manager view says in `problem` that the tile source is not
-  installed, and shows `source` and `settings` (a caller's answer shows neither).
+  a date range."). The source's token is cancelled then. A timeout the source raises itself (its own client or
+  database) is a failure of the source, a 500 as above, and not the tile's limit.
+- **A source that ignores its token.** The fetch is answered at the limit and gives its place under the fetch caps
+  back, so a source that never ends cannot hold up other tiles or other users. The run that is still going is a
+  stray of its source. A source with 4 strays on the host is not started again: its tiles answer the 500 above at
+  once until one of them ends (the log names the source once a minute). Other sources and tiles over saved queries
+  keep working. The count is for the host, not a tenant.
+- **A source that is not installed** (the module was removed or switched off) answers 403 with "This tile is not
+  available to you.", as a tile the caller may not read does. A tile name the dashboard does not have, and a
+  dashboard the caller is not on, stay 404. The manager view says in `problem` that the module is not installed, and
+  shows `source` and `settings` (a caller's answer shows neither).
+- **Settings are not for secrets.** A holder of `manage_screens` can read them in the manager view, and an export
+  writes them. Put a key in the module's own configuration, and name it in the settings if the source needs to
+  pick one.
 - **Config.** A module tile is written as `source` and `settings` and no `query`, and exports and applies back with no
   difference. The order the settings are written in is not a difference.
 

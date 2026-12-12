@@ -112,26 +112,15 @@ internal sealed class RateLimitAfterAuthentication
             return;
         }
 
-        if (!place.IsAcquired)
+        using (place)
         {
-            using (place)
+            if (!place.IsAcquired)
             {
                 await RateLimitSetup.Reject(context, place.Refusal!, context.RequestAborted, RateLimitSetup.ScreenTileBusyRetryAfterSeconds);
+                return;
             }
 
-            return;
-        }
-
-        // A module's tile source may outlive the answer. The place goes back when it has ended, which is now for every other tile.
-        var hold = new TileHold();
-        context.Items[TileHold.Key] = hold;
-        try
-        {
             await _next(context);
-        }
-        finally
-        {
-            hold.Release(place);
         }
     }
 

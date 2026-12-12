@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using barakoCMS.Features.Queries.Run;
 using barakoCMS.Models;
 using barakoCMS.Modules;
@@ -76,7 +77,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
     private void SourceProblems(ScreenTile tile, ScreenChecked result)
     {
         var who = $"Tile '{tile.Name}': ";
-        if (sources.Create(tile.Source!) is not { } source)
+        if (!sources.IsInstalled(tile.Source!))
         {
             ScreenRules.Add(result, "tiles", $"{who}the tile source '{tile.Source}' is not installed on this server.");
             return;
@@ -85,9 +86,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
         IReadOnlyList<string> said;
         try
         {
-            said = source.Validate(
-                tile.Settings ?? new Dictionary<string, string>(),
-                new ScreenTileShapeInfo(tile.Kind, tile.Measure, tile.ChartType, [.. tile.Series.Select(s => s.Field)], tile.From is not null, tile.To is not null));
+            said = ValidateWith(tile);
         }
         catch (Exception)
         {
@@ -98,6 +97,22 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
         foreach (var line in (said ?? []).Where(l => !string.IsNullOrWhiteSpace(l)).Take(ScreenLimits.SourceMessagesPerTile))
         {
             ScreenRules.Add(result, "tiles", $"{who}{ScreenShape.Quote(line, ScreenLimits.SourceMessageLength)}");
+        }
+    }
+
+    /// <summary>Asks a new instance of the source about the tile's settings, and gives the instance up. Whatever it throws is the caller's to catch.</summary>
+    private IReadOnlyList<string> ValidateWith(ScreenTile tile)
+    {
+        var source = sources.Create(tile.Source!)!;
+        try
+        {
+            return source.Validate(
+                tile.Settings ?? new Dictionary<string, string>(),
+                new ScreenTileShapeInfo(tile.Kind, tile.Measure, tile.ChartType, [.. tile.Series.Select(s => s.Field)], tile.From is not null, tile.To is not null));
+        }
+        finally
+        {
+            ScreenTileSources.ReleaseAsync(source, NullLogger.Instance).GetAwaiter().GetResult();
         }
     }
 

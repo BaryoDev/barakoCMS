@@ -199,7 +199,7 @@ public class DashboardModuleTileTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task A_tile_whose_source_is_not_installed_answers_as_a_missing_tile_and_the_manager_view_says_why()
+    public async Task A_tile_whose_source_is_not_installed_answers_the_fixed_403_and_the_manager_view_says_the_module_is_not_installed()
     {
         var s = await SceneAsync();
         var slug = NewSlug();
@@ -217,14 +217,101 @@ public class DashboardModuleTileTests(IntegrationTestFixture fixture)
         var view = (await ManagerViewAsync(s.Manager)).GetProperty("items").EnumerateArray().Single(i => i.GetProperty("slug").GetString() == slug);
         var tiles = view.GetProperty("tiles").EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
 
-        missing.Status.Should().Be(HttpStatusCode.NotFound);
-        gone.Status.Should().Be(HttpStatusCode.NotFound, "a module that is gone is a tile the dashboard no longer has, and never a 500");
-        gone.Meaning.Should().Be(missing.Meaning);
+        missing.Status.Should().Be(HttpStatusCode.NotFound, "a tile name the dashboard does not have stays a 404");
+        gone.Status.Should().Be(HttpStatusCode.Forbidden, "a tile the dashboard lists whose module is gone is refused as a tile the caller may not read, and never a 500");
+        gone.Text.Should().Contain(TileMessages.Unavailable).And.NotContain("Gone.");
         here.Status.Should().Be(HttpStatusCode.OK, here.Text);
         s.Probe.Calls.Should().Be(1, "the source that is not installed was never asked, and the one that is, once");
-        tiles["gone"].GetProperty("problem").GetString().Should().Contain("not installed");
+        tiles["gone"].GetProperty("problem").GetString().Should().Contain("module is not installed");
         tiles["gone"].GetProperty("source").GetString().Should().Be("Gone.revenue");
         tiles["here"].TryGetProperty("problem", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_source_that_cannot_be_made_is_told_at_save_as_a_fixed_sentence_and_at_fetch_as_a_failed_tile()
+    {
+        var s = await SceneAsync();
+        var slug = NewSlug();
+
+        var saved = await TrySaveAsync(s.Manager, Dashboard(slug, [s.Viewer.Role.Name], [ModuleTileKit.Tile("paid", "number", "Shop.broken", SourceSettings())]));
+        await _kit.Tiles.Kit.StoreAsync(s.Shop.Tenant, slug, [s.Viewer.Role.Id], new ScreenTile
+        {
+            Name = "paid", Kind = ScreenTileKinds.Number, Title = "paid", Measure = "total", Source = "Shop.broken", Settings = SourceSettings(),
+        });
+        var fetched = await FetchAsync(s.Viewer.Client, Url(slug, "paid"));
+
+        saved.Status.Should().Be(HttpStatusCode.BadRequest, saved.Text);
+        Reasons(saved.Text).Should().Equal("Tile 'paid': the tile source 'Shop.broken' could not check these settings.");
+        saved.Text.Should().NotContain(ShopAnswers.Detail);
+        fetched.Status.Should().Be(HttpStatusCode.InternalServerError, fetched.Text);
+        fetched.Text.Should().Contain(TileMessages.SourceFailed).And.NotContain(ShopAnswers.Detail);
+    }
+
+    [Fact]
+    public async Task A_source_that_is_disposable_is_disposed_after_it_checks_and_after_it_answers_and_its_scope_closes_with_an_async_only_service()
+    {
+        var s = await SceneAsync();
+        var slug = NewSlug();
+        var before = (DisposableSource.Disposals, AsyncDisposableSource.Disposals);
+        var tiles = new[]
+        {
+            ModuleTileKit.Tile("sync", "number", "Shop.disposable", SourceSettings()),
+            ModuleTileKit.Tile("async", "number", "Shop.asyncdisposable", SourceSettings()),
+        };
+
+        var saved = await TrySaveAsync(s.Manager, Dashboard(slug, [s.Viewer.Role.Name], tiles));
+        var afterSave = (DisposableSource.Disposals, AsyncDisposableSource.Disposals);
+        while (await AsyncOnlyService.Disposed.WaitAsync(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken))
+        {
+            // The save's own request scope held one, and gave it up: only the fetch's is counted below.
+        }
+
+        var sync = await FetchAsync(s.Viewer.Client, Url(slug, "sync"));
+        var async = await FetchAsync(s.Viewer.Client, Url(slug, "async"));
+        var closed = await AsyncOnlyService.Disposed.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        saved.Status.Should().Be(HttpStatusCode.OK, saved.Text);
+        sync.Status.Should().Be(HttpStatusCode.OK, sync.Text);
+        async.Status.Should().Be(HttpStatusCode.OK, async.Text);
+        afterSave.Should().Be((before.Item1 + 1, before.Item2 + 1), "the save asked each source to check its settings, and gave each instance up");
+        DisposableSource.Disposals.Should().Be(before.Item1 + 2);
+        AsyncDisposableSource.Disposals.Should().Be(before.Item2 + 2);
+        closed.Should().BeTrue("the scope of the fetch was closed even though a service in it can only be disposed asynchronously");
+    }
+
+    [Fact]
+    public async Task A_setting_name_is_kept_as_written_through_save_fetch_and_the_manager_view()
+    {
+        var s = await SceneAsync();
+        var slug = NewSlug();
+        var settings = SourceSettings(s.Probe, s.Key, ("Mixed-Case", "a"), ("mixed-case", "b"));
+
+        var saved = await TrySaveAsync(s.Manager, Dashboard(slug, [s.Viewer.Role.Name], [ModuleTileKit.Tile("paid", "number", "Shop.open", settings)]));
+        var fetched = await FetchAsync(s.Viewer.Client, Url(slug, "paid"));
+        var view = (await ManagerViewAsync(s.Manager)).GetProperty("items").EnumerateArray().Single(i => i.GetProperty("slug").GetString() == slug);
+        var shown = view.GetProperty("tiles")[0].GetProperty("settings");
+
+        saved.Status.Should().Be(HttpStatusCode.OK, saved.Text);
+        fetched.Status.Should().Be(HttpStatusCode.OK, fetched.Text);
+        s.Probe.SettingKeys.Should().ContainSingle().Which.Should().Be("Mixed-Case|mixed-case|probe|region", "two names that differ in case are two settings");
+        shown.GetProperty("Mixed-Case").GetString().Should().Be("a");
+        shown.GetProperty("mixed-case").GetString().Should().Be("b");
+    }
+
+    [Fact]
+    public async Task A_caller_who_leaves_cancels_the_token_of_a_source_that_is_still_running()
+    {
+        var s = await SceneAsync();
+        var slug = await SaveAsync(s, [SourceTile(s, "paid", "number", ("mode", "watch"))]);
+        using var leaves = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var call = s.Viewer.Client.GetAsync(Url(slug, "paid"), leaves.Token);
+        await s.Probe.Watching.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        s.Probe.Cancelled.Task.IsCompleted.Should().BeFalse("the caller is still there and the limit is 30 seconds");
+        await leaves.CancelAsync();
+        await s.Probe.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
     }
 
     [Fact]
@@ -308,6 +395,17 @@ public class DashboardModuleTileTests(IntegrationTestFixture fixture)
     [InlineData("extrakey", "number")]
     [InlineData("badcolumn", "number")]
     [InlineData("nonplain", "number")]
+    [InlineData("owntimeout", "number")]
+    [InlineData("owncancel", "number")]
+    [InlineData("nan", "number")]
+    [InlineData("infinity", "number")]
+    [InlineData("nototal", "number")]
+    [InlineData("rowkey", "table")]
+    [InlineData("nogroup", "chart")]
+    [InlineData("twogroups", "chart")]
+    [InlineData("noseries", "chart")]
+    [InlineData("manycolumns", "table")]
+    [InlineData("dupcolumn", "table")]
     public async Task A_source_that_throws_or_answers_a_shape_its_kind_cannot_draw_is_answered_with_a_fixed_sentence(string mode, string kind)
     {
         var s = await SceneAsync();

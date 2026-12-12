@@ -75,7 +75,7 @@ internal static class ScreenDashboardView
     {
         if (tile.Source is not null)
         {
-            return sources.IsInstalled(tile.Source) ? null : "The tile source is not installed, so the module that adds it is missing or switched off.";
+            return sources.IsInstalled(tile.Source) ? null : "The module is not installed, so the tile source it adds is missing.";
         }
 
         if (query is null)

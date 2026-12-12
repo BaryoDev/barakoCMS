@@ -24,7 +24,6 @@ internal sealed class Endpoint(
     ScreenReader reader,
     IPermissionResolver permissions,
     ISensitivityService sensitivity,
-    ScreenTileSources sources,
     ModuleTileRun moduleRun) : EndpointWithoutRequest<Response>
 {
     public override void Configure()
@@ -48,12 +47,6 @@ internal sealed class Endpoint(
             ? screen.Tiles?.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal))
             : null;
 
-        // A tile whose module is gone is a tile the dashboard no longer has, and it is looked for in memory, so it costs what a missing tile costs.
-        if (tile?.Source is { } source && !sources.IsInstalled(source))
-        {
-            tile = null;
-        }
-
         if (screen is null || tile is null || !ScreenReader.IsFor(screen, held))
         {
             await Send.NotFoundAsync(ct);
@@ -70,7 +63,7 @@ internal sealed class Endpoint(
 
         if (tile.Source is not null)
         {
-            await SendOutcomeAsync(await moduleRun.RunAsync(tile, dates, User, TileHold.From(HttpContext), ct), ct);
+            await SendOutcomeAsync(await moduleRun.RunAsync(tile, dates, User, ct), ct);
             return;
         }
 

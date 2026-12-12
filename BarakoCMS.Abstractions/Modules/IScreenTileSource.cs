@@ -14,9 +14,16 @@ namespace barakoCMS.Modules;
 /// <see cref="ScreenTileContext.Caller"/> itself. A screen is not access control.
 /// </para>
 /// <para>
-/// An instance is made for each call from the request's services, so a constructor may take any of them. A source
+/// An instance is made for each call, so a constructor may take any service. <see cref="Validate"/> gets one made from
+/// the request's services. <see cref="ComputeAsync"/> gets one made from a scope of its own, which lasts until the
+/// task ends (even after the caller was answered), so a service it uses is not disposed with the request. An instance
+/// that implements <see cref="IDisposable"/> or <see cref="IAsyncDisposable"/> is disposed after the call. A source
 /// that throws, returns a shape the tile's kind cannot draw, or takes longer than 30 seconds (the token it is handed
 /// is cancelled then) answers the caller with a fixed sentence and no text of its own.
+/// </para>
+/// <para>
+/// <c>settings</c> are written by a holder of <c>manage_screens</c>, who can read them back in the manager view and in a
+/// config export, so they are not a place for a key or a password.
 /// </para>
 /// </remarks>
 public interface IScreenTileSource

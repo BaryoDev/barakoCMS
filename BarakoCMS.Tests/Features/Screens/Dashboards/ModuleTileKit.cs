@@ -38,6 +38,10 @@ public sealed class ShopProbe
     public TaskCompletionSource FourRunning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     /// <summary>Done when four held sources have ended.</summary>
     public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>Done when a <c>watch</c> source has seen its token cancelled.</summary>
+    public TaskCompletionSource Watching { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public ConcurrentQueue<string> SettingKeys { get; } = new();
     public string? LateError { get; set; }
     public bool LateRead { get; set; }
 
@@ -72,10 +76,20 @@ internal static class ShopAnswers
         probe.Tenants.Enqueue(context.Tenant);
         probe.Users.Enqueue(context.Caller.FindFirst("UserId")?.Value ?? string.Empty);
         probe.Days.Enqueue((context.From, context.To));
+        probe.SettingKeys.Enqueue(string.Join("|", context.Settings.Keys.Order(StringComparer.Ordinal)));
         var mode = context.Settings.GetValueOrDefault("mode", "normal");
         switch (mode)
         {
             case "throw":
+                throw new InvalidOperationException(Detail);
+            case "owntimeout":
+                throw new TimeoutException(Detail);
+            case "owncancel":
+                throw new TaskCanceledException(Detail, new TimeoutException(Detail));
+            case "watch":
+                return await WatchAsync(probe, ct);
+            case "late":
+                await probe.Release.Task;
                 throw new InvalidOperationException(Detail);
             case "hang":
                 await Task.Delay(Timeout.Infinite, ct);
@@ -110,9 +124,43 @@ internal static class ShopAnswers
                 return new ScreenTileData([], new Dictionary<string, object?> { ["to tal"] = 1 }, [], ["to tal"]);
             case "nonplain":
                 return new ScreenTileData([], new Dictionary<string, object?> { ["total"] = new object() }, [], ["total"]);
+            case "nan":
+                return new ScreenTileData([], new Dictionary<string, object?> { ["total"] = double.NaN }, [], ["total"]);
+            case "infinity":
+                return new ScreenTileData([], new Dictionary<string, object?> { ["total"] = float.PositiveInfinity }, [], ["total"]);
+            case "nototal":
+                return new ScreenTileData([], new Dictionary<string, object?>(), [], ["total"]);
+            case "rowkey":
+                return new ScreenTileData([new Dictionary<string, object?> { ["label"] = "a", ["hidden"] = 1 }], new Dictionary<string, object?>(), ["label"], ["total"]);
+            case "nogroup":
+                return new ScreenTileData([], new Dictionary<string, object?>(), [], ["total"]);
+            case "twogroups":
+                return new ScreenTileData([], new Dictionary<string, object?>(), ["label", "other"], ["total"]);
+            case "noseries":
+                return new ScreenTileData([], new Dictionary<string, object?>(), ["label"], ["n"]);
+            case "manycolumns":
+                return new ScreenTileData([], new Dictionary<string, object?>(), ["label"], [.. Enumerable.Range(1, 24).Select(i => $"m{i}")]);
+            case "dupcolumn":
+                return new ScreenTileData([], new Dictionary<string, object?>(), ["total"], ["total"]);
         }
 
         return Normal(context.Settings);
+    }
+
+    /// <summary>Notes it started, then waits on its token only, and notes that the token was cancelled.</summary>
+    private static async Task<ScreenTileData> WatchAsync(ShopProbe probe, CancellationToken ct)
+    {
+        probe.Watching.TrySetResult();
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+        finally
+        {
+            probe.Cancelled.TrySetResult();
+        }
+
+        return new ScreenTileData([], new Dictionary<string, object?> { ["total"] = 1 }, [], ["total"]);
     }
 
     /// <summary>Ignores its token, holds until a test lets it go, then reads through the service it was made with.</summary>
@@ -205,6 +253,58 @@ public sealed class OpenSource(IQuerySession session) : IScreenTileSource
     public Task<ScreenTileData> ComputeAsync(ScreenTileContext context, CancellationToken ct) => ShopAnswers.RunAsync(context, session, ct);
 }
 
+/// <summary>A scoped service that can only be disposed asynchronously, as a scope's synchronous dispose throws on.</summary>
+public sealed class AsyncOnlyService : IAsyncDisposable
+{
+    public static readonly SemaphoreSlim Disposed = new(0);
+
+    public ValueTask DisposeAsync()
+    {
+        Disposed.Release();
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>A source that is <see cref="IDisposable"/>, and counts the disposals.</summary>
+public sealed class DisposableSource(IQuerySession session) : IScreenTileSource, IDisposable
+{
+    public static int Disposals;
+
+    public IReadOnlyList<string> Validate(IReadOnlyDictionary<string, string> settings, ScreenTileShapeInfo shape) => [];
+
+    public Task<ScreenTileData> ComputeAsync(ScreenTileContext context, CancellationToken ct) => ShopAnswers.RunAsync(context, session, ct);
+
+    public void Dispose() => Interlocked.Increment(ref Disposals);
+}
+
+/// <summary>A source that is <see cref="IAsyncDisposable"/> and takes a service of that kind, so its scope cannot be closed synchronously.</summary>
+public sealed class AsyncDisposableSource(IQuerySession session, AsyncOnlyService service) : IScreenTileSource, IAsyncDisposable
+{
+    public static int Disposals;
+
+    public AsyncOnlyService Service { get; } = service;
+
+    public IReadOnlyList<string> Validate(IReadOnlyDictionary<string, string> settings, ScreenTileShapeInfo shape) => [];
+
+    public Task<ScreenTileData> ComputeAsync(ScreenTileContext context, CancellationToken ct) => ShopAnswers.RunAsync(context, session, ct);
+
+    public ValueTask DisposeAsync()
+    {
+        Interlocked.Increment(ref Disposals);
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>A source whose constructor throws, so making it fails.</summary>
+public sealed class BrokenSource : IScreenTileSource
+{
+    public BrokenSource() => throw new InvalidOperationException(ShopAnswers.Detail);
+
+    public IReadOnlyList<string> Validate(IReadOnlyDictionary<string, string> settings, ScreenTileShapeInfo shape) => [];
+
+    public Task<ScreenTileData> ComputeAsync(ScreenTileContext context, CancellationToken ct) => throw new NotSupportedException();
+}
+
 /// <summary>The test module. It is written as a module would be, with the member the contract gave it a default for left alone.</summary>
 public sealed class ShopModule : IBarakoModule
 {
@@ -212,12 +312,15 @@ public sealed class ShopModule : IBarakoModule
 
     public string Version => "1.0.0";
 
-    public void ConfigureServices(IServiceCollection services, IConfiguration configuration) { }
+    public void ConfigureServices(IServiceCollection services, IConfiguration configuration) => services.AddScoped<AsyncOnlyService>();
 
     public void ConfigureScreenTileSources(IModuleScreenTileSources sources)
     {
         sources.Add<RevenueSource>("Shop.revenue");
         sources.Add<OpenSource>("Shop.open");
+        sources.Add<DisposableSource>("Shop.disposable");
+        sources.Add<AsyncDisposableSource>("Shop.asyncdisposable");
+        sources.Add<BrokenSource>("Shop.broken");
     }
 }
 
@@ -233,6 +336,7 @@ internal sealed class ModuleTileKit
         Host = fixture.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             var module = new ShopModule();
+            module.ConfigureServices(services, new ConfigurationBuilder().Build());
             module.ConfigureScreenTileSources(new ModuleScreenTileSourceRegistry().For(services, module));
             configure?.Invoke(services);
         }));
@@ -241,6 +345,9 @@ internal sealed class ModuleTileKit
     public TileKit Tiles { get; }
 
     public WebApplicationFactory<Program> Host { get; }
+
+    /// <summary>The count of runs of each source that were answered and have not ended, on this host.</summary>
+    public ScreenTileStrays Strays => Host.Services.GetRequiredService<ScreenTileStrays>();
 
     /// <summary>A caller of the module host who holds the capabilities that save a dashboard.</summary>
     public async Task<HttpClient> ManagerAsync(Shop shop) =>

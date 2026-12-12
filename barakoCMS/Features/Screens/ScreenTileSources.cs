@@ -71,4 +71,27 @@ internal sealed partial class ScreenTileSources(IEnumerable<ScreenTileSourceEntr
     /// <summary>A new instance of the source, or null when no installed module added that name.</summary>
     public IScreenTileSource? Create(string name) =>
         _byName.TryGetValue(name, out var entry) ? (IScreenTileSource)ActivatorUtilities.CreateInstance(services, entry.Type) : null;
+
+    /// <summary>
+    /// Gives up an instance a call is done with. The container does not track one it did not make, so a source that holds
+    /// something to close is closed here. A throw from closing it is logged by type and goes no further.
+    /// </summary>
+    public static async Task ReleaseAsync(object source, ILogger log)
+    {
+        try
+        {
+            if (source is IAsyncDisposable async)
+            {
+                await async.DisposeAsync();
+            }
+            else if (source is IDisposable sync)
+            {
+                sync.Dispose();
+            }
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("A tile source of type {Type} did not close cleanly: {Exception}", source.GetType().Name, e.GetType().Name);
+        }
+    }
 }

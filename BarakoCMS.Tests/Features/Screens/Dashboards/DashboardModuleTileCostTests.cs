@@ -9,7 +9,7 @@ using static BarakoCMS.Tests.Features.Screens.Dashboards.TileKit;
 namespace BarakoCMS.Tests.Features.Screens.Dashboards;
 
 /// <summary>
-/// A tile whose module is gone does the same reads as a tile the dashboard does not have, so the time does not say which it was (#1202).
+/// A tile whose module is gone answers its 403 after the reads a missing tile or a hidden dashboard makes for its 404, and with no more, so a read does not tell them apart (#1202).
 /// </summary>
 [Collection("Integration1")]
 public class DashboardModuleTileCostTests
@@ -21,7 +21,7 @@ public class DashboardModuleTileCostTests
         _kit = new ModuleTileKit(fixture, services => services.ConfigureMarten(options => options.Logger(_logger)));
 
     [Fact]
-    public async Task A_source_that_is_not_installed_a_missing_tile_and_a_hidden_dashboard_each_do_the_same_reads()
+    public async Task A_source_that_is_not_installed_does_no_more_reads_than_a_missing_tile_or_a_hidden_dashboard()
     {
         var shop = await _kit.Tiles.ShopAsync();
         var listed = await _kit.ViewerAsync(shop);
@@ -51,7 +51,7 @@ public class DashboardModuleTileCostTests
         var missingTile = await ReadsAsync(listed.Client, Url(slug, "nope"));
         var hidden = await ReadsAsync(unlisted.Client, Url(slug, "gone"));
 
-        notInstalled.Status.Should().Be(HttpStatusCode.NotFound);
+        notInstalled.Status.Should().Be(HttpStatusCode.Forbidden);
         missingTile.Status.Should().Be(HttpStatusCode.NotFound);
         hidden.Status.Should().Be(HttpStatusCode.NotFound);
         notInstalled.Reads.Should().BeGreaterThan(1, "the screen and the caller's roles are read, so a count of one would mean this stopped looking");

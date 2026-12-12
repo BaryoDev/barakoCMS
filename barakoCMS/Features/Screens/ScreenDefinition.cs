@@ -127,6 +127,9 @@ internal static class ScreenLimits
     /// <summary>
     /// The most JSON a save body's tile or parameter is read from. The largest legal tile (8 series, every text at its
     /// limit and written with escapes) is about half of it, so only a tile no check could take is refused by size.
+    /// The exception is a module tile's settings: 4096 bytes of text written wholly as <c>\u00XX</c> escapes (control
+    /// characters, which no client writes) are 6 times that, so they are refused here, as a tile too large, before the
+    /// settings limit is read. The settings limit is checked on the parsed value and stays the one that counts for text.
     /// </summary>
     public const int BodyItemBytes = 16 * 1024;
 }

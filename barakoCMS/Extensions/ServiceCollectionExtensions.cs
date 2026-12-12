@@ -1851,6 +1851,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Screens.ScreenTileSources>();
         services.AddScoped<barakoCMS.Features.Screens.Tile.ModuleTileRun>();
         services.TryAddSingleton(barakoCMS.Features.Screens.ScreenTileSourceLimits.Default);
+        services.TryAddSingleton<barakoCMS.Features.Screens.ScreenTileStrays>();
         services.AddScoped<barakoCMS.Features.Modules.ModuleScreenAccess>();
         services.AddScoped<barakoCMS.Core.Interfaces.IContentSourcingPolicy, barakoCMS.Infrastructure.Services.ContentSourcingPolicyService>();
         // The public projection, so a module serving its own anonymous route does not hold a second
