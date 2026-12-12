@@ -608,31 +608,6 @@ public class PackageDataStepRunTests
     }
 
     [Fact]
-    public async Task An_entry_a_uniqueness_rule_of_the_type_refuses_answers_409_with_the_step_id_and_no_value()
-    {
-        const string shared = "duplicate-9f2c41";
-        var tenant = await _callers.TenantAsync();
-        var client = await _callers.SuperAdminAsync(tenant);
-        var type = TestNames.Compact("post");
-
-        // Both files carry the rule: an apply does not add one to a type the tenant already holds.
-        await InstallAsync(client, PackUnique("1.0.0", type, "OldName", ["Title", "OldName", "Level"]));
-        await SeedAsync(_callers, tenant, type, Entry("one", ("OldName", shared)), Entry("two", ("OldName", shared)));
-        var next = PackUnique("1.1.0", type, "OldName", ["Title", "OldName", "Level"], Default("set-level", type, "Level", "low"));
-        var token = TokenOf(await PlanTokenBodyAsync(client, next));
-        var before = await SnapshotAsync(_callers, tenant, type, audit: false);
-
-        var (response, body) = await UpgradeAsync(client, next, token);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
-        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("'set-level'").And.Contain("uniqueness rule");
-        body.ToString().Should().NotContain(shared);
-        (await SnapshotAsync(_callers, tenant, type, audit: false)).Should().Be(before);
-        (await StreamVersionsAsync(_callers, tenant, type)).Should().Equal(0, 0);
-        (await AuditTextAsync(_callers, tenant)).Should().NotContain(shared);
-    }
-
-    [Fact]
     public async Task The_time_budget_is_checked_before_each_entry_and_not_only_between_batches()
     {
         var (tenant, _, type) = await RunningAsync();

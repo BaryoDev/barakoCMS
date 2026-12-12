@@ -178,8 +178,6 @@ entry commit together, or none of them does. The audit entry gains two counts wh
   plan that would pass the first says so in its notes, and an install of it answers 409 with the count.
   Nothing is applied in either case.
 - A field change running on a step's type answers 409 and applies nothing.
-- A step the writer refuses, such as an entry a uniqueness rule of the type refuses, answers 409 with the
-  step's id and no value, and nothing is applied.
 
 A step does not lift `allowDestructive`. A file whose steps the checks refuse is refused with a 400 on
 install as on plan, before anything is staged. A first install of a file with steps applies the
@@ -512,7 +510,7 @@ plan and for the install, and nothing is applied.
 | 200 | The upgrade was applied and recorded, or the same file is already installed (the no-op, nothing written). | Yes, or nothing to do |
 | 400 | A bad body, `resolutions` that cannot be read, a requirement of the file that is not met, a platform role or rule, `upgrade.from` that is not the installed file. | No |
 | 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
-| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step does not fit the content type as the tenant holds it, a step's entry is refused by a uniqueness rule of the type, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
+| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step does not fit the content type as the tenant holds it, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
 
 Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
 read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that

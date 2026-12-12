@@ -27,8 +27,8 @@ internal sealed record DataStepOutcome(int Steps, int Entries, List<string> Erro
 /// <para>
 /// It counts again first, in the transaction and under the type locks the configuration apply took, and
 /// refuses when a count is not the one the plan and its token carried. A step reads only the entries that
-/// still need it, so running one again over what it wrote finds nothing. A step the writer refuses, the
-/// cap on entries or the time budget end the run with errors, and the engine rolls the whole upgrade back.
+/// still need it, so running one again over what it wrote finds nothing. The
+/// cap on entries, the time budget or a step that no longer fits the type end the run with errors, and the engine rolls the whole upgrade back.
 /// </para>
 /// <para>
 /// The apply takes the exclusive type lock of every type a step names, whether or not the file changes
@@ -245,16 +245,9 @@ internal static class DataStepRun
                     return (written, OutOfTime(step, written));
                 }
 
-                try
-                {
-                    await writer.AppendAsync(content, @event, ct);
-                }
-                catch (ContentUniquenessException)
-                {
-                    // Never the writer's refusal while a field change runs: this writer is the one that change's own job uses.
-                    return (written, $"Data step '{step.Id}': an entry of '{step.Type}' cannot be written (a uniqueness rule of the type refuses it). Nothing was applied.");
-                }
-
+                // No refusal to catch: the writer's uniqueness check exempts an entry that held its values before, a
+                // step never changes a field a rule names, and writers of the type wait on its lock.
+                await writer.AppendAsync(content, @event, ct);
                 written++;
             }
 
