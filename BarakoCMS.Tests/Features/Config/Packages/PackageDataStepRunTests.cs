@@ -201,8 +201,8 @@ public class PackageDataStepRunTests
         await SeedAsync(_callers, tenant, type, Entries(3, () => Entry("t")));
         var step = DefaultStep(type, "Level");
 
-        var (moved, _) = await DirectAsync(tenant, [step], planned => planned.Select(p => { p.Entries++; return p; }).ToList(), [type], TimeSpan.FromSeconds(30));
-        var (control, changed) = await DirectAsync(tenant, [step], planned => planned, [type], TimeSpan.FromSeconds(30));
+        var (moved, _) = await DirectAsync(tenant, [step], planned => planned.Select(p => { p.Entries++; return p; }).ToList(), TimeSpan.FromSeconds(30));
+        var (control, changed) = await DirectAsync(tenant, [step], planned => planned, TimeSpan.FromSeconds(30));
 
         control.Errors.Should().BeEmpty("the control: the counts the plan carried are the tenant's");
         control.Entries.Should().Be(3);
@@ -213,30 +213,13 @@ public class PackageDataStepRunTests
     }
 
     [Fact]
-    public async Task A_step_on_a_type_the_apply_did_not_lock_is_refused_with_its_id_and_writes_nothing()
-    {
-        var (tenant, _, type) = await RunningAsync();
-        await SeedAsync(_callers, tenant, type, Entries(2, () => Entry("t")));
-        var step = DefaultStep(type, "Level");
-
-        var (refused, _) = await DirectAsync(tenant, [step], planned => planned, [], TimeSpan.FromSeconds(30));
-        var (control, _) = await DirectAsync(tenant, [step], planned => planned, [type], TimeSpan.FromSeconds(30));
-
-        control.Errors.Should().BeEmpty("the control: the same step runs when its type is locked");
-        control.Entries.Should().Be(2);
-        refused.Errors.Should().ContainSingle().Which.Should().Contain("'set-level'").And.Contain("not a content type this upgrade locked");
-        refused.Entries.Should().Be(0);
-        (await StreamVersionsAsync(_callers, tenant, type)).Should().Equal(0, 0);
-    }
-
-    [Fact]
     public async Task Steps_that_pass_the_time_budget_stop_with_an_error_and_write_nothing_that_stays()
     {
         var (tenant, _, type) = await RunningAsync();
         await SeedAsync(_callers, tenant, type, Entries(2, () => Entry("t")));
 
-        var (out_of_time, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, [type], TimeSpan.Zero);
-        var (control, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, [type], TimeSpan.FromSeconds(30));
+        var (out_of_time, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, TimeSpan.Zero);
+        var (control, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, TimeSpan.FromSeconds(30));
 
         control.Errors.Should().BeEmpty("the control: within the budget the step runs");
         out_of_time.Errors.Should().ContainSingle().Which.Should().Contain("'set-level'").And.Contain("ran past 30 seconds");
@@ -294,7 +277,7 @@ public class PackageDataStepRunTests
         var (tenant, _, type) = await RunningAsync();
         await SeedAsync(_callers, tenant, type, Entries(DataStep.MaxEntriesPerUpgrade + 1, () => Entry("t")));
 
-        var (outcome, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, [type], TimeSpan.FromSeconds(30));
+        var (outcome, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, TimeSpan.FromSeconds(30));
 
         outcome.Errors.Should().ContainSingle().Which.Should().Contain($"{DataStep.MaxEntriesPerUpgrade + 1} entries").And.Contain("Nothing was applied");
         outcome.Entries.Should().Be(0);
@@ -493,12 +476,32 @@ public class PackageDataStepRunTests
     }
 
     [Fact]
+    public async Task A_step_that_finds_fewer_entries_than_counted_when_no_step_ahead_of_it_wrote_its_field_is_refused()
+    {
+        var (tenant, _, type) = await RunningAsync();
+        await SeedAsync(_callers, tenant, type, Entries(2, () => Entry("t")));
+
+        // An entry goes between the count and the step's read, so the step finds one where two were counted.
+        DataStepRun.BeforeStepForTests = (_, _) => DeleteOneEntryAsync(_fixture, tenant, type);
+        try
+        {
+            var (outcome, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, TimeSpan.FromSeconds(30));
+
+            outcome.Errors.Should().ContainSingle().Which.Should().Contain("'set-level'").And.Contain("rewrote 1 entries").And.Contain("Plan again");
+        }
+        finally
+        {
+            DataStepRun.BeforeStepForTests = null;
+        }
+    }
+
+    [Fact]
     public async Task A_step_run_again_over_what_it_wrote_writes_no_entry_twice()
     {
         var (tenant, _, type) = await RunningAsync();
         await SeedAsync(_callers, tenant, type, Entries(3, () => Entry("t")));
 
-        var (outcomes, versions) = await RunsAsync(tenant, [DefaultStep(type, "Level")], planned => planned, [type], TimeSpan.FromSeconds(30), runs: 2);
+        var (outcomes, versions) = await RunsAsync(tenant, [DefaultStep(type, "Level")], planned => planned, TimeSpan.FromSeconds(30), runs: 2);
 
         outcomes.Select(o => o.Errors.Count).Should().Equal(0, 0);
         outcomes.Select(o => o.Entries).Should().Equal(3, 0); // the second run finds no entry that still needs the step
@@ -533,7 +536,7 @@ public class PackageDataStepRunTests
         await SeedAsync(_callers, tenant, type, Entries(2, () => Entry("t")));
         var steps = new[] { DefaultStep(type, "Level", "first"), DefaultStep(type, "OldName", "second") };
 
-        var (outcome, _) = await DirectAsync(tenant, steps, planned => { planned[1].Entries++; return planned; }, [type], TimeSpan.FromSeconds(30));
+        var (outcome, _) = await DirectAsync(tenant, steps, planned => { planned[1].Entries++; return planned; }, TimeSpan.FromSeconds(30));
 
         outcome.Errors.Should().ContainSingle().Which.Should().Contain("'second'").And.Contain("Plan again");
         DataStepRun.DependsOnEarlier(steps, 1).Should().BeFalse();
@@ -608,9 +611,12 @@ public class PackageDataStepRunTests
     public async Task An_entry_a_uniqueness_rule_of_the_type_refuses_answers_409_with_the_step_id_and_no_value()
     {
         const string shared = "duplicate-9f2c41";
-        var (tenant, client, type) = await RunningAsync();
-        var (rule, ruleBody) = await PlanThenUpgradeAsync(client, PackUnique("1.0.1", type, "OldName", ["Title", "OldName", "Level"]));
-        rule.StatusCode.Should().Be(HttpStatusCode.OK, ruleBody.ToString());
+        var tenant = await _callers.TenantAsync();
+        var client = await _callers.SuperAdminAsync(tenant);
+        var type = TestNames.Compact("post");
+
+        // Both files carry the rule: an apply does not add one to a type the tenant already holds.
+        await InstallAsync(client, PackUnique("1.0.0", type, "OldName", ["Title", "OldName", "Level"]));
         await SeedAsync(_callers, tenant, type, Entry("one", ("OldName", shared)), Entry("two", ("OldName", shared)));
         var next = PackUnique("1.1.0", type, "OldName", ["Title", "OldName", "Level"], Default("set-level", type, "Level", "low"));
         var token = TokenOf(await PlanTokenBodyAsync(client, next));
@@ -643,7 +649,7 @@ public class PackageDataStepRunTests
 
         try
         {
-            var (outcome, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, [type], TimeSpan.FromSeconds(2));
+            var (outcome, _) = await DirectAsync(tenant, [DefaultStep(type, "Level")], planned => planned, TimeSpan.FromSeconds(2));
 
             outcome.Errors.Should().ContainSingle().Which.Should().Contain("ran past 30 seconds").And.Contain("after 0 entries", "the first entry of a batch of three is where the time ran out");
         }
@@ -669,26 +675,25 @@ public class PackageDataStepRunTests
     /// <summary>
     /// Runs <see cref="DataStepRun"/> over the tenant in a transaction that is rolled back, so what it did is what
     /// it answers. <paramref name="planned"/> turns the counts read in that transaction into the ones the run is
-    /// told the plan carried. <paramref name="applied"/> is the part of <paramref name="locked"/> the config
-    /// provider checked for a field change running, all of it when not given.
+    /// told the plan carried. <paramref name="applied"/> names the types the config provider checked for a field
+    /// change running, none when not given.
     /// </summary>
     private async Task<(DataStepOutcome Outcome, int Changed)> DirectAsync(
-        string tenant, DataStep[] steps, Func<List<UpgradeDataStep>, List<UpgradeDataStep>> planned, string[] locked, TimeSpan budget,
+        string tenant, DataStep[] steps, Func<List<UpgradeDataStep>, List<UpgradeDataStep>> planned, TimeSpan budget,
         string[]? applied = null)
     {
-        var (outcomes, _) = await RunsAsync(tenant, steps, planned, locked, budget, 1, applied);
+        var (outcomes, _) = await RunsAsync(tenant, steps, planned, budget, 1, applied);
         return (outcomes[0], outcomes[0].Entries);
     }
 
     /// <summary>The same, run <paramref name="runs"/> times in one transaction, with the event count of each entry of the first step's type at the end.</summary>
     private async Task<(List<DataStepOutcome> Outcomes, List<long> Versions)> RunsAsync(
-        string tenant, DataStep[] steps, Func<List<UpgradeDataStep>, List<UpgradeDataStep>> planned, string[] locked, TimeSpan budget,
+        string tenant, DataStep[] steps, Func<List<UpgradeDataStep>, List<UpgradeDataStep>> planned, TimeSpan budget,
         int runs, string[]? applied = null)
     {
         using var scope = _fixture.Services.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Slug = tenant;
-        var names = locked.Select(barakoCMS.Core.ContentTypeName.Normalize).ToHashSet(StringComparer.Ordinal);
-        var checkedByProvider = (applied ?? locked).Select(barakoCMS.Core.ContentTypeName.Normalize).ToHashSet(StringComparer.Ordinal);
+        var checkedByProvider = (applied ?? []).Select(barakoCMS.Core.ContentTypeName.Normalize).ToHashSet(StringComparer.Ordinal);
         return await scope.ServiceProvider.GetRequiredService<IContentBatchRunner>().RunAsync(async (sp, token) =>
         {
             var session = sp.GetRequiredService<IDocumentSession>();
@@ -696,7 +701,7 @@ public class PackageDataStepRunTests
             for (var i = 0; i < runs; i++)
             {
                 var carried = planned(await DataStepCounts.CountAsync(session, steps, token));
-                outcomes.Add(await DataStepRun.RunAsync(sp, session, steps, carried, names, checkedByProvider, Guid.Empty, budget, token));
+                outcomes.Add(await DataStepRun.RunAsync(sp, session, steps, carried, checkedByProvider, Guid.Empty, budget, token));
                 await session.SaveChangesAsync(token);
             }
 

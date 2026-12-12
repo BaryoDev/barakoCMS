@@ -77,6 +77,15 @@ internal static class PackageDataStepCalls
         await session.SaveChangesAsync(Ct);
     }
 
+    /// <summary>Deletes one entry of the type, so a count taken before is one too many.</summary>
+    public static async Task DeleteOneEntryAsync(IntegrationTestFixture fixture, string tenant, string type)
+    {
+        var store = fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession(tenant);
+        session.Delete<Content>((await session.Query<Content>().Where(c => c.ContentType == type).Select(c => c.Id).ToListAsync(Ct)).First());
+        await session.SaveChangesAsync(Ct);
+    }
+
     /// <summary>The same entry <paramref name="count"/> times, each its own document.</summary>
     public static Dictionary<string, object>[] Entries(int count, Func<Dictionary<string, object>> data) =>
         [.. Enumerable.Range(0, count).Select(_ => data())];

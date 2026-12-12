@@ -173,8 +173,7 @@ internal sealed partial class PackageUpgrade
         Guid by, CancellationToken ct)
     {
         var steps = await DataStepRun.RunAsync(
-            scope, inTransaction, built.Listed ?? [], built.DataSteps ?? [],
-            new HashSet<string>(AppliedTypes(built).Concat(DataStepRun.TypesOf(built.Listed ?? []))), AppliedTypes(built), by, DataStepRun.Budget, ct);
+            scope, inTransaction, built.Listed ?? [], built.DataSteps ?? [], AppliedTypes(built), by, DataStepRun.Budget, ct);
         if (steps.Errors.Count > 0)
         {
             return steps.Errors;

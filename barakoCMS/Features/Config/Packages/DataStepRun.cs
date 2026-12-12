@@ -64,14 +64,14 @@ internal static class DataStepRun
 
     public static async Task<DataStepOutcome> RunAsync(
         IServiceProvider scope, IDocumentSession session, IReadOnlyList<DataStep> steps, IReadOnlyList<UpgradeDataStep> planned,
-        IReadOnlySet<string> locked, IReadOnlySet<string> applied, Guid by, TimeSpan budget, CancellationToken ct)
+        IReadOnlySet<string> applied, Guid by, TimeSpan budget, CancellationToken ct)
     {
         if (steps.Count == 0)
         {
             return new DataStepOutcome(0, 0, []);
         }
 
-        if (await RefusedTypeAsync(session, steps, locked, applied, ct) is { } refusal)
+        if (await RefusedTypeAsync(session, steps, applied, ct) is { } refusal)
         {
             return DataStepOutcome.Refused(refusal);
         }
@@ -130,23 +130,16 @@ internal static class DataStepRun
 
     /// <summary>
     /// Why the steps cannot run on the types they name, or null. The apply took the exclusive lock of each type
-    /// the steps name (<paramref name="locked"/>), whether or not the file's section changes it, and the run
-    /// does not take that on the word of the listing: a type the apply did not lock could take a write while
-    /// its entries are rewritten. A type the file's own <c>contentTypes</c> section names
-    /// (<paramref name="applied"/>) was checked for a field change running by the config provider. Any other is
-    /// checked here, since the provider never looked at it. A recompute the apply itself started is on a type of
-    /// that section, so it is not read as another change.
+    /// the steps name, whether or not the file's section changes it (<see cref="ConfigEngine"/>). A type the file's
+    /// own <c>contentTypes</c> section names (<paramref name="applied"/>) was checked for a field change running by
+    /// the config provider. Any other is checked here, since the provider never looked at it. A recompute the
+    /// apply itself started is on a type of that section, so it is not read as another change.
     /// </summary>
     private static async Task<string?> RefusedTypeAsync(
-        IDocumentSession session, IReadOnlyList<DataStep> steps, IReadOnlySet<string> locked, IReadOnlySet<string> applied, CancellationToken ct)
+        IDocumentSession session, IReadOnlyList<DataStep> steps, IReadOnlySet<string> applied, CancellationToken ct)
     {
         foreach (var step in steps)
         {
-            if (!locked.Contains(ContentTypeName.Normalize(step.Type)))
-            {
-                return $"Data step '{step.Id}': '{step.Type}' is not a content type this upgrade locked, so its entries are not rewritten. Nothing was applied.";
-            }
-
             if (!applied.Contains(ContentTypeName.Normalize(step.Type))
                 && await FieldChanges.RunningAsync(session, step.Type, ct) is { } running)
             {
