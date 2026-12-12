@@ -11,6 +11,13 @@ namespace barakoCMS.Features.Config;
 internal sealed record ConfigRunResult(int StatusCode, ConfigPlanResponse Response);
 
 /// <summary>
+/// Work an apply stages into its own transaction once the document is applied. It gets the scope the
+/// transaction runs in and the session enlisted in it, and answers why the apply must not commit, or
+/// nothing.
+/// </summary>
+internal delegate Task<IReadOnlyList<string>> CommitHook(IServiceProvider scope, IDocumentSession session, CancellationToken ct);
+
+/// <summary>
 /// Export, plan and apply over every registered <see cref="IConfigProvider"/>, in the caller's
 /// tenant.
 /// </summary>
@@ -118,7 +125,8 @@ internal sealed class ConfigEngine(
     /// <para>
     /// <paramref name="beforeCommit"/> is staged into the same transaction once the document is applied,
     /// and runs only when the apply commits, even for a document the tenant already matches. A failure
-    /// in it rolls the whole apply back.
+    /// in it rolls the whole apply back, and so does an answer with errors: nothing is committed and
+    /// the answer is 409, with the errors it gave.
     /// </para>
     /// <para>
     /// <paramref name="stagedCheck"/> sees the plan the apply staged, once nothing else stands in its way,
@@ -129,7 +137,7 @@ internal sealed class ConfigEngine(
     /// </remarks>
     public async Task<ConfigRunResult> RunAsync(
         JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null,
+        CommitHook? beforeCommit = null,
         Func<ConfigPlanResponse, string?>? stagedCheck = null,
         IReadOnlyDictionary<string, object>? refusalContext = null)
     {
@@ -178,7 +186,7 @@ internal sealed class ConfigEngine(
 
     private async Task<ConfigRunResult> RunUnauditedAsync(
         JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, bool skipDestructive, CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null,
+        CommitHook? beforeCommit = null,
         Func<ConfigPlanResponse, string?>? stagedCheck = null)
     {
         var parsed = ConfigDocument.Parse(document, Sections);
@@ -316,7 +324,7 @@ internal sealed class ConfigEngine(
 
     private async Task<ContentBatchOutcome<ConfigPlanResponse>> RunInScopeAsync(
         IServiceProvider scope, ParsedConfig parsed, IReadOnlySet<string> writable, ConfigCaller caller,
-        (bool Apply, bool AllowDestructive, bool SkipDestructive, Func<IDocumentSession, CancellationToken, Task>? BeforeCommit,
+        (bool Apply, bool AllowDestructive, bool SkipDestructive, CommitHook? BeforeCommit,
             Func<ConfigPlanResponse, string?>? StagedCheck) options,
         CancellationToken ct)
     {
@@ -348,8 +356,16 @@ internal sealed class ConfigEngine(
 
         if (commit && beforeCommit is not null)
         {
-            await beforeCommit(scoped, ct);
-            await scoped.SaveChangesAsync(ct);
+            var hookErrors = await beforeCommit(scope, scoped, ct);
+            if (hookErrors.Count > 0)
+            {
+                response.Errors.AddRange(hookErrors);
+                commit = false;
+            }
+            else
+            {
+                await scoped.SaveChangesAsync(ct);
+            }
         }
 
         response.Applied = commit;

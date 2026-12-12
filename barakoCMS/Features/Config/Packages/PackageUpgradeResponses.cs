@@ -41,7 +41,7 @@ internal sealed class UpgradeBlock
     public List<UpgradeDataStep>? DataSteps { get; set; }
 }
 
-/// <summary>A data step an upgrade would run, and what it would do to this tenant's entries. The server does not run data steps yet, so an install that lists one is refused.</summary>
+/// <summary>A data step an upgrade would run, and what it would do to this tenant's entries. An install that lists one runs it in the upgrade's own transaction.</summary>
 internal sealed class UpgradeDataStep
 {
     public string Id { get; set; } = string.Empty;

@@ -87,7 +87,8 @@ internal sealed partial class PackageUpgrade(
         ConfigPlanResponse Plan,
         List<string> Notes,
         SortedDictionary<string, int> Kept,
-        List<UpgradeDataStep>? DataSteps = null)
+        List<UpgradeDataStep>? DataSteps = null,
+        IReadOnlyList<DataStep>? Listed = null)
     {
         public static Built Fail(PackageRunResult failed) => new(failed, [], [], new ConfigPlanResponse(), [], []);
     }
@@ -151,7 +152,8 @@ internal sealed partial class PackageUpgrade(
 
         notes.AddRange(Notes(to, installed, run.Response, described));
         var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct);
-        return new Built(null, effective, described, run.Response, notes, kept, steps);
+        notes.AddRange(DataStepPlan.CapNotes(steps));
+        return new Built(null, effective, described, run.Response, notes, kept, steps, listing.Errors.Count == 0 ? listing.Listed : []);
     }
 
     private static UpgradeBlock BlockOf(UpgradeTarget to, string baseline, Built built) => new()

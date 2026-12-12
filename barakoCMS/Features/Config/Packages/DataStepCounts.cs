@@ -49,12 +49,24 @@ internal static class DataStepCounts
         return counted;
     }
 
+    /// <summary>
+    /// The entries of a type a step would change: a rename's hold a value under the old name, a default's hold
+    /// none under the field. The counts and the run read the same query, so a run changes what the plan counted.
+    /// </summary>
+    public static IQueryable<barakoCMS.Models.Content> Matching(IQuerySession session, DataStep step, string type)
+    {
+        var inType = session.Query<barakoCMS.Models.Content>().Where(c => c.ContentType.ToLower() == type);
+        var lowered = (step.Kind == DataStepKinds.RenameField ? step.From : step.Field)!.ToLowerInvariant();
+        return step.Kind == DataStepKinds.RenameField
+            ? inType.Where(c => c.MatchesSql(HoldsValueSql, lowered))
+            : inType.Where(c => c.MatchesSql(LacksValueSql, lowered));
+    }
+
     private static async Task<UpgradeDataStep> RenameAsync(IDocumentSession session, DataStep step, string type, int total, CancellationToken ct)
     {
         var fromName = step.From!.ToLowerInvariant();
         var toName = step.To!.ToLowerInvariant();
-        var entries = total == 0 ? 0 : await session.Query<barakoCMS.Models.Content>()
-            .Where(c => c.ContentType.ToLower() == type && c.MatchesSql(HoldsValueSql, fromName)).CountAsync(ct);
+        var entries = total == 0 ? 0 : await Matching(session, step, type).CountAsync(ct);
         var skipped = entries == 0 ? 0 : await session.Query<barakoCMS.Models.Content>()
             .Where(c => c.ContentType.ToLower() == type && c.MatchesSql(HoldsBothSql, fromName, toName)).CountAsync(ct);
 
@@ -70,9 +82,7 @@ internal static class DataStepCounts
 
     private static async Task<UpgradeDataStep> DefaultAsync(IDocumentSession session, DataStep step, string type, int total, CancellationToken ct)
     {
-        var fieldName = step.Field!.ToLowerInvariant();
-        var entries = total == 0 ? 0 : await session.Query<barakoCMS.Models.Content>()
-            .Where(c => c.ContentType.ToLower() == type && c.MatchesSql(LacksValueSql, fieldName)).CountAsync(ct);
+        var entries = total == 0 ? 0 : await Matching(session, step, type).CountAsync(ct);
 
         var summary = total == 0
             ? $"'{step.Type}' has no entries, so setting a default for '{step.Field}' changes none."
