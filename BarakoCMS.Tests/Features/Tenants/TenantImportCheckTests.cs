@@ -690,11 +690,12 @@ public class TenantImportCheckTests : IAsyncLifetime
         var bytes = built.ToArray();
         using var cancel = new CancellationTokenSource();
 
-        // The last header is read: the walk is over, and only the name loop is left to look at the token.
-        var endOfDirectory = bytes.Length - 22;
+        // The walk makes one read per header. The first read after it that ends at the end of the file is ZipArchive
+        // reading its own end record, so only the name loop is left to look at the token.
+        var reads = 0;
         using var stream = new WatchedStream(bytes, s =>
         {
-            if (s.Position < endOfDirectory && s.Position > endOfDirectory - 20)
+            if (++reads > 1_000 && s.Position == s.Length)
             {
                 cancel.Cancel();
             }
@@ -718,6 +719,10 @@ public class TenantImportCheckTests : IAsyncLifetime
                 zip.CreateEntry($"files/{i:D5}");
             }
         }
+
+        var written = await File.ReadAllBytesAsync(Path.Combine(ImportDir, file), Ct);
+        var locator = new byte[] { 0x50, 0x4B, 0x06, 0x07 };
+        ((ReadOnlySpan<byte>)written.AsSpan(written.Length - 60)).IndexOf((ReadOnlySpan<byte>)locator).Should().BeGreaterThanOrEqualTo(0, "this .NET writes a ZIP64 locator from 65,535 entries");
 
         var plan = await PlanAsync(NewHandle(), file);
 
