@@ -216,6 +216,7 @@ internal partial class WorkflowProjection : EventProjection
         await ProcessEventAsync(
             barakoCMS.Models.WorkflowEvents.ForTransition(e.Data.Transition), e.Data.Id, e.TenantId, e.Sequence, ops);
         await SignalEntryStateAsync(e, ct);
+        await SignalActionLinkAsync(e, ct);
     }
 
     /// <summary>
@@ -234,6 +235,17 @@ internal partial class WorkflowProjection : EventProjection
     private Task SignalEntryStateAsync(IEvent<barakoCMS.Events.ContentTransitioned> e, CancellationToken ct) =>
         SignalWaitsAsync(
             EntryStateWaitTrigger.KindName, EntryStateWaitTrigger.KeyOf(e.Data.Id), e.Data.ToState, e.Timestamp, e.Data.Id, e.TenantId, ct);
+
+    /// <summary>
+    /// Wakes the runs parked waiting for a link on this entry to be answered. A transition made with no link
+    /// signals too: each wait reads the confirmed links and stays parked when none matches.
+    /// </summary>
+    /// <remarks>
+    /// The confirmed link is stored in the commit of the transition, so it is there when the daemon reads
+    /// the event. Guarded as <see cref="SignalEntryStateAsync"/> is, and it queues no run.
+    /// </remarks>
+    private Task SignalActionLinkAsync(IEvent<barakoCMS.Events.ContentTransitioned> e, CancellationToken ct) =>
+        SignalWaitsAsync(ActionLinkWaitTrigger.KindName, ActionLinkWaitTrigger.KeyOf(e.Data.Id), null, e.Timestamp, e.Data.Id, e.TenantId, ct);
 
     /// <summary>
     /// Wakes the runs parked on a field of this entry. The signal says look again: whether the field

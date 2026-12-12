@@ -46,13 +46,16 @@ internal sealed class ActionLinkTokenIssuer(IConfiguration configuration, Tenant
 
     public bool Enabled => configuration.GetValue(EnabledKey, false) && Key() is not null;
 
-    public TimeSpan Lifetime
+    public TimeSpan Lifetime => LifetimeIn(configuration);
+
+    /// <summary>The setting that turns links on, as written. A link is issued only when a signing key exists as well.</summary>
+    public static bool IsSet(IConfiguration? configuration) => configuration?.GetValue(EnabledKey, false) ?? false;
+
+    /// <summary>How long a link lives, by the setting or the default.</summary>
+    public static TimeSpan LifetimeIn(IConfiguration? configuration)
     {
-        get
-        {
-            var hours = configuration.GetValue(ExpiryHoursKey, DefaultExpiryHours);
-            return TimeSpan.FromHours(hours is > 0 and <= 24 * 365 ? hours : DefaultExpiryHours);
-        }
+        var hours = configuration?.GetValue(ExpiryHoursKey, DefaultExpiryHours) ?? DefaultExpiryHours;
+        return TimeSpan.FromHours(hours is > 0 and <= 24 * 365 ? hours : DefaultExpiryHours);
     }
 
     /// <summary>The token for one transition on one entry for one user, or null when action links are off.</summary>

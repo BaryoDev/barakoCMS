@@ -287,6 +287,10 @@ stand-in text where the address goes and marks it delivered, so drain the parked
 before rolling back. The runs waiting on a callback are ended by the parked-key rollback
 above.
 
+`migrations/6.0.0/action-link-use-content-id-index.sql` adds the index the `ActionLink` wait reads confirmed links by, and its
+rollback only drops it. Without the file an upgraded database still answers, and each read scans the tenant's marks. It is
+built with `CONCURRENTLY`, so run it with the API stopped like every upgrade file.
+
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
 run parked by a newer node is not resumed by it.

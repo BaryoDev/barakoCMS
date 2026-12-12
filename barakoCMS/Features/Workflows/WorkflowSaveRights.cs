@@ -92,9 +92,10 @@ internal static class WorkflowSaveRights
             .ToList();
         var requests = RequestSlugs(workflow);
         var fieldWaits = judgeFieldWaits ? FieldWaits(workflow).ToList() : [];
+        var linkTypes = LinkWaitTypes(workflow);
         var missing = new List<string>();
         if (needs.Count == 0 && capabilities.Count == 0 && queries.Count == 0 && visitorQueries.Count == 0 && templates.Count == 0 && requests.Count == 0
-            && fieldWaits.Count == 0 && !HasTemplatedRequest(workflow))
+            && fieldWaits.Count == 0 && linkTypes.Count == 0 && !HasTemplatedRequest(workflow))
             return missing;
 
         User? user = null;
@@ -117,6 +118,7 @@ internal static class WorkflowSaveRights
         }
 
         missing.AddRange(await WaitFieldsMissingAsync(session, sensitivity, principal, user, fieldWaits, ct));
+        missing.AddRange(await LinkWaitsMissingAsync(permissions, user, linkTypes, ct));
         missing.AddRange(await QueriesMissingAsync(session, permissions, sensitivity, user, queries, ct));
         missing.AddRange(await VisitorQueriesMissingAsync(session, permissions, sensitivity, visitorQueries, ct));
 
@@ -459,6 +461,44 @@ internal static class WorkflowSaveRights
             var equals = action.Parameters.GetValueOrDefault(EntryFieldWaitTrigger.EqualsParameter);
             yield return (types, field, string.IsNullOrWhiteSpace(equals) ? null : equals);
         }
+    }
+
+    /// <summary>
+    /// The types a Wait on ActionLink with no other Target watches: each type the workflow triggers on. A wait
+    /// on another entry is covered by <see cref="Needs"/>, which asks for the read right on its ContentType.
+    /// </summary>
+    private static List<string> LinkWaitTypes(WorkflowDefinition workflow)
+    {
+        var watched = Flatten(workflow).Any(a =>
+            string.Equals(a.Type, "Wait", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.Parameters.GetValueOrDefault("Until")?.Trim(), ActionLinkWaitTrigger.KindName, StringComparison.Ordinal)
+            && !WaitTargets.NamesAnotherEntry(a.Parameters.GetValueOrDefault("Target")));
+
+        return !watched
+            ? []
+            : workflow.TriggerContentTypes.Append(workflow.TriggerContentType)
+                .Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// A Wait on ActionLink tells its author that a link for a transition was answered, and the run refuses a
+    /// transition the type does not declare, so the saver has to be one who may read each type it watches, as
+    /// they have to for a Wait on another entry. The same sentence, for a type that is missing and one the
+    /// saver may not read.
+    /// </summary>
+    private static async Task<List<string>> LinkWaitsMissingAsync(
+        IPermissionResolver permissions, User? user, List<string> types, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        foreach (var type in types)
+        {
+            if (user is null || !await permissions.CanPerformActionAsync(user, type, "read", null, ct))
+            {
+                missing.Add($"You cannot read '{type}' entries, so you cannot save a workflow that waits on one.");
+            }
+        }
+
+        return missing;
     }
 
     /// <summary>
