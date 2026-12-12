@@ -435,4 +435,27 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         held.Should().NotContainKey("Cell").And.NotContainKey("Phone");
         service.LineageLoads.Should().Be(1, "the renames of the type are read once for the page");
     }
+
+    [Fact]
+    public async Task A_rename_started_between_two_pages_of_one_export_masks_the_later_page()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var http = new DefaultHttpContext { User = caller };
+        var declared = new Dictionary<string, object> { ["Name"] = "Bea", ["ShownFields"] = new List<object>() };
+        var stray = new Dictionary<string, object> { ["Name"] = "Bea", ["Legacy"] = "kept", ["ShownFields"] = new List<object>() };
+
+        await service.ApplyAsync(type, SensitivityLevel.Public, declared, http, Ct);
+        service.LineageLoads.Should().Be(0, "the first page holds only declared keys");
+        await service.ApplyAsync(type, SensitivityLevel.Public, stray, http, Ct);
+        service.LineageLoads.Should().Be(1, "a stray key reads the renames, and none runs yet");
+
+        await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running);
+        var later = HeldUnderBothNames();
+        await service.ApplyAsync(type, SensitivityLevel.Public, later, http, Ct);
+
+        later.Should().ContainKey("Name");
+        later.Should().NotContainKey("Phone").And.NotContainKey("Phone2", "the rename started after the first pages were written");
+    }
 }

@@ -209,6 +209,14 @@ public class SensitivityService : ISensitivityService
         // version, or an entry while a rename runs. Otherwise there is no other name to look for.
         var renames = past || HoldsUndeclaredKey(data, definition);
 
+        // A lineage read while no rename ran says nothing about one that starts later, and a service
+        // that outlives the request, such as an export's, reads many pages. A live read that holds an
+        // undeclared key reads it again, once.
+        if (renames && !past)
+        {
+            ForgetIdleLineage(contentType);
+        }
+
         // 2. Field-level, from the content type's schema.
         if (definition != null && _mode != SensitivityMode.Off)
         {
@@ -309,6 +317,14 @@ public class SensitivityService : ISensitivityService
             || definition.Fields
                 .Where(f => lineage.FormerNamesOf(f.Name).Contains(key, StringComparer.OrdinalIgnoreCase))
                 .All(f => set.Allows(f.Name));
+    }
+
+    private void ForgetIdleLineage(string contentType)
+    {
+        if (_lineageCache.TryGetValue(contentType, out var cached) && !cached.HasRunning)
+        {
+            _lineageCache.Remove(contentType);
+        }
     }
 
     private static bool HoldsUndeclaredKey(IDictionary<string, object> data, ContentTypeDefinition? definition) =>
