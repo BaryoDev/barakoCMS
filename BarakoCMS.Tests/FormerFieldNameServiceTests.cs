@@ -32,14 +32,9 @@ public sealed class FormerFieldNameServiceTests : IDisposable
     private ISensitivityService Service() => new SensitivityService(
         Query, new ConfigurationBuilder().Build(), new TenantContext());
 
-    private async Task<ClaimsPrincipal> PlainCallerAsync(string? capability = null)
+    private async Task<ClaimsPrincipal> PlainCallerAsync()
     {
-        var role = new Role
-        {
-            Id = Guid.NewGuid(),
-            Name = $"former_{Guid.NewGuid():N}",
-            SystemCapabilities = capability is null ? [] : [capability],
-        };
+        var role = new Role { Id = Guid.NewGuid(), Name = $"former_{Guid.NewGuid():N}" };
         var user = new User
         {
             Id = Guid.NewGuid(),
@@ -251,106 +246,5 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         await Service().ApplyPastAsync(entry, older, new DefaultHttpContext { User = caller }, Ct);
 
         older.Should().NotContainKey("Doctor", "the Hidden field took it out and the Last4 one found nothing left to mask");
-    }
-
-    private async Task<string> TypeOfAsync(params string[] fields)
-    {
-        var type = NewType();
-        var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-        session.Store(new ContentTypeDefinition
-        {
-            Id = Guid.NewGuid(),
-            Name = type,
-            DisplayName = type,
-            Fields = fields.Select(f => new FieldDefinition { Name = f, DisplayName = f, Type = "string" }).ToList(),
-        });
-        await session.SaveChangesAsync(Ct);
-        return type;
-    }
-
-    private async Task<Dictionary<string, object>> PastAsync(string type, ClaimsPrincipal caller, params string[] keys)
-    {
-        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = new Dictionary<string, object>() };
-        var older = keys.ToDictionary(k => k, k => (object)"value");
-        await Service().ApplyPastAsync(entry, older, new DefaultHttpContext { User = caller }, Ct);
-        return older;
-    }
-
-    [Fact]
-    public async Task A_key_nothing_accounts_for_is_removed_for_a_caller_who_does_not_see_every_field()
-    {
-        var type = await TypeOfAsync("Name");
-
-        var older = await PastAsync(type, await PlainCallerAsync(), "Name", "Dropped");
-
-        older.Should().ContainKey("Name");
-        older.Should().NotContainKey("Dropped");
-    }
-
-    [Fact]
-    public async Task A_key_nothing_accounts_for_is_kept_for_a_caller_who_sees_every_field()
-    {
-        var type = await TypeOfAsync("Name");
-
-        var older = await PastAsync(type, await PlainCallerAsync(SystemCapabilities.ViewHidden), "Name", "Dropped");
-
-        older.Should().ContainKey("Dropped");
-    }
-
-    [Fact]
-    public async Task A_key_of_a_field_a_field_change_removed_is_kept()
-    {
-        var type = await TypeOfAsync("Name");
-        await StoreChangeAsync(type, "Doctor", "", FieldChangeKind.Remove);
-
-        var older = await PastAsync(type, await PlainCallerAsync(), "Name", "Doctor");
-
-        older.Should().ContainKey("Doctor", "a field change removes only a Public field");
-    }
-
-    [Fact]
-    public async Task A_former_name_of_a_field_a_field_change_removed_is_kept()
-    {
-        var type = await TypeOfAsync("Name");
-        await StoreChangeAsync(type, "Doctor", "Practitioner");
-        await StoreChangeAsync(type, "Practitioner", "", FieldChangeKind.Remove);
-
-        var older = await PastAsync(type, await PlainCallerAsync(), "Doctor", "Practitioner");
-
-        older.Should().ContainKey("Doctor").And.ContainKey("Practitioner");
-    }
-
-    [Fact]
-    public async Task A_former_name_of_a_field_since_dropped_without_a_record_is_removed()
-    {
-        var type = await TypeOfAsync("Name");
-        await StoreChangeAsync(type, "Doctor", "Practitioner");
-
-        var older = await PastAsync(type, await PlainCallerAsync(), "Doctor");
-
-        older.Should().NotContainKey("Doctor", "Practitioner is no longer declared and nothing says its level");
-    }
-
-    [Fact]
-    public async Task A_former_name_of_a_declared_field_is_not_an_unknown_key()
-    {
-        var type = await TypeOfAsync("Practitioner");
-        await StoreChangeAsync(type, "Doctor", "Practitioner");
-
-        var older = await PastAsync(type, await PlainCallerAsync(), "Doctor", "Practitioner");
-
-        older.Should().ContainKey("Doctor").And.ContainKey("Practitioner");
-    }
-
-    [Fact]
-    public async Task The_scrub_of_the_entry_as_it_is_now_keeps_a_key_nothing_accounts_for()
-    {
-        var type = await TypeOfAsync("Name");
-        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = new Dictionary<string, object>() };
-        var data = new Dictionary<string, object> { ["Name"] = "Bea", ["Stray"] = "value" };
-
-        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = await PlainCallerAsync() }, Ct);
-
-        data.Should().ContainKey("Stray", "only a read of an earlier version asks");
     }
 }

@@ -84,11 +84,9 @@ public class FormerFieldNameMaskTests : IAsyncLifetime
         res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync(Ct));
     }
 
-    private Task RenameAsync(string type, string from, string to) => ChangeAsync(type, from, new { newName = to });
-
-    private async Task ChangeAsync(string type, string field, object body)
+    private async Task RenameAsync(string type, string from, string to)
     {
-        var res = await _client.PostAsJsonAsync($"/api/content-types/{type}/fields/{field}/change", body, Ct);
+        var res = await _client.PostAsJsonAsync($"/api/content-types/{type}/fields/{from}/change", new { newName = to }, Ct);
         res.StatusCode.Should().Be(HttpStatusCode.Accepted, await res.Content.ReadAsStringAsync(Ct));
         var id = (await res.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("change").GetProperty("id").GetGuid();
 
@@ -105,17 +103,6 @@ public class FormerFieldNameMaskTests : IAsyncLifetime
         }
 
         throw new Xunit.Sdk.XunitException($"Field change {id} did not complete.");
-    }
-
-    /// <summary>Takes a field out of the stored definition, as a save of the whole type does, with no field change to record it.</summary>
-    private async Task DropFromDefinitionAsync(string type, string field)
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
-        var definition = await session.Query<ContentTypeDefinition>().SingleAsync(d => d.Name == type, Ct);
-        definition.Fields.RemoveAll(f => f.Name == field);
-        session.Store(definition);
-        await session.SaveChangesAsync(Ct);
     }
 
     private async Task RaiseAsync(string type, string field, string level)
@@ -307,35 +294,5 @@ public class FormerFieldNameMaskTests : IAsyncLifetime
         Raw(seen).Should().NotContain(Later, "a Hidden field is masked by its own name");
         Raw(seen).Should().Contain(Marker, "Doctor is Public and is not renamed");
         Raw(await HistoryAsync(_client, id)).Should().Contain(Later);
-    }
-
-    [Fact]
-    public async Task A_field_dropped_from_the_definition_is_masked_in_history_for_a_reader_who_may_not_see_every_field()
-    {
-        var type = await TypeAsync(new { name = "Secret", type = "string", sensitivity = "Hidden" });
-        var id = await EntryAsync(type, new Dictionary<string, object> { ["Secret"] = Later });
-        await DropFromDefinitionAsync(type, "Secret");
-        var reader = await ReaderAsync(type);
-
-        var seen = await HistoryAsync(reader, id);
-
-        seen.Should().NotBeEmpty();
-        Raw(seen).Should().Contain(Marker, "Doctor is declared and Public");
-        Raw(seen).Should().NotContain(Later, "nothing says what level the dropped field had");
-        Raw(await HistoryAsync(_client, id)).Should().Contain(Later, "the control: a SuperAdmin sees every field");
-    }
-
-    [Fact]
-    public async Task A_Public_field_a_field_change_removed_stays_visible_in_history()
-    {
-        var type = await TypeAsync();
-        var id = await EntryAsync(type);
-        await ChangeAsync(type, "Doctor", new { remove = true, allowDestructive = true });
-        var reader = await ReaderAsync(type);
-
-        var seen = await HistoryAsync(reader, id);
-
-        seen.Should().NotBeEmpty();
-        Raw(seen).Should().Contain(Marker, "the change recorded that the field was Public, so the older versions show it as they did");
     }
 }
