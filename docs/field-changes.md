@@ -14,7 +14,9 @@ mask a field by the name the type declares, and while a rename or a remove runs 
 a name the type no longer declares, where nothing masks it. After a remove, the history written
 before it keeps the value under the name the field had. After a rename, history masks a value kept
 under a name the field had before by the field's current level, roles and mask. Lower the field to
-Public first, knowing that is a disclosure of its own.
+Public first, knowing that is a disclosure of its own. A field its owner can hide with
+`ShownWhenListedIn` is not removed either, by this route or by a config apply that leaves it out,
+for the same reason: clear the setting first, then remove the field.
 
 | Body | Classification | Applied |
 | :--- | :--- | :--- |
