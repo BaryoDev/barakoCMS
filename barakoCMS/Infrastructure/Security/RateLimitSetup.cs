@@ -119,6 +119,7 @@ internal static class RateLimitSetup
     public const string EmailPreviewPolicy = "email-preview";
     public const string DomainVerifyPolicy = "domain-verify";
     public const string ConfigTestPolicy = "config-test";
+    public const string ScreenTileDataPolicy = "screen-tile-data";
 
     /// <summary>The by-host lookup. Not configurable, like <c>tls-ask</c>.</summary>
     public const string ByHostPolicy = "by-host";
@@ -155,6 +156,7 @@ internal static class RateLimitSetup
         [EmailPreviewPolicy] = null,
         [DomainVerifyPolicy] = null,
         [ConfigTestPolicy] = null,
+        [ScreenTileDataPolicy] = null,
         [ByHostPolicy] = null,
         [WorkflowCallbackPolicy] = null,
     };
@@ -221,6 +223,13 @@ internal static class RateLimitSetup
     /// workflows, so it is held far under the global limit: 6 calls a minute for each user.
     /// </summary>
     public static readonly RateLimitWindow ConfigTest = new(6, 60, 0);
+
+    /// <summary>
+    /// Fixed, per signed-in user. A dashboard tile's data is one aggregate that may take 30 seconds of database time,
+    /// and the route is open to every role a dashboard lists, where the run route is for people who manage queries.
+    /// One load of a 12 tile dashboard is 12 requests.
+    /// </summary>
+    public static readonly RateLimitWindow ScreenTileData = new(60, 60, 0);
 
     /// <summary>
     /// Fixed, per client address. Each run of the domain check is two DNS lookups made on the caller's
@@ -620,6 +629,7 @@ internal static class RateLimitSetup
     {
         options.AddPolicy(EmailPreviewPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
         options.AddPolicy(ConfigTestPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
+        options.AddPolicy(ScreenTileDataPolicy, _ => RateLimitPartition.GetNoLimiter(NotCountedHere));
     }
 
     private static void AddWorkflowCallbackPolicy(RateLimiterOptions options) =>
