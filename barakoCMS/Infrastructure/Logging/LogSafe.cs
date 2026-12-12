@@ -42,8 +42,8 @@ internal static class LogSafe
 
     /// <summary>
     /// The path, or a path with its query, with every credential it can carry masked: a callback address's id, the
-    /// rest of a <see cref="SecretRoutes.Tails"/> route, and the value of a <see cref="SecretRoutes.CredentialNames"/>
-    /// query parameter. On the realtime hub's route the hub's connection token, which its transport carries as the
+    /// rest of a <see cref="SecretRoutes.Tails"/> route, and the value of a query parameter whose name
+    /// <see cref="Security.CredentialNames.IsQueryCredential"/> reads as a credential. On the realtime hub's route the hub's connection token, which its transport carries as the
     /// <c>id</c> query parameter, is masked too. A value with none of them is returned as it came, the same string.
     /// </summary>
     /// <param name="path">A path, a path with its query, or a query alone (as hosting logs it).</param>
@@ -107,7 +107,7 @@ internal static class LogSafe
         {
             var eq = pairs[i].IndexOf('=', StringComparison.Ordinal);
             var name = Uri.UnescapeDataString((eq < 0 ? pairs[i] : pairs[i][..eq]).Replace('+', ' ')).Trim();
-            if (eq >= 0 && (SecretRoutes.CredentialNames.Contains(name) || (onHub && SecretRoutes.HubQueryNames.Contains(name))))
+            if (eq >= 0 && (barakoCMS.Infrastructure.Security.CredentialNames.IsQueryCredential(name) || (onHub && SecretRoutes.HubQueryNames.Contains(name))))
             {
                 pairs[i] = pairs[i][..eq] + "={secret}";
                 changed = true;

@@ -23,6 +23,12 @@ namespace barakoCMS.Infrastructure.Security;
 /// clear.
 /// </para>
 /// <para>
+/// A request's query names are asked with <see cref="IsQueryCredential"/>, which also reads the whole names
+/// in <see cref="WholeNames"/>. Those are too short to match as a substring (<c>code</c> is in a
+/// <c>StatusCode</c>, <c>key</c> in a <c>KeyId</c>), so they count only as the whole name and only for a query,
+/// and <see cref="IsCredential"/> and <see cref="Words"/> do not change with them.
+/// </para>
+/// <para>
 /// The console cannot call this, so <c>GET /api/meta/describe</c> publishes <see cref="Words"/> as
 /// <c>credentialNameParts</c> and the console masks its inputs by those. A word added here reaches
 /// it with no change on that side.
@@ -39,6 +45,19 @@ internal static class CredentialNames
         // Not "auth" alone, which would also match "author".
         "authorization", "bearer",
     ];
+
+    /// <summary>
+    /// Names that hold a credential when they are the whole name of a query parameter: a sign-in code, an OAuth
+    /// state, a signature, a one time code, a draft preview token. Compared without regard to case.
+    /// </summary>
+    public static IReadOnlyCollection<string> WholeNames { get; } =
+        ["code", "state", "key", "signature", "sig", "otp", "nonce", "jwt", barakoCMS.Infrastructure.Preview.PreviewToken.QueryParam];
+
+    private static readonly HashSet<string> WholeNameSet = new(WholeNames, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether a query parameter's name holds a credential: <see cref="IsCredential"/>, or one of <see cref="WholeNames"/>.</summary>
+    public static bool IsQueryCredential(string? name) =>
+        IsCredential(name) || (name is not null && WholeNameSet.Contains(name));
 
     public static bool IsCredential(string? name)
     {
