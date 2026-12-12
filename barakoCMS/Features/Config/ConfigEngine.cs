@@ -1,6 +1,7 @@
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Jobs;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using Marten;
@@ -376,6 +377,30 @@ internal sealed class ConfigEngine(
     }
 
     /// <summary>
+    /// The type locks a document needs from more than one section, taken in name order before any
+    /// section plans. The <c>siteSettings</c> section writes the <c>site</c> entry, so it asks for that
+    /// type's shared lock when it applies, after <c>contentTypes</c> has taken its own locks lowest
+    /// name first. Asked for here, merged into the types' plan, every lock of the apply is asked for
+    /// in one order, so two applies, or an apply and a field change, cannot each hold what the other waits for.
+    /// Empty for a document with no <c>siteSettings</c>.
+    /// </summary>
+    internal static IReadOnlyList<TypeLock> UpFrontLocks(ParsedConfig parsed)
+    {
+        if (!parsed.Sections.ContainsKey(SiteSettingsSection))
+        {
+            return [];
+        }
+
+        var types = parsed.Sections.TryGetValue(TypesSection, out var documents)
+            ? TypeLockPlan.ForDocuments(documents)
+            : [];
+        return TypeLockPlan.WithShared(types, barakoCMS.Features.Site.ShareLinks.ShareLinkKeys.SiteType);
+    }
+
+    private const string SiteSettingsSection = "siteSettings";
+    private const string TypesSection = "contentTypes";
+
+    /// <summary>
     /// Each section planned and then staged, in order, until one is refused or fails. The ones after
     /// it are still planned, against what was staged before it, so one review shows every problem.
     /// </summary>
@@ -385,6 +410,8 @@ internal sealed class ConfigEngine(
     {
         var plans = new List<ConfigSectionPlan>();
         var staging = true;
+
+        await FieldChanges.LockPlanAsync(scoped, UpFrontLocks(parsed), ct);
 
         foreach (var provider in Ordered(scope.GetServices<IConfigProvider>()).Where(p => parsed.Sections.ContainsKey(p.Section)))
         {

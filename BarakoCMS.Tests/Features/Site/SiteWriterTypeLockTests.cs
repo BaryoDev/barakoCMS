@@ -133,4 +133,53 @@ public class SiteWriterTypeLockTests(IntegrationTestFixture fixture)
         stored.Data["Name"].ToString().Should().Be("New");
         stored.Status.Should().Be(ContentStatus.Published, "the apply was made from the entry as the change left it, which was a draft");
     }
+
+    [Fact]
+    public async Task A_siteSettings_apply_asks_for_the_site_lock_before_it_locks_a_type_that_sorts_after_it()
+    {
+        var callers = new Features.Config.ConfigCallers(fixture);
+        var slug = await callers.TenantAsync();
+        await callers.StoreInTenantAsync(slug, Type("site", ("Name", "string")));
+        await using (var seed = Store.LightweightSession(slug))
+        {
+            await WriterOver(seed).CreateAsync(
+                new ContentCreated(Guid.NewGuid(), "site", new Dictionary<string, object> { ["Name"] = "Old" }, ContentStatus.Published, Guid.NewGuid(), null, SensitivityLevel.Public, DateTime.UtcNow), Ct);
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        var zebra = "zz" + Guid.NewGuid().ToString("n")[..8];
+        var client = await callers.SuperAdminAsync(slug);
+        var document = new
+        {
+            version = 1,
+            contentTypes = new Dictionary<string, object>
+            {
+                [zebra] = new { name = zebra, displayName = zebra, fields = new object[] { new { name = "Title", type = "string" } } },
+            },
+            siteSettings = new Dictionary<string, object>
+            {
+                ["site"] = new { status = "Published", data = new Dictionary<string, object> { ["Name"] = "New" } },
+            },
+        };
+
+        Task<(HttpResponseMessage Response, System.Text.Json.JsonElement Body)> apply;
+        await using (var holder = Store.LightweightSession(slug))
+        {
+            await FieldChanges.LockTypeAsync(holder, "site", Ct);
+
+            apply = Task.Run(() => ApplyAsync(client, document), Ct);
+            (await TypeLockProbe.QueuedBeforeAsync(Store, slug, "site", apply, Ct))
+                .Should().BeTrue("the apply is queued behind the exclusive lock, not past it");
+
+            // Waiting on site, which sorts first, the apply holds nothing it could make another wait on.
+            (await TypeLockProbe.LocksAsync(Store, slug, zebra, granted: true, Ct))
+                .Should().Be(0, "the apply asks for site before the type that sorts after it");
+        }
+
+        var (response, body) = await apply.WaitAsync(TypeLockProbe.Limit, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        await using var read = Store.QuerySession(slug);
+        (await read.Query<ContentTypeDefinition>().AnyAsync(d => d.Name == zebra, Ct)).Should().BeTrue();
+    }
 }
