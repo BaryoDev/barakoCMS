@@ -33,16 +33,17 @@ internal static class TypeLockProbe
     }
 
     /// <summary>
-    /// Returns true once a session is queued for the type's lock, or false at once when
+    /// Returns true once a session is queued for the type's shared lock, or false at once when
     /// <paramref name="run"/> ended first, which is a writer that never waited. The one wait is a
-    /// bounded poll of pg_locks.
+    /// bounded poll of pg_locks. Only a shared ask counts, so a writer that asks for the exclusive
+    /// lock does not pass.
     /// </summary>
     public static async Task<bool> QueuedBeforeAsync(
         IDocumentStore store, string tenantId, string type, Task run, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(Limit);
-        while (await LocksAsync(store, tenantId, type, granted: false, ct) < 1)
+        while (await LocksAsync(store, tenantId, type, granted: false, limit.Token, mode: "ShareLock") < 1)
         {
             if (run.IsCompleted)
             {

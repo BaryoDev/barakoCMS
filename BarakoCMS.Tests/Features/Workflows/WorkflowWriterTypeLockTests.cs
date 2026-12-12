@@ -172,48 +172,57 @@ public class WorkflowWriterTypeLockTests(IntegrationTestFixture fixture)
             await seed.SaveChangesAsync(Ct);
         }
 
-        var key = $"{Guid.NewGuid():N}-0";
-        var taskId = DeterministicId.From(key);
-
-        Task<WorkflowActionResult> run;
-        await using (var holder = Store.LightweightSession())
+        try
         {
-            await FieldChanges.LockTypeAsync(holder, type, Ct);
+            var key = $"{Guid.NewGuid():N}-0";
+            var taskId = DeterministicId.From(key);
 
-            run = Task.Run(async () =>
+            Task<WorkflowActionResult> run;
+            await using (var holder = Store.LightweightSession())
             {
-                using var scope = fixture.Services.CreateScope();
-                var services = scope.ServiceProvider;
-                var session = services.GetRequiredService<IDocumentSession>();
-                var action = new DecisionAction(
-                    session, WriterOver(session), services, NullLogger<DecisionAction>.Instance, RequiringDefinedTypes);
-                return await action.RunAsync(new WorkflowContext
+                await FieldChanges.LockTypeAsync(holder, type, Ct);
+
+                run = Task.Run(async () =>
                 {
-                    Parameters = new Dictionary<string, string>
+                    using var scope = fixture.Services.CreateScope();
+                    var services = scope.ServiceProvider;
+                    var session = services.GetRequiredService<IDocumentSession>();
+                    var action = new DecisionAction(
+                        session, WriterOver(session), services, NullLogger<DecisionAction>.Instance, RequiringDefinedTypes);
+                    return await action.RunAsync(new WorkflowContext
                     {
-                        ["Title"] = "Approve", ["Options"] = JsonSerializer.Serialize(new[] { new { id = "yes", label = "Yes" } }),
-                        ["Timeout"] = "2h", ["AssigneeRole"] = roleName, ["TaskType"] = type,
-                        ["IdempotencyKey"] = key, ["RunId"] = Guid.NewGuid().ToString(),
-                    },
-                    Content = new Content { Id = Guid.NewGuid(), ContentType = "article" },
-                    TriggerEvent = WorkflowEvents.Published,
+                        Parameters = new Dictionary<string, string>
+                        {
+                            ["Title"] = "Approve", ["Options"] = JsonSerializer.Serialize(new[] { new { id = "yes", label = "Yes" }, new { id = "no", label = "No" } }),
+                            ["Timeout"] = "2h", ["AssigneeRole"] = roleName, ["TaskType"] = type,
+                            ["IdempotencyKey"] = key, ["RunId"] = Guid.NewGuid().ToString(),
+                        },
+                        Content = new Content { Id = Guid.NewGuid(), ContentType = "article" },
+                        TriggerEvent = WorkflowEvents.Published,
+                    }, Ct);
                 }, Ct);
-            }, Ct);
-            (await TypeLockProbe.QueuedBeforeAsync(Store, holder.TenantId, type, run, Ct))
-                .Should().BeTrue("the step is queued behind the exclusive lock, not past it");
+                (await TypeLockProbe.QueuedBeforeAsync(Store, holder.TenantId, type, run, Ct))
+                    .Should().BeTrue("the step is queued behind the exclusive lock, not past it");
 
-            holder.Store(new ContentTypeDefinition
-            {
-                Id = Guid.NewGuid(), Name = type, DisplayName = type,
-                Fields = [new FieldDefinition { Name = "Title", Type = "string" }],
-            });
-            await holder.SaveChangesAsync(Ct);
+                holder.Store(new ContentTypeDefinition
+                {
+                    Id = Guid.NewGuid(), Name = type, DisplayName = type,
+                    Fields = [new FieldDefinition { Name = "Title", Type = "string" }],
+                });
+                await holder.SaveChangesAsync(Ct);
+            }
+
+            var result = await run.WaitAsync(Limit, Ct);
+
+            result.Parked.Should().BeTrue(result.Error);
+            (await StoredAsync(taskId)).ContentType.Should().Be(type);
         }
-
-        var result = await run.WaitAsync(Limit, Ct);
-
-        result.Parked.Should().BeTrue(result.Error);
-        (await StoredAsync(taskId)).ContentType.Should().Be(type);
+        finally
+        {
+            await using var cleanup = Store.LightweightSession();
+            cleanup.HardDelete<Role>(roleId);
+            await cleanup.SaveChangesAsync(Ct);
+        }
     }
 
     [Fact]
