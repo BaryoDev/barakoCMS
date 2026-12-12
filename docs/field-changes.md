@@ -10,9 +10,10 @@ POST /api/content-types/{name}/fields/{field}/change
 It needs `manage_content_types`. Send one change at a time; `displayName` is sent on its own.
 
 Only a Public field is renamed, converted or removed, and a token field is not. Reads of an entry
-mask a field by the name the type declares, and while a rename or a remove runs the value sits under
-a name the type no longer declares, where nothing masks it. After a remove, the history written
-before it keeps the value under the name the field had. After a rename, history masks a value kept
+mask a field by the name the type declares. While a rename runs, an entry holds the value under both
+names, and a read masks both as the field, by its level, roles, mask, Read rules and the owner's
+list. After a remove nothing masks the value: the field is off the type, and the history written
+before keeps the value under the name the field had. After a rename, history masks a value kept
 under a name the field had before by the field's current level, roles and mask. Lower the field to
 Public first, knowing that is a disclosure of its own. A field its owner can hide with
 `ShownWhenListedIn` is not removed either, by this route or by a config apply that leaves it out,
