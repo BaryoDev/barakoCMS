@@ -65,6 +65,11 @@ internal sealed class Endpoint(
             RefuseUnlessPublic(field);
         }
 
+        if (req.Remove)
+        {
+            RefuseWhileOwnerHidden(field);
+        }
+
         if (req.NewName is not null)
         {
             await RenameAsync(definition, field, req.NewName.Trim(), req.DryRun, ct);
@@ -202,6 +207,22 @@ internal sealed class Endpoint(
         {
             AddError($"'{field.Name}' is {field.Sensitivity}. Its values would sit under a name the type does not declare, "
                 + "where reads do not mask them, so only a Public field is renamed, converted or removed.");
+        }
+
+        ThrowIfAnyErrors();
+    }
+
+    /// <summary>
+    /// Refuses a remove of a field its owner can hide. It is Public by level, so
+    /// <see cref="RefuseUnlessPublic"/> lets it through, and the values the owner left unlisted are
+    /// hidden only while the type declares the field.
+    /// </summary>
+    private void RefuseWhileOwnerHidden(FieldDefinition field)
+    {
+        if (barakoCMS.Core.Validation.PublicFields.IsOwnerHidden(field))
+        {
+            AddError($"'{field.Name}' is shown only while '{field.ShownWhenListedIn}' lists it. Removing it would serve the values "
+                + "already stored in it unmasked, so clear its ShownWhenListedIn first.");
         }
 
         ThrowIfAnyErrors();

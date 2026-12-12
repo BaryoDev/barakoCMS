@@ -268,6 +268,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.ContentTypes.MembersFieldTests"] = "Features/ContentTypes/MembersFieldTests.cs",
         ["BarakoCMS.Tests.Features.ContentTypes.MoneyFieldTests"] = "Features/ContentTypes/MoneyFieldTests.cs",
         ["BarakoCMS.Tests.Features.ContentTypes.MoneyFieldUpdateTests"] = "Features/ContentTypes/MoneyFieldUpdateTests.cs",
+        ["BarakoCMS.Tests.Features.ContentTypes.OwnerHiddenFieldDropTests"] = "Features/ContentTypes/OwnerHiddenFieldDropTests.cs",
         ["BarakoCMS.Tests.Features.ContentTypes.PublicDeliveryAudienceTests"] = "Features/ContentTypes/PublicDeliveryAudienceTests.cs",
         ["BarakoCMS.Tests.Features.ContentTypes.PublicDeliveryAuditTests"] = "Features/ContentTypes/PublicDeliveryAuditTests.cs",
         ["BarakoCMS.Tests.Features.ContentTypes.RecomputeSkipsTests"] = "Features/ContentTypes/RecomputeSkipsTests.cs",
