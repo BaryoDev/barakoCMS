@@ -912,7 +912,7 @@ jobs:
           if [ -n "$base" ]; then
             if git fetch --no-tags --depth=1 origin "$base" 2>/dev/null \
                && changed=$(git diff --name-only "$base" HEAD); then
-              if printf '%s\n' "$changed" | grep -qE '^(docs/tutorial-night-differential\.md|scripts/(service-tutorial-check|test-service-tutorial-check)\.sh|\.github/workflows/service-tutorial\.yml|BarakoCMS\.Templates/|BarakoCMS\.Service\.Conformance/|BarakoCMS\.Email\.Smtp/|BarakoCMS\.Suite/|barakoCMS/Features/(Workflows|ApiKeys|Content|ContentType|ServicePrincipals)/|Dockerfile\.suite$|scripts/list-compose-images\.sh$|\.github/workflows/ci\.yml$)'; then
+              if printf '%s\n' "$changed" | grep -qE '^(docs/tutorial-night-differential\.md|scripts/(service-tutorial-check|test-service-tutorial-check)\.sh|\.github/workflows/service-tutorial\.yml|BarakoCMS\.Templates/|BarakoCMS\.Service\.Conformance/|BarakoCMS\.Email\.Smtp/|BarakoCMS\.Suite/|barakoCMS/Features/(Workflows|ApiKeys|Content|ContentType|ServicePrincipals)/|barakoCMS/Infrastructure/(Jobs|Auth)/|Dockerfile\.suite$|scripts/list-compose-images\.sh$|\.github/workflows/ci\.yml$)'; then
                 echo "the change touches the service tutorial"
               else
                 run=false

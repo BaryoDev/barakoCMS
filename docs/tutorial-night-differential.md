@@ -37,8 +37,8 @@ needed.
   package its tests use are not in the packages released before 6.0.
 
 Until 6.0 is released, pack both from a checkout of the barakoCMS repository and use that folder as a
-package source. Then follow the steps as written, except that in step 1 you run the last line below in
-place of `dotnet new install BarakoCMS.Templates`:
+package source. Then follow the steps as written, except that in step 1 you run the whole block below in
+place of the line `dotnet new install BarakoCMS.Templates`:
 
 ```sh
 dotnet pack BarakoCMS.Service.Conformance/BarakoCMS.Service.Conformance.csproj -c Release -o ~/barako-feed
