@@ -25,6 +25,8 @@ namespace barakoCMS.Infrastructure.Security;
 /// It also counts the built-in policies partitioned by user, which exist whatever is configured:
 /// the email template preview (<see cref="RateLimitSetup.EmailPreviewPolicy"/>), the configuration test
 /// (<see cref="RateLimitSetup.ConfigTestPolicy"/>) and a dashboard tile's data (<see cref="RateLimitSetup.ScreenTileDataPolicy"/>).
+/// A tile's data is also held to how many fetches run at once for one user and for the host (<see cref="TileRuns"/>), after
+/// it has been counted in its window, so a fetch that waits is still one of the 60 a minute.
 /// </para>
 /// </remarks>
 internal sealed class RateLimitAfterAuthentication
@@ -36,6 +38,7 @@ internal sealed class RateLimitAfterAuthentication
     private readonly RateLimitWindow? _apiKeyQuota;
     private readonly Dictionary<string, NamedRateLimit> _policies;
     private readonly PartitionedRateLimiter<Bucket> _limiter;
+    private readonly TileRuns _tileRuns = new();
 
     public RateLimitAfterAuthentication(RequestDelegate next, IConfiguration configuration, IHostApplicationLifetime lifetime)
     {
@@ -62,6 +65,7 @@ internal sealed class RateLimitAfterAuthentication
         // Stopped, not Stopping: a request still in flight while the host drains must not meet a
         // disposed limiter.
         lifetime.ApplicationStopped.Register(limiter.Dispose);
+        lifetime.ApplicationStopped.Register(_tileRuns.Dispose);
     }
 
     public Task InvokeAsync(HttpContext context) => Limited(context, _limiter);
@@ -83,7 +87,41 @@ internal sealed class RateLimitAfterAuthentication
             return;
         }
 
+        if (named == RateLimitSetup.ScreenTileDataPolicy)
+        {
+            await RunTileAsync(context, PolicyKey(_policies[named], context.User));
+            return;
+        }
+
         await _next(context);
+    }
+
+    /// <summary>
+    /// Runs a tile fetch once the user and the host have a place for it. A fetch whose caller leaves while it waits is
+    /// dropped without an answer, and its place in the queue is free again.
+    /// </summary>
+    private async Task RunTileAsync(HttpContext context, string userBucket)
+    {
+        TileRuns.Place place;
+        try
+        {
+            place = await _tileRuns.EnterAsync(userBucket, context.RequestAborted);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            return;
+        }
+
+        using (place)
+        {
+            if (!place.IsAcquired)
+            {
+                await RateLimitSetup.Reject(context, place.Refusal, context.RequestAborted, RateLimitSetup.ScreenTileBusyRetryAfterSeconds);
+                return;
+            }
+
+            await _next(context);
+        }
     }
 
     /// <summary>
