@@ -31,13 +31,15 @@ public class ScreenContractPinTests
     }
 
     [Fact]
-    public void A_stored_screen_answers_with_the_properties_of_a_module_screen_summary_in_the_same_order()
+    public void A_stored_screen_answers_with_the_properties_of_a_module_screen_summary_in_the_same_order_and_roles_and_tiles_come_last()
     {
         var module = typeof(ModuleScreenSummary).GetProperties().Select(p => p.Name).ToList();
-        var stored = typeof(ScreenResponse).GetProperties().Select(p => p.Name).Where(n => n != nameof(ScreenResponse.Roles)).ToList();
+        var all = typeof(ScreenResponse).GetProperties().Select(p => p.Name).ToList();
+        var stored = all.Where(n => n != nameof(ScreenResponse.Roles) && n != nameof(ScreenResponse.Tiles)).ToList();
 
         module.Should().NotBeEmpty();
         stored.Should().Equal(module);
+        all.TakeLast(2).Should().Equal(nameof(ScreenResponse.Roles), nameof(ScreenResponse.Tiles));
     }
 
     [Fact]

@@ -1,6 +1,8 @@
 using System.Net;
 using BarakoCMS.Tests.Features.Config.Screens;
 using BarakoCMS.Tests.Features.Screens;
+using BarakoCMS.Tests.Features.Screens.Dashboards;
+using barakoCMS.Features.Screens;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -17,6 +19,7 @@ public class PackageScreensTests(IntegrationTestFixture fixture)
 {
     private readonly ConfigCallers _callers = new(fixture);
     private readonly ScreenConfigKit _kit = new(fixture);
+    private readonly DashboardKit _dash = new(fixture);
 
     private static (string Type, string Role, string Slug) Names() =>
         (TestNames.Compact("visit"), TestNames.Compact("Desk "), ScreenKit.Slug("pkg"));
@@ -81,6 +84,55 @@ public class PackageScreensTests(IntegrationTestFixture fixture)
         storedAfterRefusal.Select(s => s.Slug).Should().Equal([kept], "the refused install wrote nothing");
         accepted.StatusCode.Should().Be(HttpStatusCode.OK, controlBody.ToString());
         (await _kit.StoredAsync(tenant)).Select(s => s.Slug).Should().Equal([kept], "a package that does not name the section leaves the screens alone");
+    }
+
+    /// <summary>The package of <see cref="Package"/> with a dashboard in place of the list: one number tile over <paramref name="query"/>.</summary>
+    private static Dictionary<string, object> DashboardPackage(string type, string role, string slug, string query)
+    {
+        var package = Package(type, role, slug);
+        package["screens"] = new Dictionary<string, object>
+        {
+            [slug] = new Dictionary<string, object?>
+            {
+                ["title"] = "Visits",
+                ["kind"] = "dashboard",
+                ["roles"] = new[] { role },
+                ["order"] = 0,
+                ["parameters"] = Array.Empty<object>(),
+                ["tiles"] = new[] { DashboardKit.Number("visits", query, "n") },
+            },
+        };
+        return package;
+    }
+
+    [Fact]
+    public async Task A_package_dashboard_is_planned_and_installed_for_a_query_the_tenant_holds_and_refused_for_one_it_does_not()
+    {
+        var tenant = await _callers.TenantAsync();
+        var admin = await _callers.SuperAdminAsync(tenant);
+        var (type, role, slug) = Names();
+        var held = await _dash.QueryAsync(tenant, type, [new QueryMeasure { Fn = "count", As = "n" }]);
+        var missing = DashboardPackage(type, role, slug, "no-such-query");
+        var good = DashboardPackage(type, role, slug, held);
+
+        var (_, missingPlan) = await PackagePlanAsync(admin, missing);
+        var (refused, refusedBody) = await PackageInstallAsync(admin, missing, missingPlan.GetProperty("package").GetProperty("hash").GetString());
+        var storedAfterRefusal = await _kit.StoredAsync(tenant);
+        var (planned, plan) = await PackagePlanAsync(admin, good);
+        var (installed, body) = await PackageInstallAsync(admin, good, plan.GetProperty("package").GetProperty("hash").GetString());
+
+        Errors(missingPlan.GetProperty("plan")).Should().Equal($"'{slug}': tiles: Tile 'visits': no saved query 'no-such-query' exists in this tenant.");
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refusedBody.ToString());
+        Errors(refusedBody.GetProperty("plan")).Should().Equal(Errors(missingPlan.GetProperty("plan")), "the install says what the plan said");
+        storedAfterRefusal.Should().BeEmpty("a refused install wrote nothing");
+        planned.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
+        Errors(plan.GetProperty("plan")).Should().BeEmpty();
+        ChangesIn(plan).Should().Contain($"screens/{slug} create");
+        installed.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var stored = (await _kit.StoredAsync(tenant)).Should().ContainSingle().Subject;
+        stored.Kind.Should().Be(ScreenKinds.Dashboard);
+        stored.Tiles!.Select(t => t.Query).Should().Equal(held);
+        stored.RoleIds.Should().Equal((await _callers.InTenantAsync(null, s => s.Query<Role>().SingleAsync(r => r.Name == role && r.TenantSlug == tenant, Ct)))!.Id.ToString());
     }
 
     [Fact]
