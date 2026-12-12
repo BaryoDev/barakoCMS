@@ -179,12 +179,13 @@ public sealed class FormerFieldNameServiceTests : IDisposable
             Id = Guid.NewGuid(), ContentType = type,
             Data = new Dictionary<string, object> { ["Name"] = "Bea", ["Phone"] = "0917", ["ShownFields"] = new List<object>() },
         };
-        var older = new Dictionary<string, object> { ["Name"] = "Bea", ["Cell"] = "0917" };
+        var older = new Dictionary<string, object> { ["Name"] = "Bea", ["Cell"] = "0917", ["Phone"] = "0918" };
 
         await Service().ApplyPastAsync(entry, older, new DefaultHttpContext { User = caller }, Ct);
 
         older.Should().ContainKey("Name");
         older.Should().NotContainKey("Cell", "the owner has not listed Phone, which is what Cell was");
+        older.Should().NotContainKey("Phone", "a version written after the rename holds the current name, hidden as before");
     }
 
     [Fact]
@@ -242,12 +243,17 @@ public sealed class FormerFieldNameServiceTests : IDisposable
         await StoreChangeAsync(type, "Doctor", "Physician");
         var caller = await PlainCallerAsync();
         var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = new Dictionary<string, object>() };
-        var older = new Dictionary<string, object> { ["Doctor"] = "09170001111", ["Other"] = "kept" };
+        var older = new Dictionary<string, object>
+        {
+            ["Doctor"] = "09170001111", ["Practitioner"] = "09170002222", ["Physician"] = "09170003333", ["Other"] = "kept",
+        };
 
         await Service().ApplyPastAsync(entry, older, new DefaultHttpContext { User = caller }, Ct);
 
         older.Should().ContainKey("Other", "the control: a key no field reaches is left alone");
         older.Should().NotContainKey("Doctor", "the Hidden field took it out and the Last4 one found nothing left to mask");
+        older.Should().NotContainKey("Practitioner", "a version written after the rename holds the current name of a Hidden field");
+        older["Physician"].Should().Be("*******3333", "and the current name of the Last4 one is masked by its own field");
     }
 
     private async Task<string> TypeDeclaringAsync(FieldDefinition field)
