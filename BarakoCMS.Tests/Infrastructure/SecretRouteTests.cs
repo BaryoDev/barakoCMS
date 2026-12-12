@@ -1,5 +1,4 @@
 using barakoCMS.Infrastructure.Logging;
-using barakoCMS.Infrastructure.Security;
 using FluentAssertions;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
@@ -45,7 +44,7 @@ public class SecretRouteTests(IntegrationTestFixture fixture)
 
     private static bool IsCredential(RoutePattern pattern, string name) =>
         !NotCredentials.ContainsKey(Template(pattern))
-        && (CredentialNames.IsQueryCredential(name)
+        && (barakoCMS.Infrastructure.Security.CredentialNames.IsQueryCredential(name)
             || (SecretRoutes.Credentials.TryGetValue("/" + Template(pattern), out var declared)
                 && string.Equals(declared, name, StringComparison.OrdinalIgnoreCase)));
 

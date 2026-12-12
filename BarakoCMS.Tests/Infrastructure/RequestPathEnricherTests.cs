@@ -1,5 +1,4 @@
 using barakoCMS.Infrastructure.Logging;
-using barakoCMS.Infrastructure.Security;
 using FluentAssertions;
 using Serilog;
 using Serilog.Core;
@@ -172,7 +171,7 @@ public class RequestPathEnricherTests
     /// name added to either is covered without a new test. The three token names are spellings the word "token" covers.
     /// </summary>
     public static TheoryData<string> EveryCredentialName() =>
-        new(CredentialNames.Words.Concat(CredentialNames.WholeNames).Concat(["access_token", "id_token", "refresh_token"]));
+        new(barakoCMS.Infrastructure.Security.CredentialNames.Words.Concat(barakoCMS.Infrastructure.Security.CredentialNames.WholeNames).Concat(["access_token", "id_token", "refresh_token"]));
 
     [Theory]
     [MemberData(nameof(EveryCredentialName))]
