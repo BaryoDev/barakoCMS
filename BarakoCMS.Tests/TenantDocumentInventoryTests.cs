@@ -208,6 +208,30 @@ public class TenantDocumentInventoryTests
             "a source whose policy is missing is what the export refuses on").Which.Should().Be(first.Name);
     }
 
+    /// <summary>The inventory this scan built, for the tests that read what the import does with each source.</summary>
+    internal static TenantDocumentInventory ScannedInventory() => Built.Value.Inventory;
+
+    [Fact]
+    public void A_source_the_export_leaves_out_is_never_imported()
+    {
+        var inventory = Built.Value.Inventory;
+        var left = inventory.Sources.Where(s => inventory.ExportPolicyOf(s) is { Mode: TenantExportMode.Exclude }).ToList();
+
+        left.Should().NotBeEmpty("the export leaves some sources out, and the import has to agree");
+        foreach (var source in left)
+        {
+            var policy = inventory.ExportPolicyOf(source);
+            CoreTenantImportPolicies.Decide(source, policy).Kind.Should().Be(TenantImportKind.Skip, $"{source.Name} is not in an archive");
+
+            // Even a table that said Import for it would not be believed.
+            var table = new Dictionary<string, TenantImportPolicy> { [source.Name] = TenantImportPolicy.Import() };
+            CoreTenantImportPolicies.Decide(source, policy, table).Kind.Should().Be(TenantImportKind.Skip, $"{source.Name} is excluded by the export");
+        }
+
+        CoreTenantImportPolicies.Decisions.Where(d => d.Value.Kind != TenantImportKind.Skip).Select(d => d.Key)
+            .Should().NotContain(left.Select(s => s.Name), "no decision of the import table writes a source the export leaves out");
+    }
+
     /// <summary>
     /// Property names that look like a secret, a hash of one or key material. Matched on the declared name only, so the test is a
     /// tripwire for a new property and not a proof: values inside a dictionary, a free text body or a branch kept in a string
