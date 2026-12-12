@@ -1,0 +1,1 @@
+- **A `JsonException` raised by server code after the request is bound is answered with one fixed sentence.** It keeps its 400. The body no longer carries the exception's message, and the host logs the exception once at error level. A body that is not valid JSON is answered as before. `ApiContract.Version` does not move.

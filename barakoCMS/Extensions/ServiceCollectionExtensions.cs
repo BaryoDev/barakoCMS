@@ -2823,6 +2823,8 @@ public static class ServiceCollectionExtensions
             // again and is told about the next one.
             c.Errors.UseProblemDetails(x => x.AllowDuplicateErrors = true);
 
+            // A JsonException from the binder keeps its answer; one from server code gets a fixed sentence.
+            c.Binding.JsonExceptionTransformer = barakoCMS.Infrastructure.Http.JsonFaultAnswer.Transform;
             // Deserialize incoming Dictionary<string, object> bodies (a content entry's Data, a
             // permission rule's Conditions) exactly the way they are stored — see ObjectJsonConverter.
             // Without this the two halves disagree: money in a request body would arrive as double
@@ -2855,6 +2857,7 @@ public static class ServiceCollectionExtensions
 
             c.Endpoints.Configurator = ep =>
             {
+                ep.PreProcessors(Order.Before, barakoCMS.Infrastructure.Http.JsonFaultAnswer.BindingFinished.Instance);
                 if (globalPreProcessors.Length > 0)
                     ep.PreProcessors(Order.Before, globalPreProcessors);
                 if (globalPostProcessors.Length > 0)
