@@ -39,7 +39,7 @@ internal sealed class Endpoint(
 {
     public override void Configure()
     {
-        Post("/api/public/action-links/{token}");
+        Post(barakoCMS.Infrastructure.Logging.SecretRoutes.ActionLink);
         AllowAnonymous();
         Options(x => x.RequireRateLimiting(RateLimitSetup.SiteSharePolicy));
     }

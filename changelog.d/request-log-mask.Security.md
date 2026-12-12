@@ -1,0 +1,1 @@
+- **The request log no longer records credentials carried in a path or a query.** It writes a placeholder in place of the value, in the message and in the properties the host attaches to a request's lines, in every host. A test walks every registered route and fails for one the mask does not cover, and another fails for a host that builds a logger without the mask.
