@@ -654,6 +654,84 @@ public class PublicSurfaceTests
         foreign.Should().BeEmpty("a provider must not compile against Marten, FastEndpoints or ASP.NET through the seam");
     }
 
+    // Dashboard tile sources (#1202). A module adds a data source for a dashboard tile through a default member of
+    // IBarakoModule, so a module built before it still compiles and the contract number does not move. The tile is
+    // still drawn as one of the three kinds core has, so none of this names a drawing.
+    private static readonly Type[] TileSourceSeam =
+    [
+        typeof(barakoCMS.Modules.IModuleScreenTileSources),
+        typeof(barakoCMS.Modules.IScreenTileSource),
+        typeof(barakoCMS.Modules.ScreenTileShapeInfo),
+        typeof(barakoCMS.Modules.ScreenTileContext),
+        typeof(barakoCMS.Modules.ScreenTileData),
+    ];
+
+    [Fact]
+    public void The_tile_source_seam_is_five_public_types_of_the_contract_assembly()
+    {
+        TileSourceSeam.Should().HaveCount(5);
+
+        foreach (var type in TileSourceSeam)
+        {
+            type.Assembly.Should().BeSameAs(Contract, $"{type.Name} is what a module compiles against");
+            type.IsPublic.Should().BeTrue($"{type.Name} is package surface");
+            type.Namespace.Should().Be("barakoCMS.Modules");
+        }
+
+        var tiles = Contract.GetExportedTypes()
+            .Where(t => t.Name.Contains("TileSource", StringComparison.Ordinal) || t.Name.StartsWith("ScreenTile", StringComparison.Ordinal))
+            .Select(t => t.FullName!)
+            .ToArray();
+
+        tiles.Should().HaveCount(5, "a sixth tile type is a widening of the contract, to be added here on purpose");
+        tiles.Should().BeEquivalentTo(TileSourceSeam.Select(t => t.FullName!).ToArray());
+    }
+
+    [Fact]
+    public void The_tile_source_seam_has_exactly_the_shape_it_shipped_with()
+    {
+        var shape = TileSourceSeam.SelectMany(Shape).ToArray();
+
+        shape.Should().Contain("interface IModuleScreenTileSources");
+        shape.Should().Contain("IModuleScreenTileSources.Add<TSource>(String name): Void where TSource : class, IScreenTileSource");
+        shape.Should().Contain("interface IScreenTileSource");
+        shape.Should().Contain("IScreenTileSource.Validate(IReadOnlyDictionary<String, String> settings, ScreenTileShapeInfo shape): IReadOnlyList<String>");
+        shape.Should().Contain("IScreenTileSource.ComputeAsync(ScreenTileContext context, CancellationToken ct): Task<ScreenTileData>");
+        shape.Should().Contain(
+            "ScreenTileShapeInfo..ctor(String Kind, String Measure, String ChartType, IReadOnlyList<String> Series, Boolean BindsFrom, Boolean BindsTo)");
+        shape.Should().Contain(
+            "ScreenTileContext..ctor(ClaimsPrincipal Caller, String Tenant, IReadOnlyDictionary<String, String> Settings, Nullable<DateOnly> From, Nullable<DateOnly> To)");
+        shape.Should().Contain(
+            "ScreenTileData..ctor(IReadOnlyList<IReadOnlyDictionary<String, Object>> Rows, IReadOnlyDictionary<String, Object> Totals, IReadOnlyList<String> GroupColumns, IReadOnlyList<String> MeasureColumns)");
+        shape.Where(l => l.StartsWith("IModuleScreenTileSources.", StringComparison.Ordinal)).Should().HaveCount(1, "the interface has the one method");
+        shape.Where(l => l.StartsWith("IScreenTileSource.", StringComparison.Ordinal)).Should().HaveCount(2, "and this one two");
+    }
+
+    [Fact]
+    public void The_tile_source_member_of_IBarakoModule_has_a_default_implementation_and_the_contract_stays_at_2()
+    {
+        var method = typeof(barakoCMS.Modules.IBarakoModule).GetMethod("ConfigureScreenTileSources");
+
+        method.Should().NotBeNull("it is a member of the module contract");
+        method!.IsAbstract.Should().BeFalse("it has a default, so a module built before it still compiles");
+        method.GetParameters().Select(p => p.ParameterType).Should().Equal(typeof(barakoCMS.Modules.IModuleScreenTileSources));
+        barakoCMS.Modules.ModuleContract.Version.Should().Be(2, "adding a member with a default does not move the number");
+    }
+
+    [Fact]
+    public void The_tile_source_seam_names_only_contract_and_base_library_types()
+    {
+        var named = TileSourceSeam.SelectMany(Named).Distinct().ToArray();
+
+        named.Should().NotBeEmpty("the seam has parameters, so an empty scan is a broken scan");
+        named.Should().Contain(typeof(System.Security.Claims.ClaimsPrincipal), "the caller is a principal, so the scan reached the context");
+        named.Should().Contain(typeof(Task<barakoCMS.Modules.ScreenTileData>), "and the return");
+
+        var allowed = new[] { Contract, typeof(object).Assembly, typeof(System.Security.Claims.ClaimsPrincipal).Assembly };
+        named.Where(t => !allowed.Contains(t.Assembly)).Select(t => t.FullName).Should().BeEmpty(
+            "a source must not compile against Marten, FastEndpoints or ASP.NET through the seam");
+    }
+
     private static readonly string[] MessagingFrameworks =
     [
         "Wolverine", "MassTransit", "NServiceBus", "Rebus", "Brighter", "Hangfire", "Quartz", "Temporalio",
