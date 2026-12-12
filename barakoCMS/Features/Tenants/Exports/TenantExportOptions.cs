@@ -136,7 +136,7 @@ internal sealed class TenantExportPaths
         return true;
     }
 
-    private static string Inside(string parent, string path)
+    internal static string Inside(string parent, string path)
     {
         var full = Path.GetFullPath(path);
         if (!full.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.Ordinal))

@@ -323,7 +323,79 @@ The archive is the tenant's data: content, members and, when asked, the audit lo
 addresses. It is not encrypted. Handle it like the database. Send it over TLS, keep it off shared
 drives, and delete it with `DELETE` when it has been collected.
 
+## Check an archive
+
+`POST /api/tenants/{handle}/imports/check` reads an export archive and says what an import of it into the
+handle would write and skip. It writes nothing except one audit row, `tenant.import.checked`, in the
+platform's audit with the handle, the file name, the counts and the caller. It is the first part of the
+import: the archive is read, checked and planned here, and the rows are written by a later part.
+
+It is off until `Tenants:Import:Directory` is set (see `docs/configuration.md`), and answers 409 "not
+configured" until then. Copy the archive into that folder and name it in the body:
+
+```json
+{ "file": "acme.tenant-export.zip" }
+```
+
+The file is a bare name of letters, digits, dot, dash and underscore, ending in `.zip`, at most 200
+characters. It is resolved inside the folder, has to be a regular file and not a link, and is opened read
+only. A bad name is a 400, a missing file a 404. The caller needs `manage_tenants` from their own global
+roles, or SuperAdmin, as for the export. The default tenant and a handle that is not valid are a 400. The
+handle does not have to exist. The route takes no idempotency replay, because a check has to read the file
+as it is now.
+
+What is read, in this order, and what it costs:
+
+- The place, size and entry count of the zip directory come from the end of the zip (ZIP64 aware), and a ZIP64
+  marker with no valid ZIP64 record is refused. More than 1,000,000 entries, or a directory larger than a
+  million headers could take, is refused. Then the real headers are counted with a fixed buffer, so a count the end
+  record understates is refused before the directory is loaded.
+- Every entry name has to be `manifest.json`, `members.ndjson`, `data/<folder>/part-NNNN.ndjson` or
+  `files/<id>`, made of letters, digits, dot, dash and underscore with one slash between segments, at most
+  200 characters, and no two names may be equal without regard to case. One bad name refuses the archive
+  before any entry is opened.
+- Only `manifest.json` is read, up to `Tenants:Export:PartMaxBytes`, with a JSON depth of 32. Nothing is
+  extracted to disk and no part or file is read. The declared sizes of the entries must add up to no more
+  than `Tenants:Export:MaxBytes`, so an archive this host could export it can check.
+- A check reads the archive on a pool thread and holds the entry list in memory. An archive at the entry cap
+  takes about 800 MB and a few seconds, so run one check at a time on a small container. A file of no
+  length, or a pipe, is answered as not a zip and never opened.
+
+The manifest has to be the shape this build writes: `format` is `barako.tenant-export`, `formatVersion` is
+not newer than this build's, `coreVersion` has the same major as the host and is not newer in major.minor,
+the handle is a valid handle and the one in the route, the partition id is the one that handle gives, every
+part is at the path its source name gives and listed among the entries, and the entries equal the zip
+directory by name and size. A refusal is one fixed sentence in `refusals` (at most 50). It never holds a
+line of the file, an exception message or a path on disk, and a name taken from the file is cleaned and cut
+to 200 characters before it is shown.
+
+This host decides, not the file. A source in the manifest that this host does not map is listed in
+`unknownSources` and refused: it belongs to a module the target does not run. A source this host skips is
+under `willSkip` whatever the file says about what it holds, and a source the file writes as stored where this
+host projects it, or the reverse, is refused, skipped or not. A row count over 1,000,000,000,000 is refused and shown as that number. The decisions are in `CoreTenantImportPolicies`:
+
+- Skipped: API keys, service principals and stations (their secrets are not in the archive and an import mints
+  none), tenant domains (hostnames belong to DNS and are unique across tenants), the audit log (its hash chain
+  cannot be replayed) and the export jobs.
+- Applied in part: the tenant row (its name and branding).
+- Only when finished: workflow runs, field changes and import jobs, since a running one describes work that
+  is not running on the target.
+- Members and the bytes of files are listed and not imported by this version.
+- Everything else the export writes, including each module's documents, is imported as stored.
+
+The answer holds `format`, `formatVersion`, `archiveCoreVersion`, `hostCoreVersion`, the tenant's handle,
+name and status, `consistent` (false when the tenant was Active while it was exported, a warning and not a
+refusal), `includesAudit`, `handle` with `matchesPath` and `state`, `willImport` and `willSkip` with rows,
+`unknownSources`, `files` (count, bytes, missing), `members`, `refusals` and `canImport`. The state is `Free`,
+`Erased` (a tombstone, which an import replaces), `BeingErased` or `Taken`, by the rules `POST /api/tenants/import`
+uses. `canImport` is true only with no refusal, a handle that is `Free` or `Erased`, and an archive of the
+handle in the route.
+
+The plan is advice. The tenant row can appear between the check and an import, so an import repeats every
+check under the handle's erase lock. `TenantImportCheckTests` and `TenantImportPolicyTests` cover the rules above.
+
 ## Still to do under #897
 
-Import of the archive into a new handle, move, a transfer key for connector secrets, a chunked import
-for tenants over the entry limit, tenant-admin self-service, and event history in the archive.
+Checking an archive is done. Still to do: writing the documents of an archive into its handle, members and
+the bytes of files, move, a transfer key for connector secrets, a chunked import for tenants over the entry
+limit, tenant-admin self-service, and event history in the archive.

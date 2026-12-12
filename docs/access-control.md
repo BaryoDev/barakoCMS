@@ -1084,6 +1084,12 @@ the tenant being erased, or an account manager's reach, is a 403. The body repea
 `confirm` exactly as it is in the route, the default tenant is refused, and the tenant has to be Suspended or Archived first.
 It takes no idempotency replay. See `docs/tenant-export-import.md`.
 
+`POST /api/tenants/{handle}/imports/check` reads an export archive and answers what an import of it into the
+handle would write and skip. It asks for the same: `manage_tenants` from the caller's own global roles, or
+SuperAdmin. A SuperAdmin membership in a tenant and a tenant's own admin are a 403, the default tenant is a
+400, and the handle does not have to exist. It takes no idempotency replay, because a check has to read the
+file as it is now.
+
 API keys and the audit log are two capabilities for the opposite reason: their old gates were
 *identical*, so one name would have covered both and no seeded role would have noticed. They are
 split because a role that reads the audit trail without being able to mint credentials is the

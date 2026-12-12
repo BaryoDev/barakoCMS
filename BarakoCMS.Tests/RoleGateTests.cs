@@ -168,6 +168,7 @@ public class RoleGateTests
         new("GET", "/api/tenants/{handle}/exports/{id}", $"/api/tenants/{NotASlug}/exports/{NotAGuid}"),
         new("GET", "/api/tenants/{handle}/exports/{id}/download", $"/api/tenants/{NotASlug}/exports/{NotAGuid}/download"),
         new("DELETE", "/api/tenants/{handle}/exports/{id}", $"/api/tenants/{NotASlug}/exports/{NotAGuid}"),
+        new("POST", "/api/tenants/{handle}/imports/check", $"/api/tenants/{NotASlug}/imports/check"),
         new("POST", "/api/tenants/import", "/api/tenants/import"),
         new("GET", "/api/tenants/members", "/api/tenants/members"),
         new("POST", "/api/tenants/members", "/api/tenants/members"),
