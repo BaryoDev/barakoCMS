@@ -73,6 +73,41 @@ internal class Endpoint(
         }
     }
 
+    /// <summary>
+    /// Takes the type's lock, reads the entry again, then puts back what the caller may not change.
+    /// Answers 404 or 403 itself and returns null when the fresh copy is not the caller's to update.
+    /// </summary>
+    /// <remarks>
+    /// The lock comes before the put-back, the validator and the hooks, so a field change that
+    /// starts waits for this write and a write that starts waits for the change, as a create does.
+    /// The type and the entry are read after it: a change that finished while this request waited
+    /// has rewritten the entry, and the copy loaded before the lock holds its old shape. The access
+    /// checks run again on the fresh copy. No version is bound to the copy, so a caller that sends
+    /// no If-Match is accepted as before. The put-back is WRITE-PATH SENSITIVITY: a caller who may
+    /// not see a field may not change it, so any such field is reverted to its stored value, and a
+    /// change to a field the Update rule granting this entry does not let the caller set is refused.
+    /// </remarks>
+    private async Task<barakoCMS.Models.Content?> LockAndReloadAsync(User user, string contentType, Request req, CancellationToken ct)
+    {
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, contentType, ct);
+
+        var fresh = await session.LoadAsync<barakoCMS.Models.Content>(req.Id, ct);
+        if (fresh == null || !await Resolve<barakoCMS.Infrastructure.Services.IBranchScopeGuard>().MayAccessAsync(User, fresh, ct))
+        {
+            await Send.NotFoundAsync(ct);
+            return null;
+        }
+
+        if (!await permissionResolver.CanPerformActionAsync(user, fresh.ContentType, "update", fresh, ct))
+        {
+            await Send.ForbiddenAsync(ct);
+            return null;
+        }
+
+        await Resolve<barakoCMS.Core.Interfaces.ISensitivityService>().ApplyWriteAsync(fresh, req.Data, HttpContext, ct);
+        return fresh;
+    }
+
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
         // A person or a service principal. Neither claim present answers 401, never a 400.
@@ -98,11 +133,11 @@ internal class Endpoint(
             return;
         }
 
-        // WRITE-PATH SENSITIVITY: a caller who may not see a field may not change it. Revert any
-        // such fields to their stored values before applying the update, and refuse a change to a
-        // field the Update rule granting this entry does not let the caller set.
-        await Resolve<barakoCMS.Core.Interfaces.ISensitivityService>()
-            .ApplyWriteAsync(existingContent, req.Data, HttpContext, ct);
+        existingContent = await LockAndReloadAsync(user, existingContent.ContentType, req, ct);
+        if (existingContent is null)
+        {
+            return;
+        }
 
         // After the put-back above, so what is judged is the data that will be stored.
         if (!await permissionResolver.AllowsWrittenEntryAsync(user, existingContent, "update", req.Data, ct))

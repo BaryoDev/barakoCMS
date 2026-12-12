@@ -51,8 +51,6 @@ internal class RollbackEndpoint(
             return;
         }
 
-        var loadedVersion = (await session.MetadataForAsync(content, ct))?.CurrentVersion;
-
         // 2. PERMISSION: the role gate on the route says who may reach it at all. This says whether
         // this caller may update this content type, which is the permission a rollback actually
         // exercises, since the write it performs is indistinguishable from PUT /api/contents/{id}.
@@ -69,6 +67,15 @@ internal class RollbackEndpoint(
             return;
         }
 
+        var locked = await LockAndReloadAsync(actor, content, ct);
+        if (locked is null)
+        {
+            return;
+        }
+
+        var (reloaded, loadedVersion) = locked.Value;
+        content = reloaded;
+
         // 3. Fetch the event stream
         var events = await session.Events.FetchStreamAsync(req.Id, token: ct);
 
@@ -82,12 +89,7 @@ internal class RollbackEndpoint(
         }
 
         // 5. Extract data from the event
-        var data = targetEvent.Data switch
-        {
-            ContentCreated created => created.Data,
-            ContentUpdated updated => updated.Data,
-            _ => null,
-        };
+        var data = RestorableData(targetEvent.Data);
 
         if (data == null)
         {
@@ -116,12 +118,7 @@ internal class RollbackEndpoint(
             return;
         }
 
-        // Rebuild SearchText using the current field-sensitivity definition so a rollback
-        // cannot reintroduce values that are no longer Public into the searchable text.
-        var searchText = BuildSearchText(definition, data);
-
-        // 5. Create a new update event with the old data and rebuilt SearchText
-        var rollbackEvent = new ContentUpdated(req.Id, data, userId, searchText, DateTime.UtcNow);
+        var rollbackEvent = RestoreEvent(definition, req.Id, data, userId);
 
         // 6. Append the new event and update the document together
         await CommitRollbackAsync(content, rollbackEvent, loadedVersion, ct);
@@ -133,6 +130,52 @@ internal class RollbackEndpoint(
 
         await Send.ResponseAsync(response, cancellation: ct);
     }
+
+    /// <summary>
+    /// The lock an update takes, then the entry and its version read again, before the stream is
+    /// read and any gate runs. A field change that starts waits for this restore and a restore that
+    /// starts waits for it. A change that finished while this request waited has rewritten the entry,
+    /// so the copy loaded before the lock is not used. The version is read before the entry, as a
+    /// write after it fails the commit and a write before it is in the copy. The access checks run
+    /// again on the fresh copy. Answers the refusal itself and returns null when it fails.
+    /// </summary>
+    private async Task<(barakoCMS.Models.Content Content, Guid? Version)?> LockAndReloadAsync(
+        barakoCMS.Models.User actor, barakoCMS.Models.Content loaded, CancellationToken ct)
+    {
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, loaded.ContentType, ct);
+
+        var version = (await session.MetadataForAsync(loaded, ct))?.CurrentVersion;
+        var fresh = await session.LoadAsync<barakoCMS.Models.Content>(loaded.Id, ct);
+        if (fresh == null || !await Resolve<barakoCMS.Infrastructure.Services.IBranchScopeGuard>().MayAccessAsync(User, fresh, ct))
+        {
+            await Send.NotFoundAsync(ct);
+            return null;
+        }
+
+        if (!await permissionResolver.CanPerformActionAsync(actor, fresh.ContentType, "update", fresh, ct))
+        {
+            await Send.ForbiddenAsync(ct);
+            return null;
+        }
+
+        return (fresh, version);
+    }
+
+    /// <summary>
+    /// A new update event with the old data. Its SearchText is rebuilt from the current
+    /// field-sensitivity definition, so a rollback cannot reintroduce values that are no longer
+    /// Public into the searchable text.
+    /// </summary>
+    private static ContentUpdated RestoreEvent(ContentTypeDefinition? definition, Guid id, Dictionary<string, object> data, Guid userId) =>
+        new(id, data, userId, BuildSearchText(definition, data), DateTime.UtcNow);
+
+    /// <summary>The data a version holds, or null for an event that is not a write of data.</summary>
+    private static Dictionary<string, object>? RestorableData(object @event) => @event switch
+    {
+        ContentCreated created => created.Data,
+        ContentUpdated updated => updated.Data,
+        _ => null,
+    };
 
     private async Task<Guid?> ReadUserIdAsync(CancellationToken ct)
     {

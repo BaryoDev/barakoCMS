@@ -29,7 +29,7 @@
 79 barakoCMS/Features/Connectors/Endpoints.cs::UpdateConnectorEndpoint.HandleAsync
 108 barakoCMS/Features/Content/ChangeStatus/Endpoint.cs::Endpoint.HandleAsync
 91 barakoCMS/Features/Content/Create/Endpoint.cs::Endpoint.HandleAsync
-105 barakoCMS/Features/Content/History/RollbackEndpoint.cs::RollbackEndpoint.HandleAsync
+102 barakoCMS/Features/Content/History/RollbackEndpoint.cs::RollbackEndpoint.HandleAsync
 187 barakoCMS/Features/Content/List/Endpoint.cs::Endpoint.HandleAsync
 81 barakoCMS/Features/Content/Schedule/Endpoint.cs::Endpoint.HandleAsync
 123 barakoCMS/Features/Content/Update/Endpoint.cs::Endpoint.HandleAsync
