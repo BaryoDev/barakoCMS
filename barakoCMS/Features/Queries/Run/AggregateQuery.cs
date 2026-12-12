@@ -24,8 +24,27 @@ internal sealed record AggregateResult(
 {
     public bool Ok => Refusal is null;
 
-    public static AggregateResult Refused(string reason, bool fromTenantSetting = false) =>
-        new([], new Dictionary<string, object?>(), reason, fromTenantSetting);
+    /// <summary>
+    /// True when the refusal is about the size of the work (the time it took, the groups it made, a value too big
+    /// for the database), so its text names a cap and says nothing about the query. Every other refusal can name a
+    /// field, a type or a setting.
+    /// </summary>
+    public bool Capacity { get; init; }
+
+    /// <summary>The names of the group columns of a run, in the order the query groups, as the rows key them.</summary>
+    public IReadOnlyList<string> GroupColumns { get; init; } = [];
+
+    /// <summary>The names of the measure columns of a run, in the order the query measures, as the rows and totals key them.</summary>
+    public IReadOnlyList<string> MeasureColumns { get; init; } = [];
+
+    /// <summary>
+    /// True when the refusal is that a day the caller sent (<c>from</c> or <c>to</c>) leaves the range starting after it ends
+    /// against the other end the saved range holds. The text names no day, and says nothing the caller did not send.
+    /// </summary>
+    public bool SentDays { get; init; }
+
+    public static AggregateResult Refused(string reason, bool fromTenantSetting = false, bool capacity = false, bool sentDays = false) =>
+        new([], new Dictionary<string, object?>(), reason, fromTenantSetting) { Capacity = capacity, SentDays = sentDays };
 }
 
 /// <summary>
@@ -48,6 +67,15 @@ internal sealed partial class AggregateQuery(
     ISensitivityService sensitivity)
 {
     public const int MaxGroups = 1000;
+
+    /// <summary>
+    /// When true, a measure that follows a reference into a type the caller has no Read rule on is refused, where it is
+    /// otherwise planned to read nothing. A dashboard tile sets it, so the answer for a type the caller cannot read is a refusal
+    /// and not a figure of zero, and so does the save of a dashboard, so a save refuses what the tile would. The run route
+    /// leaves it off and answers as it always has.
+    /// </summary>
+    public bool RequireReadRules { get; init; }
+
     private const int MaxFilters = 10;
     internal const int MaxMeasures = 20;
     private const int MaxGroupBy = 3;
@@ -89,32 +117,44 @@ internal sealed partial class AggregateQuery(
         }
 
         var plan = await PlanAsync(definition, user, caller, from, to, hiddenMeasures, ct);
-        if (plan.Refusal is not null) return AggregateResult.Refused(plan.Refusal, plan.FromTenantSetting);
+        if (plan.Refusal is not null) return AggregateResult.Refused(plan.Refusal, plan.FromTenantSetting, sentDays: plan.SentDays);
         if (!execute) return new AggregateResult([], new Dictionary<string, object?>(), null);
 
         try
         {
             return await ExecuteAsync(plan, ct);
         }
-        catch (Exception e) when (IsTimeout(e))
+        catch (Exception e) when (RefusalOf(e, plan.ZoneId) is { } refused)
         {
-            return AggregateResult.Refused($"The query took longer than {TimeoutSeconds} seconds. Narrow it with a filter or a date range.");
+            return refused;
         }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InvalidParameterValue)
+    }
+
+    /// <summary>The refusal a database fault of a run is answered with, or null for a fault that is not an expected one.</summary>
+    internal static AggregateResult? RefusalOf(Exception e, string zoneId)
+    {
+        if (IsTimeout(e))
         {
-            return AggregateResult.Refused($"The site's time zone '{plan.ZoneId}' is not one the database knows, so days cannot be told apart.", fromTenantSetting: true);
+            return AggregateResult.Refused($"The query took longer than {TimeoutSeconds} seconds. Narrow it with a filter or a date range.", capacity: true);
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.DatetimeFieldOverflow
-                                          or PostgresErrorCodes.InvalidTimeZoneDisplacementValue
-                                          or PostgresErrorCodes.InvalidDatetimeFormat
-                                          or PostgresErrorCodes.NumericValueOutOfRange)
+
+        if (e is PostgresException { SqlState: PostgresErrorCodes.InvalidParameterValue })
         {
-            return AggregateResult.Refused("A stored value is outside the range the database can compute with, so this figure cannot be taken.");
+            return AggregateResult.Refused($"The site's time zone '{zoneId}' is not one the database knows, so days cannot be told apart.", fromTenantSetting: true);
         }
-        catch (OverflowException)
+
+        if (e is PostgresException
+            {
+                SqlState: PostgresErrorCodes.DatetimeFieldOverflow
+                    or PostgresErrorCodes.InvalidTimeZoneDisplacementValue
+                    or PostgresErrorCodes.InvalidDatetimeFormat
+                    or PostgresErrorCodes.NumericValueOutOfRange,
+            })
         {
-            return AggregateResult.Refused("A total is too large to report.");
+            return AggregateResult.Refused("A stored value is outside the range the database can compute with, so this figure cannot be taken.", capacity: true);
         }
+
+        return e is OverflowException ? AggregateResult.Refused("A total is too large to report.", capacity: true) : null;
     }
 
     internal static bool IsTimeout(Exception e) =>
@@ -136,6 +176,7 @@ internal sealed partial class AggregateQuery(
     {
         public string? Refusal;
         public bool FromTenantSetting;
+        public bool SentDays;
         public string ContentType = string.Empty;
         public IQueryable<Entry> Header = null!;
         public readonly List<GroupPlan> Groups = [];
@@ -303,6 +344,10 @@ internal sealed partial class AggregateQuery(
 
             var (target, targetRefusal) = await ScopeAsync(link.ReferenceType, user, caller, ct);
             if (target is null) return targetRefusal;
+            if (RequireReadRules && !await permissions.CanPerformActionAsync(user, link.ReferenceType, "read", null, ct))
+            {
+                return $"A measure follows a reference into '{link.ReferenceType}', and there is no Read rule on it, so it reads nothing there.";
+            }
 
             via = link.Name;
             fieldScope = target;
@@ -367,7 +412,10 @@ internal sealed partial class AggregateQuery(
             (windowStart, windowEnd) = RelativeDateWindow.Resolve(relative!, today);
 
         if (windowStart is { } a && windowEnd is { } b && a > b)
+        {
+            plan.SentDays = runFrom is not null || runTo is not null;
             return "The range starts after it ends.";
+        }
 
         plan.RangeFrom = windowStart is { } s ? RelativeDateWindow.ToUtc(s.ToDateTime(TimeOnly.MinValue), zone) : null;
         plan.RangeTo = windowEnd is { } e ? RelativeDateWindow.ToUtc(e.AddDays(1).ToDateTime(TimeOnly.MinValue), zone) : null;
@@ -520,11 +568,18 @@ internal sealed partial class AggregateQuery(
         if (rows.Count > MaxGroups)
         {
             return AggregateResult.Refused(
-                $"The query makes more than {MaxGroups} groups. Narrow it with a filter or a date range, or group on something coarser.");
+                $"The query makes more than {MaxGroups} groups. Narrow it with a filter or a date range, or group on something coarser.",
+                capacity: true);
         }
 
+        var columns = (Groups: plan.Groups.Select(g => g.Field).ToList(), Measures: plan.Measures.Select(m => m.Alias).ToList());
         if (!grouped)
-            return new AggregateResult(rows, rows.Count > 0 ? rows[0] : new Dictionary<string, object?>(), null);
+        {
+            return new AggregateResult(rows, rows.Count > 0 ? rows[0] : new Dictionary<string, object?>(), null)
+            {
+                GroupColumns = columns.Groups, MeasureColumns = columns.Measures,
+            };
+        }
 
         var totals = new Dictionary<string, object?>(StringComparer.Ordinal);
         await using (var command = BuildCommand(plan, false))
@@ -538,7 +593,7 @@ internal sealed partial class AggregateQuery(
             }
         }
 
-        return new AggregateResult(rows, totals, null);
+        return new AggregateResult(rows, totals, null) { GroupColumns = columns.Groups, MeasureColumns = columns.Measures };
     }
 
     private static NpgsqlCommand BuildCommand(Plan plan, bool grouped)
