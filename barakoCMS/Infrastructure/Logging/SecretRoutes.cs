@@ -57,5 +57,6 @@ internal static class SecretRoutes
     {
         "token", "access_token", "id_token", "refresh_token", "code", "state", "key", "api_key", "apikey",
         "secret", "signature", "sig", "otp", "password", "nonce", "credential", "jwt",
+        barakoCMS.Infrastructure.Preview.PreviewToken.QueryParam,
     };
 }
