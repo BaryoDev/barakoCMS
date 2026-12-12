@@ -10,7 +10,7 @@ using Marten;
 namespace barakoCMS.Features.Screens;
 
 /// <summary>
-/// The <c>screens</c> section: the list and form screens a tenant stores, each under its slug.
+/// The <c>screens</c> section: the list, form and dashboard screens a tenant stores, each under its slug.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -27,8 +27,14 @@ namespace barakoCMS.Features.Screens;
 /// destructively, as for workflows. The checks need a stored person, as the save route does, so a
 /// document that holds a screen is refused for a caller who is not one.
 /// </para>
+/// <para>
+/// A dashboard names saved queries by slug, and no section carries a query, so the queries must exist
+/// in the tenant already. A document that holds a dashboard needs <c>manage_queries</c> as the save
+/// route does, since the lookups say what a query reads.
+/// </para>
 /// </remarks>
-internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules rules, TenantContext tenant) : IConfigProvider
+internal sealed class ScreenConfigProvider(
+    IDocumentSession session, ScreenRules rules, TenantContext tenant, ICallerCapabilities capabilities) : IConfigProvider
 {
     public const string SectionName = "screens";
 
@@ -135,6 +141,11 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
             return new ConfigSectionPlan { Section = Section, Refusals = [ScreenSave.PersonOnlyMessage] };
         }
 
+        if (desired.Values.Any(IsDashboard) && !await HoldsQueriesAsync(caller, ct))
+        {
+            return new ConfigSectionPlan { Section = Section, Refusals = [ScreenSave.QueriesMessage] };
+        }
+
         var stored = await StoredAsync(ct);
         var (valid, errors) = await CheckAllAsync(desired, carrier, ct);
         var live = (await ScreenReader.RoleNamesAsync(session, stored.Values, ct)).Keys;
@@ -148,6 +159,11 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         if (writes && carrier is null)
         {
             return [ScreenSave.PersonOnlyMessage];
+        }
+
+        if (plan.Changes.Any(c => c.Desired is { } d && IsDashboard(d)) && !await HoldsQueriesAsync(caller, ct))
+        {
+            return [ScreenSave.QueriesMessage];
         }
 
         // Taken here and not in the plan: a plan with nothing to write, or with errors, never gets this far,
@@ -196,6 +212,15 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
 
         return keys.Count;
     }
+
+    /// <summary>Whether a document's screen names its kind as a dashboard, read as the strict reader reads a property name.</summary>
+    private static bool IsDashboard(JsonElement document) =>
+        document.ValueKind == JsonValueKind.Object
+        && document.EnumerateObject().Any(p => p.Name.Equals("kind", StringComparison.OrdinalIgnoreCase)
+            && p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() == ScreenKinds.Dashboard);
+
+    private async Task<bool> HoldsQueriesAsync(ConfigCaller caller, CancellationToken ct) =>
+        caller.Principal is { } principal && await capabilities.HoldsAsync(principal, SystemCapabilities.ManageQueries, ct);
 
     private async Task<User?> PersonOfAsync(ClaimsPrincipal? principal, CancellationToken ct) =>
         person ??= principal is null ? null : await ScreenSave.PersonAsync(session, principal, ct);
@@ -282,6 +307,11 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
         }
 
         errors.AddRange(ScreenShape.Errors(body));
+        if (body.Kind != ScreenKinds.Dashboard)
+        {
+            ScreenTileShape.ForeignErrors(body, errors);
+        }
+
         return errors;
     }
 
@@ -349,6 +379,8 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
             ("content type", string.Equals(held.ContentType, wanted.Check.ContentType, StringComparison.Ordinal)),
             ("fields", ConfigJson.Same(held.Fields, wanted.Check.Fields)),
             ("actions", ConfigJson.Same(held.Actions, wanted.Check.Actions)),
+            ("tiles", ConfigJson.Same(held.Tiles ?? [], wanted.Check.Tiles)),
+            ("parameters", ConfigJson.Same(held.Parameters ?? [], wanted.Check.Parameters)),
             ("roles", RoleSet(held.RoleIds.Where(id => live.Contains(id, StringComparer.OrdinalIgnoreCase))).SequenceEqual(RoleSet(wanted.Check.RoleIds), StringComparer.Ordinal)),
             ("order", held.Order == wanted.Body.Order),
         };
@@ -364,9 +396,11 @@ internal sealed class ScreenConfigProvider(IDocumentSession session, ScreenRules
     {
         Title = screen.Title,
         Kind = screen.Kind,
-        ContentType = screen.ContentType,
+        ContentType = screen.ContentType.Length == 0 ? null : screen.ContentType,
         Fields = [.. screen.Fields.Select(f => new ScreenFieldBody { Name = f.Name, Label = f.Label })],
         Actions = [.. screen.Actions.Select(a => new ScreenActionBody { Name = a.Name, Label = a.Label, Kind = a.Kind, Target = a.Target })],
+        Tiles = screen.Tiles is { Count: > 0 } tiles ? [.. tiles.Select(ScreenDashboardDocument.TileOf)] : null,
+        Parameters = screen.Parameters is { Count: > 0 } parameters ? [.. parameters.Select(ScreenDashboardDocument.ParameterOf)] : null,
         Roles = roles,
         Order = screen.Order,
     };

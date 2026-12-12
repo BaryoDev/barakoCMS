@@ -9266,7 +9266,8 @@
             "type": "array"
           },
           "contentType": {
-            "description": "The content type whose entries the screen shows, read through GET /api/contents.",
+            "description": "The content type whose entries a list or form shows, read through GET /api/contents. A dashboard names none.",
+            "nullable": true,
             "type": "string"
           },
           "fields": {
@@ -9277,7 +9278,7 @@
             "type": "array"
           },
           "kind": {
-            "description": "list or form. A form creates an entry of the content type.",
+            "description": "list, form or dashboard. A form creates an entry of the content type.",
             "type": "string"
           },
           "order": {
@@ -9285,11 +9286,27 @@
             "format": "int32",
             "type": "integer"
           },
+          "parameters": {
+            "description": "A dashboard's date parameters, up to 8. A list or form names none, and one it sends is not read.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenParameterBody"
+            },
+            "nullable": true,
+            "type": "array"
+          },
           "roles": {
             "description": "1 to 20 roles the screen is for, by name or by id. They are stored by id, so a rename keeps\nthe screen working, and answered by name.",
             "items": {
               "type": "string"
             },
+            "type": "array"
+          },
+          "tiles": {
+            "description": "A dashboard's tiles, 1 to 12. A list or form names none, and one it sends is not read.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenTileBody"
+            },
+            "nullable": true,
             "type": "array"
           },
           "title": {
@@ -9372,6 +9389,19 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesScreensScreenOptionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesScreensScreenOptionResponse": {
         "additionalProperties": false,
         "description": "An empty option, only so the shape matches a module screen's.",
@@ -9380,6 +9410,45 @@
             "type": "string"
           },
           "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenParameterBody": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "description": "Not allowed on a dashboard. Read only so that it is refused by name.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenOptionBody"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "choicesRoute": {
+            "description": "Not allowed on a dashboard. Read only so that it is refused by name.",
+            "nullable": true,
+            "type": "string"
+          },
+          "default": {
+            "description": "A real day written yyyy-MM-dd, in the years 2 to 9998.",
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "A letter, then letters, digits and underscores, at most 60 characters.",
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "type": {
+            "description": "Only date.",
             "type": "string"
           }
         },
@@ -9421,7 +9490,7 @@
       },
       "BarakoCMSFeaturesScreensScreenResponse": {
         "additionalProperties": false,
-        "description": "One screen as the console draws it. The property names are the ones GET /api/modules gives\neach module screen (ModuleScreenSummary), so one renderer reads both. A stored screen is\nsourced from a content type, so route is null, and the chart members are empty.",
+        "description": "One screen as the console draws it. The property names are the ones GET /api/modules gives\neach module screen (ModuleScreenSummary), so one renderer reads both. A stored screen is\nsourced from a content type, so route is null, and the chart members are empty. A dashboard\nnames no content type and answers tiles and parameters.",
         "properties": {
           "actions": {
             "description": "The calls a person can make from the screen.",
@@ -9448,7 +9517,7 @@
             "type": "array"
           },
           "kind": {
-            "description": "list or form.",
+            "description": "list, form or dashboard.",
             "type": "string"
           },
           "links": {
@@ -9464,7 +9533,7 @@
             "type": "integer"
           },
           "parameters": {
-            "description": "Always empty.",
+            "description": "Empty, except for a dashboard's date parameters.",
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenParameterResponse"
             },
@@ -9501,6 +9570,14 @@
             },
             "type": "array"
           },
+          "tiles": {
+            "description": "A dashboard's tiles. Absent from a list or form, so their answer is the one it was before dashboards.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenTileResponse"
+            },
+            "nullable": true,
+            "type": "array"
+          },
           "title": {
             "description": "The title, trimmed.",
             "type": "string"
@@ -9514,6 +9591,23 @@
           },
           "xField": {
             "description": "Always null.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenSeriesBody": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
             "nullable": true,
             "type": "string"
           }
@@ -9558,6 +9652,123 @@
             "type": "string"
           },
           "unit": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenTileBody": {
+        "additionalProperties": false,
+        "description": "A tile as a save body holds it, which is also how a config document writes it.",
+        "properties": {
+          "chartType": {
+            "description": "A chart tile only: line, bar, pie or donut.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "The name of a declared parameter that replaces the start of the query's range.",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "number, table or chart.",
+            "type": "string"
+          },
+          "measure": {
+            "description": "A number tile only: the name of a measure of the query.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Lowercase letters, digits and hyphens, 1 to 40 characters. Unique in the dashboard.",
+            "type": "string"
+          },
+          "query": {
+            "description": "The slug of a saved aggregate query.",
+            "type": "string"
+          },
+          "series": {
+            "description": "A chart tile only: 1 to 8 measures of the query. A pie or donut takes one.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenSeriesBody"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "title": {
+            "description": "1 to 60 characters, no control or format characters.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The name of a declared parameter that replaces the end of the query's range.",
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "description": "A number tile only: what the figure is counted in, 1 to 60 characters.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesScreensScreenTileResponse": {
+        "additionalProperties": false,
+        "description": "One tile as the console draws it. A caller gets what to draw: the title, the kind, the figures the tile\nreads by name and the parameters that move it. Never the saved query, the content type or a filter.",
+        "properties": {
+          "chartType": {
+            "description": "A chart tile: line, bar, pie or donut.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "The name of the parameter that moves the start of the tile's range.",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "number, table or chart.",
+            "type": "string"
+          },
+          "measure": {
+            "description": "A number tile: the name of the figure it shows.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "The tile's slug, unique in the dashboard.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why the tile cannot run now, in one sentence. Given only in the manager's view, and left out when it can.",
+            "nullable": true,
+            "type": "string"
+          },
+          "query": {
+            "description": "The slug of the saved query. Given only in the manager's view.",
+            "nullable": true,
+            "type": "string"
+          },
+          "series": {
+            "description": "One entry per series of a chart, and empty for the other kinds.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenSeriesResponse"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "What the tile is headed.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The name of the parameter that moves the end of the tile's range.",
+            "nullable": true,
+            "type": "string"
+          },
+          "unit": {
+            "description": "A number tile: what the figure is counted in.",
             "nullable": true,
             "type": "string"
           }
@@ -29093,7 +29304,7 @@
         ]
       },
       "post": {
-        "description": "Refused when a role the screen is for cannot read one of its fields, when an action names a\ntransition or workflow that does not exist, and past 100 screens in the tenant. The answer is\nthe screen as the manager sees it, with the names of its roles.",
+        "description": "Refused when a role the screen is for cannot read one of its fields, when an action names a\ntransition or workflow that does not exist, and past 100 screens in the tenant. A dashboard also\nneeds manage_queries, and is refused when a tile's saved query is missing or one of its roles\ncannot run it. The answer is the screen as the manager sees it, with the names of its roles.",
         "operationId": "barakoCMSFeaturesScreensCreateEndpoint",
         "requestBody": {
           "content": {
@@ -29138,7 +29349,7 @@
             "JWTBearerAuth": []
           }
         ],
-        "summary": "POST /api/screens. Stores a list or form screen for the caller's tenant.",
+        "summary": "POST /api/screens. Stores a list, form or dashboard screen for the caller's tenant.",
         "tags": [
           "Screens"
         ]

@@ -426,6 +426,8 @@ webhook delivery in `GET /api/webhook-deliveries`.
 A query with `measures` returns figures, not rows. `POST /api/queries/{slug}/run` computes them
 under the caller's own field and row rules.
 
+- A dashboard screen's tile runs a saved aggregate for the people its roles name ([screens.md](screens.md#dashboards)).
+  Saving a dashboard needs `manage_queries`, since a save says what a query reads.
 - An aggregate counts entries in every status, drafts and archived included, the same as the admin
   list.
 - Saving checks the query under the saver's read rules, so a field the saver cannot read is refused
