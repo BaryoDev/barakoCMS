@@ -174,7 +174,9 @@ public class DashboardTileDataTests(IntegrationTestFixture fixture)
         var missing = await FetchAsync(viewer.Client, Url(slug, "nope"));
 
         answered.Status.Should().Be(HttpStatusCode.OK, answered.Text);
-        answered.Response.Headers.CacheControl?.NoStore.Should().BeTrue("the figures differ by caller");
-        missing.Response.Headers.CacheControl?.NoStore.Should().BeTrue("a refusal is as caller bound as an answer");
+        answered.Response.Headers.CacheControl.Should().NotBeNull("the header is sent, and a missing one must not read as fine");
+        answered.Response.Headers.CacheControl!.NoStore.Should().BeTrue("the figures differ by caller");
+        missing.Response.Headers.CacheControl.Should().NotBeNull();
+        missing.Response.Headers.CacheControl!.NoStore.Should().BeTrue("a refusal is as caller bound as an answer");
     }
 }

@@ -80,7 +80,7 @@ public class DashboardTileAccessTests(IntegrationTestFixture fixture)
         control.Status.Should().Be(HttpStatusCode.OK, control.Text);
         foreach (var refused in new[] { asPrincipal, asKey })
         {
-            refused.Status.Should().Be(HttpStatusCode.Forbidden);
+            refused.Status.Should().Be(HttpStatusCode.Forbidden, "a key that is valid reaches the scope check, which is the 403 every screen route gives (a key with no owner is a 401 first)");
             refused.Text.Should().Contain("limited to the content API", "the key scope check refuses it, before the route runs");
         }
     }

@@ -148,17 +148,20 @@ internal sealed class TileKit(IntegrationTestFixture fixture)
         await session.SaveChangesAsync(ScreenKit.Ct);
     }
 
-    /// <summary>A key that is not a person's sign in, and so is refused by every screen route.</summary>
+    /// <summary>A key owned by a real member of the tenant, so it is a valid key, and is refused by every screen route since keys reach the content API only. A key whose owner is gone is a 401 before any route.</summary>
     public async Task<HttpClient> ApiKeyAsync(string tenant)
     {
         var secret = "bcms_" + Guid.NewGuid().ToString("N");
+        var owner = Guid.NewGuid();
         var key = new ApiKey
         {
             Id = Guid.NewGuid(), Name = "tiles", KeyHash = barakoCMS.Infrastructure.Auth.ApiKeyService.Hash(secret), Prefix = secret[..12],
-            UserId = Guid.NewGuid(), TenantSlug = tenant, Scopes = [],
+            UserId = owner, TenantSlug = tenant, Scopes = [],
         };
         await using (var session = fixture.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
+            session.Store(new User { Id = owner, Username = $"tiles-{owner:n}", Email = $"tiles-{owner:n}@example.com", RoleIds = [] });
+            session.Store(new Membership { Id = Guid.NewGuid(), UserId = owner, TenantSlug = tenant, Status = MembershipStatus.Active, RoleIds = [] });
             session.Store(key);
             await session.SaveChangesAsync(ScreenKit.Ct);
         }
