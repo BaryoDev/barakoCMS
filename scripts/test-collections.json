@@ -27,6 +27,7 @@
     "Features/ContentTypes/ContentLinesTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "Features/ContentTypes/FieldChangeSeamsTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "Features/ContentTypes/FieldSensitivityChangeTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
+    "Features/ContentTypes/FormerFieldNameMaskTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",
     "Features/ContentTypes/MembersFieldTests.cs": "raises a field's sensitivity, which queues a field change job through the process-wide JobQueues static, which every host start overwrites",
     "Features/ContentTypes/RecomputeSkipsTests.cs": "queues recompute field change jobs through the process-wide JobQueues static, which every host start overwrites",
     "Features/ContentTypes/UniquenessExistingEntriesTests.cs": "raises a field's sensitivity, which queues a field change job through the process-wide JobQueues static, which every host start overwrites",
