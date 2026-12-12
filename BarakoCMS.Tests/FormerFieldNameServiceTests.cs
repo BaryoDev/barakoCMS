@@ -390,4 +390,43 @@ public sealed class FormerFieldNameServiceTests : IDisposable
 
         data.Should().ContainKey("Phone2");
     }
+
+    private SensitivityService Counting() => new(Query, new ConfigurationBuilder().Build(), new TenantContext());
+
+    [Fact]
+    public async Task A_read_of_an_entry_holding_only_declared_keys_does_not_read_the_renames()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        await StoreChangeAsync(type, "Cell", "Phone", state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        var data = new Dictionary<string, object> { ["Name"] = "Bea", ["Phone"] = "0917", ["ShownFields"] = new List<object>() };
+
+        await service.ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Name").And.NotContainKey("Phone", "the control: the field is still hidden");
+        service.LineageLoads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_read_of_an_entry_holding_a_key_the_type_does_not_declare_reads_the_renames_once()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        await StoreChangeAsync(type, "Cell", "Phone", state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var service = Counting();
+        var http = new DefaultHttpContext { User = caller };
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        var declared = new Dictionary<string, object> { ["Name"] = "Bea", ["ShownFields"] = new List<object>() };
+        var held = new Dictionary<string, object> { ["Name"] = "Bea", ["Phone"] = "0917", ["Cell"] = "0917", ["ShownFields"] = new List<object>() };
+
+        await service.ApplyAsync(entry, declared, http, Ct);
+        service.LineageLoads.Should().Be(0, "the first entry of the page holds only declared keys");
+        await service.ApplyAsync(entry, held, http, Ct);
+        await service.ApplyAsync(entry, new Dictionary<string, object>(held), http, Ct);
+
+        held.Should().NotContainKey("Cell").And.NotContainKey("Phone");
+        service.LineageLoads.Should().Be(1, "the renames of the type are read once for the page");
+    }
 }

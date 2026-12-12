@@ -36,6 +36,10 @@ public class SensitivityService : ISensitivityService
     private readonly IPermissionResolver? _permissions;
     private readonly Dictionary<string, ContentTypeDefinition?> _schemaCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, FieldLineage> _lineageCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many times the renames of a type were read for this instance.</summary>
+    internal int LineageLoads { get; private set; }
+
     /// <summary>
     /// Roles the caller is judged by in place of the stored ones. Set only on an instance made for
     /// one role preview, so a draft that is not saved can be asked the same questions.
@@ -201,10 +205,14 @@ public class SensitivityService : ISensitivityService
         if (_mode == SensitivityMode.Off && shown.IsAll && !ownerHides)
             return false;
 
+        // The renames are read only when a key is held that the type does not declare: an earlier
+        // version, or an entry while a rename runs. Otherwise there is no other name to look for.
+        var renames = past || HoldsUndeclaredKey(data, definition);
+
         // 2. Field-level, from the content type's schema.
         if (definition != null && _mode != SensitivityMode.Off)
         {
-            await MaskFieldsAsync(data, contentType, definition, user, past, ct);
+            await MaskFieldsAsync(data, contentType, definition, user, past, renames, ct);
         }
 
         // 2b. Fields the entry's owner has not listed.
@@ -214,7 +222,7 @@ public class SensitivityService : ISensitivityService
             var source = entry?.Data ?? data;
             foreach (var field in definition!.Fields.Where(f => OwnerHiddenFields.Hides(f, source)).ToList())
             {
-                foreach (var key in await KeysOfAsync(data, contentType, field, past, ct))
+                foreach (var key in await KeysOfAsync(data, contentType, field, past, renames, ct))
                     data.Remove(key);
             }
         }
@@ -239,7 +247,7 @@ public class SensitivityService : ISensitivityService
     /// <summary>Masks each field the caller may not see, under its name and, for an earlier version, its former names.</summary>
     private async ValueTask MaskFieldsAsync(
         IDictionary<string, object> data, string contentType, ContentTypeDefinition definition,
-        System.Security.Claims.ClaimsPrincipal user, bool past, CancellationToken ct)
+        System.Security.Claims.ClaimsPrincipal user, bool past, bool renames, CancellationToken ct)
     {
         foreach (var field in definition.Fields)
         {
@@ -249,7 +257,7 @@ public class SensitivityService : ISensitivityService
             }
 
             // A key two fields reach, a reused name, may already be gone when the second mask comes.
-            foreach (var key in await KeysOfAsync(data, contentType, field, past, ct))
+            foreach (var key in await KeysOfAsync(data, contentType, field, past, renames, ct))
             {
                 if (data.ContainsKey(key))
                 {
@@ -264,9 +272,14 @@ public class SensitivityService : ISensitivityService
     /// rename that is running, and, for an earlier version, every name it had before.
     /// </summary>
     private async ValueTask<List<string>> KeysOfAsync(
-        IDictionary<string, object> data, string contentType, FieldDefinition field, bool past, CancellationToken ct)
+        IDictionary<string, object> data, string contentType, FieldDefinition field, bool past, bool renames, CancellationToken ct)
     {
         var keys = MatchingKeys(data, field.Name);
+        if (!renames)
+        {
+            return keys;
+        }
+
         var lineage = await LineageAsync(contentType, ct);
         foreach (var running in lineage.RunningNamesOf(field.Name))
         {
@@ -298,6 +311,10 @@ public class SensitivityService : ISensitivityService
                 .All(f => set.Allows(f.Name));
     }
 
+    private static bool HoldsUndeclaredKey(IDictionary<string, object> data, ContentTypeDefinition? definition) =>
+        definition is not null
+        && data.Keys.Any(k => !definition.Fields.Any(f => string.Equals(f.Name, k, StringComparison.OrdinalIgnoreCase)));
+
     private async ValueTask<FieldLineage> LineageAsync(string contentType, CancellationToken ct)
     {
         if (_lineageCache.TryGetValue(contentType, out var cached))
@@ -306,6 +323,7 @@ public class SensitivityService : ISensitivityService
         }
 
         var lineage = await FieldLineage.LoadAsync(_session, contentType, ct);
+        LineageLoads++;
         _lineageCache[contentType] = lineage;
         return lineage;
     }
