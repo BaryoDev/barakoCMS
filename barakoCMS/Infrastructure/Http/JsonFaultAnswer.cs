@@ -17,8 +17,9 @@ namespace barakoCMS.Infrastructure.Http;
 /// status and carries one fixed sentence, and the exception goes to the log.
 /// </para>
 /// <para>
-/// The handler's turn is told by <see cref="BindingFinished"/>, the first pre-processor of every endpoint.
-/// A <see cref="JsonException"/> from a validator is answered as before, since validators run ahead of it.
+/// The handler's turn is told by <see cref="BindingFinished"/>, which runs ahead of every global pre-processor.
+/// A <see cref="JsonException"/> from a validator, or from a pre-processor an endpoint declares itself (those are
+/// placed ahead of it), is answered as before.
 /// </para>
 /// </remarks>
 internal sealed class JsonFaultAnswer
@@ -64,7 +65,7 @@ internal sealed class JsonFaultAnswer
         return new ValidationFailure(field, bound?.FailureMessage ?? ex.InnerException?.Message ?? ex.Message);
     }
 
-    /// <summary>Marks the request as bound and validated. Runs before every other pre-processor.</summary>
+    /// <summary>Marks the request as bound and validated. Runs ahead of the global pre-processors.</summary>
     internal sealed class BindingFinished : IGlobalPreProcessor
     {
         public static readonly BindingFinished Instance = new();
