@@ -109,7 +109,7 @@ a 400 that names the step by id:
 - A definition that holds a null where a list or a field belongs is an error naming the step, as is a field
   of a step that has no type.
 
-A first install checks every step. An upgrade checks the steps it lists, and not the ones the installed file
+A first install checks every step, and so does a plan that has no installed file to compare with or is a downgrade. An upgrade checks the steps it lists, and not the ones the installed file
 holds: those ran, and a later step may have renamed the field they name. The same file again is `same` and
 is not checked. The steps are also checked against the content types the tenant holds that the file does
 not declare, for a rollup or lines that read the field, and only for a caller who may read content types.

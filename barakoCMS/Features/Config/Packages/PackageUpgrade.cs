@@ -52,6 +52,11 @@ internal sealed partial class PackageUpgrade(
                 return Answer(to.Identity, 400, new ConfigPlanResponse { Errors = [NoBaselineForResolutions] }, null);
             }
 
+            if (DataStepPlan.ErrorsWithoutBaseline(to.Manifest, to.Parsed) is { Count: > 0 } stepErrors)
+            {
+                return Answer(to.Identity, 400, new ConfigPlanResponse { Errors = stepErrors }, null);
+            }
+
             var plain = await engine.RunAsync(to.Body, caller, apply: false, allowDestructive: false, ct);
             var bare = new UpgradeBlock { FromVersion = to.Stored.Version, FromHash = to.Stored.Hash, ToVersion = to.Manifest.Version, Baseline = loaded.Source };
             bare.Direction = DirectionOf(to.Stored.Version, to.Manifest.Version);
@@ -250,12 +255,6 @@ internal sealed partial class PackageUpgrade(
     }
 
     /// <summary>
-    /// The capability each section of either file asks for, said for the ones this caller is missing: read
-    /// for a plan, and read and write for an install, which exports what it compares and then changes it.
-    /// Checked before anything of the tenant is read: the engine checks a section only when it plans it, and
-    /// by then the tenant's documents of every section the new file names have been exported.
-    /// </summary>
-    /// <summary>
     /// The steps an upgrade lists, with what is wrong with them. Only a caller who may read the tenant's
     /// content types has the steps checked against them, so a 400 never tells another caller about a rollup.
     /// </summary>
@@ -277,6 +276,12 @@ internal sealed partial class PackageUpgrade(
         return mayRead ? await DataStepRules.CheckAsync(steps, parsed, session, ct) : [];
     }
 
+    /// <summary>
+    /// The capability each section of either file asks for, said for the ones this caller is missing: read
+    /// for a plan, and read and write for an install, which exports what it compares and then changes it.
+    /// Checked before anything of the tenant is read: the engine checks a section only when it plans it, and
+    /// by then the tenant's documents of every section the new file names have been exported.
+    /// </summary>
     private async Task<List<string>> MissingAsync(ParsedConfig installed, ParsedConfig incoming, ConfigCaller caller, bool write, CancellationToken ct)
     {
         var named = installed.Sections.Keys.Concat(incoming.Sections.Keys).ToHashSet(StringComparer.Ordinal);

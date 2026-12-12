@@ -387,6 +387,36 @@ public class PackageDataStepPlanTests
     }
 
     [Fact]
+    public async Task A_downgrade_plan_of_a_file_with_a_step_the_checks_refuse_is_a_400_naming_the_step()
+    {
+        var (_, client, type) = await RunningAsync();
+        var (upgraded, newer) = await PlanThenUpgradeAsync(client, Pack("1.2.0", type, ["Title", "Level"]));
+        upgraded.StatusCode.Should().Be(HttpStatusCode.OK, newer.ToString());
+        var older = Pack("1.1.0", type, ["Title", "Level"], Default("set-missing", type, "Missing", "x"));
+
+        var (response, body) = await PackagePlanAsync(client, older);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("'set-missing'").And.Contain("'Missing' is not a field");
+    }
+
+    [Fact]
+    public async Task A_plan_with_no_installed_file_to_compare_and_a_step_the_checks_refuse_is_a_400_naming_the_step()
+    {
+        var (tenant, client, type) = await RunningAsync();
+        await _callers.StoreInTenantAsync(tenant, new barakoCMS.Features.Config.Packages.TenantPackageFile
+        {
+            Id = barakoCMS.Features.Config.Packages.TenantPackageFile.SingletonId, Json = "{}", Sha256 = new string('0', 64),
+        });
+        var next = Pack("1.1.0", type, ["Title", "Level"], Default("set-missing", type, "Missing", "x"));
+
+        var (response, body) = await PackagePlanAsync(client, next);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        ErrorsOf(body).Should().ContainSingle().Which.Should().Contain("'set-missing'").And.Contain("'Missing' is not a field");
+    }
+
+    [Fact]
     public async Task A_plan_with_no_installed_file_to_compare_lists_no_step_and_says_so()
     {
         var (tenant, client, type) = await RunningAsync();

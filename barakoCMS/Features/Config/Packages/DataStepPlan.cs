@@ -20,9 +20,15 @@ internal static class DataStepPlan
 
     public static DataStepListing Listing(UpgradeTarget to, PackageManifest installed, ParsedConfig installedParsed, bool upgrade)
     {
-        if (!upgrade || to.Manifest.DataSteps.Count == 0)
+        if (to.Manifest.DataSteps.Count == 0)
         {
             return DataStepListing.None;
+        }
+
+        // A downgrade runs nothing, but the file is held to what a first install holds it to.
+        if (!upgrade)
+        {
+            return new DataStepListing([], DataStepRules.Check(to.Manifest.DataSteps, to.Parsed));
         }
 
         var held = installed.DataSteps.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
@@ -47,6 +53,10 @@ internal static class DataStepPlan
         var more = listing.Listed.Count > 20 ? ", ..." : string.Empty;
         return (409, [$"This version lists {listing.Listed.Count} data step(s) the installed version does not hold: {ids}{more}. {NotRunYet}"]);
     }
+
+    /// <summary>The errors of a file whose steps cannot be compared with an installed file: they are checked in full, as a first install checks them.</summary>
+    public static List<string> ErrorsWithoutBaseline(PackageManifest manifest, ParsedConfig parsed) =>
+        DataStepRules.Check(manifest.DataSteps, parsed);
 
     /// <summary>What a plan says when it has no installed file to compare the steps with.</summary>
     public static List<string> NotCompared(PackageManifest manifest) => manifest.DataSteps.Count == 0

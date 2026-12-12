@@ -48,6 +48,11 @@ internal static class DataStepRules
 
     public static List<string> Check(IReadOnlyList<DataStep> steps, ParsedConfig parsed, IReadOnlyList<ContentTypeDefinition>? stored = null)
     {
+        if (steps.Count == 0)
+        {
+            return [];
+        }
+
         var errors = new List<string>();
         var types = TypesOf(parsed);
         var all = types.Where(t => t.Value is not null).Select(t => new Declared(t.Key, t.Value!))
