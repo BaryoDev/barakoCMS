@@ -203,9 +203,13 @@ tile reads `totals[measure]`. `groups` and `measures` name the columns, which th
 - **Size of the work.** A refusal about the size of the work is a 400 with its own text, which says to narrow it: more than 1000
   groups, 30 seconds for a statement (a grouped tile runs two, the rows and then the totals), or a value too big for the
   database to compute with.
-- **Rate limit.** 60 requests in 60 seconds for each signed-in user, no queue, a fixed number and not a setting. It is
+- **Rate limit.** 60 requests in 60 seconds for each signed-in user, with no queue for the window, a fixed number and not a setting. It is
   the built-in policy `screen-tile-data`, so a configured policy cannot take that name. One load of a 12 tile dashboard
   is 12 requests. A 429 follows the usual rate limit answer.
+- **Fetches at once.** At most 4 of one user's tile fetches run at once, and up to 12 more of theirs wait for a place,
+  enough for one dashboard. At most 20 run at once on the host, with 40 waiting. A fetch past either queue is a 429 with
+  `Retry-After: 5`. A fetch that waits still counts toward the 60 a minute, and one whose caller disconnects leaves the
+  queue. The numbers are fixed and not settings.
 - Nothing is cached and the answer is sent `Cache-Control: no-store`, since the figures differ by caller. The route
   writes no audit row and no log line of its own.
 
