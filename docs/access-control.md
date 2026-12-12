@@ -582,7 +582,7 @@ same rule, reading the sets once for the entry. The write rule has one home too,
 | `GET /api/contents` field filters | every entry of the type: 400 for a field not shown on all of them | |
 | `GET /api/contents` search, named type | searches only fields shown on every entry | |
 | `GET /api/contents` search, across types | a row is kept only when a value it shows holds the term | |
-| `GET /api/contents/{id}/history` | per entry, the current entry's rules | |
+| `GET /api/contents/{id}/history` | per entry, the current entry's rules, applied to a value kept under a name its field had before a rename as to the field's current name. A Read field set leaves such a name out | |
 | `GET /api/contents/types`, `GET /api/contents/types/{name}` | signed in, and the type's read permission: 404 for a type that is missing or not readable. A field the caller cannot read is left out, and its name is kept out of uniqueness rules, transition field lists and computed args. A reference to a type the caller cannot read, or that does not exist, is shown as null | |
 | `PUT /api/contents/{id}` | unreadable fields put back | 403 on a change |
 | `POST /api/contents`, bulk create, a config apply of `contents` | | 403 on a value outside the Create set |
@@ -1434,7 +1434,7 @@ A request to `GET /api/contents/{id}`, `GET /api/contents/by-slug/{type}/{slug}`
 `GET /api/contents` or `GET /api/contents/{id}/history`, or a rollback
 (`POST /api/contents/{id}/rollback/{versionId}`) whose response sends a Sensitive or Hidden value,
 writes one `content.sensitive.read` row, however many entries or versions it returns. A history
-read names every field that any version on the page sent. A value counts when it went out as stored: a field the caller sees
+read names every field that any version on the page sent, a value under a name the field had before a rename counting as the field's. A value counts when it went out as stored: a field the caller sees
 redacted, as its last four characters or not at all was not read and is not named. An entry whose
 own level is Sensitive or Hidden counts when its data went out. A read that sends nothing above
 Public writes no row.

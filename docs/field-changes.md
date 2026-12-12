@@ -9,10 +9,12 @@ POST /api/content-types/{name}/fields/{field}/change
 
 It needs `manage_content_types`. Send one change at a time; `displayName` is sent on its own.
 
-Only a Public field is renamed, converted or removed, and a token field is not. Reads mask a field
-by the name the type declares, and while a rename or a remove runs, and in every history event
-written before it, the value sits under a name the type no longer declares, where nothing masks it.
-Lower the field to Public first, knowing that is a disclosure of its own.
+Only a Public field is renamed, converted or removed, and a token field is not. Reads of an entry
+mask a field by the name the type declares, and while a rename or a remove runs the value sits under
+a name the type no longer declares, where nothing masks it. After a remove, the history written
+before it keeps the value under the name the field had. After a rename, history masks a value kept
+under a name the field had before by the field's current level, roles and mask. Lower the field to
+Public first, knowing that is a disclosure of its own.
 
 | Body | Classification | Applied |
 | :--- | :--- | :--- |
