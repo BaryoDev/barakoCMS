@@ -295,4 +295,82 @@ public class FormerFieldNameMaskTests : IAsyncLifetime
         Raw(seen).Should().Contain(Marker, "Doctor is Public and is not renamed");
         Raw(await HistoryAsync(_client, id)).Should().Contain(Later);
     }
+
+    // Reads of the entry as it is now, while a rename runs: the job copies the value to the new
+    // name before the type declares it and drops the old name after, so an entry holds it under both.
+
+    private async Task<(string Type, Guid Id)> RunningRenameAsync(string declared, string other)
+    {
+        var type = await TypeAsync(
+            new { name = "ShownFields", type = "array" },
+            new { name = declared, type = "string", shownWhenListedIn = "ShownFields" });
+        var id = await EntryAsync(type, new Dictionary<string, object> { [declared] = Later, ["ShownFields"] = new[] { "Title" } });
+
+        using var scope = _fixture.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IDocumentStore>();
+        using var session = store.LightweightSession();
+        var entry = await session.LoadAsync<Content>(id, Ct);
+        entry!.Data[other] = Later;
+        session.Store(entry);
+        session.Store(new FieldChange
+        {
+            Id = Guid.NewGuid(), ContentType = type, Field = "Phone", NewName = "Phone2",
+            Kind = FieldChangeKind.Rename, State = FieldChangeState.Running,
+        });
+        await session.SaveChangesAsync(Ct);
+        return (type, id);
+    }
+
+    [Theory]
+    [InlineData("Phone", "Phone2")]
+    [InlineData("Phone2", "Phone")]
+    public async Task Get_hides_both_names_of_an_owner_hidden_field_while_a_rename_runs(string declared, string other)
+    {
+        var (type, id) = await RunningRenameAsync(declared, other);
+        var reader = await ReaderAsync(type);
+
+        var seen = await reader.GetStringAsync($"/api/contents/{id}", Ct);
+
+        seen.Should().Contain("second", "the control: the entry is served").And.NotContain(Later);
+        (await _client.GetStringAsync($"/api/contents/{id}", Ct)).Should().Contain(Later, "the control: a SuperAdmin still reads it");
+    }
+
+    [Theory]
+    [InlineData("Phone", "Phone2")]
+    [InlineData("Phone2", "Phone")]
+    public async Task List_hides_both_names_of_an_owner_hidden_field_while_a_rename_runs(string declared, string other)
+    {
+        var (type, _) = await RunningRenameAsync(declared, other);
+        var reader = await ReaderAsync(type);
+
+        var seen = await reader.GetStringAsync($"/api/contents?contentType={type}", Ct);
+
+        seen.Should().Contain("second", "the control: the entry is listed").And.NotContain(Later);
+        (await _client.GetStringAsync($"/api/contents?contentType={type}", Ct)).Should().Contain(Later, "the control: a SuperAdmin still reads it");
+    }
+
+    [Fact]
+    public async Task A_finished_rename_is_read_as_before()
+    {
+        var (type, id) = await RunningRenameAsync("Phone2", "Phone");
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IDocumentStore>();
+            using var session = store.LightweightSession();
+            foreach (var change in await session.Query<FieldChange>().Where(c => c.ContentType == type).ToListAsync(Ct))
+            {
+                change.State = FieldChangeState.Completed;
+                session.Store(change);
+            }
+
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var reader = await ReaderAsync(type);
+
+        var seen = await reader.GetStringAsync($"/api/contents/{id}", Ct);
+
+        seen.Should().Contain("\"Phone\"", "a key the type does not declare is served as it always was once the rename is over");
+        seen.Should().NotContain("\"Phone2\"", "the declared field is hidden by its owner as before");
+    }
 }

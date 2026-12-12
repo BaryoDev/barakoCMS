@@ -190,12 +190,11 @@ internal sealed class Endpoint(
     /// Refuses a rename, a convert or a remove of a field that is not Public, or that holds a token.
     /// </summary>
     /// <remarks>
-    /// Reads of an entry mask a field by the name the type declares. While a rename or a remove runs
-    /// the value sits under a name the type no longer declares, where nothing masks it. After a
-    /// remove it stays under that name in every history event written before it. A field has to be
-    /// Public, so there is nothing to mask, before its values move. History masks the earlier names
-    /// of a renamed field by the field's current level, but the refusal stays for the read while the
-    /// job runs.
+    /// Reads of an entry mask a field by the name the type declares, and while a rename runs, by
+    /// the other name of the rename as well. Once a remove has taken the field off the type nothing
+    /// masks the value, in the entry while the job runs and in every history event written before it,
+    /// so a field has to be Public, with nothing to mask, before it is removed. A rename and a
+    /// convert keep the same refusal.
     /// </remarks>
     private void RefuseUnlessPublic(FieldDefinition field)
     {

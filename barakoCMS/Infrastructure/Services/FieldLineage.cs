@@ -13,14 +13,23 @@ namespace barakoCMS.Infrastructure.Services;
 /// a field is one of its former names. A name a later field took over leads to both fields, and both
 /// rules apply to a value kept under it. That masks more than the later field strictly needs, and
 /// never less.
+///
+/// While a rename runs, an entry holds the value under both names: the job copies it to the new
+/// name before the type declares that name, and drops the old name after. For that time the two
+/// names are one field, for a live read as for a history read.
 /// </remarks>
 internal sealed class FieldLineage
 {
-    public static readonly FieldLineage None = new([]);
+    public static readonly FieldLineage None = new([], []);
 
     private readonly Dictionary<string, HashSet<string>> _from;
+    private readonly List<(string Field, string NewName)> _running;
 
-    private FieldLineage(Dictionary<string, HashSet<string>> from) => _from = from;
+    private FieldLineage(Dictionary<string, HashSet<string>> from, List<(string Field, string NewName)> running)
+    {
+        _from = from;
+        _running = running;
+    }
 
     /// <summary>The renames the type has had, or <see cref="None"/> when it has had none.</summary>
     public static async Task<FieldLineage> LoadAsync(IQuerySession session, string contentType, CancellationToken ct)
@@ -31,8 +40,14 @@ internal sealed class FieldLineage
             .ToListAsync(ct);
 
         var from = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var running = new List<(string Field, string NewName)>();
         foreach (var rename in renames.Where(r => !string.IsNullOrEmpty(r.NewName) && !string.IsNullOrEmpty(r.Field)))
         {
+            if (rename.State == FieldChangeState.Running)
+            {
+                running.Add((rename.Field, rename.NewName!));
+            }
+
             if (!from.TryGetValue(rename.NewName!, out var names))
             {
                 from[rename.NewName!] = names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -41,8 +56,22 @@ internal sealed class FieldLineage
             names.Add(rename.Field);
         }
 
-        return from.Count == 0 ? None : new FieldLineage(from);
+        return from.Count == 0 ? None : new FieldLineage(from, running);
     }
+
+    /// <summary>
+    /// The other name of a field whose rename is running, which an entry holds the value under as
+    /// well. Empty when no rename of the field runs.
+    /// </summary>
+    public IReadOnlyCollection<string> RunningNamesOf(string field) =>
+        _running.Count == 0
+            ? []
+            : _running
+                .Where(r => r.Field.Equals(field, StringComparison.OrdinalIgnoreCase) || r.NewName.Equals(field, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(r => new[] { r.Field, r.NewName })
+                .Where(n => !n.Equals(field, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
     /// <summary>Every name the field had before, through any number of renames. Empty for a field never renamed.</summary>
     public IReadOnlyCollection<string> FormerNamesOf(string field)

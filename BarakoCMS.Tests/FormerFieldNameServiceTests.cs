@@ -50,12 +50,13 @@ public sealed class FormerFieldNameServiceTests : IDisposable
     }
 
     private async Task StoreChangeAsync(
-        string type, string from, string to, FieldChangeKind kind = FieldChangeKind.Rename, string? typeAs = null)
+        string type, string from, string to, FieldChangeKind kind = FieldChangeKind.Rename, string? typeAs = null,
+        FieldChangeState state = FieldChangeState.Completed)
     {
         var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
         session.Store(new FieldChange
         {
-            Id = Guid.NewGuid(), ContentType = typeAs ?? type, Field = from, NewName = to, Kind = kind, State = FieldChangeState.Completed,
+            Id = Guid.NewGuid(), ContentType = typeAs ?? type, Field = from, NewName = to, Kind = kind, State = state,
         });
         await session.SaveChangesAsync(Ct);
     }
@@ -247,5 +248,146 @@ public sealed class FormerFieldNameServiceTests : IDisposable
 
         older.Should().ContainKey("Other", "the control: a key no field reaches is left alone");
         older.Should().NotContainKey("Doctor", "the Hidden field took it out and the Last4 one found nothing left to mask");
+    }
+
+    private async Task<string> TypeDeclaringAsync(FieldDefinition field)
+    {
+        var type = NewType();
+        var session = _scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        session.Store(new ContentTypeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = type,
+            DisplayName = type,
+            Fields =
+            [
+                new FieldDefinition { Name = "Name", DisplayName = "Name", Type = "string" },
+                field,
+                new FieldDefinition { Name = "ShownFields", DisplayName = "Shown fields", Type = "array" },
+            ],
+        });
+        await session.SaveChangesAsync(Ct);
+        return type;
+    }
+
+    private static FieldDefinition OwnerHidden(string name) =>
+        new() { Name = name, DisplayName = name, Type = "string", ShownWhenListedIn = "ShownFields" };
+
+    private static Dictionary<string, object> HeldUnderBothNames() => new()
+    {
+        ["Name"] = "Bea", ["Phone"] = "0917", ["Phone2"] = "0917", ["ShownFields"] = new List<object>(),
+    };
+
+    // A rename copies the value to the new name before the type declares it, and drops the old
+    // name after, so for as long as it runs an entry holds the value under both.
+    [Theory]
+    [InlineData("Phone", "before the type declares the new name")]
+    [InlineData("Phone2", "after the type declares the new name")]
+    public async Task While_a_rename_runs_a_field_its_owner_has_not_listed_is_hidden_under_both_names(string declared, string window)
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden(declared));
+        await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        var data = new Dictionary<string, object>(entry.Data);
+
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Name", "the control: a field nobody hides is served");
+        data.Should().NotContainKey("Phone", window).And.NotContainKey("Phone2", window);
+    }
+
+    [Fact]
+    public async Task A_read_of_data_without_an_entry_hides_both_names_of_a_running_rename()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var data = HeldUnderBothNames();
+
+        await Service().ApplyAsync(type, SensitivityLevel.Public, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Name");
+        data.Should().NotContainKey("Phone").And.NotContainKey("Phone2");
+    }
+
+    [Fact]
+    public async Task A_listed_field_keeps_both_names_while_a_rename_runs()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        entry.Data["ShownFields"] = new List<object> { "Phone" };
+        var data = new Dictionary<string, object>(entry.Data);
+
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Phone").And.ContainKey("Phone2");
+    }
+
+    [Theory]
+    [InlineData("Practitioner", "Doctor", "Practitioner")]
+    [InlineData("Doctor", "Doctor", "Practitioner")]
+    public async Task While_a_rename_runs_a_field_above_Public_is_masked_under_both_names(string declared, string from, string to)
+    {
+        var type = await TypeDeclaringAsync(new FieldDefinition
+        {
+            Name = declared, DisplayName = declared, Type = "string", Sensitivity = SensitivityLevel.Hidden,
+        });
+        await StoreChangeAsync(type, from, to, state: FieldChangeState.Running);
+        var caller = await PlainCallerAsync();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = new Dictionary<string, object>() };
+        var data = new Dictionary<string, object> { ["Name"] = "Bea", ["Doctor"] = "09170001111", ["Practitioner"] = "09170001111" };
+
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Name");
+        data.Should().NotContainKey("Doctor").And.NotContainKey("Practitioner");
+    }
+
+    [Theory]
+    [InlineData(FieldChangeState.Completed)]
+    [InlineData(FieldChangeState.Abandoned)]
+    public async Task A_rename_that_is_not_running_leaves_a_key_the_type_does_not_declare_alone(FieldChangeState state)
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone2"));
+        await StoreChangeAsync(type, "Phone", "Phone2", state: state);
+        var caller = await PlainCallerAsync();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        var data = new Dictionary<string, object>(entry.Data);
+
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().NotContainKey("Phone2", "the declared field is hidden as before");
+        data.Should().ContainKey("Phone", "the rename is over, so only a read of an earlier version asks for the old name");
+    }
+
+    [Fact]
+    public async Task A_type_with_no_rename_leaves_a_key_the_type_does_not_declare_alone()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        var caller = await PlainCallerAsync();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        var data = new Dictionary<string, object>(entry.Data);
+
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().NotContainKey("Phone");
+        data.Should().ContainKey("Phone2");
+    }
+
+    [Fact]
+    public async Task The_other_name_of_a_running_rename_is_not_a_name_of_another_type()
+    {
+        var type = await TypeDeclaringAsync(OwnerHidden("Phone"));
+        await StoreChangeAsync(type, "Phone", "Phone2", state: FieldChangeState.Running, typeAs: NewType());
+        var caller = await PlainCallerAsync();
+        var entry = new Content { Id = Guid.NewGuid(), ContentType = type, Data = HeldUnderBothNames() };
+        var data = new Dictionary<string, object>(entry.Data);
+
+        await Service().ApplyAsync(entry, data, new DefaultHttpContext { User = caller }, Ct);
+
+        data.Should().ContainKey("Phone2");
     }
 }

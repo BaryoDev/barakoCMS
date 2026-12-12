@@ -260,21 +260,25 @@ public class SensitivityService : ISensitivityService
     }
 
     /// <summary>
-    /// The keys of <paramref name="data"/> that hold a field's value: its name and, for an earlier
-    /// version, every name it had before.
+    /// The keys of <paramref name="data"/> that hold a field's value: its name, the other name of a
+    /// rename that is running, and, for an earlier version, every name it had before.
     /// </summary>
     private async ValueTask<List<string>> KeysOfAsync(
         IDictionary<string, object> data, string contentType, FieldDefinition field, bool past, CancellationToken ct)
     {
         var keys = MatchingKeys(data, field.Name);
-        if (!past)
+        var lineage = await LineageAsync(contentType, ct);
+        foreach (var running in lineage.RunningNamesOf(field.Name))
         {
-            return keys;
+            keys.AddRange(MatchingKeys(data, running));
         }
 
-        foreach (var former in (await LineageAsync(contentType, ct)).FormerNamesOf(field.Name))
+        if (past)
         {
-            keys.AddRange(MatchingKeys(data, former));
+            foreach (var former in lineage.FormerNamesOf(field.Name))
+            {
+                keys.AddRange(MatchingKeys(data, former));
+            }
         }
 
         return keys.Distinct(StringComparer.Ordinal).ToList();
