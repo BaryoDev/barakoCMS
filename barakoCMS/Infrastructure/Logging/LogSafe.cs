@@ -28,24 +28,94 @@ internal static class LogSafe
 
     /// <summary>
     /// A request path, safe to log. The id in a workflow callback address is the credential for one send,
-    /// so that segment is written as <c>{id}</c> and the tenant is kept. Anything else is
-    /// <see cref="Value"/>.
+    /// so that segment is written as <c>{id}</c> and the tenant is kept. The rest of a route that carries a
+    /// credential, such as an action link's token, is written as a placeholder (<see cref="MaskSecrets"/>).
+    /// Anything else is <see cref="Value"/>.
     /// </summary>
     /// <remarks>
     /// This covers this application's own log lines. A reverse proxy's access log still holds the whole
     /// path, so an operator treats it like any other secret in a URL.
     /// </remarks>
-    public static string Path(string? path) => Value(MaskCallback(path));
+    public static string Path(string? path) => Value(MaskSecrets(path));
 
-    private const string CallbackPrefix = "/api/workflow-callbacks/";
+    private const string CallbackPrefix = barakoCMS.Features.Workflows.Callbacks.CallbackIds.RoutePrefix + "/";
 
     /// <summary>
-    /// Whether a path holds the workflow callback route as path segments, in any casing, at its start or
-    /// after a path base (<c>/base/api/workflow-callbacks/...</c>, which is what the hosting scope's
-    /// <c>RequestPath</c> is).
+    /// The path, or a path with its query, with every credential it can carry masked: a callback address's id, the
+    /// rest of a <see cref="SecretRoutes.Tails"/> route, and the value of a <see cref="SecretRoutes.CredentialNames"/>
+    /// query parameter. On the realtime hub's route the hub's connection token, which its transport carries as the
+    /// <c>id</c> query parameter, is masked too. A value with none of them is returned as it came, the same string.
     /// </summary>
-    public static bool IsCallbackPath(string? path) =>
-        path is not null && path.AsSpan().IndexOf(CallbackPrefix, StringComparison.OrdinalIgnoreCase) >= 0;
+    /// <param name="path">A path, a path with its query, or a query alone (as hosting logs it).</param>
+    /// <param name="routeOfQuery">The path a query alone belongs to, when the caller has it, so the hub's parameter is known.</param>
+    public static string? MaskSecrets(string? path, string? routeOfQuery = null)
+    {
+        if (path is null)
+        {
+            return null;
+        }
+
+        var q = path.IndexOf('?', StringComparison.Ordinal);
+        var route = q < 0 ? path : path[..q];
+        var safeRoute = MaskSecretRoute(MaskCallback(route)!);
+        var query = q < 0 ? string.Empty : path[q..];
+        var safeQuery = MaskQuery(query, IsHub(route.Length > 0 ? route : routeOfQuery));
+
+        return ReferenceEquals(safeRoute, route) && ReferenceEquals(safeQuery, query)
+            ? path
+            : safeRoute + safeQuery;
+    }
+
+    /// <summary>Whether the path is the realtime hub's route or one under it, with any path base before it.</summary>
+    private static bool IsHub(string? route)
+    {
+        if (string.IsNullOrEmpty(route))
+        {
+            return false;
+        }
+
+        var at = route.AsSpan().IndexOf(SecretRoutes.Hub, StringComparison.OrdinalIgnoreCase);
+        var end = at + SecretRoutes.Hub.Length;
+        return at >= 0 && (end == route.Length || route[end] == '/');
+    }
+
+    private static string MaskSecretRoute(string path)
+    {
+        foreach (var (prefix, placeholder) in SecretRoutes.Tails)
+        {
+            var at = path.AsSpan().IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+            if (at >= 0)
+            {
+                return string.Concat(path.AsSpan(0, at), prefix, placeholder);
+            }
+        }
+
+        return path;
+    }
+
+    /// <summary>A query (<c>?a=b&amp;c=d</c>) with the value of each credential parameter masked, or the same string.</summary>
+    private static string MaskQuery(string query, bool onHub)
+    {
+        if (query.Length < 2)
+        {
+            return query;
+        }
+
+        var pairs = query[1..].Split('&');
+        var changed = false;
+        for (var i = 0; i < pairs.Length; i++)
+        {
+            var eq = pairs[i].IndexOf('=', StringComparison.Ordinal);
+            var name = Uri.UnescapeDataString((eq < 0 ? pairs[i] : pairs[i][..eq]).Replace('+', ' ')).Trim();
+            if (eq >= 0 && (SecretRoutes.CredentialNames.Contains(name) || (onHub && SecretRoutes.HubQueryNames.Contains(name))))
+            {
+                pairs[i] = pairs[i][..eq] + "={secret}";
+                changed = true;
+            }
+        }
+
+        return changed ? "?" + string.Join('&', pairs) : query;
+    }
 
     /// <summary>
     /// The path with the id of a callback address written as <c>{id}</c> and the route in lower case,
