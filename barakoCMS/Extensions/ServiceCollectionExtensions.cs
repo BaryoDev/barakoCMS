@@ -2823,10 +2823,8 @@ public static class ServiceCollectionExtensions
             // again and is told about the next one.
             c.Errors.UseProblemDetails(x => x.AllowDuplicateErrors = true);
 
-            // A JsonException out of the binder is the caller's body and is answered with its message. One
-            // out of server code, once the request is bound, is answered with a fixed sentence and logged.
+            // A JsonException from the binder keeps its answer; one from server code gets a fixed sentence.
             c.Binding.JsonExceptionTransformer = barakoCMS.Infrastructure.Http.JsonFaultAnswer.Transform;
-
             // Deserialize incoming Dictionary<string, object> bodies (a content entry's Data, a
             // permission rule's Conditions) exactly the way they are stored — see ObjectJsonConverter.
             // Without this the two halves disagree: money in a request body would arrive as double
