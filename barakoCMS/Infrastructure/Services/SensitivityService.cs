@@ -177,10 +177,8 @@ public class SensitivityService : ISensitivityService
     public ValueTask<bool> ApplyPastAsync(Content entry, IDictionary<string, object> data, HttpContext httpContext, CancellationToken ct = default)
         => ApplyReadAsync(entry.ContentType, entry.Sensitivity, entry, data, httpContext.User, ct, past: true);
 
-    /// <param name="past">
-    /// The data is an earlier version's, which keeps the names its fields had then, so a value kept
-    /// under a name a field had before is judged as the field is now.
-    /// </param>
+    // With past, the data is an earlier version's, which keeps the names its fields had then, so a
+    // value kept under a name a field had before is judged as the field is now.
     private async ValueTask<bool> ApplyReadAsync(
         string contentType, SensitivityLevel level, Content? entry, IDictionary<string, object> data,
         System.Security.Claims.ClaimsPrincipal user, CancellationToken ct, bool past = false)
@@ -234,6 +232,12 @@ public class SensitivityService : ISensitivityService
             }
         }
 
+        // 2c. An earlier version's key that no field and no stored change accounts for.
+        if (past && definition != null && _mode != SensitivityMode.Off)
+        {
+            await HideUnknownKeysAsync(data, contentType, definition, user, ct);
+        }
+
         // 3. The fields the caller's Read rules show. Left out rather than masked, as a field whose
         // mask is Remove is.
         if (!shown.IsAll)
@@ -270,6 +274,42 @@ public class SensitivityService : ISensitivityService
         }
 
         return keys.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// The level an earlier version's key that nothing accounts for is judged at: the highest, so
+    /// only a caller who sees every field sees it.
+    /// </summary>
+    private static readonly FieldDefinition UnknownKey = new() { Name = "?", Sensitivity = SensitivityLevel.Hidden };
+
+    /// <summary>
+    /// Removes, from a caller who may not see every field, the keys of an earlier version that the
+    /// type does not declare, that no rename leads from to a declared field, and that no field
+    /// change removed. A field dropped from the definition by a save leaves its values under such a
+    /// name, and nothing records the level it had.
+    /// </summary>
+    private async ValueTask HideUnknownKeysAsync(
+        IDictionary<string, object> data, string contentType, ContentTypeDefinition definition,
+        System.Security.Claims.ClaimsPrincipal user, CancellationToken ct)
+    {
+        var undeclared = data.Keys.Where(k => definition.Fields.FieldNamed(k) is null).ToList();
+        if (undeclared.Count == 0)
+        {
+            return;
+        }
+
+        var lineage = await LineageAsync(contentType, ct);
+        var accounted = definition.Fields.SelectMany(f => lineage.FormerNamesOf(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unknown = undeclared.Where(k => !accounted.Contains(k) && !lineage.WasRemoved(k)).ToList();
+        if (unknown.Count == 0 || await MaySeeFieldAsync(UnknownKey, user, ct))
+        {
+            return;
+        }
+
+        foreach (var key in unknown)
+        {
+            data.Remove(key);
+        }
     }
 
     /// <summary>

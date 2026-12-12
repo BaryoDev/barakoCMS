@@ -3,7 +3,7 @@ using Marten;
 
 namespace barakoCMS.Infrastructure.Services;
 
-/// <summary>The names a type's fields had before a rename, read from the type's field changes.</summary>
+/// <summary>The names a type's fields had before a rename, and the fields it dropped, read from the type's field changes.</summary>
 /// <remarks>
 /// A stored version keeps the names its fields had when it was written, and a read masks a field by
 /// the name the type declares now. A rename is a stored <see cref="FieldChange"/>, so the earlier
@@ -13,16 +13,28 @@ namespace barakoCMS.Infrastructure.Services;
 /// a field is one of its former names. A name a later field took over leads to both fields, and both
 /// rules apply to a value kept under it. That masks more than the later field strictly needs, and
 /// never less.
+///
+/// A field change removes only a Public field, so a name it removed, or a former name of one, holds
+/// nothing a reader may not see. A name no rename or removal accounts for is not known to be Public.
 /// </remarks>
 internal sealed class FieldLineage
 {
-    public static readonly FieldLineage None = new([]);
+    public static readonly FieldLineage None = new([], []);
 
     private readonly Dictionary<string, HashSet<string>> _from;
+    private readonly HashSet<string> _removed = new(StringComparer.OrdinalIgnoreCase);
 
-    private FieldLineage(Dictionary<string, HashSet<string>> from) => _from = from;
+    private FieldLineage(Dictionary<string, HashSet<string>> from, IEnumerable<string> removed)
+    {
+        _from = from;
+        foreach (var name in removed)
+        {
+            _removed.Add(name);
+            _removed.UnionWith(FormerNamesOf(name));
+        }
+    }
 
-    /// <summary>The renames the type has had, or <see cref="None"/> when it has had none.</summary>
+    /// <summary>The renames and removals the type has had, or <see cref="None"/> when it has had none.</summary>
     public static async Task<FieldLineage> LoadAsync(IQuerySession session, string contentType, CancellationToken ct)
     {
         // A real session always answers a query. A test double built on a mock may hand back null,
@@ -35,11 +47,11 @@ internal sealed class FieldLineage
 
         var lowered = contentType.ToLower();
         var renames = await changes
-            .Where(c => c.ContentType.ToLower() == lowered && c.Kind == FieldChangeKind.Rename)
+            .Where(c => c.ContentType.ToLower() == lowered && (c.Kind == FieldChangeKind.Rename || c.Kind == FieldChangeKind.Remove))
             .ToListAsync(ct);
 
         var from = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var rename in renames.Where(r => !string.IsNullOrEmpty(r.NewName) && !string.IsNullOrEmpty(r.Field)))
+        foreach (var rename in renames.Where(r => r.Kind == FieldChangeKind.Rename && !string.IsNullOrEmpty(r.NewName) && !string.IsNullOrEmpty(r.Field)))
         {
             if (!from.TryGetValue(rename.NewName!, out var names))
             {
@@ -49,8 +61,12 @@ internal sealed class FieldLineage
             names.Add(rename.Field);
         }
 
-        return from.Count == 0 ? None : new FieldLineage(from);
+        var removed = renames.Where(r => r.Kind == FieldChangeKind.Remove && !string.IsNullOrEmpty(r.Field)).Select(r => r.Field).ToList();
+        return from.Count == 0 && removed.Count == 0 ? None : new FieldLineage(from, removed);
     }
+
+    /// <summary>Whether a field change removed a field of this name, or of a name that led to it. Such a field was Public.</summary>
+    public bool WasRemoved(string name) => _removed.Contains(name);
 
     /// <summary>Every name the field had before, through any number of renames. Empty for a field never renamed.</summary>
     public IReadOnlyCollection<string> FormerNamesOf(string field)
