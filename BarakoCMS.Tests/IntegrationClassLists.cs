@@ -149,6 +149,8 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Config.Packages.PackageAccessTests"] = "Features/Config/Packages/PackageAccessTests.cs",
         ["BarakoCMS.Tests.Features.Config.Packages.PackageAtomicityTests"] = "Features/Config/Packages/PackageAtomicityTests.cs",
         ["BarakoCMS.Tests.Features.Config.Packages.PackageBaselineTests"] = "Features/Config/Packages/PackageBaselineTests.cs",
+        ["BarakoCMS.Tests.Features.Config.Packages.PackageDataStepInstallTests"] = "Features/Config/Packages/PackageDataStepInstallTests.cs",
+        ["BarakoCMS.Tests.Features.Config.Packages.PackageDataStepPlanTests"] = "Features/Config/Packages/PackageDataStepPlanTests.cs",
         ["BarakoCMS.Tests.Features.Config.Packages.PackageInstallTests"] = "Features/Config/Packages/PackageInstallTests.cs",
         ["BarakoCMS.Tests.Features.Config.Packages.PackageScreensTests"] = "Features/Config/Packages/PackageScreensTests.cs",
         ["BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeAccessTests"] = "Features/Config/Packages/PackageUpgradeAccessTests.cs",

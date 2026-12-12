@@ -61,6 +61,11 @@ internal sealed class PackageInstaller(
         }
 
         var identity = prepared.Identity!;
+        if (identity.State == PackageStates.None && await upgrade.StepErrorsAsync(prepared.Manifest!.DataSteps, prepared.Parsed!, caller, ct) is { Count: > 0 } tenantErrors)
+        {
+            return Refuse(400, identity, [.. tenantErrors]);
+        }
+
         if (identity.State != PackageStates.OtherVersion)
         {
             if (resolutions is { Count: > 0 })
@@ -123,6 +128,11 @@ internal sealed class PackageInstaller(
         {
             return await RecordRefusalAsync(Refuse(409, identity,
                 "upgrade is for another version of the package this tenant runs, and this tenant runs none. Install the file without upgrade."), caller, ct, ContextOf(prepared));
+        }
+
+        if (await upgrade.StepErrorsAsync(prepared.Manifest!.DataSteps, prepared.Parsed!, caller, ct) is { Count: > 0 } tenantErrors)
+        {
+            return await RecordRefusalAsync(Refuse(400, identity, [.. tenantErrors]), caller, ct, ContextOf(prepared));
         }
 
         return await RunEngineAsync(prepared, caller, apply: true, (inTransaction, token) => RecordAsync(inTransaction, prepared, caller, token), ct);
@@ -210,10 +220,11 @@ internal sealed class PackageInstaller(
 
         var body = WithoutHeader(document);
         var parsed = ConfigDocument.Parse(body, engine.Sections);
-        var hash = PackageHash.Of(canonical);
+        var named = new PackageIdentity { Name = manifest.Name, Version = manifest.Version, Hash = PackageHash.Of(canonical), DataSteps = DataStepCount(manifest) };
+        var hash = named.Hash;
         if (parsed.Errors.Count > 0)
         {
-            return Prepared.Refused(Refuse(400, new PackageIdentity { Name = manifest.Name, Version = manifest.Version, Hash = hash }, [.. parsed.Errors]));
+            return Prepared.Refused(Refuse(400, named, [.. parsed.Errors]));
         }
 
         var stored = await session.LoadAsync<TenantPackage>(TenantPackage.SingletonId, ct);
@@ -223,10 +234,19 @@ internal sealed class PackageInstaller(
             Version = manifest.Version,
             Hash = hash,
             State = PackageStates.Of(stored, manifest.Name, manifest.Version, hash),
+            DataSteps = named.DataSteps,
         };
+
+        // The same file again was accepted once, and an upgrade checks the steps it lists once it has the installed file.
+        if (identity.State is not (PackageStates.Same or PackageStates.OtherVersion) && DataStepRules.Check(manifest.DataSteps, parsed) is { Count: > 0 } stepErrors)
+        {
+            return Prepared.Refused(Refuse(400, identity, [.. stepErrors]));
+        }
 
         return new Prepared(null, manifest, identity, stored, body, parsed, canonical);
     }
+
+    private static int? DataStepCount(PackageManifest manifest) => manifest.DataSteps.Count == 0 ? null : manifest.DataSteps.Count;
 
     /// <summary>The document with its <c>package</c> header taken off, as the engine reads a document.</summary>
     private static JsonElement WithoutHeader(JsonElement document)

@@ -3434,6 +3434,12 @@
       "BarakoCMSFeaturesConfigPackagesPackageIdentity": {
         "additionalProperties": false,
         "properties": {
+          "dataSteps": {
+            "description": "How many data steps the file declares, left out when it declares none. No step runs on a first install.",
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
           "hash": {
             "description": "SHA-256 of the file as canonical JSON, the hash install takes as expectHash.",
             "type": "string"
@@ -3512,6 +3518,14 @@
             "description": "Where the installed file came from: recorded, supplied or missing.",
             "type": "string"
           },
+          "dataSteps": {
+            "description": "The data steps the new file holds and the installed one does not, in file order, with how many entries each would change. Left out when the new file declares none.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesConfigPackagesUpgradeDataStep"
+            },
+            "nullable": true,
+            "type": "array"
+          },
           "direction": {
             "description": "upgrade or downgrade, by semver precedence of the two versions.",
             "type": "string"
@@ -3550,6 +3564,56 @@
           "token": {
             "description": "A digest of the plan's changes, the items and both hashes, for the install that will take it\nback. Absent when the baseline is missing, since there is nothing to bind.",
             "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigPackagesUpgradeDataStep": {
+        "additionalProperties": false,
+        "description": "A data step an upgrade would run, and what it would do to this tenant's entries. The server does not run data steps yet, so an install that lists one is refused.",
+        "properties": {
+          "entries": {
+            "description": "How many entries the step would change.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "field": {
+            "description": "The field a default is set on.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "The field a rename takes values from.",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "renameField or setDefault.",
+            "type": "string"
+          },
+          "skipped": {
+            "description": "For a rename, how many of those already hold a value under the new name, which stays, and the old value is dropped. Always 0 for a default.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "to": {
+            "description": "The field a rename moves values to.",
+            "nullable": true,
+            "type": "string"
+          },
+          "total": {
+            "description": "How many entries the type holds.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": {
             "type": "string"
           }
         },
