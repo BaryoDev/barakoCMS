@@ -188,18 +188,28 @@ internal static class DataStepRun
         return moved;
     }
 
-    private static async Task<(int Entries, string? Error)> RunStepAsync(
-        IDocumentSession session, ContentWriter writer, DataStep step, Guid by, Stopwatch clock, TimeSpan budget, CancellationToken ct)
+    /// <summary>The type's definition and the name it declares for the field a step writes, or why the step cannot write.</summary>
+    private static async Task<(ContentTypeDefinition Definition, string Target, string? Refusal)> DefinitionAsync(
+        IDocumentSession session, DataStep step, CancellationToken ct)
     {
         var definition = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(step.Type, ct);
         if (definition is null)
         {
-            return (0, $"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of. Nothing was applied.");
+            return (null!, "", $"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of. Nothing was applied.");
         }
 
-        if (Declared(definition, step.To ?? step.Field!) is not { } target)
+        return Declared(definition, step.To ?? step.Field!) is { } target
+            ? (definition, target, null)
+            : (definition, "", $"Data step '{step.Id}': '{step.To ?? step.Field}' is not a field of '{step.Type}' as this tenant holds it now. Nothing was applied.");
+    }
+
+    private static async Task<(int Entries, string? Error)> RunStepAsync(
+        IDocumentSession session, ContentWriter writer, DataStep step, Guid by, Stopwatch clock, TimeSpan budget, CancellationToken ct)
+    {
+        var (definition, target, refusal) = await DefinitionAsync(session, step, ct);
+        if (refusal is not null)
         {
-            return (0, $"Data step '{step.Id}': '{step.To ?? step.Field}' is not a field of '{step.Type}' as this tenant holds it now. Nothing was applied.");
+            return (0, refusal);
         }
 
         if (BeforeStepForTests is { } hook)
