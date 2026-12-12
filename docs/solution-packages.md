@@ -44,6 +44,7 @@ clicking becomes a package by adding a header to its export.
 | `description` | Optional text, at most 1000 characters, no control characters. |
 | `requires.core` | Optional version range the server's core version has to satisfy. |
 | `requires.modules` | Optional object from a module name to a version range, at most 50 modules. An empty string means any version. |
+| `dataSteps` | Optional array of [data steps](#data-steps), at most 50. |
 
 A range is up to 8 comparators separated by spaces, each one of `>=`, `<=`, `>`, `<` or `=` (or none)
 and a version: `>=6.0.0 <7.0.0`. A module has to be installed and enabled. A module that reports no
@@ -53,15 +54,87 @@ major out, end the range at its lowest prerelease: `>=6.0.0 <7.0.0-0`.
 
 The header holds those keys and nothing that runs. A key it does not know, such as `scripts` or
 `postInstall`, is refused by name. Nothing in a package is fetched by URL, and the server never reaches
-out for one.
+out for one. `dataSteps` is data, a closed list of kinds with fixed keys, and nothing in it is evaluated.
 
-A package does not carry data. A section that is data and not configuration (`contents`) is refused,
+A package carries no entries. A section that is data and not configuration (`contents`) is refused,
 and so is a plain `plan` or `apply` of a document that has a `package` key: `package` is reserved, and
-the error points to the install route. A package may not change a platform role or its permission
+the error points to the install route. A [data step](#data-steps) only moves or defaults values of
+entries the tenant already has. A package may not change a platform role or its permission
 rules. Those are shared by every tenant, so a role or rule that names one is refused whoever the
 caller is. Secret values stay out of a document, as they do for apply.
 
 A package is at most 2 MiB as compact JSON.
+
+## Data steps
+
+A new version of a package may need the entries a tenant already holds to change with its types: a field
+renamed, a value filled in where there is none. The header declares that as `dataSteps`, an array of at most
+50 steps, each an object with an `id`, a `kind` and the keys of its kind, and no other key. An unknown key or
+kind is refused by name.
+
+```json
+"dataSteps": [
+  { "id": "rename-summary", "kind": "renameField", "type": "post", "from": "Excerpt", "to": "Summary" },
+  { "id": "default-status", "kind": "setDefault", "type": "post", "field": "Status", "value": "draft" }
+]
+```
+
+| Kind | Keys | What it would do |
+| --- | --- | --- |
+| `renameField` | `type`, `from`, `to` | Moves the value held under `from` to `to` and drops `from`, as the field rename route does. A value already under `to` is kept, and the old one is dropped. |
+| `setDefault` | `type`, `field`, `value` | Sets `value` on the entries that hold no value, or null, under `field`. An empty string is a value. |
+
+`id` is lowercase letters, digits and dashes, 2 to 64 characters, and unique in the file. A type is matched
+as `ContentTypeName.Normalize` matches it, and a field name ignoring case, as an entry's keys are.
+
+A plan and an install check the steps against the file's own `contentTypes` section, and refuse the file with
+a 400 that names the step by id:
+
+- `type` is a content type of the file. For `renameField`, `to` is a field of it and `from` is not (a copy is
+  not a rename), and the two names differ ignoring case.
+- For `setDefault`, `field` is a field of the type and `value` is one string, number or boolean that the
+  field's type accepts, at most 1000 characters. A choice value is one of its options. A list, an object
+  or null is refused, and so is a default for a field that holds a list.
+- Neither field is a token, a computed field or a rollup, and neither is named by a uniqueness rule, a
+  transition, the numbering rule, a lookup, the lines of another type, a formula or a rollup over the type, as
+  the field change route refuses.
+- A rename's `to` is Public in the file. For a step the plan lists, its `from` is Public in the installed file
+  when that file declares it. Values would sit under a name the type does not declare, where reads do not mask them, so
+  only a Public field is renamed.
+
+An error never holds a `value` or a stored entry value. A step is named by id, type and field only.
+
+### What a plan lists
+
+The plan of another version lists, in `upgrade.dataSteps`, the steps the new file holds whose `id` the
+installed file does not hold, in file order. A tenant that skips a version still gets every step, and a
+step both files hold is not listed. The list is there whenever the new file declares steps, and empty when
+all of them are held. A downgrade lists none.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `kind`, `type` | The step. |
+| `from`, `to` or `field` | The field names of its kind. |
+| `entries` | How many of this tenant's entries the step would change. A rename counts entries that hold a value under `from`, a default counts entries with no value or a null under `field`. |
+| `skipped` | For a rename, how many of those entries already hold a value under `to`, so that value stays and the old one is dropped. Always 0 for a default. |
+| `total` | How many entries the type holds. |
+| `summary` | The step in words. A type with no entries is listed with `entries: 0` and says so. |
+
+The `token` covers the listed steps and their counts, so a plan asked for later, when the tenant holds more
+entries, has another token. A plan of a file without steps answers what it always did. A step does not lift
+the need for `allowDestructive`: a field the new file drops stays a destructive change, and the plan
+lists the step beside it.
+
+Every plan and install answer carries `package.dataSteps`, the number of steps the file declares. It is left
+out when the file declares none. The counts are of the caller's tenant, and a plan reads them and writes
+nothing. The caller needs the same capabilities as for any plan of the file's sections.
+
+### What does not run yet
+
+The server does not run data steps in this version. An `install` with `upgrade` for a file that lists at
+least one step answers 409, applies nothing, writes `config.refused`, and says so. A file whose steps the
+installed version already holds is not refused for them. A first install of a file with steps applies the configuration
+only, and runs none: the plan says how many the file declares.
 
 ## Routes
 
@@ -247,6 +320,7 @@ documents and two items.
 | `token` | SHA-256 over the changes of the plan (section, key, kind, summary, details, and the section's errors, not its notes), the items, and both hashes. It is the same for two plans of an unchanged tenant and file, and it changes when any of those does. Absent when the baseline is missing. |
 | `items` | Only the keys that change something or need a decision, never more than the two files name. A key the file changes in text and the tenant already holds as the file says, in the engine's terms, is not an item. |
 | `kept` | Per section the file carries, how many documents the tenant holds that no item lists: its own, and ones the package does not change. |
+| `dataSteps` | The [data steps](#what-a-plan-lists) the new file holds and the installed one does not, with how many entries each would change. Left out when the new file declares none. |
 | `notes` | What is worth knowing and is not an item: a title or description that differs, a section the new file leaves out (it is not touched), a section that could not be compared, and a change the plan holds for a document neither file names. |
 
 Each item says how B differs from A for the key (`change`: `added`, `changed` or `removed`), whether the
@@ -389,7 +463,7 @@ plan and for the install, and nothing is applied.
 | 200 | The upgrade was applied and recorded, or the same file is already installed (the no-op, nothing written). | Yes, or nothing to do |
 | 400 | A bad body, `resolutions` that cannot be read, a requirement of the file that is not met, a platform role or rule, `upgrade.from` that is not the installed file. | No |
 | 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
-| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
+| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, the plan lists a [data step](#what-does-not-run-yet), the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
 
 Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
 read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that
@@ -434,5 +508,5 @@ may not be allowed to install, and the answer for each missing capability is a 4
 
 ## Not in this version
 
-A downgrade, steps that write data, a directory of packages, licensing and a YAML form on the server. The command
+A downgrade, data steps that run (a plan lists them and an install refuses), a directory of packages, licensing and a YAML form on the server. The command
 line reads YAML and sends JSON.
