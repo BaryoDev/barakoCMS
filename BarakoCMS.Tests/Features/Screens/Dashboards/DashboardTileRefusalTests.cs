@@ -1,0 +1,136 @@
+using System.Net;
+using FluentAssertions;
+using barakoCMS.Features.Screens.Tile;
+using barakoCMS.Models;
+using static BarakoCMS.Tests.Features.Screens.Dashboards.DashboardKit;
+using static BarakoCMS.Tests.Features.Screens.Dashboards.TileKit;
+
+namespace BarakoCMS.Tests.Features.Screens.Dashboards;
+
+/// <summary>What a tile answers when its query is gone, changed or not readable, when the work is too big, and how many rows it gives (#1202).</summary>
+[Collection("Integration1")]
+public class DashboardTileRefusalTests(IntegrationTestFixture fixture)
+{
+    private readonly TileKit _tiles = new(fixture);
+
+    private sealed record Scene(Shop Shop, Viewer Viewer, string Dashboard, string Query, string Path);
+
+    private async Task<Scene> SceneAsync(bool bound = false)
+    {
+        var shop = await _tiles.ShopAsync();
+        await _tiles.EntriesAsync(shop, Row("a", 10), Row("b", 20));
+        var viewer = await _tiles.ViewerAsync(shop);
+        var query = await _tiles.QueryAsync(shop, Measures(), range: new QueryRange { Field = "Day" });
+        var tile = Number("paid", query, "total", bound ? "start" : null);
+        var slug = await _tiles.SaveAsync(shop, [viewer.Role.Name], [tile], bound ? [Day("start")] : null);
+        var path = Url(slug, "paid", bound ? "?start=2020-01-01" : string.Empty);
+        (await FetchAsync(viewer.Client, path)).Status.Should().Be(HttpStatusCode.OK, "the control: the tile runs before anything is broken");
+        return new Scene(shop, viewer, slug, query, path);
+    }
+
+    /// <summary>Each cause the saved query or the caller's rules can give a tile after the save, and what breaks it.</summary>
+    private Dictionary<string, (bool Bound, Func<Scene, Task> Break)> Causes() => new()
+    {
+        ["a field the caller may not read"] = (false, s => _tiles.ChangeTypeAsync(s.Shop.Tenant, s.Shop.Type.Id,
+            t => t.Fields.Single(f => f.Name == "Amount").Sensitivity = SensitivityLevel.Sensitive)),
+        ["a deleted query"] = (false, s => _tiles.ChangeQueryAsync(s.Shop.Tenant, s.Query, q => q.DeletedAt = DateTime.UtcNow)),
+        ["an erased query"] = (false, s => _tiles.DeleteQueryAsync(s.Shop.Tenant, s.Query)),
+        ["a measure that is gone"] = (false, s => _tiles.ChangeQueryAsync(s.Shop.Tenant, s.Query, q => q.Measures = [new QueryMeasure { Fn = "count", As = "n" }])),
+        ["a grouping the number tile cannot read"] = (false, s => _tiles.ChangeQueryAsync(s.Shop.Tenant, s.Query, q => q.GroupBy = [new QueryGroup { Field = "Title" }])),
+        ["a query that now returns rows"] = (false, s => _tiles.ChangeQueryAsync(s.Shop.Tenant, s.Query, q =>
+        {
+            q.Measures = null;
+            q.GroupBy = null;
+            q.Range = null;
+            q.Fields = ["Title"];
+        })),
+        ["a range that is gone"] = (true, s => _tiles.ChangeQueryAsync(s.Shop.Tenant, s.Query, q => q.Range = null)),
+        ["a content type that is gone"] = (false, s => _tiles.DeleteTypeAsync(s.Shop.Tenant, s.Shop.Type.Id)),
+        ["a role with no Read rule on the type"] = (false, s => _tiles.ChangeRoleAsync(s.Shop.Tenant, s.Viewer.Role.Id, r => r.Permissions = [ScreenKit.Reads("some-other-type")])),
+    };
+
+    [Fact]
+    public async Task A_refusal_from_the_query_or_the_callers_rules_answers_403_with_one_sentence_and_no_name()
+    {
+        string? first = null;
+        foreach (var (cause, (bound, breakIt)) in Causes())
+        {
+            var scene = await SceneAsync(bound);
+            await breakIt(scene);
+
+            var answer = await FetchAsync(scene.Viewer.Client, scene.Path);
+
+            answer.Status.Should().Be(HttpStatusCode.Forbidden, cause);
+            answer.Text.Should().Contain(TileMessages.Unavailable, cause);
+            first ??= answer.Meaning;
+            answer.Meaning.Should().Be(first, $"{cause} answers the body every other cause does");
+            foreach (var name in new[] { scene.Query, scene.Shop.Type.Name, "Amount", "Title", "Notes", "Secret", "Day", "total", "some-other-type" })
+            {
+                answer.Text.Should().NotContain(name, $"{cause} must not name the query, the type or a field");
+            }
+        }
+
+        first.Should().NotBeNull("the causes were walked");
+        first.Should().Contain(TileMessages.Unavailable);
+    }
+
+    [Fact]
+    public async Task A_tile_that_binds_a_parameter_its_dashboard_does_not_declare_answers_the_fixed_sentence()
+    {
+        var shop = await _tiles.ShopAsync();
+        var viewer = await _tiles.ViewerAsync(shop);
+        var query = await _tiles.QueryAsync(shop, Measures(), range: new QueryRange { Field = "Day" });
+        var slug = DashboardKit.NewSlug();
+        await _tiles.Kit.StoreAsync(shop.Tenant, slug, [viewer.Role.Id], NumberTile("paid", query, "total", bindFrom: "start"));
+
+        var answer = await FetchAsync(viewer.Client, Url(slug, "paid", "?start=2026-01-01"));
+
+        answer.Status.Should().Be(HttpStatusCode.Forbidden);
+        answer.Text.Should().Contain(TileMessages.Unavailable);
+    }
+
+    [Fact]
+    public async Task A_capacity_refusal_is_answered_400_with_its_cap()
+    {
+        var shop = await _tiles.ShopAsync();
+        var viewer = await _tiles.ViewerAsync(shop);
+        await _tiles.EntriesAsync(shop, [.. Enumerable.Range(0, 1001).Select(i => Row($"t{i:0000}", 1))]);
+        var query = await _tiles.QueryAsync(shop, Measures(), groupBy: "Title");
+        var slug = await _tiles.SaveAsync(shop, [viewer.Role.Name], [Table("top", query)]);
+
+        var answer = await FetchAsync(viewer.Client, Url(slug, "top"));
+
+        answer.Status.Should().Be(HttpStatusCode.BadRequest, answer.Text);
+        answer.Text.Should().Contain("1000").And.Contain("Narrow it");
+        answer.Text.Should().NotContain(query).And.NotContain("Title");
+    }
+
+    [Fact]
+    public async Task A_table_tile_returns_100_rows_with_the_real_count_and_truncated_and_a_chart_over_100_groups_is_refused_with_100_in_the_message()
+    {
+        var shop = await _tiles.ShopAsync();
+        var viewer = await _tiles.ViewerAsync(shop);
+        await _tiles.EntriesAsync(shop, [.. Enumerable.Range(0, 101).Select(i => Row($"t{i:000}", 1, i < 100 ? "x" : "y"))]);
+        var every = await _tiles.QueryAsync(shop, Measures(), groupBy: "Title");
+        var hundred = await _tiles.QueryAsync(shop, Measures(), groupBy: "Title", filters: [new QueryFilter { Field = "Notes", Op = "eq", Value = "x" }]);
+        var slug = await _tiles.SaveAsync(shop, [viewer.Role.Name],
+            [Table("all", every), Chart("all-chart", every, "total"), Table("exact", hundred), Chart("exact-chart", hundred, "total")]);
+
+        var cut = await FetchAsync(viewer.Client, Url(slug, "all"));
+        var tooMany = await FetchAsync(viewer.Client, Url(slug, "all-chart"));
+        var exact = await FetchAsync(viewer.Client, Url(slug, "exact"));
+        var exactChart = await FetchAsync(viewer.Client, Url(slug, "exact-chart"));
+
+        cut.Status.Should().Be(HttpStatusCode.OK, cut.Text);
+        cut.Json.GetProperty("rows").GetArrayLength().Should().Be(100);
+        cut.Json.GetProperty("count").GetInt32().Should().Be(101, "the real number of groups");
+        cut.Json.GetProperty("truncated").GetBoolean().Should().BeTrue();
+        cut.Json.GetProperty("totals").GetProperty("n").GetDecimal().Should().Be(101m, "the totals cover every group, the cut one included");
+        cut.Json.GetProperty("rows")[0].GetProperty("Title").GetString().Should().Be("t000", "the first rows in the query's own order");
+        tooMany.Status.Should().Be(HttpStatusCode.BadRequest, tooMany.Text);
+        tooMany.Text.Should().Contain(TileMessages.TooManyGroups).And.Contain("100");
+        exact.Json.GetProperty("rows").GetArrayLength().Should().Be(100);
+        exact.Json.GetProperty("truncated").GetBoolean().Should().BeFalse("exactly 100 groups is not cut");
+        exactChart.Status.Should().Be(HttpStatusCode.OK, "exactly 100 groups is drawn");
+    }
+}
