@@ -73,6 +73,22 @@ internal class Endpoint(
         }
     }
 
+    /// <summary>
+    /// Takes the type's lock, then puts back what the caller may not change. The lock comes before
+    /// the put-back, the validator and the hooks, so a field change that starts waits for this write
+    /// and a write that starts waits for the change, as a create does. The type is read after it.
+    /// </summary>
+    /// <remarks>
+    /// WRITE-PATH SENSITIVITY: a caller who may not see a field may not change it. Any such field is
+    /// reverted to its stored value before the update is applied, and a change to a field the Update
+    /// rule granting this entry does not let the caller set is refused.
+    /// </remarks>
+    private async Task LockTypeAndPutBackAsync(barakoCMS.Models.Content existing, Request req, CancellationToken ct)
+    {
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, existing.ContentType, ct);
+        await Resolve<barakoCMS.Core.Interfaces.ISensitivityService>().ApplyWriteAsync(existing, req.Data, HttpContext, ct);
+    }
+
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
         // A person or a service principal. Neither claim present answers 401, never a 400.
@@ -98,11 +114,7 @@ internal class Endpoint(
             return;
         }
 
-        // WRITE-PATH SENSITIVITY: a caller who may not see a field may not change it. Revert any
-        // such fields to their stored values before applying the update, and refuse a change to a
-        // field the Update rule granting this entry does not let the caller set.
-        await Resolve<barakoCMS.Core.Interfaces.ISensitivityService>()
-            .ApplyWriteAsync(existingContent, req.Data, HttpContext, ct);
+        await LockTypeAndPutBackAsync(existingContent, req, ct);
 
         // After the put-back above, so what is judged is the data that will be stored.
         if (!await permissionResolver.AllowsWrittenEntryAsync(user, existingContent, "update", req.Data, ct))

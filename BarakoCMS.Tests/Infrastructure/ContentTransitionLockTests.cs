@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BarakoCMS.Tests.Features.Config;
@@ -9,6 +10,7 @@ using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -640,6 +642,165 @@ public class ContentTransitionLockTests(IntegrationTestFixture factory)
         highHeldWhileQueued.Should().Be(0, "the apply holds no later type while it waits for the earlier one");
         var (status, body) = await apply.WaitAsync(Limit, Ct);
         status.Should().Be(HttpStatusCode.OK, body);
+    }
+
+    /// <summary>A change to the type that is running, as a field change stores it.</summary>
+    private static FieldChange RunningChange(string type) => new()
+    {
+        Id = Guid.NewGuid(), ContentType = type, Field = "Title", Kind = FieldChangeKind.Rename,
+        NewName = "Heading", State = FieldChangeState.Running, Total = 1,
+        StartedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+    };
+
+    private static object TitleOnly(string title) => new { data = new Dictionary<string, object> { ["Title"] = title } };
+
+    [Fact]
+    public async Task Update_takes_the_type_lock_before_it_validates()
+    {
+        var type = await TypeAsync(Review());
+        var id = await EntryAsync(type);
+        var client = await AdminAsync();
+
+        // A second session holds the exclusive lock and has a change stored as running that is not
+        // committed yet, as a change that is starting does. An update that validated without the
+        // lock would not see it and would write.
+        using var scope = factory.Services.CreateScope();
+        var starting = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        await FieldChanges.LockTypeAsync(starting, type, Ct);
+        starting.Store(RunningChange(type));
+
+        var update = client.PutAsJsonAsync($"/api/contents/{id}", TitleOnly("edited"), Ct);
+        await WaitForQueuedAsync(type);
+        update.IsCompleted.Should().BeFalse("the update is queued behind the exclusive lock");
+
+        await starting.SaveChangesAsync(Ct);
+        var response = await update.WaitAsync(Limit, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync(Ct));
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("field change running");
+        (await LoadAsync(id)).Data["Title"].ToString().Should().Be("a claim");
+    }
+
+    [Fact]
+    public async Task Rollback_takes_the_type_lock_before_it_validates()
+    {
+        var type = await TypeAsync(Review());
+        var id = await EntryAsync(type);
+        var client = await AdminAsync();
+        var edit = await client.PutAsJsonAsync($"/api/contents/{id}", TitleOnly("edited"), Ct);
+        edit.StatusCode.Should().Be(HttpStatusCode.OK, await edit.Content.ReadAsStringAsync(Ct));
+        var original = await CreatedEventAsync(id);
+
+        using var scope = factory.Services.CreateScope();
+        var starting = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        await FieldChanges.LockTypeAsync(starting, type, Ct);
+        starting.Store(RunningChange(type));
+
+        var rollback = client.PostAsync($"/api/contents/{id}/rollback/{original}", null, Ct);
+        await WaitForQueuedAsync(type);
+        rollback.IsCompleted.Should().BeFalse("the rollback is queued behind the exclusive lock");
+
+        await starting.SaveChangesAsync(Ct);
+        var response = await rollback.WaitAsync(Limit, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync(Ct));
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("field change running");
+        (await LoadAsync(id)).Data["Title"].ToString().Should().Be("edited");
+    }
+
+    [Fact]
+    public async Task Update_holding_the_lock_makes_a_field_change_start_wait()
+    {
+        var type = await TypeAsync(Review());
+        var id = await EntryAsync(type);
+        var client = PauseHost().CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", await factory.StoredUserTokenAsync("SuperAdmin", "Admin"));
+        var gate = PauseGate.Arm();
+
+        // The update stands in a hook, after the validator, with the type's lock taken.
+        var update = client.PutAsJsonAsync($"/api/contents/{id}", TitleOnly(PausedTitle), Ct);
+        await gate.Inside.Task.WaitAsync(Limit, Ct);
+
+        // What a field change takes first. Taking it here and not starting one through the route
+        // keeps this class off the serial list: a started change queues a job.
+        var start = Task.Run(async () =>
+        {
+            using var other = factory.Services.CreateScope();
+            var session = other.ServiceProvider.GetRequiredService<IDocumentSession>();
+            await FieldChanges.LockTypeAsync(session, type, Ct);
+            return (await session.LoadAsync<Content>(id, Ct))!.Data["Title"].ToString();
+        }, Ct);
+        await WaitForQueuedAsync(type);
+        start.IsCompleted.Should().BeFalse("the change cannot start while the update holds the type");
+        update.IsCompleted.Should().BeFalse("the update is still held in its hook");
+
+        gate.Release.TrySetResult();
+        var response = await update.WaitAsync(Limit, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        (await start.WaitAsync(Limit, Ct)).Should().Be(PausedTitle, "the change started after the update committed");
+    }
+
+    private const string PausedTitle = "paused update";
+
+    private static readonly Lock PauseHostGate = new();
+    private static WebApplicationFactory<Program>? _pauseHost;
+
+    /// <summary>A host that also carries <see cref="PauseHook"/>, built once for the class.</summary>
+    private WebApplicationFactory<Program> PauseHost()
+    {
+        lock (PauseHostGate)
+        {
+            return _pauseHost ??= factory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services => services.AddScoped<IContentLifecycleHook, PauseHook>()));
+        }
+    }
+
+    /// <summary>One synchronisation point for the hook: the first update titled <see cref="PausedTitle"/> announces itself and waits.</summary>
+    private sealed class PauseGate
+    {
+        private static PauseGate _current = new();
+        private int _entered;
+
+        public TaskCompletionSource Inside { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public static PauseGate Arm() => _current = new PauseGate();
+
+        public static async Task PassAsync(CancellationToken ct)
+        {
+            var gate = _current;
+            if (Interlocked.Exchange(ref gate._entered, 1) == 0)
+            {
+                gate.Inside.TrySetResult();
+                await gate.Release.Task.WaitAsync(TimeSpan.FromSeconds(60), ct);
+            }
+        }
+    }
+
+    /// <summary>Holds the first update titled <see cref="PausedTitle"/> after the validator has passed it.</summary>
+    private sealed class PauseHook : IContentLifecycleHook
+    {
+        public string ContentType => IContentLifecycleHook.AnyType;
+
+        public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
+        {
+            if (!context.IsCreate && context.Data.TryGetValue("Title", out var title) && title?.ToString() == PausedTitle)
+            {
+                await PauseGate.PassAsync(ct);
+            }
+
+            return [];
+        }
+    }
+
+    private async Task<Guid> CreatedEventAsync(Guid id)
+    {
+        using var scope = factory.Services.CreateScope();
+        var stream = await scope.ServiceProvider.GetRequiredService<IQuerySession>().Events.FetchStreamAsync(id, token: Ct);
+        return stream.First(e => e.Data is ContentCreated).Id;
     }
 
     private async Task RunBatchAsync(Func<IServiceProvider, CancellationToken, Task> work)

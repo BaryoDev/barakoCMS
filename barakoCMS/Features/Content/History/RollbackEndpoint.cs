@@ -69,6 +69,11 @@ internal class RollbackEndpoint(
             return;
         }
 
+        // The same lock an update takes, before the stream is read and any gate runs, so a field
+        // change that starts waits for this restore and a restore that starts waits for it. The
+        // type is read after.
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, content.ContentType, ct);
+
         // 3. Fetch the event stream
         var events = await session.Events.FetchStreamAsync(req.Id, token: ct);
 
@@ -82,12 +87,7 @@ internal class RollbackEndpoint(
         }
 
         // 5. Extract data from the event
-        var data = targetEvent.Data switch
-        {
-            ContentCreated created => created.Data,
-            ContentUpdated updated => updated.Data,
-            _ => null,
-        };
+        var data = RestorableData(targetEvent.Data);
 
         if (data == null)
         {
@@ -133,6 +133,14 @@ internal class RollbackEndpoint(
 
         await Send.ResponseAsync(response, cancellation: ct);
     }
+
+    /// <summary>The data a version holds, or null for an event that is not a write of data.</summary>
+    private static Dictionary<string, object>? RestorableData(object @event) => @event switch
+    {
+        ContentCreated created => created.Data,
+        ContentUpdated updated => updated.Data,
+        _ => null,
+    };
 
     private async Task<Guid?> ReadUserIdAsync(CancellationToken ct)
     {
