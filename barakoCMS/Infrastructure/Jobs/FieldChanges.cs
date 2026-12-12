@@ -346,7 +346,7 @@ internal static class FieldChanges
             var transient = e is OperationCanceledException or TimeoutException
                 or System.Data.Common.DbException
                 or Marten.Exceptions.MartenCommandException
-                or Marten.Exceptions.ExistingStreamIdCollisionException
+                or JasperFx.Events.ExistingStreamIdCollisionException
                 or ContentUniquenessException { IsInProgress: true };
             if (transient || ConcurrencyConflict.Is(e))
             {

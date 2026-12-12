@@ -56,5 +56,5 @@ public static class TestHelpers
         || e is AggregateException { InnerExceptions.Count: > 0 } all && all.InnerExceptions.All(Lost);
 
     private static bool Lost(Exception e) =>
-        e is JasperFx.ConcurrencyException or Marten.Exceptions.ExistingStreamIdCollisionException;
+        e is JasperFx.ConcurrencyException or JasperFx.Events.ExistingStreamIdCollisionException;
 }

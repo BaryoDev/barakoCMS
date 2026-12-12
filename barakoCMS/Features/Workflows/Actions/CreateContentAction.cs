@@ -112,7 +112,7 @@ internal sealed class CreateContentAction(
         {
             await session.SaveChangesAsync(ct);
         }
-        catch (Marten.Exceptions.ExistingStreamIdCollisionException)
+        catch (JasperFx.Events.ExistingStreamIdCollisionException)
         {
             // Another node ran this attempt first. The next try finds its entry and reports it.
             return WorkflowActionResult.Failure("The entry was created by another run of this attempt.");

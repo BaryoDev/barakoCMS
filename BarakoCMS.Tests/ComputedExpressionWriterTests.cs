@@ -484,7 +484,7 @@ public class ComputedExpressionWriterTests
                     return;
                 }
             }
-            catch (Exception e) when (TestHelpers.LostConcurrencyCheck(e) || e is Marten.Exceptions.ExistingStreamIdCollisionException)
+            catch (Exception e) when (TestHelpers.LostConcurrencyCheck(e) || e is JasperFx.Events.ExistingStreamIdCollisionException)
             {
                 // The queued job committed the same batch first (or started the same entry's stream); the next run reads its progress.
             }

@@ -120,7 +120,7 @@ internal static class TaskEntries
         {
             await session.SaveChangesAsync(ct);
         }
-        catch (Marten.Exceptions.ExistingStreamIdCollisionException)
+        catch (JasperFx.Events.ExistingStreamIdCollisionException)
         {
             // Another node may have run this attempt first, in which case the next try finds its entry
             // and reports it. A stream with no document holds the id the same way, and then it fails again.

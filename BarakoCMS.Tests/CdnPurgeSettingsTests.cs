@@ -395,7 +395,7 @@ public class CdnPurgeSettingsTests
         await session.SaveChangesAsync(Ct);
 
         var columns = new List<string>();
-        await using var command = session.Connection!.CreateCommand();
+        await using var command = (await session.GetConnectionAsync(Ct)).CreateCommand();
         command.CommandText = "select column_name from information_schema.columns where table_name = 'mt_doc_cdn_purge_settings'";
         await using (var reader = await command.ExecuteReaderAsync(Ct))
         {

@@ -229,7 +229,7 @@ internal static class SheetKeeper
         // each command, so a setting changed here holds until it is changed back.
         var schema = session.DocumentStore.Options.DatabaseSchemaName;
         var remaining = others.Where(o => o != tenantId).ToList();
-        await using var batch = new Npgsql.NpgsqlBatch((Npgsql.NpgsqlConnection)session.Connection);
+        await using var batch = new Npgsql.NpgsqlBatch((Npgsql.NpgsqlConnection)await session.GetConnectionAsync(ct));
         foreach (var other in remaining)
         {
             batch.BatchCommands.Add(Command("select set_config('app.tenant_id', @tenant, true)", ("tenant", other)));

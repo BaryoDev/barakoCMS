@@ -632,7 +632,7 @@ public class TenantBundleTests
     {
         using var scope = _fixture.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IQuerySession>();
-        await using var command = session.Connection.CreateCommand();
+        await using var command = (await session.GetConnectionAsync(Ct)).CreateCommand();
         command.CommandText = "select indexname from pg_indexes where tablename = 'mt_doc_tenants'";
         var names = new List<string>();
         await using (var reader = await command.ExecuteReaderAsync(Ct))

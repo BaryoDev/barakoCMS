@@ -421,7 +421,7 @@ public class RecomputeSkipsTests : IDisposable
 
     [Fact]
     public void A_stream_id_collision_is_not_an_entry_failure() =>
-        FieldChanges.IsEntryFailure(new Marten.Exceptions.ExistingStreamIdCollisionException(Guid.NewGuid(), typeof(Content))).Should().BeFalse();
+        FieldChanges.IsEntryFailure(new JasperFx.Events.ExistingStreamIdCollisionException(Guid.NewGuid(), typeof(Content))).Should().BeFalse();
 
     [Fact]
     public void A_failed_marten_command_is_not_an_entry_failure() =>
