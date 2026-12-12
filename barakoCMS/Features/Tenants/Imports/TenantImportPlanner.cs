@@ -36,6 +36,7 @@ internal static class TenantImportSentences
     public const string BadPart = "A part of a source is not at the path its source name gives, or its numbers are not valid.";
     public const string PartNotListed = "A part of a source is not among the manifest's entries, or differs from its entry.";
     public const string RowsDiffer = "The rows of a source are not the sum of the rows of its parts.";
+    public const string RowsTooLarge = "A source states more rows than this host reads.";
     public const string ModeDiffers = "The archive writes a source as another kind than this host stores it:";
 }
 
@@ -149,7 +150,7 @@ internal static class TenantImportPlanner
         }
     }
 
-    private static readonly Regex MajorMinor = new(@"\A([0-9]{1,6})\.([0-9]{1,6})", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex MajorMinor = new(@"\A([0-9]{1,6})\.([0-9]{1,6})(?:[.+-]|\z)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static void CheckCoreVersion(string? archiveVersion, string hostVersion, TenantImportRefusals refusals)
     {
@@ -217,7 +218,7 @@ internal static class TenantImportPlanner
             var reason = known.TryGetValue(left.Source!, out var own) && host.Inventory.ExportPolicyOf(own) is { } policy
                 ? policy.NotWrittenReason
                 : Clean(left.Reason);
-            response.WillSkip.Add(new PlanSkip { Source = Clean(left.Source), Rows = Math.Max(0, left.Rows ?? 0), Reason = reason });
+            response.WillSkip.Add(new PlanSkip { Source = Clean(left.Source), Rows = ShownRows(left.Rows, refusals), Reason = reason });
         }
     }
 
@@ -225,29 +226,41 @@ internal static class TenantImportPlanner
         TenantImportManifest.Source source, TenantRowSource hostSource, TenantDocumentInventory inventory,
         Dictionary<string, TenantImportManifest.Entry> entries, Response response, TenantImportRefusals refusals)
     {
-        var rows = source.Rows ?? 0;
+        var rows = ShownRows(source.Rows, refusals);
         var export = inventory.ExportPolicyOf(hostSource);
         var decision = CoreTenantImportPolicies.Decide(hostSource, export);
         CheckParts(source, hostSource, entries, refusals);
         if (hostSource.DocumentType == typeof(Membership))
         {
-            response.Members = new PlanMembers { Rows = Math.Max(0, rows), Imported = false };
+            response.Members = new PlanMembers { Rows = rows, Imported = false };
         }
 
-        if (!decision.WritesRows)
-        {
-            response.WillSkip.Add(new PlanSkip { Source = hostSource.Name, Rows = Math.Max(0, rows), Reason = decision.Note! });
-            return;
-        }
-
-        var expectedMode = export!.Mode.ToString();
-        if (!string.Equals(source.Mode, expectedMode, StringComparison.Ordinal))
+        // The kind the file writes the source as has to be the kind this host declares, also for a source this host skips.
+        if (export is { Mode: not TenantExportMode.Exclude } && !string.Equals(source.Mode, export.Mode.ToString(), StringComparison.Ordinal))
         {
             refusals.Add($"{TenantImportSentences.ModeDiffers} {hostSource.Name}.");
             return;
         }
 
-        response.WillImport.Add(new PlanSource { Source = hostSource.Name, Rows = Math.Max(0, rows) });
+        if (!decision.WritesRows)
+        {
+            response.WillSkip.Add(new PlanSkip { Source = hostSource.Name, Rows = rows, Reason = decision.Note! });
+            return;
+        }
+
+        response.WillImport.Add(new PlanSource { Source = hostSource.Name, Rows = rows });
+    }
+
+    /// <summary>A row count as the plan shows it: never negative, and never more than this host reads, so no sum of counts overflows.</summary>
+    private static long ShownRows(long? stated, TenantImportRefusals refusals)
+    {
+        if (stated > TenantImportLimits.MaxRows)
+        {
+            refusals.Add(TenantImportSentences.RowsTooLarge);
+            return TenantImportLimits.MaxRows;
+        }
+
+        return Math.Max(0, stated ?? 0);
     }
 
     /// <summary>The parts are at the paths the source's name gives, in order, with valid numbers, listed among the entries, and their rows add up.</summary>

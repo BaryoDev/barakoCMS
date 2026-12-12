@@ -330,7 +330,7 @@ internal static class TenantImportArchive
 
         try
         {
-            var document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = TenantImportLimits.MaxJsonDepth });
+            var document = JsonDocument.Parse(bytes.GetBuffer().AsMemory(0, (int)bytes.Length), new JsonDocumentOptions { MaxDepth = TenantImportLimits.MaxJsonDepth });
             return new TenantImportArchiveRead(document, names, []);
         }
         catch (JsonException)

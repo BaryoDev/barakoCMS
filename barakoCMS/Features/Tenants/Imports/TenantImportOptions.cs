@@ -61,6 +61,9 @@ internal static class TenantImportLimits
     /// <summary>Sources, and skipped sources, a manifest may list.</summary>
     public const int MaxSources = 1000;
 
+    /// <summary>The most rows a source may state. A larger number is refused, and shown as this, so no sum of rows can overflow.</summary>
+    public const long MaxRows = 1_000_000_000_000;
+
     /// <summary>The length a text from the archive is cut to before it is shown.</summary>
     public const int MaxText = 200;
 

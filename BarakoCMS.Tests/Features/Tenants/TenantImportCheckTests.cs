@@ -336,11 +336,12 @@ public class TenantImportCheckTests : IAsyncLifetime
         plan.GetProperty("willImport").GetArrayLength().Should().BeGreaterThan(0);
         before.Walker.Should().NotBeEmpty();
         after.Walker.Should().Equal(before.Walker);
-        before.Tables.Keys.Should().Contain(k => k.EndsWith("mt_doc_auditevent"));
+        var auditTable = Store.Options.AllKnownDocumentTypes().Single(m => m.DocumentType == typeof(AuditEvent)).TableName.QualifiedName;
+        before.Tables.Keys.Should().Contain(auditTable);
         // Other classes in the database make tables of their own while this runs, so only a table that was there before is compared.
         var changed = after.Tables.Where(a => before.Tables.TryGetValue(a.Key, out var was) && was != a.Value)
             .ToDictionary(a => a.Key, a => a.Value - before.Tables[a.Key]);
-        changed.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, long>(before.Tables.Keys.Single(k => k.EndsWith("mt_doc_auditevent")), 1));
+        changed.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, long>(auditTable, 1));
         Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(ImportDir, free.File), Ct))).Should().Be(hash);
     }
 
@@ -450,11 +451,6 @@ public class TenantImportCheckTests : IAsyncLifetime
         var major = Variant(t, manifest: m => m["coreVersion"] = $"{parts[0] + 1}.0.0");
         var otherMajor = await PlanAsync(major.Handle, major.File);
         Refusals(otherMajor).Should().ContainSingle().Which.Should().Be(TenantImportSentences.OtherMajor);
-
-        var older = Variant(t, manifest: m => m["coreVersion"] = $"{parts[0]}.{Math.Max(0, parts[1] - 1)}.0");
-        var accepted = await PlanAsync(older.Handle, older.File);
-        Refusals(accepted).Should().BeEmpty();
-        accepted.GetProperty("canImport").GetBoolean().Should().BeTrue();
     }
 
     [Fact]
@@ -462,7 +458,12 @@ public class TenantImportCheckTests : IAsyncLifetime
     {
         var t = await TemplateAsync();
         var parts = HostMajorMinor().Split('.').Select(int.Parse).ToArray();
-        var older = Variant(t, manifest: m => m["coreVersion"] = $"{parts[0]}.{Math.Max(0, parts[1] - 1)}.7-preview");
+        if (parts[1] == 0)
+        {
+            Assert.Skip("This host is at minor 0, so no older minor of its major exists. An older major is refused instead.");
+        }
+
+        var older = Variant(t, manifest: m => m["coreVersion"] = $"{parts[0]}.{parts[1] - 1}.7-preview");
 
         var plan = await PlanAsync(older.Handle, older.File);
 
@@ -518,6 +519,10 @@ public class TenantImportCheckTests : IAsyncLifetime
     [InlineData("C:x", null)]
     [InlineData("files/a\u0001b", null)]
     [InlineData("data/Foo/part-0001.ndjson.exe", null)]
+    [InlineData("files/..", null)]
+    [InlineData("files/.", null)]
+    [InlineData("data/../part-0001.ndjson", null)]
+    [InlineData("data/./part-0001.ndjson", null)]
     [InlineData("files/dup", "files/dup")]
     [InlineData("files/Same", "files/same")]
     public async Task A_hostile_entry_name_is_refused_before_any_entry_is_read(string first, string? second)
@@ -804,6 +809,164 @@ public class TenantImportCheckTests : IAsyncLifetime
         (await RefusalsOfRawAsync(bytes)).Should().NotContain(TenantImportArchive.AmbiguousEnd).And.NotContain(TenantImportArchive.DirectoryMismatch);
     }
 
+    private void RewriteManifestBytes(string file, Func<string, string> edit)
+    {
+        var path = Path.Combine(ImportDir, file);
+        var entries = ReadZip(path);
+        var at = entries.FindIndex(e => e.Name == "manifest.json");
+        // Latin1 maps every byte to one character, so the edit can put any byte into the text.
+        entries[at] = ("manifest.json", Encoding.Latin1.GetBytes(edit(Encoding.Latin1.GetString(entries[at].Data))));
+        WriteZip(path, entries);
+    }
+
+    [Theory]
+    [InlineData("\u00FF")]
+    [InlineData("\u00C0\u0080")]
+    [InlineData("\u00E2\u0082")]
+    [InlineData("\\ud800")]
+    [InlineData("\\udc00")]
+    public async Task A_manifest_text_that_is_not_valid_UTF_8_or_holds_a_lone_surrogate_is_refused_with_a_plan(string bad)
+    {
+        var t = await TemplateAsync();
+        var crafted = Variant(t, manifest: m => m["tenant"]!["name"] = "NAMEMARK");
+        RewriteManifestBytes(crafted.File, text => text.Replace("NAMEMARK", $"a{bad}b"));
+
+        var (status, plan, text) = await CheckAsync(await PlatformAsync(), crafted.Handle, crafted.File);
+
+        status.Should().Be(HttpStatusCode.OK, text);
+        Refusals(plan).Should().Contain(TenantImportSentences.Malformed);
+        plan.GetProperty("canImport").GetBoolean().Should().BeFalse();
+        (await AuditRowsAsync(crafted.Handle)).Should().ContainSingle("a crafted file is audited like any other check");
+    }
+
+    [Fact]
+    public async Task Row_counts_that_would_overflow_a_sum_are_refused_and_never_a_500()
+    {
+        var t = await TemplateAsync();
+        var crafted = Variant(t, manifest: m =>
+        {
+            foreach (var n in new[] { "One", "Two" })
+            {
+                m["notExported"]!.AsArray().Add(JsonNode.Parse($$"""{"source":"Some.{{n}}","rows":9223372036854775807,"reason":"r"}"""));
+            }
+        });
+
+        var (status, plan, text) = await CheckAsync(await PlatformAsync(), crafted.Handle, crafted.File);
+
+        status.Should().Be(HttpStatusCode.OK, text);
+        Refusals(plan).Should().Contain(TenantImportSentences.RowsTooLarge);
+        plan.GetProperty("canImport").GetBoolean().Should().BeFalse();
+        Rows(plan.GetProperty("willSkip")).Where(s => s.Key.StartsWith("Some.")).Should().HaveCount(2)
+            .And.OnlyContain(s => s.Value == 1_000_000_000_000);
+        (await AuditRowsAsync(crafted.Handle)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task An_entry_record_with_a_dot_segment_is_refused()
+    {
+        var t = await TemplateAsync();
+        var crafted = Variant(t, manifest: m => m["entries"]!.AsArray().Add(
+            JsonNode.Parse($$"""{"path":"files/..","bytes":1,"sha256":"{{new string('a', 64)}}"}""")));
+
+        Refusals(await PlanAsync(crafted.Handle, crafted.File)).Should().Contain(TenantImportSentences.BadEntryRecord);
+    }
+
+    [Fact]
+    public async Task A_named_pipe_in_the_folder_is_answered_and_never_waited_on()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "mkfifo is a Unix tool");
+        var path = Path.Combine(ImportDir, "pipe.zip");
+        var start = new ProcessStartInfo("mkfifo") { UseShellExecute = false };
+        start.ArgumentList.Add(path);
+        using (var process = Process.Start(start)!)
+        {
+            await process.WaitForExitAsync(Ct);
+            process.ExitCode.Should().Be(0);
+        }
+
+        var client = await PlatformAsync();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var response = await client.PostAsJsonAsync(string.Format(Route, NewHandle()), new { file = "pipe.zip" }, limit.Token);
+            var body = await response.Content.ReadAsStringAsync(Ct);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            body.Should().Contain(TenantImportArchive.NotAZip);
+        }
+        catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
+        {
+            // Release the reader that is waiting for a writer, then fail.
+            await using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            Assert.Fail("The route waited on a named pipe.");
+        }
+    }
+
+    [Theory]
+    [InlineData("{0}junk")]
+    [InlineData("v{0}.0")]
+    [InlineData("{1}.0000009")]
+    [InlineData("banana")]
+    public async Task A_core_version_that_is_not_major_dot_minor_then_a_separator_or_the_end_is_refused(string pattern)
+    {
+        var t = await TemplateAsync();
+        var parts = HostMajorMinor().Split('.');
+        var crafted = Variant(t, manifest: m => m["coreVersion"] = string.Format(pattern, HostMajorMinor(), parts[0]));
+
+        var plan = await PlanAsync(crafted.Handle, crafted.File);
+
+        Refusals(plan).Should().ContainSingle().Which.Should().Be(TenantImportSentences.VersionUnreadable);
+        plan.GetProperty("canImport").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_core_version_of_an_older_major_is_refused()
+    {
+        var t = await TemplateAsync();
+        var major = int.Parse(HostMajorMinor().Split('.')[0]);
+        var crafted = Variant(t, manifest: m => m["coreVersion"] = $"{major - 1}.0.0");
+
+        Refusals(await PlanAsync(crafted.Handle, crafted.File)).Should().ContainSingle().Which.Should().Be(TenantImportSentences.OtherMajor);
+    }
+
+    [Fact]
+    public async Task A_manifest_that_breaks_a_rule_of_its_own_is_refused_with_the_fixed_sentence()
+    {
+        var t = await TemplateAsync();
+        var hex = (char c) => new string(c, 64);
+        var content = typeof(Content).FullName!;
+        var partPath = $"data/{TenantExportPaths.SourceFolder(content)}/part-0001.ndjson";
+
+        async Task<List<string>> RefusalsOfAsync(Action<JsonObject>? manifest = null, Action<List<(string Name, byte[] Data)>>? entries = null)
+        {
+            var crafted = Variant(t, manifest: manifest, entries: entries);
+            var plan = await PlanAsync(crafted.Handle, crafted.File);
+            plan.GetProperty("canImport").GetBoolean().Should().BeFalse();
+            return Refusals(plan);
+        }
+
+        (await RefusalsOfAsync(m =>
+        {
+            for (var i = 0; i < 1001; i++)
+            {
+                m["sources"]!.AsArray().Add(JsonNode.Parse($$"""{"name":"Extra.Source{{i}}","documentType":null,"keyKind":"Conjoined","mode":"Include","rows":0,"parts":[]}"""));
+            }
+        })).Should().Contain(TenantImportSentences.TooManySources);
+        (await RefusalsOfAsync(m => m["sources"]!.AsArray().Add(JsonNode.Parse(SourceOf(m, content).ToJsonString()))))
+            .Should().Contain(TenantImportSentences.SourceTwice);
+        (await RefusalsOfAsync(m => m["entries"]!.AsArray().Select(e => e!.AsObject()).Single(e => e["path"]!.GetValue<string>() == partPath)["sha256"] = hex('b')))
+            .Should().Contain(TenantImportSentences.PartNotListed);
+        (await RefusalsOfAsync(
+            m => m["entries"]!.AsArray().Add(JsonNode.Parse($$"""{"path":"data/Unnamed.Folder/part-0001.ndjson","bytes":1,"sha256":"{{hex('c')}}"}""")),
+            e => e.Add(("data/Unnamed.Folder/part-0001.ndjson", [1])))).Should().Contain(TenantImportSentences.UnnamedEntry);
+        (await RefusalsOfAsync(m => m["entries"]!.AsArray().Add(JsonNode.Parse($$"""{"path":"files/neg","bytes":-1,"sha256":"{{hex('d')}}"}"""))))
+            .Should().Contain(TenantImportSentences.BadEntryNumbers);
+        (await RefusalsOfAsync(m => m["entries"]!.AsArray().Add(JsonNode.Parse($$"""{"path":"files/upper","bytes":1,"sha256":"{{hex('E')}}"}"""))))
+            .Should().Contain(TenantImportSentences.BadEntryNumbers);
+        (await RefusalsOfAsync(m => m["formatVersion"] = 0)).Should().Contain(TenantImportSentences.FormatInvalid);
+        (await RefusalsOfAsync(m => m["formatVersion"] = "one")).Should().Contain(TenantImportSentences.Malformed);
+    }
+
     [Fact]
     public async Task Declared_sizes_over_the_cap_and_a_manifest_over_the_part_size_are_refused()
     {
@@ -864,13 +1027,15 @@ public class TenantImportCheckTests : IAsyncLifetime
 
         Refusals(plan).Should().ContainSingle().Which.Should().Be($"{TenantImportSentences.ModeDiffers} {typeof(Content).FullName}.");
         plan.GetProperty("canImport").GetBoolean().Should().BeFalse();
+        plan.GetProperty("willImport").EnumerateArray().Should().NotBeEmpty();
         plan.GetProperty("willImport").EnumerateArray().Should().NotContain(s => s.GetProperty("source").GetString() == typeof(Content).FullName);
 
-        // The reverse: this host projects the members, so a file that says they are stored is still skipped, whatever it says.
+        // The reverse: this host projects the members, so a file that says they are stored is refused, though the members are skipped either way.
         var stored = Variant(t, manifest: m => SourceOf(m, typeof(Membership).FullName!)["mode"] = "Include");
         var members = await PlanAsync(stored.Handle, stored.File);
-        Refusals(members).Should().BeEmpty("a source this host skips is skipped whatever the file says about it");
-        Rows(members.GetProperty("willSkip")).Keys.Should().Contain(typeof(Membership).FullName!);
+        Refusals(members).Should().ContainSingle().Which.Should().Be($"{TenantImportSentences.ModeDiffers} {typeof(Membership).FullName}.");
+        members.GetProperty("canImport").GetBoolean().Should().BeFalse();
+        members.GetProperty("members").GetProperty("rows").GetInt64().Should().BeGreaterThan(0);
     }
 
     [Fact]

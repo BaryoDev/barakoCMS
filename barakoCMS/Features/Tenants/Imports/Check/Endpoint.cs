@@ -90,8 +90,18 @@ internal sealed class Endpoint(
         TenantImportArchiveRead read;
         try
         {
-            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None);
-            read = TenantImportArchive.Read(file, limits.PartMaxBytes);
+            // An empty file is no zip, and a named pipe reports no length: neither is opened, since opening a pipe waits for a writer.
+            if (new FileInfo(path).Length == 0)
+            {
+                return TenantImportPlanner.Unreadable([TenantImportArchive.NotAZip], state, version);
+            }
+
+            // The read is synchronous and can take seconds for a large archive, so it does not hold the request's thread.
+            read = await Task.Run(() =>
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None);
+                return TenantImportArchive.Read(file, limits.PartMaxBytes);
+            }, ct);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

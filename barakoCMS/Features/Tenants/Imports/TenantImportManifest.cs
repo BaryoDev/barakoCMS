@@ -120,7 +120,12 @@ internal sealed class TenantImportManifest
             return [];
         }
 
-        return array.EnumerateArray().Where(e =>
+        if (array.GetArrayLength() > TenantImportLimits.MaxEntries)
+        {
+            Malformed = true;
+        }
+
+        return array.EnumerateArray().Take((int)TenantImportLimits.MaxEntries).Where(e =>
         {
             if (e.ValueKind == JsonValueKind.Object)
             {
@@ -138,7 +143,16 @@ internal sealed class TenantImportManifest
         {
             if (value.ValueKind == JsonValueKind.String)
             {
-                return value.GetString();
+                try
+                {
+                    return value.GetString();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Invalid UTF-8 or a lone surrogate in the text: the manifest is not the shape an export writes.
+                    Malformed = true;
+                    return null;
+                }
             }
 
             if (value.ValueKind == JsonValueKind.Null && !required)

@@ -357,6 +357,9 @@ What is read, in this order, and what it costs:
 - Only `manifest.json` is read, up to `Tenants:Export:PartMaxBytes`, with a JSON depth of 32. Nothing is
   extracted to disk and no part or file is read. The declared sizes of the entries must add up to no more
   than `Tenants:Export:MaxBytes`, so an archive this host could export it can check.
+- A check reads the archive on a pool thread and holds the entry list in memory. An archive at the entry cap
+  takes about 800 MB and a few seconds, so run one check at a time on a small container. A file of no
+  length, or a pipe, is answered as not a zip and never opened.
 
 The manifest has to be the shape this build writes: `format` is `barako.tenant-export`, `formatVersion` is
 not newer than this build's, `coreVersion` has the same major as the host and is not newer in major.minor,
@@ -368,8 +371,8 @@ to 200 characters before it is shown.
 
 This host decides, not the file. A source in the manifest that this host does not map is listed in
 `unknownSources` and refused: it belongs to a module the target does not run. A source this host skips is
-under `willSkip` whatever the file says, and a source the file writes as stored where this host projects it,
-or the reverse, is refused. The decisions are in `CoreTenantImportPolicies`:
+under `willSkip` whatever the file says about what it holds, and a source the file writes as stored where this
+host projects it, or the reverse, is refused, skipped or not. A row count over 1,000,000,000,000 is refused and shown as that number. The decisions are in `CoreTenantImportPolicies`:
 
 - Skipped: API keys, service principals and stations (their secrets are not in the archive and an import mints
   none), tenant domains (hostnames belong to DNS and are unique across tenants), the audit log (its hash chain
