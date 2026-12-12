@@ -204,20 +204,7 @@ public class SensitivityService : ISensitivityService
         // 2. Field-level, from the content type's schema.
         if (definition != null && _mode != SensitivityMode.Off)
         {
-            foreach (var field in definition.Fields)
-            {
-                if (await MaySeeFieldAsync(field, user, ct))
-                    continue;
-
-                // A key two fields reach, a reused name, may already be gone when the second mask comes.
-                foreach (var key in await KeysOfAsync(data, contentType, field, past, ct))
-                {
-                    if (data.ContainsKey(key))
-                    {
-                        ApplyMask(data, key, field);
-                    }
-                }
-            }
+            await MaskFieldsAsync(data, contentType, definition, user, past, ct);
         }
 
         // 2b. Fields the entry's owner has not listed.
@@ -253,6 +240,29 @@ public class SensitivityService : ISensitivityService
         }
 
         return false;
+    }
+
+    /// <summary>Masks each field the caller may not see, under its name and, for an earlier version, its former names.</summary>
+    private async ValueTask MaskFieldsAsync(
+        IDictionary<string, object> data, string contentType, ContentTypeDefinition definition,
+        System.Security.Claims.ClaimsPrincipal user, bool past, CancellationToken ct)
+    {
+        foreach (var field in definition.Fields)
+        {
+            if (await MaySeeFieldAsync(field, user, ct))
+            {
+                continue;
+            }
+
+            // A key two fields reach, a reused name, may already be gone when the second mask comes.
+            foreach (var key in await KeysOfAsync(data, contentType, field, past, ct))
+            {
+                if (data.ContainsKey(key))
+                {
+                    ApplyMask(data, key, field);
+                }
+            }
+        }
     }
 
     /// <summary>
