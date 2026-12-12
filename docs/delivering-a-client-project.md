@@ -381,7 +381,7 @@ load-bearing once entries exist. Model as if the shape is close to final, becaus
 
 A configured system can carry test cases in the `tests` section of the same document. A case says what
 should happen when something is saved: the entries that exist first, the event, and what must be true
-afterwards. This version stores, checks and exports cases. Nothing runs them yet.
+afterwards. A server stores, checks and exports cases, and [`POST /api/config/test`](config-tests.md) runs them.
 
 ```json
 {
@@ -424,8 +424,8 @@ afterwards. This version stores, checks and exports cases. Nothing runs them yet
   of `to`, `subject` and `bodyContains` (and of a request's `bodyContains`) is plain text of 1 to 200
   characters on one line, so a fragment that spans lines cannot be matched. A number in `data` has to
   be one the store can write back, so `1e400` is refused, and a blank field name in `data` is refused. `none` lists kinds of message that must not be sent
-  (`emails`, `sms`, `requests`). `skipped` lists module actions the case lets be skipped. Nothing reads
-  `skipped` yet.
+  (`emails`, `sms`, `requests`). `skipped` lists module actions the case lets be skipped: a run that skips an
+  action the case does not list fails the case.
 - A content type, a workflow or a lifecycle state a case names has to exist in the tenant, or for a
   type and a workflow in the same document. The section is checked after the others, so a case may
   name a type or a workflow the same document creates. Content type names match ignoring case. A
@@ -451,8 +451,9 @@ afterwards. This version stores, checks and exports cases. Nothing runs them yet
 
 ### Console screens in the document
 
-The stored list and form screens of the console are the `screens` section, keyed by slug, with
-their roles by name. It needs the `manage_screens` capability as well as `manage_config`, it is
+The stored list, form and dashboard screens of the console are the `screens` section, keyed by slug, with
+their roles by name. A dashboard names saved queries, which no config document carries yet, so create them
+in the tenant first. It needs the `manage_screens` capability as well as `manage_config`, it is
 checked by the same code as `POST /api/screens`, and a screen the document leaves out is a
 destructive change. An export that has `screens` applied to a server older than this section is
 refused, with the section named. A stored screen that has gone stale, say one that names a field

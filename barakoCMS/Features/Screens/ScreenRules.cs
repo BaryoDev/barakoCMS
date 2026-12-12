@@ -22,6 +22,12 @@ internal sealed class ScreenChecked
 
     public List<ScreenAction> Actions { get; } = [];
 
+    /// <summary>A dashboard's tiles as they are stored. Empty for a list or form.</summary>
+    public List<ScreenTile> Tiles { get; } = [];
+
+    /// <summary>A dashboard's parameters as they are stored. Empty for a list or form.</summary>
+    public List<ScreenParameter> Parameters { get; } = [];
+
     /// <summary>The ids of the roles, once each, in the order they were given.</summary>
     public List<string> RoleIds { get; } = [];
 
@@ -43,6 +49,12 @@ internal sealed class ScreenCheckContext
     internal Dictionary<string, List<WorkflowDefinition>> Workflows { get; } = new(StringComparer.Ordinal);
 
     internal Dictionary<Guid, RoleReading> Readings { get; } = [];
+
+    /// <summary>The live saved query of the tenant under each slug a dashboard names, or null when there is none.</summary>
+    internal Dictionary<string, QueryDefinition?> Queries { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Why a role cannot run a saved query, or null, for each role and query slug.</summary>
+    internal Dictionary<(Guid Role, string Query), string?> Plans { get; } = [];
 }
 
 /// <summary>One role pinned for the checks, and its answers so far.</summary>
@@ -85,7 +97,13 @@ internal sealed class ScreenRules(
     {
         context ??= new ScreenCheckContext();
         var result = new ScreenChecked();
-        var type = await FindTypeAsync(body.ContentType, result, context, ct);
+        if (body.Kind == ScreenKinds.Dashboard)
+        {
+            await CheckDashboardAsync(body, carrier, result, context, ct);
+            return result;
+        }
+
+        var type = await FindTypeAsync(body.ContentType ?? string.Empty, result, context, ct);
         var roles = await ResolveRolesAsync(body.Roles, result, context, ct);
 
         if (type is not null)
@@ -99,8 +117,29 @@ internal sealed class ScreenRules(
         return result;
     }
 
+    private async Task CheckDashboardAsync(ScreenBody body, User carrier, ScreenChecked result, ScreenCheckContext context, CancellationToken ct)
+    {
+        var roles = await ResolveRolesAsync(body.Roles, result, context, ct);
+        result.Tiles.AddRange(ScreenTileShape.Tiles(body));
+        result.Parameters.AddRange(ScreenTileShape.Parameters(body));
+        await new ScreenTileRules(session, this).CheckAsync(result.Tiles, roles, carrier, result, context, ct);
+    }
+
     private async Task<ContentTypeDefinition?> FindTypeAsync(
         string name, ScreenChecked result, ScreenCheckContext context, CancellationToken ct)
+    {
+        var (type, problem) = await LookupTypeAsync(name, context, ct);
+        if (problem is not null)
+        {
+            Add(result, "contentType", problem);
+        }
+
+        return type;
+    }
+
+    /// <summary>The content type under a name as the aggregate finds it, or why not. Asked once per name of a document.</summary>
+    internal async Task<(ContentTypeDefinition? Type, string? Problem)> LookupTypeAsync(
+        string name, ScreenCheckContext context, CancellationToken ct)
     {
         if (!context.Types.TryGetValue(name, out var found))
         {
@@ -117,15 +156,10 @@ internal sealed class ScreenRules(
             context.Types[name] = found;
         }
 
-        if (found.Problem is not null)
-        {
-            Add(result, "contentType", found.Problem);
-        }
-
-        return found.Type;
+        return found;
     }
 
-    private static bool Add(ScreenChecked result, string property, string message)
+    internal static bool Add(ScreenChecked result, string property, string message)
     {
         if (result.Errors.Count >= ScreenLimits.ErrorsReported)
             return false;
@@ -327,7 +361,7 @@ internal sealed class ScreenRules(
     /// A resolver and a sensitivity service made for this role and this request, never the shared resolver:
     /// nothing pinned here may reach its cache. Kept in the context, so a role is pinned once per document.
     /// </summary>
-    private async Task<RoleReading> ReadingOfAsync(Role role, User carrier, ScreenCheckContext context, CancellationToken ct)
+    internal async Task<RoleReading> ReadingOfAsync(Role role, User carrier, ScreenCheckContext context, CancellationToken ct)
     {
         if (context.Readings.TryGetValue(role.Id, out var held))
             return held;
@@ -339,7 +373,7 @@ internal sealed class ScreenRules(
         return context.Readings[role.Id] = new RoleReading(resolver, judge, principal);
     }
 
-    private static async Task<bool> CanReadAsync(RoleReading reading, ContentTypeDefinition type, User carrier, CancellationToken ct)
+    internal static async Task<bool> CanReadAsync(RoleReading reading, ContentTypeDefinition type, User carrier, CancellationToken ct)
     {
         if (!reading.CanRead.TryGetValue(type.Name, out var can))
             reading.CanRead[type.Name] = can = await reading.Resolver.CanPerformActionAsync(carrier, type.Name, "read", null, ct);

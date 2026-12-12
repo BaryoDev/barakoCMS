@@ -1,0 +1,163 @@
+# Running test cases
+
+`POST /api/config/test` runs the [test cases](delivering-a-client-project.md#test-cases-in-the-document) of a tenant
+against a configuration and says what happened. It sends nothing. It writes nothing to the tenant except one audit
+entry.
+
+## How a run goes
+
+The server makes a scratch tenant, copies the tenant's own configuration into it, lays your document over that, and
+runs each case there. For a case it saves the entry the event is about, queues the workflows that event fires, runs
+them to the end, and checks what the run would have sent. Then it removes the scratch tenant, whether the cases
+passed, failed, threw or the request was cancelled.
+
+Between two cases the entries, the workflow runs, the outbox and delivery rows and the numbers the first case took are removed, so each case starts
+from the same state. A numbered value does not depend on the order of the cases or on `only`.
+
+Email, SMS, requests and file writes of a case never leave the server. The scratch tenant has its own capture, which
+holds what each would have sent, and a case checks that. A server where a sender cannot be captured, or where the
+removal cannot be shown complete, answers 503 and runs nothing.
+
+## The call
+
+```json
+{
+  "document": { "version": 1, "tests": { "ticket-emails-ops": { ... } } },
+  "only": ["ticket-emails-ops"]
+}
+```
+
+`document` is a config document, the format `GET /api/config/export` writes. It is not applied to the tenant. A section
+it carries replaces the tenant's section in the scratch tenant, as it would on apply. A section it leaves out stays as
+the tenant has it, so a document with only `tests` runs the tenant's cases against the tenant's own configuration.
+`only` names the cases to run, and leaving it out runs every case the document and the tenant hold.
+
+The answer has `passed`, the counts `ran`, `failed` and `notRun`, `notes`, and one entry in `cases` for each case:
+
+- `passed` is true when every expectation held.
+- `failures` lists each difference as `expect` (the path, such as `emails[0].subject`), `expected` and `actual`.
+- `captured` holds what the case would have sent: `emails`, `sms` and `requests`.
+- `runs` holds the workflow runs, each with its steps. A step whose action does not say it is safe in a test has
+  `skippedInTest` set and was not run. A case lists such an action under `expect.skipped`, or it fails.
+- `truncated` is true when the case ran past a bound.
+
+A case that fails is a 200 with the failure in it. `passed` is false when any case failed or did not run.
+
+A run that is stopped, because the client went away or the call ran out of time, ends the case it was in and the cases
+after it as `notRun`, each with a reason. A run stopped while the configuration is still being applied reports every case
+as `notRun`. The scratch tenant is removed all the same.
+
+A case is also `notRun` when a step of a workflow it fired failed because the test tenant lacks a request definition or an
+email template. The reason names the workflow, the step and what is missing, and says which section would carry it. No
+expectation, including `expect.runs` naming `Failed`, turns it into a pass, since the result would be about the test
+tenant and not about the configuration.
+
+In this version the test tenant never gets request definitions or email templates. So a case whose workflow has a
+Request step, or an Email step that names a template, is reported `notRun` with that reason every time, and a tenant
+with such a workflow gets no green case for the type it triggers on. Whether a later version copies them in is still to
+be decided.
+
+## What a run checks
+
+`emails`, `none` and `runs`. An `emails` list has to match the emails the case sent, in any order, and the count has
+to match: an extra email fails the case. `to` ignores case, `subject` has to match exactly and `bodyContains` is a
+plain substring. `none` fails for a kind that sent anything. A `runs` item passes when a run of that workflow exists
+and, if it names a `status`, one run has it.
+
+A run a case started that ends `Failed` or `PartiallyFailed` fails the case, even when nothing else was expected of it,
+unless `expect.runs` names that workflow with the status it ended in. The failure is `failed.<workflow>`, and it names
+the step and the reason. A case that wants a run to fail says so under `expect.runs`.
+
+A run left `Parked` at the end of a case (a Wait, a Decision or a callback, none of which a test run answers) fails the
+case the same way, as `parked.<workflow>`, naming the step and what it waits for, unless `expect.runs` names the workflow
+with the status `Parked`. The steps after it did not run.
+
+The event is `save` of a new entry: the entry named by `when.entry`, of type `when.type`, with `when.data`. It is saved
+as the system, so a case does not test who may do what.
+
+A case that uses `given.entries`, `expect.sms`, `expect.requests` or `expect.entries` is not run by this version. It
+is reported with `notRun` and a reason naming the kind, and it does not pass. Nothing is skipped silently.
+
+## What the scratch tenant has
+
+The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document.
+
+It does not have requests, email templates, other entries, users or files, so a Request step, or an Email step that names
+a template, fails in a test, and the failure says the test tenant lacks it. It does not have the workflows a module
+seeds. It does not have the `siteSettings` section. It does not have `roles` or `permissionRules` either: a case runs as
+the system, so they would only be read. Each section that is left out is named in `notes`, as is a section you cannot
+read, and anything the export says it could not carry, such as two workflows with one name.
+
+## Who may run it
+
+The caller needs `manage_config`, `run_workflows`, and for each section the document carries the capability a plan of
+that section needs (`manage_workflows` for `workflows`, `manage_content_types` for `contentTypes`, and so on). The
+tenant is the caller's own. A case cannot name another tenant, and a type of another tenant is not there.
+
+## Limits
+
+| Limit | Setting | Past it |
+|---|---|---|
+| The route is on | `Config:Tests:Enabled` (default true) | 404 |
+| Cases in one call | `Config:Tests:MaxCasesPerRun` (25, up to 100) | 400, name fewer in `only` |
+| Action attempts in a case | `Config:Tests:MaxActionsPerCase` (50, up to 500) | the case ends truncated and fails |
+| Time for one case | `Config:Tests:CaseTimeoutSeconds` (20, up to 120) | the case fails |
+| Time for a whole call | `Config:Tests:RunTimeoutSeconds` (120, up to 300) | the cases left are not run |
+| Runs at once | `Config:Tests:MaxRunning` (1, up to 8), and one for each tenant | 409 |
+| The document | 2 MiB | 400 |
+| Calls from one user | 6 a minute | 429 |
+| Items listed for a case | 20 of each kind (`captured.omitted`), 50 runs (`runsOmitted`), 20 steps for a run (`stepsOmitted`) | the rest are counted, not listed |
+| Errors listed | 20 (`errorsOmitted`) | the rest are counted, not listed |
+| What a case captures | 100 items and 256 KiB | the case fails and says the rest were dropped |
+
+Every returned text has credentials and tokens masked and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. Nothing a case produced is written
+to a log: a case that throws is reported with the name of the exception and nothing else.
+
+## Audit
+
+Each run that starts writes one `config.tested` entry in the audit log: who ran it and how many cases ran, failed and
+did not run. It holds no case key, address or text. It is written once for every run that starts, whether the cases
+ran, were stopped, or the run ended in a server fault (which adds `faulted`), and it is written even when the client has
+gone away, under its own token with a bound of 10 seconds. A call refused before a run starts writes none.
+
+## Status codes
+
+A route that is off answers 404 to a caller who is signed in, holds `manage_config` and is within the rate limit, before
+the request is bound, so a body that is not even JSON gets the same answer. The checks every route makes come first: an
+anonymous caller still gets 401, a caller without `manage_config` 403, and a caller past the limit 429. Whether a route
+that is off should answer 404 to everyone, which would mean leaving it out when the server starts, is still to be
+decided.
+
+The cases are judged before a run is admitted (the count, and the names in `only`), so a call refused for them takes no
+place and makes no scratch tenant, and answers 400 even while another run holds the place.
+
+The document is read as `POST /api/config/plan` reads it. A body that is not JSON, or a `document` that is not an
+object, is the same 400 the plan answers. A document the plan refuses (no version, a section that is not an object, a
+section this server does not know) is a 400 with the same lines in `errors`. A section error the plan reports (a value
+of the wrong type, a reference to something that is not there) is a 400 with the error in `errors`, led by its section
+and cut at 500 characters, and no case runs.
+
+The route checks more than a plan of your document does, because it applies your document merged with the tenant's
+stored configuration. So it can answer 400 where a plan of the document alone reports nothing. Two cases are known. A
+stored numbering rule, or a stored workflow's schedule or transition, that names a content type your document's
+`contentTypes` leaves out fails, and the line names the section and the rule. A stored workflow whose `ForEach` names a
+workflow a module seeds fails, because the test tenant does not get module workflows in this version, so every run for
+that tenant answers 400 naming it.
+
+A write conflict while the test tenant is filled answers 400 with the engine's text that another write got there
+first. Trying again is the fix.
+
+An exception is a 500, as on a plan or an apply. The one exception is a `JsonException`, which this route answers
+400, as a plan or an apply does. Its body is one fixed sentence, "The server could not read data it holds to answer
+this request.", with nothing of the exception in it. The host logs the exception at error level.
+
+| Status | When |
+|---|---|
+| 200 | The cases ran, passed or not |
+| 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` raised by the server, which is answered with the fixed sentence |
+| 403 | The caller lacks `run_workflows` or a capability a section needs |
+| 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
+| 409 | A run for this tenant, or as many runs as the server allows, is going |
+| 429 | Over 6 calls a minute |
+| 500 | An exception other than a `JsonException` while the configuration is applied or a case is set up, as on a plan or an apply. The host logs it in full, and the audit entry of the run is written first |
+| 503 | This server cannot promise a run is captured and removed. The log says why |

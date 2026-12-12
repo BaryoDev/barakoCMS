@@ -124,7 +124,7 @@ with a destructive change answers 409 and nothing is applied.
 
 So a package converges a tenant to "exactly these" for workflows, connectors, screens, test cases and permission rules.
 For content types, numbering rules and roles it only adds and changes.
-A screen names its roles by name, so a package may name a platform role without carrying it. A stored screen that has gone stale
+A screen names its roles by name, so a package may name a platform role without carrying it. A dashboard names saved queries, which a package does not carry, so create them in the tenant before the package is installed. A stored screen that has gone stale
 blocks a package that carries it back, a screen whose roles are all deleted is not in an export, so a package made from that export plans its deletion and an upgrade notes it as a change neither file names (consent needed), and a server older than the `screens` section refuses a package that has one, naming the section.
 A request is not part of a package, so a test case may name one the tenant does not have. It installs, and the plan notes the request.
 

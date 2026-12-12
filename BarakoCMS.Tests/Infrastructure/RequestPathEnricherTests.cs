@@ -112,6 +112,7 @@ public class RequestPathEnricherTests
     [InlineData($"/api/auth/callback?Code={Id}&State={Id}", "/api/auth/callback?Code={secret}&State={secret}")]
     [InlineData($"/api/public/action-links/{Id}?token={Id}", "/api/public/action-links/{token}?token={secret}")]
     [InlineData($"/a?%74oken={Id}", "/a?%74oken={secret}")]
+    [InlineData($"/api/public/x/y?preview={Id}", "/api/public/x/y?preview={secret}")]
     public void A_credential_in_the_query_loses_its_value(string raw, string expected)
     {
         LogSafe.MaskSecrets(raw).Should().Be(expected);
@@ -163,5 +164,60 @@ public class RequestPathEnricherTests
         log.Information("a line");
 
         Text(capture.Last!, "QueryString").Should().Be("?id={secret}&x=1");
+    }
+
+    /// <summary>
+    /// Every word the classifier reads as a credential name, and every whole name it reads only for a query, so a
+    /// name added to either is covered without a new test. The three token names are spellings the word "token" covers.
+    /// </summary>
+    public static TheoryData<string> EveryCredentialName() =>
+        new(barakoCMS.Infrastructure.Security.CredentialNames.Words.Concat(barakoCMS.Infrastructure.Security.CredentialNames.WholeNames).Concat(["access_token", "id_token", "refresh_token"]));
+
+    [Theory]
+    [MemberData(nameof(EveryCredentialName))]
+    public void Every_credential_name_loses_its_value_in_a_query_in_any_casing_and_spelling(string name)
+    {
+        foreach (var spelled in new[] { name, name.ToUpperInvariant(), name + "+", "%20" + name })
+        {
+            LogSafe.MaskSecrets($"/a?x=1&{spelled}={Id}&y=2")
+                .Should().Be($"/a?x=1&{spelled}={{secret}}&y=2", $"'{spelled}' spells a credential name");
+            Text(Written("QueryString", $"?{spelled}={Id}"), "QueryString").Should().Be($"?{spelled}={{secret}}");
+        }
+    }
+
+    [Fact]
+    public void A_query_is_judged_by_the_request_path_when_the_event_has_no_path_property()
+    {
+        var capture = new Capture();
+        using var log = new LoggerConfiguration()
+            .Enrich.WithProperty("RequestPath", "/hubs/realtime")
+            .Enrich.WithProperty("QueryString", $"?id={Id}")
+            .Enrich.With<RequestPathEnricher>()
+            .WriteTo.Sink(capture)
+            .CreateLogger();
+
+        log.Information("a line");
+
+        Text(capture.Last!, "QueryString").Should().Be("?id={secret}");
+    }
+
+    [Fact]
+    public void The_extension_every_host_calls_masks_the_path_the_query_and_the_request_path_of_a_line()
+    {
+        var capture = new Capture();
+        using var log = new LoggerConfiguration()
+            .Enrich.WithProperty("RequestPath", $"/api/public/action-links/{Id}")
+            .Enrich.WithProperty("Path", $"/api/workflow-callbacks/default/{Id}")
+            .Enrich.WithProperty("QueryString", $"?token={Id}")
+            .MaskRequestCredentials()
+            .WriteTo.Sink(capture)
+            .CreateLogger();
+
+        log.Information("a line");
+
+        Text(capture.Last!, "RequestPath").Should().Be("/api/public/action-links/{token}");
+        Text(capture.Last!, "Path").Should().Be("/api/workflow-callbacks/default/{id}");
+        Text(capture.Last!, "QueryString").Should().Be("?token={secret}");
+        capture.Last!.Properties.Values.Should().NotContain(v => v.ToString().Contains(Id));
     }
 }

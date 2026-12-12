@@ -10,7 +10,7 @@ namespace BarakoCMS.Tests.Infrastructure;
 /// <summary>
 /// Walks every route the running host registers, core and modules, and fails for one whose path takes a
 /// credential that a logged path would still hold. A credential is a parameter named in
-/// <see cref="SecretRoutes.CredentialNames"/>, or the parameter <see cref="SecretRoutes.Credentials"/> names
+/// read as a credential name by <c>CredentialNames.IsQueryCredential</c>, or the parameter <see cref="SecretRoutes.Credentials"/> names
 /// for its route. So a new route with a <c>{token}</c> or <c>{code}</c> in its path fails here until the mask
 /// covers it, and the shared list cannot keep a route the host no longer serves.
 /// </summary>
@@ -44,7 +44,7 @@ public class SecretRouteTests(IntegrationTestFixture fixture)
 
     private static bool IsCredential(RoutePattern pattern, string name) =>
         !NotCredentials.ContainsKey(Template(pattern))
-        && (SecretRoutes.CredentialNames.Contains(name)
+        && (barakoCMS.Infrastructure.Security.CredentialNames.IsQueryCredential(name)
             || (SecretRoutes.Credentials.TryGetValue("/" + Template(pattern), out var declared)
                 && string.Equals(declared, name, StringComparison.OrdinalIgnoreCase)));
 

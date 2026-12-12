@@ -5,7 +5,7 @@ namespace barakoCMS.Infrastructure.Logging;
 /// <summary>
 /// The routes whose path carries a credential, in one place. Each endpoint takes its route from here, and
 /// <see cref="LogSafe.MaskSecrets"/> masks the credential of each one in every logged path. A route parameter
-/// named in <see cref="CredentialNames"/> is a credential on any route. <c>SecretRouteTests</c> walks every
+/// read as a credential by <see cref="Security.CredentialNames.IsQueryCredential"/> is a credential on any route. <c>SecretRouteTests</c> walks every
 /// registered route and fails for one whose credential a logged path would still hold.
 /// </summary>
 internal static class SecretRoutes
@@ -48,14 +48,4 @@ internal static class SecretRoutes
         (ActionLink[..ActionLink.IndexOf('{', StringComparison.Ordinal)], "{token}"),
         (FacebookDeletionStatus[..FacebookDeletionStatus.IndexOf('{', StringComparison.Ordinal)], "{code}"),
     ];
-
-    /// <summary>
-    /// The parameter names that hold a credential wherever they appear, in a route or a query. A new route
-    /// that takes one of these in its path has to be added above, or the route test fails.
-    /// </summary>
-    public static readonly IReadOnlySet<string> CredentialNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "token", "access_token", "id_token", "refresh_token", "code", "state", "key", "api_key", "apikey",
-        "secret", "signature", "sig", "otp", "password", "nonce", "credential", "jwt",
-    };
 }

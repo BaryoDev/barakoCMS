@@ -2,10 +2,11 @@
 
 A stored screen is a console screen an admin saves through the API, with no module code. It answers
 in the same JSON shape as a module screen in `GET /api/modules` (`kind`, `slug`, `title`,
-`contentType`, `route`, `fields`, `actions`, `order`), so one console renderer draws both. A stored
-screen answers the members a module screen has beyond those (`chartType`, `xField`, `series`,
+`contentType`, `route`, `fields`, `actions`, `order`), so one console renderer draws both. A list or form
+answers the members a module screen has beyond those (`chartType`, `xField`, `series`,
 `totalsFields`, `links`, `parameters` and `stats`, and `options` on each field) as null or empty, since it reads
-its rows from a content type. A field's options are not derived from the content type yet.
+its rows from a content type. A field's options are not derived from the content type yet. A dashboard
+has no content type and answers `tiles` and `parameters` instead (see [Dashboards](#dashboards)).
 
 Screens a module declares in code are not here. A signed-in caller reads those at
 `GET /api/modules/screens` ([module-inventory.md](module-inventory.md)), and a caller who may list
@@ -23,8 +24,8 @@ caller read it. The list below is what the screen adds and what it leaves alone.
 | `GET /api/screens` | a signed-in caller | the screens whose roles include one of the caller's roles in this tenant |
 | `GET /api/screens?all=true` | `manage_screens` | every screen of the tenant, with its role names in `roles` |
 | `GET /api/screens/{slug}` | a signed-in caller | one screen, 404 when it is missing or hidden from the caller |
-| `POST /api/screens` | `manage_screens` | saves a new screen, 409 when the slug is taken |
-| `PUT /api/screens/{slug}` | `manage_screens` | replaces a screen |
+| `POST /api/screens` | `manage_screens`, and `manage_queries` for a dashboard | saves a new screen, 409 when the slug is taken |
+| `PUT /api/screens/{slug}` | `manage_screens`, and `manage_queries` for a dashboard | replaces a screen |
 | `DELETE /api/screens/{slug}` | `manage_screens` | deletes it for good, 204 |
 
 `manage_screens` is a system capability. SuperAdmin and Admin hold it by default. It is not offered
@@ -37,7 +38,8 @@ is not a capability a `cap:` scope can grant. A save and a replace also check th
 stored person, because what a role may read is judged against a stored user.
 
 Each write leaves one audit row: `screen.created`, `screen.updated` or `screen.deleted`, naming the
-slug, kind, content type and the number of roles, and the caller.
+slug, kind, content type and the number of roles, and the caller. A dashboard's row also holds its number
+of tiles, and never the slug of a query.
 
 ## The body
 
@@ -54,7 +56,7 @@ slug, kind, content type and the number of roles, and the caller.
 }
 ```
 
-- `kind` is `list` or `form`. The other module screen kinds are not available yet.
+- `kind` is `list`, `form` or `dashboard`. The other module screen kinds are not available yet.
 - `fields` are fields of the content type, 1 to 50, matched ignoring case and stored as the type
   spells them. The type is read from the content type, never sent.
 - An action is a `transition` (the target is a transition of the type's lifecycle) or a `workflow`
@@ -67,6 +69,97 @@ slug, kind, content type and the number of roles, and the caller.
   whole characters, so an invisible format character outside the basic plane (a tag character, for
   one) is refused with the same message. A JSON body with a lone surrogate escape is refused as an
   unreadable body before the text is checked.
+
+## Dashboards
+
+A dashboard shows figures from saved aggregate queries ([connectors.md](connectors.md#aggregate-queries))
+instead of rows of a content type. It has 1 to 12 tiles and up to 8 date parameters.
+
+```json
+{
+  "slug": "sales",
+  "title": "Sales",
+  "kind": "dashboard",
+  "roles": ["Manager"],
+  "order": 0,
+  "parameters": [
+    { "name": "start", "type": "date", "label": "From" },
+    { "name": "end", "type": "date", "label": "To", "default": "2026-12-31" }
+  ],
+  "tiles": [
+    { "name": "paid", "kind": "number", "title": "Paid", "query": "orders-total", "measure": "total", "unit": "PHP", "from": "start", "to": "end" },
+    { "name": "by-month", "kind": "chart", "title": "By month", "query": "orders-by-month", "chartType": "bar",
+      "series": [ { "field": "total", "label": "Total", "unit": "PHP" } ], "from": "start", "to": "end" },
+    { "name": "top", "kind": "table", "title": "By customer", "query": "orders-by-customer" }
+  ]
+}
+```
+
+- A dashboard names no `contentType`, `fields` or `actions`. Each is refused by name. A list or form sent to
+  `POST` or `PUT` with `tiles` or `parameters` is saved and answered as it always was, whatever the JSON of the
+  member, and nothing of them is stored: its row holds the same members as before. Both are read from the JSON
+  body only, never from the query string or a form field. On a dashboard, a value that is not an array of objects
+  of at most 16 KB of JSON whose members have their types is refused (`Each tile must be an object of at most 16 KB
+  of JSON whose members have the types a tile takes.`). The route reads at most one item past each limit (13 tiles,
+  9 parameters) and steps over the rest without reading them, so a longer array is refused as too many. In a
+  config document a list or form that carries either, other than null or an empty array, is still refused and the
+  member named (`tiles: a screen has no such property.` for an array of tiles).
+- A tile has a `name` (a slug, unique in the dashboard), a `kind`, a plain `title` and the `query` slug of a
+  live saved query of this tenant. `from` and `to` name declared parameters, and replace the start and end of
+  the query's `range`. A tile that binds either needs a query that has a `range`.
+- `number` takes a `measure` (the `as` name of a measure of the query) and an optional `unit`. The query has
+  no `groupBy`, so its one figure is its total.
+- `chart` takes a `chartType` (`line`, `bar`, `pie` or `donut`) and 1 to 8 `series`, each a `field` that is a
+  measure of the query, with an optional `label` and `unit`. A pie or donut takes one series. The query has
+  exactly one `groupBy`, which is the x axis.
+- `table` takes nothing more. The query is any aggregate.
+- A member that does not belong to the tile's kind is refused by name. A saved query that returns rows is
+  not a tile source.
+- A parameter is a `date`, a name of a letter then letters, digits and underscores (not `page`, `pageSize`,
+  `sortOrder`, `sortBy`, `skip`, `take` or `access_token`, and unique ignoring case), an optional `label`,
+  an optional `default` that is a real day written `yyyy-MM-dd` in the years 2 to 9998, and `required`.
+  `choices` and `choicesRoute` are refused.
+- A save with more than 12 tiles or 8 parameters is refused with the limit in the message. Nothing is cut.
+  A dashboard counts in a tenant's 100 screens, and its roles are 1 to 20 as for any screen.
+
+### Who may save one
+
+A dashboard needs `manage_queries` as well as `manage_screens`, on `POST` and `PUT` and in a config
+document. Without it the answer is 403 with one sentence, whatever the tiles name, so a person who manages
+screens cannot probe, with a save, which saved queries exist or which fields they read. Saving or deleting a
+list or form, and deleting a dashboard, need `manage_screens` only. A person who manages screens can still read
+the query slugs a stored dashboard names and a `problem` sentence for each tile in the manager view (see below),
+since that view shows what is stored.
+
+### What a save checks against the queries
+
+For each tile the saved query must exist in the tenant, not be deleted, be an aggregate, and fit the kind (a
+number has no group, a chart has one, the measures it names are in the query, a bound parameter has a range
+to move). Then every role the dashboard is for must be able to run every query it names: the query is
+planned as each role, and a role with no Read rule on its content type, or one that cannot read a field the
+query groups, measures, filters or ranges on, refuses the save. The sentence names the tile and the role. One
+role of two failing refuses the whole dashboard. These sentences name the query's fields, which is why a save
+needs `manage_queries`.
+
+### What a read returns
+
+A signed-in caller listed on the dashboard gets `kind: "dashboard"`, `contentType: null`, `route: null`,
+empty `fields` and `actions`, its `parameters` (with empty `choices`), and `tiles`. A tile is `name`, `kind`,
+`title`, `measure`, `unit`, `chartType`, `series`, `from` and `to`. It never names the saved query, a content
+type, a filter or a group field. A title is shown to every role on the dashboard, so keep out of it what a role
+may not know. A list or form has no `tiles` member.
+
+With `?all=true`, and in the answer to a save, each tile also has `query` (the slug) and, when it cannot run
+now, `problem`. This is the manager view, and a holder of `manage_screens` sees it without `manage_queries`.
+`problem` is one sentence that says the query is missing, deleted, returns rows, lost a measure, changed its
+grouping or lost its range. It is worked out from the stored query, with no planning.
+
+A dashboard stored now returns its tiles' definitions and no figures. The route that returns a tile's data for
+the caller comes next, so a console cannot draw the figures yet.
+
+A saved query is never renamed, so a change to one meets a tile as follows: a save over its slug changes the
+tile's figures, and `problem` says so when the measure, grouping or range the tile needs is gone. Deleting
+a query is not blocked by a dashboard that uses it. The tile reads `problem` until the query is restored.
 
 ## What a save refuses
 
@@ -95,7 +188,7 @@ the answer for a manager only.
 
 ## In a config document
 
-A stored screen is a section of a config document, `screens`, so `GET /api/config/export`,
+A stored screen (a list, a form or a dashboard) is a section of a config document, `screens`, so `GET /api/config/export`,
 `POST /api/config/plan` and `POST /api/config/apply` carry it, and so do a tenant bundle and a
 solution package.
 
@@ -145,6 +238,12 @@ solution package.
   apply answers 400 for the same.
 - The section runs after `contentTypes`, `roles`, `permissionRules` and `workflows`, so a screen may
   name a type, a role, a rule and a workflow the same document creates.
+- A dashboard writes `tiles` and `parameters`, and no `contentType`, in its document. A saved query is not in
+  any config document yet, so the queries a dashboard names must already exist in the tenant it is applied to:
+  a plan refuses a dashboard whose query is missing, in the save route's words, and so does a tenant bundle
+  import. A package that holds a dashboard installs only on a tenant that has those queries, so create them first.
+  A document that holds a dashboard needs `manage_queries` as well as `manage_screens`, and a caller without it gets
+  a refusal in the `screens` section of a plan and 403 from an apply.
 - An API key, a service principal's key included, gets 403 from export, plan and apply whatever the
   document holds: the config routes take a person's sign-in, and a key reaches the content API only.
   The section itself also judges a document that holds a screen for a stored person, as a save does. A

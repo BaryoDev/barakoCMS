@@ -94,6 +94,7 @@ public class RoleGateTests
         new("GET", "/api/config/export", "/api/config/export"),
         new("POST", "/api/config/plan", "/api/config/plan"),
         new("POST", "/api/config/apply", "/api/config/apply"),
+        new("POST", "/api/config/test", "/api/config/test"),
         new("GET", "/api/config/packages", "/api/config/packages"),
         new("POST", "/api/config/packages/plan", "/api/config/packages/plan"),
         new("POST", "/api/config/packages/install", "/api/config/packages/install"),
