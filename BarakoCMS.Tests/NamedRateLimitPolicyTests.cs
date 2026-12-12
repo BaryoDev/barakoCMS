@@ -203,6 +203,7 @@ public class NamedRateLimitPolicyTests
     [InlineData("Policies:domain-verify:PermitLimit", "50", "RateLimiting:Policies:domain-verify")]
     [InlineData("Policies:by-host:PermitLimit", "50", "RateLimiting:Policies:by-host")]
     [InlineData("Policies:workflow-callback:PermitLimit", "50", "RateLimiting:Policies:workflow-callback")]
+    [InlineData("Policies:screen-tile-data:PermitLimit", "50", "RateLimiting:Policies:screen-tile-data")]
     [InlineData("Policies:two words:PermitLimit", "5", "RateLimiting:Policies")]
     [InlineData("Delivery:WindowSeconds", "30", "RateLimiting:Delivery:PermitLimit")]
     [InlineData("Delivery:PermitLimit", "0", "RateLimiting:Delivery:PermitLimit")]

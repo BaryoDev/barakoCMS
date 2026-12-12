@@ -19,7 +19,7 @@ public class DashboardTileUnitTests
     private static ScreenTile Tile(string? from = "start", string? to = "end") => new() { Name = "paid", Kind = ScreenTileKinds.Number, From = from, To = to };
 
     private static QueryCollection Sent(params (string Name, string Value)[] values) =>
-        new(values.GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => new StringValues([.. g.Select(v => v.Value)])));
+        new(values.GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => new StringValues([.. g.Select(v => v.Value)]), StringComparer.OrdinalIgnoreCase));
 
     [Fact]
     public void A_day_is_read_as_the_run_route_reads_one_and_each_end_is_independent()
@@ -97,9 +97,14 @@ public class DashboardTileUnitTests
         var read = TileDates.Read(Dashboard(Day("start")), Tile(), Sent(("start", "2026-03-01"), ("end", "2026-03-31")));
         var noParameters = TileDates.Read(new ScreenDefinition(), Tile("start", null), Sent());
 
+        var oddName = TileDates.Read(Dashboard(Day("a b'")), Tile("a b'", null), Sent(("a b'", "2026-03-01")));
+        var fine = TileDates.Read(Dashboard(Day("start")), Tile("start", null), Sent(("start", "2026-03-01")));
+
         read.Broken.Should().BeTrue();
         read.Problem.Should().BeNull("the cause is the stored tile, so the caller is told only the fixed sentence");
         noParameters.Broken.Should().BeTrue();
+        oddName.Broken.Should().BeTrue("a parameter name that fails the save rule is never read or echoed");
+        fine.Broken.Should().BeFalse("the control: a name that passes the rule is read");
     }
 
     private static AggregateResult Result(int rows)
