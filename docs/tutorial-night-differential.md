@@ -4,6 +4,8 @@ This walks from `dotnet new barakocms-service` to a teacher's time out that prod
 and an email, with a service you own doing the arithmetic. Budget about ten minutes on a machine
 that has Docker running and has pulled the images before. A cold machine takes longer.
 
+This needs barakoCMS 6.0 or later. See "What you need" for how to run it before 6.0 is released.
+
 Every command block marked `sh step` and every file block on this page is run, in order, by
 `scripts/service-tutorial-check.sh` in CI, and CI fails when a step fails or the whole run takes more
 than 15 minutes. The one difference is that CI installs the templates from a package built from the
@@ -31,9 +33,22 @@ needed.
 - The .NET 10 SDK.
 - Docker with Compose 2.24 or later, running.
 - bash, `curl`, `jq` and `openssl`.
+- barakoCMS 6.0 or later. The `barakocms-service` template and the `BarakoCMS.Service.Conformance`
+  package its tests use are not in the packages released before 6.0.
 
-The commands ask Docker which ports it chose instead of assuming them, so they hold when a port on
-your machine is taken.
+Until 6.0 is released, pack both from a checkout of the barakoCMS repository and use that folder as a
+package source. Then follow the steps as written, except that in step 1 you run the last line below in
+place of `dotnet new install BarakoCMS.Templates`:
+
+```sh
+dotnet pack BarakoCMS.Service.Conformance/BarakoCMS.Service.Conformance.csproj -c Release -o ~/barako-feed
+dotnet pack BarakoCMS.Templates/BarakoCMS.Templates.csproj -c Release -o ~/barako-feed
+dotnet nuget add source ~/barako-feed --name barako-feed
+dotnet new install ~/barako-feed/BarakoCMS.Templates.*.nupkg
+```
+
+barakoCMS listens on `127.0.0.1:5005`, which the template's compose file fixes, so that port has to be
+free. Mailpit's port is chosen by Docker. The commands ask Docker for both instead of assuming them.
 
 ## 1. Create the project
 
@@ -286,7 +301,7 @@ conformance pack against your service (see [service-conformance.md](service-conf
 dotnet test --project tests/Acme.Payroll.Tests/Acme.Payroll.Tests.csproj
 ```
 
-The output ends with `Test run summary: Passed!`. If the night tests fail, the rule above is the
+The output includes `Test run summary: Passed!`. If the night tests fail, the rule above is the
 place to look. If a conformance test fails, its name says which rule the service broke.
 
 ## 4. Add a place for the mail to go
@@ -417,9 +432,12 @@ Each answers 200 with the new type's id and name.
 
 ## 7. Give the service an API key
 
-The service writes with an API key, not with the admin's login. The key acts as you, so it can create
-the journal entry and nothing outside content writes. The key is shown once, so the command keeps it
-in a variable and gives it to the service by restarting it with the key in its environment.
+The service writes with an API key, not with the admin's login. The key has the `content:write`
+scope and no other, so it can write entries and cannot change content types, workflows or users. It
+can write entries of any content type. A key limited to named content types can only push to
+`/api/collections/{type}/push`, and this service writes with `POST /api/contents`, so the limit is
+not used here. The key is shown once, so the command keeps it in a variable and gives it to the
+service by restarting it with the key in its environment.
 
 ```sh step
 BARAKO_SERVICE_API_KEY=$(jq -n '{name: "payroll-service", scopes: ["content:write"]}' \
@@ -528,6 +546,7 @@ for _ in $(seq 1 60); do
 done
 jq '.[] | .data' <<< "$JOURNAL"
 jq '.[] | {Subject, To: [.To[].Address]}' <<< "$MAILS"
+echo "journal entries: $(jq length <<< "$JOURNAL"), mails: $(jq length <<< "$MAILS")"
 ```
 
 You should see one journal entry:

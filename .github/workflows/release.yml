@@ -473,7 +473,7 @@ jobs:
           DOCKER_HOST: unix:///var/run/docker.sock
 
   # The service tutorial, run end to end on a runner with Docker. It is a page people follow from
-  # `dotnet new barakocms-service` to a mail, and a release that breaks it should not go out (#834).
+  # `dotnet new barakocms-service` to a mail, and a release that breaks it should not publish its packages (#834). The images are not held: a tag can be moved, and a NuGet version cannot.
   # It runs this checkout's templates and Suite image, not the published ones, so it can run before
   # anything is published. The same workflow runs nightly and on a pull request that touches it.
   service-tutorial:

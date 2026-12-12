@@ -9,7 +9,9 @@ on:
   # The merge queue tests a batch of PRs against master together, then merges them in order. Without
   # this trigger the queue waits forever for checks that never start, because a required check only
   # counts when it reports on the merge_group event. No path filters here on purpose: the queue is
-  # the last gate before master, so it runs everything every time.
+  # the last gate before master, so it runs everything every time. The two exceptions are the image
+  # scan, which only changes whether it fails, and the service tutorial, a ten minute Docker job that
+  # skips a group which touches nothing it runs. The nightly run and the release run it regardless.
   merge_group:
   # refresh-stale-prs.yml starts this on a pull request branch it has just updated, because the push
   # it made with GITHUB_TOKEN starts nothing. The checks report under the same names as a
@@ -877,7 +879,8 @@ jobs:
 
   # The service tutorial takes about ten minutes and needs Docker, so a pull request or a merge
   # group runs it only when it touches what the tutorial runs: the page, its check, the service
-  # template, the conformance pack, the SMTP module or the Suite image's Dockerfile. The release and
+  # template, the conformance pack, the SMTP module, the workflow, API key and content code, the Suite
+  # project or its Dockerfile, or this job. The release and
   # the nightly run do not ask (service-tutorial.yml). Any other event runs it, and so does a diff
   # that cannot be made: the safe answer is the strict one.
   service-tutorial-paths:
@@ -909,7 +912,7 @@ jobs:
           if [ -n "$base" ]; then
             if git fetch --no-tags --depth=1 origin "$base" 2>/dev/null \
                && changed=$(git diff --name-only "$base" HEAD); then
-              if printf '%s\n' "$changed" | grep -qE '^(docs/tutorial-night-differential\.md|scripts/(service-tutorial-check|test-service-tutorial-check)\.sh|\.github/workflows/service-tutorial\.yml|BarakoCMS\.Templates/|BarakoCMS\.Service\.Conformance/|BarakoCMS\.Email\.Smtp/|Dockerfile\.suite$)'; then
+              if printf '%s\n' "$changed" | grep -qE '^(docs/tutorial-night-differential\.md|scripts/(service-tutorial-check|test-service-tutorial-check)\.sh|\.github/workflows/service-tutorial\.yml|BarakoCMS\.Templates/|BarakoCMS\.Service\.Conformance/|BarakoCMS\.Email\.Smtp/|BarakoCMS\.Suite/|barakoCMS/Features/(Workflows|ApiKeys|Content|ContentType|ServicePrincipals)/|Dockerfile\.suite$|scripts/list-compose-images\.sh$|\.github/workflows/ci\.yml$)'; then
                 echo "the change touches the service tutorial"
               else
                 run=false

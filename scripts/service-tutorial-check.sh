@@ -38,7 +38,7 @@
 #                                 uses this with a stand-in curl.
 #   TUTORIAL_TEMPLATE_PACKAGE     with TUTORIAL_STACK=0, the package the install line is changed to
 #   TUTORIAL_WORK                 a directory to work in (default a temporary one, removed at the end)
-#   TUTORIAL_SKIP_BUILD=1         the two projects are already built in Release (CI builds them once)
+#   TUTORIAL_SKIP_BUILD=1         the two projects are already built in Release (a machine that built them already)
 #
 # Tested by: bash scripts/test-service-tutorial-check.sh
 set -euo pipefail
@@ -67,7 +67,11 @@ done
 
 [ -f "$DOC" ] || { echo "::error::The tutorial $DOC does not exist." >&2; exit 1; }
 
-umask 077
+# 022, not 077: the generated project is copied into the service image, and the container runs as
+# uid 1654. A file made 0600 here stays 0600 through the copy, and the service cannot read its own
+# appsettings.json. Only the file that holds the secrets is made private, below. After each step the
+# runner checks that nothing it made is unreadable to other users.
+umask 022
 WORK=${TUTORIAL_WORK:-$(mktemp -d)}
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
@@ -78,7 +82,7 @@ LOG=$WORK/captured.log
 SECRETS=$WORK/secrets.env
 RESULT=$WORK/result.env
 mkdir -p "$RUN_DIR"
-: > "$SECRETS"
+(umask 077; : > "$SECRETS")
 
 STARTED_STACK=0
 TEMPLATE_PKG=${TUTORIAL_TEMPLATE_PACKAGE:-}
@@ -90,7 +94,6 @@ cleanup() {
     if [ -n "$compose_file" ]; then
       (cd "$(dirname "$compose_file")" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
     fi
-    dotnet new uninstall BarakoCMS.Templates >/dev/null 2>&1 || true
   fi
   [ "${TUTORIAL_KEEP:-0}" = 1 ] || rm -rf "$WORK"
 }
@@ -251,7 +254,10 @@ YML
   export COMPOSE_PROJECT_NAME="tutorial-$$"
   export COMPOSE_FILE="compose.yml:compose.override.yml:$WORK/compose.ci.yml"
 
-  dotnet new uninstall BarakoCMS.Templates >/dev/null 2>&1 || true
+  # The template hive lives under DOTNET_CLI_HOME. A private one keeps two runs on one machine from
+  # installing over each other, and keeps this run from removing a template the developer installed.
+  export DOTNET_CLI_HOME=$WORK/dotnet-home DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
+  mkdir -p "$DOTNET_CLI_HOME"
   STARTED_STACK=1
 }
 
@@ -298,8 +304,15 @@ __step_begin() {
 }
 
 __step_end() {
-  local name
+  local name unreadable
   for name in "${__NAMES[@]}"; do __register "$name" "${!name-}"; done
+  # What a step makes may be copied into an image that runs as another user. A file or folder that
+  # only its owner can read there is a service that cannot start, found ten minutes later.
+  unreadable=$(find . \( -type f ! -perm -o=r -o -type d ! -perm -o=x \) -print 2>/dev/null | head -5)
+  if [ -n "$unreadable" ]; then
+    printf '::error::After step %s, these are not readable by other users, and the service image runs as another user:\n%s\n' "$__STEP" "$unreadable"
+    exit 1
+  fi
 }
 
 __on_exit() {

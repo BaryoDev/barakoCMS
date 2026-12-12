@@ -139,6 +139,17 @@ MD
 run_check "$d/no-steps.md" "$ONE_JOURNAL" "$ONE_MAIL"
 expect_fail "A_tutorial_with_no_runnable_steps_fails_the_check" "has no runnable steps"
 
+# A page the check cannot read as written is refused with the reason, not run half way.
+printf '# A page\n\n```sh step\necho one\n' > "$d/unclosed.md"
+run_check "$d/unclosed.md" "$ONE_JOURNAL" "$ONE_MAIL"
+expect_fail "A_block_that_is_never_closed_fails_the_check" "never closed"
+printf '# A page\n\n```sh step\n%s\n```\n\n```sh file=../escape.txt\nx\n```\n' "$SETUP" > "$d/escape.md"
+run_check "$d/escape.md" "$ONE_JOURNAL" "$ONE_MAIL"
+expect_fail "A_file_block_that_climbs_out_of_the_folder_fails_the_check" "not a plain relative path"
+printf '# A page\n\n```sh step\n%s\n```\n\n```text file=a.txt\nTUTORIAL_FILE_EOF\n```\n' "$SETUP" > "$d/eof.md"
+run_check "$d/eof.md" "$ONE_JOURNAL" "$ONE_MAIL"
+expect_fail "A_file_block_that_holds_the_end_marker_fails_the_check" "which ends a file block"
+
 echo
 echo "Outcome:"
 run_check "$d/good.md" "$NO_JOURNAL" "$ONE_MAIL"
@@ -159,6 +170,20 @@ expect_pass "The_same_run_inside_the_budget_passes"
 doc "$d/never-set.md" 'echo "no variables set here"'
 run_check "$d/never-set.md" "$ONE_JOURNAL" "$ONE_MAIL"
 expect_fail "A_tutorial_that_never_sets_the_entry_id_fails_instead_of_counting_nothing" "The steps never set BARAKO_URL"
+
+echo
+echo "Files the image copies:"
+# A file made 0600 stays 0600 through the image's COPY, and the service runs as another user.
+doc "$d/locked.md" "$SETUP" '(umask 077; echo "{}" > "$TUTORIAL_RUN_DIR/appsettings.json")'
+run_check "$d/locked.md" "$ONE_JOURNAL" "$ONE_MAIL"
+expect_fail "A_file_only_its_owner_can_read_fails_the_check" "not readable by other users"
+expect "The_failure_names_the_file" grep -qF "./appsettings.json" "$last_out"
+doc "$d/locked-dir.md" "$SETUP" '(umask 077; mkdir "$TUTORIAL_RUN_DIR/src")'
+run_check "$d/locked-dir.md" "$ONE_JOURNAL" "$ONE_MAIL"
+expect_fail "A_folder_only_its_owner_can_enter_fails_the_check" "not readable by other users"
+run_check "$d/good.md" "$ONE_JOURNAL" "$ONE_MAIL"
+expect "The_run_makes_files_other_users_can_read" test -z "$(find "$d/work-$n/run" \( -type f ! -perm -o=r \) -print)"
+expect "The_secrets_file_is_private_to_its_owner" test -z "$(find "$d/work-$n/secrets.env" -perm -o=r -print)"
 
 echo
 echo "Secrets:"
