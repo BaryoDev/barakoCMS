@@ -24,6 +24,7 @@ public sealed class TroubleshootingPageTests
         ["CanonicalHost.cs"] = "throws when a link is built (a request), not at start",
         ["CanonicalPublicBaseUrl.cs"] = "throws when a link is built (a request) and the base URL is not set",
         ["SecretProtector.cs"] = "throws only when no key exists at all, which JwtKeyGuard has already refused",
+        ["TileRuns.cs"] = "rethrows a cancelled wait for a tile fetch's place, during a request, not at start",
     };
 
     // The guard classes the page names. The file name is the class name.
