@@ -87,7 +87,7 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
     {
         var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
         return lease is null
-            ? new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."))
+            ? new TenantWriteGuard(null, new(409, "This handle is in use by an erase, an import or another create of it. Try again when it has finished."))
             : new TenantWriteGuard(lease, null);
     }
 

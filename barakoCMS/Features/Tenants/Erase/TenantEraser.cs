@@ -206,7 +206,7 @@ internal sealed class TenantEraser(
             return nowRefused;
         }
 
-        // Read again under the lock too: an export or an import that was started while this call waited for it.
+        // Read again under the lock too, as the export refusal always was: a job started between the first read and the lock.
         if (await ActiveJobRefusalAsync(slug, ct) is { } nowBusy)
         {
             return nowBusy;

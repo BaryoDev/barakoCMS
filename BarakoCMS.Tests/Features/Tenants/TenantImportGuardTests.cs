@@ -333,10 +333,64 @@ public class TenantImportGuardTests : IAsyncLifetime
             var response = await client.PostAsJsonAsync("/api/tenants", new { handle = slug, name = "Held" }, Ct);
 
             response.StatusCode.Should().Be(HttpStatusCode.Conflict, await BodyAsync(response));
-            (await BodyAsync(response)).Should().Contain("erase");
+            (await BodyAsync(response)).Should().Contain("in use");
             await using var query = Store.QuerySession();
             (await query.Query<Tenant>().CountAsync(t => t.Slug == slug, Ct)).Should().Be(0, "a refused create writes nothing");
         }
+    }
+
+    [Fact]
+    public async Task Post_tenants_for_a_handle_that_exists_or_is_being_erased_is_the_400_it_was_even_while_the_lock_is_held()
+    {
+        var existing = await TenantAsync();
+        var erasing = await TenantAsync(TenantStatus.Suspended);
+        await using (var edit = Store.LightweightSession())
+        {
+            var row = await StoredAsync(erasing);
+            row.Erasure = new TenantErasure { StartedBy = Guid.NewGuid() };
+            edit.Store(row);
+            await edit.SaveChangesAsync(Ct);
+        }
+
+        var client = await PlatformAsync();
+        await using (var heldExisting = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(existing), Ct))
+        await using (var heldErasing = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(erasing), Ct))
+        {
+            var exists = await client.PostAsJsonAsync("/api/tenants", new { handle = existing, name = "Again" }, Ct);
+            var beingErased = await client.PostAsJsonAsync("/api/tenants", new { handle = erasing, name = "Again" }, Ct);
+
+            exists.StatusCode.Should().Be(HttpStatusCode.BadRequest, await BodyAsync(exists));
+            (await BodyAsync(exists)).Should().Contain("already exists");
+            beingErased.StatusCode.Should().Be(HttpStatusCode.BadRequest, await BodyAsync(beingErased));
+            (await BodyAsync(beingErased)).Should().Contain("is being erased");
+        }
+    }
+
+    [Fact]
+    public async Task Post_tenants_for_an_erased_handle_under_a_held_lock_is_409_and_leaves_the_tombstone_as_it_was()
+    {
+        var slug = await TenantAsync(TenantStatus.Erased);
+        await using (var edit = Store.LightweightSession())
+        {
+            var row = await StoredAsync(slug);
+            row.Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTimeOffset.UtcNow };
+            edit.Store(row);
+            await edit.SaveChangesAsync(Ct);
+        }
+
+        var before = await StoredAsync(slug);
+        var client = await PlatformAsync();
+        await using (var held = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(slug), Ct))
+        {
+            var response = await client.PostAsJsonAsync("/api/tenants", new { handle = slug, name = "Reborn" }, Ct);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict, await BodyAsync(response));
+        }
+
+        var after = await StoredAsync(slug);
+        after.Id.Should().Be(before.Id);
+        after.Status.Should().Be(TenantStatus.Erased);
+        after.Name.Should().Be(before.Name);
     }
 
     // ---------------------------------------------------------------- the runner's guard, and which job decides
@@ -446,6 +500,24 @@ public class TenantImportGuardTests : IAsyncLifetime
             "the erase writing its tombstone, which is never a switch to Active",
         ["BarakoCMS.Abstractions/Models/Tenant.cs|public TenantStatus Status { get; set; } = TenantStatus.Active;"] =
             "the default of a new row, which no job can belong to yet",
+        ["BarakoCMS.Abstractions/Models/Tenant.cs|Status = TenantStatus.Suspended;"] =
+            "the stored IsActive flag of an old row read as Suspended, never as Active",
+        ["barakoCMS/Features/Tenants/Import/Endpoint.cs|Status = TenantStatus.Suspended,"] =
+            "the bundle import makes a new row Suspended, and switches it on only in the line listed for that file",
+        ["barakoCMS/Features/Tenants/VerifyDomainEndpoint.cs|Status = row.Status,"] =
+            "a domain claim's status copied into a response, not a tenant's",
+        ["barakoCMS/Features/Tenants/VerifyDomainEndpoint.cs|response.Status = current.Status;"] =
+            "a domain claim's status copied into a response, not a tenant's",
+        ["barakoCMS/Features/Tenants/TenantResponse.cs|Status = t.Status,"] =
+            "the response copies the tenant's status out and does not store it",
+        ["barakoCMS/Features/Tenants/TenantResponse.cs|Status = row.Status,"] =
+            "the response copies the tenant's status out and does not store it",
+        ["barakoCMS/Features/Tenants/Imports/TenantImportPlanner.cs|Tenant = new PlanTenant { Handle = Clean(m.TenantHandle), Name = Clean(m.TenantName), Status = Clean(m.TenantStatus) },"] =
+            "the plan shows the status the archive holds as text and writes no row",
+        ["barakoCMS/Infrastructure/Sync/CollectionSyncService.cs|span?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);"] =
+            "a trace span status, not a tenant's",
+        ["BarakoCMS.Testing/BarakoTestHost.cs|Status = MembershipStatus.Active,"] =
+            "a membership made for the test host, not a tenant status",
         ["BarakoCMS.Testing/BarakoTestHost.cs|session.Store(new Tenant { Id = Guid.NewGuid(), Slug = value, Name = value, Status = TenantStatus.Active });"] =
             "the test host making a tenant of its own, where no import exists",
     };
@@ -454,7 +526,14 @@ public class TenantImportGuardTests : IAsyncLifetime
         @"(==|!=)\s*(barakoCMS\.Models\.)?TenantStatus\.Active|TenantStatus\.Active\s*(==|!=)|\bis\s+(not\s+)?(\{[^}]*)?TenantStatus\.Active|Status:\s*(not\s+)?TenantStatus\.Active",
         RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
-    private static readonly Regex AssignsStatus = new(@"\btenant\.Status\s*=[^=]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    // Any assignment to a member called Status, an object initialiser line, a Marten patch or a SetStatus call, in a file
+    // that names TenantStatus. A value of that type cannot get into a tenant from a file that never names it, so this
+    // finds row.Status = parsed and the like, whatever the variable is called, and over-lists rather than miss.
+    private static readonly Regex AssignsStatus = new(
+        @"(?<![=!<>])\bStatus\s*=[^=>]|\bPatch\b.*\bStatus\b|\bStatus\b.*\bPatch\b|\bSetStatus\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+
+    private static readonly Regex NamesTenantStatus = new(@"\bTenantStatus\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static string RepositoryRoot()
     {
@@ -468,7 +547,10 @@ public class TenantImportGuardTests : IAsyncLifetime
         return directory!.FullName;
     }
 
-    /// <summary>Every line of the host and its modules that writes a tenant's status or names Active other than to compare with it.</summary>
+    /// <summary>
+    /// Every line, in a file that names TenantStatus, that assigns a Status or names Active other than to compare with it.
+    /// It lists lines that write a status of anything, a tenant's or a DTO's, and each one carries its reason.
+    /// </summary>
     private static SortedSet<string> WritersFound()
     {
         var root = RepositoryRoot();
@@ -485,7 +567,13 @@ public class TenantImportGuardTests : IAsyncLifetime
                     continue;
                 }
 
-                foreach (var line in File.ReadLines(file))
+                var lines = File.ReadAllLines(file);
+                if (!lines.Any(l => NamesTenantStatus.IsMatch(l)))
+                {
+                    continue;
+                }
+
+                foreach (var line in lines)
                 {
                     var text = line.Trim();
                     if (text.StartsWith("//", StringComparison.Ordinal) || text.StartsWith('*'))

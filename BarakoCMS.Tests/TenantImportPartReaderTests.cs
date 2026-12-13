@@ -233,6 +233,65 @@ public class TenantImportPartReaderTests
         reader.Bytes.Should().Be(7);
     }
 
+    private static byte[] ZipOf(byte[] data)
+    {
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var entry = zip.CreateEntry(Part, CompressionLevel.Optimal).Open();
+            entry.Write(data);
+        }
+
+        return memory.ToArray();
+    }
+
+    [Fact]
+    public void An_entry_with_a_compression_method_this_host_cannot_open_is_a_fixed_refusal_from_Open()
+    {
+        var bytes = ZipOf(Lines(Enumerable.Range(0, 400).Select(i => $"row-{i}").ToArray()));
+        // The central directory header holds the method the reader trusts: 99 is AES, which is not supported.
+        var central = bytes.AsSpan().LastIndexOf(new byte[] { 0x50, 0x4b, 0x01, 0x02 });
+        central.Should().BeGreaterThan(0);
+        bytes[central + 10] = 99;
+        bytes[central + 11] = 0;
+
+        using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        var open = () => TenantImportPartReader.Open(archive, Part, 100_000, 1000);
+
+        open.Should().Throw<TenantImportPartException>().Which.Message.Should().Be(TenantImportPartException.NotReadable);
+    }
+
+    [Fact]
+    public void An_entry_with_damaged_compressed_data_is_a_fixed_refusal_from_TryRead_and_not_the_framework_error()
+    {
+        var bytes = ZipOf(Lines(Enumerable.Range(0, 400).Select(i => $"row-{i}").ToArray()));
+        // The compressed data starts after the local header: 30 bytes, the name and the extra field. A first byte of 0xFF
+        // is a final block of the reserved type, which no inflater accepts.
+        var start = 30 + BitConverter.ToUInt16(bytes, 26) + BitConverter.ToUInt16(bytes, 28);
+        bytes[start] = 0xFF;
+
+        using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        using var reader = TenantImportPartReader.Open(archive, Part, 100_000, 1000);
+        var read = () => ReadAll(reader);
+
+        var thrown = read.Should().Throw<TenantImportPartException>().Which;
+        thrown.Message.Should().Be(TenantImportPartException.NotReadable);
+        thrown.InnerException.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_null_part_path_is_unreadable_and_the_largest_declared_size_does_not_overflow()
+    {
+        using var empty = new ZipArchive(new MemoryStream(ZipOf([])), ZipArchiveMode.Read);
+
+        var nothing = () => TenantImportPartReader.Open(empty, null, 10, 1000);
+        nothing.Should().Throw<TenantImportPartException>().Which.Message.Should().Be(TenantImportPartException.NotReadable);
+
+        var data = Lines("a", "b");
+        using var reader = new TenantImportPartReader(new Counting(data), long.MaxValue, 1000);
+        ReadAll(reader).Should().Equal("a", "b");
+    }
+
     [Fact]
     public void The_thrown_message_holds_no_file_text()
     {

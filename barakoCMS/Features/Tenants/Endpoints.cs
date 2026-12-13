@@ -404,7 +404,11 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         { AddError(r => r.Submission, unknownLimit); }
         ThrowIfAnyErrors();
 
-        // The erase lock of the handle is held from before the tombstone is read until the tenant is saved. A tombstone is
+        // A handle that exists, or is being erased, is a 400 whether or not something holds its lock, as it was before the
+        // lock existed. The lock is taken only for a free or fully erased handle.
+        await FindTombstoneAsync(handle, ct);
+
+        // The lock is held from here until the tenant is saved, and the row is read again under it. A tombstone is
         // replaced by a row with its id, which is an overwrite and not a slug violation, so without the lock a create and
         // the claim of an import could both pass and leave an Active tenant that an import is still writing into.
         await using var guard = await Erase.TenantWriteGuard.TakeForNewAsync(_store, handle, ct);

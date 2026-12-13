@@ -34,17 +34,17 @@ internal static class TenantImportPlans
         try
         {
             // An empty file is no zip, and a named pipe reports no length: neither is opened, since opening a pipe waits for a writer.
-            length = new FileInfo(path).Length;
-            if (length == 0)
+            if (new FileInfo(path).Length == 0)
             {
                 return new(TenantImportPlanner.Unreadable([TenantImportArchive.NotAZip], state, version), null, 0);
             }
 
             // The read is synchronous and can take seconds for a large archive, so it does not hold the request's thread.
-            read = await Task.Run(() =>
+            // The length is taken from the stream that is read, so the length and the manifest hash are of one file.
+            (read, length) = await Task.Run(() =>
             {
                 using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None);
-                return TenantImportArchive.Read(file, limits.PartMaxBytes, ct);
+                return (TenantImportArchive.Read(file, limits.PartMaxBytes, ct), file.Length);
             }, ct);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

@@ -66,7 +66,8 @@ internal sealed class TenantImportPartReader : IDisposable
     public TenantImportPartReader(Stream source, long declaredBytes, long maxLineBytes)
     {
         _source = source;
-        _declaredBytes = Math.Max(0, declaredBytes);
+        // One byte more than declared is pulled, so the largest size that can be asked for is one below the top of a long.
+        _declaredBytes = Math.Clamp(declaredBytes, 0, long.MaxValue - 1);
         _maxLineBytes = Math.Max(1, maxLineBytes);
     }
 
@@ -81,11 +82,11 @@ internal sealed class TenantImportPartReader : IDisposable
 
     /// <summary>Opens the entry at <paramref name="path"/> of an open archive.</summary>
     /// <exception cref="TenantImportPartException">There is no such entry, or it cannot be opened.</exception>
-    public static TenantImportPartReader Open(ZipArchive archive, string path, long declaredBytes, long maxLineBytes)
+    public static TenantImportPartReader Open(ZipArchive archive, string? path, long declaredBytes, long maxLineBytes)
     {
         try
         {
-            return archive.GetEntry(path) is { } entry
+            return path is not null && archive.GetEntry(path) is { } entry
                 ? new TenantImportPartReader(entry.Open(), declaredBytes, maxLineBytes)
                 : throw TenantImportPartException.Unreadable();
         }
