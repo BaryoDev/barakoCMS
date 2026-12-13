@@ -188,5 +188,6 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
     {
         Emails = expect.Emails, Sms = expect.Sms, Requests = expect.Requests, Entries = expect.Entries, Runs = expect.Runs,
         None = expect.None, Skipped = expect.Skipped?.Select(s => s?.Trim()).ToList(),
+        Queries = expect.Queries, Created = expect.Created, Published = expect.Published, Builds = expect.Builds,
     };
 }

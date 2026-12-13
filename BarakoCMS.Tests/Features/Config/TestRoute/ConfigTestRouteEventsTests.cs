@@ -141,12 +141,12 @@ public class ConfigTestRouteEventsTests
         await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
     }
 
-    private static ContentTypeDefinition Appointment() => ConfigCallers.Type("appointment", ("startsAt", "string"));
+    private static ContentTypeDefinition Appointment() => ConfigCallers.Type("appointment", ("StartsAt", "string"));
 
     /// <summary>A schedule workflow that mails a reminder a day before an appointment starts.</summary>
     private static object Reminder(string subject) => new
     {
-        dateSchedule = new { contentType = "appointment", dateField = "startsAt", offset = "-24h" },
+        dateSchedule = new { contentType = "appointment", dateField = "StartsAt", offset = "-24h" },
         actions = new[] { Mail("ops@example.test", subject) },
     };
 
@@ -154,7 +154,7 @@ public class ConfigTestRouteEventsTests
     {
         ["ref"] = "a1",
         ["type"] = "appointment",
-        ["data"] = new Dictionary<string, object> { ["startsAt"] = "2026-12-10T09:00:00Z" },
+        ["data"] = new Dictionary<string, object> { ["StartsAt"] = "2026-12-10T09:00:00Z" },
     };
 
     private static Dictionary<string, object> Sweeping(string now, object expect) => new()
@@ -207,7 +207,7 @@ public class ConfigTestRouteEventsTests
         applied.StatusCode.Should().Be(HttpStatusCode.OK, appliedBody.ToString());
         await host.Callers.StoreInTenantAsync(tenant, new Content
         {
-            Id = Guid.NewGuid(), ContentType = "appointment", Data = new() { ["startsAt"] = "2026-12-10T09:00:00Z" },
+            Id = Guid.NewGuid(), ContentType = "appointment", Data = new() { ["StartsAt"] = "2026-12-10T09:00:00Z" },
         });
         var before = await host.CountsAsync(tenant);
         var document = Document(
