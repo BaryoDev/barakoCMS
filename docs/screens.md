@@ -213,6 +213,56 @@ tile reads `totals[measure]`. `groups` and `measures` name the columns, which th
 - Nothing is cached and the answer is sent `Cache-Control: no-store`, since the figures differ by caller. The route
   writes no audit row and no log line of its own.
 
+### Tiles fed by a module
+
+A module can add a data source for tiles with `IBarakoModule.ConfigureScreenTileSources` (see `MODULES.md`). A tile
+that reads one carries `source` and `settings` in place of `query`:
+
+```json
+{ "name": "revenue", "kind": "number", "title": "Revenue", "source": "Shop.revenue", "measure": "total",
+  "settings": { "region": "north" } }
+```
+
+The tile is still a `number`, `table` or `chart`, with the members and answer of that kind, so a console draws it as it
+draws any other.
+
+- **One or the other.** A tile names a `query` or a `source`, not both, and `settings` belong to a `source`. A source
+  is the name a module registered, which starts with the module's name and a dot.
+- **Settings are bounded.** At most 20 entries, a name that starts with a letter (letters, digits, dots, hyphens and
+  underscores, 60 characters), a text value, and 4096 bytes of text in all (names and values as UTF-8). A save over
+  the bound is a 400 that says which limit.
+- **The source checks them.** A save, a plan and an apply ask the source whether its settings fit the tile, and
+  say what it answers (at most 5 sentences for a tile, each cut to 300 characters). A source that is not installed
+  is refused by name, so a document applied to a host without the module is a plan error that names the source. A
+  source that throws while it checks is told as "could not check these settings", with none of its text.
+  A dashboard that holds a module tile still needs `manage_queries` to save.
+- **Who the source runs as.** The caller of the fetch, in the caller's tenant. The source gets the caller's principal,
+  the tenant slug, the settings and the days the tile's parameters hold. Core decides who sees the dashboard,
+  reads the parameters, applies the rate limit and the fetch caps below, cuts a table to 100 rows and refuses a
+  chart of more than 100 groups or any tile of more than 1000. Core does not judge what the caller may read inside
+  the module: the source must, since a screen is not access control.
+- **A source that fails.** One that throws, or answers columns, rows or values its kind cannot draw, is a 500 with
+  the fixed sentence "This tile could not be computed." and none of the source's text. One that takes longer than
+  30 seconds is a 400 as for a query that does ("The tile took longer than 30 seconds. Narrow it with a filter or
+  a date range."). The source's token is cancelled then. A timeout the source raises itself (its own client or
+  database) is a failure of the source, a 500 as above, and not the tile's limit.
+- **A source that ignores its token.** The fetch keeps its place under the fetch caps until the source ends or its
+  limit passes, whichever comes first, even when the caller leaves, so leaving and fetching again does not start more
+  runs than the caps allow. After the limit the place goes back, so a source that never ends cannot hold up other
+  tiles or other users, and a run still going is a stray of its source. A tenant with 4 strays of a source is not
+  served that source: its tiles answer the 500 above at once until one of them ends, and other tenants are served.
+  When the host holds 16 strays of a source, no tenant is. The log names the source once a minute. Other sources and
+  tiles over saved queries keep working.
+- **A source that is not installed** (the module was removed or switched off) answers 403 with "This tile is not
+  available to you.", as a tile the caller may not read does. A tile name the dashboard does not have, and a
+  dashboard the caller is not on, stay 404. The manager view says in `problem` that the module is not installed, and
+  shows `source` and `settings` (a caller's answer shows neither).
+- **Settings are not for secrets.** A holder of `manage_screens` can read them in the manager view, and an export
+  writes them. Put a key in the module's own configuration, and name it in the settings if the source needs to
+  pick one.
+- **Config.** A module tile is written as `source` and `settings` and no `query`, and exports and applies back with no
+  difference. The order the settings are written in is not a difference.
+
 ## What a save refuses
 
 - A field that any of the screen's roles cannot read: a sensitive field without `view_sensitive`, a
