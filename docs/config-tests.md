@@ -85,8 +85,8 @@ A `queries` item names a saved query and the number of rows it returns: `{ "quer
 queries are not part of a config document, so the route reads the ones the cases name from your tenant and copies them into
 the test tenant, where each runs once the event and its workflows have ended and its rows are counted. The caller needs
 `manage_queries` for it, and a call copies at most 100 queries. A case names at most 10. Only the number of rows is
-returned. The query reads as the system, over the entries of the test tenant alone, so a row of your tenant is never
-counted. A query your tenant does not have, or has deleted, makes the case `notRun`, and the plan of the document notes it.
+returned. The query reads with no user, so only Public fields pass, and a query that names a field that is not Public is refused and
+the failure says so. It reads the entries of the test tenant alone, so a row of your tenant is never counted. A query your tenant does not have, or has deleted, makes the case `notRun`, and the plan of the document notes it.
 A query the filter of which needs a parameter is refused, and the failure says so.
 
 A `created` item matches an entry a workflow made, by `type` and by `data`. Each field in `data` has to equal the entry's
@@ -114,8 +114,9 @@ refused fails the case at `when`, names why, and queues no workflow. A made tran
 transition, and not the ones for an update, as the server does. When `when.data` carries values, they are an update of
 their own, so the workflows for an update run too.
 
-A `schedule` event sweeps the workflows that have a `dateSchedule` as of `when.now`, a date or a date and time (UTC when it
-gives no offset) from 2000 to 2100, over the entries `given.entries` gives. It runs the sweep the server runs, handed the
+A `schedule` event sweeps the workflows that have a `dateSchedule` as of `when.now`, a full date and time with a zone, such as
+`2026-12-09T10:00:00Z` or `2026-12-09T12:00:00+02:00`, from 2000 to 2100, over the entries `given.entries` gives.
+A date alone, a time alone and any other spelling are refused, since the server would fill the rest from its clock. It runs the sweep the server runs, handed the
 test tenant and nothing else, so no other tenant is read and nothing of a real tenant is queued. The moment is an argument
 of the sweep and no clock of the server changes. The server's own grace (`Workflows:ScheduleGraceDays`) and page size
 (`Workflows:SchedulePageSize`) apply, so a case can show that a reminder is not sent for an entry whose time is past the
@@ -170,7 +171,7 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | The moment of a `schedule` event | 2000-01-01 to 2100-01-01 | 400 when the document is checked |
 | One saved query | 5 seconds | the case fails and says the query was refused |
 
-Every returned text has credentials and tokens masked and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. Nothing a case produced is written
+Every returned text has credentials and tokens masked and is cut at 2000 characters. A `bodyContains` of a `published` item and a field of `data` in a `created` item are matched against the same masked text cut at 2000 characters, so a fragment past the 2000th character is not found, and a line in `errors`, a step's error or a request field at 500. Nothing a case produced is written
 to a log: a case that throws is reported with the name of the exception and nothing else.
 
 ## Metrics
@@ -223,8 +224,8 @@ this request.", with nothing of the exception in it. The host logs the exception
 | Status | When |
 |---|---|
 | 200 | The cases ran, passed or not |
-| 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` raised by the server, which is answered with the fixed sentence |
-| 403 | The caller lacks `run_workflows` or a capability a section needs |
+| 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, the cases expect the rows of more than 100 saved queries, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` raised by the server, which is answered with the fixed sentence |
+| 403 | The caller lacks `run_workflows` or a capability a section needs, or lacks `manage_queries` when a case expects the rows of a saved query |
 | 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
 | 409 | A run for this tenant, or as many runs as the server allows, is going. Or the scratch ledger is full: earlier runs are not cleaned up yet, and an operator has to look at them |
 | 429 | Over 6 calls a minute |

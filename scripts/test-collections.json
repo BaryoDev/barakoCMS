@@ -20,6 +20,7 @@
     "Features/Config/RollupLockOrderTests.cs": "raises a rollup's sensitivity and currency, which queue a field change job through the process-wide JobQueues static, which every host start overwrites",
     "Features/Config/TestRoute/ConfigJsonFaultTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestEntriesGuardTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
+    "Features/Config/TestRoute/ConfigTestEffectsReadTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestEventsGuardTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestRouteEntriesTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestRouteEventsTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",

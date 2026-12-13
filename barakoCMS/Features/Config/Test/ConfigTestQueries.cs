@@ -21,24 +21,28 @@ internal static class ConfigTestQueries
         [.. (body.Expect?.Queries ?? []).Select(q => q?.Query).Where(s => s is { Length: > 0 }).Select(s => s!).Distinct(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The slugs of the saved queries the cases a call runs expect the rows of, in order. A case that cannot be read is
-    /// left out here, since the plan of the section has refused it before a run is started.
+    /// The slugs of the saved queries the cases a call runs expect the rows of, in order. Read before any rule of the plan
+    /// has run, so it is bounded on its own: no more cases than a call runs, and a case that names more queries than a case may
+    /// is left out, since the plan of the section refuses it. A case that cannot be read is left out for the same reason.
     /// </summary>
     public static List<string> NamedBy(JsonElement overlay, IReadOnlyList<string>? only, ConfigTestRouteOptions options)
     {
         var keys = ConfigTestChoice.Choose(ConfigTestChoice.KeysIn(overlay), only, options, out _, out _).ToHashSet(StringComparer.Ordinal);
         var slugs = new List<string>();
-        if (keys.Count == 0)
+        if (keys.Count == 0 || keys.Count > options.MaxCasesPerRun)
         {
             return slugs;
         }
 
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in overlay.GetProperty(TestCaseConfigProvider.SectionName).EnumerateObject().Where(p => keys.Contains(p.Name)))
         {
-            if (TestCaseReader.Read(property.Name, property.Value, []) is { } body)
+            if (TestCaseReader.Read(property.Name, property.Value, []) is not { } body || body.Expect?.Queries?.Count > TestCaseRules.MaxQueriesPerCase)
             {
-                slugs.AddRange(SlugsOf(body).Where(s => !slugs.Contains(s)));
+                continue;
             }
+
+            slugs.AddRange(SlugsOf(body).Where(seen.Add));
         }
 
         return slugs;
@@ -67,7 +71,6 @@ internal static class ConfigTestQueries
         {
             var copy = JsonSerializer.Deserialize<QueryDefinition>(JsonSerializer.Serialize(query)) ?? new QueryDefinition();
             copy.Id = Guid.NewGuid();
-            copy.DeletedAt = null;
             session.Store(copy);
         }
 

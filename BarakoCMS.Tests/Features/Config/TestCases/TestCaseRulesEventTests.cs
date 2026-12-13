@@ -126,28 +126,51 @@ public class TestCaseRulesEventTests
     [InlineData("tomorrow")]
     [InlineData("1999-12-31T23:59:59Z")]
     [InlineData("2100-01-01T00:00:01Z")]
-    public void A_schedule_event_needs_a_moment_between_2000_and_2100(string? now)
+    [InlineData("2026-12-09")]
+    [InlineData("10:00")]
+    [InlineData("Dec 11")]
+    public void A_schedule_event_needs_a_moment_between_2000_and_2100_and_a_part_of_one_is_refused(string? now)
     {
         var body = Schedule();
         body.When!.Now = now;
 
-        Refused(Check(body), "when.now", "2000-01-01", "2100-01-01");
+        Refused(Check(body), "when.now", "2000-01-01", "2100-01-01", "full date and time");
     }
 
     [Theory]
-    [InlineData("2000-01-01", true)]
+    [InlineData("2000-01-01T00:00:00Z", true)]
     [InlineData("2026-12-09T10:00:00Z", true)]
+    [InlineData("2026-12-09T10:00:00.5Z", true)]
     [InlineData("2026-12-09T10:00:00+02:00", true)]
     [InlineData("2100-01-01T00:00:00Z", true)]
-    [InlineData("1999-12-31", false)]
+    [InlineData("1999-12-31T23:59:59Z", false)]
+    [InlineData("2026-12-09", false)]
+    [InlineData("2026-12-09T10:00", false)]
+    [InlineData("2026-12-09T10:00Z", false)]
+    [InlineData("2026-12-09T10:00:00", false)]
+    [InlineData("2026-12", false)]
+    [InlineData("10:00", false)]
+    [InlineData("Dec 11", false)]
+    [InlineData("12/11", false)]
+    [InlineData("11/12/2026", false)]
     [InlineData("not a date", false)]
-    public void The_moment_of_a_schedule_event_is_read_as_utc_and_held_to_the_range(string text, bool valid)
+    public void The_moment_of_a_schedule_event_is_a_full_date_and_time_with_a_zone_read_as_utc_and_held_to_the_range(string text, bool valid)
     {
         TestCaseRules.TryParseNow(text, out var utc).Should().Be(valid);
         if (valid)
         {
             utc.Kind.Should().Be(DateTimeKind.Utc);
         }
+    }
+
+    [Fact]
+    public void A_moment_with_an_offset_is_the_same_moment_in_utc()
+    {
+        TestCaseRules.TryParseNow("2026-12-09T12:00:00+02:00", out var utc).Should().BeTrue();
+
+        utc.Should().Be(new DateTime(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc));
+        TestCaseRules.TryParseNow("2026-12-09T10:00:00Z", out var zulu).Should().BeTrue();
+        zulu.Should().Be(new DateTime(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc), "Z is UTC whatever the zone of the server");
     }
 
     [Fact]

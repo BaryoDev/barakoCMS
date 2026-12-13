@@ -211,6 +211,68 @@ public class ConfigTestRouteOutcomesTests
     }
 
     [Fact]
+    public async Task A_saved_query_of_another_tenant_is_not_copied_and_the_case_that_names_it_is_not_run()
+    {
+        await using var host = NewHost();
+        var (_, client) = await host.TenantAsync();
+        var other = await host.Callers.TenantAsync();
+        await host.Callers.StoreInTenantAsync(other, new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Name = "Secret report", Slug = "secret-report", ContentType = "ticket", Fields = ["Title"],
+        });
+        var document = Document(null, ("other-tenants", Case(new { queries = new[] { new { query = "secret-report", rows = 0 } } })));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var result = CaseOf(body, "other-tenants");
+        result.GetProperty("notRun").GetBoolean().Should().BeTrue("the caller's tenant has no such query: " + body);
+        result.GetProperty("captured").GetProperty("queries").GetArrayLength().Should().Be(0);
+        (await host.Callers.InTenantAsync(other, s => s.Query<QueryDefinition>().CountAsync(Ct))).Should().Be(1, "the other tenant keeps its query");
+    }
+
+    [Fact]
+    public async Task A_deleted_saved_query_is_not_one_the_tenant_has_for_the_run_or_the_plan()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        await host.Callers.StoreInTenantAsync(tenant, new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Name = "Old", Slug = "old-tickets", ContentType = "ticket", Fields = ["Title"], DeletedAt = DateTime.UtcNow,
+        });
+        var document = Document(null, ("deleted", Case(new { queries = new[] { new { query = "old-tickets", rows = 0 } } })));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var result = CaseOf(body, "deleted");
+        result.GetProperty("notRun").GetBoolean().Should().BeTrue(body.ToString());
+        result.GetProperty("reason").GetString().Should().Contain("old-tickets").And.Contain("deleted");
+    }
+
+    [Fact]
+    public async Task A_query_that_needs_a_parameter_is_refused_in_a_case_and_the_failure_says_so()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        await host.Callers.StoreInTenantAsync(tenant, new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Name = "By title", Slug = "by-title", ContentType = "ticket", Fields = ["Title"],
+            Filters = [new QueryFilter { Field = "Title", Op = "eq", Param = "data.Title" }],
+        });
+        var document = Document(null, ("needs-a-value", Case(new { queries = new[] { new { query = "by-title", rows = 0 } } })));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var result = CaseOf(body, "needs-a-value");
+        result.GetProperty("passed").GetBoolean().Should().BeFalse("a query that did not run has no rows to match: " + body);
+        var (expected, actual) = Pair(FailureAt(result, "queries[0]"));
+        expected.Should().Contain("by-title");
+        actual.Should().Contain("refused").And.Contain("@data.Title");
+    }
+
+    [Fact]
     public async Task A_caller_without_manage_queries_is_refused_when_a_case_expects_the_rows_of_a_query()
     {
         await using var host = NewHost();
@@ -278,6 +340,10 @@ public class ConfigTestRouteOutcomesTests
         await using var host = NewHost();
         var (tenant, client) = await host.TenantAsync();
         await StoreOpenTicketsAsync(host, tenant);
+        await host.Callers.StoreInTenantAsync(tenant, new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Name = "Old", Slug = "old-tickets", ContentType = "ticket", Fields = ["Title"], DeletedAt = DateTime.UtcNow,
+        });
         var document = new
         {
             version = 1,
@@ -285,6 +351,7 @@ public class ConfigTestRouteOutcomesTests
             {
                 ["real-query"] = Case(new { queries = new[] { new { query = OpenTickets, rows = 1 } } }),
                 ["ghost-query"] = Case(new { queries = new[] { new { query = "ghost-query", rows = 0 } } }),
+                ["deleted-query"] = Case(new { queries = new[] { new { query = "old-tickets", rows = 0 } } }),
             },
         };
 
@@ -293,7 +360,9 @@ public class ConfigTestRouteOutcomesTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, plan.ToString());
         var notes = plan.GetProperty("sections").EnumerateArray().Single(s => s.GetProperty("section").GetString() == "tests")
             .GetProperty("notes").EnumerateArray().Select(n => n.GetString()).ToList();
-        notes.Should().ContainSingle().Which.Should().StartWith("'ghost-query': ").And.Contain("'ghost-query'").And.Contain("not run");
+        notes.Should().HaveCount(2, "the query the tenant has is not noted, and a deleted one is not one it has");
+        notes.Should().Contain(n => n!.StartsWith("'ghost-query': ") && n.Contains("'ghost-query'") && n.Contains("not run"));
+        notes.Should().Contain(n => n!.StartsWith("'deleted-query': ") && n.Contains("'old-tickets'") && n.Contains("not run"));
     }
 
     private async Task<HttpClient> HoldingAsync(ConfigTestHost host, string tenant, params string[] capabilities)

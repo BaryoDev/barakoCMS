@@ -98,15 +98,23 @@ internal sealed class TestCaseRules
     public static string MissingQueryNote(string key, string slug) =>
         $"'{ScreenShape.Quote(key)}': the saved query '{slug}' is not in this tenant, or it is deleted. The case is not run.";
 
+    /// <summary>The spellings of a moment a case may give: a full date and time, with a zone (<c>Z</c> or an offset), and so no clock decides any part of it.</summary>
+    private static readonly string[] NowFormats =
+    [
+        "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:sszzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+    ];
+
     /// <summary>
-    /// The moment a <c>schedule</c> event sweeps as, in UTC. False for text that is not a date, a date that names no
-    /// moment, or one before <see cref="EarliestNow"/> or after <see cref="LatestNow"/>, which no schedule means.
+    /// The moment a <c>schedule</c> event sweeps as, in UTC. False for text that is not a full date and time with a zone, such
+    /// as <c>2026-12-09T10:00:00Z</c> (a date alone, a time alone and a date the culture reads in its own order are all refused,
+    /// since the server would fill the rest from its clock), and for one before <see cref="EarliestNow"/> or after
+    /// <see cref="LatestNow"/>, which no schedule means.
     /// </summary>
     public static bool TryParseNow(string? text, out DateTime utc)
     {
         utc = default;
         if (text is not { Length: > 0 and <= 40 }
-            || !DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+            || !DateTimeOffset.TryParseExact(text, NowFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
         {
             return false;
         }
@@ -356,7 +364,7 @@ internal sealed class TestCaseRules
     {
         if (!TryParseNow(when.Now, out _))
         {
-            Add("when.now", $"is required, and is a date or a date and time from {EarliestNow:yyyy-MM-dd} to {LatestNow:yyyy-MM-dd}.");
+            Add("when.now", $"is required, and is a full date and time with a zone, such as 2026-12-09T10:00:00Z, from {EarliestNow:yyyy-MM-dd} to {LatestNow:yyyy-MM-dd}.");
         }
 
         const string Why = "a schedule event sweeps the entries the case gives and takes none of its own";
