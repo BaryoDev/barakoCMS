@@ -321,6 +321,46 @@ public class TenantImportCheckTests : IAsyncLifetime
         plan.GetProperty("hostCoreVersion").GetString().Should().NotBeNullOrEmpty();
     }
 
+    /// <summary>
+    /// The plan moved out of the route into <c>TenantImportPlans</c>, which a start and every run of a job use too. The same
+    /// archive gives the same plan through both, and the plan carries the SHA-256 of the manifest and the length of the file
+    /// that a job keeps to know it is the same file later.
+    /// </summary>
+    [Fact]
+    public async Task TenantImportPlans_gives_the_same_plan_as_check_did()
+    {
+        var t = await TemplateAsync();
+        var free = Variant(t);
+        var path = Path.Combine(ImportDir, free.File);
+        var routed = JsonNode.Parse((await PlanAsync(free.Handle, free.File)).GetRawText())!;
+
+        var planned = await TenantImportPlans.PlanAsync(
+            path, free.Handle, TenantImportHandleState.Free, TenantExportOptions.From(Config), Host.Services.GetRequiredService<TenantDocumentWalker>(), Ct);
+
+        routed["willImport"]!.AsArray().Should().NotBeEmpty("a plan with nothing in it would equal any other");
+        JsonNode.DeepEquals(JsonSerializer.SerializeToNode(planned.Plan, new JsonSerializerOptions(JsonSerializerDefaults.Web)), routed)
+            .Should().BeTrue("the route answers the plan the shared type builds");
+        planned.Accepted.Should().BeTrue();
+        var manifest = ReadZip(path).Single(e => e.Name == "manifest.json").Data;
+        planned.ManifestSha256.Should().Be(Convert.ToHexStringLower(SHA256.HashData(manifest)), "the hash is of the manifest's bytes as they are in the archive");
+        planned.ArchiveBytes.Should().Be(new FileInfo(path).Length).And.BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task A_plan_of_a_file_that_is_no_archive_is_refused_and_carries_no_manifest_hash()
+    {
+        var file = $"junk-{Guid.NewGuid():N}.zip";
+        var path = Path.Combine(ImportDir, file);
+        await File.WriteAllBytesAsync(path, "this is not a zip"u8.ToArray(), Ct);
+
+        var planned = await TenantImportPlans.PlanAsync(
+            path, NewHandle(), TenantImportHandleState.Free, TenantExportOptions.From(Config), Host.Services.GetRequiredService<TenantDocumentWalker>(), Ct);
+
+        planned.Plan.Refusals.Should().Equal(TenantImportArchive.NotAZip);
+        planned.Accepted.Should().BeFalse();
+        planned.ManifestSha256.Should().BeNull();
+    }
+
     [Fact]
     public async Task A_check_writes_nothing()
     {

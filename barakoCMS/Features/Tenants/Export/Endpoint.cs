@@ -30,6 +30,7 @@ namespace barakoCMS.Features.Tenants.Export;
 internal sealed class Endpoint(
     IQuerySession session,
     IDocumentSession writes,
+    IDocumentStore store,
     IServiceProvider services) : Endpoint<Request>
 {
     public override void Configure()
@@ -50,6 +51,13 @@ internal sealed class Endpoint(
         if (await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == handle, ct) is not { Status: not TenantStatus.Erased } tenant)
         {
             await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        // A handle whose newest import is running, failed or cancelled holds part of an archive, which this would hand out as the tenant.
+        if (await barakoCMS.Features.Tenants.Imports.TenantImportJobs.BlocksServingAsync(store, tenant.Slug, ct))
+        {
+            ThrowError(barakoCMS.Features.Tenants.Imports.TenantImportJobs.NotCompletedMessage, 409);
             return;
         }
 

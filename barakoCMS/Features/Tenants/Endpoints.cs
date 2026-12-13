@@ -342,12 +342,14 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
 {
     private readonly IDocumentSession _session;
     private readonly ITenantDomainSource _domains;
+    private readonly IDocumentStore _store;
     private readonly IConfiguration _configuration;
 
-    public CreateTenantEndpoint(IDocumentSession session, ITenantDomainSource domains, IConfiguration configuration)
+    public CreateTenantEndpoint(IDocumentSession session, ITenantDomainSource domains, IDocumentStore store, IConfiguration configuration)
     {
         _session = session;
         _domains = domains;
+        _store = store;
         _configuration = configuration;
     }
 
@@ -401,6 +403,14 @@ internal class CreateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         if (req.Submission?.NameRefusal(_configuration, new TenantSubmissionPolicy()) is { } unknownLimit)
         { AddError(r => r.Submission, unknownLimit); }
         ThrowIfAnyErrors();
+
+        // A handle that exists or is being erased is a 400 whether or not its lock is held. The lock is taken only for a free
+        // or erased handle and held until the save, with the row read again under it: a tombstone is replaced by a row
+        // with its id, which is an overwrite and not a slug violation, so a create and an import claim could both pass.
+        await FindTombstoneAsync(handle, ct);
+        await using var guard = await Erase.TenantWriteGuard.TakeForNewAsync(_store, handle, ct);
+        if (guard.Refusal is { } held)
+        { ThrowError(held.Message!, held.Status); }
 
         var tombstone = await FindTombstoneAsync(handle, ct);
         if (req.SignUpRoleId is { } signUpRole && await TenantSignUpRole.RefusalAsync(_session, signUpRole, handle, ct) is { } refusal)
@@ -497,6 +507,8 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
             ThrowError(refused.Message, refused.Status);
         }
 
+        await RefuseActivationOfAnUnfinishedImportAsync(tenant, req, ct);
+
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
             if (!reach.IsGlobal) { await Send.ForbiddenAsync(ct); return; }
@@ -546,6 +558,20 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         _domains.Invalidate();
         var facts = await TenantListFacts.ForAsync(_session, TenantPartitions.Enforced(_configuration), [tenant.Slug], ct);
         await Send.OkAsync(TenantResponse.From(tenant, (await TenantDomainClaims.ForAsync(_session, [tenant.Slug], ct))[tenant.Slug], facts), ct);
+    }
+
+    /// <summary>
+    /// A handle whose newest import did not complete holds part of an archive and has no administrator, so a switch to
+    /// Active is a 409 until the tenant is erased. A request that leaves an Active tenant active is not a switch.
+    /// </summary>
+    private async Task RefuseActivationOfAnUnfinishedImportAsync(Tenant tenant, TenantWriteRequest req, CancellationToken ct)
+    {
+        if (tenant.Status != TenantStatus.Active
+            && TenantWriteRequestValidator.Requested(req, tenant.Status) == TenantStatus.Active
+            && await Imports.TenantImportJobs.BlocksServingAsync(_store, tenant.Slug, ct))
+        {
+            ThrowError(Imports.TenantImportJobs.NotCompletedMessage, 409);
+        }
     }
 
     /// <summary>The domains a write asks for, normalised, or null when it sends none. A bad one is a validation error.</summary>

@@ -74,51 +74,13 @@ internal sealed class Endpoint(
             return;
         }
 
-        var response = await PlanAsync(path, access.Handle, ct);
+        var state = await TenantImportAccess.StateOfAsync(session, access.Handle, ct);
+        var response = (await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct)).Plan;
         await RecordAsync(access, req.File, response, ct);
         logger.LogInformation(
             "Tenant import check of {Handle} from {File}: {Refusals} refusals, can import {CanImport}.",
             access.Handle, req.File, response.Refusals.Count, response.CanImport);
         await Send.OkAsync(response, ct);
-    }
-
-    private async Task<Response> PlanAsync(string path, string handle, CancellationToken ct)
-    {
-        var limits = TenantExportOptions.From(configuration);
-        var state = await TenantImportAccess.StateOfAsync(session, handle, ct);
-        var version = barakoCMS.Features.Monitoring.Meta.Endpoint.ReadVersion();
-        TenantImportArchiveRead read;
-        try
-        {
-            // An empty file is no zip, and a named pipe reports no length: neither is opened, since opening a pipe waits for a writer.
-            if (new FileInfo(path).Length == 0)
-            {
-                return TenantImportPlanner.Unreadable([TenantImportArchive.NotAZip], state, version);
-            }
-
-            // The read is synchronous and can take seconds for a large archive, so it does not hold the request's thread.
-            read = await Task.Run(() =>
-            {
-                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None);
-                return TenantImportArchive.Read(file, limits.PartMaxBytes, ct);
-            }, ct);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return TenantImportPlanner.Unreadable([TenantImportArchive.Unreadable], state, version);
-        }
-
-        using (read.Manifest)
-        {
-            if (!read.Readable)
-            {
-                return TenantImportPlanner.Unreadable(read.Refusals, state, version);
-            }
-
-            var manifest = TenantImportManifest.Parse(read.Manifest!.RootElement);
-            var host = new TenantImportHost(handle, version, state, walker.Inventory(), limits.MaxBytes);
-            return TenantImportPlanner.Build(manifest, read.Entries, host);
-        }
     }
 
     private async Task RecordAsync(TenantImportAccess.Result access, string file, Response plan, CancellationToken ct)

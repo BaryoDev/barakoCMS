@@ -194,6 +194,20 @@ public class TenantDocumentInventoryTests
     }
 
     [Fact]
+    public void The_record_of_an_import_is_a_per_tenant_source_the_erase_counts_and_an_export_leaves_out()
+    {
+        var inventory = Built.Value.Inventory;
+
+        var source = inventory.Sources.Should().ContainSingle(s => s.DocumentType == typeof(barakoCMS.Features.Tenants.Imports.TenantImportJob),
+            "a job is a document the store lists, so an erase counts and removes it").Which;
+        source.Key.Should().Be(TenantKey.Conjoined, "a job lives in the partition of the handle it imports into");
+        var policy = inventory.ExportPolicyOf(source);
+        policy.Should().NotBeNull("an export refuses a source with no policy");
+        policy!.Mode.Should().Be(TenantExportMode.Exclude, "the record describes the import and holds nothing of the tenant");
+        inventory.SourcesWithoutExportPolicy.Should().NotContain(source.Name);
+    }
+
+    [Fact]
     public void A_source_with_no_export_policy_is_listed_so_the_test_above_would_fail()
     {
         var inventory = Built.Value.Inventory;
