@@ -373,7 +373,7 @@ public class TenantImportGuardTests : IAsyncLifetime
         await using (var edit = Store.LightweightSession())
         {
             var row = await StoredAsync(slug);
-            row.Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTimeOffset.UtcNow };
+            row.Erasure = new TenantErasure { StartedBy = Guid.NewGuid(), CompletedAt = DateTime.UtcNow };
             edit.Store(row);
             await edit.SaveChangesAsync(Ct);
         }
