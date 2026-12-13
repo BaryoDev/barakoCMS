@@ -38,11 +38,12 @@ internal sealed class RateLimitAfterAuthentication
     private readonly RateLimitWindow? _apiKeyQuota;
     private readonly Dictionary<string, NamedRateLimit> _policies;
     private readonly PartitionedRateLimiter<Bucket> _limiter;
-    private readonly TileRuns _tileRuns = new();
+    private readonly TileRuns _tileRuns;
 
     public RateLimitAfterAuthentication(RequestDelegate next, IConfiguration configuration, IHostApplicationLifetime lifetime)
     {
         _next = next;
+        _tileRuns = new TileRuns(TileHostCaps.Read(configuration));
 
         var settings = RateLimitSetup.Read(configuration);
         _apiKeyQuota = settings.ApiKey;

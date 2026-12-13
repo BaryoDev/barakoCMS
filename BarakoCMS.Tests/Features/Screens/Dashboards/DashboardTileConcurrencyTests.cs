@@ -54,19 +54,24 @@ public class DashboardTileConcurrencyTests
     {
         private const string Key = "fetch";
 
-        private readonly RateLimitAfterAuthentication _middleware = new(
-            async context =>
-            {
-                var fetch = (Fetch)context.Items[Key]!;
-                fetch.Entered.SetResult();
-                await fetch.Gate.Task;
-                if (fetch.Throws)
+        private readonly RateLimitAfterAuthentication _middleware;
+
+        public Rig(params (string Key, string Value)[] settings)
+        {
+            _middleware = new RateLimitAfterAuthentication(
+                async context =>
                 {
-                    throw new InvalidOperationException("the fetch failed");
-                }
-            },
-            new ConfigurationBuilder().Build(),
-            Mock.Of<IHostApplicationLifetime>(l => l.ApplicationStopped == CancellationToken.None));
+                    var fetch = (Fetch)context.Items[Key]!;
+                    fetch.Entered.SetResult();
+                    await fetch.Gate.Task;
+                    if (fetch.Throws)
+                    {
+                        throw new InvalidOperationException("the fetch failed");
+                    }
+                },
+                Config(settings),
+                Mock.Of<IHostApplicationLifetime>(l => l.ApplicationStopped == CancellationToken.None));
+        }
 
         /// <summary>Starts a fetch by <paramref name="user"/>. The call returns once the fetch is in the route, waiting, or answered.</summary>
         public Fetch Start(Guid user, bool throws = false)
@@ -89,6 +94,9 @@ public class DashboardTileConcurrencyTests
         public List<Fetch> Start(Guid user, int count) => [.. Enumerable.Range(0, count).Select(_ => Start(user))];
     }
 
+    private static IConfiguration Config(params (string Key, string Value)[] settings) =>
+        new ConfigurationBuilder().AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value)).Build();
+
     private static async Task FinishAsync(Fetch fetch)
     {
         fetch.Gate.TrySetResult();
@@ -110,8 +118,10 @@ public class DashboardTileConcurrencyTests
     {
         RateLimitSetup.ScreenTileUserRunning.Should().Be(UserRuns);
         RateLimitSetup.ScreenTileUserWaiting.Should().Be(UserWaits);
-        RateLimitSetup.ScreenTileHostRunning.Should().Be(HostRuns);
-        RateLimitSetup.ScreenTileHostWaiting.Should().Be(HostWaits);
+        var host = TileHostCaps.Read(Config());
+        host.Running.Should().Be(HostRuns, "a host that sets nothing runs twenty");
+        host.Waiting.Should().Be(HostWaits, "and queues forty");
+        TileHostCaps.Defaults.Should().Be(host);
         RateLimitSetup.ScreenTileBusyRetryAfterSeconds.Should().BeGreaterThan(0);
     }
 
@@ -182,6 +192,84 @@ public class DashboardTileConcurrencyTests
         refused.Context.Response.Headers.RetryAfter.ToString().Should().Be(RateLimitSetup.ScreenTileBusyRetryAfterSeconds.ToString());
 
         await DrainAsync(all);
+    }
+
+    [Fact]
+    public async Task A_host_set_to_four_running_and_one_waiting_refuses_the_next_fetch_with_a_429_at_those_numbers()
+    {
+        var rig = new Rig((TileHostCaps.RunningKey, "4"), (TileHostCaps.WaitingKey, "1"));
+        var running = new List<Fetch>();
+        running.AddRange(rig.Start(Guid.NewGuid(), 2));
+        running.AddRange(rig.Start(Guid.NewGuid(), 2));
+        var waiting = rig.Start(Guid.NewGuid());
+
+        var refused = rig.Start(Guid.NewGuid());
+
+        running.Should().HaveCount(4).And.OnlyContain(f => f.Running, "four run at once, not twenty");
+        waiting.Waiting.Should().BeTrue("one waits");
+        refused.Refused.Should().BeTrue("the second to wait is past the queue of one");
+        refused.Running.Should().BeFalse();
+        refused.Context.Response.Headers.RetryAfter.ToString().Should().Be(RateLimitSetup.ScreenTileBusyRetryAfterSeconds.ToString());
+
+        await FinishAsync(running[0]);
+        await waiting.Entered.Task.WaitAsync(Bound, TestContext.Current.CancellationToken);
+        waiting.Running.Should().BeTrue("a place came back, so the one that waited runs");
+        await DrainAsync(running.Skip(1).Append(waiting));
+    }
+
+    [Fact]
+    public async Task A_host_set_to_no_queue_refuses_a_fetch_past_its_running_places()
+    {
+        var rig = new Rig((TileHostCaps.RunningKey, "4"), (TileHostCaps.WaitingKey, "0"));
+        var running = new List<Fetch>();
+        running.AddRange(rig.Start(Guid.NewGuid(), 4));
+
+        var refused = rig.Start(Guid.NewGuid());
+
+        running.Should().OnlyContain(f => f.Running);
+        refused.Refused.Should().BeTrue("a queue of 0 is no queue");
+
+        await DrainAsync(running);
+    }
+
+    [Fact]
+    public async Task A_host_set_to_more_runs_more_at_once_than_twenty()
+    {
+        var rig = new Rig((TileHostCaps.RunningKey, "24"), (TileHostCaps.WaitingKey, "4"));
+        var running = new List<Fetch>();
+        for (var i = 0; i < 24 / UserRuns; i++)
+        {
+            running.AddRange(rig.Start(Guid.NewGuid(), UserRuns));
+        }
+
+        running.Should().HaveCount(24).And.OnlyContain(f => f.Running, "twenty-four run at once");
+
+        await DrainAsync(running);
+    }
+
+    [Theory]
+    [InlineData("Screens:TileFetches:HostRunning", "0")]
+    [InlineData("Screens:TileFetches:HostRunning", "-1")]
+    [InlineData("Screens:TileFetches:HostRunning", "3")]
+    [InlineData("Screens:TileFetches:HostRunning", "1001")]
+    [InlineData("Screens:TileFetches:HostRunning", "many")]
+    [InlineData("Screens:TileFetches:HostWaiting", "-1")]
+    [InlineData("Screens:TileFetches:HostWaiting", "10001")]
+    [InlineData("Screens:TileFetches:HostWaiting", "2.5")]
+    public void An_invalid_host_number_fails_at_startup_naming_the_setting(string key, string value)
+    {
+        var read = () => TileHostCaps.Read(Config((key, value)));
+        var build = () => new Rig((key, value));
+
+        read.Should().Throw<InvalidOperationException>().WithMessage($"*{key} is*{value}*");
+        build.Should().Throw<InvalidOperationException>("the middleware reads the same settings when the pipeline is built").WithMessage($"*{key}*");
+    }
+
+    [Fact]
+    public void A_host_may_set_running_to_four_and_waiting_to_zero_and_blank_keeps_the_defaults()
+    {
+        TileHostCaps.Read(Config((TileHostCaps.RunningKey, "4"), (TileHostCaps.WaitingKey, "0"))).Should().Be(new TileHostCaps(4, 0));
+        TileHostCaps.Read(Config((TileHostCaps.RunningKey, " "), (TileHostCaps.WaitingKey, ""))).Should().Be(new TileHostCaps(HostRuns, HostWaits));
     }
 
     [Fact]

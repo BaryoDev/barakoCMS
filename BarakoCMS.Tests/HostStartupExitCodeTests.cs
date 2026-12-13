@@ -152,6 +152,20 @@ public class HostStartupExitCodeTests
     }
 
     /// <summary>
+    /// A tile fetch cap below the per-user cap stops the host with exit 1 and names the setting.
+    /// </summary>
+    [Fact]
+    public async Task A_host_with_an_invalid_tile_fetch_cap_exits_1_and_names_the_setting()
+    {
+        var (exitCode, output) = await RunHostAsync(
+            HostAssembly, UnreachableDatabase, ValidJwtKey,
+            new Dictionary<string, string> { ["Screens__TileFetches__HostRunning"] = "2" });
+
+        exitCode.Should().Be(1, $"Output:\n{Truncate(output)}");
+        output.Should().Contain("Screens:TileFetches:HostRunning");
+    }
+
+    /// <summary>
     /// A production host that accepts any Host header exits 1 and names the setting, unless
     /// <c>Security:AllowAnyHost</c> is true. The unreachable database is the second reason a host
     /// stops here, so the allowed case is read by what the output does not say.

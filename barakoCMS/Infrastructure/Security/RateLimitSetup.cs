@@ -240,12 +240,6 @@ internal static class RateLimitSetup
     /// <summary>How many more of one user's tile fetches wait for a place, enough for one dashboard. A fetch past it is a 429.</summary>
     public const int ScreenTileUserWaiting = 12;
 
-    /// <summary>How many tile fetches run at once on the host, for all users together.</summary>
-    public const int ScreenTileHostRunning = 20;
-
-    /// <summary>How many more tile fetches wait for a place on the host. A fetch past it is a 429.</summary>
-    public const int ScreenTileHostWaiting = 40;
-
     /// <summary>The seconds a 429 for a full tile queue says to wait. A queue has no window to report, so it is a short fixed wait.</summary>
     public const int ScreenTileBusyRetryAfterSeconds = 5;
 
