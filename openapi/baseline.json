@@ -3701,6 +3701,39 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesConfigTestCapturedBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "description": "The host of the hook's address. The rest of an address can be its secret, so it is not returned.",
+            "nullable": true,
+            "type": "string"
+          },
+          "preset": {
+            "description": "The preset the step names.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigTestCapturedCreated": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesConfigTestCapturedEmail": {
         "additionalProperties": false,
         "properties": {
@@ -3723,10 +3756,62 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesConfigTestCapturedPublished": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "nullable": true,
+            "type": "string"
+          },
+          "messageType": {
+            "nullable": true,
+            "type": "string"
+          },
+          "topic": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesConfigTestCapturedQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "The saved query's slug.",
+            "type": "string"
+          },
+          "refusal": {
+            "description": "Why it did not run, when it did not.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rows": {
+            "description": "How many rows it returned.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesConfigTestCapturedResult": {
         "additionalProperties": false,
         "description": "What the run would have sent, as the capture kept it. Credentials are masked and long text is cut.",
         "properties": {
+          "builds": {
+            "description": "Builds a BuildHook step left pending. None is fired.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesConfigTestCapturedBuild"
+            },
+            "type": "array"
+          },
+          "created": {
+            "description": "Entries a workflow made, besides the ones the case gave and saved.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesConfigTestCapturedCreated"
+            },
+            "type": "array"
+          },
           "emails": {
             "items": {
               "$ref": "#/components/schemas/BarakoCMSFeaturesConfigTestCapturedEmail"
@@ -3737,6 +3822,20 @@
             "description": "Items beyond the first 20 of each list, which are not listed.",
             "format": "int32",
             "type": "integer"
+          },
+          "published": {
+            "description": "Messages a Publish step stored in the outbox. None is sent.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesConfigTestCapturedPublished"
+            },
+            "type": "array"
+          },
+          "queries": {
+            "description": "The rows each saved query the case names returned in the test tenant.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesConfigTestCapturedQuery"
+            },
+            "type": "array"
           },
           "requests": {
             "items": {
@@ -22679,7 +22778,7 @@
     },
     "/api/config/test": {
       "post": {
-        "description": "404 when Config:Tests:Enabled is off, to a caller past the gate and the rate limit, before the request is bound.\n400 when the document is not one, a section of it or of the tenant's configuration merged with it fails to apply, a\ncase named in only is missing, or more cases would run than a call allows. The case checks run before a run is\nadmitted, so a refused call takes no place and makes no scratch tenant. 403 when the caller lacks run_workflows or the\ncapability a section of the document asks for. 409 when a test run for the tenant, or as many as the deployment\nallows, is going already. 503 when this server cannot promise the run is captured and cleaned. An exception while the\nconfiguration is applied or a case is set up is rethrown after the audit entry of the run is written, so it is\nanswered as on a plan or an apply: 500 from the host's handler, or 400 for a JsonException, which FastEndpoints answers\nitself on every route. A case that fails is a 200 with the failure in the\nanswer, and one that needs something the test tenant lacks is reported not run.\nThe caller is ManageConfig at the gate. In the handler it also needs run_workflows, since the cases run the tenant's\nworkflows, and each section of the document asks for the capability a plan of it asks for.",
+        "description": "404 when Config:Tests:Enabled is off, to a caller past the gate and the rate limit, before the request is bound.\n400 when the document is not one, a section of it or of the tenant's configuration merged with it fails to apply, a\ncase named in only is missing, or more cases would run than a call allows. The case checks run before a run is\nadmitted, so a refused call takes no place and makes no scratch tenant. 400 also when the cases expect the rows of more\nthan 100 saved queries. 403 when the caller lacks run_workflows or the capability a section of the document asks for, or\nlacks manage_queries when a case expects the rows of a saved query. 409 when a test run for the tenant, or as many as the deployment\nallows, is going already. 503 when this server cannot promise the run is captured and cleaned. An exception while the\nconfiguration is applied or a case is set up is rethrown after the audit entry of the run is written, so it is\nanswered as on a plan or an apply: 500 from the host's handler, or 400 for a JsonException, which FastEndpoints answers\nitself on every route. A case that fails is a 200 with the failure in the\nanswer, and one that needs something the test tenant lacks is reported not run.\nThe caller is ManageConfig at the gate. In the handler it also needs run_workflows, since the cases run the tenant's\nworkflows, and each section of the document asks for the capability a plan of it asks for.",
         "operationId": "barakoCMSFeaturesConfigTestEndpoint",
         "requestBody": {
           "content": {
