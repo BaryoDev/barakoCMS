@@ -448,7 +448,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
     [Fact]
     public async Task A_job_left_Running_by_a_run_that_died_is_taken_up_by_the_next_run_of_the_handler_at_its_cursor()
     {
-        // The queue hands a record whose lease ran out to the handler again (JobClaimTests). What is left to show is that the
+        // The queue hands a record whose lease ran out to the handler again. What is left to show is that the
         // handler goes on from the job and not from the record: the job is Running with a cursor in the middle.
         var s = await NewAsync();
         Runner.AfterChunk = n => n == 2 ? throw new InvalidOperationException("killed") : Task.CompletedTask;
