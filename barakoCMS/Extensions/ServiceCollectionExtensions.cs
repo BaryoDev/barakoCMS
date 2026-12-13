@@ -2341,6 +2341,9 @@ public static class ServiceCollectionExtensions
             Log.Warning("{RateLimitWarning}", warning);
         }
 
+        // The tile fetch caps are read here for the same reason, and again when the middleware is built.
+        _ = barakoCMS.Infrastructure.Security.TileHostCaps.Read(configuration);
+
         // The limiter itself is built from the container's IConfiguration when UseRateLimiter
         // resolves it, for the reason given on the job queue above: under WebApplicationFactory a
         // test host's settings arrive after this method has run. In production both reads see the

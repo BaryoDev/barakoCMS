@@ -41,6 +41,7 @@ public sealed class TroubleshootingPageTests
         "RateLimitSetup.cs",
         "RendererAwareDeviceGate.cs",
         "SecretFiles.cs",
+        "TileHostCaps.cs",
     ];
 
     private static string N(int value) => value.ToString(CultureInfo.InvariantCulture);
