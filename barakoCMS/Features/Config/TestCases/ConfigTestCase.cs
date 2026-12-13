@@ -81,7 +81,7 @@ internal sealed class TestCaseWhen
     /// <summary>The name of the transition a <c>transition</c> event makes on <see cref="Entry"/>, as the type declares it.</summary>
     public string? Transition { get; set; }
 
-    /// <summary>The moment a <c>schedule</c> event sweeps as: a date or a date and time, read as UTC when it names no offset.</summary>
+    /// <summary>The moment a <c>schedule</c> event sweeps as: a full date and time with a zone, such as <c>2026-12-09T10:00:00Z</c>, from 2000 to 2100.</summary>
     public string? Now { get; set; }
 }
 

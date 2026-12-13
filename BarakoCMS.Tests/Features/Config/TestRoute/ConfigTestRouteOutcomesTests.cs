@@ -227,7 +227,10 @@ public class ConfigTestRouteOutcomesTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
         var result = CaseOf(body, "other-tenants");
         result.GetProperty("notRun").GetBoolean().Should().BeTrue("the caller's tenant has no such query: " + body);
-        result.GetProperty("captured").GetProperty("queries").GetArrayLength().Should().Be(0);
+        var marker = result.GetProperty("captured").GetProperty("queries").EnumerateArray().Should().ContainSingle(
+            "the only entry is the one that says the query is not in the test tenant, and a copy that ran would have rows and no such text").Subject;
+        (marker.GetProperty("query").GetString(), marker.GetProperty("rows").GetInt32()).Should().Be(("secret-report", 0));
+        marker.GetProperty("refusal").GetString().Should().Contain("not in the test tenant");
         (await host.Callers.InTenantAsync(other, s => s.Query<QueryDefinition>().CountAsync(Ct))).Should().Be(1, "the other tenant keeps its query");
     }
 

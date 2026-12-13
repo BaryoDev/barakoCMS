@@ -140,7 +140,7 @@ internal sealed class ConfigTestEffects
                 continue;
             }
 
-            // Read as the system, since only the rows are counted and the scratch tenant holds nothing but the case's own entries.
+            // Read with no user, so only Public fields pass, since only the rows are counted and the scratch tenant holds nothing but the case's own entries.
             var result = await runner.RunAsync(
                 definition, new QueryRunContext(new Dictionary<string, string>()) { AsActor = false, Timeout = QueryTimeout }, ct);
             Queries[slug] = new QueryOutcome(result.Count, result.Ok ? null : ConfigTestText.Clean(result.Refusal, 200));
