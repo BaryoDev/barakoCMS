@@ -107,6 +107,27 @@ internal static class ScreenLimits
 
     public const int TilesPerDashboard = 12;
 
+    /// <summary>What a module tile's settings are held to, so a source is never handed more than this.</summary>
+    public const int TileSettingEntries = 20;
+    public const int TileSettingKeyLength = 60;
+    public const int TileSettingsBytes = 4096;
+
+    /// <summary>How many sentences a source may give for one tile, and how long each is cut to.</summary>
+    public const int SourceMessagesPerTile = 5;
+    public const int SourceMessageLength = 300;
+
+    /// <summary>The most rows a module tile source may return. A saved query makes at most this many groups too.</summary>
+    public const int TileSourceRows = barakoCMS.Features.Queries.Run.AggregateQuery.MaxGroups;
+
+    /// <summary>
+    /// How many runs of one module tile source, for one tenant, may be going past the source's time limit before that tenant's
+    /// tiles of the source are refused until one ends.
+    /// </summary>
+    public const int TileSourceStraysPerTenant = 4;
+
+    /// <summary>The same for the host, over all tenants, for one source. It is the hard ceiling: what a run leaves behind (a scope, a thread) is the host's.</summary>
+    public const int TileSourceStraysPerHost = 16;
+
     /// <summary>The most rows one tile answers with. A table tile past it is cut and says so, and a chart past it is refused.</summary>
     public const int TileRows = 100;
     public const int ParametersPerDashboard = barakoCMS.Modules.ModuleCatalogue.MaxScreenParameters;
@@ -115,6 +136,9 @@ internal static class ScreenLimits
     /// <summary>
     /// The most JSON a save body's tile or parameter is read from. The largest legal tile (8 series, every text at its
     /// limit and written with escapes) is about half of it, so only a tile no check could take is refused by size.
+    /// The exception is a module tile's settings: 4096 bytes of text written wholly as <c>\u00XX</c> escapes (control
+    /// characters, which no client writes) are 6 times that, so they are refused here, as a tile too large, before the
+    /// settings limit is read. The settings limit is checked on the parsed value and stays the one that counts for text.
     /// </summary>
     public const int BodyItemBytes = 16 * 1024;
 }

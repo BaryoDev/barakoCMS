@@ -9750,7 +9750,7 @@
             "type": "string"
           },
           "query": {
-            "description": "The slug of a saved aggregate query.",
+            "description": "The slug of a saved aggregate query. A tile names this or a Source, not both.",
             "type": "string"
           },
           "series": {
@@ -9760,6 +9760,19 @@
             },
             "nullable": true,
             "type": "array"
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What the source is told: up to 20 entries of text, 4096 bytes in all. Only with a Source.",
+            "nullable": true,
+            "type": "object"
+          },
+          "source": {
+            "description": "The name of a tile source a module added, such as Shop.revenue, in place of Query. The source\nanswers the figures and the tile is drawn as its Kind.",
+            "nullable": true,
+            "type": "string"
           },
           "title": {
             "description": "1 to 60 characters, no control or format characters.",
@@ -9821,6 +9834,19 @@
               "$ref": "#/components/schemas/BarakoCMSFeaturesScreensScreenSeriesResponse"
             },
             "type": "array"
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What the source is told. Given only in the manager's view, and left out when the tile has none.",
+            "nullable": true,
+            "type": "object"
+          },
+          "source": {
+            "description": "The name of the tile source that answers the tile, for a tile a module's source feeds. Given only in the manager's view.",
+            "nullable": true,
+            "type": "string"
           },
           "title": {
             "description": "What the tile is headed.",

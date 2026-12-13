@@ -107,7 +107,8 @@ internal sealed record ScreenViewer(ClaimsPrincipal? Caller, bool MayRunWorkflow
 
 /// <summary>Works out which screens a caller sees and what each one shows them.</summary>
 internal sealed class ScreenReader(
-    IQuerySession session, ISensitivityService sensitivity, IPermissionResolver permissions, TenantContext tenant)
+    IQuerySession session, ISensitivityService sensitivity, IPermissionResolver permissions, TenantContext tenant,
+    ScreenTileSources tileSources)
 {
     /// <summary>The ids of the live roles the caller holds in this tenant, as text, or none when the caller is not a user.</summary>
     public async Task<HashSet<string>> CallerRoleIdsAsync(ClaimsPrincipal caller, CancellationToken ct)
@@ -152,7 +153,7 @@ internal sealed class ScreenReader(
         {
             if (screen.Kind == ScreenKinds.Dashboard)
             {
-                rendered.Add(ScreenDashboardView.Render(screen, rendered.Count, roleNames, queries));
+                rendered.Add(ScreenDashboardView.Render(screen, rendered.Count, roleNames, queries, tileSources));
                 continue;
             }
 
