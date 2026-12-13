@@ -59,6 +59,12 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
         var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
         if (lease is null)
         {
+            // The import's runner holds this lock for the length of a slice, so a write that meets it is told about the import.
+            if (refuseWhileImporting && await Imports.TenantImportJobs.ActiveAsync(store, slug, ct))
+            {
+                return new TenantWriteGuard(null, new(409, Imports.TenantImportJobs.ActiveMessage));
+            }
+
             return new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."), lockHeld: true);
         }
 

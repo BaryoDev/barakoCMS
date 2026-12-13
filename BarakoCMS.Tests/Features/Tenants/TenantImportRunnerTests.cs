@@ -30,7 +30,7 @@ using Xunit;
 namespace BarakoCMS.Tests.Features.Tenants;
 
 /// <summary>
-/// The runner of a tenant import (#897, pass 2a-2). A job is made by <see cref="TenantImportService.CreateAsync"/> from an
+/// The runner of a tenant import (#897). A job is made by <see cref="TenantImportService.CreateAsync"/> from an
 /// archive built in the test, and the runs are driven by calling the runner, with the queue switched off for the job, so
 /// nothing else works on a job while a test reads it. The writer is a test double that inserts the rows it is given and
 /// counts the chunks it saw. Nothing can start an import through a route in this pass.
@@ -90,7 +90,6 @@ public class TenantImportRunnerTests : IAsyncLifetime
         {
             ["Tenants:Import:Directory"] = ImportDir,
             ["Tenants:Export:BatchSize"] = "2",
-            ["Jobs:StorageProbeSeconds"] = "1",
         };
         foreach (var (key, value) in _overrides)
         {
@@ -153,7 +152,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
 
     private sealed record SourceSpec(Type Type, List<List<string>> Parts);
 
-    private sealed record Scenario(string Handle, string File, string Path, Guid JobId, Guid UserId, List<string> RedirectIds);
+    private sealed record Scenario(string Handle, string File, string Path, Guid JobId, Guid UserId, List<string> RedirectIds, List<SourceSpec> Sources);
 
     private static string RedirectLine(string handle, string id, int i, string text = "") =>
         $"{{\"Id\":\"{id}\",\"FromPath\":\"/{handle}/{i}{text}\",\"ToPath\":\"/to\",\"Permanent\":false,\"Note\":null,\"CreatedAt\":\"2026-01-01T00:00:00Z\"}}";
@@ -178,7 +177,8 @@ public class TenantImportRunnerTests : IAsyncLifetime
     /// that go into a part after the manifest has taken its hash, which is how a damaged archive is made.
     /// </summary>
     private string WriteArchive(
-        string handle, IEnumerable<SourceSpec> sources, string file, string? tenantName = null, Func<string, byte[], byte[]>? tamper = null)
+        string handle, IEnumerable<SourceSpec> sources, string file, string? tenantName = null, Func<string, byte[], byte[]>? tamper = null,
+        Func<string, int, int>? declaredRows = null)
     {
         var inventory = Walker.Inventory();
         var entries = new List<(string Path, byte[] Data, byte[] Original)>();
@@ -194,7 +194,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
                 entries.Add((path, tamper?.Invoke(path, original) ?? original, original));
                 parts.Add(new JsonObject
                 {
-                    ["path"] = path, ["rows"] = spec.Parts[i].Count, ["bytes"] = original.Length, ["sha256"] = Sha(original),
+                    ["path"] = path, ["rows"] = declaredRows?.Invoke(path, spec.Parts[i].Count) ?? spec.Parts[i].Count, ["bytes"] = original.Length, ["sha256"] = Sha(original),
                 });
             }
 
@@ -264,20 +264,20 @@ public class TenantImportRunnerTests : IAsyncLifetime
     /// <summary>Builds the archive, plans it and creates the job, the claim included. Nothing is run.</summary>
     private async Task<Scenario> NewAsync(
         Func<string, (List<SourceSpec> Sources, List<string> RedirectIds)>? shape = null, string? tenantName = null,
-        Func<string, byte[], byte[]>? tamper = null, bool enableWorkflows = false)
+        Func<string, byte[], byte[]>? tamper = null, bool enableWorkflows = false, Func<string, int, int>? declaredRows = null)
     {
         var handle = NewHandle();
         _handles.Add(handle);
         var (sources, redirectIds) = (shape ?? DefaultSources)(handle);
         var file = $"{handle}.tenant-export.zip";
-        var path = WriteArchive(handle, sources, file, tenantName, tamper);
+        var path = WriteArchive(handle, sources, file, tenantName, tamper, declaredRows);
         var user = await RequesterAsync(handle);
         var planned = await TenantImportPlans.PlanAsync(
             path, handle, TenantImportHandleState.Free, TenantExportOptions.From(Config), Walker, Ct);
         planned.Accepted.Should().BeTrue(string.Join("; ", planned.Plan.Refusals));
         var created = await Service.CreateAsync(handle, file, enableWorkflows, planned, user, "import-test", Ct);
         created.Kind.Should().Be(TenantImportCreateKind.Created);
-        return new Scenario(handle, file, path, created.Job!.Id, user, redirectIds);
+        return new Scenario(handle, file, path, created.Job!.Id, user, redirectIds, sources);
     }
 
     // ---------------------------------------------------------------- reads
@@ -330,16 +330,6 @@ public class TenantImportRunnerTests : IAsyncLifetime
         }
 
         return await JobAsync(s);
-    }
-
-    private static async Task WaitUntilAsync(Func<Task<bool>> condition, TimeSpan timeout)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        limit.CancelAfter(timeout);
-        while (!await condition())
-        {
-            await Task.Delay(100, limit.Token);
-        }
     }
 
     private static string Fixed(string reason) => TenantImportMessages.Stopped(reason);
@@ -456,8 +446,10 @@ public class TenantImportRunnerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_job_left_Running_with_an_expired_queue_lease_is_picked_up_and_resumes_at_its_cursor()
+    public async Task A_job_left_Running_by_a_run_that_died_is_taken_up_by_the_next_run_of_the_handler_at_its_cursor()
     {
+        // The queue hands a record whose lease ran out to the handler again (JobClaimTests). What is left to show is that the
+        // handler goes on from the job and not from the record: the job is Running with a cursor in the middle.
         var s = await NewAsync();
         Runner.AfterChunk = n => n == 2 ? throw new InvalidOperationException("killed") : Task.CompletedTask;
         var killed = async () => await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
@@ -465,27 +457,16 @@ public class TenantImportRunnerTests : IAsyncLifetime
         Runner.AfterChunk = null;
         var midway = await JobAsync(s);
         midway.State.Should().Be(TenantImportState.Running);
-        midway.Sources.Sum(p => p.Done).Should().BeGreaterThan(0);
+        midway.Sources.Sum(p => p.Done).Should().Be(4, "two chunks of two rows are closed");
+        var handler = new TenantImportCommandHandler(
+            Runner, Service, new ConfigurationBuilder().Build(), NullLogger<TenantImportCommandHandler>.Instance);
 
-        // The queue holds the run as the dead worker left it: Running, with a lease that ran out.
-        await Service.QueueAsync(s.Handle, s.JobId, TimeSpan.FromHours(1), Ct);
-        await using (var session = Store.LightweightSession(s.Handle))
-        {
-            var record = await session.Query<barakoCMS.Models.JobRecord>()
-                .FirstAsync(r => r.CommandType.Contains("TenantImportCommand") && r.CommandJson.Contains(s.JobId.ToString()), Ct);
-            record.State = barakoCMS.Models.JobState.Running;
-            record.AttemptCount = 1;
-            record.ExecuteAfter = DateTime.UtcNow.AddMinutes(-2);
-            record.DequeueAfter = DateTime.UtcNow.AddMinutes(-2);
-            session.Store(record);
-            await session.SaveChangesAsync(Ct);
-        }
+        await handler.ExecuteAsync(new TenantImportCommand { TenantId = s.Handle, JobId = s.JobId }, Ct);
 
-        FastEndpointsResolver.ClaimJobQueues(Host.Services);
-        await WaitUntilAsync(async () => (await JobAsync(s)).State == TenantImportState.Completed, TimeSpan.FromSeconds(60));
-
+        (await JobAsync(s)).State.Should().Be(TenantImportState.Completed);
         (await RowsAsync<UrlRedirect>(s.Handle)).Should().Be(7);
         (await RowsAsync<BlockPreset>(s.Handle)).Should().Be(2);
+        _writer.Ids.Should().HaveCount(9, "the chunks that closed before the death were not written again");
         (await AuditAsync(s.Handle, TenantImportRunner.CompletedAction)).Should().Be(1);
     }
 
@@ -708,7 +689,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
         // Changed manifest: the same length as far as the job knows, so only the hash tells.
         var manifest = await NewAsync(tenantName: "Name one");
         await MidwayAsync(manifest);
-        WriteArchive(manifest.Handle, DefaultSourcesWithIds(manifest), manifest.File, "Name two");
+        WriteArchive(manifest.Handle, manifest.Sources, manifest.File, "Name two");
         await WriteJobAsync(manifest, j => j.ArchiveBytes = new FileInfo(manifest.Path).Length);
         await StopsBeforeAnotherChunkAsync(manifest, TenantImportMessages.Changed);
 
@@ -725,14 +706,6 @@ public class TenantImportRunnerTests : IAsyncLifetime
         await StopsBeforeAnotherChunkAsync(missing, TenantImportMessages.FileGone);
     }
 
-    /// <summary>The archive of the scenario again: the same rows, so a rewritten file differs only where the test changes it.</summary>
-    private List<SourceSpec> DefaultSourcesWithIds(Scenario s)
-    {
-        var (sources, _) = DefaultSources(s.Handle);
-        var redirects = s.RedirectIds.Select((id, i) => RedirectLine(s.Handle, id, i)).ToList();
-        return [sources[0], new SourceSpec(typeof(UrlRedirect), [redirects[..3], redirects[3..6], redirects[6..]])];
-    }
-
     /// <summary>Runs one chunk and leaves the job Running with a cursor in the middle of the archive.</summary>
     private async Task MidwayAsync(Scenario s)
     {
@@ -743,7 +716,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
         (await JobAsync(s)).Sources.Sum(p => p.Done).Should().BeGreaterThan(0);
     }
 
-    private async Task StopsBeforeAnotherChunkAsync(Scenario s, string reason)
+    private async Task StopsBeforeAnotherChunkAsync(Scenario s, string reason, TenantStatus handle = TenantStatus.Suspended)
     {
         var seen = _writer.Ids.Count;
         var done = (await JobAsync(s)).Sources.Sum(p => p.Done);
@@ -756,7 +729,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
         job.Message.Should().Be(Fixed(reason));
         job.Sources.Sum(p => p.Done).Should().Be(done);
         _writer.Ids.Should().HaveCount(seen, "no line was handed to the writer after the file changed");
-        (await TenantOfAsync(s.Handle)).Status.Should().Be(TenantStatus.Suspended);
+        (await TenantOfAsync(s.Handle)).Status.Should().Be(handle);
     }
 
     [Fact]
@@ -818,7 +791,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_chunk_at_the_row_and_byte_bound_commits_inside_the_lease_with_default_settings()
+    public async Task A_chunk_ends_at_the_byte_bound_before_the_row_bound()
     {
         With("Tenants:Export:BatchSize", "500");
         With("Tenants:Export:PartMaxBytes", "16384");
@@ -830,7 +803,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
             return ([new SourceSpec(typeof(UrlRedirect), [lines])], ids);
         });
 
-        var job = await RunToEndAsync(s, TimeSpan.FromSeconds(Math.Max(1, barakoCMS.Infrastructure.Jobs.JobOptions.DefaultLeaseSeconds / 2)));
+        var job = await RunToEndAsync(s);
 
         job.State.Should().Be(TenantImportState.Completed, job.Message);
         _writer.ChunkSizes.Should().Equal(3, 3);
@@ -906,7 +879,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
         var active = await NewAsync();
         await MidwayAsync(active);
         await ChangeTenantAsync(active, t => t.Status = TenantStatus.Active);
-        await StopsBeforeAnotherChunkAsync(active, TenantImportMessages.TenantChanged);
+        await StopsBeforeAnotherChunkAsync(active, TenantImportMessages.TenantChanged, TenantStatus.Active);
 
         var replaced = await NewAsync();
         await MidwayAsync(replaced);
@@ -1093,6 +1066,264 @@ public class TenantImportRunnerTests : IAsyncLifetime
         var stored = await TenantOfAsync(s.Handle);
         stored.Name.Should().Be("Renamed during the import");
         stored.Status.Should().Be(TenantStatus.Active, "the save started from the row the job activated and not from the copy loaded before it");
+    }
+
+    // ---------------------------------------------------------------- the cost of a part
+
+    [Fact]
+    public async Task A_part_is_read_from_its_start_once_per_run_and_a_resumed_run_skips_its_prefix_once()
+    {
+        // One part of six rows and a chunk of two: three chunks.
+        (List<SourceSpec>, List<string>) OnePart(string h)
+        {
+            var ids = Enumerable.Range(0, 6).Select(_ => Guid.NewGuid().ToString()).ToList();
+            return ([new SourceSpec(typeof(UrlRedirect), [ids.Select((id, i) => RedirectLine(h, id, i)).ToList()])], ids);
+        }
+
+        var whole = await NewAsync(OnePart);
+        var opened = new List<long>();
+        Runner.AfterPartOpen = skipped => opened.Add(skipped);
+
+        (await RunToEndAsync(whole)).State.Should().Be(TenantImportState.Completed);
+
+        opened.Should().Equal([0L], "three chunks of one part in one run open the part once, so its bytes are hashed once");
+
+        var killed = await NewAsync(OnePart);
+        opened.Clear();
+        Runner.AfterChunk = n => n == 2 ? throw new InvalidOperationException("killed") : Task.CompletedTask;
+        var run = async () => await Runner.RunAsync(killed.Handle, killed.JobId, TimeSpan.FromMinutes(5), Ct);
+        await run.Should().ThrowAsync<TenantImportRetryException>();
+        Runner.AfterChunk = null;
+
+        (await RunToEndAsync(killed)).State.Should().Be(TenantImportState.Completed);
+
+        opened.Should().Equal([0L, 4L], "the run after the death reads the four rows before the cursor once, to hash them, and then goes on");
+    }
+
+    // ---------------------------------------------------------------- what closes a part
+
+    [Fact]
+    public async Task A_part_changed_after_the_verify_phase_fails_the_job_when_the_part_closes_and_leaves_the_handle_suspended()
+    {
+        var s = await NewAsync();
+        await MidwayAsync(s);
+
+        // The same length and the same manifest, one byte of the last part changed: only reading the part again shows it.
+        WriteArchive(s.Handle, s.Sources, s.File, tamper: (path, data) => path.EndsWith("part-0003.ndjson", StringComparison.Ordinal)
+            ? Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("\"/to\"", "\"/tp\""))
+            : data);
+        await WriteJobAsync(s, j => j.ArchiveBytes = new FileInfo(s.Path).Length);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(Fixed(TenantImportMessages.Changed));
+        job.Phase.Should().Be(TenantImportPhase.Write);
+        (await RowsAsync<UrlRedirect>(s.Handle)).Should().Be(6, "the part that closed wrong rolled back with its chunk");
+        (await TenantOfAsync(s.Handle)).Status.Should().Be(TenantStatus.Suspended);
+        (await AuditAsync(s.Handle, TenantImportRunner.CompletedAction)).Should().Be(0);
+        (await AuditAsync(s.Handle, TenantImportRunner.FailedAction)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_manifest_that_states_a_part_with_the_wrong_number_of_rows_and_the_right_hash_fails_the_job_in_the_verify_phase()
+    {
+        // The rows of the source still add up (2 + 4 + 1), so the plan accepts it. Only reading the parts shows it.
+        var s = await NewAsync(declaredRows: (path, actual) =>
+            path.EndsWith("part-0001.ndjson", StringComparison.Ordinal) && actual == 3 ? 2
+            : path.EndsWith("part-0002.ndjson", StringComparison.Ordinal) && actual == 3 ? 4
+            : actual);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(Fixed(TenantImportMessages.Changed));
+        job.Phase.Should().Be(TenantImportPhase.Verify);
+        job.Sources.Sum(p => p.Done).Should().Be(0);
+        _writer.Ids.Should().BeEmpty();
+    }
+
+    // ---------------------------------------------------------------- the queue, after a failed run
+
+    [Fact]
+    public async Task Queueing_another_run_clears_the_count_of_failed_runs_in_the_same_save()
+    {
+        var s = await NewAsync();
+        await WriteJobAsync(s, j => j.FailedRuns = 3);
+
+        await Service.QueueAsync(s.Handle, s.JobId, delay: null, Ct);
+
+        (await JobAsync(s)).FailedRuns.Should().Be(0, "the queue counts attempts of the run it holds, and this starts a new one");
+        (await QueuedRunsAsync(s.Handle, s.JobId)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_queue_write_that_meets_another_write_of_the_job_is_read_again_and_one_that_meets_a_cancel_queues_nothing()
+    {
+        var written = await NewAsync();
+        await WriteJobAsync(written, j => j.FailedRuns = 2);
+        var calls = 0;
+        Service.BeforeQueueWrite = async () =>
+        {
+            if (++calls == 1)
+            {
+                await WriteJobAsync(written, j => j.Message = "written between the read and the save");
+            }
+        };
+
+        await Service.QueueAsync(written.Handle, written.JobId, delay: null, Ct);
+
+        calls.Should().Be(2, "the refused save was tried once more");
+        var job = await JobAsync(written);
+        job.FailedRuns.Should().Be(0);
+        job.Message.Should().Be("written between the read and the save", "the other write is kept");
+        (await QueuedRunsAsync(written.Handle, written.JobId)).Should().Be(1, "the refused attempt left no record behind");
+
+        var cancelled = await NewAsync();
+        await WriteJobAsync(cancelled, j => j.FailedRuns = 2);
+        Service.BeforeQueueWrite = () => WriteJobAsync(cancelled, j => j.State = TenantImportState.Cancelled);
+
+        await Service.QueueAsync(cancelled.Handle, cancelled.JobId, delay: null, Ct);
+
+        (await JobAsync(cancelled)).State.Should().Be(TenantImportState.Cancelled);
+        (await QueuedRunsAsync(cancelled.Handle, cancelled.JobId)).Should().Be(0);
+    }
+
+    // ---------------------------------------------------------------- the end of a run
+
+    [Fact]
+    public async Task A_tenant_row_that_is_gone_fails_the_job_and_is_not_retried()
+    {
+        var s = await NewAsync();
+        await using (var session = Store.LightweightSession())
+        {
+            session.DeleteWhere<Tenant>(t => t.Slug == s.Handle);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var more = await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+
+        more.Should().BeFalse();
+        var job = await JobAsync(s);
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(Fixed(TenantImportMessages.TenantGone));
+    }
+
+    [Fact]
+    public async Task A_cancel_or_a_changed_tenant_between_the_last_chunk_and_the_activation_leaves_the_handle_as_it_is()
+    {
+        var beforeLoad = await NewAsync();
+        Runner.BeforeActivate = () => WriteJobAsync(beforeLoad, j => j.State = TenantImportState.Cancelled);
+        (await Runner.RunAsync(beforeLoad.Handle, beforeLoad.JobId, TimeSpan.FromMinutes(5), Ct)).Should().BeFalse();
+        await NothingActivatedAsync(beforeLoad, TenantImportState.Cancelled, TenantStatus.Suspended);
+
+        // A cancel that lands after the activation was staged: the save is refused, and the job read again is Cancelled.
+        var beforeSave = await NewAsync();
+        Runner.BeforeActivate = null;
+        Runner.BeforeActivateSave = () => WriteJobAsync(beforeSave, j => j.State = TenantImportState.Cancelled);
+        (await Runner.RunAsync(beforeSave.Handle, beforeSave.JobId, TimeSpan.FromMinutes(5), Ct)).Should().BeFalse();
+        await NothingActivatedAsync(beforeSave, TenantImportState.Cancelled, TenantStatus.Suspended);
+
+        var changed = await NewAsync();
+        Runner.BeforeActivateSave = null;
+        Runner.BeforeActivate = () => ChangeTenantAsync(changed, t => t.Status = TenantStatus.Active);
+        (await Runner.RunAsync(changed.Handle, changed.JobId, TimeSpan.FromMinutes(5), Ct)).Should().BeFalse();
+        await NothingActivatedAsync(changed, TenantImportState.Failed, TenantStatus.Active);
+        (await JobAsync(changed)).Message.Should().Be(Fixed(TenantImportMessages.TenantChanged));
+    }
+
+    private async Task NothingActivatedAsync(Scenario s, TenantImportState state, TenantStatus tenant)
+    {
+        (await JobAsync(s)).State.Should().Be(state);
+        (await TenantOfAsync(s.Handle)).Status.Should().Be(tenant);
+        (await AuditAsync(s.Handle, TenantImportRunner.CompletedAction)).Should().Be(0);
+        await using var session = Store.QuerySession();
+        (await session.Query<Membership>().CountAsync(m => m.TenantSlug == s.Handle, Ct)).Should().Be(0, "nobody is made administrator of a handle that did not go live");
+    }
+
+    [Fact]
+    public async Task A_write_to_the_job_during_the_activation_is_read_again_once_and_then_fails_with_a_fixed_sentence()
+    {
+        var once = await NewAsync();
+        var calls = 0;
+        Runner.BeforeActivateSave = async () =>
+        {
+            if (++calls == 1)
+            {
+                await WriteJobAsync(once, j => j.Message = "written during the activation");
+            }
+        };
+
+        (await RunToEndAsync(once)).State.Should().Be(TenantImportState.Completed);
+        (await TenantOfAsync(once.Handle)).Status.Should().Be(TenantStatus.Active);
+        (await AuditAsync(once.Handle, TenantImportRunner.CompletedAction)).Should().Be(1);
+
+        var always = await NewAsync();
+        Runner.BeforeActivateSave = () => WriteJobAsync(always, j => j.Message = $"written {Guid.NewGuid()}");
+
+        var job = await RunToEndAsync(always);
+
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(Fixed(TenantImportMessages.Conflict));
+        await using var session = Store.QuerySession();
+        (await session.Query<Membership>().CountAsync(m => m.TenantSlug == always.Handle, Ct)).Should().Be(0);
+        (await TenantOfAsync(always.Handle)).Status.Should().Be(TenantStatus.Suspended);
+    }
+
+    [Fact]
+    public async Task A_finished_import_whose_activation_failed_is_activated_by_the_next_run_although_the_file_is_gone()
+    {
+        var s = await NewAsync();
+        Runner.BeforeActivate = () => throw new InvalidOperationException("dies at the activation");
+        var run = async () => await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+        await run.Should().ThrowAsync<TenantImportRetryException>();
+        Runner.BeforeActivate = null;
+        (await JobAsync(s)).Phase.Should().Be(TenantImportPhase.Activate);
+        File.Delete(s.Path);
+        _writer.Available = false;
+
+        var more = await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+
+        more.Should().BeFalse();
+        (await JobAsync(s)).State.Should().Be(TenantImportState.Completed, "the activation reads nothing from the archive");
+        (await TenantOfAsync(s.Handle)).Status.Should().Be(TenantStatus.Active);
+    }
+
+    [Fact]
+    public async Task A_requester_who_was_removed_from_the_handle_comes_back_as_its_only_administrator()
+    {
+        var s = await NewAsync();
+        var otherRole = Guid.NewGuid();
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(new Membership
+            {
+                Id = Guid.NewGuid(), UserId = s.UserId, TenantSlug = s.Handle, Status = MembershipStatus.Removed, RoleIds = [otherRole],
+            });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+
+        await using var read = Store.QuerySession();
+        var members = await read.Query<Membership>().Where(m => m.TenantSlug == s.Handle).ToListAsync(Ct);
+        members.Should().ContainSingle();
+        members[0].Status.Should().Be(MembershipStatus.Active);
+        members[0].RoleIds.Should().Equal(SystemRoles.AdminRoleId);
+    }
+
+    [Fact]
+    public async Task A_write_that_meets_the_lock_of_a_running_import_is_told_about_the_import_and_not_about_an_erase()
+    {
+        var s = await NewAsync();
+        await using var held = await TenantWriteGuard.TakeForImportAsync(Store, s.Handle, Ct);
+        held.Refusal.Should().BeNull();
+
+        await using var writer = await TenantWriteGuard.TakeAsync(Store, s.Handle, Ct);
+
+        writer.Refusal.Should().NotBeNull();
+        writer.Refusal!.Status.Should().Be(409);
+        writer.Refusal.Message.Should().Be(TenantImportJobs.ActiveMessage);
     }
 
     // ---------------------------------------------------------------- doubles

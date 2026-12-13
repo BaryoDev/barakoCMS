@@ -16,6 +16,11 @@ internal sealed partial class TenantImportRunner
     {
         for (var attempt = 0; ; attempt++)
         {
+            if (BeforeActivate is { } before)
+            {
+                await before();
+            }
+
             await using var session = store.LightweightSession(TenantScopes.TenantIdFor(run.Slug));
             var job = await session.LoadAsync<TenantImportJob>(run.Job.Id, ct);
             if (job is not { State: TenantImportState.Running })
@@ -46,6 +51,11 @@ internal sealed partial class TenantImportRunner
             await RecordAsync(session, job, CompletedAction, ct);
             try
             {
+                if (BeforeActivateSave is { } hook)
+                {
+                    await hook();
+                }
+
                 await session.SaveChangesAsync(ct);
                 break;
             }

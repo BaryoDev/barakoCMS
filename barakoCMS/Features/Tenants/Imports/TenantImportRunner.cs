@@ -48,11 +48,20 @@ internal sealed partial class TenantImportRunner(
     public const string FailedAction = "tenant.import.failed";
     public const string AuditTarget = "TenantImport";
 
-    /// <summary>Tests only: runs after a chunk is committed, with how many this run has committed. What it throws ends the run there, as a crash would.</summary>
+    /// <summary>Tests only: runs after a chunk is committed, with how many chunks this run has committed (a verified part is not one). What it throws ends the run there, as a crash would.</summary>
     internal Func<int, Task>? AfterChunk { get; set; }
 
     /// <summary>Tests only: runs after a chunk is staged and the job is stored, and before the save, so a test can write the job in that window.</summary>
     internal Func<Task>? BeforeChunkSave { get; set; }
+
+    /// <summary>Tests only: runs when a chunk of a part starts reading, with the rows it had to skip to reach the cursor. A part read once per run skips nothing after its first chunk.</summary>
+    internal Action<long>? AfterPartOpen { get; set; }
+
+    /// <summary>Tests only: runs in each attempt of the activation before the job is read, so a test can write the job or the tenant there.</summary>
+    internal Func<Task>? BeforeActivate { get; set; }
+
+    /// <summary>Tests only: runs after the activation is staged and before it is saved, so a test can write the job in that window.</summary>
+    internal Func<Task>? BeforeActivateSave { get; set; }
 
     /// <summary>The advisory lock key of a job's run. Two runs of one job cannot hold it together.</summary>
     internal static long LockKey(Guid jobId) =>
@@ -123,13 +132,16 @@ internal sealed partial class TenantImportRunner(
 
     private async Task<bool> RunLockedAsync(Run run, CancellationToken ct)
     {
-        if (!writer.Available)
+        // A finished import only has the activation left, which reads nothing from the archive and writes no row. A deleted
+        // file, a retired writer or an unset folder must not fail it now.
+        var activateOnly = run.Job.Phase == TenantImportPhase.Activate;
+        if (!activateOnly && !writer.Available)
         {
             throw new TenantImportStopException(TenantImportMessages.NotAvailable);
         }
 
         var options = TenantImportOptions.From(configuration);
-        if (!options.Configured)
+        if (!activateOnly && !options.Configured)
         {
             throw new TenantImportStopException(TenantImportMessages.NotConfigured);
         }
@@ -143,7 +155,11 @@ internal sealed partial class TenantImportRunner(
 
         await CheckTenantAsync(run, ct);
         await CheckRequesterAsync(run, ct);
-        await OpenArchiveAsync(run, options, ct);
+        if (!activateOnly)
+        {
+            await OpenArchiveAsync(run, options, ct);
+        }
+
         if (run.Job.State == TenantImportState.Queued)
         {
             run.Job = await UpdateAsync(run.Slug, run.Job.Id, (_, j) => { j.State = TenantImportState.Running; return Task.CompletedTask; }, ct);
@@ -217,8 +233,9 @@ internal sealed partial class TenantImportRunner(
         }
 
         run.Limits = TenantExportOptions.From(configuration);
-        var read = await Task.Run(() => TenantImportArchive.Read(stream, run.Limits.PartMaxBytes, ct), ct);
+        var (read, zip) = await Task.Run(() => TenantImportArchive.ReadOpen(stream, run.Limits.PartMaxBytes, ct), ct);
         run.Own(read.Manifest);
+        run.Own(zip);
         if (!read.Readable)
         {
             throw new TenantImportStopException(TenantImportMessages.NotAccepted);
@@ -238,16 +255,7 @@ internal sealed partial class TenantImportRunner(
         run.Manifest = planned.Manifest;
         run.Inventory = walker.Inventory();
         ResolveSources(run);
-        try
-        {
-            run.Zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
-        }
-        catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException)
-        {
-            throw new TenantImportStopException(TenantImportMessages.Changed);
-        }
-
-        run.Own(run.Zip);
+        run.Zip = zip!;
     }
 
     /// <summary>
@@ -451,6 +459,9 @@ internal sealed partial class TenantImportRunner(
         /// <summary>Units of work this run has finished: a verified part or a committed chunk.</summary>
         public int Units { get; set; }
 
+        /// <summary>Chunks this run has committed.</summary>
+        public int Chunks { get; set; }
+
         public TenantExportOptions Limits { get; set; } = null!;
 
         public TenantImportManifest? Manifest { get; set; }
@@ -458,6 +469,16 @@ internal sealed partial class TenantImportRunner(
         public TenantDocumentInventory? Inventory { get; set; }
 
         public ZipArchive Zip { get; set; } = null!;
+
+        /// <summary>The part the last chunk of this run was reading, with the source and part it belongs to. Kept so the next chunk does not read the part from its start again.</summary>
+        public (string Source, int Part, TenantImportPartReader Reader)? OpenPart { get; set; }
+
+        /// <summary>Closes the kept part reader, so the next chunk opens the part again from the stored cursor.</summary>
+        public void DropPart()
+        {
+            OpenPart?.Reader.Dispose();
+            OpenPart = null;
+        }
 
         /// <summary>This host's source and decision, and the manifest's list of parts, for each source of the job.</summary>
         public Dictionary<string, (TenantRowSource Source, TenantImportPolicy Policy, TenantImportManifest.Source Listed)> Resolved { get; } =
@@ -476,6 +497,7 @@ internal sealed partial class TenantImportRunner(
 
         public void Dispose()
         {
+            DropPart();
             for (var i = _owned.Count - 1; i >= 0; i--)
             {
                 _owned[i].Dispose();

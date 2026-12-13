@@ -75,22 +75,47 @@ internal static class TenantImportArchive
     /// <param name="ct">Checked every few thousand headers and names. A cancelled read throws <see cref="OperationCanceledException"/>.</param>
     public static TenantImportArchiveRead Read(Stream file, long manifestLimit, CancellationToken ct = default)
     {
+        var (read, zip) = ReadOpen(file, manifestLimit, ct);
+        zip?.Dispose();
+        return read;
+    }
+
+    /// <summary>
+    /// <see cref="Read"/> that hands back the zip it parsed, so a caller that goes on to read entries does not parse the
+    /// directory a second time. The zip is null when the archive was refused, and the caller disposes it otherwise.
+    /// </summary>
+    public static (TenantImportArchiveRead Read, ZipArchive? Zip) ReadOpen(Stream file, long manifestLimit, CancellationToken ct = default)
+    {
+        ZipArchive? zip = null;
         try
         {
             var (directory, problem) = Locate(file);
             problem ??= directory is { } found ? CheckDirectory(file, found, ct) : NotAZip;
             if (problem is not null)
             {
-                return TenantImportArchiveRead.Refuse(problem);
+                return (TenantImportArchiveRead.Refuse(problem), null);
             }
 
-            using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
+            zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
             var names = ReadNames(zip, ct, out problem);
-            return problem is not null ? TenantImportArchiveRead.Refuse(problem) : ReadManifest(zip, names, manifestLimit);
+            var read = problem is not null ? TenantImportArchiveRead.Refuse(problem) : ReadManifest(zip, names, manifestLimit);
+            if (!read.Readable)
+            {
+                zip.Dispose();
+                return (read, null);
+            }
+
+            return (read, zip);
         }
         catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException or ArgumentException or OverflowException or UnauthorizedAccessException)
         {
-            return TenantImportArchiveRead.Refuse(Unreadable);
+            zip?.Dispose();
+            return (TenantImportArchiveRead.Refuse(Unreadable), null);
+        }
+        catch
+        {
+            zip?.Dispose();
+            throw;
         }
     }
 

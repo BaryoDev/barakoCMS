@@ -1,3 +1,4 @@
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Multitenancy;
 using Marten;
 
@@ -21,9 +22,10 @@ internal sealed partial class TenantImportRunner
 
             run.Job = await WriteChunkAsync(run, next.Name, ct);
             run.Units++;
+            run.Chunks++;
             if (AfterChunk is { } hook)
             {
-                await hook(run.Units);
+                await hook(run.Chunks);
             }
         }
 
@@ -90,8 +92,46 @@ internal sealed partial class TenantImportRunner
     {
         var (source, policy, listed) = run.Resolved[progress.Name];
         var part = listed.Parts[progress.PartsDone];
-        using var reader = TenantImportPartReader.Open(run.Zip, part.Path, part.Bytes!.Value, run.Limits.PartMaxBytes);
+        try
+        {
+            var reader = ReaderFor(run, progress, part);
+            await ReadChunkAsync(run, session, job, progress, (source, policy, part), reader, ct);
+        }
+        catch
+        {
+            // The reader is ahead of what the job holds, so the next chunk opens the part again from the stored cursor.
+            run.DropPart();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The reader of the part the chunk continues, kept from the last chunk of this run when it stopped exactly at the
+    /// cursor the job holds, so the part is hashed and parsed once however many chunks it takes. Otherwise (the first chunk
+    /// of a run, after a crash, or after a chunk that did not commit) the part is opened and the rows before the cursor are
+    /// skipped, which reads and hashes them once.
+    /// </summary>
+    private TenantImportPartReader ReaderFor(Run run, TenantImportSourceProgress progress, TenantImportManifest.Part part)
+    {
+        if (run.OpenPart is { } kept && kept.Source == progress.Name && kept.Part == progress.PartsDone && kept.Reader.Rows == progress.RowsInPart)
+        {
+            return kept.Reader;
+        }
+
+        run.DropPart();
+        var reader = TenantImportPartReader.Open(run.Zip, part.Path, part.Bytes!.Value, run.Limits.PartMaxBytes);
+        run.OpenPart = (progress.Name, progress.PartsDone, reader);
         reader.Skip(progress.RowsInPart);
+        AfterPartOpen?.Invoke(progress.RowsInPart);
+        return reader;
+    }
+
+    private async Task ReadChunkAsync(
+        Run run, IDocumentSession session, TenantImportJob job, TenantImportSourceProgress progress,
+        (TenantRowSource Source, TenantImportPolicy Policy, TenantImportManifest.Part Part) target,
+        TenantImportPartReader reader, CancellationToken ct)
+    {
+        var (source, policy, part) = target;
         var (rows, skipped, startBytes, ended) = (0L, 0L, reader.Bytes, false);
         while (rows < run.Limits.BatchSize && reader.Bytes - startBytes < run.Limits.PartMaxBytes)
         {
@@ -129,6 +169,7 @@ internal sealed partial class TenantImportRunner
         if (ended)
         {
             ClosePart(reader, part, progress);
+            run.DropPart();
         }
     }
 
