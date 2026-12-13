@@ -8,7 +8,7 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// <param name="RunTimeout">How long a run may last. The ledger lease is this plus <see cref="LeaseGrace"/>.</param>
 /// <param name="JanitorInterval">Time between two janitor passes.</param>
 /// <param name="JanitorBatch">Ledger rows one janitor pass cleans. At least <paramref name="MaxRunning"/>.</param>
-/// <param name="StuckAfterPasses">Janitor passes that leave a ledger row uncleaned before one error is logged for it.</param>
+/// <param name="StuckAfterPasses">Janitor passes that leave a ledger row uncleaned before one error is logged for it, and before it stops counting toward admission.</param>
 internal sealed record ScratchOptions(
     int MaxRunning, TimeSpan RunTimeout, TimeSpan JanitorInterval, int JanitorBatch, int StuckAfterPasses = ScratchOptions.StuckAfterPassesDefault)
 {

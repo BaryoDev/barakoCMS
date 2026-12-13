@@ -8,6 +8,8 @@ barakocms_jobs_dead_lettered	gauge		startup	Dead-lettered and cancelled jobs sti
 barakocms_jobs_due	gauge		startup	Jobs a worker could claim now, as of the last measurement.
 barakocms_jobs_oldest_due_age_seconds	gauge		startup	Seconds the oldest due job has waited past the time it was due, as of the last measurement. Zero when none is due.
 barakocms_projection_lag_events	gauge	projection	first-use	Events appended but not yet processed by an async projection shard.
+barakocms_scratch_runs	gauge		first-use	Scratch tenant runs in the ledger, running or waiting to be cleaned, as of the last janitor pass.
+barakocms_scratch_runs_stuck	gauge		first-use	Scratch tenant runs the janitor has failed to clean for Config:Tests:StuckAfterPasses passes or more, as of the last janitor pass. They no longer count toward admission and are still tried.
 barakocms_workflow_action_duration_seconds	histogram	action,tenant	startup	How long a workflow action took, for attempts whose outcome was recorded, by action type.
 barakocms_workflow_attempts_claimed_total	counter		startup	Workflow action attempts this node's runner claimed.
 barakocms_workflow_attempts_total	counter	action,outcome,tenant	startup	Workflow action attempts whose outcome this node's runner recorded, by action type and outcome.

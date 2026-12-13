@@ -9,7 +9,6 @@ using barakoCMS.Infrastructure.Numbering;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace barakoCMS.Features.Config.Test;
@@ -53,8 +52,6 @@ internal sealed class ConfigTestRunner(
 
     /// <summary>The most characters of one error, step error or request field the answer returns.</summary>
     internal const int Shown = 500;
-
-    private const int MaxRefusals = 10;
 
     /// <summary>Tests only: runs in the scratch tenant just before the overlay is applied. What it throws is read as the apply would be.</summary>
     internal Func<ScratchScope, CancellationToken, Task>? BeforeOverlay { get; set; }
@@ -252,12 +249,6 @@ internal sealed class ConfigTestRunner(
     private async Task<CaseResult> RunCaseAsync(
         ScratchScope scope, ConfigTestCase stored, CaptureState capture, WorkflowRunner runner, CancellationToken ct)
     {
-        var notRun = ConfigTestExpectations.NotRunKinds(stored.Body).ToList();
-        if (notRun.Count > 0)
-        {
-            return NotRun(stored.Key, $"This server does not run {string.Join(", ", notRun)} yet.");
-        }
-
         var started = Stopwatch.GetTimestamp();
         var result = new CaseResult { Key = stored.Key };
         try
@@ -293,28 +284,31 @@ internal sealed class ConfigTestRunner(
     private async Task FireAsync(
         ScratchScope scope, TestCaseBody body, CaptureState capture, WorkflowRunner runner, CaseResult result, CancellationToken ct)
     {
+        // The entries the case gives are saved first and fire nothing. What their saves sent, if anything, is not the case's
+        // event, so the capture is emptied after them and what a case expects is read from its event alone.
+        var (ids, failure) = await ConfigTestEntries.SeedAsync(scope, body.Given, ConfigTestOptions.From(root.GetRequiredService<IConfiguration>()), ct);
         capture.Reset();
+        if (failure is not null)
+        {
+            result.Failures.Add(failure);
+            return;
+        }
+
         foreach (var (slug, answer) in body.Given?.Responses ?? [])
         {
             capture.SetResponse(slug, new CannedResponse(answer?.Status ?? 200, answer?.Body));
         }
 
-        if (body.When?.Type is not { Length: > 0 } type)
+        var (saved, trigger, why) = await SaveEventEntryAsync(scope, body.When, ids, ct);
+        if (saved is null)
         {
-            result.Failures.Add(new CaseFailure("when.type", "the type of the entry the event is about", "none given"));
-            return;
-        }
-
-        var (created, refusals) = await SaveEntryAsync(scope, type, body.When.Data, ct);
-        if (created is null)
-        {
-            result.Failures.Add(new CaseFailure("when", "the entry saved", RefusalText(refusals)));
+            result.Failures.Add(why!);
             return;
         }
 
         var session = scope.Services.GetRequiredService<IDocumentSession>();
-        var sequence = (await session.Events.FetchStreamAsync(created.Id, token: ct)).First().Sequence;
-        await scope.Services.GetRequiredService<IWorkflowRunQueue>().EnqueueAsync(created, WorkflowEvents.Created, sequence, ct);
+        var sequence = (await session.Events.FetchStreamAsync(saved.Id, token: ct)).Max(e => e.Sequence);
+        await scope.Services.GetRequiredService<IWorkflowRunQueue>().EnqueueAsync(saved, trigger, sequence, ct);
 
         var drain = await runner.DrainAsync(scope.Slug, new WorkflowDrainLimits { MaxAttempts = options.MaxActionsPerCase, Deadline = options.CaseTimeout }, ct);
         if (drain.Stopped == DrainStop.Cancelled)
@@ -329,44 +323,40 @@ internal sealed class ConfigTestRunner(
             result.Failures.Add(new CaseFailure("drain", "every workflow run finished", drain.Why));
         }
 
-        await ReportAsync(scope, body, capture, result, ct);
+        await ReportAsync(scope, body, capture, result, ids, ct);
     }
 
-    /// <summary>Saves the entry as the system actor, through the checks a save faces. No entry, and why, when they refuse it.</summary>
-    private async Task<(barakoCMS.Models.Content? Created, IReadOnlyList<string> Refusals)> SaveEntryAsync(
-        ScratchScope scope, string type, Dictionary<string, object>? data, CancellationToken ct)
+    /// <summary>
+    /// Saves the entry the event is about: a new one of <c>when.type</c>, or one the case gives, saved again with
+    /// <c>when.data</c> laid over its values. The trigger the save fires, or the failure that says why nothing was saved.
+    /// </summary>
+    private static async Task<(barakoCMS.Models.Content? Saved, string Trigger, CaseFailure? Failure)> SaveEventEntryAsync(
+        ScratchScope scope, TestCaseWhen? when, Dictionary<string, Guid> ids, CancellationToken ct)
     {
-        var request = new ContentCreateRequest
+        if (when?.Entry is { } entry && ids.TryGetValue(entry, out var givenId))
         {
-            ContentType = type,
-            Data = Normalised(data),
-        };
-        var creator = scope.Services.GetRequiredService<IContentCreator>();
-        var session = scope.Services.GetRequiredService<IDocumentSession>();
-        var caller = new DefaultHttpContext { User = ScheduledRunIdentity.PrincipalOf(null) };
-        var refusals = await creator.CheckAsync(request, Guid.Empty, caller, batch: null, ct);
-        if (refusals.Count > 0)
-        {
-            return (null, refusals);
+            var (updated, why) = await ConfigTestEntries.UpdateAsync(scope, givenId, when.Data, ct);
+            return (updated, WorkflowEvents.Updated, updated is null ? Failure(why) : null);
         }
 
-        var created = await creator.StageAsync(request, Guid.Empty, batch: null, ct);
-        await session.SaveChangesAsync(ct);
-        return (created, []);
+        if (when?.Type is not { Length: > 0 } type)
+        {
+            return (null, string.Empty, new CaseFailure("when.type", "the type of the entry the event is about", "none given"));
+        }
+
+        var (created, refusals) = await ConfigTestEntries.SaveAsync(scope, type, when.Data, ContentStatus.Draft, ct);
+        if (created is not null && when.Entry is { } name)
+        {
+            ids[name] = created.Id;
+        }
+
+        return (created, WorkflowEvents.Created, created is null ? Failure(refusals) : null);
+
+        static CaseFailure Failure(IReadOnlyList<string> refusals) => new("when", "the entry saved", ConfigTestEntries.RefusalText(refusals));
     }
 
-    /// <summary>Why a save was refused, in the checks' own words, cleaned and cut, with how many were left out.</summary>
-    private static string RefusalText(IReadOnlyList<string> refusals) =>
-        "the save was refused: " + string.Join(" ", refusals.Take(MaxRefusals).Select(r => ConfigTestText.Clean(r, 200)))
-        + (refusals.Count > MaxRefusals ? $" And {refusals.Count - MaxRefusals} more." : string.Empty);
-
-    /// <summary>The values as a request body would carry them, so a save sees what an API call makes.</summary>
-    private static Dictionary<string, object> Normalised(Dictionary<string, object>? data) =>
-        data is null
-            ? []
-            : JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.SerializeToElement(data)) ?? [];
-
-    private async Task ReportAsync(ScratchScope scope, TestCaseBody body, CaptureState capture, CaseResult result, CancellationToken ct)
+    private async Task ReportAsync(
+        ScratchScope scope, TestCaseBody body, CaptureState capture, CaseResult result, IReadOnlyDictionary<string, Guid> ids, CancellationToken ct)
     {
         var session = scope.Services.GetRequiredService<IDocumentSession>();
         var runs = (await session.Query<WorkflowRun>().ToListAsync(ct)).OrderBy(r => r.CreatedAt).ThenBy(r => r.WorkflowName, StringComparer.Ordinal).ToList();
@@ -385,7 +375,8 @@ internal sealed class ConfigTestRunner(
             return;
         }
 
-        result.Failures.AddRange(ConfigTestExpectations.Check(body.Expect, items, runs));
+        var entries = await ConfigTestEntries.OutcomesAsync(scope, ids, ct);
+        result.Failures.AddRange(ConfigTestExpectations.Check(body.Expect, items, runs, entries));
         if (capture.Truncated)
         {
             result.Truncated = true;

@@ -26,15 +26,16 @@ internal sealed record ScratchJanitorPass(int Examined, int Cleaned, int Left, i
 /// A row that a pass does not finish is logged with its slug and the sources that still hold rows (never what a
 /// row holds), and the pass is counted on the ledger row. When the count reaches
 /// <see cref="ScratchOptions.StuckAfterPasses"/> one error is logged, and the row is still tried every pass. It
-/// holds no live work, so it does not stop another tenant's run, but it uses a place in the cap until it is
-/// cleaned or removed by hand (docs/configuration.md says how).
+/// holds no live work, so from then on it takes no place in the cap and stops no run of its tenant, and
+/// <see cref="ScratchMetrics"/> counts it until it is cleaned or removed by hand (docs/configuration.md says how).
 /// </remarks>
 internal sealed class ScratchTenantJanitor(
     IDocumentStore store,
     ScratchCleaner cleaner,
     ScratchOptions options,
     TimeProvider clock,
-    ILogger<ScratchTenantJanitor> logger) : BackgroundService
+    ILogger<ScratchTenantJanitor> logger,
+    ScratchMetrics? metrics = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -60,6 +61,7 @@ internal sealed class ScratchTenantJanitor(
         try
         {
             var pass = await PassAsync(ct);
+            await MeasureAsync(ct);
             if (pass.Examined > 0)
             {
                 logger.LogInformation(
@@ -75,6 +77,19 @@ internal sealed class ScratchTenantJanitor(
             logger.Log(
                 logged ? LogLevel.Debug : LogLevel.Error, ex, "The scratch tenant janitor failed; it runs again in {Interval}", options.JanitorInterval);
         }
+    }
+
+    /// <summary>Sets the gauges from one read of the ledger, which holds a row for each run that is going and each that is not yet clean.</summary>
+    private async Task MeasureAsync(CancellationToken ct)
+    {
+        if (metrics is null)
+        {
+            return;
+        }
+
+        await using var read = store.QuerySession();
+        var ledger = await read.Query<ScratchRun>().Select(r => r.FailedPasses).ToListAsync(ct);
+        metrics.Measured(ledger, options.StuckAfterPasses);
     }
 
     /// <summary>One pass over the ledger rows that are due, at most <see cref="ScratchOptions.JanitorBatch"/> of them.</summary>

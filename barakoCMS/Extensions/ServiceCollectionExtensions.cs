@@ -459,6 +459,7 @@ public static class ServiceCollectionExtensions
             sp => sp.GetRequiredService<barakoCMS.Infrastructure.Observability.HostMetrics>().Factory);
         services.TryAddSingleton(sp => new barakoCMS.Features.Workflows.WorkflowMetrics(sp.GetRequiredService<IMetricFactory>()));
         services.TryAddSingleton(sp => new barakoCMS.Infrastructure.Jobs.JobMetrics(sp.GetRequiredService<IMetricFactory>()));
+        services.TryAddSingleton(sp => new barakoCMS.Infrastructure.Multitenancy.ScratchMetrics(sp.GetRequiredService<IMetricFactory>()));
     }
 
     /// <summary>

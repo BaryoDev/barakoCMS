@@ -4,6 +4,9 @@ using barakoCMS.Models;
 
 namespace barakoCMS.Features.Config.Test;
 
+/// <summary>Where an entry of a case ended up: its lifecycle state, if its type has one, and its status.</summary>
+internal sealed record EntryOutcome(string? State, string Status);
+
 /// <summary>
 /// Checks what one case produced against what it expects. Every failure names the path of the expectation, what it
 /// expected and what happened, and the text of each is cleaned and cut before it is kept.
@@ -16,37 +19,23 @@ internal static class ConfigTestExpectations
     private const int Shown = 300;
 
     /// <summary>Kinds of expectation a run of this version checks.</summary>
-    public static readonly IReadOnlyList<string> RunKinds = ["emails", "none", "runs"];
+    public static readonly IReadOnlyList<string> RunKinds = ["emails", "sms", "requests", "entries", "none", "runs"];
 
-    /// <summary>The kinds the case asks for that this version does not run, as <c>given.entries</c> and the like.</summary>
-    public static IEnumerable<string> NotRunKinds(TestCaseBody body)
-    {
-        if (body.Given?.Entries is { Count: > 0 })
-        {
-            yield return "given.entries";
-        }
-
-        if (body.Expect?.Sms is { Count: > 0 })
-        {
-            yield return "expect.sms";
-        }
-
-        if (body.Expect?.Requests is { Count: > 0 })
-        {
-            yield return "expect.requests";
-        }
-
-        if (body.Expect?.Entries is { Count: > 0 })
-        {
-            yield return "expect.entries";
-        }
-    }
-
-    public static List<CaseFailure> Check(TestCaseExpect? expect, IReadOnlyList<CapturedOutbound> captured, IReadOnlyList<WorkflowRun> runs)
+    /// <summary>The differences between what <paramref name="expect"/> asks for and what the case captured, ran and left.</summary>
+    /// <param name="expect">What the case expects.</param>
+    /// <param name="captured">What the capture kept for the case.</param>
+    /// <param name="runs">The workflow runs the case started.</param>
+    /// <param name="entries">What each entry the case made or gave is in once its workflows have run, by its ref. A ref with no entry is left out.</param>
+    public static List<CaseFailure> Check(
+        TestCaseExpect? expect, IReadOnlyList<CapturedOutbound> captured, IReadOnlyList<WorkflowRun> runs,
+        IReadOnlyDictionary<string, EntryOutcome> entries)
     {
         expect ??= new TestCaseExpect();
         var failures = new List<CaseFailure>();
-        CheckEmails(expect.Emails, captured.Where(c => c.Kind == "email").ToList(), failures);
+        ConfigTestMessageChecks.CheckEmails(expect.Emails, captured, failures);
+        ConfigTestMessageChecks.CheckSms(expect.Sms, captured, failures);
+        ConfigTestMessageChecks.CheckRequests(expect.Requests, captured, failures);
+        CheckEntries(expect.Entries, entries, failures);
         CheckNone(expect.None, captured, failures);
         CheckRuns(expect.Runs, runs, failures);
         CheckUnended(expect.Runs, runs, failures);
@@ -56,74 +45,35 @@ internal static class ConfigTestExpectations
             : [.. failures.Take(MaxFailures - 1), new CaseFailure("failures", $"at most {MaxFailures - 1} listed", $"{failures.Count} in all")];
     }
 
-    private static void CheckEmails(List<ExpectedEmail?>? expected, List<CapturedOutbound> actual, List<CaseFailure> failures)
+    /// <summary>An entry the case expects has to be there, and to be in the state and the status it names.</summary>
+    private static void CheckEntries(List<ExpectedEntry?>? expected, IReadOnlyDictionary<string, EntryOutcome> entries, List<CaseFailure> failures)
     {
-        if (expected is null)
+        var index = 0;
+        foreach (var want in expected ?? [])
         {
-            return;
-        }
-
-        var wanted = expected.Where(e => e is not null).Select(e => e!).ToList();
-        if (wanted.Count != actual.Count)
-        {
-            failures.Add(new CaseFailure("emails", Count(wanted.Count, "email"), Count(actual.Count, "email")));
-        }
-
-        var free = actual.ToList();
-        for (var i = 0; i < wanted.Count; i++)
-        {
-            var match = free.FirstOrDefault(a => Mismatch(wanted[i], a) is null);
-            if (match is not null)
+            var path = $"entries[{index++}]";
+            if (want is null)
             {
-                free.Remove(match);
                 continue;
             }
 
-            if (free.Count == 0)
+            if (want.Ref is null || !entries.TryGetValue(want.Ref, out var found))
             {
-                failures.Add(new CaseFailure($"emails[{i}]", Describe(wanted[i]), "no email left to match"));
+                failures.Add(new CaseFailure(path, Text($"the entry {want.Ref}"), "no such entry is there"));
                 continue;
             }
 
-            var closest = free.OrderBy(a => Mismatches(wanted[i], a)).First();
-            var (field, want, got) = Mismatch(wanted[i], closest)!.Value;
-            failures.Add(new CaseFailure($"emails[{i}].{field}", Text(want), Text(got)));
-            free.Remove(closest);
+            if (want.State is not null && !string.Equals(want.State, found.State, StringComparison.Ordinal))
+            {
+                failures.Add(new CaseFailure($"{path}.state", Text(want.State), Text(found.State ?? "no state")));
+            }
+
+            if (want.Status is not null && !string.Equals(want.Status, found.Status, StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add(new CaseFailure($"{path}.status", Text(want.Status), Text(found.Status)));
+            }
         }
     }
-
-    private static (string Field, string? Want, string? Got)? Mismatch(ExpectedEmail want, CapturedOutbound got)
-    {
-        var to = got.Fields.GetValueOrDefault("to");
-        if (want.To is not null && !string.Equals(want.To, to, StringComparison.OrdinalIgnoreCase))
-        {
-            return ("to", want.To, to);
-        }
-
-        var subject = got.Fields.GetValueOrDefault("subject");
-        if (want.Subject is not null && !string.Equals(want.Subject, subject, StringComparison.Ordinal))
-        {
-            return ("subject", want.Subject, subject);
-        }
-
-        var body = got.Fields.GetValueOrDefault("body");
-        return want.BodyContains is not null && body?.Contains(want.BodyContains, StringComparison.Ordinal) != true
-            ? ("bodyContains", want.BodyContains, body)
-            : null;
-    }
-
-    private static int Mismatches(ExpectedEmail want, CapturedOutbound got) =>
-        (want.To is not null && !string.Equals(want.To, got.Fields.GetValueOrDefault("to"), StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-        + (want.Subject is not null && !string.Equals(want.Subject, got.Fields.GetValueOrDefault("subject"), StringComparison.Ordinal) ? 1 : 0)
-        + (want.BodyContains is not null && got.Fields.GetValueOrDefault("body")?.Contains(want.BodyContains, StringComparison.Ordinal) != true ? 1 : 0);
-
-    private static string Describe(ExpectedEmail want) =>
-        Text(string.Join(", ", new[]
-        {
-            want.To is null ? null : $"to {want.To}",
-            want.Subject is null ? null : $"subject {want.Subject}",
-            want.BodyContains is null ? null : $"body containing {want.BodyContains}",
-        }.Where(p => p is not null))) ?? "an email";
 
     private static void CheckNone(List<string?>? kinds, IReadOnlyList<CapturedOutbound> captured, List<CaseFailure> failures)
     {
@@ -269,8 +219,6 @@ internal static class ConfigTestExpectations
             }
         }
     }
-
-    private static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? string.Empty : "s")}";
 
     private static string? Text(string? text) => ConfigTestText.Clean(text, Shown);
 }

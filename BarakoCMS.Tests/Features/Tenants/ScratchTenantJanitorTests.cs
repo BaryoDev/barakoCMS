@@ -52,7 +52,7 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
 
     private ScratchTenantJanitor NewJanitor(
         int batch = 5, Func<string, CancellationToken, Task>? afterBatch = null, ILogger<ScratchTenantJanitor>? logger = null,
-        int stuckAfter = 5, bool late = false, ScratchCleaner? cleaner = null)
+        int stuckAfter = 5, bool late = false, ScratchCleaner? cleaner = null, ScratchMetrics? metrics = null)
     {
         cleaner ??= late
             ? ActivatorUtilities.CreateInstance<ScratchCleaner>((_late ??= LateRowCleanup.HostOf(_fixture)).Services)
@@ -60,7 +60,7 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         cleaner.AfterBatch = afterBatch;
         return new ScratchTenantJanitor(
             Store, cleaner, new ScratchOptions(4, TimeSpan.FromSeconds(60), TimeSpan.FromHours(1), batch, stuckAfter),
-            TimeProvider.System, logger ?? NullLogger<ScratchTenantJanitor>.Instance);
+            TimeProvider.System, logger ?? NullLogger<ScratchTenantJanitor>.Instance, metrics);
     }
 
     private async Task<string> LeftBehindAsync(DateTimeOffset lease, ScratchRunState state = ScratchRunState.Running, int scale = 2)
@@ -266,6 +266,37 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
         entries.Should().OnlyContain(e => !e.Message.Contains("row-contents-that-must-not-be-logged"));
         (await ScratchSeed.LedgerRowsAsync(Store, slug, Ct)).Should().ContainSingle().Which.FailedPasses.Should().Be(4);
     }
+
+    [Fact]
+    public async Task The_gauges_count_every_ledger_row_and_the_rows_at_or_past_the_bound_as_stuck()
+    {
+        var metrics = new ScratchMetrics(Prometheus.Metrics.NewCustomRegistry());
+        foreach (var failed in new[] { 0, 4, 5, 9 })
+        {
+            // A lease still to run and no state to clean, so the pass leaves the row as it is and only the gauges read it.
+            await ScratchSeed.LedgerAsync(Store, ScratchTenants.NewSlug(), RealHandle(), Future, ScratchRunState.Running, Ct, failed);
+        }
+
+        await NewJanitor(stuckAfter: 5, metrics: metrics).TickAsync(Ct);
+
+        metrics.Runs.Value.Should().Be(4, "one for each row of the ledger");
+        metrics.Stuck.Value.Should().Be(2, "the rows at 5 and 9 passes, and not the one at 4");
+    }
+
+    [Fact]
+    public async Task The_gauges_follow_the_ledger_when_a_row_is_cleaned()
+    {
+        var metrics = new ScratchMetrics(Prometheus.Metrics.NewCustomRegistry());
+        await LeftBehindAsync(Past);
+        await ScratchSeed.LedgerAsync(Store, ScratchTenants.NewSlug(), RealHandle(), Future, ScratchRunState.Running, Ct, 5);
+
+        await NewJanitor(stuckAfter: 5, metrics: metrics).TickAsync(Ct);
+
+        metrics.Runs.Value.Should().Be(1, "the row past its lease was cleaned before the ledger was read");
+        metrics.Stuck.Value.Should().Be(1);
+    }
+
+    private static string RealHandle() => $"real-{Guid.NewGuid():N}"[..16];
 
     [Fact]
     public async Task On_a_host_with_a_place_the_inventory_cannot_see_a_row_is_never_deleted_as_cleaned()

@@ -344,12 +344,21 @@ internal sealed class ConfigTestHost : IAsyncDisposable
     public static object Step(string type, Dictionary<string, string>? parameters = null) =>
         new { type, parameters = parameters ?? [] };
 
-    /// <summary>A case that saves a new ticket and expects what is given.</summary>
-    public static Dictionary<string, object> Case(object expect) => new()
+    /// <summary>A case that saves a new ticket and expects what is given. <paramref name="given"/> is the case's <c>given</c>, when it has one.</summary>
+    public static Dictionary<string, object> Case(object expect, object? given = null)
     {
-        ["when"] = new { @event = "save", entry = "t1", type = "ticket", data = new { Title = "A" } },
-        ["expect"] = expect,
-    };
+        var body = new Dictionary<string, object>
+        {
+            ["when"] = new { @event = "save", entry = "t1", type = "ticket", data = new { Title = "A" } },
+            ["expect"] = expect,
+        };
+        if (given is not null)
+        {
+            body["given"] = given;
+        }
+
+        return body;
+    }
 
     /// <summary>A case that saves a new entry of <paramref name="type"/> with this title and expects what is given.</summary>
     public static Dictionary<string, object> CaseFor(string type, string title, object expect) => new()

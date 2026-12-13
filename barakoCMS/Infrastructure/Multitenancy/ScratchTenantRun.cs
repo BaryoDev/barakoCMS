@@ -47,7 +47,8 @@ internal sealed record ScratchScope(string Slug, IServiceProvider Services);
 /// </summary>
 /// <remarks>
 /// In order: admit the run (one for each real tenant, at most <see cref="ScratchOptions.MaxRunning"/> on the
-/// deployment, counted from the ledger under a short lock), commit the ledger row, take the slug's
+/// deployment, counted from the ledger under a short lock; a row that has failed <see cref="ScratchOptions.StuckAfterPasses"/>
+/// janitor passes is not counted, since it holds no live work), commit the ledger row, take the slug's
 /// lease, and only then open a scope under the slug. The delegate gets the run timeout. In <c>finally</c>,
 /// with no caller token and a bounded time, <see cref="ScratchCleaner"/> removes the rows, and the ledger
 /// row goes only when a recount finds none. A clean up that fails or runs out of time leaves the row for
@@ -184,13 +185,16 @@ internal sealed class ScratchTenantRun(
             return (ScratchAdmission.Unsupported, null);
         }
 
+        // A row the janitor has failed to clean for StuckAfterPasses passes holds no live work, and each run has a slug of its
+        // own, so it stops counting here. The janitor still tries it every pass, and the gauge still counts it.
+        var stuckAfter = options.StuckAfterPasses;
         await using var session = store.LightweightSession();
-        if (await session.Query<ScratchRun>().AnyAsync(r => r.RealTenant == realTenant, ct))
+        if (await session.Query<ScratchRun>().AnyAsync(r => r.RealTenant == realTenant && r.FailedPasses < stuckAfter, ct))
         {
             return (ScratchAdmission.TenantBusy, null);
         }
 
-        if (await session.Query<ScratchRun>().CountAsync(ct) >= options.MaxRunning)
+        if (await session.Query<ScratchRun>().CountAsync(r => r.FailedPasses < stuckAfter, ct) >= options.MaxRunning)
         {
             return (ScratchAdmission.DeploymentBusy, null);
         }
