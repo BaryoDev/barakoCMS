@@ -413,7 +413,8 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
   characters. A `ref` has the same shape and names an entry inside the case.
 - `description` is optional plain text, up to 200 characters, with no control or format characters.
 - `when.event` is `save` for now. An event the server does not know is refused, and the answer lists
-  the ones it knows. An entry in `when.entry` that `given` does not give is a new one, and needs `type`.
+  the ones it knows. An entry in `when.entry` that `given` does not give is a new one, and needs `type`. One that `given` gives is
+  updated: `when.data` is laid over its values, and the workflows for an update run, not the ones for a create.
 - A field a case does not have is refused and named, so a typo is not skipped. A case has no field that
   names a user: it acts as the system.
 - `expect` has to expect something. Each item under `emails`, `sms`, `requests`, `entries` and `runs`
@@ -431,10 +432,13 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
   name a type or a workflow the same document creates. Content type names match ignoring case. A
   refusal names the case, the field and what is missing, so a caller who holds `manage_config` can
   learn which names exist.
+- The test tenant has no request definitions, since a request is not part of a config document. A case
+  whose workflow has a Request step is reported `notRun` and names the missing request, so a `requests`
+  item can match only what a Webhook step would send.
 - A request is not part of a config document, so a case may name a request the tenant does not have.
   The name is checked for shape, the case is stored, and the plan carries a note for each such request
-  that names the case and the request. A request that is deleted counts as missing. The case fails
-  when it is run.
+  that names the case and the request. A request that is deleted counts as missing. The case is reported
+  `notRun` when it is run, if a workflow it fires needs the request.
 - Removing a type, a workflow or a lifecycle state that a stored case names does not touch the case.
   The case stays, and the tenant's own export is then refused when it is applied back, installed as a
   package or imported as a tenant, with a message that names the case and what is missing. Change the

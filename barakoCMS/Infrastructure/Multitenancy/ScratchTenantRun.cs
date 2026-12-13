@@ -18,6 +18,12 @@ internal enum ScratchAdmission
     DeploymentBusy,
 
     /// <summary>
+    /// The ledger holds <see cref="ScratchOptions.JanitorBatch"/> rows, stuck ones included. Retrying does not help until the janitor
+    /// has cleaned some of them, or an operator has looked at them.
+    /// </summary>
+    LedgerFull,
+
+    /// <summary>
     /// The host cannot promise that a clean up removes everything a run could write (a place the tenant erase would refuse on,
     /// such as a file store that cannot erase a tenant's files, or a pooler it was told to refuse), or it runs
     /// <c>Erasure:Mode=None</c>, so nothing was written. <see cref="ScratchRunResult{T}.Reason"/> says what.
@@ -47,7 +53,8 @@ internal sealed record ScratchScope(string Slug, IServiceProvider Services);
 /// </summary>
 /// <remarks>
 /// In order: admit the run (one for each real tenant, at most <see cref="ScratchOptions.MaxRunning"/> on the
-/// deployment, counted from the ledger under a short lock), commit the ledger row, take the slug's
+/// deployment, counted from the ledger under a short lock; a row that has failed <see cref="ScratchOptions.StuckAfterPasses"/>
+/// janitor passes is not counted, since it holds no live work), commit the ledger row, take the slug's
 /// lease, and only then open a scope under the slug. The delegate gets the run timeout. In <c>finally</c>,
 /// with no caller token and a bounded time, <see cref="ScratchCleaner"/> removes the rows, and the ledger
 /// row goes only when a recount finds none. A clean up that fails or runs out of time leaves the row for
@@ -184,15 +191,30 @@ internal sealed class ScratchTenantRun(
             return (ScratchAdmission.Unsupported, null);
         }
 
+        // A row the janitor has failed to clean for StuckAfterPasses passes holds no live work, and each run has a slug of its
+        // own, so it stops counting here. The janitor still tries it every pass, and the gauge still counts it.
+        var stuckAfter = options.StuckAfterPasses;
         await using var session = store.LightweightSession();
-        if (await session.Query<ScratchRun>().AnyAsync(r => r.RealTenant == realTenant, ct))
+        if (await session.Query<ScratchRun>().AnyAsync(r => r.RealTenant == realTenant && r.FailedPasses < stuckAfter, ct))
         {
             return (ScratchAdmission.TenantBusy, null);
         }
 
-        if (await session.Query<ScratchRun>().CountAsync(ct) >= options.MaxRunning)
+        if (await session.Query<ScratchRun>().CountAsync(r => r.FailedPasses < stuckAfter, ct) >= options.MaxRunning)
         {
             return (ScratchAdmission.DeploymentBusy, null);
+        }
+
+        // A hard ceiling on every row, stuck ones too. A stuck row holds what its failed clean up left, so rows that no longer
+        // count above must not pile up. It is the batch, so one janitor pass always reaches every row.
+        var rows = await session.Query<ScratchRun>().CountAsync(ct);
+        if (rows >= options.JanitorBatch)
+        {
+            var stuck = await session.Query<ScratchRun>().CountAsync(r => r.FailedPasses >= stuckAfter, ct);
+            logger.LogWarning(
+                "A configuration test was refused: the scratch run ledger holds {Rows} rows, {Stuck} of them stuck, and its ceiling is {Ceiling}. The janitor has to clean them, or an operator has to look at them",
+                rows, stuck, options.JanitorBatch);
+            return (ScratchAdmission.LedgerFull, null);
         }
 
         if (BetweenCountAndWrite is { } hook)

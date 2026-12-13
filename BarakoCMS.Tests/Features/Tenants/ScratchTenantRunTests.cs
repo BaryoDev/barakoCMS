@@ -358,6 +358,92 @@ public class ScratchTenantRunTests : IAsyncLifetime
         answer.Value.Should().Be(0, "the delegate of the refused request did not run");
     }
 
+    /// <summary>A ledger row of a run whose clean up has failed <paramref name="failedPasses"/> janitor passes, with a lease still to run.</summary>
+    private async Task<ScratchRun> StuckRowAsync(string realTenant, int failedPasses)
+    {
+        var row = await ScratchSeed.LedgerAsync(
+            Store, ScratchTenants.NewSlug(), realTenant, DateTimeOffset.UtcNow.AddHours(1), ScratchRunState.Cleaning, Ct, failedPasses);
+        _slugs.Add(row.Slug);
+        return row;
+    }
+
+    [Fact]
+    public async Task A_row_that_has_failed_the_bound_of_passes_no_longer_holds_its_tenant_s_place()
+    {
+        var real = RealHandle();
+        var stuck = await StuckRowAsync(real, failedPasses: 5);
+        var ran = false;
+
+        var result = await NewRun(maxRunning: 4).RunAsync(real, null, (scope, _) =>
+        {
+            _slugs.Add(scope.Slug);
+            ran = true;
+            return Task.FromResult(1);
+        }, Ct);
+
+        result.Admission.Should().Be(ScratchAdmission.Admitted, "the stuck row holds no live work, and the new run has a slug of its own");
+        ran.Should().BeTrue();
+        (await ScratchSeed.LedgerRowsAsync(Store, stuck.Slug, Ct)).Should().ContainSingle("the janitor still has the row to try");
+    }
+
+    [Fact]
+    public async Task A_row_that_has_failed_the_bound_of_passes_no_longer_holds_a_place_in_the_cap()
+    {
+        await StuckRowAsync(RealHandle(), failedPasses: 5);
+        var ran = false;
+
+        var result = await NewRun(maxRunning: 1).RunAsync(RealHandle(), null, (scope, _) =>
+        {
+            _slugs.Add(scope.Slug);
+            ran = true;
+            return Task.FromResult(1);
+        }, Ct);
+
+        result.Admission.Should().Be(ScratchAdmission.Admitted);
+        ran.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_run_is_refused_when_the_ledger_holds_a_batch_of_rows_even_if_every_one_is_stuck()
+    {
+        // The batch of NewRun is 5: the most rows the ledger may hold, so one janitor pass reaches every one.
+        for (var i = 0; i < 4; i++)
+        {
+            await StuckRowAsync(RealHandle(), failedPasses: 9);
+        }
+
+        var below = await NewRun(maxRunning: 4).RunAsync(RealHandle(), null, (scope, _) =>
+        {
+            _slugs.Add(scope.Slug);
+            return Task.FromResult(1);
+        }, Ct);
+        await StuckRowAsync(RealHandle(), failedPasses: 9);
+        var ran = false;
+        var atCeiling = await NewRun(maxRunning: 4).RunAsync(RealHandle(), null, (scope, _) =>
+        {
+            _slugs.Add(scope.Slug);
+            ran = true;
+            return Task.FromResult(1);
+        }, Ct);
+
+        below.Admission.Should().Be(ScratchAdmission.Admitted, "four stuck rows are one short of the ceiling");
+        atCeiling.Admission.Should().Be(ScratchAdmission.LedgerFull, "no stuck row counts toward the places, but the ledger is full");
+        ran.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_row_one_pass_short_of_the_bound_still_holds_its_tenant_s_place_and_a_place_in_the_cap()
+    {
+        var real = RealHandle();
+        await StuckRowAsync(real, failedPasses: 4);
+
+        var sameTenant = await NewRun(maxRunning: 4).RunAsync(real, null, (_, _) => Task.FromResult(1), Ct);
+        var otherTenant = await NewRun(maxRunning: 1).RunAsync(RealHandle(), null, (_, _) => Task.FromResult(1), Ct);
+
+        sameTenant.Admission.Should().Be(ScratchAdmission.TenantBusy);
+        otherTenant.Admission.Should().Be(ScratchAdmission.DeploymentBusy);
+    }
+
     [Fact]
     public async Task A_refused_run_writes_nothing_and_leaves_no_ledger_row()
     {

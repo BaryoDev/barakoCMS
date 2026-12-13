@@ -232,34 +232,6 @@ public class ConfigTestRouteTests
     }
 
     [Fact]
-    public async Task A_case_that_needs_a_kind_this_version_does_not_run_is_reported_not_run_with_the_kind_and_never_passed()
-    {
-        await using var host = NewHost();
-        var (_, client) = await host.TenantAsync();
-        var withEntries = new Dictionary<string, object>
-        {
-            ["given"] = new { entries = new[] { new { @ref = "t0", type = "ticket" } } },
-            ["when"] = new { @event = "save", entry = "t1", type = "ticket" },
-            ["expect"] = new { none = new[] { "emails" } },
-        };
-        var document = Document(
-            Flows(Mail("ops@example.test", "x")),
-            ("needs-entries", withEntries),
-            ("needs-sms", Case(new { sms = new[] { new { to = "+15550001" } } })),
-            ("runs-fine", Case(new { emails = new[] { new { to = "ops@example.test" } } })));
-
-        var (response, body) = await PostAsync(client, document);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
-        body.GetProperty("passed").GetBoolean().Should().BeFalse("a case that did not run does not pass");
-        body.GetProperty("notRun").GetInt32().Should().Be(2);
-        CaseOf(body, "needs-entries").GetProperty("reason").GetString().Should().Contain("given.entries");
-        CaseOf(body, "needs-sms").GetProperty("reason").GetString().Should().Contain("expect.sms");
-        CaseOf(body, "needs-entries").GetProperty("passed").GetBoolean().Should().BeFalse();
-        CaseOf(body, "runs-fine").GetProperty("passed").GetBoolean().Should().BeTrue();
-    }
-
-    [Fact]
     public async Task Credentials_in_what_a_case_sent_are_masked_in_the_answer()
     {
         await using var host = NewHost();

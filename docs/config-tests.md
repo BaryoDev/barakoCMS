@@ -59,9 +59,15 @@ be decided.
 
 ## What a run checks
 
-`emails`, `none` and `runs`. An `emails` list has to match the emails the case sent, in any order, and the count has
-to match: an extra email fails the case. `to` ignores case, `subject` has to match exactly and `bodyContains` is a
-plain substring. `none` fails for a kind that sent anything. A `runs` item passes when a run of that workflow exists
+`emails`, `sms`, `requests`, `entries`, `none` and `runs`. An `emails`, `sms` or `requests` list has to match what the
+case sent, in any order, and the count has to match: an extra message fails the case, and a message of another kind is not
+counted. For an email, `to` ignores case, `subject` has to match exactly and `bodyContains` is a plain substring of the
+body. For an sms, `to` is the number and `bodyContains` is read from the message. For a request, `request` is the name of
+the request definition, `method` ignores case and `bodyContains` is read from the body it would have sent. Since the
+test tenant has no request definitions, a Request step cannot produce one and the case is `notRun`; an item under
+`requests` can match a request a Webhook step would send, which is captured. An `entries`
+item names a `ref` of a given or saved entry and checks its `state` (exact) or its `status` (ignores case), read when the
+workflows have ended. `none` fails for a kind that sent anything. A `runs` item passes when a run of that workflow exists
 and, if it names a `status`, one run has it.
 
 A run a case started that ends `Failed` or `PartiallyFailed` fails the case, even when nothing else was expected of it,
@@ -72,19 +78,26 @@ A run left `Parked` at the end of a case (a Wait, a Decision or a callback, none
 case the same way, as `parked.<workflow>`, naming the step and what it waits for, unless `expect.runs` names the workflow
 with the status `Parked`. The steps after it did not run.
 
-The event is `save` of a new entry: the entry named by `when.entry`, of type `when.type`, with `when.data`. It is saved
-as the system, so a case does not test who may do what.
+The event is `save`: the entry named by `when.entry`, with `when.data`. A `when.entry` that `given.entries` does not give
+is a new entry of type `when.type`, and its workflows are the ones for `Created`. A `when.entry` that `given.entries`
+gives is an update: the values in `when.data` are laid over the ones the entry has, a value the case does not name is
+kept, and the workflows are the ones for `Updated`. It is saved as the system, so a case does not test who may do what.
 
-A case that uses `given.entries`, `expect.sms`, `expect.requests` or `expect.entries` is not run by this version. It
-is reported with `notRun` and a reason naming the kind, and it does not pass. Nothing is skipped silently.
+`given.entries` are saved in the scratch tenant before the event, through the same checks a save makes (the type, its
+fields, its rules, its numbering). Each has a `ref`, a `type`, `data`, and optionally a `state` (set on the entry as it is,
+with no transition) and a `status` (`Draft` unless the case says otherwise). A given entry is saved and queues nothing, so
+no workflow runs for it. What it would have sent is dropped before the event, so `expect` is about the event only. A
+given entry the checks refuse fails the case at `given.entries[i]` and the event does not run. A `ref` is not replaced in
+`data`, so a given entry cannot hold a reference to another given entry.
 
 ## What the scratch tenant has
 
-The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document.
+The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document. It
+also has the entries a case gives, and no others.
 
-It does not have requests, email templates, other entries, users or files, so a Request step, or an Email step that names
-a template, fails in a test, and the failure says the test tenant lacks it. It does not have the workflows a module
-seeds. It does not have the `siteSettings` section. It does not have `roles` or `permissionRules` either: a case runs as
+It does not have request definitions, email templates, users or files. A Request step, or an Email step that names a
+template, fails in a test, and the failure says the test tenant lacks it. The case is then `notRun`, as above. It does
+not have the workflows a module seeds. It does not have the `siteSettings` section. It does not have `roles` or `permissionRules` either: a case runs as
 the system, so they would only be read. Each section that is left out is named in `notes`, as is a section you cannot
 read, and anything the export says it could not carry, such as two workflows with one name.
 
@@ -103,15 +116,27 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | Action attempts in a case | `Config:Tests:MaxActionsPerCase` (50, up to 500) | the case ends truncated and fails |
 | Time for one case | `Config:Tests:CaseTimeoutSeconds` (20, up to 120) | the case fails |
 | Time for a whole call | `Config:Tests:RunTimeoutSeconds` (120, up to 300) | the cases left are not run |
+| Rows in the scratch ledger, stuck ones included | `Config:Tests:JanitorBatch` (5 or twice `MaxRunning`, up to 100) | 409, earlier runs are not cleaned up, and a warning with the counts is logged |
 | Runs at once | `Config:Tests:MaxRunning` (1, up to 8), and one for each tenant | 409 |
 | The document | 2 MiB | 400 |
 | Calls from one user | 6 a minute | 429 |
 | Items listed for a case | 20 of each kind (`captured.omitted`), 50 runs (`runsOmitted`), 20 steps for a run (`stepsOmitted`) | the rest are counted, not listed |
 | Errors listed | 20 (`errorsOmitted`) | the rest are counted, not listed |
+| Entries a case gives | `Config:Tests:MaxEntriesPerCase` (20, up to 100) | 400 when the document is checked, and a stored case over it fails at `given.entries` |
+| Size of the entries a case gives | 64 KiB of data | the same |
 | What a case captures | 100 items and 256 KiB | the case fails and says the rest were dropped |
 
 Every returned text has credentials and tokens masked and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. Nothing a case produced is written
 to a log: a case that throws is reported with the name of the exception and nothing else.
+
+## Metrics
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `barakocms_scratch_runs` | gauge | Scratch run rows in the ledger, as the janitor read them on its last pass. |
+| `barakocms_scratch_runs_stuck` | gauge | Rows that have failed `Config:Tests:StuckAfterPasses` passes. They no longer hold a place for a run. A value above 0 means a scratch tenant could not be cleaned: see the log and `docs/configuration.md`. |
+
+Both are set by the janitor, never from a scrape, and have no labels.
 
 ## Audit
 
@@ -157,7 +182,7 @@ this request.", with nothing of the exception in it. The host logs the exception
 | 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` raised by the server, which is answered with the fixed sentence |
 | 403 | The caller lacks `run_workflows` or a capability a section needs |
 | 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
-| 409 | A run for this tenant, or as many runs as the server allows, is going |
+| 409 | A run for this tenant, or as many runs as the server allows, is going. Or the scratch ledger is full: earlier runs are not cleaned up yet, and an operator has to look at them |
 | 429 | Over 6 calls a minute |
 | 500 | An exception other than a `JsonException` while the configuration is applied or a case is set up, as on a plan or an apply. The host logs it in full, and the audit entry of the run is written first |
 | 503 | This server cannot promise a run is captured and removed. The log says why |

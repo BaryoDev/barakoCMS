@@ -126,6 +126,7 @@ public class MetricsSeriesGoldenTests
         [
             typeof(barakoCMS.Features.Workflows.WorkflowMetrics),
             typeof(barakoCMS.Infrastructure.Jobs.JobMetrics),
+            typeof(barakoCMS.Infrastructure.Multitenancy.ScratchMetrics),
             typeof(barakoCMS.Infrastructure.Auth.ApiKeyRefusals),
             typeof(barakoCMS.Infrastructure.Auth.AuthMailQueue),
             typeof(barakoCMS.Infrastructure.Health.WorkflowProjectionHealthCheck),

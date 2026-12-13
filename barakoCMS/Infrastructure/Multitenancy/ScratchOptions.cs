@@ -7,8 +7,11 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// <param name="MaxRunning">Scratch runs allowed at once on the whole deployment, counted from the ledger.</param>
 /// <param name="RunTimeout">How long a run may last. The ledger lease is this plus <see cref="LeaseGrace"/>.</param>
 /// <param name="JanitorInterval">Time between two janitor passes.</param>
-/// <param name="JanitorBatch">Ledger rows one janitor pass cleans. At least <paramref name="MaxRunning"/>.</param>
-/// <param name="StuckAfterPasses">Janitor passes that leave a ledger row uncleaned before one error is logged for it.</param>
+/// <param name="JanitorBatch">
+/// Ledger rows one janitor pass cleans, and the most rows the ledger may hold, stuck ones included: a run is refused at
+/// that many, so one pass reaches every row. At least <paramref name="MaxRunning"/>.
+/// </param>
+/// <param name="StuckAfterPasses">Janitor passes that leave a ledger row uncleaned before one error is logged for it, and before it stops counting toward admission.</param>
 internal sealed record ScratchOptions(
     int MaxRunning, TimeSpan RunTimeout, TimeSpan JanitorInterval, int JanitorBatch, int StuckAfterPasses = ScratchOptions.StuckAfterPassesDefault)
 {
@@ -35,9 +38,9 @@ internal sealed record ScratchOptions(
     public static ScratchOptions From(IConfiguration configuration)
     {
         var maxRunning = Within(MaxRunningKey, configuration.GetValue(MaxRunningKey, 1), 1, MaxRunningLimit);
-        var batch = Within(JanitorBatchKey, configuration.GetValue(JanitorBatchKey, Math.Max(5, maxRunning)), 1, JanitorBatchLimit);
+        var batch = Within(JanitorBatchKey, configuration.GetValue(JanitorBatchKey, DefaultBatch(maxRunning)), 1, JanitorBatchLimit);
 
-        // A pass that cleans fewer rows than the ledger can hold could leave a row waiting behind a stuck one for good.
+        // The batch is also the ledger's ceiling, so it must hold every run that may go at once.
         if (batch < maxRunning)
         {
             throw new InvalidOperationException(
@@ -52,6 +55,12 @@ internal sealed record ScratchOptions(
             batch,
             Within(StuckAfterPassesKey, configuration.GetValue(StuckAfterPassesKey, StuckAfterPassesDefault), 1, StuckAfterPassesLimit));
     }
+
+    /// <summary>
+    /// The batch, and so the ledger's ceiling, when none is set: twice the cap and at least 5, so there is room above the
+    /// running cap for stuck rows, which stop counting toward it. At most the limit.
+    /// </summary>
+    internal static int DefaultBatch(int maxRunning) => Math.Min(JanitorBatchLimit, Math.Max(5, 2 * maxRunning));
 
     /// <summary>The value, or a throw naming <paramref name="key"/> when it is outside its bound. The caller reads the key by its constant, so the settings page check can see it.</summary>
     private static int Within(string key, int value, int least, int most)

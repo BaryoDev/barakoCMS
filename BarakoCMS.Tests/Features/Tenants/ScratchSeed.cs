@@ -91,12 +91,13 @@ internal static class ScratchSeed
 
     /// <summary>The ledger row a run would have written, with a lease that ends at <paramref name="lease"/>.</summary>
     public static async Task<ScratchRun> LedgerAsync(
-        IDocumentStore store, string slug, string realTenant, DateTimeOffset lease, ScratchRunState state, CancellationToken ct)
+        IDocumentStore store, string slug, string realTenant, DateTimeOffset lease, ScratchRunState state, CancellationToken ct,
+        int failedPasses = 0)
     {
         var run = new ScratchRun
         {
             Id = Guid.NewGuid(), Slug = slug, RealTenant = realTenant,
-            StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5), LeaseUntil = lease, State = state,
+            StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5), LeaseUntil = lease, State = state, FailedPasses = failedPasses,
         };
         await using var session = store.LightweightSession();
         session.Store(run);
