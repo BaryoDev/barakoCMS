@@ -453,7 +453,8 @@ routes and the erase answer 409.
 
 Audit rows go to the platform's audit and not the handle's, so they survive the erase that follows a failure:
 `tenant.import.requested`, `.completed`, `.failed` and `.cancelled`, each once per job, with the job id, file name,
-counts, `consistent`, `enableWorkflows` and the manifest hash. They hold no name, text or row from inside the
+counts, `consistent`, `enableWorkflows`, the manifest hash and `requestedBy`. The actor of `.cancelled` is the person who cancelled,
+which can be another administrator than the one who started the job. They hold no name, text or row from inside the
 archive.
 
 Things to know:

@@ -263,6 +263,25 @@ public class TenantImportRoutesTests : IAsyncLifetime
         return client;
     }
 
+    /// <summary>A second platform administrator: a stored user holding SuperAdmin globally, with its own id.</summary>
+    private async Task<(HttpClient Client, Guid Id)> SecondAdminAsync()
+    {
+        var userId = Guid.NewGuid();
+        _users.Add(userId);
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(new User
+            {
+                Id = userId, Username = $"ro-{userId:n}"[..14], Email = $"ro-{userId:n}@example.com", RoleIds = [SystemRoles.SuperAdminRoleId],
+            });
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var client = Host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _fixture.CreateToken(["SuperAdmin"], userId.ToString()));
+        return (client, userId);
+    }
+
     private sealed record Answer(HttpStatusCode Status, JsonElement Body, string Text);
 
     private static async Task<Answer> SendAsync(HttpClient client, HttpMethod method, string url, object? body = null, string? key = null)
@@ -877,6 +896,28 @@ public class TenantImportRoutesTests : IAsyncLifetime
         calls.Should().Be(5);
         (await JobAsync(busyArchive.Handle, busyId))!.State.Should().Be(TenantImportState.Queued, "a cancel that never landed changes nothing");
         (await AuditAsync(busyArchive.Handle, TenantImportRunner.CancelledAction)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_cancel_by_another_administrator_is_audited_as_that_administrator_and_keeps_the_requester_in_the_metadata()
+    {
+        var starter = await PlatformAsync();
+        var (archive, jobId) = await StartedAsync(starter);
+        var (canceller, cancellerId) = await SecondAdminAsync();
+        var requester = (await JobAsync(archive.Handle, jobId))!.RequestedBy;
+        cancellerId.Should().NotBe(requester);
+
+        (await DeleteAsync(canceller, archive.Handle, jobId)).Status.Should().Be(HttpStatusCode.OK);
+
+        await using var session = Store.QuerySession();
+        var rows = await session.Query<AuditEvent>()
+            .Where(a => a.TargetType == TenantImportRunner.AuditTarget && a.TargetId == archive.Handle).ToListAsync(Ct);
+        rows.Should().HaveCount(2);
+        var requested = rows.Single(r => r.Action == TenantImportRunner.RequestedAction);
+        var cancelled = rows.Single(r => r.Action == TenantImportRunner.CancelledAction);
+        cancelled.ActorUserId.Should().Be(cancellerId, "the row says who cancelled");
+        requested.ActorUserId.Should().Be(requester);
+        cancelled.Metadata!["requestedBy"].ToString().Should().Be(requester.ToString());
     }
 
     // ---------------------------------------------------------------- who

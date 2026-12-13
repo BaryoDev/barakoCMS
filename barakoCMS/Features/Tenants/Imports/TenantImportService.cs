@@ -111,7 +111,7 @@ internal sealed class TenantImportService(
         await using var session = store.LightweightSession(TenantScopes.TenantIdFor(handle));
         session.Store(tenant);
         session.Store(job);
-        await TenantImportRunner.RecordAsync(session, job, TenantImportRunner.RequestedAction, ct);
+        await TenantImportRunner.RecordAsync(session, job, TenantImportRunner.RequestedAction, requestedBy, requestedByName, ct);
         if (EnqueueRuns)
         {
             await QueueOnAsync(session, handle, job.Id, null, ct);
@@ -194,7 +194,7 @@ internal sealed class TenantImportService(
     }
 
     /// <summary>
-    /// Cancels a queued or running job of the handle and writes <c>tenant.import.cancelled</c> in the same save. A queued or
+    /// Cancels a queued or running job of the handle and writes <c>tenant.import.cancelled</c> in the same save, as the person who cancelled and not the one who started the import. A queued or
     /// running job is cancelled whether or not its queue record still exists, because the job is the whole record of
     /// the import and a run that meets a final job ends at once. The handle stays Suspended with what was written.
     /// </summary>
@@ -203,7 +203,7 @@ internal sealed class TenantImportService(
     /// committed a chunk in between makes the save fail, and the job is read again and cancelled over that chunk: the cancel
     /// wins, and a run's own save then finds a Cancelled job and ends quietly.
     /// </remarks>
-    public async Task<TenantImportCancelResult> CancelAsync(string slug, Guid jobId, CancellationToken ct)
+    public async Task<TenantImportCancelResult> CancelAsync(string slug, Guid jobId, Guid actorId, string? actorName, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
@@ -225,7 +225,7 @@ internal sealed class TenantImportService(
             job.FinishedAt = now;
             job.UpdatedAt = now;
             session.Store(job);
-            await TenantImportRunner.RecordAsync(session, job, TenantImportRunner.CancelledAction, ct);
+            await TenantImportRunner.RecordAsync(session, job, TenantImportRunner.CancelledAction, actorId == Guid.Empty ? null : actorId, actorName, ct);
             if (BeforeCancelSave is { } hook)
             {
                 await hook();

@@ -34,7 +34,7 @@ internal sealed class Endpoint(IQuerySession session, IConfiguration configurati
             return;
         }
 
-        var result = await service.CancelAsync(access.Handle, req.Id, ct);
+        var result = await service.CancelAsync(access.Handle, req.Id, access.ActorId, access.ActorName, ct);
         switch (result.Kind)
         {
             case TenantImportCancelKind.NotFound:
