@@ -394,8 +394,84 @@ handle in the route.
 The plan is advice. The tenant row can appear between the check and an import, so an import repeats every
 check under the handle's erase lock. `TenantImportCheckTests` and `TenantImportPolicyTests` cover the rules above.
 
+## Import an archive
+
+`POST /api/tenants/{handle}/imports` starts a background job that writes the rows of a checked archive into the
+handle. `GET /api/tenants/{handle}/imports/{id}` reads the job and `DELETE /api/tenants/{handle}/imports/{id}`
+cancels it. All three need `manage_tenants` from the caller's own global roles, or SuperAdmin. A tenant admin and a
+SuperAdmin membership inside a tenant are a 403, and the default tenant and a handle that is not valid are a 400. The
+body of the start names the file in `Tenants:Import:Directory` and says whether workflows keep their exported
+state:
+
+```json
+{ "file": "acme.tenant-export.zip", "enableWorkflows": false }
+```
+
+This build cannot write rows yet, so the start answers 409 "Writing a tenant import is not available in this
+build." before it claims anything. The route, the job and the cancel are in place, and a later release lifts the
+gate. Until then nothing in this section can be run against a real archive.
+
+What a start does, in order, and stops at the first refusal with nothing claimed:
+
+- It is 409 when `Tenants:Import:Directory` is not set, when this build cannot write rows, or when another start
+  holds the start lock ("Another import is being started. Try again in a moment.").
+- The file is a bare name, a regular file in the folder and not a link. A bad name or a link is a 400, a missing file a 404.
+- One import runs at a time on a deployment. When one is queued or running, the 409 names its handle and job id.
+- The handle's erase lock is taken. A held lock is a 409, and so is a handle that is taken by a tenant or being
+  erased. A free handle and the tombstone of an erased tenant can be imported into.
+- A deployment that could not erase the handle later refuses the start (`Erasure:Mode=None`, or a place that can hold
+  rows and is unknown here), because a failed import is recovered by an erase.
+- The archive is planned as `imports/check` plans it. When this host refuses it, the 409 body is that plan, so every
+  refusal shows.
+- The claim, the job, the first queued run and the audit row `tenant.import.requested` are saved together, and the
+  answer is 202 with the job. The claimed tenant is `Suspended`, which nothing serves. A start with an idempotency key
+  that was used before runs again and answers 409 for the handle it took, because the route takes no replay.
+
+The job holds `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `phase` (`Verify`, `Write`,
+`Activate`), the file name, `enableWorkflows`, `consistent`, the times, rows done and total, per source `name`,
+`total`, `done`, `partsDone`, `partsTotal` and `finished`, `willSkip` with the reasons, `skippedRunning` counts,
+`warnings` counts and a fixed `message`. It never holds a path, an exception's text or a line of the archive. A
+job is read from the partition of the handle in the route, so the id of another handle's import is a 404.
+
+The job reads every part against the manifest before it writes a row, then writes in chunks of
+`Tenants:Export:BatchSize` rows or `Tenants:Export:PartMaxBytes` bytes, each committed with its place in the part.
+When every row is in, the handle becomes `Active` and the caller its administrator. Check and start cannot see a
+part that is damaged, because that needs a read of the whole archive, so a damaged archive is found by the job and
+leaves a claimed, empty handle to erase. The limits are the export's own, `Tenants:Export:*`.
+
+If a job fails or is cancelled, the handle stays `Suspended` with what was written. It cannot be switched Active,
+and neither export route reads it, until it is erased. Erase it with `POST /api/tenants/{handle}/erase` and import
+again. Copy the archive into the import folder before you erase: the erase removes the handle's export folder,
+finished archives included.
+
+`DELETE` cancels a job that is queued or running, and answers 200 with the job. It also cancels a job whose queue
+record is gone (a record the queue drops after 24 hours), which is how to free the one import slot and the handle's
+erase: the symptom is a job that stays `Queued` or `Running` for good, and a start or an erase that answers 409
+with its id. A job that has finished, failed or been cancelled answers 409, and its record stays until the handle
+is erased. While a job is queued or running, the handle's own update, email and site mode routes, both export
+routes and the erase answer 409.
+
+Audit rows go to the platform's audit and not the handle's, so they survive the erase that follows a failure:
+`tenant.import.requested`, `.completed`, `.failed` and `.cancelled`, each once per job, with the job id, file name,
+counts, `consistent`, `enableWorkflows` and the manifest hash. They hold no name, text or row from inside the
+archive.
+
+Things to know:
+
+- After a job completes, another node can answer 404 for the new handle for a few minutes. The tenant list and the
+  permission decisions are cached for up to five minutes, and only the node that ran the job clears its cache at once.
+- Retention windows can delete old imported rows at once, as they would on the source: workflow runs, deleted rows and
+  webhook delivery rows. Import into a handle you want kept with data inside the windows.
+- A module projection over content events sees what the import writes, once entries are imported. That is a matter
+  for the module.
+- The table is made by `migrations/6.0.0/tenant-import-jobs.sql`, with `rollback-tenant-import-jobs.sql` to undo it.
+  The erase and the tenant, email and site mode writes read it, so a host started before the migration fails those
+  routes, and `db-assert` fails the deploy.
+
+`TenantImportRoutesTests` covers the routes.
+
 ## Still to do under #897
 
-Checking an archive is done. Still to do: writing the documents of an archive into its handle, members and
-the bytes of files, move, a transfer key for connector secrets, a chunked import for tenants over the entry
-limit, tenant-admin self-service, and event history in the archive.
+Checking an archive and the routes of an import are done. Still to do: writing the documents of an archive into its
+handle, members and the bytes of files, move, a transfer key for connector secrets, a chunked import for tenants
+over the entry limit, tenant-admin self-service, and event history in the archive.

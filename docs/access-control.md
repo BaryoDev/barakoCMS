@@ -1090,6 +1090,12 @@ SuperAdmin. A SuperAdmin membership in a tenant and a tenant's own admin are a 4
 400, and the handle does not have to exist. It takes no idempotency replay, because a check has to read the
 file as it is now.
 
+`POST /api/tenants/{handle}/imports`, `GET /api/tenants/{handle}/imports/{id}` and
+`DELETE /api/tenants/{handle}/imports/{id}` start, read and cancel an import. They ask for the same as the
+check: `manage_tenants` from the caller's own global roles, or SuperAdmin. A SuperAdmin membership in a tenant and a
+tenant's own admin are a 403 and the default tenant is a 400. The start takes no idempotency replay. See
+`docs/tenant-export-import.md`.
+
 API keys and the audit log are two capabilities for the opposite reason: their old gates were
 *identical*, so one name would have covered both and no seeded role would have noticed. They are
 split because a role that reads the audit trail without being able to mint credentials is the

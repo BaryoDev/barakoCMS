@@ -46,6 +46,8 @@ internal sealed partial class TenantImportRunner(
 {
     public const string CompletedAction = "tenant.import.completed";
     public const string FailedAction = "tenant.import.failed";
+    public const string RequestedAction = "tenant.import.requested";
+    public const string CancelledAction = "tenant.import.cancelled";
     public const string AuditTarget = "TenantImport";
 
     /// <summary>Tests only: runs after a chunk is committed, with how many chunks this run has committed (a verified part is not one). What it throws ends the run there, as a crash would.</summary>

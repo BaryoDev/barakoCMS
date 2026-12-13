@@ -56,24 +56,24 @@ internal sealed class Endpoint(
         var options = TenantImportOptions.From(configuration);
         if (!options.Configured)
         {
-            ThrowError("Tenant import is not configured. Set Tenants:Import:Directory.", 409);
+            ThrowError(TenantImportMessages.RouteNotConfigured, 409);
             return;
         }
 
-        var path = options.PathOf(req.File);
-        var info = new FileInfo(path);
-        if (!info.Exists)
+        var found = TenantImportFile.Inspect(options, req.File);
+        if (found.Status == 404)
         {
             await Send.NotFoundAsync(ct);
             return;
         }
 
-        if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        if (!found.Usable)
         {
-            ThrowError("file must be a regular file in the import folder, not a link.", 400);
+            ThrowError(found.Message!, found.Status);
             return;
         }
 
+        var path = found.Path;
         var state = await TenantImportAccess.StateOfAsync(session, access.Handle, ct);
         var response = (await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct)).Plan;
         await RecordAsync(access, req.File, response, ct);
