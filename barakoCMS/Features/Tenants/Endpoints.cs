@@ -483,6 +483,9 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
         _configuration = configuration;
     }
 
+    /// <summary>Tests only: runs after the tenant is loaded and before the write guard is taken, so a test can write the tenant in that window.</summary>
+    internal static Func<Task>? BeforeGuard { get; set; }
+
     public override void Configure()
     {
         Put("/api/tenants/{handle}");
@@ -500,6 +503,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
 
         // A save and an erase of one tenant do not run together: the guard holds the erase lock for as long as the
         // save writes, and reads the tenant again under it, because an erase may have started since it was loaded.
+        if (BeforeGuard is { } hook) await hook();
         await using var guard = await Erase.TenantWriteGuard.TakeAsync(_store, tenant.Slug, ct);
         if (guard.Refusal is { } refused)
         {
@@ -507,7 +511,7 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
             ThrowError(refused.Message, refused.Status);
         }
 
-        await RefuseActivationOfAnUnfinishedImportAsync(tenant, req, ct);
+        tenant = await ReadUnderGuardAsync(tenant, req, ct);
 
         if (req.AccountId is { } moveTo && moveTo != (tenant.AccountId ?? TenantAccount.DefaultId))
         {
@@ -561,17 +565,22 @@ internal class UpdateTenantEndpoint : Endpoint<TenantWriteRequest, TenantRespons
     }
 
     /// <summary>
-    /// A handle whose newest import did not complete holds part of an archive and has no administrator, so a switch to
-    /// Active is a 409 until the tenant is erased. A request that leaves an Active tenant active is not a switch.
+    /// The tenant as it is under the guard. The save stores the row whole, so it starts from this copy: an import that
+    /// finished since the load made the handle Active, and the copy read before the guard would put it back. A handle whose
+    /// newest import did not complete holds part of an archive and has no administrator, so a switch to Active is a 409
+    /// until the tenant is erased. A request that leaves an Active tenant active is not a switch.
     /// </summary>
-    private async Task RefuseActivationOfAnUnfinishedImportAsync(Tenant tenant, TenantWriteRequest req, CancellationToken ct)
+    private async Task<Tenant> ReadUnderGuardAsync(Tenant loaded, TenantWriteRequest req, CancellationToken ct)
     {
+        var tenant = await _session.Query<Tenant>().FirstOrDefaultAsync(x => x.Id == loaded.Id, ct) ?? loaded;
         if (tenant.Status != TenantStatus.Active
             && TenantWriteRequestValidator.Requested(req, tenant.Status) == TenantStatus.Active
             && await Imports.TenantImportJobs.BlocksServingAsync(_store, tenant.Slug, ct))
         {
             ThrowError(Imports.TenantImportJobs.NotCompletedMessage, 409);
         }
+
+        return tenant;
     }
 
     /// <summary>The domains a write asks for, normalised, or null when it sends none. A bad one is a validation error.</summary>

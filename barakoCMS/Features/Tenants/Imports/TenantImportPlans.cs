@@ -8,7 +8,8 @@ namespace barakoCMS.Features.Tenants.Imports;
 /// <param name="Plan">What an import of the archive would do. Every refusal is a fixed sentence.</param>
 /// <param name="ManifestSha256">The SHA-256 of the manifest as read, or null when the archive was refused before its manifest was read.</param>
 /// <param name="ArchiveBytes">The length of the file when it was read, or 0 when it was empty or could not be read.</param>
-internal sealed record TenantImportPlanned(Response Plan, string? ManifestSha256, long ArchiveBytes)
+/// <param name="Manifest">The manifest as read, for a job that needs its parts. Null when the archive was refused before the manifest was parsed.</param>
+internal sealed record TenantImportPlanned(Response Plan, string? ManifestSha256, long ArchiveBytes, TenantImportManifest? Manifest = null)
 {
     /// <summary>True when the archive is one this host would write: the plan has no refusal and says it can be imported.</summary>
     public bool Accepted => Plan.Refusals.Count == 0 && Plan.CanImport;
@@ -54,14 +55,25 @@ internal static class TenantImportPlans
 
         using (read.Manifest)
         {
-            if (!read.Readable)
-            {
-                return new(TenantImportPlanner.Unreadable(read.Refusals, state, version), null, length);
-            }
-
-            var manifest = TenantImportManifest.Parse(read.Manifest!.RootElement);
-            var host = new TenantImportHost(handle, version, state, walker.Inventory(), limits.MaxBytes);
-            return new(TenantImportPlanner.Build(manifest, read.Entries, host), read.ManifestSha256, length);
+            return PlanRead(read, length, handle, state, limits, walker);
         }
+    }
+
+    /// <summary>
+    /// The plan of an archive that is already read, for a run that holds the file open and reads its parts from the same
+    /// stream. The manifest document is left to the caller.
+    /// </summary>
+    public static TenantImportPlanned PlanRead(
+        TenantImportArchiveRead read, long length, string handle, TenantImportHandleState state, TenantExportOptions limits, TenantDocumentWalker walker)
+    {
+        var version = barakoCMS.Features.Monitoring.Meta.Endpoint.ReadVersion();
+        if (!read.Readable)
+        {
+            return new(TenantImportPlanner.Unreadable(read.Refusals, state, version), null, length);
+        }
+
+        var manifest = TenantImportManifest.Parse(read.Manifest!.RootElement);
+        var host = new TenantImportHost(handle, version, state, walker.Inventory(), limits.MaxBytes);
+        return new(TenantImportPlanner.Build(manifest, read.Entries, host), read.ManifestSha256, length, manifest);
     }
 }
