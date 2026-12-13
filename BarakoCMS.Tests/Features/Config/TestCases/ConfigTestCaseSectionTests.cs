@@ -624,7 +624,7 @@ public class ConfigTestCaseSectionTests
         plan.Errors.Should().BeEmpty();
         plan.Notes.Should().HaveCount(51);
         plan.Notes[0].Should().StartWith("'case-00': ");
-        plan.Notes[50].Should().Be("5 more missing requests are not listed.");
+        plan.Notes[50].Should().Be("5 more missing requests or saved queries are not listed.");
     }
 
     [Fact]

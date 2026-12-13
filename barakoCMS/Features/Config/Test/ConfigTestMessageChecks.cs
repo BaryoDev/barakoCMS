@@ -24,6 +24,15 @@ internal static class ConfigTestMessageChecks
     public static void CheckRequests(List<ExpectedRequest?>? expected, IReadOnlyList<CapturedOutbound> captured, List<CaseFailure> failures) =>
         Check("requests", ("request", "requests"), "request", expected, captured, RequestDifferences, Describe, failures);
 
+    public static void CheckCreated(List<ExpectedCreated?>? expected, IReadOnlyList<CapturedOutbound> captured, List<CaseFailure> failures) =>
+        Check("created", ("entry", "entries"), ConfigTestEffects.CreatedKind, expected, captured, CreatedDifferences, Describe, failures);
+
+    public static void CheckPublished(List<ExpectedPublished?>? expected, IReadOnlyList<CapturedOutbound> captured, List<CaseFailure> failures) =>
+        Check("published", ("message", "messages"), ConfigTestEffects.PublishedKind, expected, captured, PublishedDifferences, Describe, failures);
+
+    public static void CheckBuilds(List<ExpectedBuild?>? expected, IReadOnlyList<CapturedOutbound> captured, List<CaseFailure> failures) =>
+        Check("builds", ("build", "builds"), ConfigTestEffects.BuildKind, expected, captured, BuildDifferences, Describe, failures);
+
     private static void Check<TWant>(
         string path, (string One, string Many) noun, string kind, List<TWant?>? expected, IReadOnlyList<CapturedOutbound> captured,
         Func<TWant, CapturedOutbound, List<MessageDifference>> differences, Func<TWant, string?> describe, List<CaseFailure> failures)
@@ -90,6 +99,45 @@ internal static class ConfigTestMessageChecks
         return found;
     }
 
+    private static List<MessageDifference> CreatedDifferences(ExpectedCreated want, CapturedOutbound got)
+    {
+        var found = new List<MessageDifference>();
+        Same(found, "type", want.Type, got.Fields.GetValueOrDefault("type"), StringComparison.OrdinalIgnoreCase);
+        foreach (var (name, value) in want.Data ?? [])
+        {
+            var wanted = ConfigTestEffects.PlainText(value);
+            var held = got.Fields.GetValueOrDefault("data." + name);
+            if (!ConfigTestEffects.SameValue(wanted, held))
+            {
+                found.Add(new MessageDifference($"data.{name}", wanted, held));
+            }
+        }
+
+        return found;
+    }
+
+    private static List<MessageDifference> PublishedDifferences(ExpectedPublished want, CapturedOutbound got)
+    {
+        var found = new List<MessageDifference>();
+        Same(found, "topic", want.Topic, got.Fields.GetValueOrDefault("topic"), StringComparison.Ordinal);
+        Same(found, "messageType", want.MessageType, got.Fields.GetValueOrDefault("messageType"), StringComparison.Ordinal);
+        Holds(found, "bodyContains", want.BodyContains, got.Fields.GetValueOrDefault("body"));
+        return found;
+    }
+
+    /// <summary>A build is matched on its preset and a part of its address, and a difference names the host of the address and never the rest of it.</summary>
+    private static List<MessageDifference> BuildDifferences(ExpectedBuild want, CapturedOutbound got)
+    {
+        var found = new List<MessageDifference>();
+        Same(found, "preset", want.Preset, got.Fields.GetValueOrDefault("preset"), StringComparison.OrdinalIgnoreCase);
+        if (want.UrlContains is not null && got.Fields.GetValueOrDefault("url")?.Contains(want.UrlContains, StringComparison.Ordinal) != true)
+        {
+            found.Add(new MessageDifference("urlContains", want.UrlContains, got.Fields.GetValueOrDefault("host")));
+        }
+
+        return found;
+    }
+
     /// <summary>A part that is given has to equal what was sent.</summary>
     private static void Same(List<MessageDifference> found, string field, string? want, string? got, StringComparison comparison)
     {
@@ -116,6 +164,15 @@ internal static class ConfigTestMessageChecks
 
     private static string? Describe(ExpectedRequest want) =>
         Join("a request", ("request", want.Request), ("method", want.Method), ("body containing", want.BodyContains));
+
+    private static string? Describe(ExpectedCreated want) =>
+        Join("an entry", ("type", want.Type), ("data", want.Data is { Count: > 0 } ? string.Join(", ", want.Data.Keys) : null));
+
+    private static string? Describe(ExpectedPublished want) =>
+        Join("a message", ("topic", want.Topic), ("message type", want.MessageType), ("body containing", want.BodyContains));
+
+    private static string? Describe(ExpectedBuild want) =>
+        Join("a build", ("preset", want.Preset), ("address containing", want.UrlContains));
 
     /// <summary>The parts that are given, as words, or <paramref name="fallback"/> when none is.</summary>
     private static string Join(string fallback, params (string Name, string? Value)[] parts) =>

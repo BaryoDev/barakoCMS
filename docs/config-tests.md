@@ -36,7 +36,10 @@ The answer has `passed`, the counts `ran`, `failed` and `notRun`, `notes`, and o
 
 - `passed` is true when every expectation held.
 - `failures` lists each difference as `expect` (the path, such as `emails[0].subject`), `expected` and `actual`.
-- `captured` holds what the case would have sent: `emails`, `sms` and `requests`.
+- `captured` holds what the case would have sent: `emails`, `sms` and `requests`. It also holds what the run left in
+  the test tenant: `created` (entries a workflow made), `published` (messages a Publish step stored), `builds` (builds a
+  BuildHook step left pending, as a preset and the host of the hook) and `queries` (the rows of each saved query the case
+  names).
 - `runs` holds the workflow runs, each with its steps. A step whose action does not say it is safe in a test has
   `skippedInTest` set and was not run. A case lists such an action under `expect.skipped`, or it fails.
 - `truncated` is true when the case ran past a bound.
@@ -59,7 +62,7 @@ be decided.
 
 ## What a run checks
 
-`emails`, `sms`, `requests`, `entries`, `none` and `runs`. An `emails`, `sms` or `requests` list has to match what the
+`emails`, `sms`, `requests`, `entries`, `none`, `runs`, `queries`, `created`, `published` and `builds`. An `emails`, `sms` or `requests` list has to match what the
 case sent, in any order, and the count has to match: an extra message fails the case, and a message of another kind is not
 counted. For an email, `to` ignores case, `subject` has to match exactly and `bodyContains` is a plain substring of the
 body. For an sms, `to` is the number and `bodyContains` is read from the message. For a request, `request` is the name of
@@ -78,10 +81,45 @@ A run left `Parked` at the end of a case (a Wait, a Decision or a callback, none
 case the same way, as `parked.<workflow>`, naming the step and what it waits for, unless `expect.runs` names the workflow
 with the status `Parked`. The steps after it did not run.
 
-The event is `save`: the entry named by `when.entry`, with `when.data`. A `when.entry` that `given.entries` does not give
+A `queries` item names a saved query and the number of rows it returns: `{ "query": "open-tickets", "rows": 3 }`. Saved
+queries are not part of a config document, so the route reads the ones the cases name from your tenant and copies them into
+the test tenant, where each runs once the event and its workflows have ended and its rows are counted. The caller needs
+`manage_queries` for it, and a call copies at most 100 queries. A case names at most 10. Only the number of rows is
+returned. The query reads as the system, over the entries of the test tenant alone, so a row of your tenant is never
+counted. A query your tenant does not have, or has deleted, makes the case `notRun`, and the plan of the document notes it.
+A query the filter of which needs a parameter is refused, and the failure says so.
+
+A `created` item matches an entry a workflow made, by `type` and by `data`. Each field in `data` has to equal the entry's
+as text, or as a number when both are numbers. The entries the case gives and the one its event saves are not counted. Like
+messages, the list has to match in any order and the count has to match.
+
+A `published` item matches a message a Publish step stored, by `topic`, `messageType` and `bodyContains`. A `builds` item
+matches a build a BuildHook step left pending, by `preset` and `urlContains` (a plain substring of the hook's address).
+Both are read from the rows the run stored in the test tenant, and neither is sent: the outbox sender and the build sweep
+never list a test tenant. A returned build names the host of the hook and not the rest of its address, which can be its
+secret, and a failure on `urlContains` shows the host too. `none` also takes `created`, `published` and `builds`.
+
+At most 100 rows of each of these kinds are read for a case. A case that made more fails and says the rest were not read.
+
+The event is `save`, `transition` or `schedule`. For `save`, the entry named by `when.entry` is saved, with `when.data`. A `when.entry` that `given.entries` does not give
 is a new entry of type `when.type`, and its workflows are the ones for `Created`. A `when.entry` that `given.entries`
 gives is an update: the values in `when.data` are laid over the ones the entry has, a value the case does not name is
 kept, and the workflows are the ones for `Updated`. It is saved as the system, so a case does not test who may do what.
+
+A `transition` event makes the transition `when.transition` (the name the type declares, ignoring case) on the entry
+`when.entry`, which has to be one `given.entries` gives. It is made as the system with the permission checks skipped, so a
+case does not test who may make it, and every other check applies: the transition has to start from the entry's state, the
+fields it requires have to come in `when.data`, and the type's rules and before-save hooks run. A transition that is
+refused fails the case at `when`, names why, and queues no workflow. A made transition queues the workflows for that
+transition, and not the ones for an update, as the server does. When `when.data` carries values, they are an update of
+their own, so the workflows for an update run too.
+
+A `schedule` event sweeps the workflows that have a `dateSchedule` as of `when.now`, a date or a date and time (UTC when it
+gives no offset) from 2000 to 2100, over the entries `given.entries` gives. It runs the sweep the server runs, handed the
+test tenant and nothing else, so no other tenant is read and nothing of a real tenant is queued. The moment is an argument
+of the sweep and no clock of the server changes. The server's own grace (`Workflows:ScheduleGraceDays`) and page size
+(`Workflows:SchedulePageSize`) apply, so a case can show that a reminder is not sent for an entry whose time is past the
+grace. A schedule event takes no entry, type, transition or data of its own.
 
 `given.entries` are saved in the scratch tenant before the event, through the same checks a save makes (the type, its
 fields, its rules, its numbering). Each has a `ref`, a `type`, `data`, and optionally a `state` (set on the entry as it is,
@@ -93,7 +131,8 @@ given entry the checks refuse fails the case at `given.entries[i]` and the event
 ## What the scratch tenant has
 
 The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document. It
-also has the entries a case gives, and no others.
+also has the entries a case gives, and no others, and the saved queries the cases expect the rows of, which are copied in
+for the run.
 
 It does not have request definitions, email templates, users or files. A Request step, or an Email step that names a
 template, fails in a test, and the failure says the test tenant lacks it. The case is then `notRun`, as above. It does
@@ -125,6 +164,11 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | Entries a case gives | `Config:Tests:MaxEntriesPerCase` (20, up to 100) | 400 when the document is checked, and a stored case over it fails at `given.entries` |
 | Size of the entries a case gives | 64 KiB of data | the same |
 | What a case captures | 100 items and 256 KiB | the case fails and says the rest were dropped |
+| Rows read for `created`, `published` and `builds` | 100 of each kind for a case | the case fails and says the rest were not read |
+| Saved queries a case expects the rows of | 10 | 400 when the document is checked |
+| Saved queries a call copies | 100 | 400, name fewer cases in `only` |
+| The moment of a `schedule` event | 2000-01-01 to 2100-01-01 | 400 when the document is checked |
+| One saved query | 5 seconds | the case fails and says the query was refused |
 
 Every returned text has credentials and tokens masked and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. Nothing a case produced is written
 to a log: a case that throws is reported with the name of the exception and nothing else.

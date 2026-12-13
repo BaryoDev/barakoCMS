@@ -65,8 +65,13 @@ internal sealed class ConfigTestRunner(
     /// <summary>Tests only: runs with the scratch slug once a run has ended and its tenant has been removed, however it ended.</summary>
     internal Action<string>? Ended { get; set; }
 
+    /// <summary>
+    /// Runs the cases of <paramref name="overlay"/> for <paramref name="tenant"/>. <paramref name="queries"/> are the saved
+    /// queries of the real tenant that the cases expect the rows of, copied into the scratch tenant once the configuration is applied.
+    /// </summary>
     public async Task<ConfigTestOutcome> RunAsync(
-        string tenant, Guid? startedBy, JsonElement overlay, IReadOnlyList<string>? only, CancellationToken ct)
+        string tenant, Guid? startedBy, JsonElement overlay, IReadOnlyList<string>? only, CancellationToken ct,
+        IReadOnlyList<QueryDefinition>? queries = null)
     {
         if (ScratchTenants.IsScratch(tenant) || (tenant != Tenant.DefaultSlug && !TenantHandles.IsValidHandle(tenant)))
         {
@@ -80,7 +85,7 @@ internal sealed class ConfigTestRunner(
             result = await scratch.RunAsync(tenant, startedBy, (scope, token) =>
             {
                 slug = scope.Slug;
-                return ExecuteAsync(scope, overlay, only, token);
+                return ExecuteAsync(scope, overlay, only, queries ?? [], token);
             }, ct);
         }
         finally
@@ -105,11 +110,11 @@ internal sealed class ConfigTestRunner(
     }
 
     private async Task<ConfigTestOutcome> ExecuteAsync(
-        ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, CancellationToken ct)
+        ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, IReadOnlyList<QueryDefinition> queries, CancellationToken ct)
     {
         try
         {
-            return await ExecuteCasesAsync(scope, overlay, only, ct);
+            return await ExecuteCasesAsync(scope, overlay, only, queries, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -126,7 +131,7 @@ internal sealed class ConfigTestRunner(
     }
 
     private async Task<ConfigTestOutcome> ExecuteCasesAsync(
-        ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, CancellationToken ct)
+        ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, IReadOnlyList<QueryDefinition> queries, CancellationToken ct)
     {
         var applied = await ApplyAsync(scope, overlay, ct);
         if (applied.Errors.Count > 0)
@@ -134,6 +139,7 @@ internal sealed class ConfigTestRunner(
             return new ConfigTestOutcome(ScratchAdmission.Admitted, null, null, applied.Errors, applied.Omitted);
         }
 
+        await ConfigTestQueries.CopyAsync(scope, queries, ct);
         if (AfterOverlay is { } hook)
         {
             await hook(scope, ct);
@@ -299,16 +305,11 @@ internal sealed class ConfigTestRunner(
             capture.SetResponse(slug, new CannedResponse(answer?.Status ?? 200, answer?.Body));
         }
 
-        var (saved, trigger, why) = await SaveEventEntryAsync(scope, body.When, ids, ct);
-        if (saved is null)
+        if (await RaiseAsync(scope, body.When, ids, ct) is { } refused)
         {
-            result.Failures.Add(why!);
+            result.Failures.Add(refused);
             return;
         }
-
-        var session = scope.Services.GetRequiredService<IDocumentSession>();
-        var sequence = (await session.Events.FetchStreamAsync(saved.Id, token: ct)).Max(e => e.Sequence);
-        await scope.Services.GetRequiredService<IWorkflowRunQueue>().EnqueueAsync(saved, trigger, sequence, ct);
 
         var drain = await runner.DrainAsync(scope.Slug, new WorkflowDrainLimits { MaxAttempts = options.MaxActionsPerCase, Deadline = options.CaseTimeout }, ct);
         if (drain.Stopped == DrainStop.Cancelled)
@@ -324,6 +325,32 @@ internal sealed class ConfigTestRunner(
         }
 
         await ReportAsync(scope, body, capture, result, ids, ct);
+    }
+
+    /// <summary>
+    /// Raises the event of the case and queues the workflows it fires. The failure that says why the event did not happen, or null.
+    /// A transition and a sweep act in the scratch scope alone, and the sweep is given that scope's session.
+    /// </summary>
+    private async Task<CaseFailure?> RaiseAsync(ScratchScope scope, TestCaseWhen? when, Dictionary<string, Guid> ids, CancellationToken ct)
+    {
+        switch (when?.Event)
+        {
+            case "transition":
+                return await ConfigTestEvents.TransitionAsync(scope, when, ids, ct);
+            case "schedule":
+                return await ConfigTestEvents.ScheduleAsync(scope, when, root.GetRequiredService<IConfiguration>(), ct);
+        }
+
+        var (saved, trigger, why) = await SaveEventEntryAsync(scope, when, ids, ct);
+        if (saved is null)
+        {
+            return why;
+        }
+
+        var session = scope.Services.GetRequiredService<IDocumentSession>();
+        var sequence = (await session.Events.FetchStreamAsync(saved.Id, token: ct)).Max(e => e.Sequence);
+        await scope.Services.GetRequiredService<IWorkflowRunQueue>().EnqueueAsync(saved, trigger, sequence, ct);
+        return null;
     }
 
     /// <summary>
@@ -361,8 +388,9 @@ internal sealed class ConfigTestRunner(
         var session = scope.Services.GetRequiredService<IDocumentSession>();
         var runs = (await session.Query<WorkflowRun>().ToListAsync(ct)).OrderBy(r => r.CreatedAt).ThenBy(r => r.WorkflowName, StringComparer.Ordinal).ToList();
         var items = capture.Items;
+        var effects = await ConfigTestEffects.ReadAsync(scope, ids, ConfigTestQueries.SlugsOf(body), ct);
         result.Captured = Captured(items, out var omitted);
-        result.Captured.Omitted = omitted;
+        result.Captured.Omitted = omitted + effects.AddTo(result.Captured, MaxListedPerKind, Shown);
         result.Runs = [.. runs.Take(MaxRunsListed).Select(Described)];
         result.RunsOmitted = Math.Max(0, runs.Count - MaxRunsListed);
 
@@ -375,8 +403,21 @@ internal sealed class ConfigTestRunner(
             return;
         }
 
+        if (effects.MissingQuery is { } query)
+        {
+            result.NotRun = true;
+            result.Reason = $"The test tenant lacks the saved query '{ConfigTestText.Clean(query, 60)}' this case expects the rows of, so it was not judged. The tenant has no such query, or it is deleted.";
+            return;
+        }
+
         var entries = await ConfigTestEntries.OutcomesAsync(scope, ids, ct);
-        result.Failures.AddRange(ConfigTestExpectations.Check(body.Expect, items, runs, entries));
+        result.Failures.AddRange(ConfigTestExpectations.Check(body.Expect, items, runs, entries, effects));
+        foreach (var kind in effects.Cut)
+        {
+            result.Truncated = true;
+            result.Failures.Add(new CaseFailure(kind, $"at most {ConfigTestEffects.MaxRead} rows of this kind", $"more than {ConfigTestEffects.MaxRead} were made, and the rest were not read"));
+        }
+
         if (capture.Truncated)
         {
             result.Truncated = true;
@@ -433,7 +474,7 @@ internal sealed class ConfigTestRunner(
 
     /// <summary>
     /// Removes what a case made, so the next case starts from the configuration alone: its entries, runs, outbox and
-    /// delivery rows, and the numbers it took (the counter rows, and the block of numbers this instance holds in memory). Only ever for a
+    /// delivery rows, its pending builds, and the numbers it took (the counter rows, and the block of numbers this instance holds in memory). Only ever for a
     /// scratch tenant, since the deletes name no tenant of their own.
     /// </summary>
     private async Task ForgetAsync(ScratchScope scope, CancellationToken ct)
@@ -449,6 +490,7 @@ internal sealed class ConfigTestRunner(
         session.DeleteWhere<WorkflowRun>(_ => true);
         session.DeleteWhere<OutboxMessage>(_ => true);
         session.DeleteWhere<WebhookDelivery>(_ => true);
+        session.DeleteWhere<PendingBuild>(_ => true);
         session.QueueSqlCommand($"delete from {session.DocumentStore.Options.DatabaseSchemaName}.{NumberCounterTable.Name} where tenant_id = ?", session.TenantId);
         await session.SaveChangesAsync(ct);
         ForgetNumberBlocks(scope);

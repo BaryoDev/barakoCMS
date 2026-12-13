@@ -19,16 +19,17 @@ internal static class ConfigTestExpectations
     private const int Shown = 300;
 
     /// <summary>Kinds of expectation a run of this version checks.</summary>
-    public static readonly IReadOnlyList<string> RunKinds = ["emails", "sms", "requests", "entries", "none", "runs"];
+    public static readonly IReadOnlyList<string> RunKinds = ["emails", "sms", "requests", "entries", "none", "runs", "queries", "created", "published", "builds"];
 
     /// <summary>The differences between what <paramref name="expect"/> asks for and what the case captured, ran and left.</summary>
     /// <param name="expect">What the case expects.</param>
     /// <param name="captured">What the capture kept for the case.</param>
     /// <param name="runs">The workflow runs the case started.</param>
     /// <param name="entries">What each entry the case made or gave is in once its workflows have run, by its ref. A ref with no entry is left out.</param>
+    /// <param name="effects">What the case left in the scratch tenant: the entries its workflows made, the stored messages and builds, and the rows of the queries it names.</param>
     public static List<CaseFailure> Check(
         TestCaseExpect? expect, IReadOnlyList<CapturedOutbound> captured, IReadOnlyList<WorkflowRun> runs,
-        IReadOnlyDictionary<string, EntryOutcome> entries)
+        IReadOnlyDictionary<string, EntryOutcome> entries, ConfigTestEffects effects)
     {
         expect ??= new TestCaseExpect();
         var failures = new List<CaseFailure>();
@@ -36,7 +37,11 @@ internal static class ConfigTestExpectations
         ConfigTestMessageChecks.CheckSms(expect.Sms, captured, failures);
         ConfigTestMessageChecks.CheckRequests(expect.Requests, captured, failures);
         CheckEntries(expect.Entries, entries, failures);
-        CheckNone(expect.None, captured, failures);
+        ConfigTestMessageChecks.CheckCreated(expect.Created, effects.Items, failures);
+        ConfigTestMessageChecks.CheckPublished(expect.Published, effects.Items, failures);
+        ConfigTestMessageChecks.CheckBuilds(expect.Builds, effects.Items, failures);
+        CheckQueries(expect.Queries, effects, failures);
+        CheckNone(expect.None, [.. captured, .. effects.Items], failures);
         CheckRuns(expect.Runs, runs, failures);
         CheckUnended(expect.Runs, runs, failures);
         CheckSkipped(expect.Skipped, runs, failures);
@@ -75,6 +80,29 @@ internal static class ConfigTestExpectations
         }
     }
 
+    /// <summary>A saved query the case names has to return the rows it says. One that did not run says why.</summary>
+    private static void CheckQueries(List<ExpectedQuery?>? expected, ConfigTestEffects effects, List<CaseFailure> failures)
+    {
+        var index = 0;
+        foreach (var want in expected ?? [])
+        {
+            var path = $"queries[{index++}]";
+            if (want?.Query is null || !effects.Queries.TryGetValue(want.Query, out var found))
+            {
+                continue;
+            }
+
+            if (found.Refusal is { } refusal)
+            {
+                failures.Add(new CaseFailure(path, Text($"the query {want.Query} to run"), Text($"it was refused: {refusal}")));
+            }
+            else if (want.Rows is { } rows && rows != found.Rows)
+            {
+                failures.Add(new CaseFailure($"{path}.rows", rows.ToString(System.Globalization.CultureInfo.InvariantCulture), found.Rows.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }
+        }
+    }
+
     private static void CheckNone(List<string?>? kinds, IReadOnlyList<CapturedOutbound> captured, List<CaseFailure> failures)
     {
         foreach (var kind in kinds?.Where(k => k is not null).Select(k => k!).Distinct(StringComparer.Ordinal) ?? [])
@@ -92,6 +120,9 @@ internal static class ConfigTestExpectations
     {
         "emails" => "email",
         "sms" => "sms",
+        "created" => ConfigTestEffects.CreatedKind,
+        "published" => ConfigTestEffects.PublishedKind,
+        "builds" => ConfigTestEffects.BuildKind,
         _ => "request",
     };
 

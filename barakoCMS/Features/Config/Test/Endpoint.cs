@@ -110,8 +110,14 @@ internal sealed class Endpoint(
             return;
         }
 
+        var queries = await QueriesAsync(overlay, req.Only, notes, ct);
+        if (queries is null)
+        {
+            return;
+        }
+
         _ = Guid.TryParse(User.FindFirst("UserId")?.Value, out var userId);
-        var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, req.Only, ct);
+        var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, req.Only, ct, queries);
         if (outcome.Admission != Infrastructure.Multitenancy.ScratchAdmission.Admitted)
         {
             await RefuseAdmission(outcome, ct);
@@ -138,6 +144,41 @@ internal sealed class Endpoint(
         response.Notes.InsertRange(0, notes);
         await RecordAsync(response, userId);
         await Send.ResponseAsync(response, outcome.Response is null ? 400 : 200, ct);
+    }
+
+    /// <summary>
+    /// The saved queries of the caller's tenant that the cases expect the rows of, to be copied into the scratch tenant. Null
+    /// when the call is answered here: 403 for a caller who may not manage queries, 400 for more queries than a call copies.
+    /// </summary>
+    private async Task<List<QueryDefinition>?> QueriesAsync(System.Text.Json.JsonElement overlay, List<string>? only, List<string> notes, CancellationToken ct)
+    {
+        var slugs = ConfigTestQueries.NamedBy(overlay, only, options);
+        if (slugs.Count == 0)
+        {
+            return [];
+        }
+
+        if (!await capabilities.HoldsAsync(User, SystemCapabilities.ManageQueries, ct))
+        {
+            await Send.ResponseAsync(new Response
+            {
+                Refusals = ["A case that expects the rows of a saved query needs the manage_queries capability, since the saved queries of the tenant are copied into the test."],
+                Notes = notes,
+            }, 403, ct);
+            return null;
+        }
+
+        if (slugs.Count > ConfigTestQueries.MaxCopied)
+        {
+            await Send.ResponseAsync(new Response
+            {
+                Errors = [$"The cases expect the rows of {slugs.Count} saved queries, and a call copies at most {ConfigTestQueries.MaxCopied}. Name fewer cases in only."],
+                Notes = notes,
+            }, 400, ct);
+            return null;
+        }
+
+        return await ConfigTestQueries.ReadAsync(session, slugs, ct);
     }
 
     private async Task RefuseAdmission(ConfigTestOutcome outcome, CancellationToken ct)

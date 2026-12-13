@@ -108,6 +108,18 @@ internal sealed class CapturedResult
 
     public List<Dictionary<string, string?>> Requests { get; set; } = [];
 
+    /// <summary>Entries a workflow made, besides the ones the case gave and saved.</summary>
+    public List<CapturedCreated> Created { get; set; } = [];
+
+    /// <summary>Messages a Publish step stored in the outbox. None is sent.</summary>
+    public List<CapturedPublished> Published { get; set; } = [];
+
+    /// <summary>Builds a BuildHook step left pending. None is fired.</summary>
+    public List<CapturedBuild> Builds { get; set; } = [];
+
+    /// <summary>The rows each saved query the case names returned in the test tenant.</summary>
+    public List<CapturedQuery> Queries { get; set; } = [];
+
     /// <summary>Items beyond the first 20 of each list, which are not listed.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int Omitted { get; set; }
@@ -116,6 +128,20 @@ internal sealed class CapturedResult
 internal sealed record CapturedEmail(string? To, string? Subject, string? Body, string? Attachments);
 
 internal sealed record CapturedSms(string? To, string? Message);
+
+internal sealed record CapturedCreated(string? Type, Dictionary<string, string?> Data);
+
+internal sealed record CapturedPublished(string? Topic, string? MessageType, string? Body);
+
+/// <param name="Preset">The preset the step names.</param>
+/// <param name="Host">The host of the hook's address. The rest of an address can be its secret, so it is not returned.</param>
+internal sealed record CapturedBuild(string? Preset, string? Host);
+
+/// <param name="Query">The saved query's slug.</param>
+/// <param name="Rows">How many rows it returned.</param>
+/// <param name="Refusal">Why it did not run, when it did not.</param>
+internal sealed record CapturedQuery(
+    string Query, int Rows, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Refusal);
 
 /// <param name="Workflow">The workflow's name.</param>
 /// <param name="Status">How the run ended.</param>

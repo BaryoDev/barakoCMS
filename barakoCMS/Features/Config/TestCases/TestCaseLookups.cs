@@ -15,13 +15,16 @@ internal sealed class TestCaseLookups
     private readonly IReadOnlyDictionary<string, ContentTypeDefinition> _types;
     private readonly IReadOnlySet<string> _workflows;
     private readonly IReadOnlySet<string> _requests;
+    private readonly IReadOnlySet<string> _queries;
 
     public TestCaseLookups(
-        IReadOnlyDictionary<string, ContentTypeDefinition> types, IReadOnlySet<string> workflows, IReadOnlySet<string> requests)
+        IReadOnlyDictionary<string, ContentTypeDefinition> types, IReadOnlySet<string> workflows, IReadOnlySet<string> requests,
+        IReadOnlySet<string>? queries = null)
     {
         _types = types;
         _workflows = workflows;
         _requests = requests;
+        _queries = queries ?? new HashSet<string>();
     }
 
     public ContentTypeDefinition? Type(string name) => _types.GetValueOrDefault(name);
@@ -30,15 +33,19 @@ internal sealed class TestCaseLookups
 
     public bool HasRequest(string slug) => _requests.Contains(slug);
 
-    /// <summary>Looks up every name in <paramref name="bodies"/> in the session's tenant, in three reads.</summary>
+    public bool HasQuery(string slug) => _queries.Contains(slug);
+
+    /// <summary>Looks up every name in <paramref name="bodies"/> in the session's tenant, in four reads.</summary>
     public static async Task<TestCaseLookups> LoadAsync(IDocumentSession session, IEnumerable<TestCaseBody> bodies, CancellationToken ct)
     {
         var types = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var workflows = new HashSet<string>(StringComparer.Ordinal);
         var requests = new HashSet<string>(StringComparer.Ordinal);
+        var queries = new HashSet<string>(StringComparer.Ordinal);
         foreach (var body in bodies)
         {
             Collect(body, types, workflows, requests);
+            queries.UnionWith(Names(body.Expect?.Queries?.Select(q => q?.Query)));
         }
 
         var foundTypes = await AccountContentTypes.ResolveManyAsync(session, types, ct);
@@ -51,14 +58,21 @@ internal sealed class TestCaseLookups
             ? []
             : await session.Query<RequestDefinition>().Live().Where(r => requestSlugs.Contains(r.Slug)).Select(r => r.Slug).ToListAsync(ct);
 
+        var querySlugs = queries.ToArray();
+        var foundQueries = querySlugs.Length == 0
+            ? []
+            : await session.Query<QueryDefinition>().Where(q => q.DeletedAt == null && querySlugs.Contains(q.Slug)).Select(q => q.Slug).ToListAsync(ct);
+
         return new TestCaseLookups(
-            foundTypes, foundWorkflows.ToHashSet(StringComparer.Ordinal), foundRequests.ToHashSet(StringComparer.Ordinal));
+            foundTypes, foundWorkflows.ToHashSet(StringComparer.Ordinal), foundRequests.ToHashSet(StringComparer.Ordinal),
+            foundQueries.ToHashSet(StringComparer.Ordinal));
     }
 
     private static void Collect(TestCaseBody body, HashSet<string> types, HashSet<string> workflows, HashSet<string> requests)
     {
         types.UnionWith(Names(body.Given?.Entries?.Select(e => e?.Type)));
         types.UnionWith(Names([body.When?.Type]));
+        types.UnionWith(Names(body.Expect?.Created?.Select(c => c?.Type)));
         requests.UnionWith(Names(body.Given?.Responses?.Keys));
         requests.UnionWith(Names(body.Expect?.Requests?.Select(r => r?.Request)));
         workflows.UnionWith(Names(body.Expect?.Runs?.Select(r => r?.Workflow)));
