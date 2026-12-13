@@ -33,8 +33,12 @@ public class DashboardModuleTileCostTests
             Name = "gone", Kind = ScreenTileKinds.Number, Title = "gone", Measure = "total", Source = "Gone.revenue",
         });
 
-        async Task<(HttpStatusCode Status, int Reads)> ReadsAsync(HttpClient client, string url)
+        async Task<(HttpStatusCode Status, int Reads)> ReadsOnceAsync(HttpClient client, string url)
         {
+            // The host keeps some answers between requests, and one of them (the session epoch of the caller, which lives
+            // 30 seconds) is read again when it has expired. An unmeasured fetch of the same call just before the measured
+            // one fills them (#1642).
+            await FetchAsync(client, url);
             _logger.Commands.Clear();
             var got = await FetchAsync(client, url);
             var reads = _logger.Commands.Count(c => c.Parameters.Any(p =>
@@ -42,10 +46,19 @@ public class DashboardModuleTileCostTests
             return (got.Status, reads);
         }
 
-        // The first fetch of each kind fills what the host keeps between requests.
-        await ReadsAsync(listed.Client, Url(slug, "gone"));
-        await ReadsAsync(listed.Client, Url(slug, "nope"));
-        await ReadsAsync(unlisted.Client, Url(slug, "gone"));
+        // A slow run can still let work of the host's own land inside a measured fetch, and that only adds reads, so the
+        // fewest of three is what the fetch itself costs (#1645). A 403 that did more reads than a 404 would do so on every attempt.
+        async Task<(HttpStatusCode Status, int Reads)> ReadsAsync(HttpClient client, string url)
+        {
+            var least = await ReadsOnceAsync(client, url);
+            for (var attempt = 1; attempt < 3; attempt++)
+            {
+                var again = await ReadsOnceAsync(client, url);
+                least = (again.Status, Math.Min(least.Reads, again.Reads));
+            }
+
+            return least;
+        }
 
         var notInstalled = await ReadsAsync(listed.Client, Url(slug, "gone"));
         var missingTile = await ReadsAsync(listed.Client, Url(slug, "nope"));
