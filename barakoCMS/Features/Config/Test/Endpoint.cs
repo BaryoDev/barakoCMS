@@ -150,6 +150,9 @@ internal sealed class Endpoint(
             case Infrastructure.Multitenancy.ScratchAdmission.DeploymentBusy:
                 await Refuse(409, "This server is running as many tests as it allows. Try again shortly.", ct);
                 break;
+            case Infrastructure.Multitenancy.ScratchAdmission.LedgerFull:
+                await Refuse(409, "Earlier test runs on this server are not cleaned up yet, and no new run starts until they are. An operator has to look at them. The server log says how many.", ct);
+                break;
             default:
                 logger.LogWarning("A configuration test was not run: {Reason}", outcome.Reason);
                 await Refuse(503, "This server cannot run tests, because it cannot promise that nothing a test sends leaves it, or that a test's data is removed. The server log says why.", ct);

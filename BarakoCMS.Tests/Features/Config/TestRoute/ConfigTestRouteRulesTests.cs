@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Features.Config.Test;
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Tenants;
 using FluentAssertions;
@@ -327,6 +328,36 @@ public class ConfigTestRouteRulesTests
         firstBody.GetProperty("passed").GetBoolean().Should().BeTrue(firstBody.ToString());
         var (again, _) = await PostAsync(client, Quiet());
         again.StatusCode.Should().Be(HttpStatusCode.OK, "the place is free again once the first run ends");
+    }
+
+    [Fact]
+    public async Task A_run_refused_because_the_ledger_is_full_of_stuck_rows_is_409_and_says_the_earlier_runs_are_not_cleaned_up()
+    {
+        await using var host = NewHost(("Config:Tests:MaxRunning", "1"), ("Config:Tests:JanitorBatch", "2"));
+        var (_, client) = await host.TenantAsync();
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        var stuck = new List<string>();
+        try
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var row = await ScratchSeed.LedgerAsync(
+                    store, ScratchTenants.NewSlug(), $"real-{Guid.NewGuid():N}"[..16], DateTimeOffset.UtcNow.AddHours(1), ScratchRunState.Cleaning, Ct, failedPasses: 99);
+                stuck.Add(row.Slug);
+            }
+
+            var (response, body) = await PostAsync(client, Quiet());
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+            var errors = body.GetProperty("errors").EnumerateArray().Select(e => e.GetString()).ToList();
+            errors.Should().Contain(e => e!.Contains("not cleaned up"));
+            errors.Should().NotContain(e => e!.Contains("as many tests"), "retrying does not help, so it does not say try again shortly");
+            host.Slugs.Should().BeEmpty("a refused run makes no scratch tenant");
+        }
+        finally
+        {
+            await ScratchSeed.ForgetAsync(store, stuck);
+        }
     }
 
     [Fact]

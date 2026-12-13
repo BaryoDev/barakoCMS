@@ -116,6 +116,7 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | Action attempts in a case | `Config:Tests:MaxActionsPerCase` (50, up to 500) | the case ends truncated and fails |
 | Time for one case | `Config:Tests:CaseTimeoutSeconds` (20, up to 120) | the case fails |
 | Time for a whole call | `Config:Tests:RunTimeoutSeconds` (120, up to 300) | the cases left are not run |
+| Rows in the scratch ledger, stuck ones included | `Config:Tests:JanitorBatch` (5 or twice `MaxRunning`, up to 100) | 409, earlier runs are not cleaned up, and a warning with the counts is logged |
 | Runs at once | `Config:Tests:MaxRunning` (1, up to 8), and one for each tenant | 409 |
 | The document | 2 MiB | 400 |
 | Calls from one user | 6 a minute | 429 |

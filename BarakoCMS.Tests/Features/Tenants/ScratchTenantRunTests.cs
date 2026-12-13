@@ -427,7 +427,7 @@ public class ScratchTenantRunTests : IAsyncLifetime
         }, Ct);
 
         below.Admission.Should().Be(ScratchAdmission.Admitted, "four stuck rows are one short of the ceiling");
-        atCeiling.Admission.Should().Be(ScratchAdmission.DeploymentBusy, "no stuck row counts toward the places, but the ledger is full");
+        atCeiling.Admission.Should().Be(ScratchAdmission.LedgerFull, "no stuck row counts toward the places, but the ledger is full");
         ran.Should().BeFalse();
     }
 

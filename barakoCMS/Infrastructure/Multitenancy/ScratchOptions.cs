@@ -38,7 +38,7 @@ internal sealed record ScratchOptions(
     public static ScratchOptions From(IConfiguration configuration)
     {
         var maxRunning = Within(MaxRunningKey, configuration.GetValue(MaxRunningKey, 1), 1, MaxRunningLimit);
-        var batch = Within(JanitorBatchKey, configuration.GetValue(JanitorBatchKey, Math.Max(5, maxRunning)), 1, JanitorBatchLimit);
+        var batch = Within(JanitorBatchKey, configuration.GetValue(JanitorBatchKey, DefaultBatch(maxRunning)), 1, JanitorBatchLimit);
 
         // The batch is also the ledger's ceiling, so it must hold every run that may go at once.
         if (batch < maxRunning)
@@ -55,6 +55,12 @@ internal sealed record ScratchOptions(
             batch,
             Within(StuckAfterPassesKey, configuration.GetValue(StuckAfterPassesKey, StuckAfterPassesDefault), 1, StuckAfterPassesLimit));
     }
+
+    /// <summary>
+    /// The batch, and so the ledger's ceiling, when none is set: twice the cap and at least 5, so there is room above the
+    /// running cap for stuck rows, which stop counting toward it. At most the limit.
+    /// </summary>
+    internal static int DefaultBatch(int maxRunning) => Math.Min(JanitorBatchLimit, Math.Max(5, 2 * maxRunning));
 
     /// <summary>The value, or a throw naming <paramref name="key"/> when it is outside its bound. The caller reads the key by its constant, so the settings page check can see it.</summary>
     private static int Within(string key, int value, int least, int most)

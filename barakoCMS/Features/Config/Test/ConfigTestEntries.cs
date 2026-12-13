@@ -178,7 +178,7 @@ internal static class ConfigTestEntries
         var merged = new Dictionary<string, object>(current.Data, StringComparer.OrdinalIgnoreCase);
         foreach (var (name, value) in Normalised(data))
         {
-            merged.Remove(name);
+            // The indexer keeps the spelling the entry already has for a field, so a case that writes 'title' changes 'Title'.
             merged[name] = value;
         }
 

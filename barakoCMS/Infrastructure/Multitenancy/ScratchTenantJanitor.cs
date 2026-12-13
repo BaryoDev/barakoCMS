@@ -93,9 +93,9 @@ internal sealed class ScratchTenantJanitor(
     }
 
     /// <summary>
-/// One pass over the ledger rows that are due, at most <see cref="ScratchOptions.JanitorBatch"/> of them. The rows that
-/// have failed the fewest passes come first, so a row that is not stuck is tried every pass however many stuck rows there are.
-/// </summary>
+    /// One pass over the ledger rows that are due, at most <see cref="ScratchOptions.JanitorBatch"/> of them. The rows that
+    /// have failed the fewest passes come first, so a row that is not stuck is tried every pass however many stuck rows there are.
+    /// </summary>
     public async Task<ScratchJanitorPass> PassAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow();

@@ -24,9 +24,12 @@ public class ScratchOptionsTests
     }
 
     [Fact]
-    public void The_default_batch_is_never_below_the_cap()
+    public void The_default_batch_leaves_room_above_the_cap_for_stuck_rows()
     {
-        ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "8"))).JanitorBatch.Should().Be(8);
+        ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "8"))).JanitorBatch.Should().Be(16);
+        ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "1"))).JanitorBatch.Should().Be(5);
+        ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "3"))).JanitorBatch.Should().Be(6);
+        ScratchOptions.From(Config((ScratchOptions.MaxRunningKey, "3"), (ScratchOptions.JanitorBatchKey, "3"))).JanitorBatch.Should().Be(3, "a set value is kept");
     }
 
     [Fact]

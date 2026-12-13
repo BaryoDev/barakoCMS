@@ -250,7 +250,7 @@ public class ConfigTestRouteEntriesTests
         var document = Document(
             new Dictionary<string, object> { [Flow] = Workflow(Mail("ops@example.test", "Ticket")) },
             ("refused", GivenCase([GivenEntry("t0", "ticket", "One"), GivenEntry("t9", "ticket", "Two")], new { none = new[] { "sms" } })));
-        Rewrite(host, body => body.Given!.Entries![1]!.Type = "no-such-type");
+        Rewrite(host, body => body.Given!.Entries![1]!.Data = new() { ["Title"] = new Dictionary<string, object> { ["not"] = "a string" } });
 
         var (response, answer) = await PostAsync(client, document);
 
@@ -400,6 +400,45 @@ public class ConfigTestRouteEntriesTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
         CaseOf(body, "rules-run").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+    }
+
+    [Fact]
+    public async Task A_save_of_a_given_entry_the_before_save_checks_refuse_fails_the_case_at_when_and_runs_no_workflow()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var header = ConfigCallers.Type("invoice", ("Title", "string"), ("Total", "string"));
+        header.Lines = new LinesDefinition { ContentType = "invoice-line", ParentField = "Invoice", TotalField = "Total", LineAmountField = "Amount" };
+        await host.Callers.StoreInTenantAsync(tenant, header, ConfigCallers.Type("invoice-line", ("Invoice", "string"), ("Amount", "string")));
+        var workflows = new Dictionary<string, object>
+        {
+            ["on-update"] = new
+            {
+                triggerContentTypes = new[] { "invoice" },
+                triggerEvents = new[] { "Updated" },
+                actions = new[] { Mail("ops@example.test", "Updated") },
+            },
+        };
+        var given = new Dictionary<string, object>
+        {
+            ["ref"] = "i0", ["type"] = "invoice", ["data"] = new Dictionary<string, object> { ["Title"] = "Given", ["Total"] = "0" },
+        };
+        var update = new Dictionary<string, object>
+        {
+            ["given"] = new { entries = new[] { given } },
+            ["when"] = new { @event = "save", entry = "i0", data = new { Total = "5" } },
+            ["expect"] = new { none = new[] { "sms" } },
+        };
+
+        var (response, body) = await PostAsync(client, Document(workflows, ("totals", update)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var result = CaseOf(body, "totals");
+        result.GetProperty("passed").GetBoolean().Should().BeFalse(body.ToString());
+        var failure = FailureAt(result, "when");
+        failure.Expected.Should().Be("the entry saved");
+        failure.Actual.Should().Contain("add up", "the line totals check refused the update, with its own words");
+        result.GetProperty("runs").GetArrayLength().Should().Be(0);
     }
 
     [Theory]
