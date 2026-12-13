@@ -28,6 +28,9 @@ internal static class TenantImportMessages
     /// <summary>What the start and check routes answer with no folder set. One sentence, so the two cannot differ.</summary>
     public const string RouteNotConfigured = "Tenant import is not configured. Set Tenants:Import:Directory.";
 
+    /// <summary>The lead of a start refused because the deployment could not erase the handle. The erase sentence follows it.</summary>
+    public const string CannotEraseLead = "An import is refused, because a failed one is recovered by an erase and this deployment could not erase the handle. ";
+
     public const string StartBusy = "Another import is being started. Try again in a moment.";
     public const string HandleTaken = "This handle is taken by a tenant. An import goes into a handle that is free or erased.";
     public const string HandleBeingErased = "An erase of this handle has started. Finish it with POST /api/tenants/{handle}/erase, then import.";

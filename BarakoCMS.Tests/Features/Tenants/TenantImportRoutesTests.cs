@@ -6,7 +6,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Tenants.Exports;
+using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.Imports.Start;
 using barakoCMS.Features.Tenants.TenantDocuments;
@@ -44,6 +46,7 @@ public class TenantImportRoutesTests : IAsyncLifetime
     private readonly FakeWriter _writer = new();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"barako-import-routes-{Guid.NewGuid():N}");
     private bool _productionWriter;
+    private bool _filesCannotErase;
     private WebApplicationFactory<Program>? _host;
 
     public TenantImportRoutesTests(IntegrationTestFixture fixture) => _fixture = fixture;
@@ -93,14 +96,27 @@ public class TenantImportRoutesTests : IAsyncLifetime
         return _fixture.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
-            if (!_productionWriter)
+
+            // Program.cs reads some settings (the erasure mode) while it builds the services, before an in-memory
+            // source added here is applied, so a host setting is the one that reaches them.
+            foreach (var (key, value) in settings)
             {
-                builder.ConfigureServices(services =>
+                builder.UseSetting(key, value);
+            }
+
+            builder.ConfigureServices(services =>
+            {
+                if (!_productionWriter)
                 {
                     services.RemoveAll<ITenantImportWriter>();
                     services.AddSingleton<ITenantImportWriter>(_writer);
-                });
-            }
+                }
+
+                if (_filesCannotErase)
+                {
+                    services.AddScoped<IFileStore, FilesThatCannotErase>();
+                }
+            });
         });
     }
 
@@ -553,8 +569,115 @@ public class TenantImportRoutesTests : IAsyncLifetime
         var refused = await StartAsync(client, archive.Handle, archive.File);
 
         refused.Status.Should().Be(HttpStatusCode.Conflict, refused.Text);
+        refused.Text.Should().Contain(TenantImportMessages.CannotEraseLead, "the sentence says why an import is refused and not that an erase was tried");
         refused.Text.Should().Contain("Erasure:Mode=None", "a failed import is recovered by an erase, which this deployment would refuse");
         await AssertNothingClaimedAsync(archive.Handle);
+    }
+
+    [Fact]
+    public async Task A_start_is_409_when_a_place_that_can_hold_rows_is_unknown_and_claims_nothing()
+    {
+        _filesCannotErase = true;
+        var archive = NewArchive();
+        var client = await PlatformAsync();
+
+        var refused = await StartAsync(client, archive.Handle, archive.File);
+
+        refused.Status.Should().Be(HttpStatusCode.Conflict, refused.Text);
+        refused.Text.Should().Contain("a place that can hold its rows is unknown", "the mode is not None, so only the places can refuse");
+        refused.Text.Should().Contain(nameof(FilesThatCannotErase));
+        await AssertNothingClaimedAsync(archive.Handle);
+    }
+
+    [Fact]
+    public async Task A_start_is_409_while_the_erase_lock_of_the_handle_is_held_and_claims_nothing()
+    {
+        var archive = NewArchive();
+        var client = await PlatformAsync();
+
+        await using (var held = await AdvisoryLease.AcquireAsync(Store, TenantEraser.LockKey(archive.Handle), Ct))
+        {
+            held.Should().NotBeNull();
+
+            var refused = await StartAsync(client, archive.Handle, archive.File);
+
+            refused.Status.Should().Be(HttpStatusCode.Conflict, refused.Text);
+            refused.Text.Should().Contain("in use by an erase");
+            await AssertNothingClaimedAsync(archive.Handle);
+        }
+
+        (await StartAsync(client, archive.Handle, archive.File)).Status.Should().Be(HttpStatusCode.Accepted, "the lock is the only thing that stopped it");
+    }
+
+    // ---------------------------------------------------------------- the claim under the locks
+
+    private async Task<TenantImportPlanned> PlannedAsync(Archive archive)
+    {
+        await using var registry = Store.QuerySession();
+        var state = await TenantImportAccess.StateOfAsync(registry, archive.Handle, Ct);
+        var planned = await TenantImportPlans.PlanAsync(
+            archive.Path, archive.Handle, state, TenantExportOptions.From(Config), Host.Services.GetRequiredService<TenantDocumentWalker>(), Ct);
+        planned.Accepted.Should().BeTrue("the archive is a good one and the handle is free");
+        return planned;
+    }
+
+    [Theory]
+    [InlineData("Taken")]
+    [InlineData("BeingErased")]
+    public async Task A_claim_that_finds_a_tenant_or_an_erase_under_the_locks_makes_no_job_and_says_which(string kind)
+    {
+        var archive = NewArchive();
+        var planned = await PlannedAsync(archive);
+        var row = new Tenant { Id = Guid.NewGuid(), Slug = archive.Handle, Name = "here", Status = TenantStatus.Suspended };
+        if (kind == "BeingErased")
+        {
+            row.Erasure = new TenantErasure();
+        }
+
+        await StoreTenantAsync(row);
+
+        var created = await Service.CreateAsync(archive.Handle, archive.File, false, planned, Guid.NewGuid(), "someone", Ct);
+
+        created.Kind.ToString().Should().Be(kind);
+        created.Job.Should().BeNull();
+        (await JobCountAsync(archive.Handle)).Should().Be(0);
+        (await AuditAsync(archive.Handle, TenantImportRunner.RequestedAction)).Should().Be(0);
+        (await TenantOfAsync(archive.Handle))!.Id.Should().Be(row.Id, "the row that was there is left alone");
+    }
+
+    [Fact]
+    public async Task A_claim_that_loses_the_handle_to_a_tenant_stored_before_its_save_is_taken_and_makes_no_job()
+    {
+        var archive = NewArchive();
+        var planned = await PlannedAsync(archive);
+        var winner = new Tenant { Id = Guid.NewGuid(), Slug = archive.Handle, Name = "first", Status = TenantStatus.Active };
+        Service.BeforeCreateSave = () => StoreTenantAsync(winner);
+
+        var created = await Service.CreateAsync(archive.Handle, archive.File, false, planned, Guid.NewGuid(), "someone", Ct);
+
+        created.Kind.Should().Be(TenantImportCreateKind.Taken, "the unique index on the handle settled the race");
+        created.Job.Should().BeNull();
+        (await JobCountAsync(archive.Handle)).Should().Be(0);
+        (await AuditAsync(archive.Handle, TenantImportRunner.RequestedAction)).Should().Be(0, "the audit row went with the claim");
+        (await TenantOfAsync(archive.Handle))!.Id.Should().Be(winner.Id);
+    }
+
+    [Fact]
+    public async Task The_job_and_its_requested_audit_row_are_written_by_one_transaction()
+    {
+        var client = await PlatformAsync();
+        var (archive, jobId) = await StartedAsync(client);
+
+        await using var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new Npgsql.NpgsqlCommand(
+            "select (select xmin::text from public.mt_doc_tenant_import_jobs where id = @job) = (select xmin::text from public.mt_doc_audit_events where id = @audit)",
+            connection);
+        command.Parameters.AddWithValue("job", jobId);
+        command.Parameters.AddWithValue("audit", TenantImportRunner.AuditId(jobId, TenantImportRunner.RequestedAction));
+        var sameTransaction = await command.ExecuteScalarAsync(Ct);
+
+        sameTransaction.Should().Be(true, "a second save after the claim would give the audit row its own transaction id");
     }
 
     // ---------------------------------------------------------------- one at a time, locks
@@ -899,6 +1022,31 @@ public class TenantImportRoutesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Two_cancels_of_one_job_at_once_give_one_200_and_one_409_and_one_audit_row()
+    {
+        var client = await PlatformAsync();
+        var (archive, jobId) = await StartedAsync(client);
+        var staged = 0;
+        var bothStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Service.BeforeCancelSave = async () =>
+        {
+            if (Interlocked.Increment(ref staged) == 2)
+            {
+                bothStaged.TrySetResult();
+            }
+
+            await bothStaged.Task.WaitAsync(Bound, Ct);
+        };
+
+        var answers = await Task.WhenAll(DeleteAsync(client, archive.Handle, jobId), DeleteAsync(client, archive.Handle, jobId)).WaitAsync(Bound, Ct);
+
+        answers.Select(a => a.Status).Should().BeEquivalentTo([HttpStatusCode.OK, HttpStatusCode.Conflict], string.Join(" | ", answers.Select(a => a.Text)));
+        answers.Single(a => a.Status == HttpStatusCode.Conflict).Text.Should().Contain(TenantImportMessages.Finished, "the loser reads the job again and finds it cancelled");
+        (await JobAsync(archive.Handle, jobId))!.State.Should().Be(TenantImportState.Cancelled);
+        (await AuditAsync(archive.Handle, TenantImportRunner.CancelledAction)).Should().Be(1);
+    }
+
+    [Fact]
     public async Task A_cancel_by_another_administrator_is_audited_as_that_administrator_and_keeps_the_requester_in_the_metadata()
     {
         var starter = await PlatformAsync();
@@ -1002,7 +1150,7 @@ public class TenantImportRoutesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_start_lists_202_404_and_409_with_the_plan_and_the_error_body_and_the_other_routes_are_in_the_document()
+    public async Task The_start_lists_202_404_and_409_and_the_other_routes_are_in_the_document()
     {
         using var doc = await OpenApiTagTests.FetchDocumentAsync(_fixture);
         var paths = doc.RootElement.GetProperty("paths");
@@ -1013,13 +1161,21 @@ public class TenantImportRoutesTests : IAsyncLifetime
             start.TryGetProperty(code, out _).Should().BeTrue($"the start declares {code}");
         }
 
-        var conflict = start.GetProperty("409").GetProperty("content");
-        conflict.TryGetProperty("application/json", out _).Should().BeTrue("the plan");
-        conflict.TryGetProperty("application/problem+json", out _).Should().BeTrue("the usual error body");
+        start.TryGetProperty("200", out _).Should().BeFalse("the start answers 202 and never 200");
 
         var one = paths.GetProperty("/api/tenants/{handle}/imports/{id}");
         one.TryGetProperty("get", out _).Should().BeTrue();
         one.TryGetProperty("delete", out _).Should().BeTrue();
+    }
+
+    /// <summary>A file store that holds files and cannot erase them all, so the deployment cannot erase a tenant.</summary>
+    private sealed class FilesThatCannotErase : IFileStore
+    {
+        public bool CanEraseAll => false;
+
+        public Task<StoredFileInfo?> FindPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<StoredFileInfo?>(null);
+
+        public Task<Stream?> OpenPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
     }
 
     private sealed class FakeWriter : ITenantImportWriter

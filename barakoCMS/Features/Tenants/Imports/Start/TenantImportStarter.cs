@@ -106,7 +106,7 @@ internal sealed class TenantImportStarter(
         // A failed import is recovered by an erase, so a deployment that could not erase the handle does not start one.
         if (eraser.DeploymentRefusal(access.Handle) is { } cannotErase)
         {
-            return TenantImportStartResult.Refuse(cannotErase.Message!);
+            return TenantImportStartResult.Refuse(TenantImportMessages.CannotEraseLead + cannotErase.Message!);
         }
 
         await using var registry = store.QuerySession();

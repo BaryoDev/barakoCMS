@@ -236,14 +236,24 @@ internal sealed class TenantImportService(
                 await session.SaveChangesAsync(ct);
                 return new(TenantImportCancelKind.Cancelled, job);
             }
-            catch (Exception e) when (ConcurrencyConflict.Is(e))
+            catch (Exception e) when (IsLostRace(e))
             {
-                // A run saved after the read. Read the job again.
+                // A run or another cancel saved after the read. Read the job again: a finished one answers Final.
             }
         }
 
         return new(TenantImportCancelKind.Busy, null);
     }
+
+    /// <summary>
+    /// A save that lost to another write of the same job: the job's version moved, or the other cancel already stored the
+    /// audit row with the same id. Marten reports the two together as an aggregate, and a lone duplicate id is the same race.
+    /// </summary>
+    private static bool IsLostRace(Exception e) =>
+        ConcurrencyConflict.Is(e)
+        || e.GetType().Name == "DocumentAlreadyExistsException"
+        || e is Npgsql.PostgresException { SqlState: "23505" }
+        || e is AggregateException { InnerExceptions.Count: > 0 } many && many.InnerExceptions.All(IsLostRace);
 
     /// <summary>
     /// Queues another run of a job that has work left, and clears the count of failed runs in the same save. The queue

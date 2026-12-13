@@ -38,8 +38,7 @@ internal sealed class Endpoint(IQuerySession session, IConfiguration configurati
         Description(b => b
             .Produces<TenantImportResponse>(202)
             .Produces(404)
-            .Produces<Response>(409, "application/json")
-            .Produces<FastEndpoints.ProblemDetails>(409, "application/problem+json"));
+            .Produces(409));
     }
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
