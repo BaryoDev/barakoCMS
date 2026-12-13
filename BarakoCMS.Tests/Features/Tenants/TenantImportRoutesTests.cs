@@ -845,13 +845,13 @@ public class TenantImportRoutesTests : IAsyncLifetime
         var queued = await StartAsync(client, second.Handle, second.File);
 
         queued.Status.Should().Be(HttpStatusCode.Conflict, queued.Text);
-        queued.Text.Should().Contain(first.Handle).And.Contain(jobId.ToString());
+        queued.Text.Should().Contain($"(handle {first.Handle}, job {jobId})", "the sentence names the job, apart from the cancel address that repeats its id");
 
         await WriteJobAsync(first.Handle, jobId, j => j.State = TenantImportState.Running);
         var running = await StartAsync(client, second.Handle, second.File);
 
         running.Status.Should().Be(HttpStatusCode.Conflict, running.Text);
-        running.Text.Should().Contain(first.Handle).And.Contain(jobId.ToString());
+        running.Text.Should().Contain($"(handle {first.Handle}, job {jobId})");
         await AssertNothingClaimedAsync(second.Handle);
 
         await WriteJobAsync(first.Handle, jobId, j => j.State = TenantImportState.Failed);
