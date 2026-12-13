@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Core;
 using barakoCMS.Features.Config.TestCases;
+using barakoCMS.Features.Content;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
@@ -50,6 +52,11 @@ internal static class ConfigTestEntries
 
         for (var i = 0; i < entries.Count; i++)
         {
+            if (entries[i]?.Ref is { } repeated && ids.ContainsKey(repeated))
+            {
+                return (ids, new CaseFailure($"given.entries[{i}]", "a ref of its own", $"the ref '{ConfigTestText.Clean(repeated, 60)}' is used twice"));
+            }
+
             var (saved, why) = await SeedOneAsync(scope, entries[i], ct);
             if (saved is null)
             {
@@ -72,6 +79,17 @@ internal static class ConfigTestEntries
         if (!TryStatus(entry.Status, out var status))
         {
             return (null, $"the status '{ConfigTestText.Clean(entry.Status, 60)}' is not a status");
+        }
+
+        // A stored case may never have met the plan (a tenant import writes it as it is), so the run holds it to the plan's rule.
+        if (entry.State is { } named)
+        {
+            var definition = await scope.Services.GetRequiredService<IDocumentSession>()
+                .Query<ContentTypeDefinition>().FirstNamedAsync(type, ct);
+            if (definition?.Lifecycle is not { } lifecycle || !lifecycle.States.Contains(named, StringComparer.Ordinal))
+            {
+                return (null, $"'{ConfigTestText.Clean(named, 60)}' is not a lifecycle state of '{ConfigTestText.Clean(type, 60)}'");
+            }
         }
 
         var (saved, refusals) = await SaveAsync(scope, type, entry.Data, status, ct);
@@ -107,10 +125,11 @@ internal static class ConfigTestEntries
         return tenantId;
     }
 
+    /// <summary>The status a case names, by name as the plan reads it: a number is not a status.</summary>
     private static bool TryStatus(string? text, out ContentStatus status)
     {
         status = ContentStatus.Draft;
-        return text is null || Enum.TryParse(text, ignoreCase: true, out status);
+        return text is null || (TestCaseRules.IsName<ContentStatus>(text) && Enum.TryParse(text, ignoreCase: true, out status));
     }
 
     /// <summary>Saves the entry as the system actor, through the checks a save faces. No entry, and why, when they refuse it.</summary>
@@ -140,7 +159,7 @@ internal static class ConfigTestEntries
 
     /// <summary>
     /// Saves the entry again as the system actor, with the values <paramref name="data"/> names laid over the ones it
-    /// holds, through the schema check an update faces. No entry, and why, when the check refuses it or the entry is gone.
+    /// holds, through the checks an update faces (the type's save rules, the schema, the before-save hooks). No entry, and why, when the check refuses it or the entry is gone.
     /// </summary>
     public static async Task<(barakoCMS.Models.Content? Saved, IReadOnlyList<string> Refusals)> UpdateAsync(
         ScratchScope scope, Guid id, Dictionary<string, object>? data, CancellationToken ct)
@@ -152,6 +171,10 @@ internal static class ConfigTestEntries
             return (null, ["The entry is not there."]);
         }
 
+        // The type's lock comes before the entry is read again, as an update does, so a field change that starts waits.
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, current.ContentType, ct);
+        current = await session.LoadAsync<barakoCMS.Models.Content>(id, ct) ?? current;
+
         var merged = new Dictionary<string, object>(current.Data, StringComparer.OrdinalIgnoreCase);
         foreach (var (name, value) in Normalised(data))
         {
@@ -159,11 +182,26 @@ internal static class ConfigTestEntries
             merged[name] = value;
         }
 
+        var caller = ScheduledRunIdentity.PrincipalOf(null);
+        var rules = await ContentSaveChecks.RunRulesAsync(
+            scope.Services.GetRequiredService<IRuleEngine>(), current, merged, Guid.Empty, session, ct);
+        if (rules.Refusal is { } refusal)
+        {
+            return (null, [refusal]);
+        }
+
         var checkedData = await scope.Services.GetRequiredService<IContentValidatorService>()
-            .ValidateAsync(current.ContentType, merged, existing: current, caller: ScheduledRunIdentity.PrincipalOf(null));
+            .ValidateAsync(current.ContentType, merged, existing: current, caller: caller);
         if (!checkedData.IsValid)
         {
             return (null, checkedData.Errors);
+        }
+
+        var hookErrors = await ContentSaveChecks.BeforeSaveErrorsAsync(
+            scope.Services.GetRequiredService<IContentLifecycleRunner>(), session, current, merged, Guid.Empty, ct);
+        if (hookErrors.Count > 0)
+        {
+            return (null, hookErrors);
         }
 
         var searchText = await barakoCMS.Features.Content.ContentSearchText.BuildAsync(session, current.ContentType, merged, ct);

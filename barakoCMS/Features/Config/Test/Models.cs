@@ -44,7 +44,7 @@ internal sealed class Response
 
     public int Failed { get; set; }
 
-    /// <summary>Cases that did not run: a kind this server does not run yet, or the run's time ran out first.</summary>
+    /// <summary>Cases that did not run: the run's time ran out first, the run was stopped, or a workflow the case fired needs a request definition or an email template the test tenant lacks.</summary>
     public int NotRun { get; set; }
 
     public long DurationMs { get; set; }

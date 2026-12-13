@@ -480,6 +480,7 @@ internal sealed class TestCaseRules
         }
     }
 
-    private static bool IsName<T>(string value) where T : struct, Enum =>
+    /// <summary>True when <paramref name="value"/> is the name of a member of <typeparamref name="T"/>, ignoring case. A number is not a name.</summary>
+    internal static bool IsName<T>(string value) where T : struct, Enum =>
         Enum.GetNames<T>().Contains(value, StringComparer.OrdinalIgnoreCase);
 }

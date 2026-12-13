@@ -7,7 +7,10 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// <param name="MaxRunning">Scratch runs allowed at once on the whole deployment, counted from the ledger.</param>
 /// <param name="RunTimeout">How long a run may last. The ledger lease is this plus <see cref="LeaseGrace"/>.</param>
 /// <param name="JanitorInterval">Time between two janitor passes.</param>
-/// <param name="JanitorBatch">Ledger rows one janitor pass cleans. At least <paramref name="MaxRunning"/>.</param>
+/// <param name="JanitorBatch">
+/// Ledger rows one janitor pass cleans, and the most rows the ledger may hold, stuck ones included: a run is refused at
+/// that many, so one pass reaches every row. At least <paramref name="MaxRunning"/>.
+/// </param>
 /// <param name="StuckAfterPasses">Janitor passes that leave a ledger row uncleaned before one error is logged for it, and before it stops counting toward admission.</param>
 internal sealed record ScratchOptions(
     int MaxRunning, TimeSpan RunTimeout, TimeSpan JanitorInterval, int JanitorBatch, int StuckAfterPasses = ScratchOptions.StuckAfterPassesDefault)
@@ -37,7 +40,7 @@ internal sealed record ScratchOptions(
         var maxRunning = Within(MaxRunningKey, configuration.GetValue(MaxRunningKey, 1), 1, MaxRunningLimit);
         var batch = Within(JanitorBatchKey, configuration.GetValue(JanitorBatchKey, Math.Max(5, maxRunning)), 1, JanitorBatchLimit);
 
-        // A pass that cleans fewer rows than the ledger can hold could leave a row waiting behind a stuck one for good.
+        // The batch is also the ledger's ceiling, so it must hold every run that may go at once.
         if (batch < maxRunning)
         {
             throw new InvalidOperationException(

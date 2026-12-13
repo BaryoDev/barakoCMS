@@ -432,13 +432,13 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
   name a type or a workflow the same document creates. Content type names match ignoring case. A
   refusal names the case, the field and what is missing, so a caller who holds `manage_config` can
   learn which names exist.
-- A request is not part of a config document, so the test tenant has no request definition. A case that
-  expects a `requests` item needs one in the tenant it runs in, and a workflow with a Request step fails
-  its case, as `notRun`, until then.
+- The test tenant has no request definitions, since a request is not part of a config document. A case
+  whose workflow has a Request step is reported `notRun` and names the missing request, so a `requests`
+  item can match only what a Webhook step would send.
 - A request is not part of a config document, so a case may name a request the tenant does not have.
   The name is checked for shape, the case is stored, and the plan carries a note for each such request
-  that names the case and the request. A request that is deleted counts as missing. The case fails
-  when it is run.
+  that names the case and the request. A request that is deleted counts as missing. The case is reported
+  `notRun` when it is run, if a workflow it fires needs the request.
 - Removing a type, a workflow or a lifecycle state that a stored case names does not touch the case.
   The case stays, and the tenant's own export is then refused when it is applied back, installed as a
   package or imported as a tenant, with a message that names the case and what is missing. Change the

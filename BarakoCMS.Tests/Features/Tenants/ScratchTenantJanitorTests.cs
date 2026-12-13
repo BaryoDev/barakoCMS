@@ -268,6 +268,33 @@ public class ScratchTenantJanitorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_row_that_has_not_failed_a_pass_is_tried_first_however_many_stuck_rows_come_before_it_in_lease_order()
+    {
+        var oldest = TimeSpan.FromMinutes(30);
+        var stuck = new List<string>();
+        for (var i = 0; i < 2; i++)
+        {
+            var row = await ScratchSeed.LedgerAsync(
+                Store, ScratchTenants.NewSlug(), RealHandleOf(), DateTimeOffset.UtcNow - oldest + TimeSpan.FromMinutes(i), ScratchRunState.Cleaning, Ct, failedPasses: 5);
+            _slugs.Add(row.Slug);
+            stuck.Add(row.Slug);
+        }
+
+        var fresh = await ScratchSeed.LedgerAsync(
+            Store, ScratchTenants.NewSlug(), RealHandleOf(), DateTimeOffset.UtcNow.AddMinutes(-1), ScratchRunState.Cleaning, Ct);
+        _slugs.Add(fresh.Slug);
+
+        var pass = await NewJanitor(batch: 2).PassAsync(Ct);
+
+        pass.Examined.Should().Be(2);
+        (await ScratchSeed.LedgerRowsAsync(Store, fresh.Slug, Ct)).Should().BeEmpty("the row that had not failed a pass was tried, though two stuck rows are older");
+        (await Task.WhenAll(stuck.Select(s => ScratchSeed.LedgerRowsAsync(Store, s, Ct)))).Sum(r => r.Count)
+            .Should().Be(1, "the other place in the batch went to the older stuck row");
+    }
+
+    private static string RealHandleOf() => $"real-{Guid.NewGuid():N}"[..16];
+
+    [Fact]
     public async Task The_gauges_count_every_ledger_row_and_the_rows_at_or_past_the_bound_as_stuck()
     {
         var metrics = new ScratchMetrics(Prometheus.Metrics.NewCustomRegistry());

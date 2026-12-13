@@ -404,6 +404,34 @@ public class ScratchTenantRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_run_is_refused_when_the_ledger_holds_a_batch_of_rows_even_if_every_one_is_stuck()
+    {
+        // The batch of NewRun is 5: the most rows the ledger may hold, so one janitor pass reaches every one.
+        for (var i = 0; i < 4; i++)
+        {
+            await StuckRowAsync(RealHandle(), failedPasses: 9);
+        }
+
+        var below = await NewRun(maxRunning: 4).RunAsync(RealHandle(), null, (scope, _) =>
+        {
+            _slugs.Add(scope.Slug);
+            return Task.FromResult(1);
+        }, Ct);
+        await StuckRowAsync(RealHandle(), failedPasses: 9);
+        var ran = false;
+        var atCeiling = await NewRun(maxRunning: 4).RunAsync(RealHandle(), null, (scope, _) =>
+        {
+            _slugs.Add(scope.Slug);
+            ran = true;
+            return Task.FromResult(1);
+        }, Ct);
+
+        below.Admission.Should().Be(ScratchAdmission.Admitted, "four stuck rows are one short of the ceiling");
+        atCeiling.Admission.Should().Be(ScratchAdmission.DeploymentBusy, "no stuck row counts toward the places, but the ledger is full");
+        ran.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_row_one_pass_short_of_the_bound_still_holds_its_tenant_s_place_and_a_place_in_the_cap()
     {
         var real = RealHandle();

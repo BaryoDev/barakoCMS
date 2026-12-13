@@ -343,4 +343,97 @@ public class ConfigTestRouteEntriesTests
         FailureAt(result, "given.entries").Expected.Should().Be("at most 64 KiB");
         saved.Should().ContainSingle().Which.Should().Be(0, "no entry was saved once the bound was passed");
     }
+
+    [Fact]
+    public async Task The_entries_expectation_reads_what_a_workflow_changed_and_not_what_the_entry_was_saved_as()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        await host.Callers.StoreInTenantAsync(tenant, Order());
+        var workflows = new Dictionary<string, object>
+        {
+            ["pay-order"] = WorkflowFor("order", Step("Transition", new() { ["ContentType"] = "order", ["Transition"] = "Pay" })),
+        };
+        Dictionary<string, object> Saving(string state) => new()
+        {
+            ["when"] = new { @event = "save", entry = "o1", type = "order", data = new { Title = "A" } },
+            ["expect"] = new { entries = new[] { new { @ref = "o1", state } } },
+        };
+        var document = Document(workflows, ("moved", Saving("Paid")), ("still-new", Saving("New")));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        CaseOf(body, "moved").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        var failure = FailureAt(CaseOf(body, "still-new"), "entries[0].state");
+        (failure.Expected, failure.Actual).Should().Be(("New", "Paid"), "the workflow moved the entry after it was saved as New");
+    }
+
+    [Fact]
+    public async Task A_save_of_a_given_entry_runs_the_type_s_save_rules_and_the_workflow_sees_what_they_wrote()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var type = ConfigCallers.Type("stamped", ("Title", "string"), ("Stamp", "string"));
+        var rule = new RuleDefinition { Name = "stamp", All = [] };
+        rule.Set["Stamp"] = "{{Title}}-ruled";
+        type.Rules = [rule];
+        await host.Callers.StoreInTenantAsync(tenant, type);
+        var workflows = new Dictionary<string, object>
+        {
+            ["on-update"] = new
+            {
+                triggerContentTypes = new[] { "stamped" },
+                triggerEvents = new[] { "Updated" },
+                actions = new[] { Mail("ops@example.test", "Stamped", "Stamp is {{data.Stamp}}") },
+            },
+        };
+        var given = new[] { GivenEntry("s0", "stamped", "Given") };
+        var update = new Dictionary<string, object>
+        {
+            ["given"] = new { entries = given },
+            ["when"] = new { @event = "save", entry = "s0", data = new { Title = "Changed" } },
+            ["expect"] = new { emails = new[] { new { subject = "Stamped", bodyContains = "Stamp is Changed-ruled" } } },
+        };
+
+        var (response, body) = await PostAsync(client, Document(workflows, ("rules-run", update)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        CaseOf(body, "rules-run").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+    }
+
+    [Theory]
+    [InlineData("status", "99", "is not a status")]
+    [InlineData("status", "Nonsense", "is not a status")]
+    [InlineData("state", "Shipped", "is not a lifecycle state of 'order'")]
+    [InlineData("ref", "o1", "used twice")]
+    public async Task A_stored_case_the_plan_never_saw_is_held_to_the_plan_s_rules_for_a_given_entry(string field, string value, string why)
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        await host.Callers.StoreInTenantAsync(tenant, Order());
+        var document = Document(
+            new Dictionary<string, object> { [Flow] = Workflow(Mail("ops@example.test", "Ticket")) },
+            ("imported", GivenCase([GivenEntry("o1", "order", "A"), GivenEntry("o2", "order", "B")], new { none = new[] { "sms" } })));
+        Rewrite(host, body =>
+        {
+            var entry = body.Given!.Entries![field == "ref" ? 1 : 0]!;
+            switch (field)
+            {
+                case "status": entry.Status = value; break;
+                case "state": entry.State = value; break;
+                default: entry.Ref = value; break;
+            }
+        });
+        var saved = Saved(host);
+
+        var (_, answer) = await PostAsync(client, document);
+
+        var result = CaseOf(answer, "imported");
+        result.GetProperty("passed").GetBoolean().Should().BeFalse();
+        var failure = FailureAt(result, field == "ref" ? "given.entries[1]" : "given.entries[0]");
+        failure.Actual.Should().Contain(why);
+        result.GetProperty("runs").GetArrayLength().Should().Be(0, "the event did not run");
+        saved.Should().ContainSingle();
+    }
 }

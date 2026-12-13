@@ -199,6 +199,13 @@ internal sealed class ScratchTenantRun(
             return (ScratchAdmission.DeploymentBusy, null);
         }
 
+        // A hard ceiling on every row, stuck ones too. A stuck row holds what its failed clean up left, so rows that no longer
+        // count above must not pile up. It is the batch, so one janitor pass always reaches every row.
+        if (await session.Query<ScratchRun>().CountAsync(ct) >= options.JanitorBatch)
+        {
+            return (ScratchAdmission.DeploymentBusy, null);
+        }
+
         if (BetweenCountAndWrite is { } hook)
         {
             await hook();

@@ -63,7 +63,9 @@ be decided.
 case sent, in any order, and the count has to match: an extra message fails the case, and a message of another kind is not
 counted. For an email, `to` ignores case, `subject` has to match exactly and `bodyContains` is a plain substring of the
 body. For an sms, `to` is the number and `bodyContains` is read from the message. For a request, `request` is the name of
-the request definition, `method` ignores case and `bodyContains` is read from the body it would have sent. An `entries`
+the request definition, `method` ignores case and `bodyContains` is read from the body it would have sent. Since the
+test tenant has no request definitions, a Request step cannot produce one and the case is `notRun`; an item under
+`requests` can match a request a Webhook step would send, which is captured. An `entries`
 item names a `ref` of a given or saved entry and checks its `state` (exact) or its `status` (ignores case), read when the
 workflows have ended. `none` fails for a kind that sent anything. A `runs` item passes when a run of that workflow exists
 and, if it names a `status`, one run has it.
@@ -90,11 +92,12 @@ given entry the checks refuse fails the case at `given.entries[i]` and the event
 
 ## What the scratch tenant has
 
-The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document.
+The tenant's content types, numbering, workflows, connectors and stored cases, and the sections of your document. It
+also has the entries a case gives, and no others.
 
-It does not have requests, email templates, other entries, users or files, other than the entries a case gives, so a
-Request step, or an Email step that names a template, fails in a test, and the failure says the test tenant lacks it. It does not have the workflows a module
-seeds. It does not have the `siteSettings` section. It does not have `roles` or `permissionRules` either: a case runs as
+It does not have request definitions, email templates, users or files. A Request step, or an Email step that names a
+template, fails in a test, and the failure says the test tenant lacks it. The case is then `notRun`, as above. It does
+not have the workflows a module seeds. It does not have the `siteSettings` section. It does not have `roles` or `permissionRules` either: a case runs as
 the system, so they would only be read. Each section that is left out is named in `notes`, as is a section you cannot
 read, and anything the export says it could not carry, such as two workflows with one name.
 
