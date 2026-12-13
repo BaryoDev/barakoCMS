@@ -482,6 +482,10 @@ public class TenantImportGuardTests : IAsyncLifetime
     /// </summary>
     private static readonly Dictionary<string, string> Writers = new()
     {
+        ["barakoCMS/Features/Tenants/Imports/TenantImportRunner.Activate.cs|tenant.Status = TenantStatus.Active;"] =
+            "the import runner switching the handle on when its own job finished every row, under the erase lock and only for the row the job claimed",
+        ["barakoCMS/Features/Tenants/Imports/TenantImportService.cs|Status = TenantStatus.Suspended,"] =
+            "the claim of a handle for an import makes the row Suspended, and only the runner above switches it on",
         ["barakoCMS/Features/Tenants/Endpoints.cs|true => TenantStatus.Active,"] =
             "the status a PUT or a POST asks for. A PUT switching to Active asks TenantImportJobs.BlocksServingAsync first",
         ["barakoCMS/Features/Tenants/Endpoints.cs|tenant.Status = status;"] =

@@ -1,0 +1,1 @@
+- **`PUT /api/tenants/{handle}` no longer writes over a tenant that changed while the request waited for its guard (part of #897).** The row is read again under the guard, and the 409 for an import that did not complete is decided on that copy, so a status the import wrote just before is kept.
