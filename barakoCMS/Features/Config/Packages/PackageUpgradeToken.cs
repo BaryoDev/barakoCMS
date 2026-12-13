@@ -9,7 +9,8 @@ namespace barakoCMS.Features.Config.Packages;
 /// <remarks>
 /// <para>
 /// Its input is the changes of each section (key, kind, summary, details) and the errors of the
-/// section, every item with the choice made for it, and the hashes of both files. Notes are left out: they say what is worth
+/// section, every item with the choice made for it, the data steps listed with how many entries each
+/// would change, and the hashes of both files. Notes are left out: they say what is worth
 /// knowing and change nothing, and a note can name a title, which no decision rests on. The input is
 /// canonical JSON, written in an order that does not depend on how the engine or the classifier
 /// listed things, so a plan that is recomputed from a staged plan has the same token.
@@ -18,7 +19,8 @@ namespace barakoCMS.Features.Config.Packages;
 internal static class PackageUpgradeToken
 {
     public static string Compute(
-        IEnumerable<ConfigSectionPlanResponse> sections, IEnumerable<UpgradeItem> items, string fromHash, string toHash)
+        IEnumerable<ConfigSectionPlanResponse> sections, IEnumerable<UpgradeItem> items, string fromHash, string toHash,
+        IReadOnlyCollection<UpgradeDataStep>? dataSteps = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -28,6 +30,7 @@ internal static class PackageUpgradeToken
             writer.WriteString("to", toHash);
             WriteSections(writer, sections);
             WriteItems(writer, items);
+            WriteDataSteps(writer, dataSteps);
             writer.WriteEndObject();
         }
 
@@ -82,6 +85,33 @@ internal static class PackageUpgradeToken
 
             writer.WriteString("summary", item.Summary);
             WriteStrings(writer, "details", item.Details);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    /// <summary>Written only when a step is listed, so the token of a plan without steps is what it always was.</summary>
+    private static void WriteDataSteps(Utf8JsonWriter writer, IReadOnlyCollection<UpgradeDataStep>? steps)
+    {
+        if (steps is not { Count: > 0 })
+        {
+            return;
+        }
+
+        writer.WriteStartArray("dataSteps");
+        foreach (var step in steps)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", step.Id);
+            writer.WriteString("kind", step.Kind);
+            writer.WriteString("type", step.Type);
+            writer.WriteString("from", step.From ?? string.Empty);
+            writer.WriteString("to", step.To ?? string.Empty);
+            writer.WriteString("field", step.Field ?? string.Empty);
+            writer.WriteNumber("entries", step.Entries);
+            writer.WriteNumber("skipped", step.Skipped);
+            writer.WriteNumber("total", step.Total);
             writer.WriteEndObject();
         }
 

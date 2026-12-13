@@ -50,17 +50,17 @@ public class DashboardTileCostTests
 
         async Task<(HttpStatusCode Status, int Reads)> ReadsAsync(HttpClient client, string url)
         {
+            // The host keeps some answers between requests, and one of them (the session epoch of the caller, which
+            // lives 30 seconds) is read again when it has expired. An unmeasured fetch of the same call just before
+            // the measured one fills them, so what is counted is the reads every request of the kind does and not
+            // the age of a cache.
+            await FetchAsync(client, url);
             _logger.Commands.Clear();
             var got = await FetchAsync(client, url);
             var reads = _logger.Commands.Count(c => c.Parameters.Any(p =>
                 p.Contains(shop.Tenant, StringComparison.Ordinal) || users.Any(u => p.Contains(u, StringComparison.OrdinalIgnoreCase))));
             return (got.Status, reads);
         }
-
-        // The first fetch of each kind fills what the host keeps between requests.
-        await ReadsAsync(onUnlisted, Url(slug, "paid"));
-        await ReadsAsync(onListed, Url(slug, "nope"));
-        await ReadsAsync(onUnlisted, Url(NewSlug(), "paid"));
 
         var hidden = await ReadsAsync(onUnlisted, Url(slug, "paid"));
         var wrongTile = await ReadsAsync(onListed, Url(slug, "nope"));

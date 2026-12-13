@@ -133,7 +133,7 @@ public class DashboardCostTests
             screens = Enumerable.Range(0, count).ToDictionary(i => $"dash-{i:000}", i => (object)Dashboard($"dash-{i:000}", t.Roles, Tiles(t.Queries))),
         };
 
-        async Task<int> CommandsOfPlanAsync(int count)
+        async Task<int> SentOnceAsync(int count)
         {
             _logger.Commands.Clear();
             var (response, plan) = await PlanAsync(t.Admin, Document(count));
@@ -143,7 +143,22 @@ public class DashboardCostTests
             return SentFor(t).Count;
         }
 
-        await CommandsOfPlanAsync(1);
+        // The host keeps some answers between requests (the session epoch of the caller lives 30 seconds) and runs work of
+        // its own, and a slow run can let either land inside the measured plan, which adds commands that name the tenant
+        // or the person (#1642 was the same on the tile fetch). Such commands only add, so the fewest of three plans of
+        // the same document is what the plan itself costs. A plan that runs again for each dashboard adds at least 20
+        // commands a dashboard on every attempt, so it is not hidden by taking the fewest.
+        async Task<int> CommandsOfPlanAsync(int count)
+        {
+            var least = int.MaxValue;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                least = Math.Min(least, await SentOnceAsync(count));
+            }
+
+            return least;
+        }
+
         var one = await CommandsOfPlanAsync(1);
         var two = await CommandsOfPlanAsync(2);
         var many = await CommandsOfPlanAsync(100);

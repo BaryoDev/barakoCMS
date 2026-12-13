@@ -1,6 +1,7 @@
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Jobs;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Services;
 using Marten;
@@ -9,6 +10,13 @@ namespace barakoCMS.Features.Config;
 
 /// <summary>What a plan or an apply answered, and the status it is answered with.</summary>
 internal sealed record ConfigRunResult(int StatusCode, ConfigPlanResponse Response);
+
+/// <summary>
+/// Work an apply stages into its own transaction once the document is applied. It gets the scope the
+/// transaction runs in and the session enlisted in it, and answers why the apply must not commit, or
+/// nothing.
+/// </summary>
+internal delegate Task<IReadOnlyList<string>> CommitHook(IServiceProvider scope, IDocumentSession session, CancellationToken ct);
 
 /// <summary>
 /// Export, plan and apply over every registered <see cref="IConfigProvider"/>, in the caller's
@@ -118,7 +126,8 @@ internal sealed class ConfigEngine(
     /// <para>
     /// <paramref name="beforeCommit"/> is staged into the same transaction once the document is applied,
     /// and runs only when the apply commits, even for a document the tenant already matches. A failure
-    /// in it rolls the whole apply back.
+    /// in it rolls the whole apply back, and so does an answer with errors: nothing is committed and
+    /// the answer is 409, with the errors it gave.
     /// </para>
     /// <para>
     /// <paramref name="stagedCheck"/> sees the plan the apply staged, once nothing else stands in its way,
@@ -126,14 +135,20 @@ internal sealed class ConfigEngine(
     /// <paramref name="refusalContext"/> is written into the <c>config.refused</c> entry of an apply that
     /// was not committed.
     /// </para>
+    /// <para>
+    /// <paramref name="rewrittenTypes"/> names types whose entries <paramref name="beforeCommit"/> rewrites.
+    /// An apply takes their exclusive type lock, with the locks of the <c>contentTypes</c> section in one
+    /// order, whether or not the document changes them, as a field change does. A plan takes none.
+    /// </para>
     /// </remarks>
     public async Task<ConfigRunResult> RunAsync(
         JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null,
+        CommitHook? beforeCommit = null,
         Func<ConfigPlanResponse, string?>? stagedCheck = null,
-        IReadOnlyDictionary<string, object>? refusalContext = null)
+        IReadOnlyDictionary<string, object>? refusalContext = null,
+        IReadOnlyList<string>? rewrittenTypes = null)
     {
-        var result = await RunUnauditedAsync(document, caller, apply, allowDestructive, skipDestructive: false, ct, beforeCommit, stagedCheck);
+        var result = await RunUnauditedAsync(document, caller, apply, allowDestructive, skipDestructive: false, ct, beforeCommit, stagedCheck, rewrittenTypes);
         if (apply && !result.Response.Applied)
         {
             await RecordRefusalAsync(caller, result, refusalContext, ct);
@@ -178,8 +193,9 @@ internal sealed class ConfigEngine(
 
     private async Task<ConfigRunResult> RunUnauditedAsync(
         JsonElement document, ConfigCaller caller, bool apply, bool allowDestructive, bool skipDestructive, CancellationToken ct,
-        Func<IDocumentSession, CancellationToken, Task>? beforeCommit = null,
-        Func<ConfigPlanResponse, string?>? stagedCheck = null)
+        CommitHook? beforeCommit = null,
+        Func<ConfigPlanResponse, string?>? stagedCheck = null,
+        IReadOnlyList<string>? rewrittenTypes = null)
     {
         var parsed = ConfigDocument.Parse(document, Sections);
         if (parsed.Errors.Count > 0)
@@ -198,7 +214,7 @@ internal sealed class ConfigEngine(
         try
         {
             response = await runner.RunAsync(
-                (scope, token) => RunInScopeAsync(scope, parsed, writable, caller, (apply, allowDestructive, skipDestructive, beforeCommit, stagedCheck), token), ct);
+                (scope, token) => RunInScopeAsync(scope, parsed, writable, caller, (apply, allowDestructive, skipDestructive, beforeCommit, stagedCheck, rewrittenTypes), token), ct);
         }
         catch (Exception ex) when (IsCommitConflict(ex))
         {
@@ -316,12 +332,20 @@ internal sealed class ConfigEngine(
 
     private async Task<ContentBatchOutcome<ConfigPlanResponse>> RunInScopeAsync(
         IServiceProvider scope, ParsedConfig parsed, IReadOnlySet<string> writable, ConfigCaller caller,
-        (bool Apply, bool AllowDestructive, bool SkipDestructive, Func<IDocumentSession, CancellationToken, Task>? BeforeCommit,
-            Func<ConfigPlanResponse, string?>? StagedCheck) options,
+        (bool Apply, bool AllowDestructive, bool SkipDestructive, CommitHook? BeforeCommit,
+            Func<ConfigPlanResponse, string?>? StagedCheck, IReadOnlyList<string>? RewrittenTypes) options,
         CancellationToken ct)
     {
-        var (apply, allowDestructive, skipDestructive, beforeCommit, stagedCheck) = options;
+        var (apply, allowDestructive, skipDestructive, beforeCommit, stagedCheck, rewrittenTypes) = options;
         var scoped = scope.GetRequiredService<IDocumentSession>();
+        if (apply && rewrittenTypes is { Count: > 0 })
+        {
+            // Before anything is read, with the locks of the content types section in the same order, so an
+            // apply that rewrites entries of a type its file leaves as it is cannot meet another the wrong way round.
+            parsed.Sections.TryGetValue("contentTypes", out var types);
+            await FieldChanges.LockPlanAsync(scoped, TypeLockPlan.ForDocuments(types, rewrittenTypes), ct);
+        }
+
         var before = await PublicDeliveryAudience.PairsAsync(scoped, ct);
         var plans = await PlanAndStageAsync(scope, scoped, parsed, writable, caller, skipDestructive, ct);
         await AddAudienceErrorsAsync(plans, scoped, before, ct);
@@ -348,8 +372,16 @@ internal sealed class ConfigEngine(
 
         if (commit && beforeCommit is not null)
         {
-            await beforeCommit(scoped, ct);
-            await scoped.SaveChangesAsync(ct);
+            var hookErrors = await beforeCommit(scope, scoped, ct);
+            if (hookErrors.Count > 0)
+            {
+                response.Errors.AddRange(hookErrors);
+                commit = false;
+            }
+            else
+            {
+                await scoped.SaveChangesAsync(ct);
+            }
         }
 
         response.Applied = commit;
