@@ -407,9 +407,11 @@ public class ConfigTestRouteEntriesTests
     {
         await using var host = NewHost();
         var (tenant, client) = await host.TenantAsync();
-        var header = ConfigCallers.Type("invoice", ("Title", "string"), ("Total", "string"));
+        var header = ConfigCallers.Type("invoice", ("Title", "string"), ("Total", "decimal"));
         header.Lines = new LinesDefinition { ContentType = "invoice-line", ParentField = "Invoice", TotalField = "Total", LineAmountField = "Amount" };
-        await host.Callers.StoreInTenantAsync(tenant, header, ConfigCallers.Type("invoice-line", ("Invoice", "string"), ("Amount", "string")));
+        var line = ConfigCallers.Type("invoice-line", ("Invoice", "reference"), ("Amount", "decimal"));
+        line.Fields.Single(f => f.Name == "Invoice").ReferenceType = "invoice";
+        await host.Callers.StoreInTenantAsync(tenant, header, line);
         var workflows = new Dictionary<string, object>
         {
             ["on-update"] = new
@@ -421,12 +423,12 @@ public class ConfigTestRouteEntriesTests
         };
         var given = new Dictionary<string, object>
         {
-            ["ref"] = "i0", ["type"] = "invoice", ["data"] = new Dictionary<string, object> { ["Title"] = "Given", ["Total"] = "0" },
+            ["ref"] = "i0", ["type"] = "invoice", ["data"] = new Dictionary<string, object> { ["Title"] = "Given", ["Total"] = 0 },
         };
         var update = new Dictionary<string, object>
         {
             ["given"] = new { entries = new[] { given } },
-            ["when"] = new { @event = "save", entry = "i0", data = new { Total = "5" } },
+            ["when"] = new { @event = "save", entry = "i0", data = new { Total = 5 } },
             ["expect"] = new { none = new[] { "sms" } },
         };
 

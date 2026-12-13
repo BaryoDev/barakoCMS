@@ -8,6 +8,7 @@ using BarakoCMS.Tests.Features.Tenants;
 using FluentAssertions;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using static BarakoCMS.Tests.Features.Config.TestRoute.ConfigTestHost;
 
 namespace BarakoCMS.Tests.Features.Config.TestRoute;
@@ -333,13 +334,20 @@ public class ConfigTestRouteRulesTests
     [Fact]
     public async Task A_run_refused_because_the_ledger_is_full_of_stuck_rows_is_409_and_says_the_earlier_runs_are_not_cleaned_up()
     {
-        await using var host = NewHost(("Config:Tests:MaxRunning", "1"), ("Config:Tests:JanitorBatch", "2"));
+        // The options are built when the services are registered, before a test's in-memory settings are read, so they are set here.
+        const int batch = 2;
+        await using var host = new ConfigTestHost(_fixture, null, services =>
+        {
+            services.RemoveAll<ScratchOptions>();
+            services.AddSingleton(new ScratchOptions(1, TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(60), batch));
+        });
+        host.Host.Services.GetRequiredService<ScratchOptions>().JanitorBatch.Should().Be(batch);
         var (_, client) = await host.TenantAsync();
         var store = _fixture.Services.GetRequiredService<IDocumentStore>();
         var stuck = new List<string>();
         try
         {
-            for (var i = 0; i < 2; i++)
+            for (var i = 0; i < batch; i++)
             {
                 var row = await ScratchSeed.LedgerAsync(
                     store, ScratchTenants.NewSlug(), $"real-{Guid.NewGuid():N}"[..16], DateTimeOffset.UtcNow.AddHours(1), ScratchRunState.Cleaning, Ct, failedPasses: 99);

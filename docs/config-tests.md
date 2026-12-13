@@ -182,7 +182,7 @@ this request.", with nothing of the exception in it. The host logs the exception
 | 400 | The caller's document or cases are wrong: it is not a document, a section of it (or of the tenant's configuration merged with it) fails to apply, `only` names a case nobody has, there are too many cases, or it is over 2 MiB. Also a write conflict while the test tenant is filled, and a `JsonException` raised by the server, which is answered with the fixed sentence |
 | 403 | The caller lacks `run_workflows` or a capability a section needs |
 | 404 | `Config:Tests:Enabled` is false, for a caller past the gate and the rate limit |
-| 409 | A run for this tenant, or as many runs as the server allows, is going |
+| 409 | A run for this tenant, or as many runs as the server allows, is going. Or the scratch ledger is full: earlier runs are not cleaned up yet, and an operator has to look at them |
 | 429 | Over 6 calls a minute |
 | 500 | An exception other than a `JsonException` while the configuration is applied or a case is set up, as on a plan or an apply. The host logs it in full, and the audit entry of the run is written first |
 | 503 | This server cannot promise a run is captured and removed. The log says why |
