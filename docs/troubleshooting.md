@@ -254,6 +254,25 @@ route that names it. A `RateLimiting:Renderer:Key` is a secret of 32 characters 
 absent. The message gives the length, never the key. The full list of rate limit settings is in
 [configuration.md](configuration.md).
 
+### A dashboard tile fetch cap is wrong
+
+Raised by `TileHostCaps`:
+
+<!-- source: barakoCMS/Infrastructure/Security/TileHostCaps.cs -->
+```text
+Screens:TileFetches:HostRunning
+Screens:TileFetches:HostWaiting
+which is not a whole number. Set a whole number from
+and it has to be from
+The least is the number one user may run at once, or that cap means nothing.
+0 means no queue.
+Remove it to keep
+```
+
+Fix: set `Screens:TileFetches:HostRunning` to a whole number from the per-user running cap (4) to 1000, and
+`Screens:TileFetches:HostWaiting` to a whole number from 0 to 10000, or remove the key to keep the default (20
+and 40). The message names the key and the range. See [configuration.md](configuration.md).
+
 ### A device gate was registered after AddBarakoCMS
 
 Raised by `RendererAwareDeviceGate` at start, only when `RateLimiting:Renderer:Key` is set.

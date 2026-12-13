@@ -152,11 +152,11 @@ Every window below has a safe default, and a value of 0 or less is refused at st
 
 ### Dashboard tile fetches
 
-How many dashboard tile fetches run at once on the whole host. The per-user numbers (4 running and 12 waiting) are fixed and not settings, and there is no share for a tenant. A fetch past the queue is a 429 with `Retry-After: 5`. Raise the running number only with a larger database connection pool, since each running fetch holds a connection for its statement.
+How many dashboard tile fetches run at once on the whole host. The per-user numbers (4 running and 12 waiting) are fixed and not settings, and there is no share for a tenant. A fetch past the queue is a 429 with `Retry-After: 5`. Both are read once at start, so a change needs a restart. Raise the running number only with a larger database connection pool, since a fetch that reads the database holds a connection while it runs.
 
 | Key | Environment variable | Default | Allowed | Blank or malformed |
 |---|---|---|---|---|
-| `Screens:TileFetches:HostRunning` | `Screens__TileFetches__HostRunning` | 20 | 4 to 1000. | How many tile fetches run at once on the host, for all users together. Below 4 is refused, because one user may run 4 and a lower host number would make that cap mean nothing. Blank keeps the default. Out of range or malformed throws at start. |
+| `Screens:TileFetches:HostRunning` | `Screens__TileFetches__HostRunning` | 20 | The per-user running cap (4) to 1000. | How many tile fetches run at once on the host, for all users together. Below the per-user running cap (4) is refused, because a lower host number would make that cap mean nothing. Blank keeps the default. Out of range or malformed throws at start. |
 | `Screens:TileFetches:HostWaiting` | `Screens__TileFetches__HostWaiting` | 40 | 0 to 10000. 0 means no queue. | How many more tile fetches wait for a place on the host. Blank keeps the default. Out of range or malformed throws at start. |
 
 ### Authentication and secrets

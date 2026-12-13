@@ -3,6 +3,8 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using barakoCMS.Extensions;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using barakoCMS.Infrastructure.Security;
@@ -250,7 +252,6 @@ public class DashboardTileConcurrencyTests
     [Theory]
     [InlineData("Screens:TileFetches:HostRunning", "0")]
     [InlineData("Screens:TileFetches:HostRunning", "-1")]
-    [InlineData("Screens:TileFetches:HostRunning", "3")]
     [InlineData("Screens:TileFetches:HostRunning", "1001")]
     [InlineData("Screens:TileFetches:HostRunning", "many")]
     [InlineData("Screens:TileFetches:HostWaiting", "-1")]
@@ -263,6 +264,44 @@ public class DashboardTileConcurrencyTests
 
         read.Should().Throw<InvalidOperationException>().WithMessage($"*{key} is*{value}*");
         build.Should().Throw<InvalidOperationException>("the middleware reads the same settings when the pipeline is built").WithMessage($"*{key}*");
+    }
+
+    [Fact]
+    public void The_least_a_host_may_run_is_what_one_user_may_run()
+    {
+        var below = () => TileHostCaps.Read(Config((TileHostCaps.RunningKey, (UserRuns - 1).ToString())));
+
+        below.Should().Throw<InvalidOperationException>().WithMessage($"*{TileHostCaps.RunningKey}*");
+        TileHostCaps.Read(Config((TileHostCaps.RunningKey, UserRuns.ToString()))).Running.Should().Be(UserRuns);
+        RateLimitSetup.ScreenTileUserRunning.Should().Be(UserRuns, "the lower bound follows this constant");
+    }
+
+    [Fact]
+    public void A_host_may_set_the_largest_numbers()
+    {
+        TileHostCaps.Read(Config((TileHostCaps.RunningKey, "1000"), (TileHostCaps.WaitingKey, "10000"))).Should().Be(new TileHostCaps(1000, 10000));
+    }
+
+    [Theory]
+    [InlineData("Screens:TileFetches:HostRunning", "1")]
+    [InlineData("Screens:TileFetches:HostWaiting", "-5")]
+    public void An_invalid_host_number_stops_AddBarakoCMS_before_any_pipeline_is_built(string key, string value)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=none",
+            ["JWT:Key"] = "test-super-secret-key-that-is-at-least-32-chars-long",
+        };
+        void Register(IDictionary<string, string?> values) => new ServiceCollection().AsDevelopmentHost().AddBarakoCMS(
+            new ConfigurationBuilder().AddInMemoryCollection(values).Build(), m => m.Discover = false);
+
+        var control = () => Register(settings);
+        control.Should().NotThrow("the same registration without the bad value is the control");
+
+        settings[key] = value;
+        var bad = () => Register(settings);
+
+        bad.Should().Throw<InvalidOperationException>("the registration reads the setting, so the host stops at start").WithMessage($"*{key}*");
     }
 
     [Fact]

@@ -12,7 +12,7 @@ internal readonly record struct TileHostCaps(int Running, int Waiting)
     public const string RunningKey = "Screens:TileFetches:HostRunning";
     public const string WaitingKey = "Screens:TileFetches:HostWaiting";
 
-    /// <summary>Today's numbers, so a host that sets nothing behaves as it did.</summary>
+    /// <summary>The numbers the host used before these were settings, so a host that sets nothing behaves as it did.</summary>
     public const int DefaultRunning = 20;
 
     public const int DefaultWaiting = 40;

@@ -210,8 +210,8 @@ tile reads `totals[measure]`. `groups` and `measures` name the columns, which th
   enough for one dashboard. At most 20 run at once on the host, with 40 waiting. A fetch past either queue is a 429 with
   `Retry-After: 5`. A fetch that waits still counts toward the 60 a minute, and one whose caller disconnects leaves the
   queue. The numbers for a user are fixed. The numbers for the host are settings, `Screens:TileFetches:HostRunning` (20,
-  and at least 4) and `Screens:TileFetches:HostWaiting` (40, and 0 for no queue), and a host with a larger database
-  connection pool can raise them. See [configuration](configuration.md).
+  and at least the per-user running cap) and `Screens:TileFetches:HostWaiting` (40, and 0 for no queue), and a host with a larger database
+  connection pool can raise them, and a change needs a restart. See [configuration](configuration.md).
 - Nothing is cached and the answer is sent `Cache-Control: no-store`, since the figures differ by caller. The route
   writes no audit row and no log line of its own.
 
