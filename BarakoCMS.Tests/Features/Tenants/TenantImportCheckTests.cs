@@ -379,7 +379,8 @@ public class TenantImportCheckTests : IAsyncLifetime
         var auditTable = Store.Options.AllKnownDocumentTypes().Single(m => m.DocumentType == typeof(AuditEvent)).TableName.QualifiedName;
         before.Tables.Keys.Should().Contain(auditTable);
         // Other classes in the database make tables of their own while this runs, so only a table that was there before is compared.
-        var changed = after.Tables.Where(a => before.Tables.TryGetValue(a.Key, out var was) && was != a.Value)
+        // Retention services prune shared tables (revoked tokens) at any time, so a table that shrank says nothing about the check.
+        var changed = after.Tables.Where(a => before.Tables.TryGetValue(a.Key, out var was) && a.Value > was)
             .ToDictionary(a => a.Key, a => a.Value - before.Tables[a.Key]);
         changed.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, long>(auditTable, 1));
         Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(ImportDir, free.File), Ct))).Should().Be(hash);
