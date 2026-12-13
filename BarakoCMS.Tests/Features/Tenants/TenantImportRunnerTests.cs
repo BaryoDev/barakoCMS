@@ -1027,7 +1027,8 @@ public class TenantImportRunnerTests : IAsyncLifetime
         var rows = await session.Query<AuditEvent>()
             .Where(a => a.TargetType == TenantImportRunner.AuditTarget && (a.TargetId == done.Handle || a.TargetId == failed.Handle))
             .ToListAsync(Ct);
-        rows.Should().HaveCount(2, "one row per job and action, however often the run is repeated");
+        rows.Should().HaveCount(4, "the start's requested row, and one row per job and action, however often the run is repeated");
+        rows.Count(r => r.Action == TenantImportRunner.RequestedAction).Should().Be(2);
         var completed = rows.Single(r => r.Action == TenantImportRunner.CompletedAction);
         var stopped = rows.Single(r => r.Action == TenantImportRunner.FailedAction);
         completed.TargetId.Should().Be(done.Handle);
