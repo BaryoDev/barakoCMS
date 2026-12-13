@@ -41,6 +41,25 @@ public class ConfigTestRouteOutcomesTests
     private static (string? Expected, string? Actual) Pair(JsonElement failure) =>
         (failure.GetProperty("expected").GetString(), failure.GetProperty("actual").GetString());
 
+    /// <summary>
+    /// A case that saves a new ticket titled A. Its data is a dictionary, so the field keeps the case it is spelled in:
+    /// an anonymous object is written with a lower case first letter, and a template naming <c>data.Title</c> would not find it.
+    /// </summary>
+    private static Dictionary<string, object> TicketCase(object expect, object? given = null)
+    {
+        var body = new Dictionary<string, object>
+        {
+            ["when"] = new { @event = "save", entry = "t1", type = "ticket", data = new Dictionary<string, object> { ["Title"] = "A" } },
+            ["expect"] = expect,
+        };
+        if (given is not null)
+        {
+            body["given"] = given;
+        }
+
+        return body;
+    }
+
     private static Dictionary<string, object> GivenTicket(string reference, string title) => new()
     {
         ["ref"] = reference,
@@ -60,10 +79,10 @@ public class ConfigTestRouteOutcomesTests
         var given = Given(GivenTicket("t0", "Old"));
         var document = Document(
             flows,
-            ("makes-a-note", Case(new { created = new[] { new { type = "note", data = new Dictionary<string, object> { ["Title"] = "Follow up A" } } } }, given)),
-            ("wrong-title", Case(new { created = new[] { new { type = "note", data = new Dictionary<string, object> { ["Title"] = "Other" } } } }, given)),
-            ("wrong-type", Case(new { created = new[] { new { type = "ticket", data = new Dictionary<string, object> { ["Title"] = "Follow up A" } } } }, given)),
-            ("expects-none", Case(new { none = new[] { "created" } }, given)));
+            ("makes-a-note", TicketCase(new { created = new[] { new { type = "note", data = new Dictionary<string, object> { ["Title"] = "Follow up A" } } } }, given)),
+            ("wrong-title", TicketCase(new { created = new[] { new { type = "note", data = new Dictionary<string, object> { ["Title"] = "Other" } } } }, given)),
+            ("wrong-type", TicketCase(new { created = new[] { new { type = "ticket", data = new Dictionary<string, object> { ["Title"] = "Follow up A" } } } }, given)),
+            ("expects-none", TicketCase(new { none = new[] { "created" } }, given)));
 
         var (response, body) = await PostAsync(client, document);
 
@@ -93,9 +112,9 @@ public class ConfigTestRouteOutcomesTests
         });
         var document = Document(
             Flows(publish),
-            ("stores-one", Case(new { published = new[] { new { topic = "tickets", messageType = "ticket.created", bodyContains = "\"title\":\"A\"" } } })),
-            ("wrong-topic", Case(new { published = new[] { new { topic = "orders" } } })),
-            ("expects-none", Case(new { none = new[] { "published" } })));
+            ("stores-one", TicketCase(new { published = new[] { new { topic = "tickets", messageType = "ticket.created", bodyContains = "\"title\":\"A\"" } } })),
+            ("wrong-topic", TicketCase(new { published = new[] { new { topic = "orders" } } })),
+            ("expects-none", TicketCase(new { none = new[] { "published" } })));
 
         var (response, body) = await PostAsync(client, document);
 

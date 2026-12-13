@@ -220,7 +220,7 @@ public class ConfigTestRouteEventsTests
         var result = CaseOf(body, "sweeps");
         result.GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
         result.GetProperty("runs").EnumerateArray().Select(r => r.GetProperty("workflow").GetString())
-            .Should().Equal("scratch-remind", "the real tenant's own schedule workflow is not swept");
+            .Should().Equal(new[] { "scratch-remind" }, "the real tenant's own schedule workflow is not swept");
         host.Real.Total.Should().Be(0, "the real tenant's reminder sent nothing");
         var after = await host.CountsAsync(tenant);
         var changed = after.Where(c => before.GetValueOrDefault(c.Key) != c.Value).ToDictionary(c => c.Key, c => c.Value - before.GetValueOrDefault(c.Key));
