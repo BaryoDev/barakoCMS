@@ -333,8 +333,8 @@ public sealed class BrokenSource : IScreenTileSource
     public Task<ScreenTileData> ComputeAsync(ScreenTileContext context, CancellationToken ct) => throw new NotSupportedException();
 }
 
-/// <summary>The test module. It is written as a module would be, with the member the contract gave it a default for left alone.</summary>
-public sealed class ShopModule : IBarakoModule
+/// <summary>The test module. It is written as a module would be, with the member the contract gave it a default for left alone. It is internal so module discovery, which takes public top-level types, does not add it to every test host.</summary>
+internal sealed class ShopModule : IBarakoModule
 {
     public string Name => "Shop";
 
