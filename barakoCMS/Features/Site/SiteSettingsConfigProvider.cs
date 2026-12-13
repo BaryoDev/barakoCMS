@@ -125,6 +125,10 @@ internal sealed class SiteSettingsConfigProvider(
         }
 
         var data = new Dictionary<string, object>(config.Data ?? [], StringComparer.OrdinalIgnoreCase);
+
+        // The site type's lock comes before the entry is read, as an entry update takes it, so the
+        // entry written over is the one a field change that finished while the lock was awaited left.
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, SiteType, ct);
         var entry = await EntryAsync(ct);
         if (entry is null)
         {

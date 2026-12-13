@@ -273,7 +273,7 @@ internal sealed class ConnectorConfigProvider(
     }
 
     /// <summary>The allowedFields a document names, read the way the config reader binds them: any case, strings only.</summary>
-    private static IEnumerable<string> GrantsOf(JsonElement? document) =>
+    internal static IEnumerable<string> GrantsOf(JsonElement? document) =>
         document is { ValueKind: JsonValueKind.Object } d
             ? d.EnumerateObject()
                 .Where(p => string.Equals(p.Name, "allowedFields", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Array)

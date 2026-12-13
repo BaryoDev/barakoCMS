@@ -114,6 +114,11 @@ so a change that starts waits for at most one row and the next row is mapped wit
 then is. While a change is running the sync stops, stores the reason as its last error, and runs
 again when it is next due. Rows it already wrote stay written.
 
+The workflow steps that write an entry (UpdateField, CreateTask, and Decision when it makes its
+task or records the answer), the site mode write and the `siteSettings` apply take the lock the
+same way, before they read the entry or the type. A step that waits writes from the entry as the
+change left it. A step that meets a change that is running fails as before.
+
 ## Recomputing a formula
 
 Saving a type with a new or changed computed `expression`, while the type has entries, starts a

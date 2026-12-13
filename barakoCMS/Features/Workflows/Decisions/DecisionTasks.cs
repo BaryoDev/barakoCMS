@@ -61,18 +61,30 @@ internal static class DecisionTasks
     /// Sets the state on the entry and, for an answer, who answered and what. Nothing is written when
     /// the entry already says so. Returns false when the write did not happen, which is logged.
     /// </summary>
+    /// <remarks>
+    /// The write is made from the entry as it is after the type's lock is taken, not from the copy
+    /// the caller loaded: a field change that finished in between has rewritten the task's fields, and
+    /// the caller's copy holds their old shape. A failure to take the lock is a write that did not
+    /// happen, like any other, so the lock is taken here and not in every caller.
+    /// </remarks>
     public static async Task<bool> MarkAsync(
         IContentWriter writer, IDocumentSession session, ILogger logger, barakoCMS.Models.Content task, string state,
         Guid by, string? answer, DateTimeOffset? deadline, CancellationToken ct)
     {
-        var changed = !string.Equals(StateOf(task), state, StringComparison.Ordinal)
-            || (answer is not null && !string.Equals(task.Data.GetValueOrDefault(AnswerField)?.ToString(), answer, StringComparison.Ordinal))
-            || (deadline is not null && !string.Equals(task.Data.GetValueOrDefault(DeadlineField)?.ToString(), Stamp(deadline.Value), StringComparison.Ordinal));
-        if (!changed) return true;
+        if (!Differs(task, state, answer, deadline)) return true;
 
         try
         {
-            var data = new Dictionary<string, object>(task.Data) { [StateField] = state };
+            await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, task.ContentType, ct);
+            if (await session.LoadAsync<barakoCMS.Models.Content>(task.Id, ct) is not { } current)
+            {
+                logger.LogWarning("The decision task {TaskId} is gone, so it could not be marked {State}. The run holds the answer.", task.Id, state);
+                return false;
+            }
+
+            if (!Differs(current, state, answer, deadline)) return true;
+
+            var data = new Dictionary<string, object>(current.Data) { [StateField] = state };
             if (answer is not null)
             {
                 data[AnswerField] = answer;
@@ -88,7 +100,7 @@ internal static class DecisionTasks
 
             if (deadline is { } at) data[DeadlineField] = Stamp(at);
 
-            await writer.AppendAsync(task, new barakoCMS.Events.ContentUpdated(task.Id, data, by, task.SearchText, DateTime.UtcNow), ct);
+            await writer.AppendAsync(current, new barakoCMS.Events.ContentUpdated(current.Id, data, by, current.SearchText, DateTime.UtcNow), ct);
             await session.SaveChangesAsync(ct);
             return true;
         }
@@ -98,6 +110,12 @@ internal static class DecisionTasks
             return false;
         }
     }
+
+    /// <summary>Whether the entry's state, answer or deadline is other than what is asked for.</summary>
+    private static bool Differs(barakoCMS.Models.Content task, string state, string? answer, DateTimeOffset? deadline) =>
+        !string.Equals(StateOf(task), state, StringComparison.Ordinal)
+        || (answer is not null && !string.Equals(task.Data.GetValueOrDefault(AnswerField)?.ToString(), answer, StringComparison.Ordinal))
+        || (deadline is not null && !string.Equals(task.Data.GetValueOrDefault(DeadlineField)?.ToString(), Stamp(deadline.Value), StringComparison.Ordinal));
 
     public static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
 
