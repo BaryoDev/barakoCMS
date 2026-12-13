@@ -534,12 +534,14 @@ public class TenantImportRunnerTests : IAsyncLifetime
     [Fact]
     public async Task A_version_conflict_that_is_not_a_cancel_is_read_again_once_and_then_fails_with_a_fixed_sentence()
     {
-        // Once: the chunk is read again from the stored cursor and commits, and no row is written twice.
+        // Once: the chunk is read again from the stored cursor and commits, and no row is written twice. The write lands on the
+        // second chunk, which stops inside a part, so the reader the run kept is ahead of the cursor the job holds and has to be
+        // opened again.
         var once = await NewAsync();
         var calls = 0;
         Runner.BeforeChunkSave = async () =>
         {
-            if (++calls == 1)
+            if (++calls == 2)
             {
                 await WriteJobAsync(once, j => j.Message = "somebody wrote the job");
             }
@@ -595,6 +597,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
         var duplicate = await NewAsync(h => Marked(h, "d"));
         var badJson = await NewAsync(h => Marked(h, "j"));
         var unknown = await NewAsync(h => Marked(h, "u"));
+        var outside = await NewAsync(h => Marked(h, "o"));
         var handler = new TenantImportCommandHandler(
             Runner, Service, new ConfigurationBuilder().Build(), NullLogger<TenantImportCommandHandler>.Instance);
         _writer.Throw = line => line.Handle switch
@@ -602,12 +605,20 @@ public class TenantImportRunnerTests : IAsyncLifetime
             var h when h == duplicate.Handle => new InvalidOperationException(
                 $"duplicate {Marker}", new Npgsql.PostgresException($"duplicate key {Marker}", "ERROR", "ERROR", "23505", $"Key (id)=({Marker}) exists.")),
             var h when h == badJson.Handle => new JsonException($"The JSON value could not be converted. Path: $.{Marker}prop", Marker, 1, 1),
+            var h when h == outside.Handle => null,
             _ => new IOException($"the disk of {Marker} is gone"),
         };
 
         await handler.ExecuteAsync(new TenantImportCommand { TenantId = duplicate.Handle, JobId = duplicate.JobId }, Ct);
         await handler.ExecuteAsync(new TenantImportCommand { TenantId = badJson.Handle, JobId = badJson.JobId }, Ct);
         var thrown = async () => await handler.ExecuteAsync(new TenantImportCommand { TenantId = unknown.Handle, JobId = unknown.JobId }, Ct);
+
+        // An exception that is not the writer's, from outside the chunk: the run logs its type and nothing it says.
+        Runner.BeforeActivate = () => throw new InvalidOperationException($"outside the chunk {Marker}");
+        var escaped = async () => await Runner.RunAsync(outside.Handle, outside.JobId, TimeSpan.FromMinutes(5), Ct);
+        (await escaped.Should().ThrowAsync<TenantImportRetryException>()).Which.Message.Should().Be(TenantImportMessages.Retrying);
+        Runner.BeforeActivate = null;
+        _logs.Should().Contain(l => l.Contains("had a run fail") && l.Contains(nameof(InvalidOperationException)), "the line is captured");
 
         // What the queue would store as the last error, and log, is the type and message of what the handler throws.
         var retry = (await thrown.Should().ThrowAsync<TenantImportRetryException>()).Which;
