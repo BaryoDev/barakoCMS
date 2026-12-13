@@ -35,8 +35,22 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
     /// <summary>The refusal, or null when the write may go ahead under this guard.</summary>
     public TenantWriteRefusal? Refusal { get; }
 
-    /// <summary>Takes the erase lock of <paramref name="slug"/> and reads the tenant again under it.</summary>
-    public static async Task<TenantWriteGuard> TakeAsync(IDocumentStore store, string slug, CancellationToken ct)
+    /// <summary>
+    /// Takes the erase lock of <paramref name="slug"/> and reads the tenant again under it. A tenant with an import
+    /// queued or running is refused with a 409, because the import writes into it between runs and holds the lock
+    /// only while one run goes.
+    /// </summary>
+    public static Task<TenantWriteGuard> TakeAsync(IDocumentStore store, string slug, CancellationToken ct) =>
+        TakeUnderLockAsync(store, slug, refuseWhileImporting: true, ct);
+
+    /// <summary>
+    /// The same as <see cref="TakeAsync"/> without the refusal for an import
+    /// of the handle, for the import's own runner, which is the import.
+    /// </summary>
+    public static Task<TenantWriteGuard> TakeForImportAsync(IDocumentStore store, string slug, CancellationToken ct) =>
+        TakeUnderLockAsync(store, slug, refuseWhileImporting: false, ct);
+
+    private static async Task<TenantWriteGuard> TakeUnderLockAsync(IDocumentStore store, string slug, bool refuseWhileImporting, CancellationToken ct)
     {
         var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
         if (lease is null)
@@ -47,7 +61,7 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
         TenantWriteRefusal? refusal;
         try
         {
-            refusal = await CheckAsync(store, slug, ct);
+            refusal = await CheckAsync(store, slug, refuseWhileImporting, ct);
         }
         catch
         {
@@ -73,11 +87,11 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
     {
         var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
         return lease is null
-            ? new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."))
+            ? new TenantWriteGuard(null, new(409, "This handle is in use by an erase, an import or another create of it. Try again when it has finished."))
             : new TenantWriteGuard(lease, null);
     }
 
-    private static async Task<TenantWriteRefusal?> CheckAsync(IDocumentStore store, string slug, CancellationToken ct)
+    private static async Task<TenantWriteRefusal?> CheckAsync(IDocumentStore store, string slug, bool refuseWhileImporting, CancellationToken ct)
     {
         await using var current = store.QuerySession();
         var latest = await current.Query<Tenant>().FirstOrDefaultAsync(x => x.Slug == slug, ct);
@@ -86,8 +100,13 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
             return new(404, null);
         }
 
-        return latest.Erasure is not null
-            ? new(409, "This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.")
+        if (latest.Erasure is not null)
+        {
+            return new(409, "This tenant is being erased. Finish the erase with POST /api/tenants/{handle}/erase.");
+        }
+
+        return refuseWhileImporting && await Imports.TenantImportJobs.ActiveAsync(store, slug, ct)
+            ? new(409, Imports.TenantImportJobs.ActiveMessage)
             : null;
     }
 

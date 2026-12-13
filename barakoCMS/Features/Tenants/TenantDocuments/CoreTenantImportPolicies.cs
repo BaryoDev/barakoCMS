@@ -2,6 +2,7 @@ using barakoCMS.Features.Config.Packages;
 using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Features.Screens;
 using barakoCMS.Features.Tenants.Exports;
+using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Links;
@@ -96,6 +97,7 @@ internal static class CoreTenantImportPolicies
         Add<CdnPurgeSettings>(table);
         Add<AuditEvent>(table, TenantImportPolicy.Skip("the hash chain of the audit log cannot be replayed"));
         Add<TenantExportJob>(table, TenantImportPolicy.Skip("the record of an export describes the export and not the tenant"));
+        Add<TenantImportJob>(table, TenantImportPolicy.Skip("the record of an import describes the import and not the tenant"));
     }
 
     /// <summary>The reason the file bytes of an archive are not imported by this version.</summary>

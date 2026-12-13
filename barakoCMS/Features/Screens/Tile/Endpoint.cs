@@ -23,7 +23,8 @@ internal sealed class Endpoint(
     IQuerySession session,
     ScreenReader reader,
     IPermissionResolver permissions,
-    ISensitivityService sensitivity) : EndpointWithoutRequest<Response>
+    ISensitivityService sensitivity,
+    ModuleTileRun moduleRun) : EndpointWithoutRequest<Response>
 {
     public override void Configure()
     {
@@ -45,6 +46,7 @@ internal sealed class Endpoint(
         var tile = screen?.Kind == ScreenKinds.Dashboard
             ? screen.Tiles?.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal))
             : null;
+
         if (screen is null || tile is null || !ScreenReader.IsFor(screen, held))
         {
             await Send.NotFoundAsync(ct);
@@ -56,6 +58,12 @@ internal sealed class Endpoint(
         {
             AddError(dates.Problem);
             await Send.ErrorsAsync(400, ct);
+            return;
+        }
+
+        if (tile.Source is not null)
+        {
+            await SendOutcomeAsync(await moduleRun.RunAsync(tile, dates, User, TileHold.From(HttpContext), ct), ct);
             return;
         }
 
@@ -111,6 +119,18 @@ internal sealed class Endpoint(
 
         AddError(TileMessages.Capacity(result.Refusal!));
         await Send.ErrorsAsync(400, ct);
+    }
+
+    private async Task SendOutcomeAsync(TileOutcome outcome, CancellationToken ct)
+    {
+        if (outcome.Answer is not null)
+        {
+            await Send.OkAsync(outcome.Answer, ct);
+            return;
+        }
+
+        AddError(outcome.Message!);
+        await Send.ErrorsAsync(outcome.Status, ct);
     }
 
     private async Task UnavailableAsync(CancellationToken ct)

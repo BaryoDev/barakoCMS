@@ -265,6 +265,17 @@ public interface IBarakoModule
     void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) { }
 
     /// <summary>
+    /// Add data sources for dashboard tiles. Optional. Each name starts with this module's
+    /// <see cref="Name"/> and a dot, for example <c>Shop.revenue</c>.
+    /// </summary>
+    /// <remarks>
+    /// Called once, when the host adds modules at startup. A name outside the prefix or one already added
+    /// stops the host with an error naming this module and the name. A tile that names a source answers with the
+    /// presentation kind it already has, so no console changes. The source runs as the caller of the tile.
+    /// </remarks>
+    void ConfigureScreenTileSources(IModuleScreenTileSources sources) { }
+
+    /// <summary>
     /// Add middleware to the request pipeline, at the one position core gives modules.
     /// </summary>
     /// <remarks>

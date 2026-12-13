@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Features.Screens;
 
 internal static class ScreenTileKinds
@@ -28,8 +30,16 @@ internal sealed class ScreenTile
 
     public string Title { get; set; } = string.Empty;
 
-    /// <summary>The slug of a saved aggregate query of this tenant.</summary>
+    /// <summary>The slug of a saved aggregate query of this tenant. Empty for a tile that names a <see cref="Source"/>.</summary>
     public string Query { get; set; } = string.Empty;
+
+    /// <summary>The name of a tile source a module added, in place of a query. Null for a query tile, and then not written.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; set; }
+
+    /// <summary>What the source is told about the tile. Null when there are none, and then not written.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Settings { get; set; }
 
     /// <summary>A number tile: the name of the measure of the query that holds the figure.</summary>
     public string? Measure { get; set; }
@@ -83,8 +93,17 @@ internal sealed class ScreenTileBody
     /// <summary>1 to 60 characters, no control or format characters.</summary>
     public string Title { get; set; } = string.Empty;
 
-    /// <summary>The slug of a saved aggregate query.</summary>
+    /// <summary>The slug of a saved aggregate query. A tile names this or a <see cref="Source"/>, not both.</summary>
     public string Query { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The name of a tile source a module added, such as <c>Shop.revenue</c>, in place of <see cref="Query"/>. The source
+    /// answers the figures and the tile is drawn as its <see cref="Kind"/>.
+    /// </summary>
+    public string? Source { get; set; }
+
+    /// <summary>What the source is told: up to 20 entries of text, 4096 bytes in all. Only with a <see cref="Source"/>.</summary>
+    public Dictionary<string, string>? Settings { get; set; }
 
     /// <summary>A number tile only: the name of a measure of the query.</summary>
     public string? Measure { get; set; }

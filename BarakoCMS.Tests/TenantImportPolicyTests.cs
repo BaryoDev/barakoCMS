@@ -96,6 +96,17 @@ public class TenantImportPolicyTests
     }
 
     [Fact]
+    public void The_record_of_an_import_is_never_imported_and_the_export_leaves_it_out()
+    {
+        var inventory = TenantDocumentInventoryTests.ScannedInventory();
+
+        var source = inventory.Sources.Should().ContainSingle(s => s.DocumentType == typeof(barakoCMS.Features.Tenants.Imports.TenantImportJob)).Which;
+        inventory.ExportPolicyOf(source)!.Mode.Should().Be(TenantExportMode.Exclude);
+        CoreTenantImportPolicies.Decisions[source.Name].Kind.Should().Be(TenantImportKind.Skip, "the table says so for itself, whatever the export does");
+        CoreTenantImportPolicies.Decide(source, inventory.ExportPolicyOf(source)).Kind.Should().Be(TenantImportKind.Skip);
+    }
+
+    [Fact]
     public void The_modules_whose_sources_are_imported_as_stored_are_the_ones_pinned_here()
     {
         var inventory = TenantDocumentInventoryTests.ScannedInventory();

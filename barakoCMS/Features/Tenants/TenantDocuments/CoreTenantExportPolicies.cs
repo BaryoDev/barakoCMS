@@ -2,6 +2,7 @@ using barakoCMS.Features.Config.Packages;
 using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Features.Screens;
 using barakoCMS.Features.Tenants.Exports;
+using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Links;
@@ -133,6 +134,7 @@ internal static class CoreTenantExportPolicies
         Exclude<RollupMark>(catalog, "a mark that says a rollup needs recomputing, which the target recomputes itself");
         Exclude<RollupSweepState>(catalog, "the position of a background sweep");
         Exclude<TenantExportJob>(catalog, "the record of an export. It describes the export and holds nothing of the tenant's content");
+        Exclude<TenantImportJob>(catalog, "the record of an import. It describes the import and holds nothing of the tenant's content");
     }
 
     private static void DeclareStores(TenantDocumentCatalog catalog)

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Config;
 using barakoCMS.Features.Tenants;
+using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.Members;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
@@ -243,11 +244,19 @@ internal static class SeedFile
             throw new InvalidOperationException($"{Key}: '{clash.Domain}' is already a domain of tenant '{clash.Slug}'.");
         }
 
-        var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug, ct)
-                     ?? new Tenant { Id = Guid.NewGuid(), Slug = slug, CreatedAt = DateTime.UtcNow };
+        var found = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == slug, ct);
+        var tenant = found ?? new Tenant { Id = Guid.NewGuid(), Slug = slug, CreatedAt = DateTime.UtcNow };
         if (TenantPartitions.IsLeftAlone(tenant))
         {
             Console.WriteLine($"[DataSeeder] {Key}: tenant '{slug}' is being erased or was erased, so the file leaves it alone.");
+            return false;
+        }
+
+        // A handle whose newest import did not complete is half written and has no administrator yet. A file that said
+        // isActive would switch it on, so the file leaves it alone until it is erased.
+        if (found is not null && await TenantImportJobs.BlocksServingAsync(services.GetRequiredService<IDocumentStore>(), slug, ct))
+        {
+            Console.WriteLine($"[DataSeeder] {Key}: tenant '{slug}' has an import that did not complete, so the file leaves it alone.");
             return false;
         }
 

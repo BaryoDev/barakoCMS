@@ -227,6 +227,12 @@ jobs:
       - name: Build
         run: dotnet build --no-restore --configuration Release
 
+      # Every test host watches its config files, and each watcher takes an inotify instance until
+      # the host is disposed. The runner allows 128 per user, and a shard that builds many hosts in
+      # parallel collections reaches it, so the next host fails with an IOException.
+      - name: Allow more inotify instances
+        run: sudo sysctl -w fs.inotify.max_user_instances=1024
+
       - name: Test shard ${{ matrix.shard }} of ${{ env.SHARDS }}
         run: >
           dotnet test --project BarakoCMS.Tests/BarakoCMS.Tests.csproj --no-build --configuration Release

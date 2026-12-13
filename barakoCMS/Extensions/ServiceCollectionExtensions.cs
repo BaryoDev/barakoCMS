@@ -277,9 +277,10 @@ public static class ServiceCollectionExtensions
 
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
         var waitRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry();
+        var tileSourceRegistry = new barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry();
         foreach (var module in modules)
         {
-            RegisterModule(services, configuration, module, actionRegistry, waitRegistry);
+            RegisterModule(services, configuration, module, actionRegistry, waitRegistry, tileSourceRegistry);
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
@@ -291,7 +292,8 @@ public static class ServiceCollectionExtensions
         IConfiguration configuration,
         IBarakoModule module,
         barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry,
-        barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry waitRegistry)
+        barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry waitRegistry,
+        barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry tileSourceRegistry)
     {
         // Keep the instance discoverable at runtime (used by the seed runner).
         services.AddSingleton<IBarakoModule>(module);
@@ -300,6 +302,22 @@ public static class ServiceCollectionExtensions
         SealedCoreServices.WarnAbout(module, services, before);
         AddWorkflowActions(module, actionRegistry.For(services, module));
         AddWorkflowWaits(module, waitRegistry.For(services, module));
+        AddScreenTileSources(module, tileSourceRegistry.For(services, module));
+    }
+
+    private static void AddScreenTileSources(IBarakoModule module, IModuleScreenTileSources sources)
+    {
+        try
+        {
+            module.ConfigureScreenTileSources(sources);
+        }
+        catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)
+        {
+            throw new InvalidOperationException(
+                $"Module '{module.Name}' cannot be registered: a dashboard tile source type cannot load. {ex.Message} "
+                + "Update the package to a version built for this barakoCMS.",
+                ex);
+        }
     }
 
     private static void AddWorkflowWaits(IBarakoModule module, IModuleWorkflowWaits waits)
@@ -1334,6 +1352,7 @@ public static class ServiceCollectionExtensions
             .MultiTenanted()
             .DocumentAlias("tenant_package_files");
         MapTenantExportJobs(options);
+        MapTenantImportJobs(options);
         MapConfigTestCases(options);
     }
 
@@ -1362,6 +1381,19 @@ public static class ServiceCollectionExtensions
             .MultiTenanted()
             .UseOptimisticConcurrency(true)
             .DocumentAlias("tenant_export_jobs");
+    }
+
+    // migrations/6.0.0/tenant-import-jobs.sql creates the table in an existing database. Conjoined, so a job lives in
+    // the partition of the handle it imports into and the tenant erase removes it with the rest. Internal so the
+    // migration test can declare the same mapping in a database of its own.
+    internal static void MapTenantImportJobs(StoreOptions options)
+    {
+        // Optimistic for the reason the export job is: a session that loaded the job and stores it again is refused when
+        // a cancel landed in between, and the cancel is not written over.
+        options.Schema.For<barakoCMS.Features.Tenants.Imports.TenantImportJob>()
+            .MultiTenanted()
+            .UseOptimisticConcurrency(true)
+            .DocumentAlias("tenant_import_jobs");
     }
 
     // migrations/6.0.0/screens.sql creates the table in an existing database. The slug is unique per tenant,
@@ -1831,6 +1863,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Core.Interfaces.ISensitivityService, barakoCMS.Infrastructure.Services.SensitivityService>();
         services.AddScoped<barakoCMS.Features.Screens.ScreenRules>();
         services.AddScoped<barakoCMS.Features.Screens.ScreenReader>();
+        services.AddScoped<barakoCMS.Features.Screens.ScreenTileSources>();
+        services.AddScoped<barakoCMS.Features.Screens.Tile.ModuleTileRun>();
+        services.TryAddSingleton(barakoCMS.Features.Screens.ScreenTileSourceLimits.Default);
+        services.TryAddSingleton<barakoCMS.Features.Screens.ScreenTileStrays>();
         services.AddScoped<barakoCMS.Features.Modules.ModuleScreenAccess>();
         services.AddScoped<barakoCMS.Core.Interfaces.IContentSourcingPolicy, barakoCMS.Infrastructure.Services.ContentSourcingPolicyService>();
         // The public projection, so a module serving its own anonymous route does not hold a second

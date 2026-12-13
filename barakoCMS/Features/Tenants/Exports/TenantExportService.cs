@@ -72,6 +72,12 @@ internal sealed class TenantExportService(
             return TenantExportResult.Refuse("An erase of this tenant has started, so it is not exported.");
         }
 
+        // A handle whose newest import is running, failed or cancelled holds part of an archive, and an export would call it the tenant.
+        if (await Imports.TenantImportJobs.BlocksServingAsync(store, slug, ct))
+        {
+            return TenantExportResult.Refuse(Imports.TenantImportJobs.NotCompletedMessage);
+        }
+
         var inventory = walker.Inventory();
         var unknown = new List<string>();
         unknown.AddRange(inventory.Unregistered.Select(t => $"undeclared document {t.FullName}"));

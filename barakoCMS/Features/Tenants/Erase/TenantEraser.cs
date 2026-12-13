@@ -144,6 +144,20 @@ internal sealed class TenantEraser(
             : null;
     }
 
+    /// <summary>
+    /// A tenant with an import queued or running is not erased, because the import writes into it between runs and would
+    /// leave rows behind a table the erase had passed. A job that finished, failed or was cancelled does not stop the
+    /// erase, and the erase removes its record: erasing is how a failed import is recovered.
+    /// </summary>
+    private async Task<TenantEraseOutcome?> ActiveImportRefusalAsync(string slug, CancellationToken ct) =>
+        await Imports.TenantImportJobs.ActiveAsync(store, slug, ct)
+            ? TenantEraseOutcome.Refuse(Imports.TenantImportJobs.ActiveMessage)
+            : null;
+
+    /// <summary>The refusal for an export or an import of the tenant that is queued or running, or null.</summary>
+    private async Task<TenantEraseOutcome?> ActiveJobRefusalAsync(string slug, CancellationToken ct) =>
+        await ActiveExportRefusalAsync(slug, ct) ?? await ActiveImportRefusalAsync(slug, ct);
+
     /// <summary>Erases the tenant, or as much of it as one call is allowed to.</summary>
     /// <exception cref="ArgumentException"><paramref name="slug"/> is the default tenant or not a handle.</exception>
     public async Task<TenantEraseOutcome> EraseAsync(
@@ -165,9 +179,9 @@ internal sealed class TenantEraser(
             return refused;
         }
 
-        if (await ActiveExportRefusalAsync(slug, ct) is { } exporting)
+        if (await ActiveJobRefusalAsync(slug, ct) is { } busy)
         {
-            return exporting;
+            return busy;
         }
 
         await using var lease = await AdvisoryLease.AcquireAsync(store, LockKey(slug), ct);
@@ -192,10 +206,10 @@ internal sealed class TenantEraser(
             return nowRefused;
         }
 
-        // Read again under the lock too: an export that was started while this call waited for it.
-        if (await ActiveExportRefusalAsync(slug, ct) is { } nowExporting)
+        // Read again under the lock too, as the export refusal always was: a job started between the first read and the lock.
+        if (await ActiveJobRefusalAsync(slug, ct) is { } nowBusy)
         {
-            return nowExporting;
+            return nowBusy;
         }
 
         try

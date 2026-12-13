@@ -47,6 +47,9 @@ internal static class TileMessages
     public static string Capacity(string refusal) =>
         refusal.Contains("Narrow", StringComparison.Ordinal) ? refusal : $"{refusal} {Narrow}";
 
+    /// <summary>The answer when a module's tile source throws or answers a shape its tile cannot draw. It says nothing the source wrote.</summary>
+    public const string SourceFailed = "This tile could not be computed.";
+
     public static readonly string TooManyGroups = $"A chart shows at most {ScreenLimits.TileRows} groups. Narrow the dates.";
 }
 
