@@ -80,6 +80,9 @@ internal class CreateTaskAction : IWorkflowAction
 
         var copied = parameters.Keys.Where(k => k.StartsWith("Data.")).Select(k => k.Substring(5)).ToList();
 
+        // The task type's lock comes before its definition is read, and holds until the entry is saved.
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(_session, contentType, ct);
+
         var (definition, typeRefusal) = await TaskEntries.ReadTypeAsync(_session, _configuration, contentType, copied, ct);
         if (typeRefusal is not null)
             return WorkflowActionResult.PermanentFailure(typeRefusal);

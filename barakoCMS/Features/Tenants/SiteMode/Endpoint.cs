@@ -151,6 +151,11 @@ internal sealed class SetSiteModeEndpoint(
         var provider = scope.ServiceProvider;
         var session = provider.GetRequiredService<IDocumentSession>();
 
+        // The site type's lock comes before the entry is read, as an entry update takes it: a field
+        // change that starts waits for this write, and the entry and its version are read after any
+        // change that finished while the lock was awaited.
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, barakoCMS.Features.Site.ShareLinks.ShareLinkKeys.SiteType, ct);
+
         var (entry, versionAtLoad) = await LoadTheEntryAsync(session, tenant.Slug, ct);
 
         if (SiteEntries.Holds(entry, req.Mode))

@@ -186,6 +186,9 @@ internal sealed class DecisionAction(
         WorkflowContext context, string taskType, Guid taskId, Guid? runId, string title, List<DecisionOption> options,
         string display, DateTimeOffset deadline, CancellationToken ct)
     {
+        // The task type's lock comes before its definition is read, and holds until the entry is saved.
+        await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, taskType, ct);
+
         var (_, typeRefusal) = await TaskEntries.ReadTypeAsync(session, configuration, taskType, [], ct);
         if (typeRefusal is not null) return WorkflowActionResult.PermanentFailure(typeRefusal);
 

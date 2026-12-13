@@ -1,5 +1,8 @@
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Connectors;
+using barakoCMS.Features.ContentType;
+using barakoCMS.Infrastructure.Connectors;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Jobs;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -408,6 +411,58 @@ internal sealed class ConfigEngine(
     }
 
     /// <summary>
+    /// The type locks a document needs from more than one section, taken in name order before any
+    /// section plans. The <c>siteSettings</c> section writes the <c>site</c> entry, so it asks for that
+    /// type's shared lock when it applies, after <c>contentTypes</c> has taken its own locks lowest
+    /// name first. The <c>connectors</c> section asks for the exclusive lock of every type its grants
+    /// name, and for <c>site</c> that would follow the shared one. So <c>site</c> is asked for here, in
+    /// one plan with the types' own: exclusive when any connector's grants name it, shared otherwise.
+    /// Every lock of the apply is then asked for in one order, and <c>site</c> is never held shared
+    /// and then asked for exclusive.
+    /// </summary>
+    /// <remarks>
+    /// Empty for a document with no <c>siteSettings</c>. Empty too for one the section refuses before
+    /// it locks anything, a <c>contentTypes</c> section over
+    /// <see cref="ContentTypeConfigProvider.MaxPerApply"/> types, and for a plan over
+    /// <see cref="MaxUpFrontLocks"/> names. Each section then locks as it did before this plan existed.
+    /// The other types a connector's grants name are left to the connectors section, which locks them
+    /// itself. The grants are only scanned for the <c>site</c> type, which takes no lock, so there is
+    /// no limit on how many are read.
+    /// </remarks>
+    internal static IReadOnlyList<TypeLock> UpFrontLocks(ParsedConfig parsed)
+    {
+        if (!parsed.Sections.ContainsKey(SiteSettingsSection))
+        {
+            return [];
+        }
+
+        var types = parsed.Sections.TryGetValue(TypesSection, out var documents) ? documents : null;
+        if (types is { Count: > ContentTypeConfigProvider.MaxPerApply })
+        {
+            return [];
+        }
+
+        var site = barakoCMS.Features.Site.ShareLinks.ShareLinkKeys.SiteType;
+        var grantsOnSite = parsed.Sections.TryGetValue(ConnectorsSection, out var connectors)
+            && connectors.Values.Any(c => ConnectorConfigProvider.GrantsOf(c).Any(
+                g => ConnectorGrants.TryParse(g, out var type, out _) && barakoCMS.Core.ContentTypeName.Same(type, site)));
+        var plan = TypeLockPlan.For(
+            (types?.Keys ?? []).Concat(grantsOnSite ? [site] : []),
+            (types?.Values.SelectMany(TypeLockPlan.SourcesOf) ?? []).Append(site));
+
+        // Rollup sources are not capped, so a plan can pass the bound. It then takes no lock up front
+        // and each section locks late, as before: at worst the apply answers 409 with nothing written.
+        return plan.Count > MaxUpFrontLocks ? [] : plan;
+    }
+
+    /// <summary>The most names the up-front plan holds: the types a document may name and <c>site</c>.</summary>
+    internal const int MaxUpFrontLocks = ContentTypeConfigProvider.MaxPerApply + 1;
+
+    private const string SiteSettingsSection = "siteSettings";
+    private const string TypesSection = "contentTypes";
+    private const string ConnectorsSection = "connectors";
+
+    /// <summary>
     /// Each section planned and then staged, in order, until one is refused or fails. The ones after
     /// it are still planned, against what was staged before it, so one review shows every problem.
     /// </summary>
@@ -417,6 +472,8 @@ internal sealed class ConfigEngine(
     {
         var plans = new List<ConfigSectionPlan>();
         var staging = true;
+
+        await FieldChanges.LockPlanAsync(scoped, UpFrontLocks(parsed), ct);
 
         foreach (var provider in Ordered(scope.GetServices<IConfigProvider>()).Where(p => parsed.Sections.ContainsKey(p.Section)))
         {
