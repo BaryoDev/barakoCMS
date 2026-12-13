@@ -57,4 +57,30 @@ public class ConfigTestEntriesGuardTests
         (await host.Callers.InTenantAsync(tenant, s => s.Query<Content>().CountAsync(Ct))).Should().Be(0, "nothing was written to the real tenant");
         (await host.Callers.InTenantAsync(scratchSlug, s => s.Query<Content>().CountAsync(Ct))).Should().Be(0, "nothing was written under the scratch slug either");
     }
+
+    [Theory]
+    [InlineData("nothing", true)]
+    [InlineData("nothing", false)]
+    [InlineData("too many", true)]
+    [InlineData("too many", false)]
+    public async Task A_seed_that_would_save_nothing_still_refuses_a_scope_that_is_not_a_scratch_tenants(string given, bool realSlugOnScratchSession)
+    {
+        await using var host = new ConfigTestHost(_fixture);
+        var (tenant, _) = await host.TenantAsync();
+        var scratchSlug = ScratchTenants.NewSlug();
+        using var scope = host.Host.Services.CreateScopeForTenant(realSlugOnScratchSession ? scratchSlug : tenant);
+        var wrong = new ScratchScope(realSlugOnScratchSession ? tenant : scratchSlug, scope.ServiceProvider);
+        var limits = ConfigTestOptions.From(host.Host.Services.GetRequiredService<IConfiguration>());
+
+        // With no entries, or more than the cap, the seed returns before it saves anything, so the checks of the save and
+        // update do not run. Only the guard at the top of the seed can refuse.
+        var entries = given == "nothing"
+            ? []
+            : Enumerable.Range(0, limits.MaxEntriesPerCase + 1)
+                .Select(i => new TestCaseEntry { Ref = $"e{i}", Type = "ticket", Data = new() { ["Title"] = "x" } }).ToList();
+
+        var call = () => ConfigTestEntries.SeedAsync(wrong, new TestCaseGiven { Entries = entries }, limits, Ct);
+
+        await call.Should().ThrowAsync<InvalidOperationException>();
+    }
 }
