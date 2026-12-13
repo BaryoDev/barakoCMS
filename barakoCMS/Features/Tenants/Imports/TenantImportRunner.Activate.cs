@@ -1,0 +1,65 @@
+using barakoCMS.Models;
+using barakoCMS.Infrastructure.Multitenancy;
+using Marten;
+
+namespace barakoCMS.Features.Tenants.Imports;
+
+internal sealed partial class TenantImportRunner
+{
+    /// <summary>
+    /// Makes the handle live, under the erase lock the run holds, in one transaction: the claimed row (read again) becomes
+    /// Active, the requester becomes its administrator, the job becomes Completed and <c>tenant.import.completed</c> is
+    /// written once. The save is checked against the job's version, so a cancel that landed first wins and nothing here is
+    /// committed. The tenant is Active whatever status the archive had.
+    /// </summary>
+    private async Task ActivateAsync(Run run, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            await using var session = store.LightweightSession(TenantScopes.TenantIdFor(run.Slug));
+            var job = await session.LoadAsync<TenantImportJob>(run.Job.Id, ct);
+            if (job is not { State: TenantImportState.Running })
+            {
+                throw new TenantImportCancelledException();
+            }
+
+            var tenant = await session.Query<Tenant>().FirstOrDefaultAsync(t => t.Slug == run.Slug, ct);
+            if (tenant is null || tenant.Id != job.TenantRowId || tenant.Status != TenantStatus.Suspended || tenant.Erasure is not null)
+            {
+                throw new TenantImportStopException(TenantImportMessages.TenantChanged);
+            }
+
+            tenant.Status = TenantStatus.Active;
+            session.Store(tenant);
+
+            // The only writer of a membership. The principal is built from the job and grants nothing.
+            await Members.Members.GrantAsync(
+                session, PrincipalOf(job), job.RequestedBy, run.Slug, [SystemRoles.AdminRoleId],
+                new Dictionary<string, object> { ["invited"] = false, ["tenantCreated"] = true, ["imported"] = true, ["importJobId"] = job.Id }, ct);
+
+            var now = clock.GetUtcNow();
+            job.State = TenantImportState.Completed;
+            job.Message = null;
+            job.FinishedAt = now;
+            job.UpdatedAt = now;
+            session.Store(job);
+            await RecordAsync(session, job, CompletedAction, ct);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                break;
+            }
+            catch (Exception e) when (ConcurrencyConflict.Is(e))
+            {
+                if (attempt > 0)
+                {
+                    throw new TenantImportStopException(TenantImportMessages.Conflict);
+                }
+            }
+        }
+
+        // After the commit, so this node's map of handles sees the handle at once.
+        domains.Invalidate();
+        logger.LogInformation("Tenant import {JobId} completed and {Handle} is live", run.Job.Id, run.Slug);
+    }
+}

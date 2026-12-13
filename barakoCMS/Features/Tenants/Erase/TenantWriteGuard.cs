@@ -26,14 +26,18 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
 {
     private AdvisoryLease? _lease;
 
-    private TenantWriteGuard(AdvisoryLease? lease, TenantWriteRefusal? refusal)
+    private TenantWriteGuard(AdvisoryLease? lease, TenantWriteRefusal? refusal, bool lockHeld = false)
     {
         _lease = lease;
         Refusal = refusal;
+        LockHeld = lockHeld;
     }
 
     /// <summary>The refusal, or null when the write may go ahead under this guard.</summary>
     public TenantWriteRefusal? Refusal { get; }
+
+    /// <summary>True when the refusal is that another holder has the lock, which may pass, and not a tenant that is gone or being erased.</summary>
+    public bool LockHeld { get; }
 
     /// <summary>
     /// Takes the erase lock of <paramref name="slug"/> and reads the tenant again under it. A tenant with an import
@@ -55,7 +59,7 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
         var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
         if (lease is null)
         {
-            return new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."));
+            return new TenantWriteGuard(null, new(409, "An erase of this tenant is running. Try again when it has finished."), lockHeld: true);
         }
 
         TenantWriteRefusal? refusal;
@@ -87,7 +91,7 @@ internal sealed class TenantWriteGuard : IAsyncDisposable
     {
         var lease = await AdvisoryLease.AcquireAsync(store, TenantEraser.LockKey(slug), ct);
         return lease is null
-            ? new TenantWriteGuard(null, new(409, "This handle is in use by an erase, an import or another create of it. Try again when it has finished."))
+            ? new TenantWriteGuard(null, new(409, "This handle is in use by an erase, an import or another create of it. Try again when it has finished."), lockHeld: true)
             : new TenantWriteGuard(lease, null);
     }
 

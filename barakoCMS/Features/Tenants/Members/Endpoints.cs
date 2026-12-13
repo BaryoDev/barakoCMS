@@ -267,6 +267,24 @@ internal static class Members
     }
 
     /// <summary>
+    /// Makes a person hold exactly <paramref name="roleIds"/> in a tenant, active: adds the membership, or sets the one
+    /// they already have (a removed member comes back). Stages the audit entry beside the write, for the caller's one save.
+    /// </summary>
+    public static async Task GrantAsync(
+        IDocumentSession session, System.Security.Claims.ClaimsPrincipal actor, Guid userId, string slug,
+        List<Guid> roleIds, Dictionary<string, object> details, CancellationToken ct)
+    {
+        var existing = await session.Query<Membership>().FirstOrDefaultAsync(m => m.UserId == userId && m.TenantSlug == slug, ct);
+        if (existing is null)
+        {
+            await AddAsync(session, actor, userId, slug, roleIds, null, details, ct);
+            return;
+        }
+
+        await ChangeAsync(session, actor, "tenant.member.added", existing, roleIds, MembershipStatus.Active, null, details, ct);
+    }
+
+    /// <summary>
     /// Queues a change to an existing membership through <see cref="QueueWrite"/> and stages its
     /// audit entry, which says what the member held before. See <see cref="AddAsync"/>.
     /// </summary>

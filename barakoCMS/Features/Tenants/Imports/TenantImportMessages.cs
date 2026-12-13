@@ -1,0 +1,51 @@
+namespace barakoCMS.Features.Tenants.Imports;
+
+/// <summary>
+/// The text an import says to people, so a message is never built from an exception or from the archive. A job stores
+/// one of these and the queue stores and logs what a handler throws, so nothing here may hold a byte of the file.
+/// </summary>
+internal static class TenantImportMessages
+{
+    /// <summary>What every stop adds: the way out of a handle that holds part of an archive.</summary>
+    public const string EraseAdvice = "Erase the handle with POST /api/tenants/{handle}/erase and import again.";
+
+    public const string Retrying = "A run failed. The import will be tried again from the last chunk it committed.";
+    public const string Failed = "The import failed and was stopped.";
+    public const string NotAvailable = "Writing a tenant import is not available in this build.";
+    public const string NotConfigured = "Tenant import is not configured on this deployment. Set Tenants:Import:Directory to a folder on a volume.";
+    public const string NoLock = "The database connection cannot hold a lock for the import, so it was stopped.";
+    public const string TenantGone = "The handle was erased or is being erased, so the import was stopped.";
+    public const string TenantChanged = "The tenant row changed during the import, so it was stopped.";
+    public const string RequesterGone = "The person who started the import was removed, is blocked or no longer holds manage_tenants, so it was stopped.";
+    public const string FileGone = "The archive file is missing, empty, not a regular file or cannot be opened, so the import was stopped.";
+    public const string NotAccepted = "This host no longer accepts the archive.";
+    public const string Changed = "The archive changed or is damaged.";
+    public const string Conflict = "The import job was changed by something else, so it was stopped.";
+    public const string DuplicateRow = "A row of the archive repeats an id or a unique value that is already in the handle.";
+    public const string BadRow = "A row of the archive could not be read or written by this host.";
+    public const string Cancelled = "The import was cancelled.";
+
+    /// <summary>The sentence a failed job shows: the reason, then the way out.</summary>
+    public static string Stopped(string reason) => $"{reason} {EraseAdvice}";
+}
+
+/// <summary>
+/// An import that cannot go on and should not be tried again. The message is one of <see cref="TenantImportMessages"/>,
+/// shown on the job and written to the audit.
+/// </summary>
+internal sealed class TenantImportStopException(string message) : Exception(message)
+{
+}
+
+/// <summary>
+/// A run that failed for a reason that may pass: a held lock, a database error. The message is fixed, because the queue
+/// stores it as the job's last error and logs it, and no inner exception is attached for the same reason.
+/// </summary>
+internal sealed class TenantImportRetryException() : Exception(TenantImportMessages.Retrying)
+{
+}
+
+/// <summary>The job was cancelled or removed while a run worked on it, so the run ends without writing over the cancel.</summary>
+internal sealed class TenantImportCancelledException : Exception
+{
+}
