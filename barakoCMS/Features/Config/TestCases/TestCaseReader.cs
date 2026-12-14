@@ -11,6 +11,9 @@ namespace barakoCMS.Features.Config.TestCases;
 /// </summary>
 internal static class TestCaseReader
 {
+    /// <summary>What a case is told about a field it does not have.</summary>
+    internal const string NoSuchField = "a test case has no such field.";
+
     private static readonly JsonSerializerOptions Strict = new(ConfigJson.Options)
     {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
@@ -53,7 +56,7 @@ internal static class TestCaseReader
         }
 
         return ex.Message.Contains("could not be mapped", StringComparison.Ordinal)
-            ? $"{field}: a test case has no such field."
+            ? $"{field}: {NoSuchField}"
             : $"{field}: the value is not the kind this field takes.";
     }
 }

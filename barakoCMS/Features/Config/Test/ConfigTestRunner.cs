@@ -46,6 +46,8 @@ internal sealed class ConfigTestRunner(
 {
     private const int MaxRunsListed = 50;
 
+    private readonly ConfigTestKinds _kinds = root.GetService<ConfigTestKinds>() ?? new ConfigTestKinds();
+
     private const int MaxListedPerKind = 20;
 
     private const int MaxStepsPerRun = 20;
@@ -341,6 +343,15 @@ internal sealed class ConfigTestRunner(
                 return await ConfigTestEvents.ScheduleAsync(scope, when, root.GetRequiredService<IConfiguration>(), ct);
         }
 
+        if (when?.Event is { } named and not "save")
+        {
+            // A kind a module added, or one that no module on this server provides any more, which the case was kept with.
+            return _kinds.Event(named) is { } module
+                ? await ConfigTestModuleKinds.RaiseAsync(
+                    scope, named, module, when, ids, ConfigTestOptions.From(root.GetRequiredService<IConfiguration>()), options.CaseTimeout, logger, ct)
+                : new CaseFailure("when.event", "an event this server knows", ConfigTestModuleKinds.NoModule);
+        }
+
         var (saved, trigger, why) = await SaveEventEntryAsync(scope, when, ids, ct);
         if (saved is null)
         {
@@ -412,6 +423,12 @@ internal sealed class ConfigTestRunner(
 
         var entries = await ConfigTestEntries.OutcomesAsync(scope, ids, ct);
         result.Failures.AddRange(ConfigTestExpectations.Check(body.Expect, items, runs, entries, effects));
+        if (body.Expect?.Extra is { Count: > 0 })
+        {
+            result.Failures.AddRange(await ConfigTestModuleKinds.JudgeAsync(
+                _kinds, body.Expect, ConfigTestModuleKinds.Judgement(items, effects.Items, runs, entries), options.CaseTimeout, logger, ct));
+        }
+
         foreach (var kind in effects.Cut)
         {
             result.Truncated = true;

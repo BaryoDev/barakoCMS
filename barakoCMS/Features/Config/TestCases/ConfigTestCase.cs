@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace barakoCMS.Features.Config.TestCases;
 
 /// <summary>
@@ -83,6 +86,13 @@ internal sealed class TestCaseWhen
 
     /// <summary>The moment a <c>schedule</c> event sweeps as: a full date and time with a zone, such as <c>2026-12-09T10:00:00Z</c>, from 2000 to 2100.</summary>
     public string? Now { get; set; }
+
+    /// <summary>
+    /// The fields of an event a module added. A built-in event has none, and a field it does not know is refused as any
+    /// other unknown field is.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
 }
 
 /// <summary>What must be true afterwards. Every kind is optional.</summary>
@@ -117,6 +127,13 @@ internal sealed class TestCaseExpect
     /// Module actions the case lets be skipped when cases run.
     /// </summary>
     public List<string?>? Skipped { get; set; }
+
+    /// <summary>
+    /// The kinds of expected outcome modules added, by key. A key no module added is refused as any other unknown field
+    /// is, when the case is planned.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
 }
 
 internal sealed class ExpectedEmail
