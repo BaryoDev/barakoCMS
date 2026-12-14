@@ -84,6 +84,11 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
     public const string Limits = "Kinds.limits";
     public const string AtOnce = "Kinds.atOnce";
     public const string SubPing = "Kinds.Sub.ping";
+    public const string Takes = "Kinds.takes";
+    public const string Slow = "Kinds.slow";
+    public const string HangsA = "Kinds.hangsA";
+    public const string HangsB = "Kinds.hangsB";
+    public const string HangsC = "Kinds.hangsC";
 
     /// <summary>The text the throwing kinds put in their exception. It has to be nowhere in an answer, an audit entry or a log line.</summary>
     public const string Secret = "secret-token-8f31c2";
@@ -103,6 +108,11 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
         tests.AddEvent(Blocks, new BlocksEvent(Probe));
         tests.AddEvent(Limits, new LimitsEvent(Probe));
         tests.AddEvent(AtOnce, new ParallelEvent(Probe));
+        tests.AddEvent(Takes, new TakesEvent());
+        tests.AddExpectation(Slow, new SlowExpectation());
+        tests.AddExpectation(HangsA, new HangsExpectation());
+        tests.AddExpectation(HangsB, new HangsExpectation());
+        tests.AddExpectation(HangsC, new HangsExpectation());
         tests.AddExpectation(Pinged, new PingedExpectation(Probe));
         tests.AddExpectation(Ran, new RanExpectation());
         tests.AddExpectation(Explodes, new ExplodesExpectation());
@@ -271,6 +281,41 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
             }
 
             return null;
+        }
+    }
+
+    /// <summary>Takes most of the time a case has, and ends in time.</summary>
+    private sealed class TakesEvent : IConfigTestEvent
+    {
+        public IReadOnlyList<string> Validate(JsonElement fields) => [];
+
+        public async Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct)
+        {
+            await Task.Delay(700, ct);
+            return null;
+        }
+    }
+
+    /// <summary>Judges slowly, and in time if it has the time of a case to itself.</summary>
+    private sealed class SlowExpectation : IConfigTestExpectation
+    {
+        public IReadOnlyList<string> Validate(JsonElement value) => [];
+
+        public async Task<IReadOnlyList<ConfigTestDifference>> JudgeAsync(ConfigTestJudgement judgement, JsonElement value, CancellationToken ct)
+        {
+            await Task.Delay(500, ct);
+            return [];
+        }
+    }
+
+    private sealed class HangsExpectation : IConfigTestExpectation
+    {
+        public IReadOnlyList<string> Validate(JsonElement value) => [];
+
+        public async Task<IReadOnlyList<ConfigTestDifference>> JudgeAsync(ConfigTestJudgement judgement, JsonElement value, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return [];
         }
     }
 

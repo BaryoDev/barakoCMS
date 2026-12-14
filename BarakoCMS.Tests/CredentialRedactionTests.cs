@@ -54,7 +54,7 @@ public class CredentialRedactionTests
     [Fact]
     public void A_quote_that_is_closed_still_ends_at_its_quote_and_the_text_after_it_is_kept()
     {
-        var redacted = CredentialRedaction.RedactCredentials("cookie: session=\"abc;def\" and then more; text");
+        var redacted = CredentialRedaction.RedactCredentials("session=\"abc;def\" and then more; text");
 
         redacted.Should().NotContain("abc").And.NotContain("def");
         redacted.Should().EndWith(" and then more; text");

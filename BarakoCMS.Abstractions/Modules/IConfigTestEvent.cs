@@ -23,8 +23,9 @@ namespace barakoCMS.Modules;
 /// <para>
 /// Core stops waiting for a call at the time a case has, a call that blocks its thread included, and ends the context then:
 /// a call the event makes afterwards throws <see cref="ObjectDisposedException"/> and saves nothing. A thread the module
-/// blocks and never frees stays the module's until the host restarts. All the events and judgements of one case share the
-/// time one case has.
+/// blocks and never frees stays the module's until the host restarts. The event has the time of a case to itself, the
+/// kinds judged after the workflows have run share one more, and a call is not started when none of it is left or when the
+/// tenant (4) or the host (16) has that many calls still going that core stopped waiting for.
 /// </para>
 /// </remarks>
 public interface IConfigTestEvent

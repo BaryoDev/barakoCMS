@@ -410,6 +410,35 @@ public class ConfigTestRouteModuleKindsTests
     }
 
     [Fact]
+    public async Task The_kinds_a_case_judges_have_the_time_of_a_case_after_an_event_that_took_most_of_it()
+    {
+        await using var host = NewHost(new KindProbe(), (ConfigTestRouteOptions.CaseTimeoutSecondsKey, "1"));
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null, ("takes", Case(new { @event = Takes }, Expect((Slow, new { })))));
+
+        var (_, body) = await PostAsync(client, document);
+
+        CaseOf(body, "takes").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+    }
+
+    [Fact]
+    public async Task A_kind_that_would_start_after_the_time_of_a_case_is_used_up_is_not_started_and_the_case_is_not_run()
+    {
+        await using var host = NewHost(new KindProbe(), (ConfigTestRouteOptions.CaseTimeoutSecondsKey, "1"));
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null, ("hangs", Case(Ping("x"), Expect((HangsA, new { }), (HangsB, new { }), (HangsC, new { })))));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var result = CaseOf(body, "hangs");
+        result.GetProperty("notRun").GetBoolean().Should().BeTrue(body.ToString());
+        result.GetProperty("reason").GetString().Should().Contain("not started");
+        body.GetProperty("notRun").GetInt32().Should().Be(1);
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+    }
+
+    [Fact]
     public async Task What_an_event_records_is_held_to_a_kind_of_100_characters_20_fields_and_names_of_100()
     {
         var probe = new KindProbe();

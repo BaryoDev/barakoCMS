@@ -963,9 +963,13 @@ A case then writes `"when": { "event": "Shop.closeDay", "day": "2026-12-01" }` a
   sentence core wrote ("the module's code ended with an error, and its text is not shown"). The exception's text is
   not in the answer, the audit entry or the log, and the log line names the exception type only. A call that does not end
   within the case time (`Config:Tests:CaseTimeoutSeconds`) fails the case, and core stops waiting for it even if it ignores its
-  token or blocks its thread before the first await. All the calls of one case (its event and every kind it judges) share
-  that one time. A thread a kind blocks and never frees costs that thread until the host restarts: core stops waiting,
-  it cannot stop it. When core stops waiting for an event, the context ends, and a call the event makes after that throws
+  token or blocks its thread before the first await. The event has the time of a case to itself, and the kinds a case
+  judges share one more, which starts once the workflows have ended: what the entries given and the workflows took is not
+  theirs. A call that would start with none of that time left is not started, and the case is reported as not run. A thread a
+  kind blocks and never frees costs that thread until the host restarts: core stops waiting, it cannot stop it. Each call core
+  stopped waiting for and that is still going counts, and a tenant with 4 of them, or a host with 16, starts no more calls of
+  kinds: the call is refused with a sentence core wrote ("not started, since too many calls of modules are still going") until
+  one of them ends. When core stops waiting for an event, the context ends, and a call the event makes after that throws
   `ObjectDisposedException` and saves nothing. A `TimeoutException` a kind raises itself is an error of the kind, not the
   case time. A failing case lists at most 20 differences, those of the kinds a module added among them. A kind that answers `null` fails the case. At most 10 differences come back from one kind, and every text it
   returns is cleaned and cut. The same instance runs every case, possibly at once, so keep no state of a case in it.

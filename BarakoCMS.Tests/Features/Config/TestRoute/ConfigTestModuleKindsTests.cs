@@ -174,7 +174,7 @@ public class ConfigTestModuleKindsTests
     public void A_credential_that_holds_a_semicolon_in_quotes_is_masked_to_the_end_when_the_text_was_cut_inside_the_quotes()
     {
         // The quote is closed only past what is read, so read as far as it goes it is open, and what follows the first ';' is part of it.
-        var text = "session=\"a;hunter2;" + new string('b', ConfigTestText.HeadLimit(300) * 2) + "\"";
+        var text = "session=\"a;hunter2;" + string.Concat(Enumerable.Repeat("b ", ConfigTestText.HeadLimit(300))) + "\"";
 
         var cleaned = ConfigTestText.Clean(text, 300)!;
 
@@ -187,7 +187,7 @@ public class ConfigTestModuleKindsTests
     {
         const string start = "session=\"a;hunter2;";
         var limit = ConfigTestText.HeadLimit(300);
-        var text = start + new string('b', limit - start.Length - 1) + "\\" + new string('c', 3000) + "\"";
+        var text = start + string.Concat(Enumerable.Repeat("b ", limit))[..(limit - start.Length - 1)] + "\\ " + new string('c', 3000) + "\"";
 
         var cleaned = ConfigTestText.Clean(text, 300)!;
 
@@ -211,6 +211,129 @@ public class ConfigTestModuleKindsTests
         text.IndexOf("https://alice", StringComparison.Ordinal).Should().Be(limit - partial.Length, "the cut is inside the password");
         cleaned.Should().NotContain("alice").And.NotContain("hunter2").And.NotContain("https");
         cleaned.Should().EndWith("...");
+    }
+
+    [Fact]
+    public void A_token_longer_than_what_is_read_is_left_out_whole_and_not_shown_in_part()
+    {
+        var jwt = "eyJhbGciOiJIUzI1NiJ9." + new string('p', 9000) + ".sig123456";
+        var text = jwt + " " + new string('x', 40000);
+
+        var cleaned = ConfigTestText.Clean(text, 300)!;
+
+        cleaned.Should().NotContain("eyJ").And.NotContain("ppp");
+        cleaned.Should().EndWith("...");
+    }
+
+    [Fact]
+    public void A_url_with_a_password_longer_than_what_is_read_is_left_out_whole_and_not_shown_in_part()
+    {
+        var text = "http://ana:" + new string('q', 9000) + "@host/path " + new string('x', 40000);
+
+        var cleaned = ConfigTestText.Clean(text, 300)!;
+
+        cleaned.Should().NotContain("ana").And.NotContain("qqq");
+        cleaned.Should().EndWith("...");
+    }
+
+    private static Task<List<CaseFailure>> JudgeWith(IConfigTestExpectation kind, CaseBudget budget) =>
+        ConfigTestModuleKinds.JudgeAsync(With("Kit.kind", kind), Expect("Kit.kind"), Nothing(), budget, NullLogger.Instance, Ct);
+
+    [Fact]
+    public async Task A_kind_is_not_started_when_none_of_the_time_of_the_case_is_left()
+    {
+        var started = 0;
+        var kind = new Answers(_ =>
+        {
+            Interlocked.Increment(ref started);
+            return Task.FromResult<IReadOnlyList<ConfigTestDifference>>([]);
+        });
+
+        var failures = await JudgeWith(kind, new CaseBudget(TimeSpan.Zero));
+
+        started.Should().Be(0);
+        failures.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.NotStarted);
+    }
+
+    [Fact]
+    public async Task The_time_of_a_case_starts_again_when_it_is_told_to()
+    {
+        var budget = new CaseBudget(TimeSpan.FromMilliseconds(50));
+        await Task.Delay(120, Ct);
+        budget.Remaining.Should().Be(TimeSpan.Zero);
+
+        budget.Restart();
+
+        budget.Remaining.Should().BeGreaterThan(TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task A_tenant_with_four_calls_still_going_that_core_stopped_waiting_for_gets_no_fifth_and_another_tenant_does()
+    {
+        var strays = new ConfigTestStrays();
+        var started = 0;
+        var gate = new TaskCompletionSource<IReadOnlyList<ConfigTestDifference>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var kind = new Answers(_ =>
+        {
+            Interlocked.Increment(ref started);
+            return gate.Task;
+        });
+        try
+        {
+            for (var i = 0; i < ConfigTestStrays.PerTenant; i++)
+            {
+                (await JudgeWith(kind, new CaseBudget(TimeSpan.FromMilliseconds(100), strays, "t"))).Should().ContainSingle()
+                    .Which.Actual.Should().Be(ConfigTestModuleKinds.TimedOut);
+            }
+
+            var fifth = await JudgeWith(kind, new CaseBudget(TimeSpan.FromMilliseconds(100), strays, "t"));
+            var other = await JudgeWith(kind, new CaseBudget(TimeSpan.FromMilliseconds(100), strays, "u"));
+
+            strays.Count("t").Should().Be(ConfigTestStrays.PerTenant);
+            fifth.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.Busy);
+            started.Should().Be(ConfigTestStrays.PerTenant + 1, "four for the tenant, none for its fifth, and one for the other tenant");
+            other.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.TimedOut);
+        }
+        finally
+        {
+            gate.TrySetResult([]);
+        }
+
+        SpinWait.SpinUntil(() => strays.Count() == 0, TimeSpan.FromSeconds(10)).Should().BeTrue("a call that ended is counted off");
+        (await JudgeWith(kind, new CaseBudget(TimeSpan.FromSeconds(5), strays, "t"))).Should().BeEmpty("the tenant may start calls again");
+    }
+
+    [Fact]
+    public async Task A_host_with_sixteen_calls_still_going_starts_no_more_whatever_the_tenant()
+    {
+        var strays = new ConfigTestStrays();
+        var gate = new TaskCompletionSource<IReadOnlyList<ConfigTestDifference>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var kind = new Answers(_ =>
+        {
+            Interlocked.Increment(ref started);
+            return gate.Task;
+        });
+        try
+        {
+            for (var tenant = 0; tenant < ConfigTestStrays.PerHost / ConfigTestStrays.PerTenant; tenant++)
+            {
+                for (var i = 0; i < ConfigTestStrays.PerTenant; i++)
+                {
+                    await JudgeWith(kind, new CaseBudget(TimeSpan.FromMilliseconds(50), strays, $"t{tenant}"));
+                }
+            }
+
+            var more = await JudgeWith(kind, new CaseBudget(TimeSpan.FromMilliseconds(50), strays, "another"));
+
+            strays.Count().Should().Be(ConfigTestStrays.PerHost);
+            more.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.Busy);
+            started.Should().Be(ConfigTestStrays.PerHost);
+        }
+        finally
+        {
+            gate.TrySetResult([]);
+        }
     }
 
     [Fact]

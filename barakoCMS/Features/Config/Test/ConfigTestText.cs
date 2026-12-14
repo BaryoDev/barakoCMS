@@ -21,6 +21,26 @@ internal static class ConfigTestText
     /// </summary>
     internal static int HeadLimit(int max) => Math.Max(max * 16, Edge * 2);
 
+    /// <summary>
+    /// The first <paramref name="limit"/> characters of <paramref name="text"/>, or less: when the cut falls inside an unbroken run
+    /// of characters, the run is left out, since a token or a URL that goes on past the cut is not one a rule can see the end of.
+    /// </summary>
+    private static string WholeWords(string text, int limit)
+    {
+        if (char.IsWhiteSpace(text[limit - 1]) || char.IsWhiteSpace(text[limit]))
+        {
+            return text[..limit];
+        }
+
+        var start = limit - 1;
+        while (start >= 0 && !char.IsWhiteSpace(text[start]))
+        {
+            start--;
+        }
+
+        return start < 0 ? string.Empty : text[..start];
+    }
+
     public static string? Clean(string? text, int max = MaxLength)
     {
         if (text is null)
@@ -37,7 +57,7 @@ internal static class ConfigTestText
 
         // The text is masked as far as it is read, and what is near where it was cut is dropped: what a rule needed more of to
         // see is there unmasked. A quote that is not closed by then is masked to the end by the rule itself.
-        var masked = CredentialRedaction.RedactCredentials(text[..limit]) ?? string.Empty;
+        var masked = CredentialRedaction.RedactCredentials(WholeWords(text, limit)) ?? string.Empty;
         masked = masked.Length > Edge ? masked[..^Edge] : string.Empty;
         return (masked.Length <= max ? masked : masked[..max]) + "...";
     }

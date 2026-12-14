@@ -15,9 +15,18 @@ namespace barakoCMS.Features.Config.Test;
 /// The time one case has for the calls of module kinds, all of them together: an event and every kind it judges draw on the same
 /// budget, so a case cannot take longer than a case may whatever the number of kinds it names.
 /// </summary>
-internal sealed class CaseBudget(TimeSpan total)
+internal sealed class CaseBudget(TimeSpan total, ConfigTestStrays? strays = null, string tenant = "")
 {
-    private readonly long _started = System.Diagnostics.Stopwatch.GetTimestamp();
+    private long _started = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>The calls core stopped waiting for and that are still going, which a new call is held back by.</summary>
+    public ConfigTestStrays Strays { get; } = strays ?? new ConfigTestStrays();
+
+    /// <summary>The tenant the case is run for, as the cap on calls still going counts it.</summary>
+    public string Tenant { get; } = tenant;
+
+    /// <summary>Starts the time again, for the next part of a case that has calls of its own to make: the event, and then the kinds judged after the workflows have run.</summary>
+    public void Restart() => _started = System.Diagnostics.Stopwatch.GetTimestamp();
 
     /// <summary>What is left, never less than nothing.</summary>
     public TimeSpan Remaining
@@ -58,6 +67,8 @@ internal static class ConfigTestModuleKinds
     internal const string TimedOut = "the module's code did not end within the time a case has";
     internal const string NoAnswer = "the module's code gave no answer";
     internal const string NoModule = "no module on this server provides this kind";
+    internal const string NotStarted = "the module's code was not started, since the time a case has was used up";
+    internal const string Busy = "the module's code was not started, since too many calls of modules are still going";
 
     /// <summary>The most characters of a kind a module records for an item, and of the name of a field of it.</summary>
     public const int MaxKindLength = 100;
@@ -119,7 +130,7 @@ internal static class ConfigTestModuleKinds
 
             try
             {
-                var differences = await Bounded(token => kind.JudgeAsync(judgement, value, token), budget.Remaining, ct);
+                var differences = await Bounded(token => kind.JudgeAsync(judgement, value, token), budget, ct);
                 if (differences is null)
                 {
                     failures.Add(new CaseFailure(path, "the module's check to answer", NoAnswer));
@@ -128,6 +139,10 @@ internal static class ConfigTestModuleKinds
 
                 failures.AddRange(differences.Where(d => d is not null).Take(MaxDifferences).Select(d => new CaseFailure(
                     path + Clean(d.Path, 100), Clean(d.Expected, Shown), Clean(d.Actual, Shown))));
+            }
+            catch (NotStartedException ex)
+            {
+                failures.Add(new CaseFailure(path, "the module's check to run", ex.Busy ? Busy : NotStarted));
             }
             catch (CaseLimitException)
             {
@@ -154,8 +169,12 @@ internal static class ConfigTestModuleKinds
         var context = new EventContext(scope, module, FieldsOf(when), ids, limits);
         try
         {
-            var why = await Bounded(async token => await kind.RaiseAsync(context, token), budget.Remaining, ct);
+            var why = await Bounded(async token => await kind.RaiseAsync(context, token), budget, ct);
             return why is null ? null : new CaseFailure("when", $"the event {Clean(name, 120)} raised", Clean(why, Shown));
+        }
+        catch (NotStartedException ex)
+        {
+            return new CaseFailure("when", $"the event {Clean(name, 120)} raised", ex.Busy ? Busy : NotStarted);
         }
         catch (CaseLimitException)
         {
@@ -176,27 +195,53 @@ internal static class ConfigTestModuleKinds
     /// <summary>The wait for a kind ended at its limit. Not an exception a module can raise itself, so one it raises is never taken for it.</summary>
     private sealed class CaseLimitException : Exception;
 
+    /// <summary>The call was not started: the time of the case was used up, or too many calls of modules are still going.</summary>
+    private sealed class NotStartedException(bool busy) : Exception
+    {
+        public bool Busy { get; } = busy;
+    }
+
     /// <summary>
     /// Waits for <paramref name="work"/> for at most <paramref name="timeout"/>, and stops waiting then even for work that ignores its
     /// token or blocks its thread before its first await: it starts on the thread pool, as a tile source does. The limit is a
     /// <see cref="CaseLimitException"/>. The caller's own token ending the wait is an <see cref="OperationCanceledException"/>.
     /// A thread that never returns stays the module's, and is not waited for.
     /// </summary>
-    private static async Task<T> Bounded<T>(Func<CancellationToken, Task<T>> work, TimeSpan timeout, CancellationToken ct)
+    private static async Task<T> Bounded<T>(Func<CancellationToken, Task<T>> work, CaseBudget budget, CancellationToken ct)
     {
+        // A timer counts whole milliseconds, so less than one is none.
+        var timeout = budget.Remaining;
+        if (timeout < TimeSpan.FromMilliseconds(1))
+        {
+            throw new NotStartedException(busy: false);
+        }
+
+        if (budget.Strays.Full(budget.Tenant))
+        {
+            throw new NotStartedException(busy: true);
+        }
+
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(timeout);
+        Task<T>? started = null;
         try
         {
-            var started = Task.Run(() => work(limit.Token), CancellationToken.None);
+            started = Task.Run(() => work(limit.Token), CancellationToken.None);
 
             // What the module's work does after the wait ended is nobody's to read.
             _ = started.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
             return await started.WaitAsync(limit.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && limit.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            throw new CaseLimitException();
+            // Core stops waiting, and the call is counted for as long as it goes on.
+            budget.Strays.GaveUp(budget.Tenant, started!);
+            if (!ct.IsCancellationRequested && limit.IsCancellationRequested)
+            {
+                throw new CaseLimitException();
+            }
+
+            throw;
         }
     }
 

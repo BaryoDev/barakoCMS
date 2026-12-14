@@ -48,6 +48,8 @@ internal sealed class ConfigTestRunner(
 
     private readonly ConfigTestKinds _kinds = root.GetService<ConfigTestKinds>() ?? new ConfigTestKinds();
 
+    private readonly ConfigTestStrays _strays = root.GetService<ConfigTestStrays>() ?? new ConfigTestStrays();
+
     private const int MaxListedPerKind = 20;
 
     private const int MaxStepsPerRun = 20;
@@ -87,7 +89,7 @@ internal sealed class ConfigTestRunner(
             result = await scratch.RunAsync(tenant, startedBy, (scope, token) =>
             {
                 slug = scope.Slug;
-                return ExecuteAsync(scope, overlay, only, queries ?? [], token);
+                return ExecuteAsync(scope, tenant, overlay, only, queries ?? [], token);
             }, ct);
         }
         finally
@@ -112,11 +114,11 @@ internal sealed class ConfigTestRunner(
     }
 
     private async Task<ConfigTestOutcome> ExecuteAsync(
-        ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, IReadOnlyList<QueryDefinition> queries, CancellationToken ct)
+        ScratchScope scope, string tenant, JsonElement overlay, IReadOnlyList<string>? only, IReadOnlyList<QueryDefinition> queries, CancellationToken ct)
     {
         try
         {
-            return await ExecuteCasesAsync(scope, overlay, only, queries, ct);
+            return await ExecuteCasesAsync(scope, tenant, overlay, only, queries, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -133,7 +135,7 @@ internal sealed class ConfigTestRunner(
     }
 
     private async Task<ConfigTestOutcome> ExecuteCasesAsync(
-        ScratchScope scope, JsonElement overlay, IReadOnlyList<string>? only, IReadOnlyList<QueryDefinition> queries, CancellationToken ct)
+        ScratchScope scope, string tenant, JsonElement overlay, IReadOnlyList<string>? only, IReadOnlyList<QueryDefinition> queries, CancellationToken ct)
     {
         var applied = await ApplyAsync(scope, overlay, ct);
         if (applied.Errors.Count > 0)
@@ -163,7 +165,7 @@ internal sealed class ConfigTestRunner(
             return new ConfigTestOutcome(ScratchAdmission.Admitted, null, response, []);
         }
 
-        await RunCasesAsync(scope, [.. stored.Where(c => keys.Contains(c.Key))], response, ct);
+        await RunCasesAsync(scope, tenant, [.. stored.Where(c => keys.Contains(c.Key))], response, ct);
         return new ConfigTestOutcome(ScratchAdmission.Admitted, null, response, []);
     }
 
@@ -211,7 +213,7 @@ internal sealed class ConfigTestRunner(
             : new Applied([.. reasons.Take(ConfigTestChoice.MaxErrors)], Math.Max(0, reasons.Count - ConfigTestChoice.MaxErrors));
     }
 
-    private async Task RunCasesAsync(ScratchScope scope, List<ConfigTestCase> cases, Response response, CancellationToken ct)
+    private async Task RunCasesAsync(ScratchScope scope, string tenant, List<ConfigTestCase> cases, Response response, CancellationToken ct)
     {
         var started = Stopwatch.GetTimestamp();
         var capture = root.GetRequiredService<OutboundCaptureRegistry>().Find(scope.Slug)
@@ -231,7 +233,7 @@ internal sealed class ConfigTestRunner(
 
                 try
                 {
-                    response.Cases.Add(await RunCaseAsync(scope, stored, capture, runner, ct));
+                    response.Cases.Add(await RunCaseAsync(scope, tenant, stored, capture, runner, ct));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -252,14 +254,21 @@ internal sealed class ConfigTestRunner(
         response.DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
+    /// <summary>A module's code was not started because the time of the case was used up: the case was not judged, which is not the same as failed.</summary>
+    private static void NotJudged(CaseResult result)
+    {
+        result.NotRun = true;
+        result.Reason = "A module's code was not started, since the time a case has was used up, so the case was not judged.";
+    }
+
     private static CaseResult NotRun(string key, string reason) => new() { Key = key, NotRun = true, Reason = reason };
 
     private async Task<CaseResult> RunCaseAsync(
-        ScratchScope scope, ConfigTestCase stored, CaptureState capture, WorkflowRunner runner, CancellationToken ct)
+        ScratchScope scope, string tenant, ConfigTestCase stored, CaptureState capture, WorkflowRunner runner, CancellationToken ct)
     {
         var started = Stopwatch.GetTimestamp();
         var result = new CaseResult { Key = stored.Key };
-        var budget = new CaseBudget(options.CaseTimeout);
+        var budget = new CaseBudget(options.CaseTimeout, _strays, tenant);
         try
         {
             await FireAsync(scope, stored.Body, capture, runner, result, budget, ct);
@@ -310,6 +319,12 @@ internal sealed class ConfigTestRunner(
 
         if (await RaiseAsync(scope, body.When, ids, budget, ct) is { } refused)
         {
+            if (refused.Actual == ConfigTestModuleKinds.NotStarted)
+            {
+                NotJudged(result);
+                return;
+            }
+
             result.Failures.Add(refused);
             return;
         }
@@ -347,6 +362,7 @@ internal sealed class ConfigTestRunner(
 
         if (when?.Event is { } named and not "save")
         {
+            budget.Restart();
             // A kind a module added, or one that no module on this server provides any more, which the case was kept with.
             return _kinds.Event(named) is { } kind && _kinds.EventModule(named) is { } module
                 ? await ConfigTestModuleKinds.RaiseAsync(
@@ -427,8 +443,17 @@ internal sealed class ConfigTestRunner(
         var found = ConfigTestExpectations.Collect(body.Expect, items, runs, entries, effects);
         if (body.Expect?.Extra is { Count: > 0 })
         {
-            found.AddRange(await ConfigTestModuleKinds.JudgeAsync(
-                _kinds, body.Expect, ConfigTestModuleKinds.Judgement(items, effects.Items, runs, entries), budget, logger, ct));
+            // The kinds judged have the time of a case to themselves: what the entries given and the workflows took is not theirs.
+            budget.Restart();
+            var judged = await ConfigTestModuleKinds.JudgeAsync(
+                _kinds, body.Expect, ConfigTestModuleKinds.Judgement(items, effects.Items, runs, entries), budget, logger, ct);
+            if (judged.Any(f => f.Actual == ConfigTestModuleKinds.NotStarted))
+            {
+                NotJudged(result);
+                return;
+            }
+
+            found.AddRange(judged);
         }
 
         result.Failures.AddRange(ConfigTestExpectations.Cut(found));
