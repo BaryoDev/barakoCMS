@@ -12,6 +12,25 @@ using Serilog;
 namespace barakoCMS.Features.Config.Test;
 
 /// <summary>
+/// The time one case has for the calls of module kinds, all of them together: an event and every kind it judges draw on the same
+/// budget, so a case cannot take longer than a case may whatever the number of kinds it names.
+/// </summary>
+internal sealed class CaseBudget(TimeSpan total)
+{
+    private readonly long _started = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>What is left, never less than nothing.</summary>
+    public TimeSpan Remaining
+    {
+        get
+        {
+            var left = total - System.Diagnostics.Stopwatch.GetElapsedTime(_started);
+            return left < TimeSpan.Zero ? TimeSpan.Zero : left;
+        }
+    }
+}
+
+/// <summary>
 /// Runs the kinds of expected outcome and of event that modules added. A kind gets the value of the case and the scratch
 /// tenant through <see cref="IConfigTestEventContext"/>, and nothing else, and it runs only from the runner of a test, inside
 /// a scratch run.
@@ -39,6 +58,12 @@ internal static class ConfigTestModuleKinds
     internal const string TimedOut = "the module's code did not end within the time a case has";
     internal const string NoAnswer = "the module's code gave no answer";
     internal const string NoModule = "no module on this server provides this kind";
+
+    /// <summary>The most characters of a kind a module records for an item, and of the name of a field of it.</summary>
+    public const int MaxKindLength = 100;
+
+    /// <summary>The most fields one recorded item may have.</summary>
+    public const int MaxRecordFields = 20;
 
     private const int Shown = 300;
 
@@ -79,7 +104,7 @@ internal static class ConfigTestModuleKinds
     /// provides on this server fails the case, since the case was kept while one did.
     /// </summary>
     public static async Task<List<CaseFailure>> JudgeAsync(
-        ConfigTestKinds kinds, TestCaseExpect? expect, ConfigTestJudgement judgement, TimeSpan timeout, Microsoft.Extensions.Logging.ILogger logger,
+        ConfigTestKinds kinds, TestCaseExpect? expect, ConfigTestJudgement judgement, CaseBudget budget, Microsoft.Extensions.Logging.ILogger logger,
         CancellationToken ct)
     {
         var failures = new List<CaseFailure>();
@@ -94,7 +119,7 @@ internal static class ConfigTestModuleKinds
 
             try
             {
-                var differences = await Bounded(token => kind.JudgeAsync(judgement, value, token), timeout, ct);
+                var differences = await Bounded(token => kind.JudgeAsync(judgement, value, token), budget.Remaining, ct);
                 if (differences is null)
                 {
                     failures.Add(new CaseFailure(path, "the module's check to answer", NoAnswer));
@@ -104,7 +129,7 @@ internal static class ConfigTestModuleKinds
                 failures.AddRange(differences.Where(d => d is not null).Take(MaxDifferences).Select(d => new CaseFailure(
                     path + Clean(d.Path, 100), Clean(d.Expected, Shown), Clean(d.Actual, Shown))));
             }
-            catch (TimeoutException)
+            catch (CaseLimitException)
             {
                 failures.Add(new CaseFailure(path, "the module's check to end", TimedOut));
             }
@@ -123,16 +148,16 @@ internal static class ConfigTestModuleKinds
     /// The failure that says why the event did not happen, or null.
     /// </summary>
     public static async Task<CaseFailure?> RaiseAsync(
-        ScratchScope scope, string name, IConfigTestEvent kind, TestCaseWhen when, Dictionary<string, Guid> ids,
-        ConfigTestOptions limits, TimeSpan timeout, Microsoft.Extensions.Logging.ILogger logger, CancellationToken ct)
+        ScratchScope scope, string module, string name, IConfigTestEvent kind, TestCaseWhen when, Dictionary<string, Guid> ids,
+        ConfigTestOptions limits, CaseBudget budget, Microsoft.Extensions.Logging.ILogger logger, CancellationToken ct)
     {
-        var context = new EventContext(scope, name, FieldsOf(when), ids, limits);
+        var context = new EventContext(scope, module, FieldsOf(when), ids, limits);
         try
         {
-            var why = await Bounded(async token => await kind.RaiseAsync(context, token), timeout, ct);
+            var why = await Bounded(async token => await kind.RaiseAsync(context, token), budget.Remaining, ct);
             return why is null ? null : new CaseFailure("when", $"the event {Clean(name, 120)} raised", Clean(why, Shown));
         }
-        catch (TimeoutException)
+        catch (CaseLimitException)
         {
             return new CaseFailure("when", $"the event {Clean(name, 120)} raised", TimedOut);
         }
@@ -141,11 +166,21 @@ internal static class ConfigTestModuleKinds
             logger.LogWarning("A module's config test event {Kind} threw {ExceptionType}", Clean(name, 120), ex.GetType().Name);
             return new CaseFailure("when", $"the event {Clean(name, 120)} raised", Threw);
         }
+        finally
+        {
+            // Whatever the event goes on doing after this, it can no longer save or queue.
+            await context.CloseAsync();
+        }
     }
+
+    /// <summary>The wait for a kind ended at its limit. Not an exception a module can raise itself, so one it raises is never taken for it.</summary>
+    private sealed class CaseLimitException : Exception;
 
     /// <summary>
     /// Waits for <paramref name="work"/> for at most <paramref name="timeout"/>, and stops waiting then even for work that ignores its
-    /// token. A timeout is a <see cref="TimeoutException"/>. The caller's own token ending the wait is an <see cref="OperationCanceledException"/>.
+    /// token or blocks its thread before its first await: it starts on the thread pool, as a tile source does. The limit is a
+    /// <see cref="CaseLimitException"/>. The caller's own token ending the wait is an <see cref="OperationCanceledException"/>.
+    /// A thread that never returns stays the module's, and is not waited for.
     /// </summary>
     private static async Task<T> Bounded<T>(Func<CancellationToken, Task<T>> work, TimeSpan timeout, CancellationToken ct)
     {
@@ -153,31 +188,40 @@ internal static class ConfigTestModuleKinds
         limit.CancelAfter(timeout);
         try
         {
-            return await work(limit.Token).WaitAsync(limit.Token);
+            var started = Task.Run(() => work(limit.Token), CancellationToken.None);
+
+            // What the module's work does after the wait ended is nobody's to read.
+            _ = started.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            return await started.WaitAsync(limit.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && limit.IsCancellationRequested)
         {
-            throw new TimeoutException();
+            throw new CaseLimitException();
         }
     }
 
     private static string? Clean(string? text, int max = Shown) => ConfigTestText.Clean(text, max);
 
-    /// <summary>What an event may do: save and queue in the scratch tenant, and record in its capture. Built only for a scratch tenant's scope.</summary>
+    /// <summary>
+    /// What an event may do: save and queue in the scratch tenant, and record in its capture. Built only for a scratch tenant's
+    /// scope. Its calls go one at a time, and none is taken once the event has ended, whether it ended or core stopped waiting.
+    /// </summary>
     private sealed class EventContext : IConfigTestEventContext
     {
         private readonly ScratchScope _scope;
         private readonly string _prefix;
         private readonly Dictionary<string, Guid> _ids;
         private readonly ConfigTestOptions _limits;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly CancellationTokenSource _ended = new();
+        private volatile bool _closed;
         private int _queued;
 
-        public EventContext(ScratchScope scope, string name, JsonElement fields, Dictionary<string, Guid> ids, ConfigTestOptions limits)
+        public EventContext(ScratchScope scope, string module, JsonElement fields, Dictionary<string, Guid> ids, ConfigTestOptions limits)
         {
             ConfigTestEntries.RequireScratch(scope);
             _scope = scope;
-            var dot = name.IndexOf('.');
-            _prefix = dot < 0 ? name + "." : name[..(dot + 1)];
+            _prefix = module + ".";
             Fields = fields;
             _ids = ids;
             _limits = limits;
@@ -185,19 +229,96 @@ internal static class ConfigTestModuleKinds
 
         public JsonElement Fields { get; }
 
-        public Guid? EntryId(string name) => _ids.TryGetValue(name, out var id) ? id : null;
-
-        public async Task<ConfigTestSaveResult> SaveEntryAsync(
-            string name, string type, IReadOnlyDictionary<string, object?> data, CancellationToken ct)
+        /// <summary>No call is taken from now on, one that is going on is cancelled, and the caller waits a moment for it to leave the session.</summary>
+        public async Task CloseAsync()
         {
-            if (!TestCaseRules.IsKey(name) || _ids.ContainsKey(name))
+            _closed = true;
+            await _ended.CancelAsync();
+            try
             {
-                return new ConfigTestSaveResult(null, "the name is not a ref, or the case already uses it");
+                await _gate.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (ObjectDisposedException)
+            {
+                // Nothing to wait for.
+            }
+        }
+
+        public Guid? EntryId(string name)
+        {
+            lock (_ids)
+            {
+                return _ids.TryGetValue(name, out var id) ? id : null;
+            }
+        }
+
+        public Task<ConfigTestSaveResult> SaveEntryAsync(
+            string name, string type, IReadOnlyDictionary<string, object?> data, CancellationToken ct) =>
+            InGateAsync(token => SaveAsync(name, type, data, token), ct);
+
+        public Task QueueWorkflowsAsync(Guid entryId, string trigger, CancellationToken ct) =>
+            InGateAsync(async token =>
+            {
+                await QueueAsync(entryId, trigger, token);
+                return true;
+            }, ct);
+
+        public bool Record(string kind, IReadOnlyDictionary<string, string?> fields) =>
+            !_closed
+            && kind.Length <= MaxKindLength && kind.StartsWith(_prefix, StringComparison.Ordinal)
+            && fields.Count <= MaxRecordFields && fields.Keys.All(n => n.Length <= MaxKindLength)
+            && _scope.Services.GetRequiredService<IOutboundCapture>().Record(kind, fields);
+
+        private static ObjectDisposedException Over() =>
+            new(nameof(IConfigTestEventContext), "The event has ended, so it can no longer save or queue.");
+
+        private async Task<T> InGateAsync<T>(Func<CancellationToken, Task<T>> body, CancellationToken ct)
+        {
+            if (_closed)
+            {
+                throw Over();
             }
 
-            if (_ids.Count >= _limits.MaxEntriesPerCase)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _ended.Token);
+            var held = false;
+            try
             {
-                return new ConfigTestSaveResult(null, $"a case holds at most {_limits.MaxEntriesPerCase} entries");
+                await _gate.WaitAsync(linked.Token);
+                held = true;
+                if (_closed)
+                {
+                    throw Over();
+                }
+
+                return await body(linked.Token);
+            }
+            catch (OperationCanceledException) when (_ended.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw Over();
+            }
+            finally
+            {
+                if (held)
+                {
+                    _gate.Release();
+                }
+            }
+        }
+
+        private async Task<ConfigTestSaveResult> SaveAsync(
+            string name, string type, IReadOnlyDictionary<string, object?> data, CancellationToken ct)
+        {
+            lock (_ids)
+            {
+                if (!TestCaseRules.IsKey(name) || _ids.ContainsKey(name))
+                {
+                    return new ConfigTestSaveResult(null, "the name is not a ref, or the case already uses it");
+                }
+
+                if (_ids.Count >= _limits.MaxEntriesPerCase)
+                {
+                    return new ConfigTestSaveResult(null, $"a case holds at most {_limits.MaxEntriesPerCase} entries");
+                }
             }
 
             var values = data.Where(v => v.Value is not null).ToDictionary(v => v.Key, v => v.Value!);
@@ -212,11 +333,15 @@ internal static class ConfigTestModuleKinds
                 return new ConfigTestSaveResult(null, ConfigTestEntries.RefusalText(refusals));
             }
 
-            _ids[name] = saved.Id;
+            lock (_ids)
+            {
+                _ids[name] = saved.Id;
+            }
+
             return new ConfigTestSaveResult(saved.Id, null);
         }
 
-        public async Task QueueWorkflowsAsync(Guid entryId, string trigger, CancellationToken ct)
+        private async Task QueueAsync(Guid entryId, string trigger, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(trigger) || trigger.Length > 100)
             {
@@ -237,9 +362,5 @@ internal static class ConfigTestModuleKinds
             var sequence = (await session.Events.FetchStreamAsync(entryId, token: ct)).Select(e => e.Sequence).DefaultIfEmpty(0).Max();
             await _scope.Services.GetRequiredService<IWorkflowRunQueue>().EnqueueAsync(entry, trigger, sequence, ct);
         }
-
-        public bool Record(string kind, IReadOnlyDictionary<string, string?> fields) =>
-            kind.StartsWith(_prefix, StringComparison.Ordinal)
-            && _scope.Services.GetRequiredService<IOutboundCapture>().Record(kind, fields);
     }
 }

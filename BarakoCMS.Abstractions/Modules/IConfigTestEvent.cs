@@ -10,7 +10,7 @@ namespace barakoCMS.Modules;
 /// <remarks>
 /// <para>
 /// The event is raised in the scratch tenant of the run, through <see cref="IConfigTestEventContext"/> and nothing
-/// else: there is no service provider, no session and no tenant in it, so it cannot reach a real tenant or a real
+/// else: there is no service provider, no session and no tenant in it, so core hands it no real tenant and no real
 /// sender. What it saves, queues or records is captured as a save, a transition or a schedule sweep is. When it
 /// returns, core drains the workflows it queued within the same bounds, and judges the case.
 /// </para>
@@ -20,12 +20,19 @@ namespace barakoCMS.Modules;
 /// cleaned of credentials and cut. The same instance raises the event for every case, possibly at once, so it keeps no
 /// state of a case.
 /// </para>
+/// <para>
+/// Core stops waiting for a call at the time a case has, a call that blocks its thread included, and ends the context then:
+/// a call the event makes afterwards throws <see cref="ObjectDisposedException"/> and saves nothing. A thread the module
+/// blocks and never frees stays the module's until the host restarts. All the events and judgements of one case share the
+/// time one case has.
+/// </para>
 /// </remarks>
 public interface IConfigTestEvent
 {
     /// <summary>
     /// Checks the fields a case gives, as a JSON object of the kind's own fields. Called when the case is planned. Return
-    /// one sentence for each problem and an empty list when they are fine. No tenant, no network and no clock.
+    /// one sentence for each problem and an empty list when they are fine. No tenant, no network and no clock. It runs inline
+    /// when a case is planned and has no time limit of its own, so keep it cheap.
     /// </summary>
     IReadOnlyList<string> Validate(JsonElement fields);
 
@@ -33,7 +40,10 @@ public interface IConfigTestEvent
     Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct);
 }
 
-/// <summary>What an event may do, and all it may do: the scratch tenant of the run, and nothing else.</summary>
+/// <summary>
+/// What an event may do, and all it may do: the scratch tenant of the run, and nothing else. Calls go one at a time: a call
+/// made while another is going on waits for it.
+/// </summary>
 public interface IConfigTestEventContext
 {
     /// <summary>The kind's own fields of the case, as a JSON object.</summary>
@@ -59,7 +69,8 @@ public interface IConfigTestEventContext
 
     /// <summary>
     /// Keeps an item in the capture of the run, for an expectation to read, as <see cref="barakoCMS.Core.Interfaces.IOutboundCapture.Record"/> does.
-    /// False when the bounds were reached. Record no credential.
+    /// False when the bounds were reached, or when the kind is over 100 characters, the item has more than 20 fields or a
+    /// field name is over 100 characters. Record no credential.
     /// </summary>
     bool Record(string kind, IReadOnlyDictionary<string, string?> fields);
 }

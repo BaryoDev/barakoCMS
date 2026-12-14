@@ -296,10 +296,7 @@ internal sealed class TestCaseRules
             return;
         }
 
-        if (known)
-        {
-            CheckUnknownFields(when.Extra, "when");
-        }
+        CheckUnknownFields(when.Extra, "when");
 
         switch (when.Event)
         {

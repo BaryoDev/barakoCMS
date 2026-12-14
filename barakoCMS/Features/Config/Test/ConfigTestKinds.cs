@@ -14,6 +14,7 @@ internal sealed class ConfigTestKinds
 
     private readonly Dictionary<string, IConfigTestExpectation> _expectations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IConfigTestEvent> _events = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _eventModules = new(StringComparer.Ordinal);
 
     /// <summary>The kind of expected outcome a module added under this key, or null.</summary>
     public IConfigTestExpectation? Expectation(string key) => _expectations.GetValueOrDefault(key);
@@ -21,12 +22,19 @@ internal sealed class ConfigTestKinds
     /// <summary>The kind of event a module added under this name, or null.</summary>
     public IConfigTestEvent? Event(string name) => _events.GetValueOrDefault(name);
 
+    /// <summary>The name of the module that added the event <paramref name="name"/>, or null.</summary>
+    public string? EventModule(string name) => _eventModules.GetValueOrDefault(name);
+
     /// <summary>The names of the events modules added, in order.</summary>
     public IReadOnlyList<string> EventNames => [.. _events.Keys.Order(StringComparer.Ordinal)];
 
     internal void AddExpectation(string key, IConfigTestExpectation kind) => _expectations.Add(key, kind);
 
-    internal void AddEvent(string name, IConfigTestEvent kind) => _events.Add(name, kind);
+    internal void AddEvent(string name, IConfigTestEvent kind, string module)
+    {
+        _events.Add(name, kind);
+        _eventModules.Add(name, module);
+    }
 }
 
 /// <summary>Where a module adds kinds for test cases, with the same naming rules as its workflow actions.</summary>
@@ -75,7 +83,7 @@ internal sealed class ModuleConfigTestRegistry
         {
             ArgumentNullException.ThrowIfNull(kind);
             owner.Claim(module, "config test event", name, TestCases.TestCaseRules.Events, owner._eventOwners);
-            owner.Kinds.AddEvent(name, kind);
+            owner.Kinds.AddEvent(name, kind, module);
         }
     }
 }

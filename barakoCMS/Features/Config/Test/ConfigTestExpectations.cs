@@ -29,6 +29,12 @@ internal static class ConfigTestExpectations
     /// <param name="effects">What the case left in the scratch tenant: the entries its workflows made, the stored messages and builds, and the rows of the queries it names.</param>
     public static List<CaseFailure> Check(
         TestCaseExpect? expect, IReadOnlyList<CapturedOutbound> captured, IReadOnlyList<WorkflowRun> runs,
+        IReadOnlyDictionary<string, EntryOutcome> entries, ConfigTestEffects effects) =>
+        Cut(Collect(expect, captured, runs, entries, effects));
+
+    /// <summary>Every difference <see cref="Check"/> finds, before the cut, so a caller that adds more can cut once.</summary>
+    public static List<CaseFailure> Collect(
+        TestCaseExpect? expect, IReadOnlyList<CapturedOutbound> captured, IReadOnlyList<WorkflowRun> runs,
         IReadOnlyDictionary<string, EntryOutcome> entries, ConfigTestEffects effects)
     {
         expect ??= new TestCaseExpect();
@@ -45,10 +51,13 @@ internal static class ConfigTestExpectations
         CheckRuns(expect.Runs, runs, failures);
         CheckUnended(expect.Runs, runs, failures);
         CheckSkipped(expect.Skipped, runs, failures);
-        return failures.Count <= MaxFailures
-            ? failures
-            : [.. failures.Take(MaxFailures - 1), new CaseFailure("failures", $"at most {MaxFailures - 1} listed", $"{failures.Count} in all")];
+        return failures;
     }
+
+    /// <summary>The failures cut to the most a case lists, with one row that says how many there were. Applied once, to every failure a case has.</summary>
+    public static List<CaseFailure> Cut(List<CaseFailure> failures) => failures.Count <= MaxFailures
+        ? failures
+        : [.. failures.Take(MaxFailures - 1), new CaseFailure("failures", $"at most {MaxFailures - 1} listed", $"{failures.Count} in all")];
 
     /// <summary>An entry the case expects has to be there, and to be in the state and the status it names.</summary>
     private static void CheckEntries(List<ExpectedEntry?>? expected, IReadOnlyDictionary<string, EntryOutcome> entries, List<CaseFailure> failures)

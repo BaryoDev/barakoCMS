@@ -64,7 +64,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
         var read = new SortedDictionary<string, TestCaseBody>(StringComparer.Ordinal);
         foreach (var (key, document) in desired)
         {
-            if (TestCaseReader.Read(key, document, errors) is { } body)
+            if (TestCaseReader.Read(key, document, errors, keepModuleKeys: true) is { } body)
             {
                 read[key] = body;
             }
@@ -114,7 +114,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
                 continue;
             }
 
-            if (TestCaseReader.Read(change.Key, document, errors) is { } body)
+            if (TestCaseReader.Read(change.Key, document, errors, keepModuleKeys: true) is { } body)
             {
                 session.Store(new ConfigTestCase
                 {

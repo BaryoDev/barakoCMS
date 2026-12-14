@@ -218,7 +218,10 @@ than 10 module keys in `expect`.
 A kind runs only in the scratch tenant. It is handed the value of the case and, for an event, a context that can save an
 entry, queue its workflows and record an item in the capture, all in the scratch tenant, and nothing else: no service, no
 session and no tenant. A kind that throws, answers nothing or does not end within the time of a case fails the case with a
-sentence core wrote. The exception's text is not in the answer, the audit entry or the log. Items an event records appear
+sentence core wrote. The exception's text is not in the answer, the audit entry or the log. A kind that blocks its thread
+is cut at the time of a case as well, and all the calls of one case share that time. A case that is kept after its module
+is taken away is refused as a case with an unknown field is, so remove its cases (a `tests` section without them) before
+the module. Items an event records appear
 in `captured.requests` with their own `kind`. See `MODULES.md` ("Config test kinds") for how a module adds them.
 
 ## Who may run it

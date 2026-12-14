@@ -27,7 +27,8 @@ public interface IConfigTestExpectation
     /// <summary>
     /// Checks the value a case gives under this kind. Called when a document with the case is planned or applied, and
     /// when a run reads it. Return one sentence for each problem and an empty list when the value is fine. No tenant,
-    /// no network and no clock: the answer depends on the value alone.
+    /// no network and no clock: the answer depends on the value alone. It runs inline when a case is planned and has no time
+    /// limit of its own, so keep it cheap.
     /// </summary>
     IReadOnlyList<string> Validate(JsonElement value);
 

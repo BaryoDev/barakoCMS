@@ -943,23 +943,31 @@ A case then writes `"when": { "event": "Shop.closeDay", "day": "2026-12-01" }` a
   A case names at most 10 keys of modules in `expect`.
 - **Validate.** Each kind has a `Validate` that is called when the case is planned or applied, with no tenant, no network
   and no clock. Return one sentence for each problem (at most 5 are kept, each cut to 300 characters and cleaned of
-  credentials).
+  credentials). `Validate` runs inline when a case is planned and has no time limit of its own, so keep it cheap.
 - **Held to the scratch tenant.** A kind is an instance the module makes, so it takes no service from the host, and what
   it is handed holds no service provider, no session, no store and no tenant (a test of the contract checks the type
   names). An expectation gets a `ConfigTestJudgement`: the captured items (emails, SMS, requests, the items an event
   recorded, and the entries, messages and builds the case left), the workflow runs and the state of each entry, as plain
   data with every text cleaned. An event gets `IConfigTestEventContext`, which can save an entry as the system actor
   through the checks a save faces, queue the workflows of an entry for a trigger, and record an item in the capture of the
-  run, all in the scratch tenant. Core builds the context only for a scope whose slug and session are a scratch tenant's,
-  and refuses before the module's code runs for any other. A recorded item has to be of a kind that starts with the
-  module's prefix, so a module cannot record an `email` that an `emails` expectation would count. Everything the event
+  run, all in the scratch tenant, one call at a time. Core builds the context only for a scope whose slug and session are a
+  scratch tenant's, and refuses before the module's code runs for any other. A recorded item has to be of a kind that starts
+  with the `Name` of the module that added the event and a dot (not the part of the event's name before its first dot, so a
+  module `Files.S3` and a module `Files` do not share one), so a module cannot record an `email` that an `emails`
+  expectation would count. It is at most 100 characters, has at most 20 fields, and each field name is at most 100.
+  Core hands a kind no real tenant and no real sender. A kind is the module's own code, so one that sends by its own means
+  (a client it builds itself) sends for real, and core cannot see it. Everything the event
   saves or queues is captured as a save, a transition or a schedule sweep is, and the drain, its attempt cap and its
   deadline apply to the workflows it queued.
 - **When a kind fails.** An exception from `Validate`, `RaiseAsync` or `JudgeAsync` fails the case (or the plan) with a
   sentence core wrote ("the module's code ended with an error, and its text is not shown"). The exception's text is
   not in the answer, the audit entry or the log, and the log line names the exception type only. A call that does not end
   within the case time (`Config:Tests:CaseTimeoutSeconds`) fails the case, and core stops waiting for it even if it ignores its
-  token. A kind that answers `null` fails the case. At most 10 differences come back from one kind, and every text it
+  token or blocks its thread before the first await. All the calls of one case (its event and every kind it judges) share
+  that one time. A thread a kind blocks and never frees costs that thread until the host restarts: core stops waiting,
+  it cannot stop it. When core stops waiting for an event, the context ends, and a call the event makes after that throws
+  `ObjectDisposedException` and saves nothing. A `TimeoutException` a kind raises itself is an error of the kind, not the
+  case time. A failing case lists at most 20 differences, those of the kinds a module added among them. A kind that answers `null` fails the case. At most 10 differences come back from one kind, and every text it
   returns is cleaned and cut. The same instance runs every case, possibly at once, so keep no state of a case in it.
 - **Sending.** A kind has nothing to send with. A workflow the event queues runs its actions under the rules of
   "Sending from a module while a config test runs" above.

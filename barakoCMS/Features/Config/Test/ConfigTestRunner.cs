@@ -259,9 +259,10 @@ internal sealed class ConfigTestRunner(
     {
         var started = Stopwatch.GetTimestamp();
         var result = new CaseResult { Key = stored.Key };
+        var budget = new CaseBudget(options.CaseTimeout);
         try
         {
-            await FireAsync(scope, stored.Body, capture, runner, result, ct);
+            await FireAsync(scope, stored.Body, capture, runner, result, budget, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -290,7 +291,7 @@ internal sealed class ConfigTestRunner(
     }
 
     private async Task FireAsync(
-        ScratchScope scope, TestCaseBody body, CaptureState capture, WorkflowRunner runner, CaseResult result, CancellationToken ct)
+        ScratchScope scope, TestCaseBody body, CaptureState capture, WorkflowRunner runner, CaseResult result, CaseBudget budget, CancellationToken ct)
     {
         // The entries the case gives are saved first and fire nothing. What their saves sent, if anything, is not the case's
         // event, so the capture is emptied after them and what a case expects is read from its event alone.
@@ -307,7 +308,7 @@ internal sealed class ConfigTestRunner(
             capture.SetResponse(slug, new CannedResponse(answer?.Status ?? 200, answer?.Body));
         }
 
-        if (await RaiseAsync(scope, body.When, ids, ct) is { } refused)
+        if (await RaiseAsync(scope, body.When, ids, budget, ct) is { } refused)
         {
             result.Failures.Add(refused);
             return;
@@ -326,14 +327,15 @@ internal sealed class ConfigTestRunner(
             result.Failures.Add(new CaseFailure("drain", "every workflow run finished", drain.Why));
         }
 
-        await ReportAsync(scope, body, capture, result, ids, ct);
+        await ReportAsync(scope, body, capture, result, ids, budget, ct);
     }
 
     /// <summary>
     /// Raises the event of the case and queues the workflows it fires. The failure that says why the event did not happen, or null.
     /// A transition and a sweep act in the scratch scope alone, and the sweep is given that scope's session.
     /// </summary>
-    private async Task<CaseFailure?> RaiseAsync(ScratchScope scope, TestCaseWhen? when, Dictionary<string, Guid> ids, CancellationToken ct)
+    private async Task<CaseFailure?> RaiseAsync(
+        ScratchScope scope, TestCaseWhen? when, Dictionary<string, Guid> ids, CaseBudget budget, CancellationToken ct)
     {
         switch (when?.Event)
         {
@@ -346,9 +348,9 @@ internal sealed class ConfigTestRunner(
         if (when?.Event is { } named and not "save")
         {
             // A kind a module added, or one that no module on this server provides any more, which the case was kept with.
-            return _kinds.Event(named) is { } module
+            return _kinds.Event(named) is { } kind && _kinds.EventModule(named) is { } module
                 ? await ConfigTestModuleKinds.RaiseAsync(
-                    scope, named, module, when, ids, ConfigTestOptions.From(root.GetRequiredService<IConfiguration>()), options.CaseTimeout, logger, ct)
+                    scope, module, named, kind, when, ids, ConfigTestOptions.From(root.GetRequiredService<IConfiguration>()), budget, logger, ct)
                 : new CaseFailure("when.event", "an event this server knows", ConfigTestModuleKinds.NoModule);
         }
 
@@ -394,7 +396,7 @@ internal sealed class ConfigTestRunner(
     }
 
     private async Task ReportAsync(
-        ScratchScope scope, TestCaseBody body, CaptureState capture, CaseResult result, IReadOnlyDictionary<string, Guid> ids, CancellationToken ct)
+        ScratchScope scope, TestCaseBody body, CaptureState capture, CaseResult result, IReadOnlyDictionary<string, Guid> ids, CaseBudget budget, CancellationToken ct)
     {
         var session = scope.Services.GetRequiredService<IDocumentSession>();
         var runs = (await session.Query<WorkflowRun>().ToListAsync(ct)).OrderBy(r => r.CreatedAt).ThenBy(r => r.WorkflowName, StringComparer.Ordinal).ToList();
@@ -422,12 +424,14 @@ internal sealed class ConfigTestRunner(
         }
 
         var entries = await ConfigTestEntries.OutcomesAsync(scope, ids, ct);
-        result.Failures.AddRange(ConfigTestExpectations.Check(body.Expect, items, runs, entries, effects));
+        var found = ConfigTestExpectations.Collect(body.Expect, items, runs, entries, effects);
         if (body.Expect?.Extra is { Count: > 0 })
         {
-            result.Failures.AddRange(await ConfigTestModuleKinds.JudgeAsync(
-                _kinds, body.Expect, ConfigTestModuleKinds.Judgement(items, effects.Items, runs, entries), options.CaseTimeout, logger, ct));
+            found.AddRange(await ConfigTestModuleKinds.JudgeAsync(
+                _kinds, body.Expect, ConfigTestModuleKinds.Judgement(items, effects.Items, runs, entries), budget, logger, ct));
         }
+
+        result.Failures.AddRange(ConfigTestExpectations.Cut(found));
 
         foreach (var kind in effects.Cut)
         {
