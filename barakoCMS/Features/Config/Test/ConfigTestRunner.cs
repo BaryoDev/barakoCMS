@@ -157,7 +157,7 @@ internal sealed class ConfigTestRunner(
         if (keys.Count == 0)
         {
             response.Passed = true;
-            response.Notes.Add("There are no test cases to run.");
+            response.Notes.Add(ConfigTestRun.NoCases);
             return new ConfigTestOutcome(ScratchAdmission.Admitted, null, response, []);
         }
 

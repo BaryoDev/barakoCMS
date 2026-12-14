@@ -141,6 +141,61 @@ not have the workflows a module seeds. It does not have the `siteSettings` secti
 the system, so they would only be read. Each section that is left out is named in `notes`, as is a section you cannot
 read, and anything the export says it could not carry, such as two workflows with one name.
 
+## Requiring the cases on apply
+
+An apply can run the cases first and refuse to write when one does not hold. It is off unless you ask for it, in one of
+two ways. A call sends `requireTests`: `true` on `POST /api/config/apply` or `POST /api/config/packages/install`. Or an
+operator sets `Config:Tests:RequireOnApply` to `true`, which holds every apply and package install that does not say. A
+call that sends `requireTests: false` is never held, whatever the setting says, so an operator can always apply without
+the cases by saying so. With the setting off (the default) and no `requireTests`, an apply and an install are exactly
+what they were: no case runs, no scratch tenant is made and the answer has no `tests`.
+
+When it is on:
+
+1. The document is planned first. A document the apply would refuse anyway (errors, a refusal, a conflict, or a
+   destructive change without `allowDestructive`) runs no case, and the apply answers as it always has.
+2. Otherwise the cases run as `POST /api/config/test` runs them, with the document laid over the tenant's configuration.
+   The caller needs `run_workflows` as well as `manage_config`, the run takes a place in the same scratch ledger, and the
+   same limits, admission and `config.tested` audit entry apply. A full ledger or a run going for the tenant is
+   the same 409, and a server that cannot run tests is the same 503.
+3. A case that fails or does not run answers 409 with the plan in `sections` and the cases in `tests`. Nothing is
+   written, and a `config.refused` entry says why (`requireTests` is `failed` when a case failed or did not run, `not-run` when the cases could not be run, and `off` when `Config:Tests:Enabled` is off).
+4. When every case passes, the apply goes on as usual and its answer carries `tests`, the same body the route answers.
+
+No cases at all is a pass, with the note "There are no test cases to run.", so turning the setting on does not block a
+tenant that has none yet. It runs nothing: it makes no scratch tenant, takes no place, writes no `config.tested` entry and
+is not counted in the calls a minute below, so a busy server does not refuse it. The cases that run are the ones in the
+document's `tests` section when it has one, and otherwise the ones the tenant stores.
+
+An apply runs every case the tenant holds, since it has no `only`. A tenant with more cases than
+`Config:Tests:MaxCasesPerRun` (25 unless raised, at most 100) is refused with a 409 that says so. Raise the setting, or
+send `requireTests` as false. A tenant that stores more than 100 cases cannot be held to them by an apply.
+
+A call that runs cases is held to what the route is: the document is at most 2 MiB (409 otherwise, before anything runs, and only when there is a case to run),
+and the user has 6 such calls a minute. The apply counts in the same bucket as `POST /api/config/test`, so the two share
+the 6, and one past them answers 429 with a `Retry-After` header and the line "Too many calls have run test cases in the last minute".
+
+| Answer | When |
+|---|---|
+| 200 | every case passed (`tests` is in the answer), or the cases were not required |
+| 400, 403, 409 | as the apply answers without the flag, for a document it refuses |
+| 403 | the caller lacks `run_workflows`, or a capability the cases need (`manage_queries` for `expect.queries`), and no case ran. A capability the apply itself asks for (the write one for a section) is refused as the apply refuses it, before any case runs |
+| 429 | the user has used the calls a minute that run cases |
+| 409 | a case failed or did not run, the cases could not run (a bound, the document is over 2 MiB, a place is taken, the document does not apply in the test tenant), or `Config:Tests:Enabled` is off while the cases are required |
+| 503 | this server cannot promise a test sends nothing and is removed |
+
+The cases run against the tenant as it is when they start, and the apply that follows writes under its own transaction
+and conflict checks. A change made by someone else in between is not compared.
+
+A solution package carries cases when its file has a `tests` section, since that is a section like any other. Both
+`POST /api/config/packages/install` (a first install) and an upgrade through the same route take `requireTests` and
+`Config:Tests:RequireOnApply` as an apply does, with the file laid over the tenant's configuration, and the answer
+carries `tests` in `plan`. `POST /api/config/packages/plan` and `POST /api/config/plan` never run the cases.
+
+Not covered: a tenant import (`POST /api/tenants/import`) and the seed file read at startup apply a document without the
+cases, and so does the removal of a package. They write to a tenant that is new or to the host's own file, and neither
+takes `requireTests`.
+
 ## Who may run it
 
 The caller needs `manage_config`, `run_workflows`, and for each section the document carries the capability a plan of
@@ -152,6 +207,7 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | Limit | Setting | Past it |
 |---|---|---|
 | The route is on | `Config:Tests:Enabled` (default true) | 404 |
+| An apply or install requires the cases | `Config:Tests:RequireOnApply` (default false), or `requireTests` on the call | 409 when a case fails or does not run |
 | Cases in one call | `Config:Tests:MaxCasesPerRun` (25, up to 100) | 400, name fewer in `only` |
 | Action attempts in a case | `Config:Tests:MaxActionsPerCase` (50, up to 500) | the case ends truncated and fails |
 | Time for one case | `Config:Tests:CaseTimeoutSeconds` (20, up to 120) | the case fails |

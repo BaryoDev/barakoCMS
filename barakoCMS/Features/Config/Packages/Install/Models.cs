@@ -17,6 +17,13 @@ internal sealed class Request
     /// version is refused as it always was.
     /// </summary>
     public UpgradeOptions? Upgrade { get; set; }
+
+    /// <summary>
+    /// Run the tenant's test cases, with this file laid over its configuration, before anything is written, and refuse the
+    /// install when one fails or does not run. A file may carry a <c>tests</c> section. Left out,
+    /// <c>Config:Tests:RequireOnApply</c> decides, and it is off unless an operator turns it on. Sent, it wins either way.
+    /// </summary>
+    public bool? RequireTests { get; set; }
 }
 
 internal sealed class Validator : Validator<Request>

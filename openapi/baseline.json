@@ -3196,6 +3196,11 @@
           },
           "document": {
             "description": "A configuration document, as GET /api/config/export returns one."
+          },
+          "requireTests": {
+            "description": "Run the tenant's test cases first and refuse the apply, with nothing written, when one fails or does not run. Left\nout, Config:Tests:RequireOnApply decides, and it is off unless an operator turns it on. Sent, it wins either way.",
+            "nullable": true,
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -3288,6 +3293,15 @@
               "$ref": "#/components/schemas/BarakoCMSFeaturesConfigConfigSectionPlanResponse"
             },
             "type": "array"
+          },
+          "tests": {
+            "description": "The test cases that ran before the call, for an apply or an install that required them. Left out of every other\nanswer, so those are written as they always were.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesConfigTestResponse"
+              }
+            ]
           }
         },
         "type": "object"
@@ -3347,6 +3361,11 @@
             "minLength": 1,
             "nullable": false,
             "type": "string"
+          },
+          "requireTests": {
+            "description": "Run the tenant's test cases, with this file laid over its configuration, before anything is written, and refuse the\ninstall when one fails or does not run. A file may carry a tests section. Left out,\nConfig:Tests:RequireOnApply decides, and it is off unless an operator turns it on. Sent, it wins either way.",
+            "nullable": true,
+            "type": "boolean"
           },
           "upgrade": {
             "description": "Asks for an upgrade when the tenant runs another version of this package. Without it, another\nversion is refused as it always was.",
@@ -22593,7 +22612,7 @@
     },
     "/api/config/apply": {
       "post": {
-        "description": "Answers with the plan it ran. 400 when a section cannot be applied as written, 403 when the\ncaller may not make a change it asks for, and 409 when stored state stops a change the way its\nown route would refuse it (a field change running on a type it changes, or a field it leaves\nout that a block binding names), or when it holds a destructive change and\nallowDestructive was not sent. In each of those nothing is written.",
+        "description": "Answers with the plan it ran. 400 when a section cannot be applied as written, 403 when the\ncaller may not make a change it asks for, and 409 when stored state stops a change the way its\nown route would refuse it (a field change running on a type it changes, or a field it leaves\nout that a block binding names), or when it holds a destructive change and\nallowDestructive was not sent. In each of those nothing is written.\nWith requireTests true, or left out while Config:Tests:RequireOnApply is on, the test cases run first, as\nPOST /api/config/test runs them. A case that fails or does not run answers 409 with the plan and the cases in\ntests, and nothing is written. A caller without run_workflows gets 403, and a server that cannot run tests answers\n409 or 503 as that route does. The cases that passed are in tests of the answer. With requireTests false, or\nleft out while the setting is off, no case runs and the answer has no tests.",
         "operationId": "barakoCMSFeaturesConfigApplyEndpoint",
         "requestBody": {
           "content": {
@@ -22769,7 +22788,7 @@
     },
     "/api/config/packages/install": {
       "post": {
-        "description": "The same gate as POST /api/config/apply, and the same engine: 400 when the file or a\nsection cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict\nor a destructive change, and nothing is written in each. A first install never allows a destructive change.\n409 as well when expectHash is not the hash of this file, and when the tenant already runs\nanother package, or another version of this one and the request has no upgrade. The same file\nagain answers 200 with state: same and writes nothing.\nA request that sends upgrade for another version of the installed package is an upgrade. It\ncarries expectPlan, the token of a plan of this file, and may allow the destructive changes of that\nplan. It answers 409 for a downgrade, for an item that needs a decision and has none, for destructive\nchanges it does not allow, and for a plan that is not the one expectPlan names.",
+        "description": "The same gate as POST /api/config/apply, and the same engine: 400 when the file or a\nsection cannot be read, 403 when the caller may not make a change it asks for, 409 for a conflict\nor a destructive change, and nothing is written in each. A first install never allows a destructive change.\n409 as well when expectHash is not the hash of this file, and when the tenant already runs\nanother package, or another version of this one and the request has no upgrade. The same file\nagain answers 200 with state: same and writes nothing.\nA request that sends upgrade for another version of the installed package is an upgrade. It\ncarries expectPlan, the token of a plan of this file, and may allow the destructive changes of that\nplan. It answers 409 for a downgrade, for an item that needs a decision and has none, for destructive\nchanges it does not allow, and for a plan that is not the one expectPlan names.\nrequireTests holds an install, a first one or an upgrade, to the test cases as it does an apply: they run first\nwith the file laid over the tenant's configuration, and one that fails or does not run answers 409 with the cases in\nplan.tests and writes nothing. A plan does not run them. See POST /api/config/apply.",
         "operationId": "barakoCMSFeaturesConfigPackagesInstallEndpoint",
         "requestBody": {
           "content": {

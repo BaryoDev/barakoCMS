@@ -115,6 +115,13 @@ internal sealed class ConfigEngine(
         MissingCapabilitiesAsync(parsed, caller, apply: false, ct);
 
     /// <summary>
+    /// What an apply of <paramref name="parsed"/> would refuse this caller. An apply asks a section for its write
+    /// capability, where <see cref="PlanRefusalsAsync"/> asks for the read one. Nothing is staged.
+    /// </summary>
+    internal Task<List<string>> ApplyRefusalsAsync(ParsedConfig parsed, ConfigCaller caller, CancellationToken ct) =>
+        MissingCapabilitiesAsync(parsed, caller, apply: true, ct);
+
+    /// <summary>
     /// Applies <paramref name="document"/> as the host, every change allowed, in the scope of a scratch tenant, where it is
     /// committed with the tenant and removed with it. Writes no entry to the audit log of the caller.
     /// </summary>
@@ -262,7 +269,7 @@ internal sealed class ConfigEngine(
         || HasSqlState(ex, DeadlockDetected);
 
     /// <summary>An apply that wrote nothing is recorded too, with why, the way a refused route call shows in the log.</summary>
-    private async Task RecordRefusalAsync(
+    internal async Task RecordRefusalAsync(
         ConfigCaller caller, ConfigRunResult result, IReadOnlyDictionary<string, object>? context, CancellationToken ct)
     {
         var response = result.Response;
@@ -302,7 +309,7 @@ internal sealed class ConfigEngine(
         return writable;
     }
 
-    private static int StatusFor(ConfigPlanResponse response, bool apply, bool allowDestructive)
+    internal static int StatusFor(ConfigPlanResponse response, bool apply, bool allowDestructive)
     {
         if (!apply)
         {
