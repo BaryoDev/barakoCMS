@@ -162,12 +162,15 @@ public class ConfigTestModuleKindsTests
         });
         module.ConfigureConfigTests(registry.For(module));
         var expect = new TestCaseExpect { Extra = Enumerable.Range(0, 3).ToDictionary(i => $"Kit.k{i}", _ => JsonSerializer.SerializeToElement(new { })) };
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var failures = await ConfigTestModuleKinds.JudgeAsync(registry.Kinds, expect, Nothing(), new CaseBudget(TimeSpan.FromMilliseconds(600)), NullLogger.Instance, Ct);
 
-        failures.Should().HaveCount(3).And.OnlyContain(f => f.Actual == ConfigTestModuleKinds.TimedOut);
-        System.Diagnostics.Stopwatch.GetElapsedTime(started).Should().BeLessThan(TimeSpan.FromMilliseconds(1500), "three kinds of 600 ms each would take 1800 ms or more");
+        // The first kind waits the whole time a case has and is cut off. The time is then used up, so the other two are not started.
+        // Each with its own 600 ms would start all three and time all three out. This holds on any machine speed: no time is measured.
+        failures.Should().HaveCount(3);
+        failures.Count(f => f.Actual == ConfigTestModuleKinds.TimedOut).Should().Be(1);
+        failures.Count(f => f.Actual == ConfigTestModuleKinds.NotStarted).Should().Be(2);
+        judged.Should().Be(1);
     }
 
     [Fact]
