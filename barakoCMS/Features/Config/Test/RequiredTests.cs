@@ -45,13 +45,6 @@ internal sealed class RequiredTests(ConfigTestRouteOptions options, ConfigEngine
             return new RequiredTestsOutcome(null, null);
         }
 
-        if (Encoding.UTF8.GetByteCount(document.GetRawText()) > ConfigTestRouteOptions.MaxDocumentBytes)
-        {
-            return await RefusedAsync(caller, 409, Errors(plan.Response,
-                $"The document is larger than {ConfigTestRouteOptions.MaxDocumentBytes / (1024 * 1024)} MiB, which is the most a test run takes, so the test cases were not run and nothing was applied. Send requireTests as false to go on without them."),
-                "not-run", context, ct);
-        }
-
         if (!options.Enabled)
         {
             return await RefusedAsync(caller, 409, Errors(plan.Response,
@@ -59,7 +52,8 @@ internal sealed class RequiredTests(ConfigTestRouteOptions options, ConfigEngine
                 "off", context, ct);
         }
 
-        var answer = await run.RunAsync(engine.Parse(document), caller, null, ct, forApply: true);
+        var answer = await run.RunAsync(engine.Parse(document), caller, null, ct, forApply: true,
+            documentBytes: Encoding.UTF8.GetByteCount(document.GetRawText()));
         return answer.Status == 200 && answer.Response.Passed
             ? new RequiredTestsOutcome(null, answer.Response)
             : await RefusedAsync(caller, StatusOf(answer), Refusal(answer, plan.Response), Kind(answer), context, ct);

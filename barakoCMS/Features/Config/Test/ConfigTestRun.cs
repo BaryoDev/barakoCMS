@@ -30,6 +30,7 @@ internal sealed class ConfigTestRun(
     ConfigTestRouteOptions options,
     ICallerCapabilities capabilities,
     ConfigTestQuota quota,
+    IHttpContextAccessor http,
     TenantContext tenant,
     IDocumentSession session,
     ILogger<ConfigTestRun> logger)
@@ -48,7 +49,7 @@ internal sealed class ConfigTestRun(
     /// to run, and it counts one call in the user's configuration test bucket, which the route is counted in already.
     /// </remarks>
     public async Task<ConfigTestAnswer> RunAsync(
-        ParsedConfig parsed, ConfigCaller caller, IReadOnlyList<string>? only, CancellationToken ct, bool forApply = false)
+        ParsedConfig parsed, ConfigCaller caller, IReadOnlyList<string>? only, CancellationToken ct, bool forApply = false, int documentBytes = 0)
     {
         var user = caller.Principal ?? throw new ArgumentException("A test runs for a signed-in caller.", nameof(caller));
         var refusals = await engine.PlanRefusalsAsync(parsed, caller, ct);
@@ -77,6 +78,13 @@ internal sealed class ConfigTestRun(
         if (forApply && keys.Count == 0)
         {
             return new ConfigTestAnswer(200, new Response { Passed = true, Notes = [.. notes, NoCases] });
+        }
+
+        // The route refuses a document over the bound before it parses it. An apply has no such bound of its own, so it is held to it
+        // here, and only when there are cases to run.
+        if (forApply && documentBytes > ConfigTestRouteOptions.MaxDocumentBytes)
+        {
+            return Refuse(409, $"The document is larger than {ConfigTestRouteOptions.MaxDocumentBytes / (1024 * 1024)} MiB, which is the most a test run takes. Send requireTests as false to go on without the cases.");
         }
 
         var queries = await QueriesAsync(user, overlay, only, notes, ct);
@@ -109,9 +117,18 @@ internal sealed class ConfigTestRun(
             return null;
         }
 
-        var wait = lease.TryGetMetadata(MetadataName.RetryAfter, out var after)
-            ? $" Try again in {(int)Math.Ceiling(after.TotalSeconds)} seconds."
-            : " Try again shortly.";
+        // The header is set as the route's 429 sets it, a fixed window's whole length, and the answer goes out with it.
+        var wait = " Try again shortly.";
+        if (lease.TryGetMetadata(MetadataName.RetryAfter, out var after))
+        {
+            var seconds = (long)Math.Ceiling(after.TotalSeconds);
+            wait = $" Try again in {seconds} seconds.";
+            if (http.HttpContext is { } context)
+            {
+                context.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
         return Refuse(429, "Too many calls have run test cases in the last minute." + wait);
     }
 

@@ -171,9 +171,9 @@ An apply runs every case the tenant holds, since it has no `only`. A tenant with
 `Config:Tests:MaxCasesPerRun` (25 unless raised, at most 100) is refused with a 409 that says so. Raise the setting, or
 send `requireTests` as false. A tenant that stores more than 100 cases cannot be held to them by an apply.
 
-A call that runs cases is held to what the route is: the document is at most 2 MiB (409 otherwise, before anything runs),
+A call that runs cases is held to what the route is: the document is at most 2 MiB (409 otherwise, before anything runs, and only when there is a case to run),
 and the user has 6 such calls a minute. The apply counts in the same bucket as `POST /api/config/test`, so the two share
-the 6, and one past them answers 429 with the line "Too many calls have run test cases in the last minute".
+the 6, and one past them answers 429 with a `Retry-After` header and the line "Too many calls have run test cases in the last minute".
 
 | Answer | When |
 |---|---|

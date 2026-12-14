@@ -268,6 +268,8 @@ public class ConfigApplyRequireTestsTests
         routeRefused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the control: the route's calls are used up");
         response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "an apply that runs cases is counted in the route's bucket. " + body);
         Errors(body).Should().Contain(e => e.Contains("Too many calls"));
+        response.Headers.RetryAfter.Should().NotBeNull("the 429 of an apply says when to come back, as the route's does");
+        response.Headers.RetryAfter!.Delta.Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(RateLimitSetup.ConfigTest.WindowSeconds));
         (await WorkflowsAsync(host, tenant)).Should().Be(1, "only the apply that did not require the cases wrote");
         empty.StatusCode.Should().Be(HttpStatusCode.OK, "an apply with no case to run costs nothing and is not counted. " + emptyBody);
         plain.StatusCode.Should().Be(HttpStatusCode.OK, plainBody.ToString());
@@ -316,7 +318,7 @@ public class ConfigApplyRequireTestsTests
         var (response, body) = await ApplyAsync(client, padded, requireTests: true);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
-        Errors(body).Should().ContainSingle().Which.Should().Contain("2 MiB").And.Contain("nothing was applied");
+        Errors(body).Should().Contain(e => e.Contains("2 MiB")).And.Contain(e => e.Contains("nothing was applied"));
         host.Slugs.Should().BeEmpty("no scratch tenant is made for a document the route would refuse");
         await AssertNothingWrittenAsync(host, tenant);
         (await AuditAsync(host, tenant, "config.refused")).Should().ContainSingle().Which.Metadata["requireTests"].ToString().Should().Be("not-run");
@@ -324,6 +326,21 @@ public class ConfigApplyRequireTestsTests
         var (waived, waivedBody) = await ApplyAsync(client, padded, requireTests: false);
 
         waived.StatusCode.Should().Be(HttpStatusCode.OK, waivedBody.ToString());
+    }
+
+    [Fact]
+    public async Task A_document_over_2_MiB_with_no_case_to_run_is_not_refused_for_its_size()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var padded = new Dictionary<string, object> { ["version"] = 1, ["workflows"] = Flows(), ["exportedAt"] = new string('a', 3 * 1024 * 1024) };
+
+        var (response, body) = await ApplyAsync(client, padded, requireTests: true);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        body.GetProperty("tests").GetProperty("ran").GetInt32().Should().Be(0);
+        host.Slugs.Should().BeEmpty();
+        (await WorkflowsAsync(host, tenant)).Should().Be(1);
     }
 
     [Fact]
