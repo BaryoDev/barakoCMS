@@ -17,6 +17,28 @@ public class CredentialRedactionTests
         redacted.Should().Contain(message[..6]);
     }
 
+    [Theory]
+    [InlineData("session=\"abc;hunter2;more", "hunter2")]
+    [InlineData("config {\"password\": \"abc,hunter2,more", "hunter2")]
+    [InlineData("password='abc;hunter2;more", "hunter2")]
+    [InlineData("{\\\"token\\\": \\\"abc;hunter2;more", "hunter2")]
+    public void A_quote_that_is_never_closed_runs_to_the_end_of_the_text(string message, string secret)
+    {
+        var redacted = CredentialRedaction.RedactCredentials(message);
+
+        redacted.Should().NotContain(secret);
+        redacted.Should().Contain(CredentialRedaction.Mask);
+    }
+
+    [Fact]
+    public void A_quote_that_is_closed_still_ends_at_its_quote_and_the_text_after_it_is_kept()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("cookie: session=\"abc;def\" and then more; text");
+
+        redacted.Should().NotContain("abc").And.NotContain("def");
+        redacted.Should().EndWith(" and then more; text");
+    }
+
     [Fact]
     public void Nothing_in_a_message_with_no_credential_changes()
     {

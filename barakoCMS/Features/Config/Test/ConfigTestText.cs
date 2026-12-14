@@ -12,7 +12,14 @@ internal static class ConfigTestText
     /// <summary>The most characters of one returned text.</summary>
     public const int MaxLength = 2000;
 
-    private const int CutSlack = 512;
+    /// <summary>What is dropped from the end of masked text that was cut before it was read. A credential a rule needs the whole of (a token of several parts, a user and password before an <c>@</c>) can be half there at the cut.</summary>
+    internal const int Edge = 4096;
+
+    /// <summary>
+    /// How much of a text is read for credentials: all of it up to 16 times what is returned, and no less than twice
+    /// <see cref="Edge"/>. Longer text is cut to this first, so a kind that returns megabytes costs one cut and not a pass over all of it.
+    /// </summary>
+    internal static int HeadLimit(int max) => Math.Max(max * 16, Edge * 2);
 
     public static string? Clean(string? text, int max = MaxLength)
     {
@@ -21,11 +28,17 @@ internal static class ConfigTestText
             return null;
         }
 
-        // Text longer than what is returned is cut before it is read for credentials, so a kind that returns megabytes costs
-        // one cut and not a pass over all of it. The slack keeps what is left long enough for a secret that starts inside the
-        // returned part and runs past it to be seen and masked.
-        var head = text.Length > max + CutSlack ? text[..(max + CutSlack)] : text;
-        var masked = CredentialRedaction.RedactCredentials(head) ?? string.Empty;
-        return masked.Length <= max ? masked : masked[..max] + "...";
+        var limit = HeadLimit(max);
+        if (text.Length <= limit)
+        {
+            var whole = CredentialRedaction.RedactCredentials(text) ?? string.Empty;
+            return whole.Length <= max ? whole : whole[..max] + "...";
+        }
+
+        // The text is masked as far as it is read, and what is near where it was cut is dropped: what a rule needed more of to
+        // see is there unmasked. A quote that is not closed by then is masked to the end by the rule itself.
+        var masked = CredentialRedaction.RedactCredentials(text[..limit]) ?? string.Empty;
+        masked = masked.Length > Edge ? masked[..^Edge] : string.Empty;
+        return (masked.Length <= max ? masked : masked[..max]) + "...";
     }
 }

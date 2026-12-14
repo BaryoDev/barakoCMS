@@ -171,6 +171,35 @@ public class ConfigTestModuleKindsTests
     }
 
     [Fact]
+    public void A_credential_that_holds_a_semicolon_in_quotes_is_masked_to_the_end_when_the_text_was_cut_inside_the_quotes()
+    {
+        // The quote is closed only past what is read, so read as far as it goes it is open, and what follows the first ';' is part of it.
+        var text = "session=\"a;hunter2;" + new string('b', ConfigTestText.HeadLimit(300) * 2) + "\"";
+
+        var cleaned = ConfigTestText.Clean(text, 300)!;
+
+        cleaned.Should().NotContain("hunter2");
+        cleaned.Should().EndWith("...");
+    }
+
+    [Fact]
+    public void A_url_with_a_password_that_is_cut_in_half_where_the_text_was_cut_is_not_shown_after_a_long_token_shrank_the_text()
+    {
+        // Twelve tokens of 640 characters are masked to ten each, so the text left is short and the cut is inside what is returned.
+        const string partial = "https://alice:hu";
+        var limit = ConfigTestText.HeadLimit(300);
+        var lead = string.Join(' ', Enumerable.Range(0, 11).Select(_ => Token(640)));
+        var last = Token(limit - partial.Length - 1 - lead.Length - 1);
+        var text = lead + " " + last + " https://alice:hunter2pass@host/x" + new string('z', 4000);
+
+        var cleaned = ConfigTestText.Clean(text, 300)!;
+
+        text.IndexOf("https://alice", StringComparison.Ordinal).Should().Be(limit - partial.Length, "the cut is inside the password");
+        cleaned.Should().NotContain("alice").And.NotContain("hunter2").And.NotContain("https");
+        cleaned.Should().EndWith("...");
+    }
+
+    [Fact]
     public void Text_that_is_cut_is_masked_where_it_is_cut_too()
     {
         var text = new string('a', 1990) + "password=hunter2supersecret" + new string('b', 5_000_000);
@@ -180,6 +209,17 @@ public class ConfigTestModuleKindsTests
         cleaned.Should().NotContain("hunter2").And.NotContain("supersecret");
         cleaned.Length.Should().BeLessThan(2100);
     }
+
+    [Fact]
+    public void Text_that_is_not_cut_is_masked_and_kept_whole_up_to_what_is_returned()
+    {
+        var cleaned = ConfigTestText.Clean("failed: password=hunter2 and then more", 300)!;
+
+        cleaned.Should().Be("failed: password=[redacted]");
+    }
+
+    private static string Token(int length) =>
+        "eyJhbGciOiJIUzI1NiJ9." + new string('p', length - "eyJhbGciOiJIUzI1NiJ9.".Length - 11) + "." + new string('s', 10);
 
     [Fact]
     public async Task A_difference_that_is_null_is_left_out_and_the_others_are_kept()

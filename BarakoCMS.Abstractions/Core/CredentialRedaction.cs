@@ -37,9 +37,12 @@ public static class CredentialRedaction
         + @"|[\w-]*(?<!un)auth[\w-]*)";
 
     // A value: a double-quoted string with escapes, an escaped-JSON string, a single-quoted string,
-    // or bare text up to a delimiter. An already-masked value is left alone.
+    // or bare text up to a delimiter. An already-masked value is left alone. A quote that is never closed
+    // (text that was cut, or a value left open) runs to the end of the text, so what is after a ';' or a ','
+    // inside it is not taken for the text that follows the value.
     private const string Value =
-        @"(?!\[redacted\])(?:""(?:[^""\\]|\\.)*""|\\""(?:[^\\]|\\(?!""))*\\""|'[^']*'|[^,;&}\]\r\n]+)";
+        @"(?!\[redacted\])(?:""(?:[^""\\]|\\.)*""|\\""(?:[^\\]|\\(?!""))*\\""|'[^']*'"
+        + @"|""(?:[^""\\]|\\.)*\z|\\""(?:[^\\]|\\(?!""))*\z|'[^']*\z|[^,;&}\]\r\n]+)";
 
     private static readonly Regex Jwt = new(
         @"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*", Options, Timeout);
