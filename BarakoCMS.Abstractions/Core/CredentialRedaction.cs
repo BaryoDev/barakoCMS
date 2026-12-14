@@ -36,13 +36,15 @@ public static class CredentialRedaction
         @"(?:[\w-]*(?:password|passwd|pwd|secret|token|api[_\s-]?key|access[_\s-]?key|private[_\s-]?key|authorization|session|cookie|signature|otp)[\w-]*"
         + @"|[\w-]*(?<!un)auth[\w-]*)";
 
-    // A value: a double-quoted string with escapes, an escaped-JSON string, a single-quoted string,
-    // or bare text up to a delimiter. An already-masked value is left alone. A quote that is never closed
+    // A value: a double-quoted string with escapes, an escaped-JSON string, a single-quoted string, an array
+    // (all of it, strings in it included), or bare text up to a delimiter. An already-masked value is left alone,
+    // and one inside bare text goes with the rest of it. A quote that is never closed
     // (text that was cut, or a value left open) runs to the end of the text, so what is after a ';' or a ','
     // inside it is not taken for the text that follows the value.
     private const string Value =
         @"(?!\[redacted\])(?:""(?:[^""\\]|\\[\s\S])*""|\\""(?:[^\\]|\\(?!""))*\\""|'[^']*'"
-        + @"|""(?:[^""\\]|\\[\s\S])*\\?\z|\\""(?:[^\\]|\\(?!""))*\z|'[^']*\z|[^,;&}\]\r\n]+)";
+        + @"|\[(?:[^\]""\\]|""(?:[^""\\]|\\[\s\S])*(?:""|\\?\z))*(?:\]|\z)"
+        + @"|""(?:[^""\\]|\\[\s\S])*\\?\z|\\""(?:[^\\]|\\(?!""))*\z|'[^']*\z|(?:\[redacted\]|[^,;&}\]\r\n])+)";
 
     private static readonly Regex Jwt = new(
         @"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*", Options, Timeout);
@@ -166,10 +168,10 @@ public static class CredentialRedaction
             s = AuthScheme.Replace(s, m => $"{m.Groups[1].Value} {Mask}");
             s = UrlUserInfo.Replace(s, m => $"{m.Groups[1].Value}{Mask}@");
             s = QueryValue.Replace(s, m => m.Groups[1].Value + Mask);
-            s = CredentialPair.Replace(s, m => m.Groups[1].Value + Mask);
 
-            // After the pairs, so what they left of a line a cookie header holds is masked with the rest of it.
-            return CookieHeader.Replace(s, m => m.Groups[1].Value + Mask);
+            // Before the pairs: a pair whose value runs over the header's name (x-api-key: k1 Cookie: ...) would leave its pairs unmasked.
+            s = CookieHeader.Replace(s, m => m.Groups[1].Value + Mask);
+            return CredentialPair.Replace(s, m => m.Groups[1].Value + Mask);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -213,6 +215,6 @@ public static class CredentialRedaction
 
     // The key may be quoted, plainly or JSON-escaped, and is followed by : or =.
     private static Regex Pair(string keys) => new(
-        $@"((?:\\?[""'])?\b{keys}\b(?:\\?[""'])?\s*[:=]\s*){Value}",
+        $@"((?:\\?[""'])?\b{keys}\b(?:\\?[""'])?\s*[:=](?>\s*)){Value}",
         Options, Timeout);
 }

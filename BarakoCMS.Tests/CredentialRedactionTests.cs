@@ -83,6 +83,62 @@ public class CredentialRedactionTests
     }
 
     [Fact]
+    public void A_cookie_header_after_a_pair_on_its_line_is_masked_with_its_pairs()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("x-api-key: k1 Cookie: a=1; sid=hunter2");
+
+        redacted.Should().NotContain("hunter2").And.NotContain("k1");
+        redacted.Should().Be("x-api-key: " + CredentialRedaction.Mask);
+    }
+
+    [Theory]
+    [InlineData("\"cookie\": \"sid=hunter2\"", "\"cookie\": ")]
+    [InlineData("\\\"cookie\\\":\\\"a=1; sid=hunter2\\\"", "\\\"cookie\\\":")]
+    [InlineData("'cookie': 'a=1; sid=hunter2'", "'cookie': ")]
+    public void A_cookie_in_quotes_is_masked_whole(string text, string kept)
+    {
+        var redacted = CredentialRedaction.RedactCredentials(text);
+
+        redacted.Should().NotContain("hunter2").And.NotContain("a=1");
+        redacted.Should().Be(kept + CredentialRedaction.Mask);
+    }
+
+    [Fact]
+    public void A_cookie_that_is_an_array_is_masked_whole_and_the_text_after_it_is_kept()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("{\"cookie\": [\"a=1\", \"sid=hunter2\"], \"x\": 1}");
+
+        redacted.Should().NotContain("hunter2").And.NotContain("a=1");
+        redacted.Should().Be("{\"cookie\": " + CredentialRedaction.Mask + ", \"x\": 1}");
+    }
+
+    [Fact]
+    public void A_cookie_array_that_was_cut_before_its_end_is_masked_to_the_end()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("\"cookie\": [\"a=1\", \"sid=hunter2");
+
+        redacted.Should().NotContain("hunter2");
+        redacted.Should().Be("\"cookie\": " + CredentialRedaction.Mask);
+    }
+
+    [Theory]
+    [InlineData("Cookie: [redacted]")]
+    [InlineData("password=[redacted] and more")]
+    [InlineData("x-api-key: k1 Cookie: a=1; sid=hunter2")]
+    public void Text_that_was_masked_once_is_not_changed_by_masking_it_again(string text)
+    {
+        var once = CredentialRedaction.RedactCredentials(text);
+
+        CredentialRedaction.RedactCredentials(once).Should().Be(once);
+    }
+
+    [Fact]
+    public void A_mask_after_a_header_name_is_not_followed_by_a_second_bracket()
+    {
+        CredentialRedaction.RedactCredentials("Cookie: [redacted]").Should().Be("Cookie: [redacted]");
+    }
+
+    [Fact]
     public void A_quote_that_is_closed_still_ends_at_its_quote_and_the_text_after_it_is_kept()
     {
         var redacted = CredentialRedaction.RedactCredentials("session=\"abc;def\" and then more; text");
