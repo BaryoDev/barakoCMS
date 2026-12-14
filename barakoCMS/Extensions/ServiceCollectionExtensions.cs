@@ -2182,6 +2182,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Config.ConfigEngine>();
         services.AddSingleton(sp => barakoCMS.Features.Config.Test.ConfigTestRouteOptions.From(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton<barakoCMS.Features.Config.Test.ConfigTestRunner>();
+        services.AddSingleton<barakoCMS.Infrastructure.Security.ConfigTestQuota>();
+        services.AddScoped<barakoCMS.Features.Config.Test.ConfigTestRun>();
+        services.AddScoped<barakoCMS.Features.Config.Test.RequiredTests>();
         services.AddScoped<barakoCMS.Features.Config.Packages.PackageUpgrade>();
         services.AddScoped<barakoCMS.Features.Config.Packages.PackageInstaller>();
         services.AddHostedService<barakoCMS.Features.Config.ConfigSectionCheck>();

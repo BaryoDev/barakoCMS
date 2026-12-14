@@ -1,4 +1,5 @@
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config.Test;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Jobs;
 using Marten;
@@ -38,7 +39,7 @@ namespace barakoCMS.Features.Config.Packages;
 internal sealed partial class PackageUpgrade
 {
     public async Task<PackageRunResult> InstallAsync(
-        UpgradeTarget to, UpgradeOptions options, ConfigCaller caller, string tenantSlug, CancellationToken ct)
+        UpgradeTarget to, UpgradeOptions options, ConfigCaller caller, string tenantSlug, CancellationToken ct, bool? requireTests = null)
     {
         var context = UpgradeAudit.Context(to);
         var (refusal, loaded) = await CheckAsync(to, options, caller, ct);
@@ -65,7 +66,7 @@ internal sealed partial class PackageUpgrade
             return await UpgradeAudit.RefusedAsync(session, tenantSlug, caller, tooMany, context, ct);
         }
 
-        return await CommitAsync(to, options, built, loaded!.Source, caller, tenantSlug, context, ct);
+        return await CommitAsync(to, options, built, loaded!.Source, caller, tenantSlug, context, requireTests, ct);
     }
 
     /// <summary>What must hold before the tenant is read: the direction, a file to compare with, and the caller's reach.</summary>
@@ -103,7 +104,7 @@ internal sealed partial class PackageUpgrade
 
     private async Task<PackageRunResult> CommitAsync(
         UpgradeTarget to, UpgradeOptions options, Built built, string baseline, ConfigCaller caller, string tenantSlug,
-        IReadOnlyDictionary<string, object> context, CancellationToken ct)
+        IReadOnlyDictionary<string, object> context, bool? requireTests, CancellationToken ct)
     {
         string? Staged(ConfigPlanResponse staged) =>
             string.Equals(PackageUpgradeToken.Compute(staged.Sections, built.Items, to.Stored.Hash, to.Identity.Hash, built.DataSteps), options.ExpectPlan, StringComparison.OrdinalIgnoreCase)
@@ -111,10 +112,21 @@ internal sealed partial class PackageUpgrade
                 : StaleToken;
 
         var by = Guid.TryParse(caller.Principal?.FindFirst("UserId")?.Value, out var id) ? id : Guid.Empty;
+        var gate = new RequiredTestsOutcome(null, null);
+        if (required.IsRequired(requireTests))
+        {
+            gate = await required.CheckAsync(UpgradeBody.Of(built.Effective), caller, options.AllowDestructive, ct, context);
+            if (gate.Refused is { } refused)
+            {
+                return Answer(to.Identity, refused.StatusCode, refused.Response, refused.StatusCode == 409 ? BlockOf(to, baseline, built) : null);
+            }
+        }
+
         var run = await engine.RunAsync(
             UpgradeBody.Of(built.Effective), caller, apply: true, options.AllowDestructive, ct,
             (scope, inTransaction, token) => RunStepsAndRecordAsync(scope, inTransaction, to, built, caller, tenantSlug, by, token), Staged, context,
             DataStepRun.TypesOf(built.Listed ?? []));
+        run.Response.Tests = gate.Tests;
         return Answer(to.Identity, run.StatusCode, run.Response, run.StatusCode is 200 or 409 ? BlockOf(to, baseline, built) : null);
     }
 

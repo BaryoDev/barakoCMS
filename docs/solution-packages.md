@@ -201,6 +201,10 @@ not match the file is a 409, and nothing is applied, so the plan you read is the
 `allowDestructive` is not accepted at the top level. A plan that would remove something answers 409 with the plan, and
 nothing is applied. An upgrade has its own `allowDestructive`, inside `upgrade`.
 
+Install also takes an optional `requireTests`. A package file may carry a `tests` section, and with `requireTests` true, or
+left out while `Config:Tests:RequireOnApply` is on, the cases run first and an install whose cases fail answers 409 with the
+cases in `plan.tests` and writes nothing. See [Requiring the cases on apply](config-tests.md#requiring-the-cases-on-apply).
+
 The hash is the SHA-256 of the file as canonical JSON: object keys sorted, no spaces, numbers and
 string escapes as JavaScript writes them. The `barako` command line computes the same hash, and
 `PackageHashTests` pins the digests of fixed documents.

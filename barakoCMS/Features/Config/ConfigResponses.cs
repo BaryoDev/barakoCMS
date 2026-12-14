@@ -41,6 +41,13 @@ internal sealed class ConfigPlanResponse
 
     public List<ConfigSectionPlanResponse> Sections { get; init; } = [];
 
+    /// <summary>
+    /// The test cases that ran before the call, for an apply or an install that required them. Left out of every other
+    /// answer, so those are written as they always were.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Test.Response? Tests { get; set; }
+
     internal bool HasSectionErrors => Sections.Any(s => s.Errors.Count > 0);
 
     internal bool HasConflicts => Sections.Any(s => s.Conflicts.Count > 0);

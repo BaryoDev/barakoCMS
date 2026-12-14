@@ -14,6 +14,13 @@ internal static class ConfigTestChoice
 
     private const int ShownKey = 60;
 
+    /// <summary>What the route says to do about too many cases: run some of them.</summary>
+    public const string NameSomeAdvice = "Name some of them in only.";
+
+    /// <summary>What an apply says, since it has no <c>only</c> and runs every case the tenant holds.</summary>
+    public const string RaiseAdvice =
+        "Raise Config:Tests:MaxCasesPerRun (at most 100), or send requireTests as false.";
+
     /// <summary>The keys of the cases the overlay carries, which are the cases the scratch tenant will hold.</summary>
     public static List<string> KeysIn(JsonElement overlay) =>
         overlay.ValueKind == JsonValueKind.Object
@@ -28,7 +35,8 @@ internal static class ConfigTestChoice
     /// <paramref name="omitted"/> counts the ones left out.
     /// </summary>
     public static List<string> Choose(
-        IReadOnlyList<string> stored, IReadOnlyList<string>? only, ConfigTestRouteOptions options, out List<string> errors, out int omitted)
+        IReadOnlyList<string> stored, IReadOnlyList<string>? only, ConfigTestRouteOptions options, out List<string> errors, out int omitted,
+        string advice = NameSomeAdvice)
     {
         errors = [];
         omitted = 0;
@@ -46,7 +54,7 @@ internal static class ConfigTestChoice
 
         if (chosen.Count > options.MaxCasesPerRun)
         {
-            errors.Add($"{chosen.Count} cases is more than one call runs ({options.MaxCasesPerRun}). Name some of them in only.");
+            errors.Add($"{chosen.Count} cases is more than one call runs ({options.MaxCasesPerRun}). {advice}");
         }
 
         return chosen;

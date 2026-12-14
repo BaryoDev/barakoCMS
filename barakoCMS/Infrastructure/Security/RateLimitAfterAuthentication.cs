@@ -39,10 +39,13 @@ internal sealed class RateLimitAfterAuthentication
     private readonly Dictionary<string, NamedRateLimit> _policies;
     private readonly PartitionedRateLimiter<Bucket> _limiter;
     private readonly TileRuns _tileRuns;
+    private readonly ConfigTestQuota _configTest;
 
-    public RateLimitAfterAuthentication(RequestDelegate next, IConfiguration configuration, IHostApplicationLifetime lifetime)
+    public RateLimitAfterAuthentication(
+        RequestDelegate next, IConfiguration configuration, IHostApplicationLifetime lifetime, ConfigTestQuota? configTest = null)
     {
         _next = next;
+        _configTest = configTest ?? new ConfigTestQuota();
         _tileRuns = new TileRuns(TileHostCaps.Read(configuration));
 
         var settings = RateLimitSetup.Read(configuration);
@@ -66,6 +69,12 @@ internal sealed class RateLimitAfterAuthentication
         // Stopped, not Stopping: a request still in flight while the host drains must not meet a
         // disposed limiter.
         lifetime.ApplicationStopped.Register(limiter.Dispose);
+        if (configTest is null)
+        {
+            // Made here, so no one else shares it or disposes it.
+            lifetime.ApplicationStopped.Register(_configTest.Dispose);
+        }
+
         lifetime.ApplicationStopped.Register(_tileRuns.Dispose);
     }
 
@@ -81,9 +90,7 @@ internal sealed class RateLimitAfterAuthentication
         }
 
         var named = context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
-        if (named is not null
-            && _policies.TryGetValue(named, out var policy)
-            && !await Acquire(limiter, context, new Bucket(PolicyKey(policy, context.User), policy.Window)))
+        if (named is not null && _policies.TryGetValue(named, out var policy) && !await AcquireNamed(limiter, context, policy))
         {
             return;
         }
@@ -157,6 +164,24 @@ internal sealed class RateLimitAfterAuthentication
 
         var value = user.FindFirst(type)?.Value;
         return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    /// <summary>Counts a named policy. The configuration test counts in the bucket an apply that requires the cases shares.</summary>
+    private async Task<bool> AcquireNamed(PartitionedRateLimiter<Bucket> limiter, HttpContext context, NamedRateLimit policy)
+    {
+        if (policy.Name != RateLimitSetup.ConfigTestPolicy)
+        {
+            return await Acquire(limiter, context, new Bucket(PolicyKey(policy, context.User), policy.Window));
+        }
+
+        using var lease = await _configTest.AcquireAsync(context.User, context.RequestAborted);
+        if (lease.IsAcquired)
+        {
+            return true;
+        }
+
+        await RateLimitSetup.Reject(context, lease, context.RequestAborted);
+        return false;
     }
 
     private static async Task<bool> Acquire(PartitionedRateLimiter<Bucket> limiter, HttpContext context, Bucket bucket)

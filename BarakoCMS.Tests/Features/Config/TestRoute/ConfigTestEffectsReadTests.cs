@@ -152,4 +152,40 @@ public class ConfigTestEffectsReadTests
             await CleanAsync(slug);
         }
     }
+
+    [Fact]
+    public async Task More_saved_queries_than_a_call_copies_throw_instead_of_being_cut_to_the_bound()
+    {
+        await using var host = new ConfigTestHost(_fixture);
+        var (tenant, _) = await host.TenantAsync();
+        var atBound = Enumerable.Range(0, ConfigTestQueries.MaxCopied).Select(i => $"q{i}").ToArray();
+        var overBound = Enumerable.Range(0, ConfigTestQueries.MaxCopied + 1).Select(i => $"q{i}").ToArray();
+
+        var within = await host.Callers.InTenantAsync(tenant, s => ConfigTestQueries.ReadAsync(s, atBound, Ct));
+        var read = () => host.Callers.InTenantAsync(tenant, s => ConfigTestQueries.ReadAsync(s, overBound, Ct));
+
+        within.Should().NotBeNull("the control: a call at the bound is read");
+        await read.Should().ThrowAsync<ArgumentException>().WithMessage("*101 saved queries*");
+    }
+
+    [Fact]
+    public async Task Copying_more_saved_queries_than_a_call_copies_throws_and_stores_none()
+    {
+        await using var host = new ConfigTestHost(_fixture);
+        var slug = ScratchTenants.NewSlug();
+        try
+        {
+            using var scope = host.Host.Services.CreateScopeForTenant(slug);
+            var many = Enumerable.Range(0, ConfigTestQueries.MaxCopied + 1).Select(i => Query($"c{i}")).ToList();
+
+            var copy = () => ConfigTestQueries.CopyAsync(new ScratchScope(slug, scope.ServiceProvider), many, Ct);
+
+            await copy.Should().ThrowAsync<ArgumentException>();
+            (await host.Callers.InTenantAsync(slug, s => s.Query<QueryDefinition>().CountAsync(Ct))).Should().Be(0);
+        }
+        finally
+        {
+            await CleanAsync(slug);
+        }
+    }
 }
