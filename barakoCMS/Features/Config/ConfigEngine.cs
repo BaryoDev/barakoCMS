@@ -115,6 +115,13 @@ internal sealed class ConfigEngine(
         MissingCapabilitiesAsync(parsed, caller, apply: false, ct);
 
     /// <summary>
+    /// What an apply of <paramref name="parsed"/> would refuse this caller. An apply asks a section for its write
+    /// capability, where <see cref="PlanRefusalsAsync"/> asks for the read one. Nothing is staged.
+    /// </summary>
+    internal Task<List<string>> ApplyRefusalsAsync(ParsedConfig parsed, ConfigCaller caller, CancellationToken ct) =>
+        MissingCapabilitiesAsync(parsed, caller, apply: true, ct);
+
+    /// <summary>
     /// Applies <paramref name="document"/> as the host, every change allowed, in the scope of a scratch tenant, where it is
     /// committed with the tenant and removed with it. Writes no entry to the audit log of the caller.
     /// </summary>

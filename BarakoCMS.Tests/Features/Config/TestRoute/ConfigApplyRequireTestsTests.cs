@@ -2,10 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Features.Config.TestCases;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Config.Packages;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Http;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageCalls;
 using static BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeCalls;
 using static BarakoCMS.Tests.Features.Config.TestRoute.ConfigTestHost;
@@ -218,6 +220,130 @@ public class ConfigApplyRequireTestsTests
         tests.GetProperty("ran").GetInt32().Should().Be(0);
         tests.GetProperty("notes").EnumerateArray().Select(n => n.GetString()).Should().Contain("There are no test cases to run.");
         (await WorkflowsAsync(host, tenant)).Should().Be(1);
+        host.Slugs.Should().BeEmpty("with nothing to run no scratch tenant is made and no place is taken");
+        (await AuditAsync(host, tenant, "config.tested")).Should().BeEmpty("no run started");
+    }
+
+    [Fact]
+    public async Task With_no_case_at_all_a_required_apply_is_not_refused_while_a_run_holds_the_place()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var held = Document(
+            new Dictionary<string, object> { [Flow] = Workflow(Step(GateAction.Name)) },
+            ("held", Case(new { runs = new[] { new { workflow = Flow, status = "Succeeded" } } })));
+        var empty = Document(new Dictionary<string, object> { ["other-flow"] = Workflow(Mail("ops@example.test", "Right")) });
+        var (_, otherClient) = await host.TenantAsync();
+
+        var first = PostAsync(client, held);
+        await host.Probes.Entered.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        var (sameTenant, sameBody) = await ApplyAsync(client, empty, requireTests: true);
+        var (otherTenant, otherBody) = await ApplyAsync(otherClient, empty, requireTests: true);
+        host.Probes.Release.SetResult();
+        await first;
+
+        sameTenant.StatusCode.Should().Be(HttpStatusCode.OK, "a tenant with no case has nothing to wait for. " + sameBody);
+        otherTenant.StatusCode.Should().Be(HttpStatusCode.OK, otherBody.ToString());
+        sameBody.GetProperty("tests").GetProperty("passed").GetBoolean().Should().BeTrue();
+        host.Slugs.Should().HaveCount(1, "only the held run made a scratch tenant");
+        (await WorkflowsAsync(host, tenant)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_required_apply_that_has_cases_and_no_call_left_in_the_minute_answers_429_and_one_with_no_case_does_not_count()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        for (var i = 0; i < RateLimitSetup.ConfigTest.PermitLimit; i++)
+        {
+            var (ran, ranBody) = await PostAsync(client, Document(null));
+            ran.StatusCode.Should().Be(HttpStatusCode.OK, ranBody.ToString());
+        }
+
+        var (response, body) = await ApplyAsync(client, Passing(), requireTests: true);
+        var (routeRefused, _) = await PostAsync(client, Document(null));
+        var (empty, emptyBody) = await ApplyAsync(client, new Dictionary<string, object> { ["version"] = 1 }, requireTests: true);
+        var (plain, plainBody) = await ApplyAsync(client, Passing(), requireTests: false);
+
+        routeRefused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the control: the route's calls are used up");
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "an apply that runs cases is counted in the route's bucket. " + body);
+        Errors(body).Should().Contain(e => e.Contains("Too many calls"));
+        (await WorkflowsAsync(host, tenant)).Should().Be(1, "only the apply that did not require the cases wrote");
+        empty.StatusCode.Should().Be(HttpStatusCode.OK, "an apply with no case to run costs nothing and is not counted. " + emptyBody);
+        plain.StatusCode.Should().Be(HttpStatusCode.OK, plainBody.ToString());
+        (await AuditAsync(host, tenant, "config.refused")).Should().ContainSingle(a => a.Metadata["status"].ToString() == "429");
+    }
+
+    [Fact]
+    public async Task A_call_the_route_has_counted_and_one_an_apply_has_counted_share_one_bucket()
+    {
+        var quota = new ConfigTestQuota();
+        var passed = 0;
+        var middleware = new RateLimitAfterAuthentication(
+            _ => { passed++; return Task.CompletedTask; },
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+            Moq.Mock.Of<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(l => l.ApplicationStopped == CancellationToken.None),
+            quota);
+        var user = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(RateLimitAfterAuthentication.UserClaim, Guid.NewGuid().ToString())], "test"));
+        var route = new Microsoft.AspNetCore.Http.Endpoint(
+            _ => Task.CompletedTask,
+            new Microsoft.AspNetCore.Http.EndpointMetadataCollection(new Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute(RateLimitSetup.ConfigTestPolicy)),
+            "config-test");
+        for (var i = 0; i < RateLimitSetup.ConfigTest.PermitLimit; i++)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = user };
+            context.Response.Body = new MemoryStream();
+            context.SetEndpoint(route);
+            await middleware.InvokeAsync(context);
+        }
+
+        using var lease = await quota.AcquireAsync(user, Ct);
+
+        passed.Should().Be(RateLimitSetup.ConfigTest.PermitLimit, "the control: the route's calls were let through");
+        lease.IsAcquired.Should().BeFalse("the calls the route counted are the calls an apply has");
+        quota.Dispose();
+    }
+
+    [Fact]
+    public async Task A_document_over_2_MiB_is_refused_before_any_case_runs_when_the_cases_are_required_and_not_otherwise()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        var padded = Passing();
+        padded["exportedAt"] = new string('a', 3 * 1024 * 1024);
+
+        var (response, body) = await ApplyAsync(client, padded, requireTests: true);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        Errors(body).Should().ContainSingle().Which.Should().Contain("2 MiB").And.Contain("nothing was applied");
+        host.Slugs.Should().BeEmpty("no scratch tenant is made for a document the route would refuse");
+        await AssertNothingWrittenAsync(host, tenant);
+        (await AuditAsync(host, tenant, "config.refused")).Should().ContainSingle().Which.Metadata["requireTests"].ToString().Should().Be("not-run");
+
+        var (waived, waivedBody) = await ApplyAsync(client, padded, requireTests: false);
+
+        waived.StatusCode.Should().Be(HttpStatusCode.OK, waivedBody.ToString());
+    }
+
+    [Fact]
+    public async Task A_caller_who_may_read_a_section_and_not_write_it_gets_the_403_of_the_apply_and_no_case_runs()
+    {
+        await using var host = NewHost();
+        var (tenant, _) = await host.TenantAsync();
+        var role = await host.Callers.RoleAsync(SystemCapabilities.ManageConfig, SystemCapabilities.RunWorkflows, SystemCapabilities.ViewConnectors);
+        var client = await host.Callers.ClientAsync(tenant, [role], host: host.Host);
+        var document = Document(null, ("sends-mail", Case(new { emails = new[] { new { to = "ops@example.test", subject = "Wrong" } } })));
+        document["connectors"] = new Dictionary<string, object> { ["crm"] = ConnectorDoc("https://crm.example.com") };
+
+        var (plain, plainBody) = await ApplyAsync(client, document);
+        var (required, requiredBody) = await ApplyAsync(client, document, requireTests: true);
+
+        plain.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the control: the apply asks for the write capability. " + plainBody);
+        required.StatusCode.Should().Be(HttpStatusCode.Forbidden, requiredBody.ToString());
+        requiredBody.GetProperty("refusals").EnumerateArray().Select(r => r.GetString()).Should().Contain(r => r!.Contains("manage_connectors"));
+        requiredBody.TryGetProperty("tests", out _).Should().BeFalse();
+        host.Slugs.Should().BeEmpty("a call the apply refuses runs no case");
     }
 
     [Fact]
@@ -270,8 +396,11 @@ public class ConfigApplyRequireTestsTests
 
         required.StatusCode.Should().Be(HttpStatusCode.Conflict, requiredBody.ToString());
         Errors(requiredBody).Should().Contain(e => e.Contains("could not run")).And.Contain(e => e.Contains("2 cases is more than one call runs"));
+        Errors(requiredBody).Should().Contain(e => e.Contains("Config:Tests:MaxCasesPerRun") && e.Contains("requireTests as false"))
+            .And.NotContain(e => e.Contains(" in only"), "an apply has no only to name cases in");
         host.Slugs.Should().BeEmpty("a call refused for its cases makes no scratch tenant");
         await AssertNothingWrittenAsync(host, tenant);
+        (await AuditAsync(host, tenant, "config.refused")).Should().ContainSingle().Which.Metadata["requireTests"].ToString().Should().Be("not-run");
 
         var (plain, plainBody) = await ApplyAsync(client, document);
 
@@ -325,6 +454,22 @@ public class ConfigApplyRequireTestsTests
     }
 
     [Fact]
+    public async Task A_required_apply_of_a_document_with_no_cases_runs_the_cases_the_tenant_stores()
+    {
+        await using var host = NewHost();
+        var (tenant, client) = await host.TenantAsync();
+        (await ApplyAsync(client, Failing())).Response.StatusCode.Should().Be(HttpStatusCode.OK, "the control: the failing case is stored");
+        var unrelated = Document(new Dictionary<string, object> { [Flow] = Workflow(Mail("ops@example.test", "Right")), ["other-flow"] = Workflow(Mail("ops@example.test", "Other")) });
+
+        var (response, body) = await ApplyAsync(client, unrelated, requireTests: true);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body.ToString());
+        body.GetProperty("tests").GetProperty("failed").GetInt32().Should().Be(1);
+        CaseOf(body.GetProperty("tests"), "sends-mail").GetProperty("passed").GetBoolean().Should().BeFalse();
+        (await WorkflowsAsync(host, tenant)).Should().Be(1, "the second workflow was not written");
+    }
+
+    [Fact]
     public async Task A_required_apply_while_a_test_run_for_the_tenant_is_going_answers_the_same_409_as_the_route_and_writes_nothing()
     {
         await using var host = NewHost();
@@ -358,6 +503,7 @@ public class ConfigApplyRequireTestsTests
         asked.StatusCode.Should().Be(HttpStatusCode.Conflict, askedBody.ToString());
         Errors(settingBody).Should().ContainSingle().Which.Should().Contain("Config:Tests:Enabled");
         await AssertNothingWrittenAsync(host, tenant);
+        (await AuditAsync(host, tenant, "config.refused")).Should().HaveCount(2).And.OnlyContain(a => a.Metadata["requireTests"].ToString() == "off");
 
         var (waived, waivedBody) = await ApplyAsync(client, Passing(), requireTests: false);
 
@@ -469,6 +615,10 @@ public class ConfigApplyRequireTestsTests
         refusedBody.GetProperty("plan").GetProperty("tests").GetProperty("failed").GetInt32().Should().Be(1);
         (await InstalledAsync(client))!.Value.GetProperty("version").GetString().Should().Be("1.0.0");
         (await WorkflowsAsync(host, tenant)).Should().Be(0);
+        var row = (await AuditAsync(host, tenant, "config.refused")).Should().ContainSingle().Subject;
+        row.Metadata["requireTests"].ToString().Should().Be("failed");
+        row.Metadata["package"].ToString().Should().Be("upgrade-pack", "the refusal of an upgrade says which package it is for");
+        row.Metadata["version"].ToString().Should().Be("1.1.0");
 
         var passing = UpgradeTo(role, Passing());
         var passingToken = TokenOf(await PlanUpgradeAsync(client, passing));

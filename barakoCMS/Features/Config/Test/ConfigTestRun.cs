@@ -1,10 +1,12 @@
 using System.Runtime.ExceptionServices;
 using System.Security.Claims;
+using System.Threading.RateLimiting;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Security;
 using barakoCMS.Models;
 using Marten;
 
@@ -27,6 +29,7 @@ internal sealed class ConfigTestRun(
     ConfigTestRunner runner,
     ConfigTestRouteOptions options,
     ICallerCapabilities capabilities,
+    ConfigTestQuota quota,
     TenantContext tenant,
     IDocumentSession session,
     ILogger<ConfigTestRun> logger)
@@ -39,8 +42,13 @@ internal sealed class ConfigTestRun(
     /// capability a section asks for, 400 when the cases or the document are refused, 409 or 503 when no run is admitted,
     /// and 200 otherwise, whether the cases passed or not.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="forApply"/> is for an apply or an install that requires the cases. It has no <c>only</c>, so a tenant
+    /// with more cases than a call runs is told how to raise the bound. It runs nothing and takes no place when there is no case
+    /// to run, and it counts one call in the user's configuration test bucket, which the route is counted in already.
+    /// </remarks>
     public async Task<ConfigTestAnswer> RunAsync(
-        ParsedConfig parsed, ConfigCaller caller, IReadOnlyList<string>? only, CancellationToken ct)
+        ParsedConfig parsed, ConfigCaller caller, IReadOnlyList<string>? only, CancellationToken ct, bool forApply = false)
     {
         var user = caller.Principal ?? throw new ArgumentException("A test runs for a signed-in caller.", nameof(caller));
         var refusals = await engine.PlanRefusalsAsync(parsed, caller, ct);
@@ -58,10 +66,17 @@ internal sealed class ConfigTestRun(
         var (overlay, notes) = ConfigTestOverlay.Build(real, parsed, engine.Providers);
 
         // Judged on the keys of the cases alone, so a call that is refused for them makes no scratch tenant and takes no place.
-        ConfigTestChoice.Choose(ConfigTestChoice.KeysIn(overlay), only, options, out var refused, out var omitted);
+        var keys = ConfigTestChoice.KeysIn(overlay);
+        ConfigTestChoice.Choose(
+            keys, only, options, out var refused, out var omitted, forApply ? ConfigTestChoice.RaiseAdvice : ConfigTestChoice.NameSomeAdvice);
         if (refused.Count > 0)
         {
             return new ConfigTestAnswer(400, new Response { Errors = refused, ErrorsOmitted = omitted, Notes = notes });
+        }
+
+        if (forApply && keys.Count == 0)
+        {
+            return new ConfigTestAnswer(200, new Response { Passed = true, Notes = [.. notes, NoCases] });
         }
 
         var queries = await QueriesAsync(user, overlay, only, notes, ct);
@@ -70,11 +85,34 @@ internal sealed class ConfigTestRun(
             return queries.Answer;
         }
 
+        if (forApply && await QuotaRefusalAsync(user, ct) is { } used)
+        {
+            return used;
+        }
+
         _ = Guid.TryParse(user.FindFirst("UserId")?.Value, out var userId);
         var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, only, ct, queries.Found);
         return outcome.Admission != ScratchAdmission.Admitted
             ? RefuseAdmission(outcome)
             : await FinishAsync(user, userId, outcome, notes);
+    }
+
+    /// <summary>What the runner says when there is nothing to run.</summary>
+    internal const string NoCases = "There are no test cases to run.";
+
+    /// <summary>429 when the user has used the calls a minute allows for running cases, and null otherwise.</summary>
+    private async Task<ConfigTestAnswer?> QuotaRefusalAsync(ClaimsPrincipal user, CancellationToken ct)
+    {
+        using var lease = await quota.AcquireAsync(user, ct);
+        if (lease.IsAcquired)
+        {
+            return null;
+        }
+
+        var wait = lease.TryGetMetadata(MetadataName.RetryAfter, out var after)
+            ? $" Try again in {(int)Math.Ceiling(after.TotalSeconds)} seconds."
+            : " Try again shortly.";
+        return Refuse(429, "Too many calls have run test cases in the last minute." + wait);
     }
 
     private async Task<ConfigTestAnswer> FinishAsync(ClaimsPrincipal user, Guid userId, ConfigTestOutcome outcome, List<string> notes)

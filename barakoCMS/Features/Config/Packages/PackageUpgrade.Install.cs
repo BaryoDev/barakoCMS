@@ -115,7 +115,7 @@ internal sealed partial class PackageUpgrade
         var gate = new RequiredTestsOutcome(null, null);
         if (required.IsRequired(requireTests))
         {
-            gate = await required.CheckAsync(UpgradeBody.Of(built.Effective), caller, options.AllowDestructive, ct);
+            gate = await required.CheckAsync(UpgradeBody.Of(built.Effective), caller, options.AllowDestructive, ct, context);
             if (gate.Refused is { } refused)
             {
                 return Answer(to.Identity, refused.StatusCode, refused.Response, refused.StatusCode == 409 ? BlockOf(to, baseline, built) : null);

@@ -163,15 +163,25 @@ When it is on:
 4. When every case passes, the apply goes on as usual and its answer carries `tests`, the same body the route answers.
 
 No cases at all is a pass, with the note "There are no test cases to run.", so turning the setting on does not block a
-tenant that has none yet. The cases that run are the ones in the document's `tests` section when it has one, and
-otherwise the ones the tenant stores.
+tenant that has none yet. It runs nothing: it makes no scratch tenant, takes no place, writes no `config.tested` entry and
+is not counted in the calls a minute below, so a busy server does not refuse it. The cases that run are the ones in the
+document's `tests` section when it has one, and otherwise the ones the tenant stores.
+
+An apply runs every case the tenant holds, since it has no `only`. A tenant with more cases than
+`Config:Tests:MaxCasesPerRun` (25 unless raised, at most 100) is refused with a 409 that says so. Raise the setting, or
+send `requireTests` as false. A tenant that stores more than 100 cases cannot be held to them by an apply.
+
+A call that runs cases is held to what the route is: the document is at most 2 MiB (409 otherwise, before anything runs),
+and the user has 6 such calls a minute. The apply counts in the same bucket as `POST /api/config/test`, so the two share
+the 6, and one past them answers 429 with the line "Too many calls have run test cases in the last minute".
 
 | Answer | When |
 |---|---|
 | 200 | every case passed (`tests` is in the answer), or the cases were not required |
 | 400, 403, 409 | as the apply answers without the flag, for a document it refuses |
-| 403 | the caller lacks `run_workflows`, or a capability the cases need (`manage_queries` for `expect.queries`) |
-| 409 | a case failed or did not run, the cases could not run (a bound, a place is taken, the document does not apply in the test tenant), or `Config:Tests:Enabled` is off while the cases are required |
+| 403 | the caller lacks `run_workflows`, or a capability the cases need (`manage_queries` for `expect.queries`), and no case ran. A capability the apply itself asks for (the write one for a section) is refused as the apply refuses it, before any case runs |
+| 429 | the user has used the calls a minute that run cases |
+| 409 | a case failed or did not run, the cases could not run (a bound, the document is over 2 MiB, a place is taken, the document does not apply in the test tenant), or `Config:Tests:Enabled` is off while the cases are required |
 | 503 | this server cannot promise a test sends nothing and is removed |
 
 The cases run against the tenant as it is when they start, and the apply that follows writes under its own transaction
