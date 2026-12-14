@@ -555,6 +555,31 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_finished_run_is_written_with_no_user_to_act_as_so_a_retry_acts_as_nobody()
+    {
+        var source = Guid.NewGuid();
+        WorkflowRun Run(RunStatus status)
+        {
+            var run = RunWith(status);
+            run.RunAsUserId = source;
+            run.RunAsContentTypes = ["page"];
+            return run;
+        }
+
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(WorkflowRun), [
+            Json(Run(RunStatus.Failed)), Json(Run(RunStatus.PartiallyFailed)), Json(Run(RunStatus.Succeeded))])], enableWorkflows: true);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        await using var session = Store.QuerySession(s.Handle);
+        var runs = await session.Query<WorkflowRun>().ToListAsync(Ct);
+        runs.Should().HaveCount(3);
+        runs.Should().OnlyContain(r => r.RunAsUserId == null, "the runner builds the identity of every attempt, a retry included, from RunAsUserId");
+        runs.Should().OnlyContain(r => r.RunAsContentTypes == null);
+    }
+
+    [Fact]
     public async Task An_imported_workflow_run_is_restamped_by_the_listener_which_is_the_one_named_difference_of_the_round_trip()
     {
         var archivedAt = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);

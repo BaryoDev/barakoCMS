@@ -218,11 +218,27 @@ public class TenantImportRowRulesTests
     }
 
     [Fact]
-    public void A_workflow_definition_and_a_collection_sync_have_an_adjustment_and_nothing_else_does()
+    public void Only_the_sources_named_here_have_an_adjustment_so_a_new_one_is_a_decision()
     {
         var adjusted = CoreTenantImportPolicies.Decisions.Where(d => d.Value.Adjust is not null).Select(d => d.Key).Order(StringComparer.Ordinal);
 
-        adjusted.Should().Equal(new[] { typeof(WorkflowDefinition).FullName!, typeof(CollectionSync).FullName! }.Order(StringComparer.Ordinal));
+        adjusted.Should().Equal(new[]
+        {
+            typeof(WorkflowDefinition).FullName!, typeof(CollectionSync).FullName!, typeof(WorkflowRun).FullName!,
+            typeof(Role).FullName!, typeof(UserGroup).FullName!, typeof(TenantSettings).FullName!,
+        }.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_workflow_run_is_adjusted_to_act_as_nobody()
+    {
+        var run = new WorkflowRun { RunAsUserId = Guid.NewGuid(), RunAsContentTypes = ["page"], StartedBy = Guid.NewGuid() };
+
+        CoreTenantImportPolicies.Decisions[typeof(WorkflowRun).FullName!].Adjust!(run, new TenantImportAdjust(DateTimeOffset.UtcNow, true));
+
+        run.RunAsUserId.Should().BeNull();
+        run.RunAsContentTypes.Should().BeNull();
+        run.StartedBy.Should().NotBeNull("who started a run is shown and judges nothing");
     }
 
     [Fact]

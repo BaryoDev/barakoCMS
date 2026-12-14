@@ -104,8 +104,17 @@ internal static class CoreTenantImportPolicies
             definition.LastSavedBy = null;
             definition.LastSavedInTenant = null;
         }));
+        // A retry of a finished run builds its steps' identity from RunAsUserId, so the archive's user is not kept: a retry acts as nobody.
         Add<WorkflowRun>(table, TenantImportPolicy.OnlyWhenFinished(
-            "a run that is still going describes work that is not running here", nameof(WorkflowRun.Status), WorkflowRunFinished));
+            "a run that is still going describes work that is not running here", nameof(WorkflowRun.Status), WorkflowRunFinished) with
+        {
+            Adjust = (row, _) =>
+            {
+                var run = (WorkflowRun)row;
+                run.RunAsUserId = null;
+                run.RunAsContentTypes = null;
+            },
+        });
         Add<WorkflowExecutionLog>(table);
         Add<Connector>(table);
     }
