@@ -41,6 +41,23 @@ internal sealed class TenantDocumentCatalog : ITenantDocumentSink
         Set<T>(owner, new SlugKeyedDocumentSource<T>(rowsOf), reason: null);
     }
 
+    /// <summary>
+    /// Declares a document whose rows carry the tenant, as <see cref="TenantKeyed{T}"/> does, and whose row for a tenant has an
+    /// id derived from its slug. An import accepts a row of the handle only with that id.
+    /// </summary>
+    public void TenantKeyedWithDerivedId<T>(string owner, Func<string, Expression<Func<T, bool>>> rowsOf, Func<string, object> idOf)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(rowsOf);
+        ArgumentNullException.ThrowIfNull(idOf);
+        if (rowsOf("tenant") is null || idOf("tenant") is null || typeof(T).GetProperty("Id") is null)
+        {
+            throw new ArgumentException($"The declaration for {typeof(T).FullName} names no filter, no id or has no Id property.", nameof(rowsOf));
+        }
+
+        Set<T>(owner, new SlugKeyedDocumentSource<T>(rowsOf, idOf), reason: null);
+    }
+
     /// <summary>Declares a single tenanted document that holds no tenant's rows, with why.</summary>
     public void NotTenantOwned<T>(string owner, string reason) where T : class
     {

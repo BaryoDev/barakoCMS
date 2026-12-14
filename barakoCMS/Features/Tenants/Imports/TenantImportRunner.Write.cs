@@ -147,7 +147,7 @@ internal sealed partial class TenantImportRunner
                 throw new TenantImportStopException(TenantImportMessages.Changed);
             }
 
-            var line = new TenantImportLine(session, run.Slug, source, policy, job.EnableWorkflows, job.Id, json);
+            var line = new TenantImportLine(session, run.Slug, source, policy, job.EnableWorkflows, job.Id, job.Warnings, json);
             skipped += await writer.WriteAsync(line, ct) == TenantImportLineResult.SkippedRunning ? 1 : 0;
             rows++;
         }

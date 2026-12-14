@@ -56,6 +56,22 @@ internal abstract class TenantRowSource
         IDocumentStore store, string tenantSlug, string? after, int batchSize, CancellationToken ct) =>
         throw new NotSupportedException($"{Name} is not read as rows.");
 
+    /// <summary>
+    /// True when <paramref name="row"/>, decoded into this source's document type, belongs to the handle <paramref name="tenantSlug"/>.
+    /// Read from the declaration the export reads rows with, so the two cannot disagree. An import asks it of every row of an
+    /// archive, which is the operator's file and not to be trusted to name its own tenant.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The source is not a document an import decodes.</exception>
+    public virtual bool IsRowOf(object row, string tenantSlug) =>
+        throw new NotSupportedException($"{Name} is not a document a row can be checked on.");
+
+    /// <summary>
+    /// The id the one row of this source has for the handle, when it is derived from the slug and not chosen, such as the
+    /// settings rows. Null for a source whose ids are free. <see cref="IsRowOf"/> requires it, so a row with the right
+    /// slug and another handle's id cannot plant settings there.
+    /// </summary>
+    public virtual object? DerivedIdOf(string tenantSlug) => null;
+
     /// <summary>A guess of the bytes the tenant's rows take once written, for the size cap at the request.</summary>
     public virtual async Task<long> EstimateBytesAsync(IDocumentStore store, string tenantSlug, CancellationToken ct) =>
         await CountAsync(store, tenantSlug, ct) * AssumedRowBytes;
@@ -209,6 +225,9 @@ internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
     /// <summary>The tenant's rows, on a session opened for that tenant.</summary>
     public IQueryable<T> Rows(IQuerySession tenantSession) => tenantSession.Query<T>();
 
+    /// <summary>A conjoined row belongs to the partition of the session that writes it, so it names no other tenant.</summary>
+    public override bool IsRowOf(object row, string tenantSlug) => row is T;
+
     public override async Task<long> CountAsync(IDocumentStore store, string tenantSlug, CancellationToken ct)
     {
         return await SumAsync(tenantSlug, async partition =>
@@ -260,9 +279,42 @@ internal sealed class ConjoinedDocumentSource<T>() : TenantRowSource(
 }
 
 /// <summary>A single tenanted document that holds a tenant's rows beside other tenants', told apart by a filter.</summary>
-internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T, bool>>> rowsOf)
+/// <param name="rowsOf">The filter that selects the tenant's rows.</param>
+/// <param name="idOf">The id of the tenant's one row when it is derived from the slug, or null when ids are free.</param>
+internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T, bool>>> rowsOf, Func<string, object>? idOf = null)
     : TenantRowSource(typeof(T).FullName!, typeof(T), TenantKey.Slug, KeyMembers(rowsOf)) where T : class
 {
+    private static readonly System.Reflection.PropertyInfo? IdProperty = typeof(T).GetProperty("Id");
+
+    private sealed record Compiled(string Slug, Func<T, bool> Matches);
+
+    private volatile Compiled? _compiled;
+
+    /// <summary>The filter for a handle, compiled once and kept for the last handle asked, so a part of a million rows compiles it once.</summary>
+    private Func<T, bool> MatchesFor(string tenantSlug)
+    {
+        if (_compiled is { } kept && string.Equals(kept.Slug, tenantSlug, StringComparison.Ordinal))
+        {
+            return kept.Matches;
+        }
+
+        var matches = rowsOf(tenantSlug).Compile();
+        _compiled = new Compiled(tenantSlug, matches);
+        return matches;
+    }
+
+    public override bool IsRowOf(object row, string tenantSlug)
+    {
+        if (row is not T typed || !MatchesFor(tenantSlug)(typed))
+        {
+            return false;
+        }
+
+        return idOf is null || (IdProperty is not null && Equals(IdProperty.GetValue(typed), idOf(tenantSlug)));
+    }
+
+    public override object? DerivedIdOf(string tenantSlug) => idOf?.Invoke(tenantSlug);
+
     /// <summary>The tenant's rows. Any session works, since the table is not partitioned.</summary>
     public IQueryable<T> Rows(IQuerySession session, string tenantSlug) =>
         session.Query<T>().Where(rowsOf(tenantSlug));

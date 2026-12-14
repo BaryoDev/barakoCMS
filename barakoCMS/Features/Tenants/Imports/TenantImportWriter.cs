@@ -20,10 +20,11 @@ internal enum TenantImportLineResult
 /// <param name="Policy">What this host does with the source's rows.</param>
 /// <param name="EnableWorkflows">Whether workflow definitions and collection syncs keep their exported <c>Enabled</c>.</param>
 /// <param name="JobId">The job that writes, for a row that records where it came from.</param>
+/// <param name="Warnings">The job's counts of things that did not stop it. The writer adds to them, and they commit with the chunk.</param>
 /// <param name="Json">The line as the export wrote it, without its line break. Valid until the call returns.</param>
 internal sealed record TenantImportLine(
     IDocumentSession Session, string Handle, TenantRowSource Source, TenantImportPolicy Policy, bool EnableWorkflows, Guid JobId,
-    ReadOnlyMemory<byte> Json);
+    IDictionary<string, long> Warnings, ReadOnlyMemory<byte> Json);
 
 /// <summary>
 /// Writes the rows of an archive into a claimed handle, one line at a time, inside the chunk's transaction. The runner owns
@@ -40,16 +41,4 @@ internal interface ITenantImportWriter
     bool Available { get; }
 
     ValueTask<TenantImportLineResult> WriteAsync(TenantImportLine line, CancellationToken ct);
-}
-
-/// <summary>
-/// The writer a production host has until a row writer exists. It is not available, so nothing can start an import,
-/// and a job that exists anyway is stopped before it writes a row.
-/// </summary>
-internal sealed class UnavailableTenantImportWriter : ITenantImportWriter
-{
-    public bool Available => false;
-
-    public ValueTask<TenantImportLineResult> WriteAsync(TenantImportLine line, CancellationToken ct) =>
-        throw new TenantImportStopException(TenantImportMessages.NotAvailable);
 }

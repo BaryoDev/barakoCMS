@@ -1,0 +1,356 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using barakoCMS.Features.Config.Packages;
+using barakoCMS.Features.Config.TestCases;
+using barakoCMS.Features.Screens;
+using barakoCMS.Features.Tenants.Imports;
+using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Features.Workflows;
+using barakoCMS.Infrastructure.Caching.Purge;
+using barakoCMS.Infrastructure.Filters;
+using barakoCMS.Infrastructure.Links;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Numbering;
+using barakoCMS.Models;
+using barakoCMS.Modules;
+using FluentAssertions;
+using Xunit;
+
+namespace BarakoCMS.Tests;
+
+/// <summary>
+/// The rules of the row writer of a tenant import (#897) that need no database: whose row a line is, where a source is written,
+/// which stored number means finished, what shape a line may have, and what the tenant row gives. Built from the same scan of
+/// the host's documents that <c>TenantDocumentInventoryTests</c> reads.
+/// </summary>
+public class TenantImportRowRulesTests
+{
+    private const string HandleA = "rules-a";
+    private const string HandleB = "rules-b";
+
+    private static TenantDocumentInventory Inventory => TenantDocumentInventoryTests.ScannedInventory();
+
+    private static bool Writes(TenantDocumentInventory inventory, TenantRowSource source) =>
+        CoreTenantImportPolicies.Decide(source, inventory.ExportPolicyOf(source)).WritesRows;
+
+    // ---------------------------------------------------------------- whose row a line is
+
+    private static object NewRow(Type type) =>
+        type.GetConstructor(Type.EmptyTypes) is not null ? Activator.CreateInstance(type)! : RuntimeHelpers.GetUninitializedObject(type);
+
+    /// <summary>Sets a string member the row's type declares, through its setter or, for a read only one, its backing field.</summary>
+    private static void Set(object row, Type type, string name, string value)
+    {
+        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        if (type.GetProperty(name, all) is not { PropertyType: var t } property || t != typeof(string))
+        {
+            return;
+        }
+
+        if (property.SetMethod is not null)
+        {
+            property.SetValue(row, value);
+        }
+        else
+        {
+            type.GetField($"<{name}>k__BackingField", all)?.SetValue(row, value);
+        }
+    }
+
+    /// <summary>A row of <paramref name="slug"/> for a source keyed by a slug: the members the source's filter reads set to a value of the handle.</summary>
+    private static object? RowOf(TenantRowSource source, string slug)
+    {
+        var members = source.KeyedBy.Split(", ", StringSplitOptions.RemoveEmptyEntries);
+        string[] candidates = [slug, TenantScopes.TenantIdFor(slug), IdempotencyKeyScope.TenantPrefix(slug) + "key"];
+        foreach (var candidate in candidates)
+        {
+            var row = NewRow(source.DocumentType!);
+            foreach (var name in members)
+            {
+                Set(row, source.DocumentType!, name, candidate);
+            }
+
+            if (source.DerivedIdOf(slug) is { } derived)
+            {
+                source.DocumentType!.GetProperty("Id")!.SetValue(row, derived);
+            }
+
+            if (source.IsRowOf(row, slug))
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    [Fact]
+    public void IsRowOf_is_true_only_for_the_handle_of_the_row_for_every_slug_source()
+    {
+        var slugSources = Inventory.Sources.Where(s => s.Key == TenantKey.Slug && s.DocumentType is not null).ToList();
+
+        slugSources.Should().NotBeEmpty();
+        slugSources.Select(s => s.DocumentType).Should().Contain([typeof(Role), typeof(Tenant), typeof(TenantSettings), typeof(EmailSettings), typeof(CdnPurgeSettings)]);
+        foreach (var source in slugSources)
+        {
+            var ofA = RowOf(source, HandleA);
+            var ofB = RowOf(source, HandleB);
+
+            ofA.Should().NotBeNull($"{source.Name} has to be evaluable: a row of a handle that its own filter does not accept is a source an import cannot check");
+            ofB.Should().NotBeNull(source.Name);
+            source.IsRowOf(ofA!, HandleA).Should().BeTrue(source.Name);
+            source.IsRowOf(ofA!, HandleB).Should().BeFalse($"{source.Name}: a row of handle A is not a row of handle B");
+            source.IsRowOf(ofB!, HandleA).Should().BeFalse(source.Name);
+        }
+    }
+
+    [Fact]
+    public void A_row_with_the_right_slug_and_another_handles_derived_id_is_not_a_row_of_the_handle()
+    {
+        var derived = Inventory.Sources.Where(s => s.Key == TenantKey.Slug && s.DerivedIdOf(HandleA) is not null).ToList();
+
+        derived.Select(s => s.DocumentType).Should().BeEquivalentTo([typeof(TenantSettings), typeof(EmailSettings), typeof(CdnPurgeSettings)]);
+        foreach (var source in derived)
+        {
+            var row = RowOf(source, HandleA)!;
+            source.IsRowOf(row, HandleA).Should().BeTrue(source.Name);
+
+            source.DocumentType!.GetProperty("Id")!.SetValue(row, source.DerivedIdOf(HandleB));
+
+            source.IsRowOf(row, HandleA).Should().BeFalse($"{source.Name}: the slug is right and the id is the one of handle B");
+        }
+    }
+
+    [Fact]
+    public void A_role_with_no_tenant_slug_is_not_a_row_of_any_handle()
+    {
+        var roles = Inventory.Sources.Single(s => s.DocumentType == typeof(Role));
+
+        roles.IsRowOf(new Role { Id = Guid.NewGuid(), Name = "platform", TenantSlug = null }, HandleA).Should().BeFalse("a platform role has no tenant");
+        roles.IsRowOf(new Role { Id = Guid.NewGuid(), Name = "own", TenantSlug = HandleA }, HandleA).Should().BeTrue();
+        roles.IsRowOf(new UrlRedirect(), HandleA).Should().BeFalse("a row of another type is no row of the source");
+    }
+
+    [Fact]
+    public void A_conjoined_source_takes_a_row_of_its_type_and_a_table_that_is_no_document_cannot_be_asked()
+    {
+        var inventory = Inventory;
+        var redirects = inventory.Sources.Single(s => s.DocumentType == typeof(UrlRedirect));
+        var counters = inventory.Sources.Single(s => s.Name == NumberCounterTable.Name);
+
+        redirects.IsRowOf(new UrlRedirect(), HandleA).Should().BeTrue("the partition of the session is the tenant");
+        redirects.IsRowOf(new Role(), HandleA).Should().BeFalse();
+        var asked = () => counters.IsRowOf(new object(), HandleA);
+        asked.Should().Throw<NotSupportedException>();
+    }
+
+    // ---------------------------------------------------------------- the order
+
+    private static readonly Type[] Middle =
+    [
+        typeof(Content), typeof(FieldChange), typeof(UrlRedirect), typeof(ExternalNumberUse), typeof(ModuleSeededType), typeof(BlockBinding),
+        typeof(BlockPreset), typeof(BlockSchema), typeof(ScreenDefinition), typeof(CollectionSync), typeof(QueryDefinition),
+        typeof(RequestDefinition), typeof(TenantPackage), typeof(TenantPackageFile), typeof(ConfigTestCase), typeof(WorkflowDefinition),
+        typeof(WorkflowRun), typeof(WorkflowExecutionLog), typeof(Connector),
+    ];
+
+    private static readonly Type[] First =
+    [
+        typeof(ContentTypeDefinition), typeof(ContentTypeSourcingPolicy), typeof(LocaleSettings), typeof(Role), typeof(UserGroup), typeof(TenantSettings),
+    ];
+
+    [Fact]
+    public void Every_core_source_an_import_writes_has_a_place_in_the_order_and_the_order_is_the_one_pinned_here()
+    {
+        var inventory = Inventory;
+        var written = inventory.Sources.Where(s => CoreTenantImportPolicies.IsCore(s) && Writes(inventory, s)).Select(s => s.Name).ToList();
+        var expected = First.Select(t => t.FullName!)
+            .Concat(Middle.Select(t => t.FullName!).Order(StringComparer.Ordinal))
+            .Concat([typeof(EmailSettings).FullName!, typeof(CdnPurgeSettings).FullName!, typeof(Tenant).FullName!, NumberCounterTable.Name])
+            .ToList();
+
+        written.Should().NotBeEmpty();
+        written.Order(StringComparer.Ordinal).Should().Equal(expected.Order(StringComparer.Ordinal),
+            "a core source that is written and has no place here has to be given one: name it in TenantImportOrder or in the pinned list of this test");
+        TenantImportOrder.Sort(written.Reverse<string>()).Should().Equal(expected);
+        TenantImportOrder.Sort(written).Should().Equal(expected, "the order does not depend on the order the sources are given in");
+    }
+
+    [Fact]
+    public void Every_name_the_order_places_names_a_source_of_this_host()
+    {
+        var names = Inventory.Sources.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+
+        TenantImportOrder.Named.Should().NotBeEmpty();
+        TenantImportOrder.Named.Should().OnlyContain(n => names.Contains(n), "a name that is no source is a typo, and the source it meant is written by name in the middle");
+    }
+
+    [Fact]
+    public void A_module_source_is_written_between_the_definitions_and_the_settings_by_name()
+    {
+        var order = TenantImportOrder.Sort(
+            [NumberCounterTable.Name, typeof(Tenant).FullName!, "BarakoCMS.Zed.Doc", typeof(CdnPurgeSettings).FullName!, "BarakoCMS.Alpha.Doc", typeof(Role).FullName!]);
+
+        order.Should().Equal(typeof(Role).FullName, "BarakoCMS.Alpha.Doc", "BarakoCMS.Zed.Doc", typeof(CdnPurgeSettings).FullName, typeof(Tenant).FullName, NumberCounterTable.Name);
+    }
+
+    // ---------------------------------------------------------------- finished
+
+    [Fact]
+    public void The_stored_numbers_of_the_finished_states_are_the_numbers_of_their_enums()
+    {
+        CoreTenantImportPolicies.WorkflowRunFinished.Should().Equal(
+            new[] { RunStatus.Succeeded, RunStatus.Failed, RunStatus.PartiallyFailed, RunStatus.Cancelled }.Select(s => (long)s));
+        CoreTenantImportPolicies.FieldChangeFinished.Should().Equal(
+            Enum.GetValues<FieldChangeState>().Where(s => s != FieldChangeState.Running).Select(s => (long)s));
+        CoreTenantImportPolicies.ImportJobFinished.Should().Equal(
+            new[] { BarakoCMS.Import.ImportJobState.Completed, BarakoCMS.Import.ImportJobState.Failed, BarakoCMS.Import.ImportJobState.Stopped }.Select(s => (long)s));
+
+        foreach (var (type, name) in new[] { (typeof(WorkflowRun), typeof(WorkflowRun).FullName!), (typeof(FieldChange), typeof(FieldChange).FullName!), (typeof(BarakoCMS.Import.ImportJob), CoreTenantImportPolicies.ImportJobSource) })
+        {
+            var finished = CoreTenantImportPolicies.Decisions[name].Finished;
+            finished.Should().NotBeNull(name);
+            type.GetProperty(finished!.Member)!.PropertyType.IsEnum.Should().BeTrue($"{name}.{finished.Member} is stored as the number of an enum");
+        }
+    }
+
+    [Fact]
+    public void A_workflow_definition_and_a_collection_sync_have_an_adjustment_and_nothing_else_does()
+    {
+        var adjusted = CoreTenantImportPolicies.Decisions.Where(d => d.Value.Adjust is not null).Select(d => d.Key).Order(StringComparer.Ordinal);
+
+        adjusted.Should().Equal(new[] { typeof(WorkflowDefinition).FullName!, typeof(CollectionSync).FullName! }.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void The_adjustment_switches_off_unless_the_request_keeps_enabled_and_always_arms_the_schedule_at_the_time_of_the_write()
+    {
+        var now = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        var definition = CoreTenantImportPolicies.Decisions[typeof(WorkflowDefinition).FullName!].Adjust!;
+        var sync = CoreTenantImportPolicies.Decisions[typeof(CollectionSync).FullName!].Adjust!;
+
+        var off = new WorkflowDefinition { Enabled = true, ScheduleArmedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) };
+        definition(off, new TenantImportAdjust(now, false));
+        var kept = new WorkflowDefinition { Enabled = true };
+        definition(kept, new TenantImportAdjust(now, true));
+        var keptOff = new WorkflowDefinition { Enabled = false };
+        definition(keptOff, new TenantImportAdjust(now, true));
+        var syncOff = new CollectionSync { Enabled = true };
+        sync(syncOff, new TenantImportAdjust(now, false));
+        var syncKept = new CollectionSync { Enabled = true };
+        sync(syncKept, new TenantImportAdjust(now, true));
+
+        off.Enabled.Should().BeFalse();
+        kept.Enabled.Should().BeTrue();
+        keptOff.Enabled.Should().BeFalse("a workflow that was off stays off");
+        new[] { off, kept, keptOff }.Should().OnlyContain(d => d.ScheduleArmedAt == now.UtcDateTime);
+        syncOff.Enabled.Should().BeFalse();
+        syncKept.Enabled.Should().BeTrue();
+    }
+
+    // ---------------------------------------------------------------- shape
+
+    private static void Check(string json) => TenantImportRowShape.Check(Encoding.UTF8.GetBytes(json));
+
+    [Theory]
+    [InlineData("[1,2]")]
+    [InlineData("\"text\"")]
+    [InlineData("12")]
+    [InlineData("null")]
+    [InlineData("")]
+    [InlineData("{\"a\":1} {\"b\":2}")]
+    [InlineData("{\"a\":1")]
+    [InlineData("{\"$type\":\"System.Object\"}")]
+    [InlineData("{\"\\u0024type\":\"System.Object\"}")]
+    [InlineData("{\"$ref\":\"1\"}")]
+    public void A_line_that_is_not_one_plain_object_is_refused_with_the_fixed_sentence(string line)
+    {
+        var refused = () => Check(line);
+
+        refused.Should().Throw<TenantImportStopException>().WithMessage(TenantImportMessages.BadRow);
+    }
+
+    [Fact]
+    public void A_line_nested_past_the_depth_limit_is_refused_and_one_at_the_limit_is_not()
+    {
+        string Nested(int depth) => "{\"a\":" + string.Concat(Enumerable.Repeat("[", depth - 1)) + string.Concat(Enumerable.Repeat("]", depth - 1)) + "}";
+
+        var atLimit = () => Check(Nested(TenantImportLimits.MaxRowDepth));
+        var past = () => Check(Nested(TenantImportLimits.MaxRowDepth + 1));
+
+        atLimit.Should().NotThrow();
+        past.Should().Throw<TenantImportStopException>().WithMessage(TenantImportMessages.BadRow);
+    }
+
+    [Fact]
+    public void A_dollar_name_below_the_top_level_is_data_and_not_a_type_marker()
+    {
+        var accepted = () => Check("{\"Data\":{\"$type\":\"a user key\"}}");
+
+        accepted.Should().NotThrow();
+    }
+
+    // ---------------------------------------------------------------- the tenant row
+
+#pragma warning disable CS0618 // Branding is obsolete, and an import still carries it
+    [Fact]
+    public void The_tenant_row_gives_a_cleaned_name_and_at_most_twenty_cleaned_branding_entries()
+    {
+        var archived = new Tenant { Name = "  Acme\u0007 \u200BClub " + new string('x', 400), Branding = [] };
+        for (var i = 0; i < 25; i++)
+        {
+            archived.Branding[$"key{i:D2}"] = $"value\u0007{i}";
+        }
+
+        archived.Branding["  "] = "blank key";
+        archived.Branding["k\u0001"] = "control";
+        var claimed = new Tenant { Name = "claimed" };
+        var warnings = new Dictionary<string, long>();
+
+        TenantImportTenantRow.Apply(archived, claimed, warnings);
+
+        claimed.Name.Should().StartWith("Acme Club xxx");
+        claimed.Name.Length.Should().BeLessThanOrEqualTo(TenantImportLimits.MaxText);
+        claimed.Name.Should().NotContain("\u0007").And.NotContain("\u200B");
+        claimed.Branding.Should().HaveCount(TenantImportLimits.MaxBrandingEntries);
+        claimed.Branding.Values.Should().OnlyContain(v => !v.Contains('\u0007'));
+        warnings.Should().ContainKey(TenantImportTenantRow.BrandingDropped);
+        warnings[TenantImportTenantRow.BrandingDropped].Should().Be(27 - TenantImportLimits.MaxBrandingEntries);
+        warnings.Should().NotContainKey(TenantImportTenantRow.NameDropped);
+    }
+
+    [Fact]
+    public void A_name_that_is_blank_once_cleaned_is_dropped_and_counted_and_the_claimed_name_stays()
+    {
+        var claimed = new Tenant { Name = "claimed" };
+        var warnings = new Dictionary<string, long>();
+
+        TenantImportTenantRow.Apply(new Tenant { Name = " \u0007\u200B  " }, claimed, warnings);
+
+        claimed.Name.Should().Be("claimed");
+        warnings.Should().Equal(new Dictionary<string, long> { [TenantImportTenantRow.NameDropped] = 1 });
+        claimed.Branding.Should().BeEmpty();
+    }
+#pragma warning restore CS0618
+
+    // ---------------------------------------------------------------- counters
+
+    [Fact]
+    public void The_counter_statement_is_fixed_text_that_keeps_the_higher_value_with_a_parameter_for_every_value()
+    {
+        var sql = TenantImportCounters.Sql("public");
+
+        sql.Count(c => c == '?').Should().Be(4, "tenant, series, period and value are parameters, and nothing of the file is in the text");
+        sql.Should().Contain("insert into public.barako_number_counters").And.Contain("greatest(c.last_value, excluded.last_value)");
+        TenantImportCounters.Sql("public").Should().Be(sql);
+    }
+
+    [Fact]
+    public void The_limits_an_import_adds_are_the_smallest_values_that_hold_what_a_host_writes()
+    {
+        TenantImportLimits.MaxRowDepth.Should().Be(64);
+        TenantImportLimits.MaxBrandingEntries.Should().Be(20);
+        TenantImportLimits.MaxCounterText.Should().Be(200);
+    }
+}

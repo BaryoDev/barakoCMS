@@ -157,8 +157,10 @@ internal sealed class TenantImportService(
         };
 
         // The sources are fixed here, in an order that does not depend on the archive, so a part list is the same on every run.
-        foreach (var write in planned.Plan.WillImport.OrderBy(s => s.Source, StringComparer.Ordinal))
+        var byName = planned.Plan.WillImport.ToDictionary(s => s.Source, StringComparer.Ordinal);
+        foreach (var name in TenantImportOrder.Sort(byName.Keys))
         {
+            var write = byName[name];
             var source = manifest.Sources.First(s => s.Name == write.Source);
             job.Sources.Add(new TenantImportSourceProgress
             {

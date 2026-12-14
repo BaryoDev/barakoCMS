@@ -31,6 +31,18 @@ internal static class CoreTenantImportPolicies
     /// <summary>The name of the import module's job document, which the core cannot name as a type.</summary>
     internal const string ImportJobSource = "BarakoCMS.Import.ImportJob";
 
+    /// <summary>The name of the Files module's record of a file, which the core cannot name as a type.</summary>
+    internal const string StoredFileSource = "BarakoCMS.Files.StoredFile";
+
+    /// <summary>The stored numbers of <c>ImportJobState</c> Completed, Failed and Stopped. A test pins them against the enum.</summary>
+    internal static readonly long[] ImportJobFinished = [2, 3, 4];
+
+    /// <summary>The stored numbers of <c>RunStatus</c> Succeeded, Failed, PartiallyFailed and Cancelled. A test pins them against the enum.</summary>
+    internal static readonly long[] WorkflowRunFinished = [2, 3, 4, 5];
+
+    /// <summary>The stored numbers of <c>FieldChangeState</c> Completed, Abandoned and CompletedWithSkips, which is every state but Running. A test pins them against the enum.</summary>
+    internal static readonly long[] FieldChangeFinished = [1, 2, 3];
+
     public static IReadOnlyDictionary<string, TenantImportPolicy> Decisions { get; } = Build();
 
     private static Dictionary<string, TenantImportPolicy> Build()
@@ -41,7 +53,11 @@ internal static class CoreTenantImportPolicies
         AddAccess(table);
         AddSettings(table);
         table[NumberCounterTable.Name] = TenantImportPolicy.Import();
-        table[ImportJobSource] = TenantImportPolicy.OnlyWhenFinished("a job that is still running describes work that is not running here");
+        table[ImportJobSource] = TenantImportPolicy.OnlyWhenFinished(
+            "a job that is still running describes work that is not running here", "State", ImportJobFinished);
+
+        // The file bytes are not in an archive yet, so a record of a file would point at nothing. Slice 3 makes it an Import.
+        table[StoredFileSource] = TenantImportPolicy.Skip(NotYet);
         return table;
     }
 
@@ -53,7 +69,8 @@ internal static class CoreTenantImportPolicies
         Add<Models.Content>(table);
         Add<ContentTypeDefinition>(table);
         Add<ContentTypeSourcingPolicy>(table);
-        Add<FieldChange>(table, TenantImportPolicy.OnlyWhenFinished("a running change blocks entry writes to its type and has no queue record here to finish it"));
+        Add<FieldChange>(table, TenantImportPolicy.OnlyWhenFinished(
+            "a running change blocks entry writes to its type and has no queue record here to finish it", nameof(FieldChange.State), FieldChangeFinished));
         Add<LocaleSettings>(table);
         Add<UrlRedirect>(table);
         Add<ExternalNumberUse>(table);
@@ -62,7 +79,11 @@ internal static class CoreTenantImportPolicies
         Add<BlockPreset>(table);
         Add<BlockSchema>(table);
         Add<ScreenDefinition>(table);
-        Add<CollectionSync>(table);
+        Add<CollectionSync>(table, TenantImportPolicy.Import((row, adjust) =>
+        {
+            var sync = (CollectionSync)row;
+            sync.Enabled = adjust.EnableWorkflows && sync.Enabled;
+        }));
         Add<QueryDefinition>(table);
         Add<RequestDefinition>(table);
         Add<TenantPackage>(table);
@@ -72,8 +93,15 @@ internal static class CoreTenantImportPolicies
 
     private static void AddAutomation(Dictionary<string, TenantImportPolicy> table)
     {
-        Add<WorkflowDefinition>(table);
-        Add<WorkflowRun>(table, TenantImportPolicy.OnlyWhenFinished("a run that is still going describes work that is not running here"));
+        Add<WorkflowDefinition>(table, TenantImportPolicy.Import((row, adjust) =>
+        {
+            // Due times count from the import, so the first tick does not run what the source missed.
+            var definition = (WorkflowDefinition)row;
+            definition.Enabled = adjust.EnableWorkflows && definition.Enabled;
+            definition.ScheduleArmedAt = adjust.Now.UtcDateTime;
+        }));
+        Add<WorkflowRun>(table, TenantImportPolicy.OnlyWhenFinished(
+            "a run that is still going describes work that is not running here", nameof(WorkflowRun.Status), WorkflowRunFinished));
         Add<WorkflowExecutionLog>(table);
         Add<Connector>(table);
     }

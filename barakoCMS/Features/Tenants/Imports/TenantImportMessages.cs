@@ -23,6 +23,10 @@ internal static class TenantImportMessages
     public const string Conflict = "The import job was changed by something else, so it was stopped.";
     public const string DuplicateRow = "A row of the archive repeats an id or a unique value that is already in the handle.";
     public const string BadRow = "A row of the archive could not be read or written by this host.";
+    public const string OtherTenantRow = "A row of the archive belongs to another handle.";
+    public const string BadRowId = "A row of the archive has an id its source does not allow.";
+    public const string BadCounter = "A counter row of the archive is not valid.";
+    public const string UnknownRowType = "A row of the archive is of a type this host does not write.";
     public const string Cancelled = "The import was cancelled.";
 
     /// <summary>What the start and check routes answer with no folder set. One sentence, so the two cannot differ.</summary>
