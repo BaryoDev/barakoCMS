@@ -183,6 +183,20 @@ public class ConfigTestModuleKindsTests
     }
 
     [Fact]
+    public void A_credential_in_quotes_is_masked_when_the_text_was_cut_directly_after_a_backslash()
+    {
+        const string start = "session=\"a;hunter2;";
+        var limit = ConfigTestText.HeadLimit(300);
+        var text = start + new string('b', limit - start.Length - 1) + "\\" + new string('c', 3000) + "\"";
+
+        var cleaned = ConfigTestText.Clean(text, 300)!;
+
+        text[limit - 1].Should().Be('\\', "the cut is directly after the backslash");
+        cleaned.Should().NotContain("hunter2");
+        cleaned.Should().EndWith("...");
+    }
+
+    [Fact]
     public void A_url_with_a_password_that_is_cut_in_half_where_the_text_was_cut_is_not_shown_after_a_long_token_shrank_the_text()
     {
         // Twelve tokens of 640 characters are masked to ten each, so the text left is short and the cut is inside what is returned.

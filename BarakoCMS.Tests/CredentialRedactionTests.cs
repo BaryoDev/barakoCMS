@@ -30,6 +30,27 @@ public class CredentialRedactionTests
         redacted.Should().Contain(CredentialRedaction.Mask);
     }
 
+    [Theory]
+    [InlineData("session=\"abc;hunter2;more\\", "hunter2")]
+    [InlineData("session=\"abc;hunter2;\\\nmore;hunter3", "hunter3")]
+    [InlineData("session=\"abc;hunter2;\\\r\nmore;hunter3\\", "hunter3")]
+    public void A_quote_that_is_never_closed_runs_to_the_end_when_it_holds_a_backslash_at_the_end_or_before_a_newline(string message, string secret)
+    {
+        var redacted = CredentialRedaction.RedactCredentials(message);
+
+        redacted.Should().NotContain("hunter2").And.NotContain(secret);
+        redacted.Should().Contain(CredentialRedaction.Mask);
+    }
+
+    [Fact]
+    public void A_backslash_before_a_newline_inside_a_closed_quote_does_not_end_the_quote()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("session=\"abc;hunter2\\\nmore\";tail");
+
+        redacted.Should().NotContain("hunter2").And.NotContain("abc").And.NotContain("more");
+        redacted.Should().EndWith(";tail");
+    }
+
     [Fact]
     public void A_quote_that_is_closed_still_ends_at_its_quote_and_the_text_after_it_is_kept()
     {
