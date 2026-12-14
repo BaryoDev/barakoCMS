@@ -399,6 +399,7 @@ public class TenantImportWriteTests : IAsyncLifetime
         if (sourceName == typeof(WorkflowRun).FullName)
         {
             o.Remove("UpdatedAt");
+            o.Remove("Imported");
         }
 
         if (sourceName == typeof(WorkflowDefinition).FullName)
@@ -555,7 +556,7 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_finished_run_is_written_with_no_user_to_act_as_so_a_retry_acts_as_nobody()
+    public async Task A_finished_run_is_written_with_no_user_to_act_as_and_marked_imported()
     {
         var source = Guid.NewGuid();
         WorkflowRun Run(RunStatus status)
@@ -577,6 +578,7 @@ public class TenantImportWriteTests : IAsyncLifetime
         runs.Should().HaveCount(3);
         runs.Should().OnlyContain(r => r.RunAsUserId == null, "the runner builds the identity of every attempt, a retry included, from RunAsUserId");
         runs.Should().OnlyContain(r => r.RunAsContentTypes == null);
+        runs.Should().OnlyContain(r => r.Imported, "a run with no user reads as nobody and judges no rights, so the runner and the retry route refuse an imported run");
     }
 
     [Fact]

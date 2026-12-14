@@ -386,6 +386,53 @@ public class ScheduledRunIdentityTests(IntegrationTestFixture factory)
         students.Should().OnlyContain(c => !c.Data.ContainsKey("Seen"));
     }
 
+    [Fact]
+    public async Task An_imported_failed_run_is_not_retried_by_the_route_or_run_by_the_runner_and_writes_nothing()
+    {
+        var harness = new WorkflowStopHarness(factory);
+        var admin = await harness.AdminAsync();
+        var workflowId = await harness.StoreWorkflowAsync(w => w.Actions =
+            [new WorkflowAction { Type = "UpdateField", Parameters = new() { ["Field"] = "data.Seen", ["Value"] = "yes" } }]);
+        var contentId = await harness.StoreContentAsync();
+
+        WorkflowActionAttempt Step(AttemptStatus status) => new()
+        {
+            ActionType = "UpdateField", Parameters = new() { ["Field"] = "data.Seen", ["Value"] = "yes" }, Status = status,
+            Attempts = status == AttemptStatus.Failed ? 1 : 0, Retryable = true, CompletedAt = status == AttemptStatus.Failed ? DateTimeOffset.UtcNow : null,
+            Error = status == AttemptStatus.Failed ? "failed at the source" : null,
+        };
+
+        try
+        {
+            await harness.WithHostedRunnerPausedAsync(async () =>
+            {
+                // A run that failed at the source and has no user to act as, as an import writes it.
+                var failed = await harness.SeedRunAsync(workflowId, contentId, [Step(AttemptStatus.Failed)], shape: r => r.Imported = true);
+                var retry = await admin.PostAsync($"/api/workflow-runs/{failed.Id}/actions/0/retry", null, Ct);
+
+                retry.StatusCode.Should().Be(HttpStatusCode.Conflict);
+                (await retry.Content.ReadAsStringAsync(Ct)).Should().Contain(ScheduledRunIdentity.ImportedRunRefusal);
+                (await harness.LoadRunAsync(failed.Id)).Actions[0].Status.Should().Be(AttemptStatus.Failed, "nothing was queued");
+
+                // Whatever queues an attempt of it (an older retry, a stored row) still meets the runner, which refuses it before the step is built.
+                var queued = await harness.SeedRunAsync(workflowId, contentId, [Step(AttemptStatus.Pending)], shape: r => r.Imported = true);
+                await harness.DrainAsync(queued.Id);
+
+                var after = await harness.LoadRunAsync(queued.Id);
+                after.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+                after.Actions[0].Error.Should().Be(ScheduledRunIdentity.ImportedRunRefusal);
+                after.Actions[0].Retryable.Should().BeFalse();
+            });
+
+            await using var read = harness.Store.QuerySession();
+            (await read.LoadAsync<Content>(contentId, Ct))!.Data.Should().NotContainKey("Seen", "an imported run writes nothing, as the source user or as the system");
+        }
+        finally
+        {
+            await harness.RemoveSeededAsync();
+        }
+    }
+
     private async Task<(string Slug, Guid User)> MemberAsync(MembershipStatus? membership, TenantStatus tenant = TenantStatus.Active)
     {
         var slug = QueryKit.Tenant();

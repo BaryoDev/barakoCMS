@@ -388,7 +388,9 @@ The writer refuses a row that reaches past the handle, whatever the plan says. A
 it.", and the chunk commits nothing) when it is flagged platform, has a built in id or name, carries a platform
 capability or the wildcard. A role is never cleared and written instead. A group is refused when it names SuperAdmin or
 a role that carries a platform capability. A workflow definition is written with no last saver, so its scheduled runs
-act as nobody. A property the export drops (a mail key, a CDN token, the protected values of the settings) is dropped
+act as nobody (as a definition written by a config file does). A finished workflow run is written with no user to act as and
+marked `Imported`, and a run marked so is never attempted again: the retry route answers 409, and the runner fails any attempt of it
+with a fixed sentence before the step is built, because a run with no user reads as nobody and judges no rights. A property the export drops (a mail key, a CDN token, the protected values of the settings) is dropped
 again from a file that carries it, and the job counts them under `secretFieldsBlanked`. A tenant setting value goes through the rules of `PUT /api/tenant-settings` (an email address of one mailbox, an https URL, at most 2048 characters): a value that breaks one fails the job with "A tenant setting in the archive is not a value this host accepts." and no value text. A value of a key no enabled module declares for a tenant is left out and counted under `settingsValuesDropped`.
 
 The answer holds `format`, `formatVersion`, `archiveCoreVersion`, `hostCoreVersion`, the tenant's handle,

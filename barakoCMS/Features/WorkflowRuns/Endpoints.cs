@@ -919,7 +919,8 @@ internal sealed class RetryAttemptEndpoint(
     /// is refused because going forward again would redo what the rollback is undoing.
     /// </remarks>
     private static string? Refusal(WorkflowRun run, WorkflowActionAttempt attempt) =>
-        run.CancelledAt is not null ? "That run was cancelled, and a cancelled run is not started again."
+        run.Imported ? barakoCMS.Features.Workflows.ScheduledRunIdentity.ImportedRunRefusal
+        : run.CancelledAt is not null ? "That run was cancelled, and a cancelled run is not started again."
         : attempt.Status == AttemptStatus.Succeeded ? "That action already succeeded. Retrying it would send it a second time."
         : attempt.Status == AttemptStatus.Parked
             ? "That action is waiting. It resumes when what it waits for happens or its deadline passes. Cancel the run to end the wait."

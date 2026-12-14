@@ -238,6 +238,7 @@ public class TenantImportRowRulesTests
 
         run.RunAsUserId.Should().BeNull();
         run.RunAsContentTypes.Should().BeNull();
+        run.Imported.Should().BeTrue("no user reads as nobody, which judges no rights");
         run.StartedBy.Should().NotBeNull("who started a run is shown and judges nothing");
     }
 
