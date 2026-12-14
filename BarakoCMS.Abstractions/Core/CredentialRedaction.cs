@@ -17,7 +17,8 @@ namespace barakoCMS.Core;
 /// <item>JSON web tokens, and the value after <c>Bearer</c> or <c>Basic</c>.</item>
 /// <item>Every query string value, and the user and password in a URL.</item>
 /// <item>The value after a key named like a credential (password, secret, token, api key, access
-/// key, private key, auth (but not unauthorized), session, cookie, signature, otp).</item>
+/// key, private key, auth (but not unauthorized), session, cookie, signature, otp). A quoted string, an
+/// array or a cookie header goes whole; <see cref="CredentialPairRule"/> has the rules.</item>
 /// <item>Email addresses, and any unbroken run of 32 or more letters, digits, <c>-</c> or <c>_</c>
 /// holding at least one letter and one digit.</item>
 /// </list>
@@ -36,11 +37,6 @@ public static class CredentialRedaction
         @"(?:[\w-]*(?:password|passwd|pwd|secret|token|api[_\s-]?key|access[_\s-]?key|private[_\s-]?key|authorization|session|cookie|signature|otp)[\w-]*"
         + @"|[\w-]*(?<!un)auth[\w-]*)";
 
-    // A value: a double-quoted string with escapes, an escaped-JSON string, a single-quoted string,
-    // or bare text up to a delimiter. An already-masked value is left alone.
-    private const string Value =
-        @"(?!\[redacted\])(?:""(?:[^""\\]|\\.)*""|\\""(?:[^\\]|\\(?!""))*\\""|'[^']*'|[^,;&}\]\r\n]+)";
-
     private static readonly Regex Jwt = new(
         @"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*", Options, Timeout);
 
@@ -50,10 +46,12 @@ public static class CredentialRedaction
     private static readonly Regex UrlUserInfo = new(
         @"(://)[^/\s:@]+(:[^/\s@]*)?@", Options, Timeout);
 
+    // The mask is one unit of a query value, so a value that is only the mask is left as it is and one that holds
+    // it goes whole.
     private static readonly Regex QueryValue = new(
-        @"([?&][^=&#\s""'<>]+=)[^&#\s""'<>\]]*", Options, Timeout);
+        @"([?&][^=&#\s""'<>]+=)((?:\[redacted\]|[^&#\s""'<>\]])*)", Options, Timeout);
 
-    private static readonly Regex CredentialPair = Pair(CredentialNames);
+    private static readonly CredentialPairRule CredentialPairs = PairRule(CredentialNames);
 
     private static readonly Regex Email = new(
         @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Options, Timeout);
@@ -130,7 +128,7 @@ public static class CredentialRedaction
             return Jwt.IsMatch(value)
                 || AuthScheme.IsMatch(value)
                 || UrlUserInfo.IsMatch(value)
-                || CredentialPair.IsMatch(value)
+                || CredentialPairs.HasKey(value)
                 || OpaqueRun.IsMatch(value);
         }
         catch (RegexMatchTimeoutException)
@@ -144,8 +142,15 @@ public static class CredentialRedaction
         RedactIdentifiers(RedactCredentials(text));
 
     /// <summary>Applies the rules for tokens, URLs and credential-named values.</summary>
-    public static string? RedactCredentials(string? text)
+    public static string? RedactCredentials(string? text) => RedactCredentials(text, CredentialPairs);
+
+    /// <summary>
+    /// Applies the rules for tokens, URLs and the values after the keys <paramref name="pairs"/> knows, which are
+    /// the credential names and any a caller added with <see cref="PairRuleFor"/>.
+    /// </summary>
+    public static string? RedactCredentials(string? text, CredentialPairRule pairs)
     {
+        ArgumentNullException.ThrowIfNull(pairs);
         if (string.IsNullOrEmpty(text))
         {
             return text;
@@ -153,12 +158,13 @@ public static class CredentialRedaction
 
         try
         {
-            var s = text;
+            // Pairs first, on the text as it was written: a rule below that rewrote a quote or a backslash would
+            // change where a quoted value ends.
+            var s = pairs.Apply(text);
             s = Jwt.Replace(s, Mask);
             s = AuthScheme.Replace(s, m => $"{m.Groups[1].Value} {Mask}");
             s = UrlUserInfo.Replace(s, m => $"{m.Groups[1].Value}{Mask}@");
-            s = QueryValue.Replace(s, m => m.Groups[1].Value + Mask);
-            return CredentialPair.Replace(s, m => m.Groups[1].Value + Mask);
+            return QueryValue.Replace(s, m => m.Groups[2].Value == Mask ? m.Value : m.Groups[1].Value + Mask);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -186,22 +192,41 @@ public static class CredentialRedaction
     }
 
     /// <summary>
-    /// A rule that masks the value after any of <paramref name="names"/> used as a key, or null when
-    /// there are none. For a caller with names of its own, such as fields a tenant marked Sensitive.
+    /// The rule for credential-named values, with <paramref name="names"/> added as keys too. For a caller with names
+    /// of its own, such as fields a tenant marked Sensitive. Pass it to <see cref="RedactCredentials(string?, CredentialPairRule)"/>.
     /// </summary>
-    public static Regex? PairFor(IEnumerable<string> names)
+    public static CredentialPairRule PairRuleFor(IEnumerable<string> names)
     {
-        var escaped = names
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(Regex.Escape)
-            .ToList();
-
-        return escaped.Count == 0 ? null : Pair($"(?:{string.Join("|", escaped)})");
+        var escaped = Escaped(names);
+        return escaped.Count == 0
+            ? CredentialPairs
+            : PairRule($"(?:{CredentialNames}|{string.Join("|", escaped)})");
     }
 
-    // The key may be quoted, plainly or JSON-escaped, and is followed by : or =.
-    private static Regex Pair(string keys) => new(
-        $@"((?:\\?[""'])?\b{keys}\b(?:\\?[""'])?\s*[:=]\s*){Value}",
-        Options, Timeout);
+    /// <summary>
+    /// A rule that masks everything after the first of <paramref name="names"/> used as a key, or null when there are
+    /// none. Group 1 is the key and its separator.
+    /// </summary>
+    [Obsolete("A regular expression cannot tell where every value ends, so this one masks to the end of the text. Use PairRuleFor. Removal planned for barakoCMS 7.0.")]
+    public static Regex? PairFor(IEnumerable<string> names)
+    {
+        var escaped = Escaped(names);
+        return escaped.Count == 0
+            ? null
+            : new Regex($@"({KeyPattern($"(?:{string.Join("|", escaped)})")})[\s\S]+", Options, Timeout);
+    }
+
+    private static List<string> Escaped(IEnumerable<string> names) => names
+        .Where(n => !string.IsNullOrWhiteSpace(n))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Select(Regex.Escape)
+        .ToList();
+
+    private static CredentialPairRule PairRule(string keys) =>
+        new(new Regex(KeyPattern(keys), Options, Timeout), Timeout);
+
+    // The key may be quoted, plainly or escaped any number of times, and is followed by : or =. The value is not
+    // part of the pattern: CredentialPairRule reads it.
+    private static string KeyPattern(string keys) =>
+        $@"(?:\\*[""'])?\b{keys}\b(?:\\*[""'])?\s*[:=]\s*";
 }

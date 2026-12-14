@@ -17,6 +17,188 @@ public class CredentialRedactionTests
         redacted.Should().Contain(message[..6]);
     }
 
+    /// <summary>Each value the masking let through in review, and what it must come out as.</summary>
+    public static TheoryData<string, string> Leaks => new()
+    {
+        { "cookie: session=\"abc;hunter2\"", "cookie: [redacted]" },
+        { "Cookie: a=1; sid=hunter2", "Cookie: [redacted]" },
+        { "set-cookie: session=hunter2; Path=/", "set-cookie: [redacted]" },
+        { "Set-Cookie: sid=\"a;hunter2\"; HttpOnly", "Set-Cookie: [redacted]" },
+        { "x-api-key: k1 Cookie: a=1; sid=hunter2", "x-api-key: [redacted]" },
+        { "x-api-key: k1 cookie: session=\"abc\nhunter2\"", "x-api-key: [redacted]" },
+        { "session=\"abc;hunter2;more\\", "session=[redacted]" },
+        { "session=\"abc;hunter2\\\nmore\";tail", "session=[redacted];tail" },
+        { "session=\"abc;hunter2;\\\nmore;hunter3", "session=[redacted]" },
+        { "session=\"abc;hunter2;\\\r\nmore;hunter3\\", "session=[redacted]" },
+        { "\"cookie\": \"sid=hunter2\"", "\"cookie\": [redacted]" },
+        { "\\\"cookie\\\":\\\"a=1; sid=hunter2\\\"", "\\\"cookie\\\":[redacted]" },
+        { "'cookie': 'a=1; sid=hunter2'", "'cookie': [redacted]" },
+        { "\"cookie\": \"a=1\"; sid=hunter2", "\"cookie\": [redacted]" },
+        { "{\"cookie\": [\"a=1\", \"sid=hunter2\"], \"x\": 1}", "{\"cookie\": [redacted], \"x\": 1}" },
+        { "\"cookie\": [\"a=1\", \"sid=hunter2", "\"cookie\": [redacted]" },
+        { "{\\\"cookie\\\": [\\\"a=1\\\", \\\"sid=hunter2\\\"], \\\"x\\\": 1}", "{\\\"cookie\\\": [redacted], \\\"x\\\": 1}" },
+        { "\\\"cookie\\\": [\\\"a=1\\\", \\\"sid=hunter2", "\\\"cookie\\\": [redacted]" },
+        { "{\\\\\\\"cookie\\\\\\\": [\\\\\\\"sid=hunter2\\\\\\\"], \\\\\\\"x\\\\\\\": 1}", "{\\\\\\\"cookie\\\\\\\": [redacted], \\\\\\\"x\\\\\\\": 1}" },
+        { "Cookie: sid=\"abc\nhunter2\"; x=1\nAccept: text/html", "Cookie: [redacted]\nAccept: text/html" },
+        { "password=\"abc\nhunter2, more", "password=[redacted]" },
+        { "config {\"password\": \"abc,hunter2,more", "config {\"password\": [redacted]" },
+        { "password='abc;hunter2;more", "password=[redacted]" },
+        { "{\\\"token\\\": \\\"abc;hunter2;more", "{\\\"token\\\": [redacted]" },
+        { "password=\"\"hunter2", "password=[redacted]" },
+        { "password=\"\"hunter2; next", "password=[redacted]; next" },
+        { "Authorization: Bearer [redacted]", "Authorization: [redacted]" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Leaks))]
+    public void A_value_the_masking_once_let_through_is_masked_whole(string text, string expected)
+    {
+        var once = CredentialRedaction.RedactCredentials(text);
+
+        once.Should().Be(expected);
+        CredentialRedaction.RedactCredentials(once).Should().Be(once, "masking twice changes nothing");
+    }
+
+    [Theory]
+    [InlineData("session=\"abc;def\" and then more; text", "session=[redacted] and then more; text")]
+    [InlineData("{\"password\":\"abc\",\"x\":1}", "{\"password\":[redacted],\"x\":1}")]
+    [InlineData("{\\\"token\\\":\\\"a\\\\\\\"b\\\",\\\"x\\\":1}", "{\\\"token\\\":[redacted],\\\"x\\\":1}")]
+    [InlineData("password='it\\'s' then; more", "password=[redacted] then; more")]
+    public void A_quote_that_is_closed_ends_at_its_quote_and_the_text_after_it_is_kept(string text, string expected)
+    {
+        CredentialRedaction.RedactCredentials(text).Should().Be(expected);
+    }
+
+    [Fact]
+    public void A_cookie_header_ends_at_its_line_and_the_lines_around_it_are_kept()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("GET / HTTP/1.1; ok\r\nCookie: a=1; sid=hunter2\r\nAccept: text/html; q=1");
+
+        redacted.Should().Be("GET / HTTP/1.1; ok\r\nCookie: [redacted]\r\nAccept: text/html; q=1");
+    }
+
+    [Theory]
+    [InlineData("Cookie: [redacted]")]
+    [InlineData("password=[redacted] and more")]
+    [InlineData("{\"cookie\": [redacted], \"x\": 1}")]
+    [InlineData("https://x.test/?token=[redacted]&a=[redacted]")]
+    public void Text_that_is_already_masked_is_not_masked_again(string text)
+    {
+        CredentialRedaction.RedactCredentials(text).Should().Be(text);
+    }
+
+    [Fact]
+    public void A_text_with_many_keys_and_quotes_is_read_in_one_pass()
+    {
+        var text = string.Concat(Enumerable.Repeat("token: \"", 2000)) + "hunter2";
+
+        CredentialRedaction.RedactCredentials(text).Should().Be("token: [redacted]");
+    }
+
+    [Fact]
+    public void A_name_a_caller_adds_masks_its_value_by_the_same_rules()
+    {
+        var rule = CredentialRedaction.PairRuleFor(["MobileNumber"]);
+
+        CredentialRedaction.RedactCredentials("{\"MobileNumber\": [\"+63 917\", \"555;0101\"], \"x\": 1}", rule)
+            .Should().Be("{\"MobileNumber\": [redacted], \"x\": 1}");
+        CredentialRedaction.RedactCredentials("MobileNumber=\"0917;5550101", rule)
+            .Should().Be("MobileNumber=[redacted]");
+        CredentialRedaction.RedactCredentials("password=hunter2", rule)
+            .Should().Be("password=[redacted]", "the credential names still count");
+    }
+
+    // Every secret is marked at its start, middle and end, so a piece of one that survives is found too.
+    private static readonly string[] Markers = ["Zq7", "Mm5", "Wk9"];
+
+    // Bare means the secret holds no comma, semicolon, ampersand, closing bracket or line end, so it can be written
+    // unquoted.
+    private static readonly (string Secret, bool Bare)[] Secrets =
+    [
+        ("Zq7hunter2Mm5Wk9", true),
+        ("Zq7 two Mm5 words Wk9", true),
+        ("Zq7=a:b token=Mm5 x Wk9", true),
+        ("Zq7[redacted]Mm5Wk9", true),
+        ("Zq7\"quoted\"Mm5'apos'Wk9", true),
+        ("Zq7\\back\\Mm5slash\\\"Wk9", true),
+        ("Zq7;semi,Mm5&amp}]Wk9", false),
+        ("Zq7\nnew\nMm5line\\\nWk9", false),
+    ];
+
+    private static string Json(string s) =>
+        "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r") + "\"";
+
+    // The inside of a JSON string holding text: JSON written into JSON, one level deeper.
+    private static string Escaped(string text) => Json(text)[1..^1];
+
+    private static string Plain(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    private static string Single(string s) => s.Replace("\\", "\\\\").Replace("'", "\\'");
+
+    private static readonly Func<string, string>[] AnySecret =
+    [
+        s => "{\"password\": " + Json(s) + ", \"x\": 1}",
+        s => "body: " + Escaped("{\"password\": " + Json(s) + ", \"x\": 1}"),
+        s => "body: " + Escaped(Escaped("{\"password\": " + Json(s) + ", \"x\": 1}")),
+        s => "{\"cookie\": [\"a=1\", " + Json(s) + "], \"x\": 1}",
+        s => "body: " + Escaped("{\"cookie\": [\"a=1\", " + Json(s) + "], \"x\": 1}"),
+        s => "body: " + Escaped(Escaped("{\"cookie\": [{\"a\": " + Json(s) + "}], \"x\": 1}")),
+        s => "password=\"" + Plain(s) + "\" and more; tail",
+        s => "password='" + Single(s) + "' and more; tail",
+        s => "{'token': '" + Single(s) + "'}",
+        s => "api key: \"" + Plain(s) + "\" refused",
+        s => "Cookie: a=1; sid=\"" + Plain(s) + "\"; x=1\nAccept: text/html",
+        s => "Set-Cookie: sid=\"" + Plain(s) + "\"; Path=/\nok",
+        s => "\"cookie\": \"a=1\"; sid=\"" + Plain(s) + "\"\nok",
+        s => "password=\"" + Plain(s),
+        s => "session=\"abc;" + Plain(s) + "\\",
+    ];
+
+    private static readonly Func<string, string>[] BareSecret =
+    [
+        s => "password=" + s + "; next",
+        s => "password=\"\"" + s + "; next",
+        s => "Cookie: a=1; sid=" + s + "\nAccept: text/html",
+        s => "set-cookie: session=" + s + "; Path=/",
+        s => "x-auth-token: " + s + ", then",
+    ];
+
+    private static readonly string[] Before = ["", "x-api-key: k1 ", "session=abc; ", "note: ok, auth: x, "];
+
+    [Fact]
+    public void No_part_of_a_secret_survives_in_any_wrapper_or_any_cut_of_one()
+    {
+        var failures = new List<string>();
+        var checkedTexts = 0;
+        foreach (var (secret, bare) in Secrets)
+        {
+            foreach (var wrap in bare ? AnySecret.Concat(BareSecret) : AnySecret)
+            {
+                foreach (var before in Before)
+                {
+                    var text = before + wrap(secret);
+                    for (var cut = 0; cut <= text.Length; cut++)
+                    {
+                        var input = text[..cut];
+                        var output = CredentialRedaction.RedactCredentials(input)!;
+                        checkedTexts++;
+                        if (Markers.Any(output.Contains))
+                        {
+                            failures.Add($"leaked: {input} => {output}");
+                        }
+                        else if (CredentialRedaction.RedactCredentials(output) != output)
+                        {
+                            failures.Add($"masked twice: {input} => {output}");
+                        }
+                    }
+                }
+            }
+        }
+
+        checkedTexts.Should().BeGreaterThan(10_000);
+        failures.Should().BeEmpty();
+    }
+
     [Fact]
     public void Nothing_in_a_message_with_no_credential_changes()
     {
