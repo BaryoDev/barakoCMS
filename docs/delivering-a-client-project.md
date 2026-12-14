@@ -412,8 +412,9 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
 - The key is the case's name across deployments: lowercase letters, digits and hyphens, 1 to 60
   characters. A `ref` has the same shape and names an entry inside the case.
 - `description` is optional plain text, up to 200 characters, with no control or format characters.
-- `when.event` is `save` for now. An event the server does not know is refused, and the answer lists
-  the ones it knows. An entry in `when.entry` that `given` does not give is a new one, and needs `type`. One that `given` gives is
+- `when.event` is `save`, `transition` (`when.entry` names a given entry, `when.transition` the move, and `when.data` the
+  fields it takes) or `schedule` (`when.now` is the moment the schedule workflows are swept as of). An event the server does
+  not know is refused, and the answer lists the ones it knows. An entry in `when.entry` that `given` does not give is a new one, and needs `type`. One that `given` gives is
   updated: `when.data` is laid over its values, and the workflows for an update run, not the ones for a create.
 - A field a case does not have is refused and named, so a typo is not skipped. A case has no field that
   names a user: it acts as the system.
@@ -425,7 +426,9 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
   of `to`, `subject` and `bodyContains` (and of a request's `bodyContains`) is plain text of 1 to 200
   characters on one line, so a fragment that spans lines cannot be matched. A number in `data` has to
   be one the store can write back, so `1e400` is refused, and a blank field name in `data` is refused. `none` lists kinds of message that must not be sent
-  (`emails`, `sms`, `requests`). `skipped` lists module actions the case lets be skipped: a run that skips an
+  (`emails`, `sms`, `requests`), or of outcome that must not be left (`created`, `published`, `builds`). `queries` (a saved
+  query and its row count), `created` (an entry a workflow made), `published` (a stored Publish message) and `builds` (a
+  pending BuildHook build) are the other kinds, described in [Running test cases](config-tests.md). `skipped` lists module actions the case lets be skipped: a run that skips an
   action the case does not list fails the case.
 - A content type, a workflow or a lifecycle state a case names has to exist in the tenant, or for a
   type and a workflow in the same document. The section is checked after the others, so a case may

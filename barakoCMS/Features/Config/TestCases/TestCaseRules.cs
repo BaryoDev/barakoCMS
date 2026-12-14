@@ -21,10 +21,25 @@ internal sealed class TestCaseRules
     private const int MaxSkipped = 50;
 
     /// <summary>The events a case may have. A server that knows more kinds lists them here.</summary>
-    internal static readonly IReadOnlyList<string> Events = ["save"];
+    internal static readonly IReadOnlyList<string> Events = ["save", "transition", "schedule"];
 
-    /// <summary>The kinds of outbound message a case may say were not sent.</summary>
-    internal static readonly IReadOnlyList<string> NoneKinds = ["emails", "sms", "requests"];
+    /// <summary>The kinds of outbound message, and of stored outcome, a case may say there were none of.</summary>
+    internal static readonly IReadOnlyList<string> NoneKinds = ["emails", "sms", "requests", "created", "published", "builds"];
+
+    /// <summary>The most saved queries one case expects the rows of.</summary>
+    internal const int MaxQueriesPerCase = 10;
+
+    /// <summary>The earliest and the latest moment a <c>schedule</c> event may sweep as.</summary>
+    internal static readonly DateTime EarliestNow = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    internal static readonly DateTime LatestNow = new(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>The build presets a BuildHook step takes.</summary>
+    private static readonly string[] BuildPresets =
+    [
+        Features.Workflows.Actions.BuildHookPresets.Netlify, Features.Workflows.Actions.BuildHookPresets.Vercel,
+        Features.Workflows.Actions.BuildHookPresets.CloudflarePages, Features.Workflows.Actions.BuildHookPresets.GithubDispatch,
+    ];
 
     private readonly string _key;
     private readonly string _shown;
@@ -67,6 +82,46 @@ internal sealed class TestCaseRules
     /// <summary>The note for one request of <see cref="MissingRequests"/>.</summary>
     public static string MissingRequestNote(string key, string slug) =>
         $"'{ScreenShape.Quote(key)}': the request '{slug}' is not in this tenant, or it is deleted. The case fails when it is run.";
+
+    /// <summary>
+    /// The saved queries a case expects the rows of that the tenant does not have, or has deleted. A query is not
+    /// part of a config document, so a case may name one a tenant lacks, and the run of the case reports it not run.
+    /// </summary>
+    public static IEnumerable<string> MissingQueries(TestCaseBody body, TestCaseLookups lookups) =>
+        (body.Expect?.Queries ?? [])
+            .Select(q => q?.Query)
+            .Where(s => s is not null && Slugs.IsValid(s) && !lookups.HasQuery(s))
+            .Select(s => s!)
+            .Distinct(StringComparer.Ordinal);
+
+    /// <summary>The note for one query of <see cref="MissingQueries"/>.</summary>
+    public static string MissingQueryNote(string key, string slug) =>
+        $"'{ScreenShape.Quote(key)}': the saved query '{slug}' is not in this tenant, or it is deleted. The case is not run.";
+
+    /// <summary>The spellings of a moment a case may give: a full date and time, with a zone (<c>Z</c> or an offset), and so no clock decides any part of it.</summary>
+    private static readonly string[] NowFormats =
+    [
+        "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:sszzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+    ];
+
+    /// <summary>
+    /// The moment a <c>schedule</c> event sweeps as, in UTC. False for text that is not a full date and time with a zone, such
+    /// as <c>2026-12-09T10:00:00Z</c> (a date alone, a time alone and a date the culture reads in its own order are all refused,
+    /// since the server would fill the rest from its clock), and for one before <see cref="EarliestNow"/> or after
+    /// <see cref="LatestNow"/>, which no schedule means.
+    /// </summary>
+    public static bool TryParseNow(string? text, out DateTime utc)
+    {
+        utc = default;
+        if (text is not { Length: > 0 and <= 40 }
+            || !DateTimeOffset.TryParseExact(text, NowFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return false;
+        }
+
+        utc = parsed.UtcDateTime;
+        return utc >= EarliestNow && utc <= LatestNow;
+    }
 
     private static string RefMessage =>
         $"a ref is lowercase letters, digits and hyphens, 1 to {ConfigTestOptions.MaxKeyLength} characters, from a letter or digit.";
@@ -230,6 +285,24 @@ internal sealed class TestCaseRules
             Add("when.event", $"'{ScreenShape.Quote(when.Event)}' is not an event this server knows. Known events: {string.Join(", ", Events)}.");
         }
 
+        switch (when.Event)
+        {
+            case "transition":
+                CheckTransitionEvent(when);
+                break;
+            case "schedule":
+                CheckScheduleEvent(when);
+                break;
+            default:
+                CheckSaveEvent(when);
+                break;
+        }
+
+        CheckData(when.Data, "when.data");
+    }
+
+    private void CheckSaveEvent(TestCaseWhen when)
+    {
         if (when.Entry is null || !IsKey(when.Entry))
         {
             Add("when.entry", $"has to name the entry the event is about. {RefMessage}");
@@ -246,14 +319,77 @@ internal sealed class TestCaseRules
             _refs[when.Entry] = created.Name;
         }
 
-        CheckData(when.Data, "when.data");
+        LeaveOut(when.Transition, "when.transition", "only a transition event names a transition");
+        LeaveOut(when.Now, "when.now", "only a schedule event has a moment");
+    }
+
+    /// <summary>A transition moves an entry the case gives, by a transition its type declares, and sends the fields it takes in data.</summary>
+    private void CheckTransitionEvent(TestCaseWhen when)
+    {
+        if (when.Entry is null || !IsKey(when.Entry))
+        {
+            Add("when.entry", $"has to name the entry the event is about. {RefMessage}");
+        }
+        else if (!_refs.TryGetValue(when.Entry, out var typeName))
+        {
+            Add("when.entry", $"a transition moves an entry the case gives, and '{ScreenShape.Quote(when.Entry)}' is not one.");
+        }
+        else
+        {
+            CheckTransitionName(_lookups.Type(typeName), when.Transition);
+        }
+
+        LeaveOut(when.Type, "when.type", "a transition moves an entry the case gives, so it has no type of its own");
+        LeaveOut(when.Now, "when.now", "only a schedule event has a moment");
+    }
+
+    private void CheckTransitionName(ContentTypeDefinition? type, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            Add("when.transition", "is required. Name the transition to make.");
+        }
+        else if (type is not null && type.Lifecycle is null)
+        {
+            Add("when.transition", $"'{type.Name}' declares no lifecycle, so it has no transitions.");
+        }
+        else if (type?.Lifecycle is { } declared && !declared.Transitions.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            Add("when.transition", $"'{ScreenShape.Quote(name)}' is not a transition of '{type.Name}'.");
+        }
+    }
+
+    /// <summary>A schedule event sweeps the entries the case gives as of one moment, and takes nothing else.</summary>
+    private void CheckScheduleEvent(TestCaseWhen when)
+    {
+        if (!TryParseNow(when.Now, out _))
+        {
+            Add("when.now", $"is required, and is a full date and time with a zone, such as 2026-12-09T10:00:00Z, from {EarliestNow:yyyy-MM-dd} to {LatestNow:yyyy-MM-dd}.");
+        }
+
+        const string Why = "a schedule event sweeps the entries the case gives and takes none of its own";
+        LeaveOut(when.Entry, "when.entry", Why);
+        LeaveOut(when.Type, "when.type", Why);
+        LeaveOut(when.Transition, "when.transition", "only a transition event names a transition");
+        if (when.Data is { Count: > 0 })
+        {
+            Add("when.data", Why + ".");
+        }
+    }
+
+    private void LeaveOut(string? value, string field, string why)
+    {
+        if (value is not null)
+        {
+            Add(field, $"{why}. Leave it out.");
+        }
     }
 
     private void CheckExpect(TestCaseExpect? expect)
     {
         if (expect is null || !Expects(expect))
         {
-            Add("expect", "has to expect something: emails, sms, requests, entries, runs or none.");
+            Add("expect", "has to expect something: emails, sms, requests, entries, runs, queries, created, published, builds or none.");
             return;
         }
 
@@ -262,13 +398,19 @@ internal sealed class TestCaseRules
         CheckRequests(expect.Requests);
         CheckEntries(expect.Entries);
         CheckRuns(expect.Runs);
+        CheckQueries(expect.Queries);
+        CheckCreated(expect.Created);
+        CheckPublished(expect.Published);
+        CheckBuilds(expect.Builds);
         CheckNone(expect);
         CheckSkipped(expect.Skipped);
     }
 
     private static bool Expects(TestCaseExpect expect) =>
         expect.Emails is { Count: > 0 } || expect.Sms is { Count: > 0 } || expect.Requests is { Count: > 0 }
-        || expect.Entries is { Count: > 0 } || expect.Runs is { Count: > 0 } || expect.None is { Count: > 0 };
+        || expect.Entries is { Count: > 0 } || expect.Runs is { Count: > 0 } || expect.None is { Count: > 0 }
+        || expect.Queries is { Count: > 0 } || expect.Created is { Count: > 0 } || expect.Published is { Count: > 0 }
+        || expect.Builds is { Count: > 0 };
 
     private void CheckEmails(List<ExpectedEmail?>? emails)
     {
@@ -347,6 +489,85 @@ internal sealed class TestCaseRules
         }
     }
 
+    private void CheckQueries(List<ExpectedQuery?>? queries)
+    {
+        if (queries is { Count: > MaxQueriesPerCase })
+        {
+            Add("expect.queries", $"a case expects the rows of at most {MaxQueriesPerCase} saved queries.");
+            return;
+        }
+
+        for (var i = 0; i < (queries?.Count ?? 0); i++)
+        {
+            var path = $"expect.queries[{i}]";
+            if (queries![i] is not { } expected)
+            {
+                Add(path, "is empty.");
+                continue;
+            }
+
+            if (expected.Query is null || !Slugs.IsValid(expected.Query))
+            {
+                Add($"{path}.query", "has to name a saved query by its slug: lowercase letters, digits and hyphens.");
+            }
+
+            if (expected.Rows is not { } rows || rows < 0 || rows > QueryDefinition.MaxLimit)
+            {
+                Add($"{path}.rows", $"is required, and is a whole number from 0 to {QueryDefinition.MaxLimit}, the most rows a query returns.");
+            }
+        }
+    }
+
+    private void CheckCreated(List<ExpectedCreated?>? created)
+    {
+        for (var i = 0; i < (created?.Count ?? 0); i++)
+        {
+            var path = $"expect.created[{i}]";
+            if (created![i] is not { } expected)
+            {
+                Add(path, "is empty.");
+                continue;
+            }
+
+            ResolveType(expected.Type, $"{path}.type");
+            CheckData(expected.Data, $"{path}.data");
+        }
+    }
+
+    private void CheckPublished(List<ExpectedPublished?>? published)
+    {
+        for (var i = 0; i < (published?.Count ?? 0); i++)
+        {
+            var path = $"expect.published[{i}]";
+            if (published![i] is not { } expected)
+            {
+                Add(path, "is empty.");
+                continue;
+            }
+
+            CheckMatch(path, ("topic", expected.Topic), ("messageType", expected.MessageType), ("bodyContains", expected.BodyContains));
+        }
+    }
+
+    private void CheckBuilds(List<ExpectedBuild?>? builds)
+    {
+        for (var i = 0; i < (builds?.Count ?? 0); i++)
+        {
+            var path = $"expect.builds[{i}]";
+            if (builds![i] is not { } expected)
+            {
+                Add(path, "is empty.");
+                continue;
+            }
+
+            CheckMatch(path, ("preset", expected.Preset), ("urlContains", expected.UrlContains));
+            if (expected.Preset is not null && !BuildPresets.Contains(expected.Preset.ToLowerInvariant()))
+            {
+                Add($"{path}.preset", $"has to be one of: {string.Join(", ", BuildPresets)}.");
+            }
+        }
+    }
+
     private void CheckEntries(List<ExpectedEntry?>? entries)
     {
         for (var i = 0; i < (entries?.Count ?? 0); i++)
@@ -416,6 +637,9 @@ internal sealed class TestCaseRules
     {
         "emails" => expect.Emails is { Count: > 0 },
         "sms" => expect.Sms is { Count: > 0 },
+        "created" => expect.Created is { Count: > 0 },
+        "published" => expect.Published is { Count: > 0 },
+        "builds" => expect.Builds is { Count: > 0 },
         _ => expect.Requests is { Count: > 0 },
     };
 

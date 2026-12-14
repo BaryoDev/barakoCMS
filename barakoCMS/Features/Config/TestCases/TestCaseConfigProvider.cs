@@ -72,7 +72,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
 
         var lookups = await TestCaseLookups.LoadAsync(session, read.Values, ct);
         var valid = new List<string>();
-        var notes = new PlanNotes(MaxNotes, left => $"{left} more missing requests are not listed.");
+        var notes = new PlanNotes(MaxNotes, left => $"{left} more missing requests or saved queries are not listed.");
         foreach (var (key, body) in read)
         {
             var problems = TestCaseRules.Check(key, body, lookups, options);
@@ -83,6 +83,11 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
                 foreach (var slug in TestCaseRules.MissingRequests(body, lookups))
                 {
                     notes.Add(() => TestCaseRules.MissingRequestNote(key, slug));
+                }
+
+                foreach (var slug in TestCaseRules.MissingQueries(body, lookups))
+                {
+                    notes.Add(() => TestCaseRules.MissingQueryNote(key, slug));
                 }
             }
         }
@@ -183,5 +188,6 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
     {
         Emails = expect.Emails, Sms = expect.Sms, Requests = expect.Requests, Entries = expect.Entries, Runs = expect.Runs,
         None = expect.None, Skipped = expect.Skipped?.Select(s => s?.Trim()).ToList(),
+        Queries = expect.Queries, Created = expect.Created, Published = expect.Published, Builds = expect.Builds,
     };
 }

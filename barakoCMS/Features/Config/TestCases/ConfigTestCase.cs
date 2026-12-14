@@ -77,6 +77,12 @@ internal sealed class TestCaseWhen
     public string? Type { get; set; }
 
     public Dictionary<string, object>? Data { get; set; }
+
+    /// <summary>The name of the transition a <c>transition</c> event makes on <see cref="Entry"/>, as the type declares it.</summary>
+    public string? Transition { get; set; }
+
+    /// <summary>The moment a <c>schedule</c> event sweeps as: a full date and time with a zone, such as <c>2026-12-09T10:00:00Z</c>, from 2000 to 2100.</summary>
+    public string? Now { get; set; }
 }
 
 /// <summary>What must be true afterwards. Every kind is optional.</summary>
@@ -91,6 +97,18 @@ internal sealed class TestCaseExpect
     public List<ExpectedEntry?>? Entries { get; set; }
 
     public List<ExpectedRun?>? Runs { get; set; }
+
+    /// <summary>What saved queries return once the event and the workflows it started have ended.</summary>
+    public List<ExpectedQuery?>? Queries { get; set; }
+
+    /// <summary>Entries a workflow made, besides the ones the case gives and saves.</summary>
+    public List<ExpectedCreated?>? Created { get; set; }
+
+    /// <summary>Messages a Publish step stored in the outbox, which is never sent from a test.</summary>
+    public List<ExpectedPublished?>? Published { get; set; }
+
+    /// <summary>Static builds a BuildHook step left pending, which is never fired from a test.</summary>
+    public List<ExpectedBuild?>? Builds { get; set; }
 
     /// <summary>Kinds of outbound message that must not have been sent at all.</summary>
     public List<string?>? None { get; set; }
@@ -141,4 +159,40 @@ internal sealed class ExpectedRun
     public string? Workflow { get; set; }
 
     public string? Status { get; set; }
+}
+
+internal sealed class ExpectedQuery
+{
+    /// <summary>The slug of the saved query.</summary>
+    public string? Query { get; set; }
+
+    /// <summary>How many rows the query returns in the scratch tenant.</summary>
+    public int? Rows { get; set; }
+}
+
+internal sealed class ExpectedCreated
+{
+    /// <summary>The content type of the entry.</summary>
+    public string? Type { get; set; }
+
+    /// <summary>Fields the entry holds. Each given field has to equal what the entry has, as text, or as a number when both are numbers.</summary>
+    public Dictionary<string, object>? Data { get; set; }
+}
+
+internal sealed class ExpectedPublished
+{
+    public string? Topic { get; set; }
+
+    public string? MessageType { get; set; }
+
+    public string? BodyContains { get; set; }
+}
+
+internal sealed class ExpectedBuild
+{
+    /// <summary>The preset the BuildHook step names: netlify, vercel, cloudflare-pages or github-dispatch.</summary>
+    public string? Preset { get; set; }
+
+    /// <summary>A plain substring of the hook's address.</summary>
+    public string? UrlContains { get; set; }
 }

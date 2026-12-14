@@ -19,8 +19,9 @@ namespace barakoCMS.Features.Config.Test;
 /// 404 when <c>Config:Tests:Enabled</c> is off, to a caller past the gate and the rate limit, before the request is bound.
 /// 400 when the document is not one, a section of it or of the tenant's configuration merged with it fails to apply, a
 /// case named in <c>only</c> is missing, or more cases would run than a call allows. The case checks run before a run is
-/// admitted, so a refused call takes no place and makes no scratch tenant. 403 when the caller lacks run_workflows or the
-/// capability a section of the document asks for. 409 when a test run for the tenant, or as many as the deployment
+/// admitted, so a refused call takes no place and makes no scratch tenant. 400 also when the cases expect the rows of more
+/// than 100 saved queries. 403 when the caller lacks run_workflows or the capability a section of the document asks for, or
+/// lacks manage_queries when a case expects the rows of a saved query. 409 when a test run for the tenant, or as many as the deployment
 /// allows, is going already. 503 when this server cannot promise the run is captured and cleaned. An exception while the
 /// configuration is applied or a case is set up is rethrown after the audit entry of the run is written, so it is
 /// answered as on a plan or an apply: 500 from the host's handler, or 400 for a JsonException, which FastEndpoints answers
@@ -110,8 +111,14 @@ internal sealed class Endpoint(
             return;
         }
 
+        var queries = await QueriesAsync(overlay, req.Only, notes, ct);
+        if (queries is null)
+        {
+            return;
+        }
+
         _ = Guid.TryParse(User.FindFirst("UserId")?.Value, out var userId);
-        var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, req.Only, ct);
+        var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, req.Only, ct, queries);
         if (outcome.Admission != Infrastructure.Multitenancy.ScratchAdmission.Admitted)
         {
             await RefuseAdmission(outcome, ct);
@@ -138,6 +145,41 @@ internal sealed class Endpoint(
         response.Notes.InsertRange(0, notes);
         await RecordAsync(response, userId);
         await Send.ResponseAsync(response, outcome.Response is null ? 400 : 200, ct);
+    }
+
+    /// <summary>
+    /// The saved queries of the caller's tenant that the cases expect the rows of, to be copied into the scratch tenant. Null
+    /// when the call is answered here: 403 for a caller who may not manage queries, 400 for more queries than a call copies.
+    /// </summary>
+    private async Task<List<QueryDefinition>?> QueriesAsync(System.Text.Json.JsonElement overlay, List<string>? only, List<string> notes, CancellationToken ct)
+    {
+        var slugs = ConfigTestQueries.NamedBy(overlay, only, options);
+        if (slugs.Count == 0)
+        {
+            return [];
+        }
+
+        if (!await capabilities.HoldsAsync(User, SystemCapabilities.ManageQueries, ct))
+        {
+            await Send.ResponseAsync(new Response
+            {
+                Refusals = ["A case that expects the rows of a saved query needs the manage_queries capability, since the saved queries of the tenant are copied into the test."],
+                Notes = notes,
+            }, 403, ct);
+            return null;
+        }
+
+        if (slugs.Count > ConfigTestQueries.MaxCopied)
+        {
+            await Send.ResponseAsync(new Response
+            {
+                Errors = [$"The cases expect the rows of {slugs.Count} saved queries, and a call copies at most {ConfigTestQueries.MaxCopied}. Name fewer cases in only."],
+                Notes = notes,
+            }, 400, ct);
+            return null;
+        }
+
+        return await ConfigTestQueries.ReadAsync(session, slugs, ct);
     }
 
     private async Task RefuseAdmission(ConfigTestOutcome outcome, CancellationToken ct)

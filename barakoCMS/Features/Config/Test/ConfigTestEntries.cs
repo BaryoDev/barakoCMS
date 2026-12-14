@@ -217,10 +217,18 @@ internal static class ConfigTestEntries
         + (refusals.Count > MaxRefusals ? $" And {refusals.Count - MaxRefusals} more." : string.Empty);
 
     /// <summary>The values as a request body would carry them, so a save sees what an API call makes.</summary>
-    private static Dictionary<string, object> Normalised(Dictionary<string, object>? data) =>
+    internal static Dictionary<string, object> Normalised(Dictionary<string, object>? data) =>
         data is null
             ? []
             : JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.SerializeToElement(data)) ?? [];
+
+    /// <summary>One entry of the scratch tenant, read fresh so what a write in another session made is seen. Null when it is not there.</summary>
+    public static async Task<barakoCMS.Models.Content?> ReadFreshAsync(ScratchScope scope, Guid id, CancellationToken ct)
+    {
+        var tenantId = RequireScratch(scope);
+        await using var read = scope.Services.GetRequiredService<IDocumentStore>().QuerySession(tenantId);
+        return await read.LoadAsync<barakoCMS.Models.Content>(id, ct);
+    }
 
     /// <summary>
     /// What each entry is in now, by ref, read fresh from the scratch tenant so what the workflows changed is seen. An
