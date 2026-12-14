@@ -370,15 +370,14 @@ public class TenantImportRowRulesTests
     [Fact]
     public void A_role_of_the_handle_passes_and_every_way_to_reach_past_the_handle_is_refused()
     {
-        var capability = PlatformRoles.PlatformCapabilities.First();
+        // The wildcard is itself a platform capability, so the plain capability here is another one: each rule is reached on its own.
         var refused = new Dictionary<string, Role>
         {
             ["platform flag"] = TenantRole(r => r.IsPlatform = true),
             ["built in id"] = TenantRole(r => r.Id = SystemRoles.AdminRoleId),
-            ["SuperAdmin id"] = TenantRole(r => r.Id = SystemRoles.SuperAdminRoleId),
             ["reserved name"] = TenantRole(r => r.Name = " superadmin "),
-            ["platform capability"] = TenantRole(r => r.SystemCapabilities = [capability.ToUpperInvariant()]),
-            ["wildcard"] = TenantRole(r => r.SystemCapabilities = ["*"]),
+            ["platform capability"] = TenantRole(r => r.SystemCapabilities = [SystemCapabilities.ManageRoles.ToUpperInvariant()]),
+            ["wildcard with padding"] = TenantRole(r => r.SystemCapabilities = [" * "]),
         };
 
         TenantImportReachRules.CheckRole(TenantRole(r => r.Invitable = true));
@@ -391,17 +390,44 @@ public class TenantImportRowRulesTests
     }
 
     [Fact]
-    public async Task A_group_that_names_SuperAdmin_or_names_a_role_it_cannot_read_is_refused_and_a_group_with_no_roles_passes()
+    public void A_padded_capability_grants_nothing_so_it_is_not_taken_for_a_platform_capability()
     {
-        await TenantImportReachRules.CheckGroupAsync(new UserGroup { RoleIds = [] }, session: null, TestContext.Current.CancellationToken);
+        var padded = TenantRole(r => r.SystemCapabilities = [" manage_roles "]);
 
-        var admin = async () => await TenantImportReachRules.CheckGroupAsync(
-            new UserGroup { RoleIds = [Guid.NewGuid(), SystemRoles.SuperAdminRoleId] }, session: null, TestContext.Current.CancellationToken);
-        var unread = async () => await TenantImportReachRules.CheckGroupAsync(
-            new UserGroup { RoleIds = [Guid.NewGuid()] }, session: null, TestContext.Current.CancellationToken);
+        PlatformRoles.CarriesPlatformCapability(padded).Should().BeFalse("a gate compares a capability exactly, so a padded one grants nothing");
+        TenantImportReachRules.CheckRole(padded);
+    }
 
-        await admin.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+    private static TenantImportReachRules.RoleLoader Stored(params Role[] roles) =>
+        (ids, _) => ValueTask.FromResult<IReadOnlyList<Role>>([.. roles.Where(r => ids.Contains(r.Id))]);
+
+    [Fact]
+    public async Task A_group_that_names_SuperAdmin_is_refused_even_when_the_role_row_cannot_be_read()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var group = new UserGroup { RoleIds = [Guid.NewGuid(), SystemRoles.SuperAdminRoleId] };
+
+        var nothingStored = async () => await TenantImportReachRules.CheckGroupAsync(group, Stored(), ct);
+        var noLoader = async () => await TenantImportReachRules.CheckGroupAsync(group, load: null, ct);
+
+        await nothingStored.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+        await noLoader.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+    }
+
+    [Fact]
+    public async Task A_group_is_refused_for_a_stored_role_with_a_platform_capability_and_passes_for_roles_without_one_or_that_are_not_stored()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var capable = new Role { Id = Guid.NewGuid(), Name = "capable", SystemCapabilities = [SystemCapabilities.ManageTenants] };
+        var plain = new Role { Id = Guid.NewGuid(), Name = "plain", IsPlatform = true, SystemCapabilities = ["view_content"] };
+
+        var refused = async () => await TenantImportReachRules.CheckGroupAsync(new UserGroup { RoleIds = [plain.Id, capable.Id] }, Stored(plain, capable), ct);
+        var unread = async () => await TenantImportReachRules.CheckGroupAsync(new UserGroup { RoleIds = [Guid.NewGuid()] }, load: null, ct);
+
+        await refused.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
         await unread.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+        await TenantImportReachRules.CheckGroupAsync(new UserGroup { RoleIds = [] }, load: null, ct);
+        await TenantImportReachRules.CheckGroupAsync(new UserGroup { RoleIds = [plain.Id, Guid.NewGuid()] }, Stored(plain), ct);
     }
 
     [Fact]
@@ -476,6 +502,18 @@ public class TenantImportRowRulesTests
 
         dropped.Should().NotContain("SECRET").And.Contain("\"Values\"");
         warnings.Should().Equal(new Dictionary<string, long> { [TenantImportRedaction.Blanked] = 2 });
+    }
+
+    [Fact]
+    public void The_redactor_of_the_export_is_run_again_so_a_credential_header_in_a_file_is_blanked_and_counted()
+    {
+        var policy = TenantExportPolicy.Redacted(TenantExportRedactors.RequestDefinition);
+        var warnings = new Dictionary<string, long>();
+
+        var blanked = Redacted("{\"Id\":1,\"HeaderTemplates\":{\"Authorization\":\"Bearer SECRETTOKEN\",\"Accept\":\"text/plain\"}}", policy, warnings);
+
+        blanked.Should().NotContain("SECRETTOKEN").And.Contain("text/plain");
+        warnings.Should().Equal(new Dictionary<string, long> { [TenantImportRedaction.Blanked] = 1 });
     }
 
     [Fact]

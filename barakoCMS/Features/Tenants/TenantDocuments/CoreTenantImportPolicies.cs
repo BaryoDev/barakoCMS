@@ -127,7 +127,7 @@ internal static class CoreTenantImportPolicies
         Add<Role>(table, TenantImportPolicy.Import((row, _) => TenantImportReachRules.CheckRole((Role)row)));
         Add<UserGroup>(table, TenantImportPolicy.Import(
             (_, _) => { },
-            (row, adjust, ct) => TenantImportReachRules.CheckGroupAsync((UserGroup)row, adjust.Session, ct)));
+            (row, adjust, ct) => TenantImportReachRules.CheckGroupAsync((UserGroup)row, TenantImportReachRules.LoaderOf(adjust.Session), ct)));
         Add<Tenant>(table, TenantImportPolicy.Apply("the name and the branding of the tenant row"));
         Add<TenantDomain>(table, TenantImportPolicy.Skip("hostnames belong to DNS and are unique across tenants"));
         Add<ServicePrincipal>(table, TenantImportPolicy.Skip("the secret of a service principal is not in the archive and an import mints none"));

@@ -28,8 +28,18 @@ internal static class TenantImportReachRules
         }
     }
 
-    /// <summary>A group may not name SuperAdmin or any role that carries a platform capability, as the group route's guard refuses.</summary>
-    public static async ValueTask CheckGroupAsync(UserGroup group, IDocumentSession? session, CancellationToken ct)
+    /// <summary>Reads the roles of the ids named, as they are stored. A group is judged by what is stored, never by a guess.</summary>
+    internal delegate ValueTask<IReadOnlyList<Role>> RoleLoader(IReadOnlyList<Guid> ids, CancellationToken ct);
+
+    /// <summary>The loader of a chunk's session, or null where there is none.</summary>
+    public static RoleLoader? LoaderOf(IDocumentSession? session) =>
+        session is null ? null : async (ids, ct) => await session.LoadManyAsync<Role>(ct, ids);
+
+    /// <summary>
+    /// A group may not name SuperAdmin, whether or not that role's row can be read, nor any role that carries a platform
+    /// capability, as the group route's guard refuses.
+    /// </summary>
+    public static async ValueTask CheckGroupAsync(UserGroup group, RoleLoader? load, CancellationToken ct)
     {
         var ids = (group.RoleIds ?? []).Distinct().ToList();
         if (ids.Contains(SystemRoles.SuperAdminRoleId))
@@ -42,12 +52,16 @@ internal static class TenantImportReachRules
             return;
         }
 
-        // Without a session the roles cannot be read, and a group that names any is not judged by guessing.
-        var roles = session is null ? throw new TenantImportStopException(TenantImportMessages.ReachRow) : await session.LoadManyAsync<Role>(ct, ids);
+        // Without a loader the roles cannot be read, and a group that names any is not judged by guessing.
+        if (load is null)
+        {
+            throw new TenantImportStopException(TenantImportMessages.ReachRow);
+        }
+
+        var roles = await load(ids, ct);
         if (roles.Any(PlatformRoles.CarriesPlatformCapability))
         {
             throw new TenantImportStopException(TenantImportMessages.ReachRow);
         }
     }
 }
-

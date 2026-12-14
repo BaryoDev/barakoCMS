@@ -38,7 +38,7 @@ internal static class TenantImportSettingsRules
         long dropped = 0;
         foreach (var (id, value) in values.ToList())
         {
-            if (value is null || value.Length > TenantSettingsValues.MaxLength)
+            if (value is null)
             {
                 throw new TenantImportStopException(TenantImportMessages.SettingsValue);
             }

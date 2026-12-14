@@ -942,15 +942,15 @@ public class TenantImportWriteTests : IAsyncLifetime
     [Fact]
     public async Task A_role_that_reaches_past_its_handle_ends_the_job_with_a_fixed_sentence_and_commits_nothing()
     {
-        var capability = PlatformRoles.PlatformCapabilities.First();
         var cases = new Dictionary<string, Func<string, Role>>
         {
             ["flagged platform"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, IsPlatform = true },
             ["a built in id"] = h => new Role { Id = SystemRoles.UserRoleId, Name = $"p-{Guid.NewGuid():N}", TenantSlug = h },
             ["the SuperAdmin id"] = h => new Role { Id = SystemRoles.SuperAdminRoleId, Name = $"p-{Guid.NewGuid():N}", TenantSlug = h },
             ["a reserved name"] = h => new Role { Id = Guid.NewGuid(), Name = "SuperAdmin", TenantSlug = h },
-            ["a platform capability"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, SystemCapabilities = [capability] },
+            ["a platform capability"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, SystemCapabilities = [SystemCapabilities.ManageRoles] },
             ["the wildcard capability"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, SystemCapabilities = ["*"] },
+            ["the wildcard capability with padding"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, SystemCapabilities = [" * "] },
         };
         var scenarios = new List<Scenario>();
 
@@ -988,7 +988,7 @@ public class TenantImportWriteTests : IAsyncLifetime
     [Fact]
     public async Task A_group_that_names_SuperAdmin_or_a_role_with_a_platform_capability_ends_the_job_and_grants_nothing()
     {
-        var capable = await PlatformRoleAsync($"capable-{Guid.NewGuid():N}", PlatformRoles.PlatformCapabilities.First());
+        var capable = await PlatformRoleAsync($"capable-{Guid.NewGuid():N}", SystemCapabilities.ManageTenants);
         var user = Guid.NewGuid();
         var cases = new Dictionary<string, Guid>
         {
@@ -1071,6 +1071,25 @@ public class TenantImportWriteTests : IAsyncLifetime
         var settings = (await session.LoadAsync<TenantSettings>(TenantSettings.IdForTenant(s.Handle), Ct))!;
         settings.ProtectedValues.Should().BeEmpty();
         settings.Values.Should().ContainKey(MailKey);
+    }
+
+    [Fact]
+    public async Task A_credential_header_in_a_request_definition_of_a_file_is_imported_blank_and_counted()
+    {
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(RequestDefinition), [Json(new RequestDefinition
+        {
+            Id = Guid.NewGuid(), Name = "r", Slug = $"r-{Guid.NewGuid():N}", ConnectorSlug = "c", PathTemplate = "/x",
+            HeaderTemplates = new() { ["Authorization"] = "Bearer SECRETHEADER", ["Accept"] = "text/plain" },
+        })])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        job.Warnings[TenantImportRedaction.Blanked].Should().Be(1);
+        await using var session = Store.QuerySession(s.Handle);
+        var stored = (await session.Query<RequestDefinition>().ToListAsync(Ct)).Should().ContainSingle().Which;
+        stored.HeaderTemplates["Authorization"].Should().BeEmpty();
+        stored.HeaderTemplates["Accept"].Should().Be("text/plain");
     }
 
     [Fact]
