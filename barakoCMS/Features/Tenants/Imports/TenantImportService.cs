@@ -23,6 +23,23 @@ internal sealed record TenantImportCreateResult(TenantImportCreateKind Kind, Ten
     public static TenantImportCreateResult Refused(TenantImportCreateKind kind) => new(kind, null);
 }
 
+internal enum TenantImportCancelKind
+{
+    /// <summary>The job was queued or running and is now Cancelled.</summary>
+    Cancelled,
+
+    /// <summary>The handle has no such job.</summary>
+    NotFound,
+
+    /// <summary>The job had finished, failed or been cancelled already. Its record is left as it was.</summary>
+    Final,
+
+    /// <summary>The job kept changing under the cancel. Nothing was cancelled.</summary>
+    Busy,
+}
+
+internal sealed record TenantImportCancelResult(TenantImportCancelKind Kind, TenantImportJob? Job);
+
 /// <summary>
 /// Creates, reads and queues tenant imports. Every read and write of a job names the handle's partition, so an id from
 /// another handle finds nothing. Mirrors <c>TenantExportService</c>.
@@ -45,12 +62,15 @@ internal sealed class TenantImportService(
     /// <summary>Tests only: runs after the claim, the job and the queued run are staged and before they are saved, so a test can fail there.</summary>
     internal Func<Task>? BeforeCreateSave { get; set; }
 
+    /// <summary>Tests only: runs after <see cref="CancelAsync"/> has staged its write and before it saves, so a test can write the job in that window.</summary>
+    internal Func<Task>? BeforeCancelSave { get; set; }
+
     /// <summary>Tests only: runs after <see cref="QueueAsync"/> has staged its write and before it saves, so a test can cancel in that window.</summary>
     internal Func<Task>? BeforeQueueWrite { get; set; }
 
     /// <summary>
-    /// Claims the handle and stores the job and its first queued run in one save. The caller holds the handle's erase lock
-    /// and the deployment's start lock, and has seen an accepted plan.
+    /// Claims the handle and stores the job, its first queued run and the <c>tenant.import.requested</c> audit row in one
+    /// save. The caller holds the handle's erase lock and the deployment's start lock, and has seen an accepted plan.
     /// </summary>
     /// <remarks>
     /// The tenant row is stored Suspended, which nothing serves. A tombstone of an erased tenant is replaced and its row id
@@ -91,6 +111,7 @@ internal sealed class TenantImportService(
         await using var session = store.LightweightSession(TenantScopes.TenantIdFor(handle));
         session.Store(tenant);
         session.Store(job);
+        await TenantImportRunner.RecordAsync(session, job, TenantImportRunner.RequestedAction, requestedBy, requestedByName, ct);
         if (EnqueueRuns)
         {
             await QueueOnAsync(session, handle, job.Id, null, ct);
@@ -171,6 +192,68 @@ internal sealed class TenantImportService(
         await using var session = store.QuerySession(TenantScopes.TenantIdFor(slug));
         return await session.LoadAsync<TenantImportJob>(jobId, ct);
     }
+
+    /// <summary>
+    /// Cancels a queued or running job of the handle and writes <c>tenant.import.cancelled</c> in the same save, as the person who cancelled and not the one who started the import. A queued or
+    /// running job is cancelled whether or not its queue record still exists, because the job is the whole record of
+    /// the import and a run that meets a final job ends at once. The handle stays Suspended with what was written.
+    /// </summary>
+    /// <remarks>
+    /// The job is loaded in the session that writes, so the save is checked against the version the load saw. A run that
+    /// committed a chunk in between makes the save fail, and the job is read again and cancelled over that chunk: the cancel
+    /// wins, and a run's own save then finds a Cancelled job and ends quietly.
+    /// </remarks>
+    public async Task<TenantImportCancelResult> CancelAsync(string slug, Guid jobId, Guid actorId, string? actorName, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            await using var session = store.LightweightSession(TenantScopes.TenantIdFor(slug));
+            var job = await session.LoadAsync<TenantImportJob>(jobId, ct);
+            if (job is null)
+            {
+                return new(TenantImportCancelKind.NotFound, null);
+            }
+
+            if (job.IsFinal())
+            {
+                return new(TenantImportCancelKind.Final, job);
+            }
+
+            var now = clock.GetUtcNow();
+            job.State = TenantImportState.Cancelled;
+            job.Message = TenantImportMessages.Stopped(TenantImportMessages.Cancelled);
+            job.FinishedAt = now;
+            job.UpdatedAt = now;
+            session.Store(job);
+            await TenantImportRunner.RecordAsync(session, job, TenantImportRunner.CancelledAction, actorId == Guid.Empty ? null : actorId, actorName, ct);
+            if (BeforeCancelSave is { } hook)
+            {
+                await hook();
+            }
+
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return new(TenantImportCancelKind.Cancelled, job);
+            }
+            catch (Exception e) when (IsLostRace(e))
+            {
+                // A run or another cancel saved after the read. Read the job again: a finished one answers Final.
+            }
+        }
+
+        return new(TenantImportCancelKind.Busy, null);
+    }
+
+    /// <summary>
+    /// A save that lost to another write of the same job: the job's version moved, or the other cancel already stored the
+    /// audit row with the same id. Marten reports the two together as an aggregate, and a lone duplicate id is the same race.
+    /// </summary>
+    private static bool IsLostRace(Exception e) =>
+        ConcurrencyConflict.Is(e)
+        || e.GetType().Name == "DocumentAlreadyExistsException"
+        || e is Npgsql.PostgresException { SqlState: "23505" }
+        || e is AggregateException { InnerExceptions.Count: > 0 } many && many.InnerExceptions.All(IsLostRace);
 
     /// <summary>
     /// Queues another run of a job that has work left, and clears the count of failed runs in the same save. The queue

@@ -48,7 +48,7 @@ internal sealed partial class TenantImportRunner
             job.FinishedAt = now;
             job.UpdatedAt = now;
             session.Store(job);
-            await RecordAsync(session, job, CompletedAction, ct);
+            await RecordAsync(session, job, CompletedAction, job.RequestedBy, job.RequestedByName, ct);
             try
             {
                 if (BeforeActivateSave is { } hook)

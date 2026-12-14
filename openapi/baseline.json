@@ -11312,6 +11312,164 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesTenantsImportsDeleteRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsImportsGetRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsImportsStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enableWorkflows": {
+            "description": "Keep the exported Enabled of workflow definitions and collection syncs. Off by default, so they arrive disabled.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The bare name of an archive in Tenants:Import:Directory.",
+            "minLength": 1,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsImportsTenantImportResponse": {
+        "additionalProperties": false,
+        "description": "A job as the routes answer it. Counts, names this host declared and fixed sentences: never a path on disk, an exception's\ntext, a row, or text from the archive that has not been through TenantImportPlanner.Clean.",
+        "properties": {
+          "consistent": {
+            "description": "False when the tenant was Active while it was exported, so rows may have changed during that run.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enableWorkflows": {
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The bare name of the archive in the import folder.",
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "id": {
+            "format": "guid",
+            "type": "string"
+          },
+          "message": {
+            "description": "A fixed sentence about a stop, a retry or a cancel. Never an exception's text.",
+            "nullable": true,
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "rowsDone": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rowsTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skippedRunning": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Rows left out per source because they described work that was still running when the tenant was exported.",
+            "type": "object"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsImportsTenantImportSourceStatus"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "warnings": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Counts of things worth knowing that did not stop the job, by a fixed name.",
+            "type": "object"
+          },
+          "willSkip": {
+            "description": "Sources this host skips, with its reasons, as the plan said when the job started.",
+            "items": {
+              "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsImportsTenantImportSkipStatus"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsImportsTenantImportSkipStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BarakoCMSFeaturesTenantsImportsTenantImportSourceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "partsDone": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "partsTotal": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesTenantsMembersAddMemberRequest": {
         "additionalProperties": false,
         "properties": {
@@ -32418,6 +32576,79 @@
         ]
       }
     },
+    "/api/tenants/{handle}/imports": {
+      "post": {
+        "description": "Answers 202 with the job. The handle is claimed Suspended, which nothing serves, and goes live only when the job\ncompletes. 400 for a bad file name or a link, the default tenant and a handle that is not valid, 404 for a file that is\nnot there, 403 for a caller without manage_tenants from their own global roles.\n409 when nothing was claimed: the import is not configured; this build cannot write rows yet; another start holds the\nstart lock; an import is queued or running anywhere on the deployment (one at a time); the handle is taken or being\nerased, or an erase holds its lock; this deployment could not erase the handle later, which is how a failed import is\nrecovered; or this host refuses the archive, in which case the body is the plan the check route gives, so every refusal\nshows. It takes no idempotency replay: a start with a used key runs again and answers 409 for the handle it took.\nOne audit row, tenant.import.requested, is written to the platform's audit in the claim's own save.",
+        "operationId": "barakoCMSFeaturesTenantsImportsStartEndpoint",
+        "parameters": [
+          {
+            "description": "The handle the archive is imported into. Taken from the route.",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsImportsStartRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true,
+          "x-name": "Request",
+          "x-position": 1
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsImportsTenantImportResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "POST /api/tenants/{handle}/imports: starts a job that writes the rows of a checked export archive into the handle,\nand makes the caller its administrator when every row is in (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
     "/api/tenants/{handle}/imports/check": {
       "post": {
         "description": "Read only. The archive is opened with FileShare.Read, nothing is extracted, and only the manifest is read: the\nentry count from the end of the zip, then every entry name, then the manifest. This host's own tables decide what\nis imported, so a name, a mode or a type in the file is compared and never resolved. The plan is advice: an import\nrepeats every check under the handle's erase lock.\n409 when Tenants:Import:Directory is not set, 404 for a file that is not there, 400 for a name that is not\na bare .zip name, a file that is a link, and the default tenant or a handle that is not valid, 403 for a caller\nwithout manage_tenants from their own global roles. An archive that cannot be read, or that this host\nrefuses, is a 200 whose refusals say so in fixed sentences. One audit row, tenant.import.checked, is\nwritten to the platform's audit with the handle, the file name, the counts and the caller.",
@@ -32480,6 +32711,128 @@
           }
         ],
         "summary": "POST /api/tenants/{handle}/imports/check: reads a tenant export archive from the import folder and answers what an\nimport of it into the handle would write and skip, without writing any of it (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/tenants/{handle}/imports/{id}": {
+      "delete": {
+        "description": "Answers 200 with the job, which is then Cancelled, including a job whose queue record is gone, so this is also the way\nout of a lost job. The handle stays Suspended with what was written: erase it, then import again. A job that has\nfinished, failed or been cancelled answers 409 and its record stays until the handle is erased. 404 when the id is not\na job of the handle. tenant.import.cancelled is written once to the platform's audit.",
+        "operationId": "barakoCMSFeaturesTenantsImportsDeleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsImportsTenantImportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/tenants/{handle}/imports/{id}: cancels an import that is queued or running (platform admin).",
+        "tags": [
+          "Tenants"
+        ]
+      },
+      "get": {
+        "description": "The job is read from the handle named in the route, so the id of another handle's import answers 404.",
+        "operationId": "barakoCMSFeaturesTenantsImportsGetEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarakoCMSFeaturesTenantsImportsTenantImportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{handle}/imports/{id}: the state of one import: phase, rows done and total per source, what is\nskipped and a fixed message (platform admin).",
         "tags": [
           "Tenants"
         ]

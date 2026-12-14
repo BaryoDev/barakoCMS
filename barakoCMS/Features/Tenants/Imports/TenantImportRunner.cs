@@ -46,6 +46,8 @@ internal sealed partial class TenantImportRunner(
 {
     public const string CompletedAction = "tenant.import.completed";
     public const string FailedAction = "tenant.import.failed";
+    public const string RequestedAction = "tenant.import.requested";
+    public const string CancelledAction = "tenant.import.cancelled";
     public const string AuditTarget = "TenantImport";
 
     /// <summary>Tests only: runs after a chunk is committed, with how many chunks this run has committed (a verified part is not one). What it throws ends the run there, as a crash would.</summary>
@@ -335,7 +337,7 @@ internal sealed partial class TenantImportRunner(
         job.State = TenantImportState.Failed;
         job.Message = TenantImportMessages.Stopped(reason);
         job.FinishedAt = clock.GetUtcNow();
-        await RecordAsync(session, job, FailedAction, ct);
+        await RecordAsync(session, job, FailedAction, job.RequestedBy, job.RequestedByName, ct);
     }
 
     /// <summary>
@@ -379,14 +381,16 @@ internal sealed partial class TenantImportRunner(
     /// handle's own, and the evidence has to survive it. Once for the job and the action. Counts and names this host
     /// declared, never a name, a text or a row from inside the archive.
     /// </summary>
-    internal static async Task RecordAsync(IDocumentSession session, TenantImportJob job, string action, CancellationToken ct) =>
+    internal static async Task RecordAsync(
+        IDocumentSession session, TenantImportJob job, string action, Guid? actorId, string? actorName, CancellationToken ct) =>
         await AuditLog.RecordOnceAsync(
-            session, AuditId(job.Id, action), Tenant.DefaultSlug, action, job.RequestedBy, job.RequestedByName,
+            session, AuditId(job.Id, action), Tenant.DefaultSlug, action, actorId, actorName,
             AuditTarget, TenantScopes.SlugFor(session.TenantId), Metadata(job), null, ct);
 
     internal static Dictionary<string, object> Metadata(TenantImportJob job) => new()
     {
         ["jobId"] = job.Id,
+        ["requestedBy"] = job.RequestedBy,
         ["file"] = job.File,
         ["manifestSha256"] = job.ManifestSha256,
         ["consistent"] = job.Consistent,

@@ -43,4 +43,24 @@ internal static class TenantImportJobs
     /// </summary>
     public static async Task<bool> BlocksServingAsync(IDocumentStore store, string slug, CancellationToken ct) =>
         await NewestAsync(store, slug, ct) is { State: not TenantImportState.Completed };
+
+    /// <summary>The handle and id of an import that is queued or running anywhere on the deployment, or null. One import runs at a time.</summary>
+    public static async Task<(string Handle, Guid Id)?> ActiveAnywhereAsync(IDocumentStore store, IConfiguration configuration, CancellationToken ct)
+    {
+        foreach (var tenantId in await TenantPartitions.ListAsync(
+                     store, configuration, "select distinct tenant_id from public.mt_doc_tenant_import_jobs", ct))
+        {
+            await using var session = store.QuerySession(tenantId);
+            var job = await session.Query<TenantImportJob>()
+                .Where(j => j.State == TenantImportState.Queued || j.State == TenantImportState.Running)
+                .OrderBy(j => j.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+            if (job is not null)
+            {
+                return (TenantScopes.SlugFor(tenantId), job.Id);
+            }
+        }
+
+        return null;
+    }
 }

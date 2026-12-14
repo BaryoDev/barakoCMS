@@ -107,10 +107,9 @@ internal sealed class TenantEraser(
     /// <summary>What stops the tenant being erased now, as a refusal, or null.</summary>
     internal TenantEraseOutcome? RefusalFor(Tenant tenant)
     {
-        if (erasure.Mode == ErasureMode.None)
+        if (ModeRefusal() is { } mode)
         {
-            return TenantEraseOutcome.Refuse(
-                "This deployment runs Erasure:Mode=None, which has no erasure path, so a tenant is not erased either. See DECISIONS.md D9.");
+            return mode;
         }
 
         // A tenant that an erase already started on may have been switched back on by a write that raced it. It is
@@ -121,8 +120,26 @@ internal sealed class TenantEraser(
                 "An active tenant cannot be erased. Switch it off first with PUT /api/tenants/{handle} and status Suspended or Archived.");
         }
 
+        return PlacesRefusal(tenant.Slug);
+    }
+
+    /// <summary>
+    /// What this deployment would refuse an erase of the handle for, whatever the tenant's own state: a mode with no
+    /// erasure path, or a place that can hold rows and is unknown here. The import start asks it, because a failed import is
+    /// recovered by an erase.
+    /// </summary>
+    internal TenantEraseOutcome? DeploymentRefusal(string slug) => ModeRefusal() ?? PlacesRefusal(slug);
+
+    private TenantEraseOutcome? ModeRefusal() =>
+        erasure.Mode == ErasureMode.None
+            ? TenantEraseOutcome.Refuse(
+                "This deployment runs Erasure:Mode=None, which has no erasure path, so a tenant is not erased either. See DECISIONS.md D9.")
+            : null;
+
+    private TenantEraseOutcome? PlacesRefusal(string slug)
+    {
         // A scope for the tenant, so the file store asked is the one the erase would use.
-        using var scope = services.CreateScopeForTenant(tenant.Slug);
+        using var scope = services.CreateScopeForTenant(slug);
         var unknown = TenantRowCleaner.UnknownPlaces(walker.Inventory(), scope.ServiceProvider);
         return unknown.Count == 0
             ? null
