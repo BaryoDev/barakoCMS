@@ -51,6 +51,37 @@ public class CredentialRedactionTests
         redacted.Should().EndWith(";tail");
     }
 
+    [Theory]
+    [InlineData("cookie: session=\"abc;hunter2\"")]
+    [InlineData("Cookie: a=1; session=hunter2; b=2")]
+    [InlineData("Cookie: a=1; sid=hunter2; b=2")]
+    [InlineData("set-cookie: session=hunter2; Path=/")]
+    [InlineData("Set-Cookie: sid=\"a;hunter2\"; HttpOnly")]
+    public void A_cookie_header_is_masked_to_the_end_of_its_line(string header)
+    {
+        var redacted = CredentialRedaction.RedactCredentials(header);
+
+        redacted.Should().NotContain("hunter2");
+        redacted.Should().EndWith(": " + CredentialRedaction.Mask);
+    }
+
+    [Fact]
+    public void A_cookie_header_ends_at_its_line_and_the_lines_around_it_are_kept()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("GET / HTTP/1.1; ok\r\nCookie: a=1; sid=hunter2\r\nAccept: text/html; q=1");
+
+        redacted.Should().Be("GET / HTTP/1.1; ok\r\nCookie: [redacted]\r\nAccept: text/html; q=1");
+    }
+
+    [Fact]
+    public void A_cookie_header_with_a_quoted_value_is_masked_whole_and_the_text_after_it_on_its_line_goes_too()
+    {
+        var redacted = CredentialRedaction.RedactCredentials("cookie: session=\"abc;def\" and then more; text");
+
+        redacted.Should().NotContain("abc").And.NotContain("def");
+        redacted.Should().Be("cookie: " + CredentialRedaction.Mask);
+    }
+
     [Fact]
     public void A_quote_that_is_closed_still_ends_at_its_quote_and_the_text_after_it_is_kept()
     {

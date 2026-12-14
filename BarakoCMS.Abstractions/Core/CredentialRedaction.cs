@@ -58,6 +58,11 @@ public static class CredentialRedaction
 
     private static readonly Regex CredentialPair = Pair(CredentialNames);
 
+    // A Cookie or Set-Cookie header holds name=value pairs whose names no list can know, and values that may hold ';'
+    // inside quotes, so the whole of its line is the value.
+    private static readonly Regex CookieHeader = new(
+        @"(\b(?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]+", Options, Timeout);
+
     private static readonly Regex Email = new(
         @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Options, Timeout);
 
@@ -161,7 +166,10 @@ public static class CredentialRedaction
             s = AuthScheme.Replace(s, m => $"{m.Groups[1].Value} {Mask}");
             s = UrlUserInfo.Replace(s, m => $"{m.Groups[1].Value}{Mask}@");
             s = QueryValue.Replace(s, m => m.Groups[1].Value + Mask);
-            return CredentialPair.Replace(s, m => m.Groups[1].Value + Mask);
+            s = CredentialPair.Replace(s, m => m.Groups[1].Value + Mask);
+
+            // After the pairs, so what they left of a line a cookie header holds is masked with the rest of it.
+            return CookieHeader.Replace(s, m => m.Groups[1].Value + Mask);
         }
         catch (RegexMatchTimeoutException)
         {
