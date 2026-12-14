@@ -43,6 +43,9 @@ internal sealed partial class TenantImportRunner
         for (var attempt = 0; ; attempt++)
         {
             await using var session = store.LightweightSession(TenantScopes.TenantIdFor(run.Slug));
+
+            // Marten logs a failed statement with the database's own text, which can quote the line that failed.
+            session.Logger = TenantImportQuietLogger.Instance;
             try
             {
                 var job = await session.LoadAsync<TenantImportJob>(run.Job.Id, ct);
@@ -147,7 +150,7 @@ internal sealed partial class TenantImportRunner
                 throw new TenantImportStopException(TenantImportMessages.Changed);
             }
 
-            var line = new TenantImportLine(session, run.Slug, source, policy, job.EnableWorkflows, job.Id, job.Warnings, json);
+            var line = new TenantImportLine(session, run.Slug, source, policy, job.EnableWorkflows, job.Id, job.Warnings, run.Inventory!.ExportPolicyOf(source), json);
             skipped += await writer.WriteAsync(line, ct) == TenantImportLineResult.SkippedRunning ? 1 : 0;
             rows++;
         }

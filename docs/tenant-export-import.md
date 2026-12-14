@@ -383,6 +383,14 @@ host projects it, or the reverse, is refused, skipped or not. A row count over 1
 - Members and the bytes of files are listed and not imported by this version.
 - Everything else the export writes, including each module's documents, is imported as stored.
 
+The writer refuses a row that reaches past the handle, whatever the plan says. A role is refused (the job fails with
+"A row of the archive is a role that reaches past its handle, or a group that grants one, and an import never writes
+it.", and the chunk commits nothing) when it is flagged platform, has a built in id or name, carries a platform
+capability or the wildcard. A role is never cleared and written instead. A group is refused when it names SuperAdmin or
+a role that carries a platform capability. A workflow definition is written with no last saver, so its scheduled runs
+act as nobody. A property the export drops (a mail key, a CDN token, the protected values of the settings) is dropped
+again from a file that carries it, and the job counts them under `secretFieldsBlanked`.
+
 The answer holds `format`, `formatVersion`, `archiveCoreVersion`, `hostCoreVersion`, the tenant's handle,
 name and status, `consistent` (false when the tenant was Active while it was exported, a warning and not a
 refusal), `includesAudit`, `handle` with `matchesPath` and `state`, `willImport` and `willSkip` with rows,

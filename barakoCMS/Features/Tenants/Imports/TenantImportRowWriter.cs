@@ -42,7 +42,7 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
         }
 
         TenantImportRowShape.Check(line.Json.Span);
-        var row = Decode(type, line.Json);
+        var row = Decode(type, TenantImportRedaction.Apply(line.Json, line.Export, line.Warnings));
         if (!line.Source.IsRowOf(row, line.Handle))
         {
             throw new TenantImportStopException(TenantImportMessages.OtherTenantRow);
@@ -51,22 +51,28 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
         CheckId(type, row);
         return line.Policy.Kind switch
         {
-            TenantImportKind.Import => Insert(line, row),
-            TenantImportKind.OnlyWhenFinished => FinishedOnly(line, type, row),
+            TenantImportKind.Import => await InsertAsync(line, row, ct),
+            TenantImportKind.OnlyWhenFinished => await FinishedOnlyAsync(line, type, row, ct),
             TenantImportKind.Apply => await ApplyAsync(line, row, ct),
             _ => throw new TenantImportStopException(TenantImportMessages.NotAccepted),
         };
     }
 
-    private TenantImportLineResult Insert(TenantImportLine line, object row)
+    private async ValueTask<TenantImportLineResult> InsertAsync(TenantImportLine line, object row, CancellationToken ct)
     {
-        line.Policy.Adjust?.Invoke(row, new TenantImportAdjust(clock.GetUtcNow(), line.EnableWorkflows));
+        var adjust = new TenantImportAdjust(clock.GetUtcNow(), line.EnableWorkflows, line.Session);
+        line.Policy.Adjust?.Invoke(row, adjust);
+        if (line.Policy.Check is { } check)
+        {
+            await check(row, adjust, ct);
+        }
+
         line.Session.InsertObjects([row]);
         return TenantImportLineResult.Written;
     }
 
     /// <summary>A row of running work is written only when its stored state says the work is over. Any other row is counted and left out.</summary>
-    private TenantImportLineResult FinishedOnly(TenantImportLine line, Type type, object row)
+    private async ValueTask<TenantImportLineResult> FinishedOnlyAsync(TenantImportLine line, Type type, object row, CancellationToken ct)
     {
         if (line.Policy.Finished is not { } finished)
         {
@@ -80,7 +86,7 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
         }
 
         return finished.IsFinished(Convert.ToInt64(state, CultureInfo.InvariantCulture))
-            ? Insert(line, row)
+            ? await InsertAsync(line, row, ct)
             : TenantImportLineResult.SkippedRunning;
     }
 

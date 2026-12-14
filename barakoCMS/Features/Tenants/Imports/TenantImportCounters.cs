@@ -20,7 +20,7 @@ internal static class TenantImportCounters
 
     /// <summary>
     /// Stages the counter on the chunk's session. The line has to name the handle's own partition, and a series and period of
-    /// one to <see cref="TenantImportLimits.MaxCounterText"/> characters with no control character. The higher value wins over
+    /// one to <see cref="TenantImportLimits.MaxCounterText"/> characters with no control character. The value is below <c>long.MaxValue</c>, because the allocators add one in SQL. The higher value wins over
     /// one the handle already holds, because the origin numbers a build allocates share this table.
     /// </summary>
     public static void Stage(TenantImportLine line, string schema)
@@ -59,7 +59,7 @@ internal static class TenantImportCounters
             }
 
             var value = root.GetProperty("last_value");
-            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var last) || last < 0)
+            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var last) || last < 0 || last >= long.MaxValue)
             {
                 throw new TenantImportStopException(TenantImportMessages.BadCounter);
             }

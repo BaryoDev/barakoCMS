@@ -310,7 +310,7 @@ internal sealed class SlugKeyedDocumentSource<T>(Func<string, Expression<Func<T,
             return false;
         }
 
-        return idOf is null || (IdProperty is not null && Equals(IdProperty.GetValue(typed), idOf(tenantSlug)));
+        return idOf is null || (IdProperty is not null && Equals(IdProperty.GetValue(typed), DerivedIdOf(tenantSlug)));
     }
 
     public override object? DerivedIdOf(string tenantSlug) => idOf?.Invoke(tenantSlug);

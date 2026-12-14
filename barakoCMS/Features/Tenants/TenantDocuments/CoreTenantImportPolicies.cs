@@ -99,6 +99,10 @@ internal static class CoreTenantImportPolicies
             var definition = (WorkflowDefinition)row;
             definition.Enabled = adjust.EnableWorkflows && definition.Enabled;
             definition.ScheduleArmedAt = adjust.Now.UtcDateTime;
+
+            // Who saved a definition is who its scheduled runs act as. An import is not a save by a person, so the runs act as nobody.
+            definition.LastSavedBy = null;
+            definition.LastSavedInTenant = null;
         }));
         Add<WorkflowRun>(table, TenantImportPolicy.OnlyWhenFinished(
             "a run that is still going describes work that is not running here", nameof(WorkflowRun.Status), WorkflowRunFinished));
@@ -108,8 +112,11 @@ internal static class CoreTenantImportPolicies
 
     private static void AddAccess(Dictionary<string, TenantImportPolicy> table)
     {
-        Add<Role>(table);
-        Add<UserGroup>(table);
+        // A role that reaches past its handle, or a group that grants one, is refused: see TenantImportReachRules.
+        Add<Role>(table, TenantImportPolicy.Import((row, _) => TenantImportReachRules.CheckRole((Role)row)));
+        Add<UserGroup>(table, TenantImportPolicy.Import(
+            (_, _) => { },
+            (row, adjust, ct) => TenantImportReachRules.CheckGroupAsync((UserGroup)row, adjust.Session, ct)));
         Add<Tenant>(table, TenantImportPolicy.Apply("the name and the branding of the tenant row"));
         Add<TenantDomain>(table, TenantImportPolicy.Skip("hostnames belong to DNS and are unique across tenants"));
         Add<ServicePrincipal>(table, TenantImportPolicy.Skip("the secret of a service principal is not in the archive and an import mints none"));

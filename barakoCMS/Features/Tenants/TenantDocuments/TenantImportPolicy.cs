@@ -30,10 +30,17 @@ internal sealed record TenantImportPolicy(TenantImportKind Kind, string? Note = 
     /// <summary>A change made to a decoded row before it is written, such as switching a schedule off. Null for a row written as stored.</summary>
     public Action<object, TenantImportAdjust>? Adjust { get; init; }
 
+    /// <summary>A check that needs the database, made after <see cref="Adjust"/> and before the row is staged. It stops the job by throwing a stop exception.</summary>
+    public Func<object, TenantImportAdjust, CancellationToken, ValueTask>? Check { get; init; }
+
     public static TenantImportPolicy Import() => new(TenantImportKind.Import);
 
     /// <summary>A row written after <paramref name="adjust"/> has changed it.</summary>
     public static TenantImportPolicy Import(Action<object, TenantImportAdjust> adjust) => new(TenantImportKind.Import) { Adjust = adjust };
+
+    /// <summary>A row written after <paramref name="adjust"/> has changed it and <paramref name="check"/> has passed it.</summary>
+    public static TenantImportPolicy Import(Action<object, TenantImportAdjust> adjust, Func<object, TenantImportAdjust, CancellationToken, ValueTask> check) =>
+        new(TenantImportKind.Import) { Adjust = adjust, Check = check };
 
     public static TenantImportPolicy Skip(string reason)
     {
@@ -68,4 +75,5 @@ internal sealed record TenantImportFinished(string Member, IReadOnlyList<long> N
 /// <summary>What an <see cref="TenantImportPolicy.Adjust"/> may depend on.</summary>
 /// <param name="Now">The time of the write, which a schedule counts its due times from.</param>
 /// <param name="EnableWorkflows">Whether the request kept the exported <c>Enabled</c> of workflows and collection syncs.</param>
-internal readonly record struct TenantImportAdjust(DateTimeOffset Now, bool EnableWorkflows);
+/// <param name="Session">The chunk's session, for a check that reads the database. Null where a test calls an adjustment alone.</param>
+internal readonly record struct TenantImportAdjust(DateTimeOffset Now, bool EnableWorkflows, Marten.IDocumentSession? Session = null);

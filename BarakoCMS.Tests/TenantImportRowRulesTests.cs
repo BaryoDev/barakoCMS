@@ -6,6 +6,7 @@ using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Features.Screens;
 using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Features.Users;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Filters;
@@ -230,7 +231,10 @@ public class TenantImportRowRulesTests
         var definition = CoreTenantImportPolicies.Decisions[typeof(WorkflowDefinition).FullName!].Adjust!;
         var sync = CoreTenantImportPolicies.Decisions[typeof(CollectionSync).FullName!].Adjust!;
 
-        var off = new WorkflowDefinition { Enabled = true, ScheduleArmedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) };
+        var off = new WorkflowDefinition
+        {
+            Enabled = true, ScheduleArmedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc), LastSavedBy = Guid.NewGuid(), LastSavedInTenant = "somewhere",
+        };
         definition(off, new TenantImportAdjust(now, false));
         var kept = new WorkflowDefinition { Enabled = true };
         definition(kept, new TenantImportAdjust(now, true));
@@ -242,6 +246,8 @@ public class TenantImportRowRulesTests
         sync(syncKept, new TenantImportAdjust(now, true));
 
         off.Enabled.Should().BeFalse();
+        off.LastSavedBy.Should().BeNull("a scheduled run acts as the last saver, and an import is no save by a person");
+        off.LastSavedInTenant.Should().BeNull();
         kept.Enabled.Should().BeTrue();
         keptOff.Enabled.Should().BeFalse("a workflow that was off stays off");
         new[] { off, kept, keptOff }.Should().OnlyContain(d => d.ScheduleArmedAt == now.UtcDateTime);
@@ -333,6 +339,84 @@ public class TenantImportRowRulesTests
         claimed.Branding.Should().BeEmpty();
     }
 #pragma warning restore CS0618
+
+    // ---------------------------------------------------------------- what an import never grants
+
+    private static Role TenantRole(Action<Role>? change = null)
+    {
+        var role = new Role { Id = Guid.NewGuid(), Name = $"role-{Guid.NewGuid():N}", TenantSlug = HandleA, SystemCapabilities = ["view_content"] };
+        change?.Invoke(role);
+        return role;
+    }
+
+    [Fact]
+    public void A_role_of_the_handle_passes_and_every_way_to_reach_past_the_handle_is_refused()
+    {
+        var capability = PlatformRoles.PlatformCapabilities.First();
+        var refused = new Dictionary<string, Role>
+        {
+            ["platform flag"] = TenantRole(r => r.IsPlatform = true),
+            ["built in id"] = TenantRole(r => r.Id = SystemRoles.AdminRoleId),
+            ["SuperAdmin id"] = TenantRole(r => r.Id = SystemRoles.SuperAdminRoleId),
+            ["reserved name"] = TenantRole(r => r.Name = " superadmin "),
+            ["platform capability"] = TenantRole(r => r.SystemCapabilities = [capability.ToUpperInvariant()]),
+            ["wildcard"] = TenantRole(r => r.SystemCapabilities = ["*"]),
+        };
+
+        TenantImportReachRules.CheckRole(TenantRole(r => r.Invitable = true));
+        foreach (var (what, role) in refused)
+        {
+            var check = () => TenantImportReachRules.CheckRole(role);
+
+            check.Should().Throw<TenantImportStopException>(what).WithMessage(TenantImportMessages.ReachRow);
+        }
+    }
+
+    [Fact]
+    public async Task A_group_that_names_SuperAdmin_or_names_a_role_it_cannot_read_is_refused_and_a_group_with_no_roles_passes()
+    {
+        await TenantImportReachRules.CheckGroupAsync(new UserGroup { RoleIds = [] }, session: null, TestContext.Current.CancellationToken);
+
+        var admin = async () => await TenantImportReachRules.CheckGroupAsync(
+            new UserGroup { RoleIds = [Guid.NewGuid(), SystemRoles.SuperAdminRoleId] }, session: null, TestContext.Current.CancellationToken);
+        var unread = async () => await TenantImportReachRules.CheckGroupAsync(
+            new UserGroup { RoleIds = [Guid.NewGuid()] }, session: null, TestContext.Current.CancellationToken);
+
+        await admin.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+        await unread.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+    }
+
+    // ---------------------------------------------------------------- redaction on import
+
+    private static string Redacted(string json, TenantExportPolicy? policy, IDictionary<string, long> warnings) =>
+        Encoding.UTF8.GetString(TenantImportRedaction.Apply(Encoding.UTF8.GetBytes(json), policy, warnings).Span);
+
+    [Fact]
+    public void The_properties_an_export_drops_are_dropped_again_and_counted_and_a_row_without_them_is_returned_as_it_came()
+    {
+        var policy = TenantExportPolicy.Redacted(TenantExportRedactors.TenantSettings, "ProtectedValues", "protectedtoken");
+        var warnings = new Dictionary<string, long>();
+
+        var clean = "{ \"Id\": 1,  \"Values\": { \"a\": \"b\" } }";
+        Redacted(clean, policy, warnings).Should().Be(clean, "an export's own file has nothing to drop, so the bytes are the ones it wrote");
+        warnings.Should().BeEmpty();
+
+        var dropped = Redacted("{\"Id\":1,\"PROTECTEDVALUES\":{\"k\":\"SECRET\"},\"ProtectedToken\":\"SECRET\",\"Values\":{\"a\":\"b\"}}", policy, warnings);
+
+        dropped.Should().NotContain("SECRET").And.Contain("\"Values\"");
+        warnings.Should().Equal(new Dictionary<string, long> { [TenantImportRedaction.Blanked] = 2 });
+    }
+
+    [Fact]
+    public void A_source_with_nothing_to_drop_is_not_parsed_and_a_line_that_is_no_object_is_a_bad_row()
+    {
+        var warnings = new Dictionary<string, long>();
+
+        Redacted("not json at all", null, warnings).Should().Be("not json at all");
+        var broken = () => Redacted("[\"ARCHIVEMARKER\"]", TenantExportPolicy.Redacted(TenantExportRedactors.TenantSettings, "X"), warnings);
+
+        broken.Should().Throw<TenantImportStopException>().WithMessage(TenantImportMessages.BadRow);
+    }
 
     // ---------------------------------------------------------------- counters
 

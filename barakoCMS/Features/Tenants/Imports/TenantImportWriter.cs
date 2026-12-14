@@ -21,10 +21,11 @@ internal enum TenantImportLineResult
 /// <param name="EnableWorkflows">Whether workflow definitions and collection syncs keep their exported <c>Enabled</c>.</param>
 /// <param name="JobId">The job that writes, for a row that records where it came from.</param>
 /// <param name="Warnings">The job's counts of things that did not stop it. The writer adds to them, and they commit with the chunk.</param>
+/// <param name="Export">What this host's export drops and redacts from the source's rows, which an import drops again, so a file that carries what an export never writes imports without it. Null for none.</param>
 /// <param name="Json">The line as the export wrote it, without its line break. Valid until the call returns.</param>
 internal sealed record TenantImportLine(
     IDocumentSession Session, string Handle, TenantRowSource Source, TenantImportPolicy Policy, bool EnableWorkflows, Guid JobId,
-    IDictionary<string, long> Warnings, ReadOnlyMemory<byte> Json);
+    IDictionary<string, long> Warnings, TenantExportPolicy? Export, ReadOnlyMemory<byte> Json);
 
 /// <summary>
 /// Writes the rows of an archive into a claimed handle, one line at a time, inside the chunk's transaction. The runner owns

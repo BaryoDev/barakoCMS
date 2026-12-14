@@ -26,7 +26,7 @@ internal static class TenantImportMessages
     public const string OtherTenantRow = "A row of the archive belongs to another handle.";
     public const string BadRowId = "A row of the archive has an id its source does not allow.";
     public const string BadCounter = "A counter row of the archive is not valid.";
-    public const string UnknownRowType = "A row of the archive is of a type this host does not write.";
+    public const string ReachRow = "A row of the archive is a role that reaches past its handle, or a group that grants one, and an import never writes it.";
     public const string Cancelled = "The import was cancelled.";
 
     /// <summary>What the start and check routes answer with no folder set. One sentence, so the two cannot differ.</summary>

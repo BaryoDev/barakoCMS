@@ -7,6 +7,7 @@ using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Features.Tenants.Exports;
 using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Features.Users;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Links;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -40,6 +41,7 @@ public class TenantImportWriteTests : IAsyncLifetime
     private readonly IntegrationTestFixture _fixture;
     private readonly List<string> _handles = [];
     private readonly List<Guid> _users = [];
+    private readonly List<Guid> _roles = [];
     private readonly ConcurrentQueue<string> _logs = new();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"barako-import-write-{Guid.NewGuid():N}");
     private WebApplicationFactory<Program>? _host;
@@ -138,6 +140,11 @@ public class TenantImportWriteTests : IAsyncLifetime
             }
 
             await using var users = Store.LightweightSession();
+            foreach (var id in _roles)
+            {
+                users.DeleteWhere<Role>(r => r.Id == id);
+            }
+
             foreach (var id in _users)
             {
                 users.DeleteWhere<User>(u => u.Id == id);
@@ -247,6 +254,8 @@ public class TenantImportWriteTests : IAsyncLifetime
 
         return await JobAsync(s);
     }
+
+    private T Make<T>() where T : class => ActivatorUtilities.CreateInstance<T>(Host.Services);
 
     private static string Fixed(string reason) => TenantImportMessages.Stopped(reason);
 
@@ -471,9 +480,9 @@ public class TenantImportWriteTests : IAsyncLifetime
         names.Should().NotBeEmpty();
         names.Should().Equal(TenantImportOrder.Sort(names));
         names[0].Should().Be(typeof(ContentTypeDefinition).FullName);
-        names.TakeLast(5).Should().Equal(
-            typeof(EmailSettings).FullName, typeof(CdnPurgeSettings).FullName, typeof(Tenant).FullName, NumberCounterTable.Name,
-            names[^1], "the counters are last, the tenant row before them, and mail and the purge settings late");
+        names.TakeLast(4).Should().Equal(
+            [typeof(EmailSettings).FullName!, typeof(CdnPurgeSettings).FullName!, typeof(Tenant).FullName!, NumberCounterTable.Name],
+            "the counters are last, the tenant row before them, and mail and the purge settings late");
         names.IndexOf(typeof(CdnPurgeSettings).FullName!).Should().BeGreaterThan(names.IndexOf(typeof(Content).FullName!), "nothing a purge could follow is written after it");
 
         // Each chunk writes rows of one source, so the commit that makes CdnPurgeSettings exist writes nothing else.
@@ -716,6 +725,7 @@ public class TenantImportWriteTests : IAsyncLifetime
             ["extra column"] = h => $"{{\"tenant_id\":\"{TenantScopes.TenantIdFor(h)}\",\"series\":\"series\",\"period\":\"all\",\"last_value\":1,\"{Marker}\":1}}",
             ["missing column"] = h => $"{{\"tenant_id\":\"{TenantScopes.TenantIdFor(h)}\",\"series\":\"series\",\"last_value\":1}}",
             ["not an object"] = _ => "[1]",
+            ["value the allocators cannot add one to"] = h => CounterLine(h, "series", "all", long.MaxValue),
         };
         bad.Should().NotBeEmpty();
 
@@ -731,8 +741,8 @@ public class TenantImportWriteTests : IAsyncLifetime
         }
 
         var edge = await NewAsync(h => [ArchiveSource.Table(NumberCounterTable.Name, [
-            CounterLine(h, new string('s', TenantImportLimits.MaxCounterText), new string('p', TenantImportLimits.MaxCounterText), long.MaxValue), CounterLine(h, "zero", "all", 0)])]);
-        (await RunToEndAsync(edge)).State.Should().Be(TenantImportState.Completed, "a series and period at the limit, the largest value and zero are valid");
+            CounterLine(h, new string('s', TenantImportLimits.MaxCounterText), new string('p', TenantImportLimits.MaxCounterText), long.MaxValue - 1), CounterLine(h, "zero", "all", 0)])]);
+        (await RunToEndAsync(edge)).State.Should().Be(TenantImportState.Completed, "a series and period at the limit, the largest value an allocator can add one to and zero are valid");
         (await CounterAsync(edge.Handle, "zero", "all")).Should().Be(0);
     }
 
@@ -842,10 +852,29 @@ public class TenantImportWriteTests : IAsyncLifetime
     [Fact]
     public async Task A_part_with_more_rows_than_its_count_and_a_changed_byte_fail_before_any_row_is_written()
     {
-        var more = await NewAsync(h => [ArchiveSource.Of(typeof(UrlRedirect), [RedirectLine(h), RedirectLine(h), RedirectLine(h)])], declaredRows: (_, rows) => rows - 1);
-        var changed = await NewAsync(
-            h => [ArchiveSource.Of(typeof(UrlRedirect), [RedirectLine(h), RedirectLine(h), RedirectLine(h)])],
-            tamper: (_, data) => { var copy = (byte[])data.Clone(); copy[^2] = (byte)'?'; return copy; });
+        // The rows of the source still add up (2 + 4), so the plan accepts the manifest. Only reading the parts shows it.
+        var more = await NewAsync(
+            h => [ArchiveSource.Of(typeof(UrlRedirect), [RedirectLine(h), RedirectLine(h), RedirectLine(h)], [RedirectLine(h), RedirectLine(h), RedirectLine(h)])],
+            declaredRows: (path, rows) => path.EndsWith("part-0001.ndjson", StringComparison.Ordinal) ? 2 : path.EndsWith("part-0002.ndjson", StringComparison.Ordinal) ? 4 : rows);
+
+        // The same manifest and the same lengths, one byte of the second part changed after the job was made: only the hash tells.
+        var lines = new List<List<string>>();
+        var changed = await NewAsync(h =>
+        {
+            lines.Add([RedirectLine(h), RedirectLine(h), RedirectLine(h)]);
+            lines.Add([RedirectLine(h), RedirectLine(h), RedirectLine(h)]);
+            return [ArchiveSource.Of(typeof(UrlRedirect), lines[0], lines[1])];
+        });
+        TenantImportTestArchive.Write(
+            Walker.Inventory(), ImportDir, changed.Handle, [ArchiveSource.Of(typeof(UrlRedirect), lines[0], lines[1])], changed.File,
+            tamper: (path, data) => { var copy = (byte[])data.Clone(); if (path.EndsWith("part-0002.ndjson", StringComparison.Ordinal)) { copy[^2] = (byte)'?'; } return copy; });
+        await using (var session = Store.LightweightSession(changed.Handle))
+        {
+            var job = (await session.LoadAsync<TenantImportJob>(changed.JobId, Ct))!;
+            job.ArchiveBytes = new FileInfo(changed.Path).Length;
+            session.Store(job);
+            await session.SaveChangesAsync(Ct);
+        }
 
         var moreJob = await RunToEndAsync(more);
         var changedJob = await RunToEndAsync(changed);
@@ -855,8 +884,155 @@ public class TenantImportWriteTests : IAsyncLifetime
             job.State.Should().Be(TenantImportState.Failed);
             job.Message.Should().Be(Fixed(TenantImportMessages.Changed));
             job.Phase.Should().Be(TenantImportPhase.Verify, "a damaged archive is found before the first row is written");
+            job.Sources.Sum(p => p.Done).Should().Be(0);
             (await RedirectsAsync(s.Handle)).Should().BeEmpty();
         }
+    }
+
+    // ---------------------------------------------------------------- what an import never grants
+
+    private async Task<Guid> PlatformRoleAsync(string name, params string[] capabilities)
+    {
+        var id = Guid.NewGuid();
+        _roles.Add(id);
+        await using var session = Store.LightweightSession();
+        session.Store(new Role { Id = id, Name = name, TenantSlug = null, IsPlatform = true, SystemCapabilities = [.. capabilities] });
+        await session.SaveChangesAsync(Ct);
+        return id;
+    }
+
+    [Fact]
+    public async Task A_role_that_reaches_past_its_handle_ends_the_job_with_a_fixed_sentence_and_commits_nothing()
+    {
+        var capability = PlatformRoles.PlatformCapabilities.First();
+        var cases = new Dictionary<string, Func<string, Role>>
+        {
+            ["flagged platform"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, IsPlatform = true },
+            ["a built in id"] = h => new Role { Id = SystemRoles.UserRoleId, Name = $"p-{Guid.NewGuid():N}", TenantSlug = h },
+            ["the SuperAdmin id"] = h => new Role { Id = SystemRoles.SuperAdminRoleId, Name = $"p-{Guid.NewGuid():N}", TenantSlug = h },
+            ["a reserved name"] = h => new Role { Id = Guid.NewGuid(), Name = "SuperAdmin", TenantSlug = h },
+            ["a platform capability"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, SystemCapabilities = [capability] },
+            ["the wildcard capability"] = h => new Role { Id = Guid.NewGuid(), Name = $"p-{Guid.NewGuid():N}", TenantSlug = h, SystemCapabilities = ["*"] },
+        };
+        var scenarios = new List<Scenario>();
+
+        foreach (var (what, role) in cases)
+        {
+            var s = await NewAsync(h => [ArchiveSource.Of(typeof(Role), [RoleLine(h), Json(role(h))])]);
+            scenarios.Add(s);
+
+            var job = await RunToEndAsync(s);
+
+            job.State.Should().Be(TenantImportState.Failed, what);
+            job.Message.Should().Be(Fixed(TenantImportMessages.ReachRow), what);
+            job.Sources.Should().OnlyContain(p => p.Done == 0, what);
+            (await RolesAsync(s.Handle)).Should().BeEmpty($"{what}: the good role shares its chunk with the bad one");
+        }
+
+        await using var session = Store.QuerySession();
+        (await session.LoadAsync<Role>(SystemRoles.SuperAdminRoleId, Ct))!.TenantSlug.Should().BeNull("the built in role was not overwritten");
+        (await session.LoadAsync<Role>(SystemRoles.UserRoleId, Ct))!.TenantSlug.Should().BeNull();
+        scenarios.Should().HaveCount(cases.Count);
+    }
+
+    [Fact]
+    public async Task A_role_of_the_handle_with_its_own_capabilities_and_a_flag_that_is_checked_at_read_is_written()
+    {
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(Role), [
+            Json(new Role { Id = Guid.NewGuid(), Name = $"editor-{Guid.NewGuid():N}", TenantSlug = h, Invitable = true, SystemCapabilities = ["manage_content"] })])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        (await RolesAsync(s.Handle)).Should().ContainSingle().Which.IsPlatform.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_group_that_names_SuperAdmin_or_a_role_with_a_platform_capability_ends_the_job_and_grants_nothing()
+    {
+        var capable = await PlatformRoleAsync($"capable-{Guid.NewGuid():N}", PlatformRoles.PlatformCapabilities.First());
+        var user = Guid.NewGuid();
+        var cases = new Dictionary<string, Guid>
+        {
+            ["SuperAdmin"] = SystemRoles.SuperAdminRoleId,
+            ["a role that carries a platform capability"] = capable,
+        };
+
+        foreach (var (what, roleId) in cases)
+        {
+            var s = await NewAsync(h => [ArchiveSource.Of(typeof(UserGroup), [
+                Json(new UserGroup { Id = Guid.NewGuid(), Name = "plain", RoleIds = [] }),
+                Json(new UserGroup { Id = Guid.NewGuid(), Name = "grants", UserIds = [user], RoleIds = [roleId] })])]);
+
+            var job = await RunToEndAsync(s);
+
+            job.State.Should().Be(TenantImportState.Failed, what);
+            job.Message.Should().Be(Fixed(TenantImportMessages.ReachRow), what);
+            await using var session = Store.QuerySession(s.Handle);
+            (await session.Query<UserGroup>().ToListAsync(Ct)).Should().BeEmpty($"{what}: no group was written, so nothing is granted");
+        }
+    }
+
+    [Fact]
+    public async Task A_group_of_roles_with_no_platform_capability_and_a_group_with_none_are_written()
+    {
+        var plain = await PlatformRoleAsync($"plain-{Guid.NewGuid():N}");
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(UserGroup), [
+            Json(new UserGroup { Id = Guid.NewGuid(), Name = "none", RoleIds = [] }),
+            Json(new UserGroup { Id = Guid.NewGuid(), Name = "plain", RoleIds = [plain, Guid.NewGuid()] })])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        await using var session = Store.QuerySession(s.Handle);
+        (await session.Query<UserGroup>().ToListAsync(Ct)).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_workflow_definition_is_written_with_no_one_as_its_last_saver()
+    {
+        var saver = Guid.NewGuid();
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(WorkflowDefinition), [
+            Json(new WorkflowDefinition
+            {
+                Id = Guid.NewGuid(), Name = "scheduled", TriggerContentType = "page", TriggerEvent = "Created", Enabled = true,
+                LastSavedBy = saver, LastSavedInTenant = h,
+            })])], enableWorkflows: true);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        await using var session = Store.QuerySession(s.Handle);
+        var stored = (await session.Query<WorkflowDefinition>().ToListAsync(Ct)).Should().ContainSingle().Which;
+        stored.LastSavedBy.Should().BeNull("a scheduled run acts as the last saver, and an import is no save by a person");
+        stored.LastSavedInTenant.Should().BeNull();
+        stored.Enabled.Should().BeTrue("the request kept workflows enabled");
+    }
+
+    [Fact]
+    public async Task A_file_that_carries_a_secret_an_export_never_writes_is_imported_blank_and_counted()
+    {
+        var s = await NewAsync(h => [
+            ArchiveSource.Of(typeof(EmailSettings), [Json(new EmailSettings { Id = EmailSettings.IdForTenant(h), TenantSlug = h, ProtectedApiKey = "SECRETMAILKEY", FromAddress = "from@example.test" })]),
+            ArchiveSource.Of(typeof(CdnPurgeSettings), [Json(new CdnPurgeSettings { Id = CdnPurgeSettings.IdForTenant(h), TenantSlug = h, ProtectedToken = "SECRETCDNTOKEN" })]),
+            ArchiveSource.Of(typeof(TenantSettings), [Json(new TenantSettings
+            {
+                Id = TenantSettings.IdForTenant(h), TenantSlug = h, Values = new() { ["a.b"] = "kept" }, ProtectedValues = new() { ["storage.key"] = "SECRETSTORAGE" },
+            })]),
+        ]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        job.Warnings[TenantImportRedaction.Blanked].Should().Be(3);
+        await using var session = Store.QuerySession();
+        var mail = (await session.LoadAsync<EmailSettings>(EmailSettings.IdForTenant(s.Handle), Ct))!;
+        mail.ProtectedApiKey.Should().BeEmpty();
+        mail.FromAddress.Should().Be("from@example.test");
+        (await session.LoadAsync<CdnPurgeSettings>(CdnPurgeSettings.IdForTenant(s.Handle), Ct))!.ProtectedToken.Should().BeEmpty();
+        var settings = (await session.LoadAsync<TenantSettings>(TenantSettings.IdForTenant(s.Handle), Ct))!;
+        settings.ProtectedValues.Should().BeEmpty();
+        settings.Values.Should().ContainKey("a.b");
     }
 
     // ---------------------------------------------------------------- the background passes and the gate
@@ -899,17 +1075,17 @@ public class TenantImportWriteTests : IAsyncLifetime
         before.Should().NotBeEmpty();
         before.Values.Should().Contain(v => !v.StartsWith("0:"));
 
-        var hosted = Host.Services.GetServices<IHostedService>().ToList();
+        // The fixture takes these services out of the host, so each is built from the host's own registrations.
         var now = DateTimeOffset.UtcNow;
-        await hosted.OfType<barakoCMS.Features.Workflows.Outbox.OutboxSender>().Single().SweepAllTenantsAsync(now, Ct);
-        await hosted.OfType<barakoCMS.Features.Workflows.Actions.BuildHookSweepService>().Single().SweepAllTenantsAsync(Ct);
-        await hosted.OfType<barakoCMS.Features.Workflows.WorkflowRunRetentionService>().Single().TrySweepAllTenantsAsync(now, Ct);
-        await hosted.OfType<barakoCMS.Features.WebhookDeliveries.WebhookDeliveryRetentionService>().Single().SweepAllTenantsAsync(now, Ct);
-        await hosted.OfType<barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService>().Single().SweepAsync(now, Ct);
-        await hosted.OfType<barakoCMS.Features.Workflows.WorkflowCredentialMigrationService>().Single().ProtectAllTenantsAsync(Ct);
-        await hosted.OfType<barakoCMS.Infrastructure.Security.SecretRewrapService>().Single().RewrapAllAsync(Ct);
-        await hosted.OfType<barakoCMS.Features.Workflows.WorkflowRunner>().Single().RunOnceAsync(Ct);
-        await Host.Services.GetRequiredService<CdnPurgeSender>().SweepAllTenantsAsync(now, Ct);
+        await Make<barakoCMS.Features.Workflows.Outbox.OutboxSender>().SweepAllTenantsAsync(now, Ct);
+        await Make<barakoCMS.Features.Workflows.Actions.BuildHookSweepService>().SweepAllTenantsAsync(Ct);
+        await Make<barakoCMS.Features.Workflows.WorkflowRunRetentionService>().TrySweepAllTenantsAsync(now, Ct);
+        await Make<barakoCMS.Features.WebhookDeliveries.WebhookDeliveryRetentionService>().SweepAllTenantsAsync(now, Ct);
+        await Make<barakoCMS.Infrastructure.Retention.DeletedObjectRetentionService>().SweepAsync(now, Ct);
+        await Make<barakoCMS.Features.Workflows.WorkflowCredentialMigrationService>().ProtectAllTenantsAsync(Ct);
+        await Make<barakoCMS.Infrastructure.Security.SecretRewrapService>().RewrapAllAsync(Ct);
+        await Make<barakoCMS.Features.Workflows.WorkflowRunner>().RunOnceAsync(Ct);
+        await (Host.Services.GetService<CdnPurgeSender>() ?? Make<CdnPurgeSender>()).SweepAllTenantsAsync(now, Ct);
 
         (await SnapshotAsync(handle)).Should().Equal(before, "what an import wrote is the same after every pass that visits a suspended handle");
         await using var session = Store.QuerySession(handle);
@@ -923,7 +1099,7 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_start_is_still_409_with_the_real_row_writer_registered()
+    public async Task The_real_row_writer_is_registered_and_closed()
     {
         var production = _fixture.Services.GetRequiredService<ITenantImportWriter>();
 
