@@ -26,6 +26,27 @@ internal sealed class KindProbe
     /// <summary>The note of the ping item as the judgement handed it to an expectation.</summary>
     public string? SeenNote { get; set; }
 
+    /// <summary>What the late event met when it saved and recorded after core had stopped waiting for it.</summary>
+    public Exception? LateError { get; set; }
+
+    /// <summary>Whether <c>Record</c> answered true to the late event, after core had stopped waiting for it.</summary>
+    public bool? LateRecorded { get; set; }
+
+    /// <summary>Ends when the late event has made its calls.</summary>
+    public TaskCompletionSource LateDone { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Lets the event that blocks its thread go, so a test does not leave the thread behind.</summary>
+    public ManualResetEventSlim Release { get; } = new(false);
+
+    /// <summary>The answers to a record with a kind too long, too many fields, a field name too long, and a good one.</summary>
+    public (bool LongKind, bool ManyFields, bool LongName, bool Good)? Limits { get; set; }
+
+    /// <summary>How many of five saves made at once came to an entry, or the type of the exception that stopped them.</summary>
+    public string? Parallel { get; set; }
+
+    /// <summary>What the context of a module whose name has a dot in it answered to a record under the shorter module's prefix, and its own.</summary>
+    public (bool Shorter, bool Own)? SubRecorded { get; set; }
+
     public void WasRaised() => Interlocked.Increment(ref _raised);
 
     public void WasJudged() => Interlocked.Increment(ref _judged);
@@ -58,6 +79,11 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
     public const string Refuses = "Kinds.refuses";
     public const string Many = "Kinds.many";
     public const string Seen = "Kinds.seen";
+    public const string Late = "Kinds.late";
+    public const string Blocks = "Kinds.blocks";
+    public const string Limits = "Kinds.limits";
+    public const string AtOnce = "Kinds.atOnce";
+    public const string SubPing = "Kinds.Sub.ping";
 
     /// <summary>The text the throwing kinds put in their exception. It has to be nowhere in an answer, an audit entry or a log line.</summary>
     public const string Secret = "secret-token-8f31c2";
@@ -73,6 +99,10 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
         tests.AddEvent(Stall, new StallEvent());
         tests.AddEvent(Greedy, new GreedyEvent(Probe));
         tests.AddEvent(Refuses, new RefusesEvent());
+        tests.AddEvent(Late, new LateEvent(Probe));
+        tests.AddEvent(Blocks, new BlocksEvent(Probe));
+        tests.AddEvent(Limits, new LimitsEvent(Probe));
+        tests.AddEvent(AtOnce, new ParallelEvent(Probe));
         tests.AddExpectation(Pinged, new PingedExpectation(Probe));
         tests.AddExpectation(Ran, new RanExpectation());
         tests.AddExpectation(Explodes, new ExplodesExpectation());
@@ -84,7 +114,10 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
     public void AddTo(IServiceCollection services)
     {
         var kinds = (ConfigTestKinds)services.Single(d => d.ServiceType == typeof(ConfigTestKinds)).ImplementationInstance!;
-        ConfigureConfigTests(new ModuleConfigTestRegistry(kinds).For(this));
+        var registry = new ModuleConfigTestRegistry(kinds);
+        ConfigureConfigTests(registry.For(this));
+        var sub = new ConfigKindsSubModule(Probe);
+        sub.ConfigureConfigTests(registry.For(sub));
     }
 
     internal static string? Text(JsonElement value, string name) =>
@@ -162,6 +195,81 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
             }
 
             probe.Greedy = new GreedyResult(saved, second.Refusal, bad.Refusal, big.Refusal, lookup, blank, queued);
+            return null;
+        }
+    }
+
+    /// <summary>Waits past the time of a case without looking at its token, then saves and records, as an event that was given up on would.</summary>
+    private sealed class LateEvent(KindProbe probe) : IConfigTestEvent
+    {
+        public IReadOnlyList<string> Validate(JsonElement fields) => [];
+
+        public async Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct)
+        {
+            await Task.Delay(2500, CancellationToken.None);
+            try
+            {
+                await context.SaveEntryAsync("late", "ticket", new Dictionary<string, object?> { ["Title"] = "late" }, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                probe.LateError = ex;
+            }
+
+            probe.LateRecorded = context.Record(Ping, new Dictionary<string, string?> { ["label"] = "late" });
+            probe.LateDone.TrySetResult();
+            return null;
+        }
+    }
+
+    /// <summary>Holds its thread before its first await, until the test lets it go.</summary>
+    private sealed class BlocksEvent(KindProbe probe) : IConfigTestEvent
+    {
+        public IReadOnlyList<string> Validate(JsonElement fields) => [];
+
+        public Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct)
+        {
+            probe.Release.Wait(TimeSpan.FromSeconds(10));
+            return Task.FromResult<string?>(null);
+        }
+    }
+
+    private sealed class LimitsEvent(KindProbe probe) : IConfigTestEvent
+    {
+        public IReadOnlyList<string> Validate(JsonElement fields) => [];
+
+        public Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct)
+        {
+            var one = new Dictionary<string, string?> { ["label"] = "x" };
+            var many = Enumerable.Range(0, 21).ToDictionary(i => $"f{i}", _ => (string?)"x");
+            var longName = new Dictionary<string, string?> { [new string('n', 101)] = "x" };
+            probe.Limits = (
+                context.Record("Kinds." + new string('k', 100), one),
+                context.Record("Kinds.many", many),
+                context.Record("Kinds.name", longName),
+                context.Record("Kinds.good", one));
+            return Task.FromResult<string?>(null);
+        }
+    }
+
+    /// <summary>Makes five saves at once, as a kind that does not wait for one before it starts the next would.</summary>
+    private sealed class ParallelEvent(KindProbe probe) : IConfigTestEvent
+    {
+        public IReadOnlyList<string> Validate(JsonElement fields) => [];
+
+        public async Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct)
+        {
+            try
+            {
+                var saves = await Task.WhenAll(Enumerable.Range(0, 5).Select(i =>
+                    context.SaveEntryAsync($"p-{i}", "ticket", new Dictionary<string, object?> { ["Title"] = $"T{i}" }, ct)));
+                probe.Parallel = saves.Count(r => r.Id is not null).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            catch (Exception ex)
+            {
+                probe.Parallel = ex.GetType().Name;
+            }
+
             return null;
         }
     }
@@ -254,5 +362,28 @@ internal sealed class ConfigKindsModule(KindProbe probe) : IBarakoModule
 
         public Task<IReadOnlyList<ConfigTestDifference>> JudgeAsync(ConfigTestJudgement judgement, JsonElement value, CancellationToken ct) =>
             throw new InvalidOperationException(Secret);
+    }
+}
+
+/// <summary>
+/// A second module whose name is the first one's and more: <c>Kinds.Sub</c>. What it records has to start with its own name, not
+/// with the <c>Kinds.</c> its event name begins with.
+/// </summary>
+internal sealed class ConfigKindsSubModule(KindProbe probe) : IBarakoModule
+{
+    public string Name => "Kinds.Sub";
+
+    public void ConfigureConfigTests(IModuleConfigTests tests) => tests.AddEvent(ConfigKindsModule.SubPing, new SubPingEvent(probe));
+
+    private sealed class SubPingEvent(KindProbe probe) : IConfigTestEvent
+    {
+        public IReadOnlyList<string> Validate(JsonElement fields) => [];
+
+        public Task<string?> RaiseAsync(IConfigTestEventContext context, CancellationToken ct)
+        {
+            var fields = new Dictionary<string, string?> { ["label"] = "x" };
+            probe.SubRecorded = (context.Record("Kinds.item", fields), context.Record("Kinds.Sub.item", fields));
+            return Task.FromResult<string?>(null);
+        }
     }
 }

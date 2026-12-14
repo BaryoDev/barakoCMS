@@ -184,4 +184,28 @@ public sealed class ConfigTestKindRegistrationTests
 
         act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("'Shop'").And.Contain("'Other.close'");
     }
+
+    [Fact]
+    public void A_check_that_throws_is_logged_by_its_type_and_not_by_its_text()
+    {
+        var lines = new List<string>();
+        var previous = Serilog.Log.Logger;
+        Serilog.Log.Logger = new Serilog.LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try
+        {
+            ConfigTestModuleKinds.Problems("Bad.kind", () => throw new InvalidOperationException(ConfigKindsModule.Secret));
+        }
+        finally
+        {
+            Serilog.Log.Logger = previous;
+        }
+
+        lines.Should().ContainSingle().Which.Should().Contain("InvalidOperationException").And.Contain("Bad.kind");
+        lines.Should().NotContain(l => l.Contains(ConfigKindsModule.Secret, StringComparison.Ordinal));
+    }
+
+    private sealed class Lines(List<string> lines) : Serilog.Core.ILogEventSink
+    {
+        public void Emit(Serilog.Events.LogEvent logEvent) => lines.Add(logEvent.RenderMessage() + (logEvent.Exception?.Message ?? string.Empty));
+    }
 }

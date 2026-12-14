@@ -216,16 +216,50 @@ public class TestCaseRulesKindsTests
             { "when": { "event": "Kinds.ping", "label": "x" }, "expect": { "Kinds.pinged": { "label": "x", "times": 2 } } }
             """).RootElement;
 
-        var body = TestCaseReader.Read(Key, document, errors);
+        var body = TestCaseReader.Read(Key, document, errors, keepModuleKeys: true);
 
-        errors.Should().BeEmpty("a key the reader does not map is kept for the rules to judge, not refused");
+        errors.Should().BeEmpty("a key the reader does not map is kept for the rules to judge, when the caller checks them against the kinds");
         body.Should().NotBeNull();
         body!.Expect!.Extra.Should().ContainKey(ConfigKindsModule.Pinged);
         body.When!.Extra.Should().ContainKey("label");
         var stored = ConfigJson.ToElement(body);
         stored.GetProperty("expect").GetProperty(ConfigKindsModule.Pinged).GetProperty("times").GetInt32().Should().Be(2);
         stored.GetProperty("when").GetProperty("label").GetString().Should().Be("x");
-        ConfigJson.Same(body, TestCaseReader.Read(Key, stored, errors)).Should().BeTrue("exported and read back, the case is the one that was stored");
+        ConfigJson.Same(body, TestCaseReader.Read(Key, stored, errors, keepModuleKeys: true)).Should().BeTrue("exported and read back, the case is the one that was stored");
+    }
+
+    [Theory]
+    [InlineData("""{ "when": { "event": "save", "entry": "t1", "type": "ticket" }, "expect": { "teleports": [] } }""", "expect.teleports")]
+    [InlineData("""{ "when": { "event": "save", "entry": "t1", "type": "ticket", "user": "ana" }, "expect": { "none": ["emails"] } }""", "when.user")]
+    public void A_key_no_module_added_is_refused_in_the_readers_words_whether_the_reader_or_the_rules_say_it(string json, string field)
+    {
+        var document = JsonDocument.Parse(json).RootElement;
+        var strict = new List<string>();
+        var kept = new List<string>();
+
+        var refused = TestCaseReader.Read(Key, document, strict);
+        var body = TestCaseReader.Read(Key, document, kept, keepModuleKeys: true);
+        var errors = Check(body!, new ConfigTestKinds());
+
+        refused.Should().BeNull("a caller that does not check the kinds gets the strict reader");
+        strict.Should().ContainSingle().Which.Should().Be($"'{Key}': {field}: {TestCaseReader.NoSuchField}");
+        kept.Should().BeEmpty();
+        errors.Should().ContainSingle().Which.Should().Be($"'{Key}': {field}: {TestCaseReader.NoSuchField}", "the rules say the same thing, in the same words");
+    }
+
+    [Fact]
+    public void A_field_that_is_misspelt_is_named_even_when_the_event_name_is_wrong()
+    {
+        var body = new TestCaseBody
+        {
+            When = new TestCaseWhen { Event = "sav", Entry = "t1", Type = "ticket", Extra = new() { ["evnt"] = Json("save") } },
+            Expect = Pinged(),
+        };
+
+        var errors = Check(body);
+
+        errors.Should().Contain(e => e.Contains("when.event", StringComparison.Ordinal));
+        errors.Should().Contain($"'{Key}': when.evnt: {TestCaseReader.NoSuchField}", "the misspelt field is named at once and not after the event is fixed");
     }
 
     [Fact]

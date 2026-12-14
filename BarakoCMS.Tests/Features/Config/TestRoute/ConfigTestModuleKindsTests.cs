@@ -47,12 +47,12 @@ public class ConfigTestModuleKindsTests
     }
 
     private static Task<List<CaseFailure>> Judge(IConfigTestExpectation kind, TimeSpan? timeout = null, CancellationToken? ct = null) =>
-        ConfigTestModuleKinds.JudgeAsync(With("Kit.kind", kind), Expect("Kit.kind"), Nothing(), timeout ?? Time, NullLogger.Instance, ct ?? Ct);
+        ConfigTestModuleKinds.JudgeAsync(With("Kit.kind", kind), Expect("Kit.kind"), Nothing(), new CaseBudget(timeout ?? Time), NullLogger.Instance, ct ?? Ct);
 
     [Fact]
     public async Task A_key_no_module_provides_fails_the_case_with_a_sentence_that_says_so()
     {
-        var failures = await ConfigTestModuleKinds.JudgeAsync(new ConfigTestKinds(), Expect("Kit.kind"), Nothing(), Time, NullLogger.Instance, Ct);
+        var failures = await ConfigTestModuleKinds.JudgeAsync(new ConfigTestKinds(), Expect("Kit.kind"), Nothing(), new CaseBudget(Time), NullLogger.Instance, Ct);
 
         var failure = failures.Should().ContainSingle().Subject;
         (failure.Expect, failure.Actual).Should().Be(("Kit.kind", ConfigTestModuleKinds.NoModule));
@@ -89,6 +89,99 @@ public class ConfigTestModuleKindsTests
     }
 
     [Fact]
+    public async Task A_kind_that_blocks_its_thread_before_its_first_await_is_cut_at_the_time_it_has()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            var failures = await Judge(new Answers(_ =>
+            {
+                release.Wait(TimeSpan.FromSeconds(10));
+                return Task.FromResult<IReadOnlyList<ConfigTestDifference>>([]);
+            }), TimeSpan.FromMilliseconds(200)).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+            failures.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.TimedOut);
+            System.Diagnostics.Stopwatch.GetElapsedTime(started).Should().BeLessThan(TimeSpan.FromSeconds(15), "core did not wait for the thread");
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
+    public async Task A_run_that_is_stopped_while_a_kind_blocks_its_thread_ends_the_wait_at_once()
+    {
+        using var release = new ManualResetEventSlim(false);
+        using var stopped = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        try
+        {
+            var waiting = Judge(new Answers(_ =>
+            {
+                release.Wait(TimeSpan.FromSeconds(10));
+                return Task.FromResult<IReadOnlyList<ConfigTestDifference>>([]);
+            }), ct: stopped.Token);
+            await stopped.CancelAsync();
+
+            Func<Task> wait = () => waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            await wait.Should().ThrowAsync<OperationCanceledException>();
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
+    public async Task A_timeout_the_kind_raises_itself_is_an_error_of_the_kind_and_not_the_time_of_the_case()
+    {
+        var failures = await Judge(new Answers(_ => throw new TimeoutException(ConfigKindsModule.Secret)));
+
+        var failure = failures.Should().ContainSingle().Subject;
+        failure.Actual.Should().Be(ConfigTestModuleKinds.Threw);
+        failure.Actual.Should().NotBe(ConfigTestModuleKinds.TimedOut);
+    }
+
+    [Fact]
+    public async Task The_calls_of_one_case_share_the_one_time_a_case_has()
+    {
+        var judged = 0;
+        var registry = new ModuleConfigTestRegistry();
+        var module = new Adds("Kit", t =>
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                t.AddExpectation($"Kit.k{i}", new Answers(async token =>
+                {
+                    Interlocked.Increment(ref judged);
+                    await Task.Delay(Timeout.Infinite, token);
+                    return [];
+                }));
+            }
+        });
+        module.ConfigureConfigTests(registry.For(module));
+        var expect = new TestCaseExpect { Extra = Enumerable.Range(0, 3).ToDictionary(i => $"Kit.k{i}", _ => JsonSerializer.SerializeToElement(new { })) };
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        var failures = await ConfigTestModuleKinds.JudgeAsync(registry.Kinds, expect, Nothing(), new CaseBudget(TimeSpan.FromMilliseconds(600)), NullLogger.Instance, Ct);
+
+        failures.Should().HaveCount(3).And.OnlyContain(f => f.Actual == ConfigTestModuleKinds.TimedOut);
+        System.Diagnostics.Stopwatch.GetElapsedTime(started).Should().BeLessThan(TimeSpan.FromMilliseconds(1500), "three kinds of 600 ms each would take 1800 ms or more");
+    }
+
+    [Fact]
+    public void Text_that_is_cut_is_masked_where_it_is_cut_too()
+    {
+        var text = new string('a', 1990) + "password=hunter2supersecret" + new string('b', 5_000_000);
+
+        var cleaned = ConfigTestText.Clean(text, 2000)!;
+
+        cleaned.Should().NotContain("hunter2").And.NotContain("supersecret");
+        cleaned.Length.Should().BeLessThan(2100);
+    }
+
+    [Fact]
     public async Task A_difference_that_is_null_is_left_out_and_the_others_are_kept()
     {
         var failures = await Judge(new Answers(_ => Task.FromResult<IReadOnlyList<ConfigTestDifference>>([null!, new ConfigTestDifference("a", "b")])));
@@ -120,7 +213,7 @@ public class ConfigTestModuleKindsTests
         module.ConfigureConfigTests(registry.For(module));
         var expect = new TestCaseExpect { Extra = Enumerable.Range(0, 12).ToDictionary(i => $"Kit.k{i:00}", _ => JsonSerializer.SerializeToElement(new { })) };
 
-        await ConfigTestModuleKinds.JudgeAsync(registry.Kinds, expect, Nothing(), Time, NullLogger.Instance, Ct);
+        await ConfigTestModuleKinds.JudgeAsync(registry.Kinds, expect, Nothing(), new CaseBudget(Time), NullLogger.Instance, Ct);
 
         judged.Should().Equal(Enumerable.Range(0, ConfigTestModuleKinds.MaxKeysPerCase).Select(i => $"Kit.k{i:00}"));
     }

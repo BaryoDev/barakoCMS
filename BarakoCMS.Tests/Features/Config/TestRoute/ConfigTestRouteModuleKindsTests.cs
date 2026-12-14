@@ -136,8 +136,8 @@ public class ConfigTestRouteModuleKindsTests
         var audit = await session.Query<AuditEvent>().Where(a => a.TenantSlug == tenant && a.Action == "config.tested").ToListAsync(Ct);
         audit.Should().ContainSingle();
         JsonSerializer.Serialize(audit).Should().NotContain(Secret);
-        host.Logs.Lines.Should().NotContain(l => l.Message.Contains(Secret, StringComparison.Ordinal));
         host.Logs.Lines.Should().Contain(l => l.Message.Contains("threw InvalidOperationException", StringComparison.Ordinal), "the type is logged and the text is not");
+        host.Logs.Lines.Should().NotContain(l => l.Message.Contains(Secret, StringComparison.Ordinal));
         await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
     }
 
@@ -246,7 +246,7 @@ public class ConfigTestRouteModuleKindsTests
         errors.Should().Contain(e => e!.Contains("'built-in-field': when.label: a test case has no such field.", StringComparison.Ordinal));
         body.GetProperty("cases").GetArrayLength().Should().Be(0, "a document that is refused runs no case");
         (probe.Raised, probe.Judged).Should().Be((0, 0));
-        host.Slugs.Should().BeEmpty("no scratch tenant was made");
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle("the cases are checked by applying them in a scratch tenant, which is removed again").Subject);
     }
 
     [Fact]
@@ -257,9 +257,45 @@ public class ConfigTestRouteModuleKindsTests
         var document = Document(null, ("pings", Case(new { @event = "save", entry = "a", type = "ticket" }, Expect((Pinged, new { label = "x" })))));
 
         var (response, body) = await PostAsync(client, document);
+        var (plan, planned) = await ConfigCallers.PlanAsync(client, document);
+        var (apply, applied) = await ConfigCallers.ApplyAsync(client, document);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
         Texts(body.GetProperty("errors")).Should().Contain(e => e!.Contains($"'pings': expect.{Pinged}: a test case has no such field.", StringComparison.Ordinal));
+        plan.StatusCode.Should().Be(HttpStatusCode.OK, "a plan answers 200 and lists what would fail");
+        planned.ToString().Should().Contain($"'pings': expect.{Pinged}: a test case has no such field.", "the plan refuses the key as the route does");
+        ConfigCallers.Changes(planned).Should().BeEmpty();
+        apply.StatusCode.Should().Be(HttpStatusCode.BadRequest, applied.ToString());
+        applied.ToString().Should().Contain($"expect.{Pinged}: a test case has no such field.");
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+    }
+
+    [Fact]
+    public async Task A_case_kept_after_its_module_was_taken_away_is_refused_as_an_unknown_field_until_it_is_removed()
+    {
+        var probe = new KindProbe();
+        string tenant;
+        var document = Document(null, ("pings", Case(Ping("x"), Expect((Pinged, new { label = "x" })))));
+        await using (var withModule = NewHost(probe))
+        {
+            HttpClient client;
+            (tenant, client) = await withModule.TenantAsync();
+            (await ConfigCallers.ApplyAsync(client, document)).Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        await using var without = new ConfigTestHost(_fixture);
+        var client2 = await without.Callers.SuperAdminAsync(tenant, without.Host);
+
+        var (response, body) = await PostAsync(client2, new Dictionary<string, object> { ["version"] = 1 });
+        var (removed, removedBody) = await ConfigCallers.ApplyAsync(
+            client2, new Dictionary<string, object> { ["version"] = 1, ["tests"] = new Dictionary<string, object>() }, allowDestructive: true);
+        var (after, afterBody) = await PostAsync(client2, new Dictionary<string, object> { ["version"] = 1 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        Texts(body.GetProperty("errors")).Should().Contain(e => e!.Contains($"expect.{Pinged}: a test case has no such field.", StringComparison.Ordinal));
+        removed.StatusCode.Should().Be(HttpStatusCode.OK, removedBody.ToString());
+        after.StatusCode.Should().Be(HttpStatusCode.OK, afterBody.ToString());
+        afterBody.GetProperty("cases").GetArrayLength().Should().Be(0, "the case is gone, so nothing in the tenant refuses the run");
     }
 
     [Fact]
@@ -271,13 +307,20 @@ public class ConfigTestRouteModuleKindsTests
 
         var (apply, applied) = await ConfigCallers.ApplyAsync(client, document);
         var (_, exported) = await ConfigCallers.ExportAsync(client, sections: "tests");
-        var (_, planned) = await ConfigCallers.PlanAsync(client, document);
+        var stored = exported.GetProperty("tests").GetProperty("pings");
+        var (plan, planned) = await ConfigCallers.PlanAsync(client, exported);
+        var (again, appliedAgain) = await ConfigCallers.ApplyAsync(client, exported);
 
         apply.StatusCode.Should().Be(HttpStatusCode.OK, applied.ToString());
-        var stored = exported.GetProperty("sections").GetProperty("tests").GetProperty("pings");
         stored.GetProperty("expect").GetProperty(Pinged).GetProperty("label").GetString().Should().Be("x");
+        stored.GetProperty("expect").GetProperty(Pinged).GetProperty("times").GetInt32().Should().Be(1);
         stored.GetProperty("when").GetProperty("label").GetString().Should().Be("x");
-        ConfigCallers.Changes(planned).Should().BeEmpty("the second plan of what was stored is empty");
+        plan.StatusCode.Should().Be(HttpStatusCode.OK, planned.ToString());
+        planned.GetProperty("sections").EnumerateArray().Should().OnlyContain(
+            sec => sec.GetProperty("errors").GetArrayLength() == 0, "the exported section is read back without an error");
+        ConfigCallers.Changes(planned).Should().BeEmpty("a plan of what was exported is empty");
+        again.StatusCode.Should().Be(HttpStatusCode.OK, appliedAgain.ToString());
+        ConfigCallers.Changes(appliedAgain).Should().BeEmpty("an apply of what was exported changes nothing");
     }
 
     [Fact]
@@ -296,12 +339,137 @@ public class ConfigTestRouteModuleKindsTests
         foreach (var wrong in new[] { new ScratchScope(scratchSlug, real.ServiceProvider), new ScratchScope(tenant, scratch.ServiceProvider) })
         {
             var call = () => ConfigTestModuleKinds.RaiseAsync(
-                wrong, ConfigKindsModule.Ping, kinds.Event(ConfigKindsModule.Ping)!, when, [], options, TimeSpan.FromSeconds(30),
+                wrong, "Kinds", ConfigKindsModule.Ping, kinds.Event(ConfigKindsModule.Ping)!, when, [], options, new CaseBudget(TimeSpan.FromSeconds(30)),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Ct);
 
             await call.Should().ThrowAsync<InvalidOperationException>();
         }
 
         probe.Raised.Should().Be(0, "the module's code never ran for a scope that is not a scratch tenant's");
+    }
+
+    [Fact]
+    public async Task An_event_core_stopped_waiting_for_can_save_and_record_nothing_afterwards()
+    {
+        var probe = new KindProbe();
+        await using var host = NewHost(probe, (ConfigTestRouteOptions.CaseTimeoutSecondsKey, "1"));
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null,
+            ("late", Case(new { @event = Late }, Expect(("none", new[] { "emails" })))),
+            ("after", Case(Ping("x"), Expect((Pinged, new { label = "x" })))));
+
+        var (response, body) = await PostAsync(client, document);
+        await probe.LateDone.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        Failure(CaseOf(body, "late"), "when").GetProperty("actual").GetString().Should().Be(ConfigTestModuleKinds.TimedOut);
+        CaseOf(body, "after").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        probe.LateError.Should().BeOfType<ObjectDisposedException>().Which.Message.Should().Contain("has ended");
+        probe.LateRecorded.Should().BeFalse("a record after the event ended is refused as a save is");
+        await host.AssertRemovedAsync(host.Slugs.Should().ContainSingle().Subject);
+    }
+
+    [Fact]
+    public async Task An_event_that_blocks_its_thread_is_cut_at_the_time_of_a_case_and_the_cases_after_it_run()
+    {
+        var probe = new KindProbe();
+        await using var host = NewHost(probe, (ConfigTestRouteOptions.CaseTimeoutSecondsKey, "1"));
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null,
+            ("blocks", Case(new { @event = Blocks }, Expect(("none", new[] { "emails" })))),
+            ("after", Case(Ping("x"), Expect((Pinged, new { label = "x" })))));
+
+        try
+        {
+            var (response, body) = await PostAsync(client, document).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+            Failure(CaseOf(body, "blocks"), "when").GetProperty("actual").GetString().Should().Be(ConfigTestModuleKinds.TimedOut);
+            CaseOf(body, "after").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        }
+        finally
+        {
+            probe.Release.Set();
+        }
+    }
+
+    [Fact]
+    public async Task A_case_that_fails_in_more_ways_than_a_case_lists_is_cut_once_with_the_kinds_of_modules_counted()
+    {
+        await using var host = NewHost(new KindProbe());
+        var (_, client) = await host.TenantAsync();
+        var emails = Enumerable.Range(0, 12).Select(i => new { to = $"nobody{i}@example.test", subject = "None" }).ToArray();
+        var document = Document(null, ("cut", Case(Ping("x"), Expect((Many, new { }), ("emails", emails)))));
+
+        var (_, body) = await PostAsync(client, document);
+
+        var failures = CaseOf(body, "cut").GetProperty("failures").EnumerateArray().ToList();
+        failures.Should().HaveCount(20, "twelve emails and ten differences are more than a case lists: at most 19 and one row that counts");
+        failures[^1].GetProperty("expect").GetString().Should().Be("failures");
+        failures[^1].GetProperty("actual").GetString().Should().MatchRegex(@"^\d+ in all$");
+    }
+
+    [Fact]
+    public async Task What_an_event_records_is_held_to_a_kind_of_100_characters_20_fields_and_names_of_100()
+    {
+        var probe = new KindProbe();
+        await using var host = NewHost(probe);
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null, ("limits", Case(new { @event = Limits }, Expect(("none", new[] { "emails" })))));
+
+        var (_, body) = await PostAsync(client, document);
+
+        CaseOf(body, "limits").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        probe.Limits.Should().Be((false, false, false, true));
+    }
+
+    [Fact]
+    public async Task Saves_an_event_makes_at_once_go_one_at_a_time_and_all_of_them_come_to_an_entry()
+    {
+        var probe = new KindProbe();
+        await using var host = NewHost(probe);
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null, ("parallel", Case(new { @event = AtOnce }, Expect(("none", new[] { "emails" })))));
+
+        var (_, body) = await PostAsync(client, document);
+
+        CaseOf(body, "parallel").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        probe.Parallel.Should().Be("5");
+    }
+
+    [Fact]
+    public async Task A_module_whose_name_has_a_dot_records_under_its_own_name_and_not_under_the_shorter_modules()
+    {
+        var probe = new KindProbe();
+        await using var host = NewHost(probe);
+        var (_, client) = await host.TenantAsync();
+        var document = Document(null, ("sub", Case(new { @event = SubPing }, Expect(("none", new[] { "emails" })))));
+
+        var (_, body) = await PostAsync(client, document);
+
+        CaseOf(body, "sub").GetProperty("passed").GetBoolean().Should().BeTrue(body.ToString());
+        probe.SubRecorded.Should().Be((false, true));
+    }
+
+    [Fact]
+    public async Task A_module_event_stopped_by_the_run_is_not_called_a_fault_of_the_module()
+    {
+        var probe = new KindProbe();
+        await using var host = NewHost(probe);
+        await host.TenantAsync();
+        var kinds = host.Host.Services.GetRequiredService<ConfigTestKinds>();
+        var scratchSlug = ScratchTenants.NewSlug();
+        using var scratch = host.Host.Services.CreateScopeForTenant(scratchSlug);
+        var options = ConfigTestOptions.From(host.Host.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>());
+        var when = new TestCaseWhen { Event = Stall };
+        using var stopped = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var waiting = ConfigTestModuleKinds.RaiseAsync(
+            new ScratchScope(scratchSlug, scratch.ServiceProvider), "Kinds", Stall, kinds.Event(Stall)!, when, [], options,
+            new CaseBudget(TimeSpan.FromSeconds(60)), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, stopped.Token);
+        await stopped.CancelAsync();
+
+        Func<Task> wait = () => waiting;
+        await wait.Should().ThrowAsync<OperationCanceledException>();
     }
 }

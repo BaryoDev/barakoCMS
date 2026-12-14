@@ -763,7 +763,7 @@ public class PublicSurfaceTests
         }
 
         var kinds = Contract.GetExportedTypes()
-            .Where(t => t.Name.StartsWith("ConfigTest", StringComparison.Ordinal) || t.Name == "IModuleConfigTests")
+            .Where(t => t.Name.Contains("ConfigTest", StringComparison.Ordinal))
             .Select(t => t.FullName!)
             .ToArray();
 
@@ -810,7 +810,7 @@ public class PublicSurfaceTests
     }
 
     [Fact]
-    public void The_config_test_kind_seam_hands_a_kind_no_service_session_store_or_http_client()
+    public void The_config_test_kind_seam_names_no_type_of_the_host_and_only_system_types_that_hold_data()
     {
         var named = ConfigTestSeam.SelectMany(Named).Distinct().ToArray();
 
@@ -818,10 +818,17 @@ public class PublicSurfaceTests
         named.Should().Contain(typeof(System.Text.Json.JsonElement), "the value of a case is JSON, so the scan reached it");
         named.Should().Contain(typeof(barakoCMS.Core.Interfaces.CapturedOutbound), "and what the capture kept");
 
-        var allowed = new[] { Contract, typeof(object).Assembly, typeof(System.Text.Json.JsonElement).Assembly };
-        named.Where(t => !allowed.Contains(t.Assembly)).Select(t => t.FullName).Should().BeEmpty(
+        var allowed = new[] { Contract, typeof(System.Text.Json.JsonElement).Assembly };
+        named.Where(t => !allowed.Contains(t.Assembly) && t.Assembly != typeof(object).Assembly).Select(t => t.FullName).Should().BeEmpty(
             "a kind must not compile against Marten, ASP.NET or the dependency injection container through the seam");
-        named.Should().NotContain(t => t == typeof(IServiceProvider) || t == typeof(System.Net.Http.HttpClient),
+
+        // The system types the seam names, all of them, from the namespaces that hold data and tasks, and none that reaches out.
+        var system = named.Where(t => t.Assembly == typeof(object).Assembly).ToArray();
+        system.Should().NotBeEmpty();
+        system.Select(t => t.Namespace).Distinct().Should().BeSubsetOf(
+            ["System", "System.Collections.Generic", "System.Threading", "System.Threading.Tasks"],
+            "a type of System.Net, System.IO, System.Reflection or System.Diagnostics is a way out of the scratch tenant");
+        system.Should().NotContain(t => t == typeof(IServiceProvider) || t == typeof(Type) || t == typeof(Delegate) || t == typeof(Environment),
             "a kind that holds a service provider can reach the tenant and the senders of the host");
     }
 
