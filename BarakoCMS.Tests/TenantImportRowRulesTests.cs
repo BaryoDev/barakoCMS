@@ -426,6 +426,37 @@ public class TenantImportRowRulesTests
         judged.Should().Throw<TenantImportStopException>().WithMessage(TenantImportMessages.SettingsValue);
     }
 
+    [Fact]
+    public void A_declared_url_key_with_an_http_value_fails_and_a_key_of_a_module_that_is_not_enabled_is_left_out()
+    {
+        var smtp = new BarakoCMS.Email.Smtp.SmtpEmailModule();
+        var s3 = new BarakoCMS.Files.S3.S3FilesModule();
+        var enabled = ModuleCatalogue.Of([smtp, s3], [smtp, s3]);
+        var s3Off = ModuleCatalogue.Of([smtp, s3], [smtp]);
+        var url = TenantSettings.ValueKey("Files.S3", "PublicBaseUrl");
+        var mail = TenantSettings.ValueKey("Email.Smtp", "From");
+        TenantSettings Row(string value) => new() { Values = new() { [mail] = "from@example.test", [url] = value } };
+
+        foreach (var bad in new[] { "http://files.example/", "ftp://files.example/", "javascript:alert(1)", "files.example", "https://x/" + new string('y', 2048) })
+        {
+            var check = () => TenantImportSettingsRules.Check(Row(bad), enabled, new Dictionary<string, long>());
+
+            check.Should().Throw<TenantImportStopException>(bad).WithMessage(TenantImportMessages.SettingsValue);
+        }
+
+        var good = Row("https://files.example/");
+        var warnings = new Dictionary<string, long>();
+        TenantImportSettingsRules.Check(good, enabled, warnings);
+        good.Values.Keys.Should().BeEquivalentTo([mail, url]);
+        warnings.Should().BeEmpty();
+
+        var off = Row("http://files.example/");
+        var offWarnings = new Dictionary<string, long>();
+        TenantImportSettingsRules.Check(off, s3Off, offWarnings);
+        off.Values.Keys.Should().BeEquivalentTo([mail], "a module that is not enabled declares nothing, so its value is never read and is left out");
+        offWarnings.Should().Equal(new Dictionary<string, long> { [TenantImportSettingsRules.Dropped] = 1 });
+    }
+
     // ---------------------------------------------------------------- redaction on import
 
     private static string Redacted(string json, TenantExportPolicy? policy, IDictionary<string, long> warnings) =>

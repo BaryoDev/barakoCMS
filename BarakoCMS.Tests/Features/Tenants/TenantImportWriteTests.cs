@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using BarakoCMS.Email.Smtp;
+using BarakoCMS.Files.S3;
 using barakoCMS.Features.Tenants;
 using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Features.Tenants.Exports;
@@ -13,6 +15,7 @@ using barakoCMS.Infrastructure.Links;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Numbering;
 using barakoCMS.Models;
+using barakoCMS.Modules;
 using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Hosting;
@@ -107,10 +110,16 @@ public class TenantImportWriteTests : IAsyncLifetime
             {
                 services.AddSingleton<ILogEventSink>(new CapturingSink(_logs));
 
+                // The fixture host runs no modules and has an empty catalogue, so no settings key is declared and every value would be
+                // dropped. This host knows the SMTP and S3 modules, as the settings tests' does.
+                IBarakoModule[] modules = [new SmtpEmailModule(), new S3FilesModule()];
+                services.RemoveAll<ModuleCatalogue>();
+                services.AddSingleton(ModuleCatalogue.Of(modules, modules));
+
                 // The seam: the row writer a build registers, opened. A production host registers it closed.
                 services.RemoveAll<ITenantImportWriter>();
                 services.AddSingleton<ITenantImportWriter>(sp =>
-                    new TenantImportRowWriter(sp.GetRequiredService<IDocumentStore>(), TimeProvider.System, sp.GetRequiredService<barakoCMS.Modules.ModuleCatalogue>()) { Available = true });
+                    new TenantImportRowWriter(sp.GetRequiredService<IDocumentStore>(), TimeProvider.System, sp.GetRequiredService<ModuleCatalogue>()) { Available = true });
             });
         });
     }
