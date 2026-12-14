@@ -54,7 +54,7 @@ services:
       start_period: 60s
 
   postgres:
-    image: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f # pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30 # pgvector/pgvector:pg16
     container_name: barako-postgres
     restart: unless-stopped
     environment:
@@ -92,7 +92,7 @@ services:
     pids_limit: ${DB_PIDS_LIMIT:-512}
 
   db-backup:
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6 # postgres:16-alpine
     container_name: barako-db-backup
     restart: unless-stopped
     depends_on:
