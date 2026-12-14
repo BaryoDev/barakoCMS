@@ -76,4 +76,8 @@ internal sealed record TenantImportFinished(string Member, IReadOnlyList<long> N
 /// <param name="Now">The time of the write, which a schedule counts its due times from.</param>
 /// <param name="EnableWorkflows">Whether the request kept the exported <c>Enabled</c> of workflows and collection syncs.</param>
 /// <param name="Session">The chunk's session, for a check that reads the database. Null where a test calls an adjustment alone.</param>
-internal readonly record struct TenantImportAdjust(DateTimeOffset Now, bool EnableWorkflows, Marten.IDocumentSession? Session = null);
+/// <param name="Catalogue">The modules of this host, for a check of what a module declares. Null where a test calls an adjustment alone.</param>
+/// <param name="Warnings">The job's counts, for a check that drops something and says so.</param>
+internal readonly record struct TenantImportAdjust(
+    DateTimeOffset Now, bool EnableWorkflows, Marten.IDocumentSession? Session = null, barakoCMS.Modules.ModuleCatalogue? Catalogue = null,
+    IDictionary<string, long>? Warnings = null);

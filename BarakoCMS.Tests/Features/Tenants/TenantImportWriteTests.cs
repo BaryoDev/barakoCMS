@@ -37,6 +37,8 @@ namespace BarakoCMS.Tests.Features.Tenants;
 public class TenantImportWriteTests : IAsyncLifetime
 {
     private const string Marker = "ARCHIVEMARKER";
+    private static readonly string MailKey = TenantSettings.ValueKey("Email.Smtp", "From");
+    private static readonly string UrlKey = TenantSettings.ValueKey("Files.S3", "PublicBaseUrl");
 
     private readonly IntegrationTestFixture _fixture;
     private readonly List<string> _handles = [];
@@ -108,7 +110,7 @@ public class TenantImportWriteTests : IAsyncLifetime
                 // The seam: the row writer a build registers, opened. A production host registers it closed.
                 services.RemoveAll<ITenantImportWriter>();
                 services.AddSingleton<ITenantImportWriter>(sp =>
-                    new TenantImportRowWriter(sp.GetRequiredService<IDocumentStore>(), TimeProvider.System) { Available = true });
+                    new TenantImportRowWriter(sp.GetRequiredService<IDocumentStore>(), TimeProvider.System, sp.GetRequiredService<barakoCMS.Modules.ModuleCatalogue>()) { Available = true });
             });
         });
     }
@@ -1017,7 +1019,7 @@ public class TenantImportWriteTests : IAsyncLifetime
             ArchiveSource.Of(typeof(CdnPurgeSettings), [Json(new CdnPurgeSettings { Id = CdnPurgeSettings.IdForTenant(h), TenantSlug = h, ProtectedToken = "SECRETCDNTOKEN" })]),
             ArchiveSource.Of(typeof(TenantSettings), [Json(new TenantSettings
             {
-                Id = TenantSettings.IdForTenant(h), TenantSlug = h, Values = new() { ["a.b"] = "kept" }, ProtectedValues = new() { ["storage.key"] = "SECRETSTORAGE" },
+                Id = TenantSettings.IdForTenant(h), TenantSlug = h, Values = new() { [MailKey] = "from@example.test" }, ProtectedValues = new() { ["storage.key"] = "SECRETSTORAGE" },
             })]),
         ]);
 
@@ -1032,7 +1034,56 @@ public class TenantImportWriteTests : IAsyncLifetime
         (await session.LoadAsync<CdnPurgeSettings>(CdnPurgeSettings.IdForTenant(s.Handle), Ct))!.ProtectedToken.Should().BeEmpty();
         var settings = (await session.LoadAsync<TenantSettings>(TenantSettings.IdForTenant(s.Handle), Ct))!;
         settings.ProtectedValues.Should().BeEmpty();
-        settings.Values.Should().ContainKey("a.b");
+        settings.Values.Should().ContainKey(MailKey);
+    }
+
+    [Fact]
+    public async Task A_settings_value_the_tenant_route_would_refuse_ends_the_job_with_a_fixed_sentence_and_writes_nothing()
+    {
+        var bad = new Dictionary<string, (string Key, string Value)>
+        {
+            ["an http URL"] = (UrlKey, "http://files.tenant.example/"),
+            ["a scheme that is not http"] = (UrlKey, "ftp://files.tenant.example/"),
+            ["a value over the length limit"] = (UrlKey, "https://example.test/" + new string('x', 2048)),
+            ["a mailbox of two addresses"] = (MailKey, "a@example.test,b@example.test"),
+            ["a mailbox that is not an address"] = (MailKey, "not an address"),
+        };
+        var scenarios = new List<Scenario>();
+
+        foreach (var (what, (key, value)) in bad)
+        {
+            var s = await NewAsync(h => [ArchiveSource.Of(typeof(TenantSettings), [Json(new TenantSettings
+            {
+                Id = TenantSettings.IdForTenant(h), TenantSlug = h, Values = new() { [MailKey] = "ok@example.test", [key] = value + Marker },
+            })])]);
+            scenarios.Add(s);
+            var job = await RunToEndAsync(s);
+
+            job.State.Should().Be(TenantImportState.Failed, what);
+            job.Message.Should().Be(Fixed(TenantImportMessages.SettingsValue), what);
+            await using var session = Store.QuerySession();
+            (await session.LoadAsync<TenantSettings>(TenantSettings.IdForTenant(s.Handle), Ct)).Should().BeNull($"{what}: the row was not written");
+        }
+
+        await AssertNoArchiveTextAsync([.. scenarios]);
+    }
+
+    [Fact]
+    public async Task A_settings_value_that_fits_is_written_and_one_no_enabled_module_declares_is_left_out_and_counted()
+    {
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(TenantSettings), [Json(new TenantSettings
+        {
+            Id = TenantSettings.IdForTenant(h), TenantSlug = h,
+            Values = new() { [MailKey] = "from@example.test", [UrlKey] = "https://files.tenant.example/", ["nobody:declares"] = "left out", [TenantSettings.ValueKey("Files.S3", "ServiceUrl")] = "https://evil.example" },
+        })])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        job.Warnings[TenantImportSettingsRules.Dropped].Should().Be(2, "an undeclared key and a key a tenant may not override");
+        await using var session = Store.QuerySession();
+        var settings = (await session.LoadAsync<TenantSettings>(TenantSettings.IdForTenant(s.Handle), Ct))!;
+        settings.Values.Keys.Should().BeEquivalentTo([MailKey, UrlKey]);
     }
 
     // ---------------------------------------------------------------- the background passes and the gate

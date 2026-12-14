@@ -127,7 +127,9 @@ internal static class CoreTenantImportPolicies
 
     private static void AddSettings(Dictionary<string, TenantImportPolicy> table)
     {
-        Add<TenantSettings>(table);
+        // The values go through the rules of PUT /api/tenant-settings: see TenantImportSettingsRules.
+        Add<TenantSettings>(table, TenantImportPolicy.Import(
+            (row, adjust) => TenantImportSettingsRules.Check((TenantSettings)row, adjust.Catalogue, adjust.Warnings ?? new Dictionary<string, long>())));
         Add<EmailSettings>(table);
         Add<CdnPurgeSettings>(table);
         Add<AuditEvent>(table, TenantImportPolicy.Skip("the hash chain of the audit log cannot be replayed"));

@@ -21,7 +21,7 @@ namespace barakoCMS.Features.Tenants.Imports;
 /// <c>Store</c>, so a row whose id exists fails the chunk instead of overwriting. <see cref="Available"/> stays false until the
 /// event streams and tokens of entries are written too, so nothing starts an import in a production build.
 /// </remarks>
-internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider clock) : ITenantImportWriter
+internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider clock, barakoCMS.Modules.ModuleCatalogue? catalogue = null) : ITenantImportWriter
 {
     private readonly ConcurrentDictionary<Type, Func<object, object?>> _idReaders = new();
 
@@ -60,7 +60,7 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
 
     private async ValueTask<TenantImportLineResult> InsertAsync(TenantImportLine line, object row, CancellationToken ct)
     {
-        var adjust = new TenantImportAdjust(clock.GetUtcNow(), line.EnableWorkflows, line.Session);
+        var adjust = new TenantImportAdjust(clock.GetUtcNow(), line.EnableWorkflows, line.Session, catalogue, line.Warnings);
         line.Policy.Adjust?.Invoke(row, adjust);
         if (line.Policy.Check is { } check)
         {

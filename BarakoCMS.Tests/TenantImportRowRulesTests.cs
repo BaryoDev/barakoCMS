@@ -4,6 +4,7 @@ using System.Text;
 using barakoCMS.Features.Config.Packages;
 using barakoCMS.Features.Config.TestCases;
 using barakoCMS.Features.Screens;
+using barakoCMS.Features.Settings.TenantSettingsSections;
 using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Users;
@@ -384,6 +385,28 @@ public class TenantImportRowRulesTests
 
         await admin.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
         await unread.Should().ThrowAsync<TenantImportStopException>().WithMessage(TenantImportMessages.ReachRow);
+    }
+
+    [Fact]
+    public void The_tenant_route_and_the_import_share_one_rule_for_a_settings_value()
+    {
+        TenantSettingsValues.MaxLength.Should().Be(2048);
+        TenantSettingsValues.Acceptable(ModuleSettingsKind.Url, "https://a.example/").Should().BeTrue();
+        TenantSettingsValues.Acceptable(ModuleSettingsKind.Url, "http://a.example/").Should().BeFalse();
+        TenantSettingsValues.Acceptable(ModuleSettingsKind.Mailbox, "a@example.test, b@example.test").Should().BeFalse();
+        TenantSettingsValues.Acceptable(ModuleSettingsKind.Text, new string('x', 2049)).Should().BeFalse();
+        TenantSettingsValues.Acceptable(ModuleSettingsKind.Text, new string('x', 2048)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_settings_row_with_values_cannot_be_judged_without_the_modules_of_the_host()
+    {
+        var row = new TenantSettings { Values = new() { ["a:b"] = "c" } };
+
+        var judged = () => TenantImportSettingsRules.Check(row, catalogue: null, new Dictionary<string, long>());
+        TenantImportSettingsRules.Check(new TenantSettings(), catalogue: null, new Dictionary<string, long>());
+
+        judged.Should().Throw<TenantImportStopException>().WithMessage(TenantImportMessages.SettingsValue);
     }
 
     // ---------------------------------------------------------------- redaction on import

@@ -27,6 +27,7 @@ internal static class TenantImportMessages
     public const string BadRowId = "A row of the archive has an id its source does not allow.";
     public const string BadCounter = "A counter row of the archive is not valid.";
     public const string ReachRow = "A row of the archive is a role that reaches past its handle, or a group that grants one, and an import never writes it.";
+    public const string SettingsValue = "A tenant setting in the archive is not a value this host accepts.";
     public const string Cancelled = "The import was cancelled.";
 
     /// <summary>What the start and check routes answer with no folder set. One sentence, so the two cannot differ.</summary>
