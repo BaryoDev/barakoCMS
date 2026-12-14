@@ -1,0 +1,185 @@
+using System.Text.Json;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config.Test;
+using barakoCMS.Features.Config.TestCases;
+using barakoCMS.Models;
+using barakoCMS.Modules;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace BarakoCMS.Tests.Features.Config.TestRoute;
+
+/// <summary>
+/// What core does with the answer of a kind a module added, and with one that fails: a fixed sentence for an exception, a
+/// kind that does not end or answer, a bound on what it returns, and every text cleaned. No host: the kinds are judged
+/// directly, the way the runner calls them.
+/// </summary>
+public class ConfigTestModuleKindsTests
+{
+    private static readonly TimeSpan Time = TimeSpan.FromSeconds(30);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static ConfigTestJudgement Nothing() => new([], [], new Dictionary<string, ConfigTestEntryState>());
+
+    private static TestCaseExpect Expect(string key) => new() { Extra = new() { [key] = JsonSerializer.SerializeToElement(new { }) } };
+
+    private sealed class Adds(string name, Action<IModuleConfigTests> add) : IBarakoModule
+    {
+        public string Name { get; } = name;
+
+        public void ConfigureConfigTests(IModuleConfigTests tests) => add(tests);
+    }
+
+    private static ConfigTestKinds With(string key, IConfigTestExpectation kind)
+    {
+        var module = new Adds(key[..key.IndexOf('.')], t => t.AddExpectation(key, kind));
+        var registry = new ModuleConfigTestRegistry();
+        module.ConfigureConfigTests(registry.For(module));
+        return registry.Kinds;
+    }
+
+    private sealed class Answers(Func<CancellationToken, Task<IReadOnlyList<ConfigTestDifference>>> judge) : IConfigTestExpectation
+    {
+        public IReadOnlyList<string> Validate(JsonElement value) => [];
+
+        public Task<IReadOnlyList<ConfigTestDifference>> JudgeAsync(ConfigTestJudgement judgement, JsonElement value, CancellationToken ct) => judge(ct);
+    }
+
+    private static Task<List<CaseFailure>> Judge(IConfigTestExpectation kind, TimeSpan? timeout = null, CancellationToken? ct = null) =>
+        ConfigTestModuleKinds.JudgeAsync(With("Kit.kind", kind), Expect("Kit.kind"), Nothing(), timeout ?? Time, NullLogger.Instance, ct ?? Ct);
+
+    [Fact]
+    public async Task A_key_no_module_provides_fails_the_case_with_a_sentence_that_says_so()
+    {
+        var failures = await ConfigTestModuleKinds.JudgeAsync(new ConfigTestKinds(), Expect("Kit.kind"), Nothing(), Time, NullLogger.Instance, Ct);
+
+        var failure = failures.Should().ContainSingle().Subject;
+        (failure.Expect, failure.Actual).Should().Be(("Kit.kind", ConfigTestModuleKinds.NoModule));
+    }
+
+    [Fact]
+    public async Task A_kind_that_throws_fails_the_case_with_a_fixed_sentence_and_none_of_its_text()
+    {
+        var failures = await Judge(new Answers(_ => throw new InvalidOperationException(ConfigKindsModule.Secret)));
+
+        var failure = failures.Should().ContainSingle().Subject;
+        failure.Actual.Should().Be(ConfigTestModuleKinds.Threw);
+        $"{failure.Expect} {failure.Expected} {failure.Actual}".Should().NotContain(ConfigKindsModule.Secret);
+    }
+
+    [Fact]
+    public async Task A_kind_that_answers_nothing_fails_the_case_and_one_that_answers_no_difference_passes()
+    {
+        var nothing = await Judge(new Answers(_ => Task.FromResult<IReadOnlyList<ConfigTestDifference>>(null!)));
+        var none = await Judge(new Answers(_ => Task.FromResult<IReadOnlyList<ConfigTestDifference>>([])));
+
+        nothing.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.NoAnswer);
+        none.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_kind_that_does_not_end_in_time_fails_the_case_even_when_it_ignores_its_token()
+    {
+        var stuck = new TaskCompletionSource<IReadOnlyList<ConfigTestDifference>>();
+
+        var failures = await Judge(new Answers(_ => stuck.Task), TimeSpan.FromMilliseconds(100)).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        failures.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.TimedOut);
+    }
+
+    [Fact]
+    public async Task A_difference_that_is_null_is_left_out_and_the_others_are_kept()
+    {
+        var failures = await Judge(new Answers(_ => Task.FromResult<IReadOnlyList<ConfigTestDifference>>([null!, new ConfigTestDifference("a", "b")])));
+
+        failures.Should().ContainSingle().Which.Should().Be(new CaseFailure("Kit.kind", "a", "b"));
+    }
+
+    [Fact]
+    public async Task Only_the_first_ten_keys_of_a_case_are_judged_in_the_order_of_their_names()
+    {
+        var judged = new List<string>();
+        var registry = new ModuleConfigTestRegistry();
+        var module = new Adds("Kit", t =>
+        {
+            for (var i = 0; i < 12; i++)
+            {
+                var key = $"Kit.k{i:00}";
+                t.AddExpectation(key, new Answers(_ =>
+                {
+                    lock (judged)
+                    {
+                        judged.Add(key);
+                    }
+
+                    return Task.FromResult<IReadOnlyList<ConfigTestDifference>>([]);
+                }));
+            }
+        });
+        module.ConfigureConfigTests(registry.For(module));
+        var expect = new TestCaseExpect { Extra = Enumerable.Range(0, 12).ToDictionary(i => $"Kit.k{i:00}", _ => JsonSerializer.SerializeToElement(new { })) };
+
+        await ConfigTestModuleKinds.JudgeAsync(registry.Kinds, expect, Nothing(), Time, NullLogger.Instance, Ct);
+
+        judged.Should().Equal(Enumerable.Range(0, ConfigTestModuleKinds.MaxKeysPerCase).Select(i => $"Kit.k{i:00}"));
+    }
+
+    [Fact]
+    public async Task A_run_that_was_stopped_is_not_reported_as_a_fault_of_the_kind()
+    {
+        using var stopped = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var waiting = Judge(new Answers(async token =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return [];
+        }), ct: stopped.Token);
+
+        await stopped.CancelAsync();
+
+        Func<Task> wait = () => waiting;
+        await wait.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task The_differences_of_a_kind_are_cut_to_ten_and_each_text_is_cut_and_masked_and_named_by_its_path()
+    {
+        var kind = new Answers(_ => Task.FromResult<IReadOnlyList<ConfigTestDifference>>(
+            [.. Enumerable.Range(0, 30).Select(i => new ConfigTestDifference(new string('e', 1000), "password=hunter2 " + new string('a', 1000), $"[{i}]"))]));
+
+        var failures = await Judge(kind);
+
+        failures.Should().HaveCount(ConfigTestModuleKinds.MaxDifferences);
+        failures.Select(f => f.Expect).Should().Equal(Enumerable.Range(0, ConfigTestModuleKinds.MaxDifferences).Select(i => $"Kit.kind[{i}]"));
+        failures.Should().OnlyContain(f => f.Expected!.Length < 400 && f.Actual!.Length < 400);
+        failures.Should().NotContain(f => f.Actual!.Contains("hunter2", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void What_a_kind_is_handed_is_cleaned_of_credentials_and_keeps_the_runs_and_entries()
+    {
+        var item = new CapturedOutbound("Kit.item", "cfgtest_x", new Dictionary<string, string?> { ["note"] = "password=hunter2", ["plain"] = "fine" });
+        var run = new WorkflowRun
+        {
+            WorkflowName = "w",
+            Status = RunStatus.Failed,
+            Actions =
+            [
+                new WorkflowActionAttempt { Ordinal = 1, ActionType = "Email", Status = AttemptStatus.Failed, Error = "token=abc123 refused" },
+                new WorkflowActionAttempt { Ordinal = 0, ActionType = "SMS", Status = AttemptStatus.Succeeded },
+            ],
+        };
+
+        var judgement = ConfigTestModuleKinds.Judgement(
+            [item], [], [run], new Dictionary<string, EntryOutcome> { ["a"] = new("Open", "Draft") });
+
+        var seen = judgement.Captured.Should().ContainSingle().Subject;
+        seen.Fields["note"].Should().Contain("[redacted]").And.NotContain("hunter2");
+        seen.Fields["plain"].Should().Be("fine");
+        var summary = judgement.Runs.Should().ContainSingle().Subject;
+        (summary.Workflow, summary.Status).Should().Be(("w", "Failed"));
+        summary.Steps.Select(s => s.Type).Should().Equal("SMS", "Email");
+        summary.Steps[1].Error.Should().NotContain("abc123");
+        judgement.Entries["a"].Should().Be(new ConfigTestEntryState("Open", "Draft"));
+    }
+}

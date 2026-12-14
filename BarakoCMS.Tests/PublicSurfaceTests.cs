@@ -732,6 +732,99 @@ public class PublicSurfaceTests
             "a source must not compile against Marten, FastEndpoints or ASP.NET through the seam");
     }
 
+    // Kinds a module adds to the test cases of a configuration (#1205). A module adds a kind of expected outcome and a kind
+    // of when event through a default member of IBarakoModule, so a module built before it still compiles and the contract
+    // number does not move. What a kind is handed names no service, session, store or tenant, which is how a kind is held to
+    // the scratch tenant of a run.
+    private static readonly Type[] ConfigTestSeam =
+    [
+        typeof(barakoCMS.Modules.IModuleConfigTests),
+        typeof(barakoCMS.Modules.IConfigTestExpectation),
+        typeof(barakoCMS.Modules.IConfigTestEvent),
+        typeof(barakoCMS.Modules.IConfigTestEventContext),
+        typeof(barakoCMS.Modules.ConfigTestDifference),
+        typeof(barakoCMS.Modules.ConfigTestJudgement),
+        typeof(barakoCMS.Modules.ConfigTestRunSummary),
+        typeof(barakoCMS.Modules.ConfigTestStepSummary),
+        typeof(barakoCMS.Modules.ConfigTestEntryState),
+        typeof(barakoCMS.Modules.ConfigTestSaveResult),
+    ];
+
+    [Fact]
+    public void The_config_test_kind_seam_is_ten_public_types_of_the_contract_assembly()
+    {
+        ConfigTestSeam.Should().HaveCount(10);
+
+        foreach (var type in ConfigTestSeam)
+        {
+            type.Assembly.Should().BeSameAs(Contract, $"{type.Name} is what a module compiles against");
+            type.IsPublic.Should().BeTrue($"{type.Name} is package surface");
+            type.Namespace.Should().Be("barakoCMS.Modules");
+        }
+
+        var kinds = Contract.GetExportedTypes()
+            .Where(t => t.Name.StartsWith("ConfigTest", StringComparison.Ordinal) || t.Name == "IModuleConfigTests")
+            .Select(t => t.FullName!)
+            .ToArray();
+
+        kinds.Should().HaveCount(10, "an eleventh type is a widening of the contract, to be added here on purpose");
+        kinds.Should().BeEquivalentTo(ConfigTestSeam.Select(t => t.FullName!).ToArray());
+    }
+
+    [Fact]
+    public void The_config_test_kind_seam_has_exactly_the_shape_it_shipped_with()
+    {
+        var shape = ConfigTestSeam.SelectMany(Shape).ToArray();
+
+        shape.Should().Contain("IModuleConfigTests.AddExpectation(String key, IConfigTestExpectation kind): Void");
+        shape.Should().Contain("IModuleConfigTests.AddEvent(String name, IConfigTestEvent kind): Void");
+        shape.Should().Contain("IConfigTestExpectation.Validate(JsonElement value): IReadOnlyList<String>");
+        shape.Should().Contain(
+            "IConfigTestExpectation.JudgeAsync(ConfigTestJudgement judgement, JsonElement value, CancellationToken ct): Task<IReadOnlyList<ConfigTestDifference>>");
+        shape.Should().Contain("IConfigTestEvent.Validate(JsonElement fields): IReadOnlyList<String>");
+        shape.Should().Contain("IConfigTestEvent.RaiseAsync(IConfigTestEventContext context, CancellationToken ct): Task<String>");
+        shape.Should().Contain("IConfigTestEventContext.JsonElement Fields { get; }");
+        shape.Should().Contain("IConfigTestEventContext.EntryId(String name): Nullable<Guid>");
+        shape.Should().Contain(
+            "IConfigTestEventContext.SaveEntryAsync(String name, String type, IReadOnlyDictionary<String, Object> data, CancellationToken ct): Task<ConfigTestSaveResult>");
+        shape.Should().Contain("IConfigTestEventContext.QueueWorkflowsAsync(Guid entryId, String trigger, CancellationToken ct): Task");
+        shape.Should().Contain("IConfigTestEventContext.Record(String kind, IReadOnlyDictionary<String, String> fields): Boolean");
+        shape.Should().Contain("ConfigTestDifference..ctor(String Expected, String Actual, String Path)");
+        shape.Should().Contain(
+            "ConfigTestJudgement..ctor(IReadOnlyList<CapturedOutbound> Captured, IReadOnlyList<ConfigTestRunSummary> Runs, IReadOnlyDictionary<String, ConfigTestEntryState> Entries)");
+        shape.Where(l => l.StartsWith("IModuleConfigTests.", StringComparison.Ordinal)).Should().HaveCount(2, "the interface has the two methods");
+        shape.Where(l => l.StartsWith("IConfigTestExpectation.", StringComparison.Ordinal)).Should().HaveCount(2);
+        shape.Where(l => l.StartsWith("IConfigTestEvent.", StringComparison.Ordinal)).Should().HaveCount(2);
+        shape.Where(l => l.StartsWith("IConfigTestEventContext.", StringComparison.Ordinal)).Should().HaveCount(5);
+    }
+
+    [Fact]
+    public void The_config_test_kind_member_of_IBarakoModule_has_a_default_implementation_and_the_contract_stays_at_2()
+    {
+        var method = typeof(barakoCMS.Modules.IBarakoModule).GetMethod("ConfigureConfigTests");
+
+        method.Should().NotBeNull("it is a member of the module contract");
+        method!.IsAbstract.Should().BeFalse("it has a default, so a module built before it still compiles");
+        method.GetParameters().Select(p => p.ParameterType).Should().Equal(typeof(barakoCMS.Modules.IModuleConfigTests));
+        barakoCMS.Modules.ModuleContract.Version.Should().Be(2, "adding a member with a default does not move the number");
+    }
+
+    [Fact]
+    public void The_config_test_kind_seam_hands_a_kind_no_service_session_store_or_http_client()
+    {
+        var named = ConfigTestSeam.SelectMany(Named).Distinct().ToArray();
+
+        named.Should().NotBeEmpty("the seam has parameters, so an empty scan is a broken scan");
+        named.Should().Contain(typeof(System.Text.Json.JsonElement), "the value of a case is JSON, so the scan reached it");
+        named.Should().Contain(typeof(barakoCMS.Core.Interfaces.CapturedOutbound), "and what the capture kept");
+
+        var allowed = new[] { Contract, typeof(object).Assembly, typeof(System.Text.Json.JsonElement).Assembly };
+        named.Where(t => !allowed.Contains(t.Assembly)).Select(t => t.FullName).Should().BeEmpty(
+            "a kind must not compile against Marten, ASP.NET or the dependency injection container through the seam");
+        named.Should().NotContain(t => t == typeof(IServiceProvider) || t == typeof(System.Net.Http.HttpClient),
+            "a kind that holds a service provider can reach the tenant and the senders of the host");
+    }
+
     private static readonly string[] MessagingFrameworks =
     [
         "Wolverine", "MassTransit", "NServiceBus", "Rebus", "Brighter", "Hangfire", "Quartz", "Temporalio",

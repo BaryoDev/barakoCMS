@@ -196,6 +196,31 @@ Not covered: a tenant import (`POST /api/tenants/import`) and the seed file read
 cases, and so does the removal of a package. They write to a tenant that is new or to the host's own file, and neither
 takes `requireTests`.
 
+## Kinds a module adds
+
+A module can add a kind of expected outcome (a key of `expect`) and a kind of event (a name for `when.event`) without a
+change to core. A key starts with the module's name and a dot, such as `Shop.reportSent`, and core's own keys keep working
+as they are. An event takes its own fields beside `event`, and none of `entry`, `type`, `data`, `transition` and `now`:
+
+```json
+{
+  "when": { "event": "Shop.closeDay", "day": "2026-12-01" },
+  "expect": { "Shop.reportSent": { "times": 1 }, "none": ["sms"] }
+}
+```
+
+The module checks the value of its kind when the case is planned, and judges it when the case has run, against the
+captured items, the workflow runs and the entries of the case. A difference it reports is a failure with `expect` set to
+its key (and its own path after it), `expected` and `actual`, at most 10 for one kind. A key that no module added is
+refused as any other unknown field is (`expect.<key>: a test case has no such field.`), and so is a case that names more
+than 10 module keys in `expect`.
+
+A kind runs only in the scratch tenant. It is handed the value of the case and, for an event, a context that can save an
+entry, queue its workflows and record an item in the capture, all in the scratch tenant, and nothing else: no service, no
+session and no tenant. A kind that throws, answers nothing or does not end within the time of a case fails the case with a
+sentence core wrote. The exception's text is not in the answer, the audit entry or the log. Items an event records appear
+in `captured.requests` with their own `kind`. See `MODULES.md` ("Config test kinds") for how a module adds them.
+
 ## Who may run it
 
 The caller needs `manage_config`, `run_workflows`, and for each section the document carries the capability a plan of

@@ -900,6 +900,73 @@ The class implements `IScreenTileSource`. Core makes a new instance for each cal
 
 The source runs as the caller of the fetch: `context.Caller` is the signed-in principal, `context.Tenant` the tenant slug, and `context.From` and `context.To` the days the tile's parameters hold. It must judge what that caller may read itself. A dashboard's `roles` only say who sees the dashboard, and a screen is not access control. Core cuts a table to 100 rows, refuses a chart of more than 100 groups and any answer of more than 1000 rows, counts the fetch under the same per-user rate limit and the same cap on fetches that run at once as a tile over a saved query, and gives the source 30 seconds, after which the token is cancelled and the caller is answered with a 400. A source that throws, or answers a shape its kind cannot draw, is a 500 with a sentence core wrote and none of its text. A timeout the source raises itself (its own client or database) is a failure of the source, a 500, not the tile's limit. A source that ignores its token goes on after the answer. The fetch gives its place back when the source ends or its limit passes. A run still going past the limit counts as a stray of its source (a caller who leaves early does not make one, but the fetch keeps its place under the cap until the source ends or its limit passes, so leaving and fetching again cannot start more runs than the cap allows). A tenant with 4 strays of a source, or a host with 16, answers the 500 at once for that source, without starting it, until one ends, and another tenant is served below the host's 16. Other sources and query tiles keep working, so write a source that honours the token. `settings` are readable by a holder of `manage_screens` and are written to a config export, so they are not for secrets. A host that does not have the module answers a stored tile of it with the 403 "This tile is not available to you." (the manager view says the module is not installed), and a config document that names it is a plan error that names the source. See `docs/screens.md`.
 
+#### Config test kinds
+
+A module adds a kind of expected outcome and a kind of `when` event to the test cases of a configuration (see
+[docs/config-tests.md](docs/config-tests.md)). A case that uses one runs through `POST /api/config/test` and the checks
+before an apply, in the scratch tenant of the run, and nowhere else.
+
+```csharp
+public void ConfigureConfigTests(IModuleConfigTests tests)
+{
+    tests.AddEvent("Shop.closeDay", new CloseDayEvent());
+    tests.AddExpectation("Shop.reportSent", new ReportSentExpectation());
+}
+
+internal sealed class ReportSentExpectation : IConfigTestExpectation
+{
+    public IReadOnlyList<string> Validate(JsonElement value) =>
+        value.TryGetProperty("times", out var times) && times.TryGetInt32(out _) ? [] : ["times is required, and is a number."];
+
+    public Task<IReadOnlyList<ConfigTestDifference>> JudgeAsync(ConfigTestJudgement judgement, JsonElement value, CancellationToken ct)
+    {
+        var wanted = value.GetProperty("times").GetInt32();
+        var sent = judgement.Captured.Count(i => i.Kind == "Shop.report");
+        IReadOnlyList<ConfigTestDifference> result = sent == wanted
+            ? []
+            : [new ConfigTestDifference($"{wanted} report(s)", $"{sent} report(s)")];
+        return Task.FromResult(result);
+    }
+}
+```
+
+A case then writes `"when": { "event": "Shop.closeDay", "day": "2026-12-01" }` and `"expect": { "Shop.reportSent": { "times": 1 } }`.
+
+- **Names.** A key starts with the module's `Name` and a dot, and has a name after the dot. It may not be one core
+  reads (`emails`, `sms`, `requests`, `entries`, `runs`, `queries`, `created`, `published`, `builds`, `none`, `skipped`
+  for `expect`, and `save`, `transition`, `schedule` for `when.event`), or one a module added before. Any of these stops the
+  host at startup with an error that names the module and the key. A key in a case that no module added is the same
+  error it always was: `expect.<key>: a test case has no such field.`, and an unknown `when.event` lists the known ones.
+- **The fields.** An event takes its own fields beside `event` (as a JSON object in `IConfigTestEventContext.Fields`),
+  and none of `entry`, `type`, `data`, `transition` and `now`. An expectation takes any JSON value under its key. Core
+  keeps unknown keys of `expect` and `when` as they were written, so the case round trips through export and apply.
+  A case names at most 10 keys of modules in `expect`.
+- **Validate.** Each kind has a `Validate` that is called when the case is planned or applied, with no tenant, no network
+  and no clock. Return one sentence for each problem (at most 5 are kept, each cut to 300 characters and cleaned of
+  credentials).
+- **Held to the scratch tenant.** A kind is an instance the module makes, so it takes no service from the host, and what
+  it is handed holds no service provider, no session, no store and no tenant (a test of the contract checks the type
+  names). An expectation gets a `ConfigTestJudgement`: the captured items (emails, SMS, requests, the items an event
+  recorded, and the entries, messages and builds the case left), the workflow runs and the state of each entry, as plain
+  data with every text cleaned. An event gets `IConfigTestEventContext`, which can save an entry as the system actor
+  through the checks a save faces, queue the workflows of an entry for a trigger, and record an item in the capture of the
+  run, all in the scratch tenant. Core builds the context only for a scope whose slug and session are a scratch tenant's,
+  and refuses before the module's code runs for any other. A recorded item has to be of a kind that starts with the
+  module's prefix, so a module cannot record an `email` that an `emails` expectation would count. Everything the event
+  saves or queues is captured as a save, a transition or a schedule sweep is, and the drain, its attempt cap and its
+  deadline apply to the workflows it queued.
+- **When a kind fails.** An exception from `Validate`, `RaiseAsync` or `JudgeAsync` fails the case (or the plan) with a
+  sentence core wrote ("the module's code ended with an error, and its text is not shown"). The exception's text is
+  not in the answer, the audit entry or the log, and the log line names the exception type only. A call that does not end
+  within the case time (`Config:Tests:CaseTimeoutSeconds`) fails the case, and core stops waiting for it even if it ignores its
+  token. A kind that answers `null` fails the case. At most 10 differences come back from one kind, and every text it
+  returns is cleaned and cut. The same instance runs every case, possibly at once, so keep no state of a case in it.
+- **Sending.** A kind has nothing to send with. A workflow the event queues runs its actions under the rules of
+  "Sending from a module while a config test runs" above.
+
+A host older than this never calls `ConfigureConfigTests`, and a module built before it compiles without it (a default
+member, so `ModuleContract.Version` stays 2). The new types are in `BarakoCMS.Abstractions`.
+
 #### Sensitive actions
 
 Mark an endpoint that should need a fresh authenticator code, such as voiding a receipt:
