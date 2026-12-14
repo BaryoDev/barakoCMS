@@ -114,10 +114,11 @@ public class PackageAtomicityTests
             services.GetRequiredService<TenantContext>(), services.GetRequiredService<IPermissionResolver>(),
             services.GetRequiredService<barakoCMS.Infrastructure.OpenApi.DeliveryDocumentCache>());
         var upgrade = new PackageUpgrade(
-            engine, providers, runner, services.GetRequiredService<ICallerCapabilities>(), services.GetRequiredService<IDocumentSession>());
+            engine, providers, runner, services.GetRequiredService<ICallerCapabilities>(), services.GetRequiredService<IDocumentSession>(),
+            services.GetRequiredService<barakoCMS.Features.Config.Test.RequiredTests>());
         var installer = new PackageInstaller(
             engine, providers, services.GetRequiredService<IDocumentSession>(), services.GetRequiredService<TenantContext>(),
-            services.GetRequiredService<ModuleCatalogue>(), upgrade);
+            services.GetRequiredService<ModuleCatalogue>(), upgrade, services.GetRequiredService<barakoCMS.Features.Config.Test.RequiredTests>());
         var caller = await CallerAsync(tenant, services);
 
         // The file as the request binder reads it (web defaults), which is also how HashOf writes it.

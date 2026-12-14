@@ -1,0 +1,184 @@
+using System.Runtime.ExceptionServices;
+using System.Security.Claims;
+using System.Text.Json;
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Models;
+using Marten;
+
+namespace barakoCMS.Features.Config.Test;
+
+/// <summary>What a configuration test answered, and the status it is answered with.</summary>
+internal sealed record ConfigTestAnswer(int Status, Response Response);
+
+/// <summary>
+/// Runs the test cases of the caller's tenant with a candidate document laid over its configuration, and answers as
+/// <c>POST /api/config/test</c> does. The route and an apply that requires its cases both call it, so a run made for an
+/// apply is held to the same capabilities, bounds, admission and audit entry as the route.
+/// </summary>
+/// <remarks>
+/// A fault of the server (an exception while the configuration is applied or a case is set up) is rethrown after the
+/// audit entry of the run is written, so it is answered as on a plan or an apply.
+/// </remarks>
+internal sealed class ConfigTestRun(
+    ConfigEngine engine,
+    ConfigTestRunner runner,
+    ConfigTestRouteOptions options,
+    ICallerCapabilities capabilities,
+    TenantContext tenant,
+    IDocumentSession session,
+    ILogger<ConfigTestRun> logger)
+{
+    /// <summary>How long the audit entry of a run may take to write once the run has ended.</summary>
+    private static readonly TimeSpan AuditBudget = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Runs the cases for <paramref name="caller"/>, who is signed in. 403 when the caller lacks run_workflows or the
+    /// capability a section asks for, 400 when the cases or the document are refused, 409 or 503 when no run is admitted,
+    /// and 200 otherwise, whether the cases passed or not.
+    /// </summary>
+    public async Task<ConfigTestAnswer> RunAsync(
+        ParsedConfig parsed, ConfigCaller caller, IReadOnlyList<string>? only, CancellationToken ct)
+    {
+        var user = caller.Principal ?? throw new ArgumentException("A test runs for a signed-in caller.", nameof(caller));
+        var refusals = await engine.PlanRefusalsAsync(parsed, caller, ct);
+        if (!await capabilities.HoldsAsync(user, SystemCapabilities.RunWorkflows, ct))
+        {
+            refusals.Insert(0, "Running a test needs the run_workflows capability, since its cases run the tenant's workflows.");
+        }
+
+        if (refusals.Count > 0)
+        {
+            return new ConfigTestAnswer(403, new Response { Refusals = refusals });
+        }
+
+        var real = await engine.ReadAsync(caller, null, ct);
+        var (overlay, notes) = ConfigTestOverlay.Build(real, parsed, engine.Providers);
+
+        // Judged on the keys of the cases alone, so a call that is refused for them makes no scratch tenant and takes no place.
+        ConfigTestChoice.Choose(ConfigTestChoice.KeysIn(overlay), only, options, out var refused, out var omitted);
+        if (refused.Count > 0)
+        {
+            return new ConfigTestAnswer(400, new Response { Errors = refused, ErrorsOmitted = omitted, Notes = notes });
+        }
+
+        var queries = await QueriesAsync(user, overlay, only, notes, ct);
+        if (queries.Answer is not null)
+        {
+            return queries.Answer;
+        }
+
+        _ = Guid.TryParse(user.FindFirst("UserId")?.Value, out var userId);
+        var outcome = await runner.RunAsync(tenant.Slug, userId, overlay, only, ct, queries.Found);
+        return outcome.Admission != ScratchAdmission.Admitted
+            ? RefuseAdmission(outcome)
+            : await FinishAsync(user, userId, outcome, notes);
+    }
+
+    private async Task<ConfigTestAnswer> FinishAsync(ClaimsPrincipal user, Guid userId, ConfigTestOutcome outcome, List<string> notes)
+    {
+        if (outcome.Fault is { } fault)
+        {
+            // The run happened, so its entry is written, and the exception goes where a plan's or an apply's would: to the
+            // host's handler, which logs it in full and answers 500. An entry that cannot be written does not take its place.
+            try
+            {
+                await RecordAsync(user, new Response(), userId, faulted: true);
+            }
+            catch (Exception auditFault)
+            {
+                logger.LogError("The audit entry of a configuration test that faulted was not written: {ExceptionType}", auditFault.GetType().Name);
+            }
+
+            ExceptionDispatchInfo.Capture(fault).Throw();
+        }
+
+        var response = outcome.Response ?? new Response { Errors = [.. outcome.Errors], ErrorsOmitted = outcome.ErrorsOmitted };
+        response.Notes.InsertRange(0, notes);
+        await RecordAsync(user, response, userId);
+        return new ConfigTestAnswer(outcome.Response is null ? 400 : 200, response);
+    }
+
+    /// <summary>The saved queries the run copies, or the answer when the call is refused for them.</summary>
+    private sealed record Queries(List<QueryDefinition> Found, ConfigTestAnswer? Answer);
+
+    /// <summary>
+    /// The saved queries of the caller's tenant that the cases expect the rows of, to be copied into the scratch tenant.
+    /// 403 for a caller who may not manage queries, 400 for more queries than a call copies.
+    /// </summary>
+    private async Task<Queries> QueriesAsync(
+        ClaimsPrincipal user, JsonElement overlay, IReadOnlyList<string>? only, List<string> notes, CancellationToken ct)
+    {
+        var slugs = ConfigTestQueries.NamedBy(overlay, only, options);
+        if (slugs.Count == 0)
+        {
+            return new Queries([], null);
+        }
+
+        if (!await capabilities.HoldsAsync(user, SystemCapabilities.ManageQueries, ct))
+        {
+            return new Queries([], new ConfigTestAnswer(403, new Response
+            {
+                Refusals = ["A case that expects the rows of a saved query needs the manage_queries capability, since the saved queries of the tenant are copied into the test."],
+                Notes = notes,
+            }));
+        }
+
+        if (slugs.Count > ConfigTestQueries.MaxCopied)
+        {
+            return new Queries([], new ConfigTestAnswer(400, new Response
+            {
+                Errors = [$"The cases expect the rows of {slugs.Count} saved queries, and a call copies at most {ConfigTestQueries.MaxCopied}. Name fewer cases in only."],
+                Notes = notes,
+            }));
+        }
+
+        return new Queries(await ConfigTestQueries.ReadAsync(session, slugs, ct), null);
+    }
+
+    private ConfigTestAnswer RefuseAdmission(ConfigTestOutcome outcome)
+    {
+        switch (outcome.Admission)
+        {
+            case ScratchAdmission.TenantBusy:
+                return Refuse(409, "A test run for this tenant is going already. Try again when it ends.");
+            case ScratchAdmission.DeploymentBusy:
+                return Refuse(409, "This server is running as many tests as it allows. Try again shortly.");
+            case ScratchAdmission.LedgerFull:
+                return Refuse(409, "Earlier test runs on this server are not cleaned up yet, and no new run starts until they are. An operator has to look at them. The server log says how many.");
+            default:
+                logger.LogWarning("A configuration test was not run: {Reason}", outcome.Reason);
+                return Refuse(503, "This server cannot run tests, because it cannot promise that nothing a test sends leaves it, or that a test's data is removed. The server log says why.");
+        }
+    }
+
+    internal static ConfigTestAnswer Refuse(int status, string message) =>
+        new(status, new Response { Errors = [message] });
+
+    /// <summary>
+    /// The one audit entry of a test: who ran it and how many cases, and nothing a case said. Written under a token of its
+    /// own, with a short bound, so a client that went away while the run was going does not lose the entry of a run that happened.
+    /// </summary>
+    private async Task RecordAsync(ClaimsPrincipal user, Response response, Guid userId, bool faulted = false)
+    {
+        using var budget = new CancellationTokenSource(AuditBudget);
+        var counts = new Dictionary<string, object>
+        {
+            ["cases"] = response.Cases.Count,
+            ["ran"] = response.Ran,
+            ["failed"] = response.Failed,
+            ["notRun"] = response.NotRun,
+            ["passed"] = response.Passed,
+        };
+        if (faulted)
+        {
+            counts["faulted"] = true;
+        }
+
+        await AuditLog.RecordAsync(session, tenant.Slug, "config.tested", userId == Guid.Empty ? null : userId, user.FindFirst("Username")?.Value,
+            metadata: counts, ct: budget.Token);
+        await session.SaveChangesAsync(budget.Token);
+    }
+}

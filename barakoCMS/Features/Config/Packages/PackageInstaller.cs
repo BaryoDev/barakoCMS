@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config.Test;
 using barakoCMS.Features.Roles;
 using barakoCMS.Infrastructure.Audit;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -36,7 +37,8 @@ internal sealed class PackageInstaller(
     IDocumentSession session,
     TenantContext tenant,
     ModuleCatalogue catalogue,
-    PackageUpgrade upgrade)
+    PackageUpgrade upgrade,
+    RequiredTests required)
 {
     /// <summary>The most a solution package is, as canonical JSON. The request body cap is larger.</summary>
     public const int MaxBytes = 2 * 1024 * 1024;
@@ -94,7 +96,8 @@ internal sealed class PackageInstaller(
     /// upgrade when <paramref name="upgradeOptions"/> is given, and refused as it always was when it is not.
     /// </summary>
     public async Task<PackageRunResult> InstallAsync(
-        JsonElement document, string expectHash, ConfigCaller caller, CancellationToken ct, UpgradeOptions? upgradeOptions = null)
+        JsonElement document, string expectHash, ConfigCaller caller, CancellationToken ct, UpgradeOptions? upgradeOptions = null,
+        bool? requireTests = null)
     {
         var prepared = await PrepareAsync(document, ct);
         if (prepared.Refusal is not null)
@@ -116,7 +119,7 @@ internal sealed class PackageInstaller(
 
         if (identity.State == PackageStates.OtherVersion && upgradeOptions is not null)
         {
-            return await UpgradeAsync(prepared, upgradeOptions, caller, ct);
+            return await UpgradeAsync(prepared, upgradeOptions, caller, requireTests, ct);
         }
 
         if (identity.State != PackageStates.None)
@@ -139,27 +142,39 @@ internal sealed class PackageInstaller(
         {
             await RecordAsync(inTransaction, prepared, caller, token);
             return [];
-        }, ct);
+        }, ct, requireTests);
     }
 
-    private async Task<PackageRunResult> UpgradeAsync(Prepared prepared, UpgradeOptions options, ConfigCaller caller, CancellationToken ct)
+    private async Task<PackageRunResult> UpgradeAsync(
+        Prepared prepared, UpgradeOptions options, ConfigCaller caller, bool? requireTests, CancellationToken ct)
     {
         var target = TargetOf(prepared);
         return await CheckRequirementsAsync(prepared, ct) is { } refused
             ? await RecordRefusalAsync(refused, caller, ct, UpgradeAudit.Context(target))
-            : await upgrade.InstallAsync(target, options, caller, tenant.Slug, ct);
+            : await upgrade.InstallAsync(target, options, caller, tenant.Slug, ct, requireTests);
     }
 
     private async Task<PackageRunResult> RunEngineAsync(
         Prepared prepared, ConfigCaller caller, bool apply,
-        CommitHook? beforeCommit, CancellationToken ct)
+        CommitHook? beforeCommit, CancellationToken ct, bool? requireTests = null)
     {
         if (await CheckRequirementsAsync(prepared, ct) is { } refused)
         {
             return apply ? await RecordRefusalAsync(refused, caller, ct) : refused;
         }
 
+        var gate = new RequiredTestsOutcome(null, null);
+        if (apply && required.IsRequired(requireTests))
+        {
+            gate = await required.CheckAsync(prepared.Body, caller, allowDestructive: false, ct);
+            if (gate.Refused is { } unmet)
+            {
+                return new PackageRunResult(unmet.StatusCode, new PackageRunResponse { Package = prepared.Identity, Plan = unmet.Response });
+            }
+        }
+
         var result = await engine.RunAsync(prepared.Body, caller, apply, allowDestructive: false, ct, beforeCommit);
+        result.Response.Tests = gate.Tests;
         return new PackageRunResult(result.StatusCode, new PackageRunResponse { Package = prepared.Identity, Plan = result.Response });
     }
 

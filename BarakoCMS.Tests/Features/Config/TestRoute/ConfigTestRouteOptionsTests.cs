@@ -24,6 +24,14 @@ public class ConfigTestRouteOptionsTests
     }
 
     [Fact]
+    public void Requiring_the_cases_on_apply_is_off_unless_the_setting_turns_it_on()
+    {
+        ConfigTestRouteOptions.From(Settings()).RequireOnApply.Should().BeFalse();
+        ConfigTestRouteOptions.From(Settings((ConfigTestRouteOptions.RequireOnApplyKey, "false"))).RequireOnApply.Should().BeFalse();
+        ConfigTestRouteOptions.From(Settings((ConfigTestRouteOptions.RequireOnApplyKey, "true"))).RequireOnApply.Should().BeTrue();
+    }
+
+    [Fact]
     public void A_value_in_range_is_read_and_the_ceiling_is_allowed()
     {
         var read = ConfigTestRouteOptions.From(Settings(

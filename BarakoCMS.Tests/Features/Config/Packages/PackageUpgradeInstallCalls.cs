@@ -116,7 +116,7 @@ internal sealed class InstallHarness(IntegrationTestFixture fixture, ConfigCalle
             services.GetRequiredService<IPermissionResolver>(), services.GetRequiredService<barakoCMS.Infrastructure.OpenApi.DeliveryDocumentCache>());
         var installer = new PackageInstaller(
             engine, providers, session, services.GetRequiredService<TenantContext>(), services.GetRequiredService<ModuleCatalogue>(),
-            new PackageUpgrade(engine, providers, runner, capabilities, session));
+            new PackageUpgrade(engine, providers, runner, capabilities, session, services.GetRequiredService<barakoCMS.Features.Config.Test.RequiredTests>()), services.GetRequiredService<barakoCMS.Features.Config.Test.RequiredTests>());
 
         var userId = (await callers.InTenantAsync(null, s => s.Query<Membership>().SingleAsync(m => m.TenantSlug == tenant, Ct)))!.UserId;
         var caller = ConfigCaller.ForUser(new ClaimsPrincipal(new ClaimsIdentity(

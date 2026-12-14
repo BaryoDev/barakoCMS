@@ -8,12 +8,15 @@ namespace barakoCMS.Features.Config.Test;
 /// <param name="MaxCasesPerRun">The most cases one call runs.</param>
 /// <param name="MaxActionsPerCase">The most action attempts the drain of one case makes before the case ends as truncated.</param>
 /// <param name="CaseTimeout">The longest one case may take.</param>
-internal sealed record ConfigTestRouteOptions(bool Enabled, int MaxCasesPerRun, int MaxActionsPerCase, TimeSpan CaseTimeout)
+/// <param name="RequireOnApply">Whether an apply or a package install runs the cases first and is refused when one fails, for a call that does not say.</param>
+internal sealed record ConfigTestRouteOptions(
+    bool Enabled, int MaxCasesPerRun, int MaxActionsPerCase, TimeSpan CaseTimeout, bool RequireOnApply = false)
 {
     public const string EnabledKey = "Config:Tests:Enabled";
     public const string MaxCasesPerRunKey = "Config:Tests:MaxCasesPerRun";
     public const string MaxActionsPerCaseKey = "Config:Tests:MaxActionsPerCase";
     public const string CaseTimeoutSecondsKey = "Config:Tests:CaseTimeoutSeconds";
+    public const string RequireOnApplyKey = "Config:Tests:RequireOnApply";
 
     public const int DefaultMaxCasesPerRun = 25;
     public const int CeilingMaxCasesPerRun = 100;
@@ -30,7 +33,8 @@ internal sealed record ConfigTestRouteOptions(bool Enabled, int MaxCasesPerRun, 
         InRange(MaxCasesPerRunKey, configuration.GetValue(MaxCasesPerRunKey, DefaultMaxCasesPerRun), CeilingMaxCasesPerRun),
         InRange(MaxActionsPerCaseKey, configuration.GetValue(MaxActionsPerCaseKey, DefaultMaxActionsPerCase), CeilingMaxActionsPerCase),
         TimeSpan.FromSeconds(InRange(
-            CaseTimeoutSecondsKey, configuration.GetValue(CaseTimeoutSecondsKey, DefaultCaseTimeoutSeconds), CeilingCaseTimeoutSeconds)));
+            CaseTimeoutSecondsKey, configuration.GetValue(CaseTimeoutSecondsKey, DefaultCaseTimeoutSeconds), CeilingCaseTimeoutSeconds)),
+        configuration.GetValue(RequireOnApplyKey, false));
 
     private static int InRange(string key, int value, int ceiling) =>
         value >= 1 && value <= ceiling

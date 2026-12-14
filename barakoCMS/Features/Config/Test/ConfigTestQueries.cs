@@ -48,13 +48,25 @@ internal static class ConfigTestQueries
         return slugs;
     }
 
-    /// <summary>The live saved queries of the session's tenant with these slugs, at most <see cref="MaxCopied"/>.</summary>
+    /// <summary>
+    /// The live saved queries of the session's tenant with these slugs. More than <see cref="MaxCopied"/> slugs throw, since
+    /// a caller that has not refused them would otherwise run a case on a copy that silently lacks some.
+    /// </summary>
     public static async Task<List<QueryDefinition>> ReadAsync(IQuerySession session, IReadOnlyCollection<string> slugs, CancellationToken ct)
     {
-        var wanted = slugs.Take(MaxCopied).ToArray();
+        EnsureWithinBound(slugs.Count);
+        var wanted = slugs.ToArray();
         return wanted.Length == 0
             ? []
             : [.. await session.Query<QueryDefinition>().Where(q => q.DeletedAt == null && wanted.Contains(q.Slug)).OrderBy(q => q.Slug).Take(MaxCopied).ToListAsync(ct)];
+    }
+
+    private static void EnsureWithinBound(int count)
+    {
+        if (count > MaxCopied)
+        {
+            throw new ArgumentException($"{count} saved queries is more than a call copies ({MaxCopied}). The caller refuses them first.", "slugs");
+        }
     }
 
     /// <summary>Stores a copy of each query in the scratch tenant, under a new id. Refuses a scope that is not a scratch tenant's.</summary>
@@ -67,7 +79,8 @@ internal static class ConfigTestQueries
         }
 
         var session = scope.Services.GetRequiredService<IDocumentSession>();
-        foreach (var query in queries.Take(MaxCopied))
+        EnsureWithinBound(queries.Count);
+        foreach (var query in queries)
         {
             var copy = JsonSerializer.Deserialize<QueryDefinition>(JsonSerializer.Serialize(query)) ?? new QueryDefinition();
             copy.Id = Guid.NewGuid();

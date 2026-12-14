@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using barakoCMS.Core;
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Features.Config.Test;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
@@ -32,7 +33,8 @@ internal sealed partial class PackageUpgrade(
     IEnumerable<IConfigProvider> providers,
     IContentBatchRunner runner,
     ICallerCapabilities capabilities,
-    IDocumentSession session)
+    IDocumentSession session,
+    RequiredTests required)
 {
     /// <summary>The most notes an answer holds. Anything past it is counted in one last line.</summary>
     public const int MaxNotes = 50;
