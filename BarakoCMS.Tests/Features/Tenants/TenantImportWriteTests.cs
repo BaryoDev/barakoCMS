@@ -11,6 +11,7 @@ using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Users;
 using barakoCMS.Infrastructure.Caching.Purge;
+using barakoCMS.Infrastructure.Envelope;
 using barakoCMS.Infrastructure.Links;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Numbering;
@@ -32,7 +33,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 
 /// <summary>
 /// The row writer of a tenant import (#897). Each test makes a job from an archive and drives the runner with the real
-/// <see cref="TenantImportRowWriter"/>, opened through the seam the way 2c opens it for a build. The round trip uses the real
+/// <see cref="TenantImportRowWriter"/>, opened through the seam. The round trip uses the real
 /// export of a seeded tenant. The hostile rows are lines of a hand built archive, and each ends the job with a fixed sentence,
 /// with nothing of its chunk committed and no text of the line in the job, the audit or a log. Nothing waits on a clock.
 /// </summary>
@@ -458,6 +459,20 @@ public class TenantImportWriteTests : IAsyncLifetime
             typeof(EmailSettings).FullName!, typeof(CdnPurgeSettings).FullName!, typeof(WorkflowDefinition).FullName!,
             typeof(WorkflowRun).FullName!, typeof(Tenant).FullName!, NumberCounterTable.Name,
         ]);
+
+        // The history is there for the second export to meet: every entry has a stream whose fold is its row, started by the import.
+        await using var read = Store.QuerySession(handle);
+        var entries = await read.Query<Content>().ToListAsync(Ct);
+        entries.Should().NotBeEmpty();
+        foreach (var entry in entries)
+        {
+            var stream = await read.Events.FetchStreamAsync(entry.Id, token: Ct);
+            stream.Should().NotBeEmpty();
+            stream.Should().OnlyContain(e => e.GetHeader(ImportedEvents.Header) != null);
+            var folded = barakoCMS.Infrastructure.Services.ContentProjection.Fold(stream)!;
+            (folded.ContentType, folded.Status, folded.CreatedAt, folded.UpdatedAt, folded.CreatedBy, folded.LastModifiedBy)
+                .Should().Be((entry.ContentType, entry.Status, entry.CreatedAt, entry.UpdatedAt, entry.CreatedBy, entry.LastModifiedBy));
+        }
     }
 
     [Fact]
@@ -1157,12 +1172,25 @@ public class TenantImportWriteTests : IAsyncLifetime
         return snapshot;
     }
 
+    private async Task<int> LogsRedactedAsync(string handle)
+    {
+        await using var session = Store.QuerySession(handle);
+        return await session.Query<WorkflowExecutionLog>().CountAsync(l => l.Redacted, Ct);
+    }
+
     [Fact]
     public async Task Background_passes_over_a_suspended_import_target_change_nothing_the_import_wrote()
     {
         var (handle, file, path) = await ExportAndEraseAsync("passes-mark");
         var s = await CreateJobAsync(handle, file, path, enableWorkflows: true);
-        Runner.AfterChunk = n => n >= 6 ? throw new InvalidOperationException("the run is killed") : Task.CompletedTask;
+        // Killed once the execution logs are in, so the passes below meet a log, a definition and a run the import wrote and the rest still to come.
+        Runner.AfterChunk = async _ =>
+        {
+            if ((await JobAsync(s)).Sources.Single(p => p.Name == typeof(WorkflowExecutionLog).FullName).Done > 0)
+            {
+                throw new InvalidOperationException("the run is killed");
+            }
+        };
         try
         {
             var killed = async () => await Runner.RunAsync(handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
@@ -1180,6 +1208,8 @@ public class TenantImportWriteTests : IAsyncLifetime
         var before = await SnapshotAsync(handle);
         before.Should().NotBeEmpty();
         before.Values.Should().Contain(v => !v.StartsWith("0:"));
+        before[typeof(WorkflowExecutionLog).FullName!].Should().NotStartWith("0:", "the pass that marks a log redacted has a log to change");
+        (await LogsRedactedAsync(handle)).Should().Be(0);
 
         // The fixture takes these services out of the host, so each is built from the host's own registrations.
         var now = DateTimeOffset.UtcNow;
@@ -1191,9 +1221,11 @@ public class TenantImportWriteTests : IAsyncLifetime
         await Make<barakoCMS.Features.Workflows.WorkflowCredentialMigrationService>().ProtectAllTenantsAsync(Ct);
         await Make<barakoCMS.Infrastructure.Security.SecretRewrapService>().RewrapAllAsync(Ct);
         await Make<barakoCMS.Features.Workflows.WorkflowRunner>().RunOnceAsync(Ct);
+        await Make<barakoCMS.Features.Workflows.WorkflowExecutionLogRedactionService>().RedactAllTenantsAsync(Ct);
         await (Host.Services.GetService<CdnPurgeSender>() ?? Make<CdnPurgeSender>()).SweepAllTenantsAsync(now, Ct);
 
         (await SnapshotAsync(handle)).Should().Equal(before, "what an import wrote is the same after every pass that visits a suspended handle");
+        (await LogsRedactedAsync(handle)).Should().Be(0, "an imported log is not marked redacted while its import is not done");
         await using var session = Store.QuerySession(handle);
         (await session.Query<PendingCdnPurge>().CountAsync(Ct)).Should().Be(0);
         (await session.Query<OutboxMessage>().CountAsync(Ct)).Should().Be(0);
@@ -1205,13 +1237,13 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_real_row_writer_is_registered_and_closed()
+    public async Task The_real_row_writer_is_registered_and_open()
     {
         var production = _fixture.Services.GetRequiredService<ITenantImportWriter>();
 
         production.Should().BeOfType<TenantImportRowWriter>("the row writer is what a host registers");
-        production.Available.Should().BeFalse("no build writes an import until the event streams and tokens of entries are written too");
-        new TenantImportRowWriter(Store, TimeProvider.System).Available.Should().BeFalse("closed unless a seam opens it");
+        production.Available.Should().BeTrue("the writer writes entries with their streams and tokens too");
+        new TenantImportRowWriter(Store, TimeProvider.System).Available.Should().BeTrue("open unless a seam closes it");
     }
 
     private sealed class CapturingSink(ConcurrentQueue<string> lines) : ILogEventSink

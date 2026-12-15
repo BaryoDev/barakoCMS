@@ -18,7 +18,7 @@ namespace barakoCMS.Features.Tenants.Imports.Start;
 /// not there, 403 for a caller without <c>manage_tenants</c> from their own global roles.
 /// </para>
 /// <para>
-/// 409 when nothing was claimed: the import is not configured; this build cannot write rows yet; another start holds the
+/// 409 when nothing was claimed: the import is not configured; another start holds the
 /// start lock; an import is queued or running anywhere on the deployment (one at a time); the handle is taken or being
 /// erased, or an erase holds its lock; this deployment could not erase the handle later, which is how a failed import is
 /// recovered; or this host refuses the archive, in which case the body is the plan the check route gives, so every refusal

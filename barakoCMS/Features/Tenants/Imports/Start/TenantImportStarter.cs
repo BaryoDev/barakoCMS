@@ -59,7 +59,7 @@ internal sealed class TenantImportStarter(
             return TenantImportStartResult.Refuse(TenantImportMessages.RouteNotConfigured);
         }
 
-        // The gate: no build writes rows yet, so nothing is claimed that no run could fill.
+        // The gate: a host whose writer cannot write a whole import claims nothing that no run could fill. The writer a host registers can.
         if (!writer.Available)
         {
             return TenantImportStartResult.Refuse(TenantImportMessages.NotAvailable);

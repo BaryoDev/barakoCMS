@@ -6,6 +6,7 @@ using System.Text.Json;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Models;
 using Marten;
+using ContentDoc = barakoCMS.Models.Content;
 
 namespace barakoCMS.Features.Tenants.Imports;
 
@@ -18,15 +19,16 @@ namespace barakoCMS.Features.Tenants.Imports;
 /// <remarks>
 /// A refusal is a <see cref="TenantImportStopException"/> with a fixed sentence. Nothing of the line, an exception from the
 /// serializer or the database reaches a message, a log, the job or the audit. Rows are staged with <c>Insert</c>, never
-/// <c>Store</c>, so a row whose id exists fails the chunk instead of overwriting. <see cref="Available"/> stays false until the
-/// event streams and tokens of entries are written too, so nothing starts an import in a production build.
+/// <c>Store</c>, so a row whose id exists fails the chunk instead of overwriting. An entry also gets new token values and the
+/// event stream <see cref="TenantImportEntryStreams"/> builds, in the same transaction.
 /// </remarks>
 internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider clock, barakoCMS.Modules.ModuleCatalogue? catalogue = null) : ITenantImportWriter
 {
     private readonly ConcurrentDictionary<Type, Func<object, object?>> _idReaders = new();
+    private readonly TenantImportEntryStreams _streams = new(store, clock);
 
-    /// <summary>False until a build writes everything an import has to write. Tests set it to drive the writer through the runner.</summary>
-    public bool Available { get; init; }
+    /// <summary>True, because the writer writes everything an import has to write. A test sets it false to show the gate the runner and the start route keep.</summary>
+    public bool Available { get; init; } = true;
 
     public async ValueTask<TenantImportLineResult> WriteAsync(TenantImportLine line, CancellationToken ct)
     {
@@ -65,6 +67,11 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
         if (line.Policy.Check is { } check)
         {
             await check(row, adjust, ct);
+        }
+
+        if (row is ContentDoc entry)
+        {
+            await _streams.StageAsync(line, entry, ct);
         }
 
         line.Session.InsertObjects([row]);

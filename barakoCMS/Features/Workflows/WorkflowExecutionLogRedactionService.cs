@@ -88,6 +88,13 @@ internal sealed class WorkflowExecutionLogRedactionService(
                 break;
             }
 
+            // The logs an import wrote are the archive's. Marking them redacted is a change to what the import wrote, and the
+            // handle is Suspended until it is done. A handle whose newest import did not complete is left as it is.
+            if (await Features.Tenants.Imports.TenantImportJobs.BlocksServingAsync(store, tenantId, ct))
+            {
+                continue;
+            }
+
             await using var session = store.LightweightSession(tenantId);
             redacted += await RedactStoredAsync(session, ct);
         }

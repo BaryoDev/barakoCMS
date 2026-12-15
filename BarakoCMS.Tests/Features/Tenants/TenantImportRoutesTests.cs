@@ -544,19 +544,20 @@ public class TenantImportRoutesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_writer_a_production_host_registers_is_not_available_so_its_start_is_409()
+    public async Task The_writer_a_production_host_registers_is_available_so_its_start_is_202_and_claims_the_handle()
     {
         _productionWriter = true;
         var archive = NewArchive();
         var client = await PlatformAsync();
 
         Host.Services.GetRequiredService<ITenantImportWriter>().Should().BeOfType<TenantImportRowWriter>();
-        Host.Services.GetRequiredService<ITenantImportWriter>().Available.Should().BeFalse();
-        var refused = await StartAsync(client, archive.Handle, archive.File);
+        Host.Services.GetRequiredService<ITenantImportWriter>().Available.Should().BeTrue();
+        var started = await StartAsync(client, archive.Handle, archive.File);
 
-        refused.Status.Should().Be(HttpStatusCode.Conflict, refused.Text);
-        refused.Text.Should().Contain("not available in this build");
-        await AssertNothingClaimedAsync(archive.Handle);
+        started.Status.Should().Be(HttpStatusCode.Accepted, started.Text);
+        started.Text.Should().NotContain(TenantImportMessages.NotAvailable);
+        (await TenantOfAsync(archive.Handle))!.Status.Should().Be(TenantStatus.Suspended);
+        (await JobCountAsync(archive.Handle)).Should().Be(1);
     }
 
     [Fact]
