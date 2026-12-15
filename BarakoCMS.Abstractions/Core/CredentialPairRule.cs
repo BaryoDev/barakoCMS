@@ -17,8 +17,9 @@ namespace barakoCMS.Core;
 /// <item>A double-quoted string is one unit. A backslash escapes the next character, a newline included. A string
 /// opened by a quote after <c>n</c> backslashes (<c>\"</c> in escaped JSON, <c>\\\"</c> one level deeper) closes only
 /// at a quote after the same escaping.</item>
-/// <item>A single-quoted string is one unit that closes only at a quote with no backslash before it, since JSON does
-/// not escape a single quote and so its level cannot be told.</item>
+/// <item>A single-quoted string is one unit too. JSON does not escape a single quote, so its level cannot be told:
+/// it closes only once both a quote after the same escaping and a quote with no backslash before it have been seen,
+/// whichever comes later.</item>
 /// <item>A string that is never closed runs to the end of the text.</item>
 /// <item>An array or object is one unit, up to its matching bracket or the end of the text. Strings inside it are
 /// units, so a bracket in a string does not count.</item>
@@ -217,20 +218,25 @@ public sealed class CredentialPairRule
             return StringEnd(q + run + 1, _t[q + run], run);
         }
 
-        // From just after an opening quote that followed `opening` backslashes. For a double quote: unescaping a
-        // level turns a run of backslashes into half as many, and an odd one also escapes the quote after it, so a
-        // quote closes this string when the run before it, taken modulo 2(opening + 1), equals opening. A single
-        // quote closes only with no backslash before it.
+        // From just after an opening quote that followed `opening` backslashes. Unescaping a level turns a run of
+        // backslashes into half as many, and an odd one also escapes the quote after it, so a quote closes this
+        // string when the run before it, taken modulo 2(opening + 1), equals opening. JSON does not escape a single
+        // quote, so its level cannot be told from the text: a single-quoted string also needs a quote with no
+        // backslash before it, and closes where both have been seen, which is the later of the two.
         private int StringEnd(int q, char quote, int opening)
         {
             var modulus = 2L * (opening + 1);
+            var leveled = false;
+            var unescaped = quote != '\'';
             while (q < _t.Length)
             {
                 Tick();
                 var run = BackslashRun(q);
                 if (q + run < _t.Length && _t[q + run] == quote)
                 {
-                    if (quote == '\'' ? run == 0 : run % modulus == opening)
+                    leveled |= run % modulus == opening;
+                    unescaped |= run == 0;
+                    if (leveled && unescaped)
                     {
                         return q + run + 1;
                     }
