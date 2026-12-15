@@ -171,6 +171,11 @@ internal sealed class ForEachAction(
             return (null, WorkflowActionResult.PermanentFailure(loop));
         }
 
+        if (target.Imported)
+        {
+            return (null, WorkflowActionResult.PermanentFailure($"The workflow '{name}': {ScheduledRunIdentity.ImportedWorkflowRefusal}"));
+        }
+
         return target.Enabled
             ? (target, null)
             : (null, WorkflowActionResult.PermanentFailure($"The workflow '{name}' is switched off, so no run was staged. Switch it on and run this step again."));

@@ -386,6 +386,33 @@ public class TenantImportEntryTests : IAsyncLifetime
         ],
     };
 
+    private static WorkflowDefinition OnCreated() => new()
+    {
+        Id = Guid.NewGuid(), Name = "on", TriggerContentType = Type, TriggerContentTypes = [Type], TriggerEvent = "Created", TriggerEvents = ["Created"],
+        Enabled = true, Actions = [Mail()],
+    };
+
+    private static WorkflowDefinition OnClock() => new()
+    {
+        Id = Guid.NewGuid(), Name = "clock", TriggerContentType = Type, TriggerContentTypes = [Type], TriggerEvent = WorkflowEvents.Schedule,
+        TriggerEvents = [WorkflowEvents.Schedule], Schedule = "0 0 * * *", ScheduleTimeZone = "UTC", Enabled = true, Actions = [Mail()],
+    };
+
+    private static WorkflowAction Mail() => new() { Type = "Email", Parameters = new() { ["To"] = "a@example.com", ["Subject"] = "s", ["Body"] = "b" } };
+
+    /// <summary>Clears the mark of every imported definition of the handle, as a person's save does, so a test can show what else holds a run back.</summary>
+    private async Task ClearMarksAsync(string handle)
+    {
+        await using var session = Store.LightweightSession(handle);
+        foreach (var definition in await session.Query<WorkflowDefinition>().ToListAsync(Ct))
+        {
+            definition.Imported = false;
+            session.Store(definition);
+        }
+
+        await session.SaveChangesAsync(Ct);
+    }
+
     private static ContentTypeDefinition PlainType() => new()
     {
         Id = Guid.NewGuid(), Name = Plain, Fields = [new FieldDefinition { Name = "v", Type = "text" }],
@@ -404,7 +431,8 @@ public class TenantImportEntryTests : IAsyncLifetime
     }
 
     private async Task<Scenario> NewAsync(
-        IReadOnlyList<ContentDoc> entries, bool withType = true, bool enableWorkflows = false, IEnumerable<ArchiveSource>? more = null)
+        IReadOnlyList<ContentDoc> entries, bool withType = true, bool enableWorkflows = false, IEnumerable<ArchiveSource>? more = null,
+        IReadOnlyList<WorkflowDefinition>? workflows = null)
     {
         var handle = $"ie-{Guid.NewGuid():N}"[..16];
         _handles.Add(handle);
@@ -418,9 +446,7 @@ public class TenantImportEntryTests : IAsyncLifetime
         sources.AddRange(more ?? []);
 
         sources.Add(ArchiveSource.Of(typeof(ContentDoc), [.. entries.Select(Json)]));
-        sources.Add(ArchiveSource.Of(typeof(WorkflowDefinition), [
-            Json(new WorkflowDefinition { Id = Guid.NewGuid(), Name = "on", TriggerContentType = Type, TriggerEvent = "Created", Enabled = true }),
-        ]));
+        sources.Add(ArchiveSource.Of(typeof(WorkflowDefinition), [.. (workflows ?? [OnCreated()]).Select(Json)]));
         var path = TenantImportTestArchive.Write(Host.Services.GetRequiredService<TenantDocumentWalker>().Inventory(), ImportDir, handle, sources, file);
 
         var user = Guid.NewGuid();
@@ -733,6 +759,7 @@ public class TenantImportEntryTests : IAsyncLifetime
         var entries = new[] { Entry(), Entry(), Entry() };
         var s = await NewAsync(entries, enableWorkflows: true);
         (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        await ClearMarksAsync(s.Handle);
 
         foreach (var entry in entries)
         {
@@ -765,6 +792,110 @@ public class TenantImportEntryTests : IAsyncLifetime
 
         await using var after = Store.QuerySession(s.Handle);
         (await after.Query<WorkflowRun>().CountAsync(Ct)).Should().BeGreaterThan(0, "so the zero above is the header and not a definition that matches nothing");
+    }
+
+    // ---------------------------------------------------------------- imported workflows
+
+    private async Task<int> RunsAsync(string handle, string? trigger = null)
+    {
+        await using var session = Store.QuerySession(handle);
+        return await session.Query<WorkflowRun>().CountAsync(r => trigger == null || r.TriggerEvent == trigger, Ct);
+    }
+
+    private async Task<int> ScheduleClaimsAsync(string handle)
+    {
+        await using var session = Store.QuerySession(handle);
+        return await session.Query<ScheduleClaim>().CountAsync(Ct);
+    }
+
+    private async Task<int> TickAsync(string handle)
+    {
+        await using var session = Store.LightweightSession(handle);
+        await WorkflowSchedule.FireDueAsync(
+            session, new WorkflowMetrics(Prometheus.Metrics.NewCustomRegistry()), DateTime.UtcNow.AddDays(10), null, Ct);
+        return await RunsAsync(handle, WorkflowEvents.Schedule);
+    }
+
+    private async Task<int> SaveOfEntryAsync(string handle, ContentDoc entry)
+    {
+        await using var session = Store.LightweightSession(handle);
+        var queue = ActivatorUtilities.CreateInstance<WorkflowRunQueue>(Host.Services, session);
+        var queued = await queue.EnqueueAsync(entry, WorkflowEvents.Created, 1, Ct);
+        await session.SaveChangesAsync(Ct);
+        return queued;
+    }
+
+    [Fact]
+    public async Task An_imported_workflow_starts_no_run_on_a_clock_or_a_content_save_until_a_person_saves_it_and_then_it_does()
+    {
+        var onCreated = OnCreated();
+        var onClock = OnClock();
+        var entry = Entry();
+        var s = await NewAsync([entry], enableWorkflows: true, workflows: [onCreated, onClock]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        var row = (await StoredAsync(s.Handle)).Single();
+        await using (var read = Store.QuerySession(s.Handle))
+        {
+            var stored = await read.Query<WorkflowDefinition>().ToListAsync(Ct);
+            stored.Should().OnlyContain(w => w.Enabled && w.Imported && w.LastSavedBy == null, "imported, switched on as the job asked, and with no saver");
+        }
+
+        (await TickAsync(s.Handle)).Should().Be(0, "a definition with no saver would act as nobody, which judges no rights");
+        (await SaveOfEntryAsync(s.Handle, row)).Should().Be(0);
+        (await RunsAsync(s.Handle)).Should().Be(0, "nothing was written");
+        (await ScheduleClaimsAsync(s.Handle)).Should().Be(0);
+
+        // A person saves both, and the mark is gone.
+        var client = Host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", _fixture.CreateToken(["SuperAdmin"], s.UserId.ToString(), new Dictionary<string, string> { ["tenant"] = s.Handle }));
+        client.DefaultRequestHeaders.Add("X-Tenant", s.Handle);
+        foreach (var (id, body) in new[]
+        {
+            (onCreated.Id, new { Name = onCreated.Name, TriggerContentType = Type, TriggerContentTypes = new[] { Type }, TriggerEvent = "Created", TriggerEvents = new[] { "Created" }, Actions = new[] { Mail() }, Enabled = true, Schedule = (string?)null, ScheduleTimeZone = (string?)null }),
+            (onClock.Id, new { Name = onClock.Name, TriggerContentType = Type, TriggerContentTypes = new[] { Type }, TriggerEvent = WorkflowEvents.Schedule, TriggerEvents = new[] { WorkflowEvents.Schedule }, Actions = new[] { Mail() }, Enabled = true, Schedule = (string?)"0 0 * * *", ScheduleTimeZone = (string?)"UTC" }),
+        })
+        {
+            var saved = await client.PutAsJsonAsync($"/api/workflows/{id}", body, Ct);
+            saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Ct));
+        }
+
+        await using (var read = Store.QuerySession(s.Handle))
+        {
+            (await read.Query<WorkflowDefinition>().ToListAsync(Ct)).Should().OnlyContain(w => !w.Imported && w.LastSavedBy == s.UserId);
+        }
+
+        (await SaveOfEntryAsync(s.Handle, row)).Should().Be(1, "saved by a person, the workflow starts a run on a content save");
+        (await TickAsync(s.Handle)).Should().BeGreaterThan(0, "and on its clock");
+    }
+
+    [Fact]
+    public async Task A_run_of_an_imported_workflow_that_was_queued_anyway_is_refused_by_the_runner_with_a_fixed_sentence()
+    {
+        var onCreated = OnCreated();
+        var entry = Entry();
+        var s = await NewAsync([entry], enableWorkflows: true, workflows: [onCreated]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        var run = WorkflowRunQueue.NewRun(onCreated, entry.Id, Type, WorkflowEvents.Created, eventSequence: 0);
+        await using (var write = Store.LightweightSession(s.Handle))
+        {
+            write.Insert(run);
+            await write.SaveChangesAsync(Ct);
+        }
+
+        for (var pass = 0; pass < 5; pass++)
+        {
+            await ActivatorUtilities.CreateInstance<WorkflowRunner>(Host.Services).RunOnceAsync(Ct);
+            await using var read = Store.QuerySession(s.Handle);
+            var stored = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+            if (stored.Actions[0].Status == AttemptStatus.Failed)
+            {
+                stored.Actions[0].Error.Should().Contain(ScheduledRunIdentity.ImportedWorkflowRefusal);
+                return;
+            }
+        }
+
+        Assert.Fail("the run was never attempted");
     }
 
     // ---------------------------------------------------------------- origin numbers

@@ -123,6 +123,12 @@ internal sealed class Endpoint(
             return;
         }
 
+        if (workflow.Imported)
+        {
+            ThrowError(barakoCMS.Features.Workflows.ScheduledRunIdentity.ImportedWorkflowRefusal, 409);
+            return;
+        }
+
         if (Mismatch(workflow, entry) is { } reason)
         {
             ThrowError($"That entry does not meet the workflow's conditions: {reason}", 409);

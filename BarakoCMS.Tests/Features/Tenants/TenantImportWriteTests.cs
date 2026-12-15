@@ -395,7 +395,7 @@ public class TenantImportWriteTests : IAsyncLifetime
 
     /// <summary>
     /// The lines of a source as the round trip compares them. Named exceptions, each with its reason: the stamp of a workflow run, which
-    /// <c>WorkflowRunStampListener</c> sets on every save; the arming time of a workflow, which an import sets to the time of the write; the
+    /// <c>WorkflowRunStampListener</c> sets on every save; the arming time and the imported mark of a workflow, which an import sets; the
     /// <c>Redacted</c> mark of a workflow execution log, which the writer sets; and the tenant row, of which an import takes the name and the branding only.
     /// </summary>
     private static JsonNode Comparable(string sourceName, JsonNode line)
@@ -415,6 +415,9 @@ public class TenantImportWriteTests : IAsyncLifetime
         if (sourceName == typeof(WorkflowDefinition).FullName)
         {
             o.Remove("ScheduleArmedAt");
+
+            // The import marks a definition nobody has saved here, and the source's is not marked.
+            o.Remove("Imported");
         }
 
         // The export writes a log as it is stored, and the writer marks every log it writes redacted (it applies the stored

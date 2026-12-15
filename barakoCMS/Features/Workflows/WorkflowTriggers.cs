@@ -54,7 +54,7 @@ internal static class WorkflowTriggers
     /// A workflow comes back once however many of its types match. A blank type matches nothing.
     /// </remarks>
     internal static List<WorkflowDefinition> SwitchedOn(IEnumerable<WorkflowDefinition> fired, string contentType) =>
-        fired.Where(workflow => workflow.Enabled
+        fired.Where(workflow => workflow.Enabled && !workflow.Imported
                 && ContentTypes(workflow).Any(type => barakoCMS.Core.ContentTypeName.Same(type, contentType)))
             .ToList();
 

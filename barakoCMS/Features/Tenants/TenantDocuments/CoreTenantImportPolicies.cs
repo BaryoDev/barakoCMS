@@ -106,6 +106,10 @@ internal static class CoreTenantImportPolicies
             // Who saved a definition is who its scheduled runs act as. An import is not a save by a person, so the runs act as nobody.
             definition.LastSavedBy = null;
             definition.LastSavedInTenant = null;
+
+            // And a definition with no saver acts as nobody, which judges no rights. So it is marked, and starts no run until a
+            // person saves it (see WorkflowDefinition.Imported).
+            definition.Imported = true;
         }));
         // A retry of a finished run builds its steps' identity from RunAsUserId. The archive's user is not kept, and a run with no
         // user reads as nobody, which judges no rights, so the run is marked Imported and the runner and the retry route refuse it.

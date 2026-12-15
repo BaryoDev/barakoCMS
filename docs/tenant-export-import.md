@@ -486,6 +486,13 @@ under such a field is not kept: a new one of the length the field sets replaces 
 An entry whose content type has no definition on the target is written as it is stored and counted under the warning
 `entriesWithoutType`.
 
+Workflows. An imported workflow definition has no saver, and a definition with no saver acts as nobody, which judges no
+rights. So an imported definition is marked and starts no run, on an event, a clock, a manual start or a fan out step,
+until a person saves it once through the workflow routes (or applies it in a config document). That save is judged against
+the person's rights, records them as the saver and clears the mark. Switching a clock workflow on does the same. A run
+of a marked workflow that was queued anyway is refused by the runner with a fixed sentence. `enableWorkflows` still
+decides whether the definition is switched on, and the save is what lets it run.
+
 Background passes. A handle that is `Suspended` is listed by the passes that walk every tenant. None of them changes
 what the import wrote: the job queue, the outbox, the workflow runner, the build hook sweep, the CDN purge sender and the
 rewrap and credential migration passes find nothing of the import's to act on, the retention sweep is covered below, the

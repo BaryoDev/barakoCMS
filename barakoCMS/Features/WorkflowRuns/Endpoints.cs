@@ -826,6 +826,12 @@ internal sealed class RetryAttemptEndpoint(
             return;
         }
 
+        if (workflow.Imported)
+        {
+            ThrowError(barakoCMS.Features.Workflows.ScheduledRunIdentity.ImportedWorkflowRefusal, 409);
+            return;
+        }
+
         // Read before the reset. Retrying an Unknown is a decision to risk sending twice, and the
         // audit entry below is the record of who made it; reading the field afterwards would have
         // recorded every retry as ordinary.

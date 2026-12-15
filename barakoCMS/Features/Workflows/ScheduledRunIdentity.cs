@@ -30,6 +30,16 @@ internal static class ScheduledRunIdentity
     /// <summary>Why an attempt of an imported run is not made. Fixed text, and permanent.</summary>
     public const string ImportedRunRefusal = "This run was imported from an archive, so its actions are not run again here. Start a new run from the workflow.";
 
+    /// <summary>Why a run of an imported workflow is not started or attempted. Fixed text.</summary>
+    public const string ImportedWorkflowRefusal = "This workflow was imported from an archive and has not been saved here yet, so it starts no run. Save it once to let it run.";
+
+    /// <summary>
+    /// What a save does to the mark of an imported workflow: a person saving it clears it, because the save is judged against that
+    /// person's rights and records them as the saver. A caller that is not a person leaves the mark as it was.
+    /// </summary>
+    public static void KeepImportMark(WorkflowDefinition workflow, bool wasImported, ClaimsPrincipal? caller) =>
+        workflow.Imported = wasImported && PersonOf(caller) is null;
+
     /// <summary>The user id of a person, or null for a service principal or a caller with no user.</summary>
     public static Guid? PersonOf(ClaimsPrincipal? caller) =>
         caller is null || ActingCaller.PrincipalIdOf(caller) is not null
