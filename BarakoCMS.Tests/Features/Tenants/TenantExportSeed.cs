@@ -75,11 +75,11 @@ internal static class TenantExportSeed
         {
             Id = TenantSettings.IdForTenant(slug), TenantSlug = slug,
             ProtectedValues = new() { ["Mail.Key"] = "SENT_SETTING_PROTECTED" },
-            Values = new() { ["Site.Name"] = mark },
+            Values = new() { [TenantSettings.ValueKey("Email.Smtp", "From")] = $"from@{mark}.test" },
         });
         shared.Store(new Station { Id = Guid.NewGuid(), Name = "export-station", TenantSlug = slug, KeyHash = $"SENT_STATION_HASH-{slug}" });
-        shared.Store(new EmailSettings { Id = Guid.NewGuid(), TenantSlug = slug, ProtectedApiKey = "SENT_EMAIL_KEY", FromAddress = $"from@{mark}.test" });
-        shared.Store(new CdnPurgeSettings { Id = Guid.NewGuid(), TenantSlug = slug, ProtectedToken = "SENT_CDN_TOKEN" });
+        shared.Store(new EmailSettings { Id = EmailSettings.IdForTenant(slug), TenantSlug = slug, ProtectedApiKey = "SENT_EMAIL_KEY", FromAddress = $"from@{mark}.test" });
+        shared.Store(new CdnPurgeSettings { Id = CdnPurgeSettings.IdForTenant(slug), TenantSlug = slug, ProtectedToken = "SENT_CDN_TOKEN" });
         await shared.SaveChangesAsync(ct);
         return slug;
     }

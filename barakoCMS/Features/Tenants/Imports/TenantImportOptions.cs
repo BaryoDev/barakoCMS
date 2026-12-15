@@ -67,6 +67,15 @@ internal static class TenantImportLimits
     /// <summary>The length a text from the archive is cut to before it is shown.</summary>
     public const int MaxText = 200;
 
+    /// <summary>How deep the JSON of one row may nest. The default of the JSON reader, written here so it is a decision and not an accident.</summary>
+    public const int MaxRowDepth = 64;
+
+    /// <summary>The most entries of a tenant's branding an import keeps. The rest are dropped and counted.</summary>
+    public const int MaxBrandingEntries = 20;
+
+    /// <summary>The longest series and period of a number counter an import writes, in characters.</summary>
+    public const int MaxCounterText = 200;
+
     /// <summary>The longest entry name an archive may use.</summary>
     public const int MaxEntryName = 200;
 }

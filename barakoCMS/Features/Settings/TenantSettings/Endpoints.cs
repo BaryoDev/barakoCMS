@@ -117,6 +117,12 @@ internal sealed class GetTenantSettingsEndpoint(IQuerySession session, TenantCon
 
 internal static class TenantSettingsValues
 {
+    /// <summary>The longest value a tenant setting may hold. The route and a tenant import share it.</summary>
+    internal const int MaxLength = 2048;
+
+    /// <summary>Whether <paramref name="value"/> may be stored for a key of <paramref name="kind"/>: not too long, and of the kind's shape.</summary>
+    internal static bool Acceptable(ModuleSettingsKind kind, string value) => value.Length <= MaxLength && Fits(kind, value);
+
     /// <summary>Whether <paramref name="value"/> fits the declared kind. Empty fits every kind, because it clears.</summary>
     internal static bool Fits(ModuleSettingsKind kind, string value)
     {
@@ -159,8 +165,8 @@ internal sealed class UpdateTenantSettingsValidator : Validator<UpdateTenantSett
     public UpdateTenantSettingsValidator()
     {
         RuleFor(x => x.Values).NotNull();
-        RuleForEach(x => x.Values).Must(p => p.Value is null || p.Value.Length <= 2048)
-            .WithMessage("A value can be at most 2048 characters.");
+        RuleForEach(x => x.Values).Must(p => p.Value is null || p.Value.Length <= TenantSettingsValues.MaxLength)
+            .WithMessage($"A value can be at most {TenantSettingsValues.MaxLength} characters.");
     }
 }
 

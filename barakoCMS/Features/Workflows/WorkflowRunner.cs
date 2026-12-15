@@ -1452,6 +1452,10 @@ internal sealed partial class WorkflowRunner(
     /// </remarks>
     private static async Task<Outcome?> RefusedAsRunAsAsync(IServiceProvider services, WorkflowRun run, CancellationToken ct)
     {
+        // An imported run has no user to judge and must not read as nobody, which judges nothing. Refused for every attempt,
+        // undo included, before the action is built.
+        if (run.Imported) return new Outcome(AttemptStatus.Failed, ScheduledRunIdentity.ImportedRunRefusal, 0, Retryable: false);
+
         if (run.RunAsUserId is not { } user) return null;
 
         return await ScheduledRunIdentity.RefusalAsync(services, run, user, ct) is { } reason
