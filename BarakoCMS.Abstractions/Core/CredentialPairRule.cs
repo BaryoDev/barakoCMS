@@ -10,13 +10,16 @@ namespace barakoCMS.Core;
 /// <remarks>
 /// <para>
 /// A regular expression finds the keys: the name, plainly or JSON-escaped quoted or not, then <c>:</c> or <c>=</c>.
-/// Where each value ends is found by reading the text forward from the key once, by these rules:
+/// Every key's value is then read forward from that key on its own, whatever another key's value took in, so no
+/// key is ever passed over. Values that overlap or touch are masked as one. The rules for where a value ends:
 /// </para>
 /// <list type="bullet">
-/// <item>A quoted string, in double or single quotes, is one unit. A backslash escapes the next character, a newline
-/// included. A string opened by a quote after <c>n</c> backslashes (<c>\"</c> in escaped JSON, <c>\\\"</c> one level
-/// deeper) closes only at a quote after the same escaping. A string that is never closed runs to the end of the
-/// text.</item>
+/// <item>A double-quoted string is one unit. A backslash escapes the next character, a newline included. A string
+/// opened by a quote after <c>n</c> backslashes (<c>\"</c> in escaped JSON, <c>\\\"</c> one level deeper) closes only
+/// at a quote after the same escaping.</item>
+/// <item>A single-quoted string is one unit that closes only at a quote with no backslash before it, since JSON does
+/// not escape a single quote and so its level cannot be told.</item>
+/// <item>A string that is never closed runs to the end of the text.</item>
 /// <item>An array or object is one unit, up to its matching bracket or the end of the text. Strings inside it are
 /// units, so a bracket in a string does not count.</item>
 /// <item>Text glued to the end of a unit (<c>""SECRET</c>) belongs to the value, which goes on as bare text.</item>
@@ -25,13 +28,11 @@ namespace barakoCMS.Core;
 /// <item>A cookie header value (a key holding <c>cookie</c>, unquoted, or quoted with a value that is not a string or
 /// array) runs to the end of its line, and a quoted string in it may cross lines. A quoted string or array after a
 /// cookie key that is followed by <c>;</c> goes on the same way.</item>
-/// <item>A credential key inside a bare or cookie value takes its own value with it, so a value cannot end before
-/// the value of a key it holds. A cookie key there makes the rest of the line part of the value.</item>
-/// <item>A value that is already the mask, followed by a space, a delimiter or the end, is left alone.</item>
 /// </list>
 /// <para>
-/// Each character is read once, so the scan is linear. Finding the keys is a regular expression, bounded by
-/// <see cref="CredentialRedaction"/>'s timeout for each match and for all of them together.
+/// The mask reads as a unit, so a value that is only the mask is replaced by itself. Finding the keys and reading
+/// the values share <see cref="CredentialRedaction"/>'s timeout: text that takes longer throws, and the callers
+/// return the mask alone.
 /// </para>
 /// </remarks>
 public sealed class CredentialPairRule
@@ -50,21 +51,58 @@ public sealed class CredentialPairRule
     public bool HasKey(string text) => _keys.IsMatch(text);
 
     /// <summary>Masks the value after every key this rule knows.</summary>
-    /// <exception cref="RegexMatchTimeoutException">The text made the key rule slow.</exception>
-    public string Apply(string text)
+    /// <exception cref="RegexMatchTimeoutException">The text made the rule slow.</exception>
+    public string Apply(string text) =>
+        string.IsNullOrEmpty(text) ? text : MaskRanges(text, Ranges(text));
+
+    /// <summary>Where each value after a key starts and ends, unsorted and possibly overlapping.</summary>
+    internal List<(int Start, int End)> Ranges(string text)
     {
-        if (string.IsNullOrEmpty(text))
+        var clock = Stopwatch.StartNew();
+        var keys = FindKeys(text, clock);
+        var ranges = new List<(int Start, int End)>(keys.Count);
+        var reader = new Reader(text, clock, _budget);
+        foreach (var key in keys)
+        {
+            var end = reader.ValueEnd(key);
+            if (end > key.End)
+            {
+                ranges.Add((key.End, end));
+            }
+        }
+
+        return ranges;
+    }
+
+    /// <summary>Replaces each run of overlapping or touching ranges with one mask.</summary>
+    internal static string MaskRanges(string text, List<(int Start, int End)> ranges)
+    {
+        if (ranges.Count == 0)
         {
             return text;
         }
 
-        var keys = FindKeys(text);
-        return keys.Count == 0 ? text : new Scan(text, keys).Run();
+        ranges.Sort((a, b) => a.Start.CompareTo(b.Start));
+        var output = new StringBuilder(text.Length);
+        var copied = 0;
+        var i = 0;
+        while (i < ranges.Count)
+        {
+            var (start, end) = ranges[i++];
+            while (i < ranges.Count && ranges[i].Start <= end)
+            {
+                end = Math.Max(end, ranges[i++].End);
+            }
+
+            output.Append(text, copied, start - copied).Append(CredentialRedaction.Mask);
+            copied = end;
+        }
+
+        return output.Append(text, copied, text.Length - copied).ToString();
     }
 
-    private List<Key> FindKeys(string text)
+    private List<Key> FindKeys(string text, Stopwatch clock)
     {
-        var clock = Stopwatch.StartNew();
         var keys = new List<Key>();
         for (var m = _keys.Match(text); m.Success; m = m.NextMatch())
         {
@@ -85,52 +123,19 @@ public sealed class CredentialPairRule
     // End is where the key's value starts.
     private readonly record struct Key(int End, bool Quoted, bool Cookie);
 
-    private sealed class Scan(string text, List<Key> keys)
+    // Every method reads from the position it is given and the text alone, so a value's end does not depend on any
+    // other key.
+    private sealed class Reader(string text, Stopwatch clock, TimeSpan budget)
     {
         private const string Mask = CredentialRedaction.Mask;
 
         private readonly string _t = text;
-        private readonly List<Key> _keys = keys;
-        private int _next;
+        private int _steps;
 
-        public string Run()
-        {
-            var output = new StringBuilder(_t.Length);
-            var copied = 0;
-            while (_next < _keys.Count)
-            {
-                var key = _keys[_next++];
-                if (key.End < copied)
-                {
-                    // Its value starts inside a value already masked.
-                    continue;
-                }
-
-                var end = ValueEnd(key);
-                if (end > key.End)
-                {
-                    output.Append(_t, copied, key.End - copied).Append(Mask);
-                    copied = end;
-                }
-            }
-
-            return copied == 0 ? _t : output.Append(_t, copied, _t.Length - copied).ToString();
-        }
-
-        private int ValueEnd(Key key)
+        public int ValueEnd(Key key)
         {
             var start = key.End;
-            var line = IsCookieLine(key, start);
-            if (IsMaskAt(start))
-            {
-                var after = start + Mask.Length;
-                if (after == _t.Length || (line ? (_t[after] is '\r' or '\n') : EndsGlue(_t[after])))
-                {
-                    return start;
-                }
-            }
-
-            if (line)
+            if (IsCookieLine(key, start))
             {
                 return Read(start, untilLineEnd: true);
             }
@@ -149,6 +154,8 @@ public sealed class CredentialPairRule
             return Read(start, untilLineEnd: false);
         }
 
+        private bool IsCookieLine(Key key, int start) => key.Cookie && (!key.Quoted || !OpensUnit(start));
+
         // In a cookie, ';' separates pairs of the same value: "cookie": "a=1"; sid=x is one value.
         private bool NextPairOfCookie(int q)
         {
@@ -160,24 +167,12 @@ public sealed class CredentialPairRule
             return q < _t.Length && _t[q] == ';';
         }
 
-        private bool IsCookieLine(Key key, int start) => key.Cookie && (!key.Quoted || !OpensUnit(start));
-
-        // Bare text, or a cookie line once untilLineEnd. A cookie key met on the way turns bare text into a cookie
-        // line; any key's quoted or bracketed value is read as a unit.
+        // Bare text, or a cookie line when untilLineEnd. Quoted strings and the mask are units in both.
         private int Read(int q, bool untilLineEnd)
         {
             while (q < _t.Length)
             {
-                if (KeyAt(q) is { } key)
-                {
-                    untilLineEnd |= key.Cookie;
-                    if (OpensUnit(q))
-                    {
-                        q = UnitEnd(q);
-                        continue;
-                    }
-                }
-
+                Tick();
                 if (IsMaskAt(q))
                 {
                     q += Mask.Length;
@@ -185,7 +180,7 @@ public sealed class CredentialPairRule
                 }
 
                 var run = BackslashRun(q);
-                if (q + run < _t.Length && _t[q + run] is '"' or '\'')
+                if (IsQuoteAt(q + run))
                 {
                     q = StringEnd(q + run + 1, _t[q + run], run);
                     continue;
@@ -208,32 +203,8 @@ public sealed class CredentialPairRule
             return _t.Length;
         }
 
-        // The key whose value starts at q. Keys whose value starts earlier were inside a unit and are passed.
-        private Key? KeyAt(int q)
-        {
-            while (_next < _keys.Count && _keys[_next].End < q)
-            {
-                _next++;
-            }
-
-            return _next < _keys.Count && _keys[_next].End == q ? _keys[_next++] : null;
-        }
-
-        private bool OpensUnit(int q)
-        {
-            if (q >= _t.Length)
-            {
-                return false;
-            }
-
-            if (_t[q] is '[' or '{')
-            {
-                return true;
-            }
-
-            var run = BackslashRun(q);
-            return q + run < _t.Length && _t[q + run] is '"' or '\'';
-        }
+        private bool OpensUnit(int q) =>
+            q < _t.Length && (_t[q] is '[' or '{' || IsQuoteAt(q + BackslashRun(q)));
 
         private int UnitEnd(int q)
         {
@@ -246,18 +217,20 @@ public sealed class CredentialPairRule
             return StringEnd(q + run + 1, _t[q + run], run);
         }
 
-        // From just after an opening quote that followed `opening` backslashes. Unescaping a level turns a run of
-        // backslashes into half as many, and an odd one also escapes the quote after it, so a quote closes this
-        // string when the run before it, taken modulo 2(opening + 1), equals opening.
+        // From just after an opening quote that followed `opening` backslashes. For a double quote: unescaping a
+        // level turns a run of backslashes into half as many, and an odd one also escapes the quote after it, so a
+        // quote closes this string when the run before it, taken modulo 2(opening + 1), equals opening. A single
+        // quote closes only with no backslash before it.
         private int StringEnd(int q, char quote, int opening)
         {
             var modulus = 2L * (opening + 1);
             while (q < _t.Length)
             {
+                Tick();
                 var run = BackslashRun(q);
                 if (q + run < _t.Length && _t[q + run] == quote)
                 {
-                    if (run % modulus == opening)
+                    if (quote == '\'' ? run == 0 : run % modulus == opening)
                     {
                         return q + run + 1;
                     }
@@ -277,8 +250,9 @@ public sealed class CredentialPairRule
             var depth = 0;
             while (q < _t.Length)
             {
+                Tick();
                 var run = BackslashRun(q);
-                if (q + run < _t.Length && _t[q + run] is '"' or '\'')
+                if (IsQuoteAt(q + run))
                 {
                     q = StringEnd(q + run + 1, _t[q + run], run);
                     continue;
@@ -315,6 +289,16 @@ public sealed class CredentialPairRule
 
             return run;
         }
+
+        private void Tick()
+        {
+            if ((++_steps & 0xFFF) == 0 && clock.Elapsed > budget)
+            {
+                throw new RegexMatchTimeoutException();
+            }
+        }
+
+        private bool IsQuoteAt(int q) => q < _t.Length && _t[q] is '"' or '\'';
 
         private bool IsMaskAt(int q) =>
             q + Mask.Length <= _t.Length && string.CompareOrdinal(_t, q, Mask, 0, Mask.Length) == 0;

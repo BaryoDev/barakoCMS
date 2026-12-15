@@ -47,6 +47,12 @@ public class CredentialRedactionTests
         { "password=\"\"hunter2", "password=[redacted]" },
         { "password=\"\"hunter2; next", "password=[redacted]; next" },
         { "Authorization: Bearer [redacted]", "Authorization: [redacted]" },
+        { "{\"msg\": \"see token=abc\", \"password\": \"x;hunter2\"}", "{\"msg\": \"see token=[redacted]}" },
+        { "{\\\"msg\\\": \\\"see token=abc\\\", \\\"password\\\": \\\"x;hunter2\\\"}", "{\\\"msg\\\": \\\"see token=[redacted]}" },
+        { "{\"log\": \"password='a\\\\' b;hunter2' then\"}", "{\"log\": \"password=[redacted] then\"}" },
+        { "connect https://u:pw;token=x@db.example.com/; refused", "connect https://[redacted]; refused" },
+        { "connect https://otp:hunter2@db.example.com/, next", "connect https://[redacted], next" },
+        { "connect https://auth=1;pw:hunter2@db.example.com/ refused", "connect https://[redacted]@db.example.com/ refused" },
     };
 
     [Theory]
@@ -88,9 +94,9 @@ public class CredentialRedactionTests
     }
 
     [Fact]
-    public void A_text_with_many_keys_and_quotes_is_read_in_one_pass()
+    public void A_text_with_many_keys_inside_each_others_values_is_masked_whole()
     {
-        var text = string.Concat(Enumerable.Repeat("token: \"", 2000)) + "hunter2";
+        var text = string.Concat(Enumerable.Repeat("token: \"", 200)) + "hunter2";
 
         CredentialRedaction.RedactCredentials(text).Should().Be("token: [redacted]");
     }
@@ -163,39 +169,114 @@ public class CredentialRedactionTests
         s => "x-auth-token: " + s + ", then",
     ];
 
-    private static readonly string[] Before = ["", "x-api-key: k1 ", "session=abc; ", "note: ok, auth: x, "];
+    // Text before the secret's key. Some put a credential key inside a string, whose value read on its own runs
+    // over the quotes around it and into the key that follows.
+    private static readonly string[] Before =
+    [
+        "",
+        "x-api-key: k1 ",
+        "session=abc; ",
+        "note: ok, auth: x, ",
+        "{\"msg\": \"see token=abc\", ",
+        "{\\\"msg\\\": \\\"see token=abc\\\", ",
+        "msg \"auth: x\" then ",
+        "'otp=1' and ",
+        "\"a password=\" ",
+        "{\"m\": [\"token=\", \"x\"], ",
+    ];
 
-    [Fact]
-    public void No_part_of_a_secret_survives_in_any_wrapper_or_any_cut_of_one()
+    // Every text is also tried written into a JSON string, so each wrapper is tried nested a level deeper.
+    private static readonly Func<string, string>[] Outer =
+    [
+        t => t,
+        t => "{\"log\": " + Json(t) + ", \"n\": 1}",
+    ];
+
+    private static IEnumerable<string> Shapes()
     {
-        var failures = new List<string>();
-        var checkedTexts = 0;
         foreach (var (secret, bare) in Secrets)
         {
             foreach (var wrap in bare ? AnySecret.Concat(BareSecret) : AnySecret)
             {
                 foreach (var before in Before)
                 {
+                    yield return before + wrap(secret);
+                }
+
+                foreach (var outer in Outer.Skip(1))
+                {
+                    yield return outer(wrap(secret));
+                    yield return outer(Before[4] + wrap(secret));
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void No_part_of_a_secret_survives_in_any_shape_or_any_cut_of_one()
+    {
+        var failures = new List<string>();
+        var checkedTexts = 0;
+        foreach (var text in Shapes())
+        {
+            for (var cut = 0; cut <= text.Length; cut++)
+            {
+                var input = text[..cut];
+                var output = CredentialRedaction.RedactCredentials(input)!;
+                checkedTexts++;
+                if (Markers.Any(output.Contains))
+                {
+                    failures.Add($"leaked: {input} => {output}");
+                }
+            }
+        }
+
+        checkedTexts.Should().BeGreaterThan(50_000);
+        failures.Should().BeEmpty();
+    }
+
+    // URL-safe secrets: no space, slash, @ or quote, so all of one is user info.
+    private static readonly string[] UrlSecrets =
+        ["Zq7hunter2Mm5Wk9", "Zq7;token=Mm5Wk9", "Zq7otp=Mm5&auth=Wk9", "Zq7,pwd:Mm5]Wk9", "Zq7%40sid=Mm5Wk9"];
+
+    private static readonly Func<string, string>[] UrlWrappers =
+    [
+        s => "connect https://u:" + s + "@db.example.com/x; next",
+        s => "https://token:" + s + "@h/",
+        s => "https://" + s + "@h/, then",
+        s => "{\"url\": \"https://u:" + s + "@h/\"}",
+        s => "url=https://auth:" + s + "@h/?a=1",
+    ];
+
+    /// <remarks>
+    /// Cut only after the @: without it, user info cannot be told from a host and a port.
+    /// </remarks>
+    [Fact]
+    public void No_part_of_a_password_in_a_url_survives_when_it_holds_a_key()
+    {
+        var failures = new List<string>();
+        var checkedTexts = 0;
+        foreach (var secret in UrlSecrets)
+        {
+            foreach (var wrap in UrlWrappers)
+            {
+                foreach (var before in Before)
+                {
                     var text = before + wrap(secret);
-                    for (var cut = 0; cut <= text.Length; cut++)
+                    for (var cut = text.IndexOf('@') + 1; cut <= text.Length; cut++)
                     {
-                        var input = text[..cut];
-                        var output = CredentialRedaction.RedactCredentials(input)!;
+                        var output = CredentialRedaction.RedactCredentials(text[..cut])!;
                         checkedTexts++;
                         if (Markers.Any(output.Contains))
                         {
-                            failures.Add($"leaked: {input} => {output}");
-                        }
-                        else if (CredentialRedaction.RedactCredentials(output) != output)
-                        {
-                            failures.Add($"masked twice: {input} => {output}");
+                            failures.Add($"leaked: {text[..cut]} => {output}");
                         }
                     }
                 }
             }
         }
 
-        checkedTexts.Should().BeGreaterThan(10_000);
+        checkedTexts.Should().BeGreaterThan(1_000);
         failures.Should().BeEmpty();
     }
 

@@ -41,13 +41,18 @@ public static class CredentialRedaction
         @"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*", Options, Timeout);
 
     private static readonly Regex AuthScheme = new(
-        @"\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}", Options, Timeout);
+        @"\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]{6,})", Options, Timeout);
 
+    // Read on the text as written, with the pairs: no quote or backslash, so it cannot cross a quoted value.
     private static readonly Regex UrlUserInfo = new(
+        @"://([^/\s:@""'\\]+(?::[^/\s@""'\\]*)?)@", Options, Timeout);
+
+    // The pattern the rules always used, quotes and backslashes allowed: read again after masking, and by
+    // ValueHoldsCredential.
+    private static readonly Regex LooseUrlUserInfo = new(
         @"(://)[^/\s:@]+(:[^/\s@]*)?@", Options, Timeout);
 
-    // The mask is one unit of a query value, so a value that is only the mask is left as it is and one that holds
-    // it goes whole.
+    // The mask is one unit of a query value, so a value that is only the mask is replaced by itself.
     private static readonly Regex QueryValue = new(
         @"([?&][^=&#\s""'<>]+=)((?:\[redacted\]|[^&#\s""'<>\]])*)", Options, Timeout);
 
@@ -127,7 +132,7 @@ public static class CredentialRedaction
         {
             return Jwt.IsMatch(value)
                 || AuthScheme.IsMatch(value)
-                || UrlUserInfo.IsMatch(value)
+                || LooseUrlUserInfo.IsMatch(value)
                 || CredentialPairs.HasKey(value)
                 || OpaqueRun.IsMatch(value);
         }
@@ -158,18 +163,32 @@ public static class CredentialRedaction
 
         try
         {
-            // Pairs first, on the text as it was written: a rule below that rewrote a quote or a backslash would
-            // change where a quoted value ends.
-            var s = pairs.Apply(text);
-            s = Jwt.Replace(s, Mask);
-            s = AuthScheme.Replace(s, m => $"{m.Groups[1].Value} {Mask}");
-            s = UrlUserInfo.Replace(s, m => $"{m.Groups[1].Value}{Mask}@");
-            return QueryValue.Replace(s, m => m.Groups[2].Value == Mask ? m.Value : m.Groups[1].Value + Mask);
+            // Every rule reads the text as it was written, and what each would mask is merged before anything is
+            // replaced: a rule that rewrote the text first could hide what another rule would have found.
+            var ranges = pairs.Ranges(text);
+            AddMatches(ranges, Jwt, text, 0);
+            AddMatches(ranges, AuthScheme, text, 2);
+            AddMatches(ranges, UrlUserInfo, text, 1);
+            AddMatches(ranges, QueryValue, text, 2);
+            var s = CredentialPairRule.MaskRanges(text, ranges);
+            return LooseUrlUserInfo.Replace(s, m => $"{m.Groups[1].Value}{Mask}@");
         }
         catch (RegexMatchTimeoutException)
         {
             // Text built to make a rule slow is not text worth keeping.
             return Mask;
+        }
+    }
+
+    private static void AddMatches(List<(int Start, int End)> ranges, Regex rule, string text, int group)
+    {
+        for (var m = rule.Match(text); m.Success; m = m.NextMatch())
+        {
+            var g = m.Groups[group];
+            if (g.Length > 0)
+            {
+                ranges.Add((g.Index, g.Index + g.Length));
+            }
         }
     }
 
