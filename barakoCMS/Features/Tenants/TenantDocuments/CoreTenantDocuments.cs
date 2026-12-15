@@ -103,9 +103,10 @@ internal static class CoreTenantDocuments
         catalog.TenantKeyed<PendingRegistration>(Core, slug => x => x.TenantSlug == slug);
 
         // The mail row with no tenant is the host's own default and is nobody's.
-        catalog.TenantKeyed<EmailSettings>(Core, slug => x => x.TenantSlug == slug);
-        catalog.TenantKeyed<TenantSettings>(Core, slug => x => x.TenantSlug == slug);
-        catalog.TenantKeyed<CdnPurgeSettings>(Core, slug => x => x.TenantSlug == slug);
+        // Each holds one row for a tenant, with an id derived from the slug, so an import takes that row and no other.
+        catalog.TenantKeyedWithDerivedId<EmailSettings>(Core, slug => x => x.TenantSlug == slug, slug => EmailSettings.IdForTenant(slug));
+        catalog.TenantKeyedWithDerivedId<TenantSettings>(Core, slug => x => x.TenantSlug == slug, slug => TenantSettings.IdForTenant(slug));
+        catalog.TenantKeyedWithDerivedId<CdnPurgeSettings>(Core, slug => x => x.TenantSlug == slug, slug => CdnPurgeSettings.IdForTenant(slug));
 
         // The key opens with the tenant, then the caller, then the client's own key.
         catalog.TenantKeyed<IdempotencyRecord>(Core, slug =>

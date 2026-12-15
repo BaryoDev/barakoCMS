@@ -31,6 +31,18 @@ internal static class CoreTenantImportPolicies
     /// <summary>The name of the import module's job document, which the core cannot name as a type.</summary>
     internal const string ImportJobSource = "BarakoCMS.Import.ImportJob";
 
+    /// <summary>The name of the Files module's record of a file, which the core cannot name as a type.</summary>
+    internal const string StoredFileSource = "BarakoCMS.Files.StoredFile";
+
+    /// <summary>The stored numbers of <c>ImportJobState</c> Completed, Failed and Stopped. A test pins them against the enum.</summary>
+    internal static readonly long[] ImportJobFinished = [2, 3, 4];
+
+    /// <summary>The stored numbers of <c>RunStatus</c> Succeeded, Failed, PartiallyFailed and Cancelled. A test pins them against the enum.</summary>
+    internal static readonly long[] WorkflowRunFinished = [2, 3, 4, 5];
+
+    /// <summary>The stored numbers of <c>FieldChangeState</c> Completed, Abandoned and CompletedWithSkips, which is every state but Running. A test pins them against the enum.</summary>
+    internal static readonly long[] FieldChangeFinished = [1, 2, 3];
+
     public static IReadOnlyDictionary<string, TenantImportPolicy> Decisions { get; } = Build();
 
     private static Dictionary<string, TenantImportPolicy> Build()
@@ -41,7 +53,11 @@ internal static class CoreTenantImportPolicies
         AddAccess(table);
         AddSettings(table);
         table[NumberCounterTable.Name] = TenantImportPolicy.Import();
-        table[ImportJobSource] = TenantImportPolicy.OnlyWhenFinished("a job that is still running describes work that is not running here");
+        table[ImportJobSource] = TenantImportPolicy.OnlyWhenFinished(
+            "a job that is still running describes work that is not running here", "State", ImportJobFinished);
+
+        // The file bytes are not in an archive yet, so a record of a file would point at nothing. Slice 3 makes it an Import.
+        table[StoredFileSource] = TenantImportPolicy.Skip(NotYet);
         return table;
     }
 
@@ -53,7 +69,8 @@ internal static class CoreTenantImportPolicies
         Add<Models.Content>(table);
         Add<ContentTypeDefinition>(table);
         Add<ContentTypeSourcingPolicy>(table);
-        Add<FieldChange>(table, TenantImportPolicy.OnlyWhenFinished("a running change blocks entry writes to its type and has no queue record here to finish it"));
+        Add<FieldChange>(table, TenantImportPolicy.OnlyWhenFinished(
+            "a running change blocks entry writes to its type and has no queue record here to finish it", nameof(FieldChange.State), FieldChangeFinished));
         Add<LocaleSettings>(table);
         Add<UrlRedirect>(table);
         Add<ExternalNumberUse>(table);
@@ -62,7 +79,11 @@ internal static class CoreTenantImportPolicies
         Add<BlockPreset>(table);
         Add<BlockSchema>(table);
         Add<ScreenDefinition>(table);
-        Add<CollectionSync>(table);
+        Add<CollectionSync>(table, TenantImportPolicy.Import((row, adjust) =>
+        {
+            var sync = (CollectionSync)row;
+            sync.Enabled = adjust.EnableWorkflows && sync.Enabled;
+        }));
         Add<QueryDefinition>(table);
         Add<RequestDefinition>(table);
         Add<TenantPackage>(table);
@@ -72,16 +93,41 @@ internal static class CoreTenantImportPolicies
 
     private static void AddAutomation(Dictionary<string, TenantImportPolicy> table)
     {
-        Add<WorkflowDefinition>(table);
-        Add<WorkflowRun>(table, TenantImportPolicy.OnlyWhenFinished("a run that is still going describes work that is not running here"));
+        Add<WorkflowDefinition>(table, TenantImportPolicy.Import((row, adjust) =>
+        {
+            // Due times count from the import, so the first tick does not run what the source missed.
+            var definition = (WorkflowDefinition)row;
+            definition.Enabled = adjust.EnableWorkflows && definition.Enabled;
+            definition.ScheduleArmedAt = adjust.Now.UtcDateTime;
+
+            // Who saved a definition is who its scheduled runs act as. An import is not a save by a person, so the runs act as nobody.
+            definition.LastSavedBy = null;
+            definition.LastSavedInTenant = null;
+        }));
+        // A retry of a finished run builds its steps' identity from RunAsUserId. The archive's user is not kept, and a run with no
+        // user reads as nobody, which judges no rights, so the run is marked Imported and the runner and the retry route refuse it.
+        Add<WorkflowRun>(table, TenantImportPolicy.OnlyWhenFinished(
+            "a run that is still going describes work that is not running here", nameof(WorkflowRun.Status), WorkflowRunFinished) with
+        {
+            Adjust = (row, _) =>
+            {
+                var run = (WorkflowRun)row;
+                run.Imported = true;
+                run.RunAsUserId = null;
+                run.RunAsContentTypes = null;
+            },
+        });
         Add<WorkflowExecutionLog>(table);
         Add<Connector>(table);
     }
 
     private static void AddAccess(Dictionary<string, TenantImportPolicy> table)
     {
-        Add<Role>(table);
-        Add<UserGroup>(table);
+        // A role that reaches past its handle, or a group that grants one, is refused: see TenantImportReachRules.
+        Add<Role>(table, TenantImportPolicy.Import((row, _) => TenantImportReachRules.CheckRole((Role)row)));
+        Add<UserGroup>(table, TenantImportPolicy.Import(
+            (_, _) => { },
+            (row, adjust, ct) => TenantImportReachRules.CheckGroupAsync((UserGroup)row, TenantImportReachRules.LoaderOf(adjust.Session), ct)));
         Add<Tenant>(table, TenantImportPolicy.Apply("the name and the branding of the tenant row"));
         Add<TenantDomain>(table, TenantImportPolicy.Skip("hostnames belong to DNS and are unique across tenants"));
         Add<ServicePrincipal>(table, TenantImportPolicy.Skip("the secret of a service principal is not in the archive and an import mints none"));
@@ -92,7 +138,9 @@ internal static class CoreTenantImportPolicies
 
     private static void AddSettings(Dictionary<string, TenantImportPolicy> table)
     {
-        Add<TenantSettings>(table);
+        // The values go through the rules of PUT /api/tenant-settings: see TenantImportSettingsRules.
+        Add<TenantSettings>(table, TenantImportPolicy.Import(
+            (row, adjust) => TenantImportSettingsRules.Check((TenantSettings)row, adjust.Catalogue, adjust.Warnings ?? new Dictionary<string, long>())));
         Add<EmailSettings>(table);
         Add<CdnPurgeSettings>(table);
         Add<AuditEvent>(table, TenantImportPolicy.Skip("the hash chain of the audit log cannot be replayed"));

@@ -70,6 +70,13 @@ public class WorkflowRun
     public Guid? RunAsUserId { get; set; }
 
     /// <summary>
+    /// True for a run a tenant import wrote from an archive. Such a run is a record of what happened elsewhere and is never
+    /// attempted again here: a null <see cref="RunAsUserId"/> reads as nobody, which judges no rights, so the identity the
+    /// run had cannot be dropped and the run still go on. Stored additively: a run written before this existed reads false.
+    /// </summary>
+    public bool Imported { get; set; }
+
+    /// <summary>
     /// The content types the workflow fired on when the run was queued, for a run that acts as a user.
     /// Null for every other run. The judge asked at each attempt reads these and not the stored
     /// definition, so a workflow that triggers on several types is judged for all of them and an edit

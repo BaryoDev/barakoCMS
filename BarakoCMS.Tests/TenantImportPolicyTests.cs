@@ -26,7 +26,6 @@ public class TenantImportPolicyTests
         "BarakoCMS.ExternalAuth.ExternalProviderSettings",
         "BarakoCMS.ExternalAuth.ExternalRoleMap",
         "BarakoCMS.Files.Storage.StorageSettings",
-        "BarakoCMS.Files.StoredFile",
         "BarakoCMS.Pages.PagesSettings",
     ];
 
