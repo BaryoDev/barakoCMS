@@ -42,6 +42,11 @@ COPY --from=publish /app/publish .
 EXPOSE 8080
 ENV ASPNETCORE_URLS=http://+:8080
 
+# 1 MB GC regions instead of the 4 MB default. Measured in CI with three starts each (#1660): resident
+# memory at rest fell 7.6 MB on arm64 and 3.4 MB on amd64. GCConserveMemory, TieredPGO off and
+# non-concurrent GC each moved it by about 1 MB or less, so they are not set.
+ENV DOTNET_GCRegionSize=0x100000
+
 # The commit this image was built from, served back on /health/build. Same reasoning as
 # Dockerfile.suite: .git is in .dockerignore, so it has to be passed in.
 ARG BARAKO_BUILD_SHA=""

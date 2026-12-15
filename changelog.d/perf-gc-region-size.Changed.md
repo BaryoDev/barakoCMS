@@ -1,0 +1,1 @@
+- **The API image uses 1 MB GC regions.** `DOTNET_GCRegionSize=0x100000` is set in both images. Measured in CI, resident memory at rest fell 7.6 MB on arm64 and 3.4 MB on amd64. The memory budget in `perf-budget.json` moves from 280 to 300 MB on both architectures, since features added since October brought memory at rest to about 272 and 281 MB with no leak.
