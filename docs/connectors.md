@@ -576,6 +576,23 @@ saved query from a workflow. The first row's fields become the step's outputs, s
   never serves a Query step's `outputs`, for any viewer, since they are entry values read as another
   user. The next step still reads them. Rows are not kept beyond the step.
 
+## In a config document
+
+Saved queries are the `queries` section of a config document, a tenant bundle and a solution package, keyed by slug. The
+body of a key is what `POST /api/queries` takes, less the slug, as parts or as `text`. The section needs
+`manage_queries` to read and to write, and runs after `permissionRules` and before `workflows` and `screens`, so a
+dashboard tile may name a query the same document creates.
+
+- Every query is checked by the code the save route uses, in the same words, and an aggregate is checked for the
+  person who applies the document. A caller that is not a signed-in person gets a refusal, so a seed file does not
+  apply the section.
+- An export writes the parts form, never `text`, and leaves the section out when the tenant has no query.
+- A query the document leaves out is marked deleted, and a plan calls that destructive, so an apply needs
+  `allowDestructive`. It can be restored. A document with no `queries` section leaves every query alone, and an empty
+  section deletes them all.
+- A key whose slug is a deleted query replaces it, and the plan notes that.
+- A slug property inside a body is allowed only when it equals the key.
+
 ## Deleting a saved query
 
 `DELETE /api/queries/{slug}` marks the query deleted. It disappears from the list, from `GET` and
