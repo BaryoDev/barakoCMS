@@ -41,6 +41,8 @@ public class DiagnosticRedactorTests
             .Should().NotContain("09175550101", "a key inside escaped JSON counts too");
         DiagnosticRedactor.Redact("save failed mobilenumber: 09175550101", fields)
             .Should().NotContain("09175550101");
+        DiagnosticRedactor.Redact("save failed {\"MobileNumber\": [\"0917\", \"555;0101\"]} rejected", fields)
+            .Should().NotContain("0101", "an array goes whole").And.Contain("rejected");
     }
 
     [Theory]

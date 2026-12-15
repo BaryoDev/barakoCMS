@@ -227,7 +227,7 @@ tenant is the caller's own. A case cannot name another tenant, and a type of ano
 | The moment of a `schedule` event | 2000-01-01 to 2100-01-01 | 400 when the document is checked |
 | One saved query | 5 seconds | the case fails and says the query was refused |
 
-Every returned text has credentials and tokens masked and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. A `bodyContains` of a `published` item and a field of `data` in a `created` item are matched against the same masked text cut at 2000 characters, so a fragment past the 2000th character is not found. Nothing a case produced is written
+Every returned text has credentials and tokens masked (email addresses and long ids are left, since they came from your own document) and is cut at 2000 characters, and a line in `errors`, a step's error or a request field at 500. A `bodyContains` of a `published` item and a field of `data` in a `created` item are matched against the same masked text cut at 2000 characters, so a fragment past the 2000th character is not found. Nothing a case produced is written
 to a log: a case that throws is reported with the name of the exception and nothing else.
 
 ## Metrics
