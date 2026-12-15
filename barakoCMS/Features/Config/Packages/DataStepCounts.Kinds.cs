@@ -12,8 +12,10 @@ internal static partial class DataStepCounts
     private const int BatchSize = 200;
 
     /// <summary>What the steps of one count read so far, against what they may read between them.</summary>
-    private sealed class Scan(ModuleDataStepKinds? kinds, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions)
+    private sealed class Scan(ModuleDataStepKinds? kinds, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions, Microsoft.Extensions.Logging.ILogger? logger)
     {
+        public Microsoft.Extensions.Logging.ILogger? Logger { get; } = logger;
+
         public ModuleDataStepKinds? Kinds { get; } = kinds;
 
         public IReadOnlyDictionary<string, ContentTypeDefinition>? Definitions { get; } = definitions;
@@ -138,7 +140,7 @@ internal static partial class DataStepCounts
                     return (changed, lost, $"Data step '{step.Id}': the steps ran past {DataStep.MaxRunSeconds} seconds while they were counted.");
                 }
 
-                var result = DataStepRewriter.Apply(step, definition, content.Data, scan.Kinds);
+                var result = DataStepRewriter.Apply(step, definition, content.Data, scan.Kinds, scan.Logger);
                 if (result.Error is not null)
                 {
                     return (changed, lost, result.Error.Replace(" Nothing was applied.", string.Empty, StringComparison.Ordinal));

@@ -115,6 +115,14 @@ public sealed class ModuleDataStepKindRegistrationTests
         public void ConfigureDataSteps(IModuleDataSteps steps) => add(steps);
     }
 
+    // The builder takes one module of a class once, so a test that needs a second module needs a second class.
+    private sealed class AddsOther(string name, Action<IModuleDataSteps> add) : IBarakoModule
+    {
+        public string Name { get; } = name;
+
+        public void ConfigureDataSteps(IModuleDataSteps steps) => add(steps);
+    }
+
     private static IServiceCollection Build(params IBarakoModule[] modules)
     {
         var services = new ServiceCollection();
@@ -141,7 +149,7 @@ public sealed class ModuleDataStepKindRegistrationTests
     public void The_host_gives_the_kinds_a_module_adds_to_the_one_set_the_package_plan_and_install_read()
     {
         var kind = new Quiet();
-        var services = Build(new Adds("Shop", s => s.AddKind("Shop.tidy", kind)), new Adds("Other", s => s.AddKind("Other.tidy", new Quiet())));
+        var services = Build(new Adds("Shop", s => s.AddKind("Shop.tidy", kind)), new AddsOther("Other", s => s.AddKind("Other.tidy", new Quiet())));
 
         var kinds = services.Where(d => d.ServiceType == typeof(ModuleDataStepKinds)).Should().ContainSingle().Subject.ImplementationInstance
             .Should().BeOfType<ModuleDataStepKinds>().Subject;

@@ -48,11 +48,12 @@ internal static partial class DataStepCounts
     /// </remarks>
     public static async Task<List<UpgradeDataStep>> CountAsync(
         IDocumentSession session, IEnumerable<DataStep> steps, CancellationToken ct,
-        ModuleDataStepKinds? kinds = null, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions = null)
+        ModuleDataStepKinds? kinds = null, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions = null,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         var counted = new List<UpgradeDataStep>();
         var totals = new Dictionary<string, int>(StringComparer.Ordinal);
-        var scan = new Scan(kinds, definitions);
+        var scan = new Scan(kinds, definitions, logger);
         foreach (var step in steps)
         {
             var type = ContentTypeName.Normalize(step.Type);

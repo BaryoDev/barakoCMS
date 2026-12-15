@@ -25,7 +25,7 @@ internal static class DataStepRewriter
     public static string? Declared(ContentTypeDefinition definition, string name) =>
         definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))?.Name;
 
-    public static StepRewrite Apply(DataStep step, ContentTypeDefinition definition, IReadOnlyDictionary<string, object> data, ModuleDataStepKinds? kinds)
+    public static StepRewrite Apply(DataStep step, ContentTypeDefinition definition, IReadOnlyDictionary<string, object> data, ModuleDataStepKinds? kinds, Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         string Name(string name) => Declared(definition, name) ?? name;
         switch (step.Kind)
@@ -48,7 +48,7 @@ internal static class DataStepRewriter
                 return new(converted, lost);
             default:
                 return kinds?.Find(step.Kind) is { } kind
-                    ? Module(DataStepKindCalls.Rewrite(step, kind, definition, data))
+                    ? Module(DataStepKindCalls.Rewrite(step, kind, definition, data, logger))
                     : new(null, Error: $"Data step '{step.Id}': no module on this server adds the data step kind '{DataStepReader.Clip(step.Kind)}'. Nothing was applied.");
         }
     }

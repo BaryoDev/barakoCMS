@@ -8,6 +8,7 @@ using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace barakoCMS.Features.Config.Packages;
 
@@ -85,7 +86,8 @@ internal static class DataStepRun
         }
 
         var kinds = scope.GetService<ModuleDataStepKinds>();
-        var counted = await DataStepCounts.CountAsync(session, steps, ct, kinds, live.GroupBy(t => ContentTypeName.Normalize(t.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal));
+        var logger = scope.GetService<ILoggerFactory>()?.CreateLogger("barakoCMS.Features.Config.Packages.DataStepRun");
+        var counted = await DataStepCounts.CountAsync(session, steps, ct, kinds, live.GroupBy(t => ContentTypeName.Normalize(t.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal), logger);
         if (Moved(planned, counted) is { Count: > 0 } moved)
         {
             return new DataStepOutcome(0, 0, moved);
@@ -110,7 +112,7 @@ internal static class DataStepRun
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
-            var (entries, error) = await RunStepAsync(session, writer, step, kinds, by, clock, budget, ct);
+            var (entries, error) = await RunStepAsync(session, writer, step, kinds, logger, by, clock, budget, ct);
             if (error is not null)
             {
                 return DataStepOutcome.Refused(error);
@@ -207,7 +209,7 @@ internal static class DataStepRun
     }
 
     private static async Task<(int Entries, string? Error)> RunStepAsync(
-        IDocumentSession session, ContentWriter writer, DataStep step, ModuleDataStepKinds? kinds, Guid by, Stopwatch clock, TimeSpan budget, CancellationToken ct)
+        IDocumentSession session, ContentWriter writer, DataStep step, ModuleDataStepKinds? kinds, ILogger? logger, Guid by, Stopwatch clock, TimeSpan budget, CancellationToken ct)
     {
         var (definition, refusal) = await DefinitionAsync(session, step, ct);
         if (refusal is not null)
@@ -240,7 +242,7 @@ internal static class DataStepRun
 
             foreach (var content in batch)
             {
-                var (@event, failure) = Rewrite(step, definition, kinds, content, by);
+                var (@event, failure) = Rewrite(step, definition, kinds, logger, content, by);
                 if (failure is not null)
                 {
                     return (written, failure);
@@ -304,9 +306,9 @@ internal static class DataStepRun
 
     /// <summary>The event that rewrites one entry for a step, null when the entry needs nothing, or why the step cannot go on.</summary>
     private static (ContentFieldChanged? Event, string? Failure) Rewrite(
-        DataStep step, ContentTypeDefinition definition, ModuleDataStepKinds? kinds, barakoCMS.Models.Content content, Guid by)
+        DataStep step, ContentTypeDefinition definition, ModuleDataStepKinds? kinds, ILogger? logger, barakoCMS.Models.Content content, Guid by)
     {
-        var result = DataStepRewriter.Apply(step, definition, content.Data, kinds);
+        var result = DataStepRewriter.Apply(step, definition, content.Data, kinds, logger);
         if (result.Error is not null)
         {
             return (null, result.Error);

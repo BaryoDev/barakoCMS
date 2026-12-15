@@ -154,8 +154,13 @@ internal static partial class DataStepRules
             ? [.. DataStepKindCalls.Problems(step, kind)]
             : [$"Data step '{step.Id}': no module on this server adds the data step kind '{DataStepReader.Clip(step.Kind)}'. Install the module that adds it, or take the step out."];
 
+    /// <summary>True when the incoming file holds the field and it is not Public, which the check of the file already refused, so the installed file is not named a second time for the step.</summary>
+    private static bool NotPublicInFile(DataStep step, string? name, Dictionary<string, ContentTypeDefinition?> incoming) =>
+        incoming.GetValueOrDefault(ContentTypeName.Normalize(step.Type))?.Fields.FieldNamed(name) is { } field && field.Sensitivity != SensitivityLevel.Public;
+
     /// <summary>What the installed file says about the fields a listed split or convert reads: they are not fields the server fills, and a split's source is Public text.</summary>
-    private static List<string> KindsAgainstInstalled(IEnumerable<DataStep> listed, Dictionary<string, ContentTypeDefinition?> types)
+    private static List<string> KindsAgainstInstalled(
+        IEnumerable<DataStep> listed, Dictionary<string, ContentTypeDefinition?> types, Dictionary<string, ContentTypeDefinition?> incoming)
     {
         var errors = new List<string>();
         foreach (var step in listed.Where(s => s.Kind is DataStepKinds.SplitField or DataStepKinds.Convert))
@@ -167,7 +172,7 @@ internal static partial class DataStepRules
 
             const string installed = "in the installed file";
             errors.AddRange(KindErrors(step, field, installed));
-            if (step.Kind == DataStepKinds.Convert)
+            if (step.Kind == DataStepKinds.Convert && !NotPublicInFile(step, step.Field, incoming))
             {
                 errors.AddRange(NotReadErrors(step, field, installed));
             }
@@ -190,7 +195,7 @@ internal static partial class DataStepRules
                 continue;
             }
 
-            errors.AddRange((step.Fields ?? []).Select(n => type.Fields.FieldNamed(n)).OfType<FieldDefinition>()
+            errors.AddRange((step.Fields ?? []).Where(n => !NotPublicInFile(step, n, incoming)).Select(n => type.Fields.FieldNamed(n)).OfType<FieldDefinition>()
                 .SelectMany(f => NotReadErrors(step, f, "in the installed file")));
         }
 

@@ -138,7 +138,7 @@ internal static partial class DataStepRules
             }
         }
 
-        errors.AddRange(KindsAgainstInstalled(listed, types));
+        errors.AddRange(KindsAgainstInstalled(listed, types, target));
         return errors;
     }
 

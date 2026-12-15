@@ -35,7 +35,8 @@ internal sealed partial class PackageUpgrade(
     ICallerCapabilities capabilities,
     IDocumentSession session,
     RequiredTests required,
-    ModuleDataStepKinds? kinds = null)
+    ModuleDataStepKinds? kinds = null,
+    Microsoft.Extensions.Logging.ILogger<PackageUpgrade>? logger = null)
 {
     /// <summary>The most notes an answer holds. Anything past it is counted in one last line.</summary>
     public const int MaxNotes = 50;
@@ -156,7 +157,7 @@ internal sealed partial class PackageUpgrade(
         }
 
         notes.AddRange(Notes(to, installed, run.Response, described));
-        var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct, kinds, await DataStepPlan.DefinitionsAsync(session, listing.Listed, effective, ct));
+        var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct, kinds, await DataStepPlan.DefinitionsAsync(session, listing.Listed, effective, ct), logger);
         notes.AddRange(DataStepPlan.CapNotes(steps));
         notes.AddRange(await LiveStepNotesAsync(listing.Listed, effective, caller, ct));
         return new Built(null, effective, described, run.Response, notes, kept, steps, listing.Errors.Count == 0 ? listing.Listed : []);

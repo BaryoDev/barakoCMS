@@ -3,6 +3,7 @@ using barakoCMS.Core.Validation;
 using barakoCMS.Features.Config.Test;
 using barakoCMS.Models;
 using barakoCMS.Modules;
+using Microsoft.Extensions.Logging;
 using Serilog;
 
 namespace barakoCMS.Features.Config.Packages;
@@ -47,9 +48,10 @@ internal static class DataStepKindCalls
     /// What the kind says one entry becomes. The kind is handed a copy of the entry's data and the names the type
     /// spells for the step's fields. What it answers is written only for those fields and only as a string, a number or
     /// a boolean that the field's type accepts, in 1000 characters at most. Anything else, or an exception, is an error
-    /// that names the step and holds no text of the module's and no value.
+    /// that names the step and holds no text of the module's and no value. The log line goes through the host's logger
+    /// when one is given, and through the static one when not.
     /// </summary>
-    public static ModuleRewrite Rewrite(DataStep step, IDataStepKind kind, ContentTypeDefinition definition, IReadOnlyDictionary<string, object> data)
+    public static ModuleRewrite Rewrite(DataStep step, IDataStepKind kind, ContentTypeDefinition definition, IReadOnlyDictionary<string, object> data, Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         var names = (step.Fields ?? []).Select(n => definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase))?.Name ?? n).ToList();
         IReadOnlyDictionary<string, object>? answer;
@@ -59,6 +61,12 @@ internal static class DataStepKindCalls
         }
         catch (Exception ex)
         {
+            if (logger is not null)
+            {
+                logger.LogWarning("A module's data step kind {Kind} threw {ExceptionType} while rewriting an entry", DataStepReader.Clip(step.Kind), ex.GetType().Name);
+                return new ModuleRewrite(null, Threw(step));
+            }
+
             Log.Warning("A module's data step kind {Kind} threw {ExceptionType} while rewriting an entry", DataStepReader.Clip(step.Kind), ex.GetType().Name);
             return new ModuleRewrite(null, Threw(step));
         }
