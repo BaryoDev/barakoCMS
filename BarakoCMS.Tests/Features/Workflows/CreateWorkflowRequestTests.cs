@@ -48,7 +48,7 @@ public class CreateWorkflowRequestTests
     /// store a schedule with an event the validator does not know. The last saver and the tenant it saved in
     /// are recorded from the caller, so a request cannot name somebody else as the user a scheduled run acts as.
     /// </summary>
-    private static readonly string[] ServerOwned = ["Id", "ScheduleArmedAt", "OwnerModule", "DateSchedule", "LastSavedBy", "LastSavedInTenant"];
+    private static readonly string[] ServerOwned = ["Id", "ScheduleArmedAt", "OwnerModule", "DateSchedule", "LastSavedBy", "LastSavedInTenant", "Imported"];
 
     private readonly IntegrationTestFixture _factory;
     private readonly WorkflowStopHarness _harness;
