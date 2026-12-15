@@ -4,8 +4,9 @@ namespace barakoCMS.Features.Config.Test;
 
 /// <summary>
 /// The one place text a case produced or asked for is made fit to return: credentials and tokens masked, long text
-/// cut. Email addresses are left, since the scratch tenant holds no entry of the real tenant, so an address in a captured
-/// message came from the caller's own document.
+/// cut. Email addresses and long ids (the opaque runs <see cref="CredentialRedaction.Redact"/> also masks) are left,
+/// since the scratch tenant holds no entry of the real tenant, so they came from the caller's own document, and a
+/// <c>bodyContains</c> or a created entry's field is matched against this text.
 /// </summary>
 internal static class ConfigTestText
 {

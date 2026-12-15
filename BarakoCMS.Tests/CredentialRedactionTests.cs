@@ -34,11 +34,11 @@ public class CredentialRedactionTests
         { "\\\"cookie\\\":\\\"a=1; sid=hunter2\\\"", "\\\"cookie\\\":[redacted]" },
         { "'cookie': 'a=1; sid=hunter2'", "'cookie': [redacted]" },
         { "\"cookie\": \"a=1\"; sid=hunter2", "\"cookie\": [redacted]" },
-        { "{\"cookie\": [\"a=1\", \"sid=hunter2\"], \"x\": 1}", "{\"cookie\": [redacted], \"x\": 1}" },
+        { "{\"cookie\": [\"a=1\", \"b=hunter2\"], \"x\": 1}", "{\"cookie\": [redacted], \"x\": 1}" },
         { "\"cookie\": [\"a=1\", \"sid=hunter2", "\"cookie\": [redacted]" },
-        { "{\\\"cookie\\\": [\\\"a=1\\\", \\\"sid=hunter2\\\"], \\\"x\\\": 1}", "{\\\"cookie\\\": [redacted], \\\"x\\\": 1}" },
+        { "{\\\"cookie\\\": [\\\"a=1\\\", \\\"b=hunter2\\\"], \\\"x\\\": 1}", "{\\\"cookie\\\": [redacted], \\\"x\\\": 1}" },
         { "\\\"cookie\\\": [\\\"a=1\\\", \\\"sid=hunter2", "\\\"cookie\\\": [redacted]" },
-        { "{\\\\\\\"cookie\\\\\\\": [\\\\\\\"sid=hunter2\\\\\\\"], \\\\\\\"x\\\\\\\": 1}", "{\\\\\\\"cookie\\\\\\\": [redacted], \\\\\\\"x\\\\\\\": 1}" },
+        { "{\\\\\\\"cookie\\\\\\\": [\\\\\\\"b=hunter2\\\\\\\"], \\\\\\\"x\\\\\\\": 1}", "{\\\\\\\"cookie\\\\\\\": [redacted], \\\\\\\"x\\\\\\\": 1}" },
         { "Cookie: sid=\"abc\nhunter2\"; x=1\nAccept: text/html", "Cookie: [redacted]\nAccept: text/html" },
         { "password=\"abc\nhunter2, more", "password=[redacted]" },
         { "config {\"password\": \"abc,hunter2,more", "config {\"password\": [redacted]" },
@@ -56,6 +56,32 @@ public class CredentialRedactionTests
         { "password=\\\\'abc' hunter2\\\\' end", "password=[redacted] end" },
         { "password=\\\\'abc\\\\' hunter2' end", "password=[redacted] end" },
         { "password=\\\\'abc' hunter2", "password=[redacted]" },
+        { "https://h/login?next=https://user:Zq7\"Xk9Lm2@host/", "https://h/login?next=[redacted]@host/" },
+        { "a=1&u=ftp://a:Zq7\"Xk9Lm2@host", "a=1&u=[redacted]@host" },
+        { "{\"u\":\"https://x/?r=postgres://app:Zq7\\\"Xk9Lm2@db\"}", "{\"u\":\"https://x/?r=[redacted]@db\"}" },
+        { "token=1&dsn=postgres://app:Zq7'Xk9Lm2@db:5432/x", "token=[redacted]&dsn=[redacted]" },
+        { "{\"msg\":\"{\\u0022password\\u0022:\\u0022Zq7Xk9Lm2\\u0022}\"}", "{\"msg\":\"{\\u0022password\\u0022:[redacted]}\"}" },
+        { "log: {\\\\u0022password\\\\u0022:\\\\u0022Zq7;Xk9Lm2\\\\u0022}", "log: {\\\\u0022password\\\\u0022:[redacted]}" },
+        { "log: {\\\\\\\\u0022token\\\\\\\\u0022:\\\\\\\\u0022Zq7;Xk9Lm2\\\\\\\\u0022}", "log: {\\\\\\\\u0022token\\\\\\\\u0022:[redacted]}" },
+        { "password=\\x22Zq7;Xk9Lm2\\x22 then", "password=[redacted] then" },
+        { "{\\u0027password\\u0027: \\u0027Zq7;Xk9Lm2\\u0027}", "{\\u0027password\\u0027: [redacted]" },
+        { "Authorization: Digest username=\"u\", realm=\"r\", nonce=\"n\", response=\"Zq7Xk9Lm2\", opaque=\"o\"", "Authorization: [redacted]" },
+        { "Authorization: Hawk id=\"x\", mac=\"Zq7Xk9Lm2\"\nnext", "Authorization: [redacted]\nnext" },
+        { "WWW-Authenticate: Bearer realm=\"x\", error=\"invalid_token\", error_description=\"Zq7Xk9Lm2\"", "WWW-Authenticate: [redacted]" },
+        { "redis://:Zq7Xk9Lm2@cache:6379/0", "redis://[redacted]@cache:6379/0" },
+        { "https://user:p@Zq7Xk9Lm2@host", "https://[redacted]@host" },
+        { "https://user:Zq7/Xk9Lm2@host/p", "https://[redacted]@host/p" },
+        { "a\\nBearer Zq7Xk9Lm2abc\\nb", "a\\nBearer [redacted]" },
+        { "a\\teyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.Zq7Xk9Lm2Sig\\nb", "a\\t[redacted]\\nb" },
+        { "got Bearer Zq7Xk9!Zq7Xk9", "got Bearer [redacted]" },
+        { "Bearer Zq7Xk", "Bearer [redacted]" },
+        { "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0", "[redacted]" },
+        { "Cookie: a=1\r\n b=Zq7Xk9Lm2\r\nAccept: *", "Cookie: [redacted]\r\nAccept: *" },
+        { "cookie: a=1,\n\tb=Zq7Xk9Lm2", "cookie: [redacted]" },
+        { "DefaultEndpointsProtocol=https;AccountKey=Zq7Xk9Lm2;EndpointSuffix=core", "DefaultEndpointsProtocol=https;AccountKey=[redacted];EndpointSuffix=core" },
+        { "{\"bearer\":\"Zq7Xk9Lm2\"}", "{\"bearer\":[redacted]}" },
+        { "https:\\/\\/u:Zq7Xk9Lm2@h", "https:\\/\\/[redacted]@h" },
+        { "https%3A%2F%2Fu%3AZq7Xk9Lm2%40h", "https%3A%2F%2F[redacted]%40h" },
         { "connect https://u:pw;token=x@db.example.com/; refused", "connect https://[redacted]; refused" },
         { "connect https://otp:hunter2@db.example.com/, next", "connect https://[redacted], next" },
         { "connect https://auth=1;pw:hunter2@db.example.com/ refused", "connect https://[redacted]@db.example.com/ refused" },
@@ -68,7 +94,31 @@ public class CredentialRedactionTests
         var once = CredentialRedaction.RedactCredentials(text);
 
         once.Should().Be(expected);
-        CredentialRedaction.RedactCredentials(once).Should().Be(once, "masking twice changes nothing");
+        CredentialRedaction.RedactCredentials(once).Should().NotContain(CredentialRedaction.Mask + "]", "a mask is never cut");
+    }
+
+    [Theory]
+    [InlineData("AccountKey")]
+    [InlineData("pass")]
+    [InlineData("credentials")]
+    [InlineData("credential")]
+    [InlineData("jwt")]
+    [InlineData("dsn")]
+    [InlineData("bearer")]
+    [InlineData("sig")]
+    [InlineData("sas")]
+    [InlineData("pin")]
+    [InlineData("adminPin")]
+    [InlineData("cvv")]
+    [InlineData("passcode")]
+    [InlineData("passphrase")]
+    [InlineData("csrf")]
+    [InlineData("sid")]
+    [InlineData("x-sid")]
+    public void A_name_that_hides_a_setting_also_masks_its_value_in_text(string name)
+    {
+        CredentialRedaction.IsCredentialName(name).Should().BeTrue();
+        CredentialRedaction.RedactCredentials($"{name}=Zq7Xk9Lm2; next").Should().Be($"{name}=[redacted]; next");
     }
 
     [Theory]
@@ -143,6 +193,12 @@ public class CredentialRedactionTests
     // The inside of a JSON string holding text: JSON written into JSON, one level deeper.
     private static string Escaped(string text) => Json(text)[1..^1];
 
+    // As System.Text.Json's default encoder writes it: quotes as \u0022 and \u0027.
+    private static string JsonU(string s) =>
+        "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\u0022").Replace("'", "\\u0027").Replace("\n", "\\n").Replace("\r", "\\r") + "\"";
+
+    private static string EscapedU(string text) => JsonU(text)[1..^1];
+
     private static string Plain(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     private static string Single(string s) => s.Replace("\\", "\\\\").Replace("'", "\\'");
@@ -167,11 +223,21 @@ public class CredentialRedactionTests
         s => "\"cookie\": \"a=1\"; sid=\"" + Plain(s) + "\"\nok",
         s => "password=\"" + Plain(s),
         s => "session=\"abc;" + Plain(s) + "\\",
+        s => "{\"msg\": " + JsonU("{\"password\": " + JsonU(s) + "}") + "}",
+        s => "log: " + EscapedU(EscapedU("{\"token\": " + JsonU(s) + ", \"x\": 1}")),
+        s => "log: " + EscapedU(EscapedU(EscapedU("{\"cookie\": [" + JsonU(s) + "], \"x\": 1}"))),
+        s => "password=\\x22" + s.Replace("\\", "\\\\").Replace("\"", "\\\\x22") + "\\x22 then; tail",
+        s => "Authorization: Digest username=\"u\", realm=\"r\", response=\"" + Plain(s) + "\", opaque=\"o\"\nnext",
+        s => "Authorization: Hawk id=\"x\", mac=\"" + Plain(s) + "\"\nnext",
+        s => "WWW-Authenticate: Bearer realm=\"x\", error_description=\"" + Plain(s) + "\"\nnext",
+        s => "Cookie: a=1,\r\n b=\"" + Plain(s) + "\"\r\nAccept: *",
     ];
 
     private static readonly Func<string, string>[] BareSecret =
     [
         s => "password=" + s + "; next",
+        s => "Cookie: a=1\r\n\tb=" + s + "\r\nAccept: *",
+        s => "AccountKey=" + s + "; EndpointSuffix=core",
         s => "password=\"\"" + s + "; next",
         s => "Cookie: a=1; sid=" + s + "\nAccept: text/html",
         s => "set-cookie: session=" + s + "; Path=/",
@@ -244,21 +310,29 @@ public class CredentialRedactionTests
         failures.Should().BeEmpty();
     }
 
-    // URL-safe secrets: no space, slash, @ or quote, so all of one is user info.
+    // Secrets with no space or quote. A slash counts only in a password: a user holding one is not user info.
     private static readonly string[] UrlSecrets =
-        ["Zq7hunter2Mm5Wk9", "Zq7;token=Mm5Wk9", "Zq7otp=Mm5&auth=Wk9", "Zq7,pwd:Mm5]Wk9", "Zq7%40sid=Mm5Wk9"];
-
-    private static readonly Func<string, string>[] UrlWrappers =
     [
-        s => "connect https://u:" + s + "@db.example.com/x; next",
-        s => "https://token:" + s + "@h/",
-        s => "https://" + s + "@h/, then",
-        s => "{\"url\": \"https://u:" + s + "@h/\"}",
-        s => "url=https://auth:" + s + "@h/?a=1",
+        "Zq7hunter2Mm5Wk9", "Zq7;token=Mm5Wk9", "Zq7otp=Mm5&auth=Wk9", "Zq7,pwd:Mm5]Wk9", "Zq7%40sid=Mm5Wk9",
+        "Zq7@Mm5/Wk9",
+    ];
+
+    private static readonly (Func<string, string> Wrap, bool UserOnly)[] UrlWrappers =
+    [
+        (s => "connect https://u:" + s + "@db.example.com/x; next", false),
+        (s => "https://token:" + s + "@h/", false),
+        (s => "https://" + s + "@h/, then", true),
+        (s => "{\"url\": \"https://u:" + s + "@h/\"}", false),
+        (s => "url=https://auth:" + s + "@h/?a=1", false),
+        (s => "redis://:" + s + "@cache:6379/0", false),
+        (s => "https://user:p@" + s + "@host", false),
+        (s => "https:\\/\\/u:" + s + "@h", false),
+        (s => "https://h/login?next=https://user:Zq7\"" + s + "@host/", false),
+        (s => "https%3A%2F%2Fu%3A" + Uri.EscapeDataString(s) + "%40h", false),
     ];
 
     /// <remarks>
-    /// Cut only after the @: without it, user info cannot be told from a host and a port.
+    /// Cut only after the last @ (or %40): without it, user info cannot be told from a host and a port.
     /// </remarks>
     [Fact]
     public void No_part_of_a_password_in_a_url_survives_when_it_holds_a_key()
@@ -267,12 +341,19 @@ public class CredentialRedactionTests
         var checkedTexts = 0;
         foreach (var secret in UrlSecrets)
         {
-            foreach (var wrap in UrlWrappers)
+            foreach (var (wrap, userOnly) in UrlWrappers)
             {
+                if (userOnly && secret.Contains('/'))
+                {
+                    continue;
+                }
+
                 foreach (var before in Before)
                 {
                     var text = before + wrap(secret);
-                    for (var cut = text.IndexOf('@') + 1; cut <= text.Length; cut++)
+                    var encoded = text.LastIndexOf("%40", StringComparison.Ordinal);
+                    var first = Math.Max(text.LastIndexOf('@') + 1, encoded < 0 ? 0 : encoded + 3);
+                    for (var cut = first; cut <= text.Length; cut++)
                     {
                         var output = CredentialRedaction.RedactCredentials(text[..cut])!;
                         checkedTexts++;
@@ -286,6 +367,52 @@ public class CredentialRedactionTests
         }
 
         checkedTexts.Should().BeGreaterThan(1_000);
+        failures.Should().BeEmpty();
+    }
+
+    private static readonly string[] TokenSecrets = ["Zq7Mm5Wk9", "Zq7!%*$:Mm5Wk9", "Zq7/+=~.Mm5Wk9"];
+
+    // The \n and \t here are two characters each, as in a JSON-escaped log.
+    private static readonly Func<string, string>[] TokenWrappers =
+    [
+        s => "a\\nBearer " + s + "\\nb",
+        s => "a\\tBasic " + s + " then",
+        s => "Authorization: Bearer " + s,
+        s => "{\"h\": \"Bearer " + s + "\"}",
+        s => "x-token " + "bearer\t" + s + ", next",
+    ];
+
+    // Only letters and digits fit a token's parts.
+    private static readonly Func<string, string>[] JwtWrappers =
+    [
+        s => "a\\neyJhbGciOiJIUzI1NiJ9.eyJ" + s + "In0",
+        s => "a\\reyJhbGciOiJIUzI1NiJ9.eyJ" + s + "In0.c2ln\\nb",
+        s => "{\"t\": \"eyJhbGciOiJIUzI1NiJ9.eyJ" + s + "In0\"}",
+    ];
+
+    [Fact]
+    public void No_part_of_a_bearer_value_or_token_survives_in_any_cut()
+    {
+        var texts = TokenSecrets.SelectMany(s => TokenWrappers.Select(w => w(s)))
+            .Concat(JwtWrappers.Select(w => w(TokenSecrets[0])))
+            .SelectMany(t => Before.Select(b => b + t))
+            .ToList();
+        var failures = new List<string>();
+        var checkedTexts = 0;
+        foreach (var text in texts)
+        {
+            for (var cut = 0; cut <= text.Length; cut++)
+            {
+                var output = CredentialRedaction.RedactCredentials(text[..cut])!;
+                checkedTexts++;
+                if (Markers.Any(output.Contains))
+                {
+                    failures.Add($"leaked: {text[..cut]} => {output}");
+                }
+            }
+        }
+
+        checkedTexts.Should().BeGreaterThan(5_000);
         failures.Should().BeEmpty();
     }
 

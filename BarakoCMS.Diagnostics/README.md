@@ -78,8 +78,10 @@ through one set of rules on the server:
 
 - JSON web tokens, and the value after `Bearer` or `Basic`
 - every query string value, and the user and password in a URL
-- the value after a key named like a credential: password, secret, token, api key, access key,
-  private key, auth, session, cookie, signature, otp
+- the value after a key named like a credential, from the same word list that hides a module
+  setting by name: password, pass, secret, token, key, auth, session, sid, cookie, signature,
+  otp, jwt, dsn, credential and more. A cookie or authorization header goes to the end of its
+  line, folded lines included
 - the value after the name of a content field marked Sensitive or Hidden, written as
   `Name: value`, `Name=value`, `"Name": "value"` or escaped as `\"Name\":\"value\"`. A quoted
   string or an array goes whole, escapes included, and to the end of the text when it is never
