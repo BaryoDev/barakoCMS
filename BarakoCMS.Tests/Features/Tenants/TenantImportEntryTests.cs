@@ -869,6 +869,133 @@ public class TenantImportEntryTests : IAsyncLifetime
         (await TickAsync(s.Handle)).Should().BeGreaterThan(0, "and on its clock");
     }
 
+    private HttpClient AdminOf(Scenario s)
+    {
+        var client = Host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", _fixture.CreateToken(["SuperAdmin"], s.UserId.ToString(), new Dictionary<string, string> { ["tenant"] = s.Handle }));
+        client.DefaultRequestHeaders.Add("X-Tenant", s.Handle);
+        return client;
+    }
+
+    [Fact]
+    public async Task An_imported_workflow_on_a_date_schedule_queues_no_run_from_a_sweep_until_a_person_saves_it()
+    {
+        var entry = Entry(Type, new() { ["v"] = "x", ["when"] = DateTime.UtcNow.AddMinutes(-5).ToString("O") });
+        var dated = new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(), Name = "dated", TriggerContentType = Type, TriggerContentTypes = [Type],
+            TriggerEvent = ScheduleOffset.EventOf("dated"), TriggerEvents = [ScheduleOffset.EventOf("dated")], Enabled = true, Actions = [Mail()],
+            DateSchedule = new ScheduleTrigger { ContentType = Type, DateField = "when", Offset = "0m" },
+        };
+        var s = await NewAsync([entry], enableWorkflows: true, workflows: [dated]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+
+        async Task<int> SweepAsync()
+        {
+            await using var session = Store.LightweightSession(s.Handle);
+            var queue = ActivatorUtilities.CreateInstance<WorkflowRunQueue>(Host.Services, session);
+            return await ScheduleSweep.RunAsync(session, queue, DateTime.UtcNow, Ct);
+        }
+
+        (await SweepAsync()).Should().Be(0);
+        (await RunsAsync(s.Handle)).Should().Be(0, "nothing was written");
+
+        await ClearMarksAsync(s.Handle);
+        (await SweepAsync()).Should().Be(1, "so the zero above is the mark and not a date that is not due");
+    }
+
+    [Fact]
+    public async Task A_manual_start_of_an_imported_workflow_is_409_with_the_fixed_sentence_and_writes_no_run()
+    {
+        var onCreated = OnCreated();
+        var entry = Entry();
+        var s = await NewAsync([entry], enableWorkflows: true, workflows: [onCreated]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        var client = AdminOf(s);
+
+        var refused = await client.PostAsJsonAsync($"/api/workflows/{onCreated.Id}/run", new { EntryId = entry.Id }, Ct);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain(ScheduledRunIdentity.ImportedWorkflowRefusal);
+        (await RunsAsync(s.Handle)).Should().Be(0);
+
+        await ClearMarksAsync(s.Handle);
+        var started = await client.PostAsJsonAsync($"/api/workflows/{onCreated.Id}/run", new { EntryId = entry.Id }, Ct);
+        started.StatusCode.Should().Be(HttpStatusCode.Accepted, await started.Content.ReadAsStringAsync(Ct));
+        (await RunsAsync(s.Handle)).Should().Be(1, "so the refusal above is the mark");
+    }
+
+    [Fact]
+    public async Task A_retry_of_a_run_of_an_imported_workflow_is_409_with_the_fixed_sentence_and_changes_nothing()
+    {
+        var onCreated = OnCreated();
+        var entry = Entry();
+        var s = await NewAsync([entry], enableWorkflows: true, workflows: [onCreated]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        var run = WorkflowRunQueue.NewRun(onCreated, entry.Id, Type, WorkflowEvents.Created, eventSequence: 0);
+        run.Status = RunStatus.Failed;
+        run.Actions[0].Status = AttemptStatus.Failed;
+        await using (var write = Store.LightweightSession(s.Handle))
+        {
+            write.Insert(run);
+            await write.SaveChangesAsync(Ct);
+        }
+
+        var client = AdminOf(s);
+        var refused = await client.PostAsync($"/api/workflow-runs/{run.Id}/actions/0/retry", null, Ct);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.Conflict, await refused.Content.ReadAsStringAsync(Ct));
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain(ScheduledRunIdentity.ImportedWorkflowRefusal);
+        await using (var read = Store.QuerySession(s.Handle))
+        {
+            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Status.Should().Be(AttemptStatus.Failed, "the attempt was not queued again");
+        }
+
+        await ClearMarksAsync(s.Handle);
+        var retried = await client.PostAsync($"/api/workflow-runs/{run.Id}/actions/0/retry", null, Ct);
+        retried.StatusCode.Should().Be(HttpStatusCode.OK, await retried.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_fan_out_step_that_names_an_imported_workflow_stages_no_run_and_fails_with_the_fixed_sentence()
+    {
+        var target = OnCreated();
+        var parent = new WorkflowDefinition
+        {
+            Id = Guid.NewGuid(), Name = "parent", TriggerContentType = Type, TriggerContentTypes = [Type],
+            TriggerEvent = WorkflowEvents.Manual, TriggerEvents = [WorkflowEvents.Manual], Enabled = true,
+            Actions = [new WorkflowAction { Type = ForEachTargets.Type, Parameters = new() { ["Query"] = "none", ["Workflow"] = target.Name } }],
+        };
+        var entry = Entry();
+        var s = await NewAsync([entry], enableWorkflows: true, workflows: [target]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+
+        // The parent is saved here, by a person, so it is not the one the runner holds back: the guard under test is the target's.
+        var run = WorkflowRunQueue.NewRun(parent, entry.Id, Type, WorkflowEvents.Manual, eventSequence: 0);
+        await using (var write = Store.LightweightSession(s.Handle))
+        {
+            write.Store(parent);
+            write.Insert(run);
+            await write.SaveChangesAsync(Ct);
+        }
+
+        for (var pass = 0; pass < 5; pass++)
+        {
+            await ActivatorUtilities.CreateInstance<WorkflowRunner>(Host.Services).RunOnceAsync(Ct);
+            await using var read = Store.QuerySession(s.Handle);
+            var stored = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+            if (stored.Actions[0].Status == AttemptStatus.Failed)
+            {
+                stored.Actions[0].Error.Should().Contain($"The workflow '{target.Name}': {ScheduledRunIdentity.ImportedWorkflowRefusal}");
+                (await read.Query<WorkflowRun>().CountAsync(Ct)).Should().Be(1, "only the parent's run is there, no run was staged for the target");
+                return;
+            }
+        }
+
+        Assert.Fail("the run was never attempted");
+    }
+
     [Fact]
     public async Task A_run_of_an_imported_workflow_that_was_queued_anyway_is_refused_by_the_runner_with_a_fixed_sentence()
     {
