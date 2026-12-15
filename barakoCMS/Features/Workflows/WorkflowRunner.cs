@@ -1775,6 +1775,12 @@ internal sealed partial class WorkflowRunner(
             return;
         }
 
+        ApplyEnded(attempt, outcome);
+    }
+
+    /// <summary>The attempt as it stands once its step ended: succeeded, failed for good, skipped or unknown. A step that ended keeps the wait it ended with.</summary>
+    private static void ApplyEnded(WorkflowActionAttempt attempt, Outcome outcome)
+    {
         attempt.Status = outcome.Status;
         attempt.SkippedInTest = outcome.SkippedInTest;
         attempt.Outputs = outcome.Status == AttemptStatus.Succeeded ? outcome.Outputs : null;
