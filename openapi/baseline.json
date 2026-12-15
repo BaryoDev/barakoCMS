@@ -3598,9 +3598,17 @@
             "type": "integer"
           },
           "field": {
-            "description": "The field a default is set on.",
+            "description": "The field a default is set on, a split reads, or a convert converts.",
             "nullable": true,
             "type": "string"
+          },
+          "fields": {
+            "description": "The two fields a split writes, first then second, or the fields a step of a module's kind may write.",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "from": {
             "description": "The field a rename takes values from.",
@@ -3611,11 +3619,11 @@
             "type": "string"
           },
           "kind": {
-            "description": "renameField or setDefault.",
+            "description": "renameField, setDefault, splitField, convert, or a kind a module adds, written as Module.kind.",
             "type": "string"
           },
           "skipped": {
-            "description": "For a rename, how many of those already hold a value under the new name, which stays, and the old value is dropped. Always 0 for a default.",
+            "description": "For a rename, how many of those already hold a value under the new name, which stays, and the old value is dropped.\nFor a split, how many of those already hold a value in one of the two fields, which keeps it. For a convert, how many\nentries hold a value that does not become a value of the new type, and an install is refused while there is one.\nAlways 0 for a default and for a step of a module's kind.",
             "format": "int32",
             "type": "integer"
           },

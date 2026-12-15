@@ -280,12 +280,21 @@ public static class ServiceCollectionExtensions
         var tileSourceRegistry = new barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry();
         var configTestRegistry = new barakoCMS.Features.Config.Test.ModuleConfigTestRegistry();
         services.AddSingleton(configTestRegistry.Kinds);
+        var dataStepRegistry = AddDataStepKinds(services);
         foreach (var module in modules)
         {
-            RegisterModule(services, configuration, module, actionRegistry, waitRegistry, tileSourceRegistry, configTestRegistry);
+            RegisterModule(services, configuration, module, actionRegistry, waitRegistry, tileSourceRegistry, configTestRegistry, dataStepRegistry);
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
+    }
+
+    /// <summary>The one set of data step kinds modules add, which the package plan and install read.</summary>
+    private static barakoCMS.Features.Config.Packages.ModuleDataStepRegistry AddDataStepKinds(IServiceCollection services)
+    {
+        var registry = new barakoCMS.Features.Config.Packages.ModuleDataStepRegistry();
+        services.AddSingleton(registry.Kinds);
+        return registry;
     }
 
     /// <summary>One module's services, then the workflow actions it adds under its own name.</summary>
@@ -296,7 +305,8 @@ public static class ServiceCollectionExtensions
         barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry,
         barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry waitRegistry,
         barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry tileSourceRegistry,
-        barakoCMS.Features.Config.Test.ModuleConfigTestRegistry configTestRegistry)
+        barakoCMS.Features.Config.Test.ModuleConfigTestRegistry configTestRegistry,
+        barakoCMS.Features.Config.Packages.ModuleDataStepRegistry dataStepRegistry)
     {
         // Keep the instance discoverable at runtime (used by the seed runner).
         services.AddSingleton<IBarakoModule>(module);
@@ -307,6 +317,7 @@ public static class ServiceCollectionExtensions
         AddWorkflowWaits(module, waitRegistry.For(services, module));
         AddScreenTileSources(module, tileSourceRegistry.For(services, module));
         module.ConfigureConfigTests(configTestRegistry.For(module));
+        module.ConfigureDataSteps(dataStepRegistry.For(module));
     }
 
     private static void AddScreenTileSources(IBarakoModule module, IModuleScreenTileSources sources)

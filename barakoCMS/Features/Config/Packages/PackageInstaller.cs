@@ -38,7 +38,8 @@ internal sealed class PackageInstaller(
     TenantContext tenant,
     ModuleCatalogue catalogue,
     PackageUpgrade upgrade,
-    RequiredTests required)
+    RequiredTests required,
+    ModuleDataStepKinds? kinds = null)
 {
     /// <summary>The most a solution package is, as canonical JSON. The request body cap is larger.</summary>
     public const int MaxBytes = 2 * 1024 * 1024;
@@ -257,7 +258,7 @@ internal sealed class PackageInstaller(
         };
 
         // The same file again was accepted once, and an upgrade checks the steps it lists once it has the installed file.
-        if (identity.State is not (PackageStates.Same or PackageStates.OtherVersion) && DataStepRules.Check(manifest.DataSteps, parsed) is { Count: > 0 } stepErrors)
+        if (identity.State is not (PackageStates.Same or PackageStates.OtherVersion) && DataStepRules.Check(manifest.DataSteps, parsed, null, kinds) is { Count: > 0 } stepErrors)
         {
             return Prepared.Refused(Refuse(400, identity, [.. stepErrors]));
         }

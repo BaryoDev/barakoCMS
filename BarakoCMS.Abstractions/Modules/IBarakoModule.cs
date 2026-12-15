@@ -276,6 +276,17 @@ public interface IBarakoModule
     void ConfigureConfigTests(IModuleConfigTests tests) { }
 
     /// <summary>
+    /// Add kinds of data step for solution packages. Optional. Each key starts with this module's
+    /// <see cref="Name"/> and a dot, for example <c>Shop.normalizePhone</c>.
+    /// </summary>
+    /// <remarks>
+    /// Called once, when the host adds modules at startup. A key outside the prefix, one core owns or one already
+    /// added stops the host with an error naming this module and the key. A kind runs only in the upgrade's own
+    /// transaction, and is handed no service. See <see cref="IDataStepKind"/>.
+    /// </remarks>
+    void ConfigureDataSteps(IModuleDataSteps steps) { }
+
+    /// <summary>
     /// Add data sources for dashboard tiles. Optional. Each name starts with this module's
     /// <see cref="Name"/> and a dot, for example <c>Shop.revenue</c>.
     /// </summary>

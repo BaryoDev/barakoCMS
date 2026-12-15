@@ -75,7 +75,9 @@ kind is refused by name.
 ```json
 "dataSteps": [
   { "id": "rename-summary", "kind": "renameField", "type": "post", "from": "Excerpt", "to": "Summary" },
-  { "id": "default-status", "kind": "setDefault", "type": "post", "field": "Status", "value": "draft" }
+  { "id": "default-status", "kind": "setDefault", "type": "post", "field": "Status", "value": "draft" },
+  { "id": "split-author", "kind": "splitField", "type": "post", "field": "Author", "into": ["FirstName", "LastName"], "separator": " " },
+  { "id": "views-number", "kind": "convert", "type": "post", "field": "Views", "map": { "many": "1000" } }
 ]
 ```
 
@@ -83,6 +85,9 @@ kind is refused by name.
 | --- | --- | --- |
 | `renameField` | `type`, `from`, `to` | Moves the value held under `from` to `to` and drops `from`, as the field rename route does. A value already under `to` is kept, and the old one is dropped. |
 | `setDefault` | `type`, `field`, `value` | Sets `value` on the entries that hold no value, or null, under `field`. An empty string is a value. |
+| `splitField` | `type`, `field`, `into`, `separator` | Cuts the text under `field` at the first `separator`, writes the part before it to the first name of `into` and the rest to the second, and drops `field`. See [splitField](#splitfield). |
+| `convert` | `type`, `field`, `map` | Reads the value under `field` as text, looks it up in `map`, and writes it as a value of the type the file gives `field`. See [convert](#convert). |
+| `Module.kind` | `type`, `fields`, `with` | A kind a module on the server adds, such as `Shop.normalizePhone`. See [A module's kind](#a-modules-kind). |
 
 `id` is lowercase letters, digits and dashes, 2 to 64 characters, and unique in the file. A type is matched
 as `ContentTypeName.Normalize` matches it, and a field name ignoring case, as an entry's keys are.
@@ -116,6 +121,76 @@ not declare, for a rollup or lines that read the field, and only for a caller wh
 
 An error never holds a `value` or a stored entry value. A step is named by id, type and field only.
 
+### splitField
+
+`into` is a list of two field names, `separator` is a literal text of 1 to 20 characters, and nothing is read as a
+pattern: `.` is a dot, `\s+` is those three characters, and a space or a line break is a separator like any other.
+The names `field` and the two of `into` are three different fields, ignoring case.
+
+| Entry holds under `field` | Result |
+| --- | --- |
+| `Ada Lovelace` | `Ada` in the first field, `Lovelace` in the second. |
+| `Ada King Lovelace` | The cut is at the first separator only: `Ada`, and `King Lovelace` with its separator kept. |
+| `Madonna`, no separator | The whole text goes to the first field and the second is not written. |
+| ` Lovelace` or `Ada `, an empty side | An empty side is not written. The other is. |
+| A text that is only the separator | Neither is written and `field` is dropped. |
+| A target that already holds a value | It keeps the value, the other side is still written, and the old text is dropped. |
+| No value, null, an empty text, or anything that is not a text | The entry is left as it is. |
+
+A plan and an install refuse the file when `field` is still a field of the type in the file (a split moves, it
+does not copy, so take it out of the type), when a name of `into` is not a field of the type, or when a name of
+`into` is not a Public single value `string` or `text` field. The same limits as for a rename apply to all three
+names: none is a token, a computed field or a rollup, and none is named by a rule, a header or a rollup. In the
+plan, `entries` counts the entries that hold a non-empty text under `field`, and `skipped` counts those of them
+where a target already holds a value. In an upgrade the installed file must also hold `field` as Public text.
+
+### convert
+
+`map` is an object of at most 100 pairs, each side text of 1 to 200 characters, matched exactly and with case.
+It may be empty, which reads each value as it is. No value of the map is also a key, so running the step again
+maps nothing twice. The step reads each stored value as text, looks it up in `map`, and keeps the result when it is
+a value of the type the file gives `field`: a number for `int` or `decimal`, `true` or `false` for `bool`, one of the
+options for a `choice`, and so on for the types of the field change route (`string`, `text`, `markdown`, `int`,
+`decimal`, `bool`, `date`, `datetime`, `email`, `url`, `slug`, `choice`). The same conversion the field change route
+runs does the reading.
+
+A convert never drops a value. When an entry holds a value that does not become a value of the new type, the plan
+counts it in `skipped` and notes the step, and an install of that plan is refused with a 409 that names the step and no
+value. Add the value to `map` or correct the entries, then plan again. An entry whose value is already what the
+convert would write, an entry with no value and an entry with a null are not written. The type change itself (the
+field is `string` in the installed file and `int` in the new one) is the file's own change, and the install needs
+`allowDestructive` for it as for any retype. The file is refused when `field` is not a field of the type, holds a
+list, a token, a computed value or a rollup, is named by a rule, a header or a rollup, is not one of the types above,
+or has a map value that is not a value of its type. An upgrade also refuses a `field` that the installed file holds
+as a list or as a type a convert does not read.
+
+### A module's kind
+
+A module on the server can add kinds of data step under its own name (see "Data step kinds" in `MODULES.md`). A step
+of one is `{ "id", "kind": "Module.kind", "type", "fields", "with" }`: `fields` is 1 to 10 names of single value
+fields of the type, and `with` is an optional object of at most 4000 characters as compact JSON, for the kind's own
+values. Nothing else is a key. A file that names a kind no module on the server adds is refused with a 400 that
+names the step and the kind. The module checks the step when the file is planned, and its sentences come back with
+the step id, cleaned of credentials and at most 5 of them, each cut to 300 characters.
+
+The kind answers, for each entry, the values to write to the fields the step names, and nothing else. Core writes
+a value only for those fields, only a string, a number or a boolean the field's type accepts, in 1000 characters at
+most, through the same event a rename writes, in the upgrade's transaction. Any other answer fails the upgrade.
+When the module's code throws, the upgrade fails with a sentence core wrote, "the module's code ended with an error,
+and its text is not shown", and nothing is applied. The exception's text is not in the answer, the audit entry or
+the log, and the log names the exception type only.
+
+### Order, and what is counted
+
+A plan counts every step against the entries as they are before any step runs. A split, a convert or a step of
+a module's kind that names a field an earlier step of the same type names would find other entries than it
+counted, so the file is refused with both ids. Give the two steps to two versions of the package. A rename or a default
+may follow a step that names its field, since it can only find fewer entries than counted.
+
+A convert and a module's step are counted by running what they do over the entries of the type, which is bounded.
+The steps of one upgrade read at most 5000 entries between them and 30 seconds, and the same limits hold at the install.
+A step that would read more is listed with the reason, and an install of that plan is refused.
+
 ### What a plan lists
 
 The plan of another version lists, in `upgrade.dataSteps`, the steps the new file holds whose `id` the
@@ -126,9 +201,9 @@ all of them are held. A downgrade lists none.
 | Field | Meaning |
 | --- | --- |
 | `id`, `kind`, `type` | The step. |
-| `from`, `to` or `field` | The field names of its kind. |
-| `entries` | How many of this tenant's entries the step would change. A rename counts entries that hold a value under `from`, a default counts entries with no value or a null under `field`. |
-| `skipped` | For a rename, how many of those entries already hold a value under `to`, so that value stays and the old one is dropped. Always 0 for a default. |
+| `from`, `to`, `field` or `fields` | The field names of its kind. `fields` is the two a split writes, or the ones a module's step may write. |
+| `entries` | How many of this tenant's entries the step would change. A rename counts entries that hold a value under `from`, a default counts entries with no value or a null under `field`, a split counts entries that hold a non-empty text, and a convert and a module's step count the entries they would write. |
+| `skipped` | For a rename, how many of those entries already hold a value under `to`, so that value stays and the old one is dropped. For a split, how many already hold a value in one of the two fields. For a convert, how many hold a value that does not convert, which refuses an install. Always 0 for a default and for a module's step. |
 | `total` | How many entries the type holds. |
 | `summary` | The step in words. A type with no entries is listed with `entries: 0` and says so. |
 
@@ -514,7 +589,7 @@ plan and for the install, and nothing is applied.
 | 200 | The upgrade was applied and recorded, or the same file is already installed (the no-op, nothing written). | Yes, or nothing to do |
 | 400 | A bad body, `resolutions` that cannot be read, a requirement of the file that is not met, a platform role or rule, `upgrade.from` that is not the installed file. | No |
 | 403 | The caller lacks a capability ([below](#what-an-upgrade-needs)). The answer says which. | No |
-| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite more than 5000 entries, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step does not fit the content type as the tenant holds it, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
+| 409 | The plan moved or `expectPlan` is not its token, an item needs a decision and `resolutions` has none for it, the plan is destructive and `allowDestructive` is not set, a [data step](#what-runs) would rewrite or read more than 5000 entries, a convert meets a value it cannot convert, a module's data step ends with an error, the tenant's entries are not the ones the plan counted, the steps ran past 30 seconds, a field change is running on a type a step names, a step does not fit the content type as the tenant holds it, the file is a downgrade, the record keeps no file and `upgrade.from` is not sent, the tenant runs no package, or the record changed while the upgrade applied. | No |
 
 Every 409 and 403 applies nothing and writes `config.refused`. So does a 400 the handler gives after it
 read the body (an unmet requirement, a bad header, a resolution that names no item, an `upgrade.from` that
@@ -559,5 +634,5 @@ may not be allowed to install, and the answer for each missing capability is a 4
 
 ## Not in this version
 
-A downgrade, data steps beyond a rename and a default, a data step that creates entries, a directory of packages, licensing and a YAML form on the server. The command
+A downgrade, a data step that creates entries or removes them, a directory of packages, licensing and a YAML form on the server. The command
 line reads YAML and sends JSON.
