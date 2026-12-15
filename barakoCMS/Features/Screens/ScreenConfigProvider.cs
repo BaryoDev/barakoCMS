@@ -28,13 +28,15 @@ namespace barakoCMS.Features.Screens;
 /// document that holds a screen is refused for a caller who is not one.
 /// </para>
 /// <para>
-/// A dashboard names saved queries by slug, and no section carries a query, so the queries must exist
-/// in the tenant already. A document that holds a dashboard needs <c>manage_queries</c> as the save
+/// A dashboard names saved queries by slug. The <c>queries</c> section runs before this one, so a tile may
+/// name a query the same document creates, and a tile whose query neither the document nor the tenant has is
+/// an error that names both. A document that holds a dashboard needs <c>manage_queries</c> as the save
 /// route does, since the lookups say what a query reads.
 /// </para>
 /// </remarks>
 internal sealed class ScreenConfigProvider(
-    IDocumentSession session, ScreenRules rules, TenantContext tenant, ICallerCapabilities capabilities) : IConfigProvider
+    IDocumentSession session, ScreenRules rules, TenantContext tenant, ICallerCapabilities capabilities,
+    barakoCMS.Features.Queries.ConfigQueryScope queryScope) : IConfigProvider
 {
     public const string SectionName = "screens";
 
@@ -123,7 +125,7 @@ internal sealed class ScreenConfigProvider(
         IReadOnlyDictionary<string, JsonElement> desired, ConfigCaller caller, CancellationToken ct)
     {
         planned.Clear();
-        shared = new ScreenCheckContext();
+        shared = new ScreenCheckContext { DocumentQueries = queryScope.Slugs };
         if (desired.Count > ScreenLimits.ScreensPerTenant)
         {
             return new ConfigSectionPlan

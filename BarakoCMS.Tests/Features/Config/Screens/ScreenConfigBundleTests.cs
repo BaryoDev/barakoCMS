@@ -49,11 +49,11 @@ public class ScreenConfigBundleTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
-    /// Saved queries are in no config document, so a dashboard in a bundle names queries the new tenant cannot have. The bundle
-    /// carries the dashboard, and the import is refused with the words the save route uses and writes nothing.
+    /// A tenant bundle carries a dashboard and the saved queries it names, so the import makes both. The same bundle with its
+    /// <c>queries</c> section taken out is refused with the words the save route uses, and writes nothing.
     /// </summary>
     [Fact]
-    public async Task A_tenant_bundle_carries_a_dashboard_and_its_import_is_refused_since_the_new_tenant_has_no_saved_query()
+    public async Task A_tenant_bundle_carries_a_dashboard_with_its_saved_queries_and_one_without_them_is_refused_on_import()
     {
         var w = await _kit.WorldAsync();
         var totals = await new DashboardKit(fixture).QueryAsync(w.Tenant, w.Type.Name, [new QueryMeasure { Fn = "count", As = "n" }]);
@@ -69,25 +69,29 @@ public class ScreenConfigBundleTests(IntegrationTestFixture fixture)
         var exported = await platform.GetAsync($"/api/tenants/{w.Tenant}/export", Ct);
         var text = await exported.Content.ReadAsStringAsync(Ct);
         exported.StatusCode.Should().Be(HttpStatusCode.OK, text);
-        var withoutIt = JsonNode.Parse(text)!;
-        withoutIt["config"]!["screens"]!.AsObject().Remove(slug);
+        var withoutQueries = JsonNode.Parse(text)!;
+        withoutQueries["config"]!.AsObject().Remove("queries");
         using var bundle = JsonDocument.Parse(text);
-        var (refusedHandle, controlHandle) = ($"sb-{Guid.NewGuid():N}"[..16], $"sb-{Guid.NewGuid():N}"[..16]);
+        var (carriedHandle, refusedHandle) = ($"sb-{Guid.NewGuid():N}"[..16], $"sb-{Guid.NewGuid():N}"[..16]);
 
-        var refused = await platform.PostAsJsonAsync("/api/tenants/import", new { handle = refusedHandle, name = "Refused", bundle = bundle.RootElement.Clone() }, Ct);
+        var carried = await platform.PostAsJsonAsync("/api/tenants/import", new { handle = carriedHandle, name = "Carried", bundle = bundle.RootElement.Clone() }, Ct);
+        var refused = await platform.PostAsJsonAsync("/api/tenants/import", new { handle = refusedHandle, name = "Refused", bundle = withoutQueries }, Ct);
         var refusedBody = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct)).RootElement;
-        var control = await platform.PostAsJsonAsync("/api/tenants/import", new { handle = controlHandle, name = "Control", bundle = withoutIt }, Ct);
 
-        var dashboard = bundle.RootElement.GetProperty("config").GetProperty("screens").GetProperty(slug);
+        var config = bundle.RootElement.GetProperty("config");
+        config.GetProperty("queries").EnumerateObject().Select(q => q.Name).Should().Equal(totals);
+        var dashboard = config.GetProperty("screens").GetProperty(slug);
         dashboard.GetProperty("kind").GetString().Should().Be("dashboard");
         dashboard.GetProperty("tiles").EnumerateArray().Select(t => t.GetProperty("query").GetString()).Should().Equal(totals);
         dashboard.GetProperty("parameters").EnumerateArray().Select(p => p.GetProperty("name").GetString()).Should().Equal("start");
         dashboard.TryGetProperty("contentType", out _).Should().BeFalse();
+        carried.StatusCode.Should().Be(HttpStatusCode.OK, await carried.Content.ReadAsStringAsync(Ct));
+        (await _kit.StoredAsync(carriedHandle)).Should().ContainSingle().Which.Tiles!.Select(t => t.Query).Should().Equal(totals);
+        (await _kit.Callers.InTenantAsync(carriedHandle, s => s.Query<QueryDefinition>().Where(q => q.DeletedAt == null).Select(q => q.Slug).ToListAsync(Ct)))
+            .Should().Equal([totals], "the import made the saved query the dashboard names");
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refusedBody.ToString());
         Errors(refusedBody.GetProperty("config")).Should().Equal($"'{slug}': tiles: Tile 'visits': no saved query '{totals}' exists in this tenant.");
         (await _kit.Callers.InTenantAsync(null, s => s.Query<Tenant>().AnyAsync(t => t.Slug == refusedHandle, Ct))).Should().BeFalse("a refused import leaves no tenant");
         (await _kit.StoredAsync(refusedHandle)).Should().BeEmpty("nothing was written");
-        control.StatusCode.Should().Be(HttpStatusCode.OK, await control.Content.ReadAsStringAsync(Ct));
-        (await _kit.StoredAsync(controlHandle)).Should().BeEmpty("the control: the bundle without the dashboard imports, so it was the tile that was refused");
     }
 }
