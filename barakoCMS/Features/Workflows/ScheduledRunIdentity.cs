@@ -27,6 +27,9 @@ namespace barakoCMS.Features.Workflows;
 /// </remarks>
 internal static class ScheduledRunIdentity
 {
+    /// <summary>Why an attempt of an imported run is not made. Fixed text, and permanent.</summary>
+    public const string ImportedRunRefusal = "This run was imported from an archive, so its actions are not run again here. Start a new run from the workflow.";
+
     /// <summary>The user id of a person, or null for a service principal or a caller with no user.</summary>
     public static Guid? PersonOf(ClaimsPrincipal? caller) =>
         caller is null || ActingCaller.PrincipalIdOf(caller) is not null

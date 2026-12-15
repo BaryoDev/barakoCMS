@@ -25,7 +25,7 @@ internal static class TenantDocumentServices
         services.AddSingleton<barakoCMS.Features.Tenants.Exports.TenantExportRunner>();
         services.AddSingleton<barakoCMS.Features.Tenants.Exports.TenantExportService>();
         services.AddHostedService<barakoCMS.Features.Tenants.Exports.TenantExportSweepService>();
-        services.AddSingleton<barakoCMS.Features.Tenants.Imports.ITenantImportWriter, barakoCMS.Features.Tenants.Imports.UnavailableTenantImportWriter>();
+        services.AddSingleton<barakoCMS.Features.Tenants.Imports.ITenantImportWriter, barakoCMS.Features.Tenants.Imports.TenantImportRowWriter>();
         services.AddSingleton<barakoCMS.Features.Tenants.Imports.TenantImportRunner>();
         services.AddSingleton<barakoCMS.Features.Tenants.Imports.TenantImportService>();
         services.AddSingleton<barakoCMS.Features.Tenants.Imports.Start.TenantImportStarter>();

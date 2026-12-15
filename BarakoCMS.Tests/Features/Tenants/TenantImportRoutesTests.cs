@@ -550,6 +550,7 @@ public class TenantImportRoutesTests : IAsyncLifetime
         var archive = NewArchive();
         var client = await PlatformAsync();
 
+        Host.Services.GetRequiredService<ITenantImportWriter>().Should().BeOfType<TenantImportRowWriter>();
         Host.Services.GetRequiredService<ITenantImportWriter>().Available.Should().BeFalse();
         var refused = await StartAsync(client, archive.Handle, archive.File);
 

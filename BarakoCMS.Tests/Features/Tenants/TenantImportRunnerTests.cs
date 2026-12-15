@@ -971,7 +971,7 @@ public class TenantImportRunnerTests : IAsyncLifetime
     {
         _fixture.Services.GetRequiredService<ITenantImportWriter>().Available.Should().BeFalse("a production host has no writer that can write");
         var s = await NewAsync();
-        var runner = ActivatorUtilities.CreateInstance<TenantImportRunner>(Host.Services, (ITenantImportWriter)new UnavailableTenantImportWriter());
+        var runner = ActivatorUtilities.CreateInstance<TenantImportRunner>(Host.Services, (ITenantImportWriter)new TenantImportRowWriter(Store, TimeProvider.System));
 
         var more = await runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
 

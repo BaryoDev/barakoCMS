@@ -32,6 +32,14 @@ internal static class TenantImportFailures
                 return new TenantImportStopException(TenantImportMessages.DuplicateRow);
             }
 
+            // A value the database refuses for what it is (class 22, a data exception, or 54, a limit such as an index row size) will
+            // be refused again, so it is a stop. A bad connection or a deadlock is another class and is tried again.
+            if (current is Npgsql.PostgresException { SqlState: { Length: >= 2 } state }
+                && (state.StartsWith("22", StringComparison.Ordinal) || state.StartsWith("23", StringComparison.Ordinal) || state.StartsWith("54", StringComparison.Ordinal)))
+            {
+                return new TenantImportStopException(TenantImportMessages.BadRow);
+            }
+
             if (current is JsonException or FormatException || current.GetType().Name is "JsonReaderException" or "JsonSerializationException")
             {
                 return new TenantImportStopException(TenantImportMessages.BadRow);
