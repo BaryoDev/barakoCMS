@@ -45,17 +45,19 @@ internal sealed class TestCaseRules
     private readonly string _shown;
     private readonly TestCaseLookups _lookups;
     private readonly ConfigTestOptions _options;
+    private readonly Test.ConfigTestKinds _kinds;
     private readonly List<string> _errors = [];
 
     /// <summary>The type of each ref the case gives, or creates in its event.</summary>
     private readonly Dictionary<string, string> _refs = new(StringComparer.Ordinal);
 
-    private TestCaseRules(string key, TestCaseLookups lookups, ConfigTestOptions options)
+    private TestCaseRules(string key, TestCaseLookups lookups, ConfigTestOptions options, Test.ConfigTestKinds? kinds)
     {
         _key = key;
         _shown = ScreenShape.Quote(key);
         _lookups = lookups;
         _options = options;
+        _kinds = kinds ?? new Test.ConfigTestKinds();
     }
 
     /// <summary>Whether <paramref name="key"/> can name a case, or a ref inside one.</summary>
@@ -127,9 +129,10 @@ internal sealed class TestCaseRules
         $"a ref is lowercase letters, digits and hyphens, 1 to {ConfigTestOptions.MaxKeyLength} characters, from a letter or digit.";
 
     /// <summary>Every way <paramref name="body"/> breaks the rules, as sentences that start with the case's key. Empty when none.</summary>
-    public static List<string> Check(string key, TestCaseBody body, TestCaseLookups lookups, ConfigTestOptions options)
+    public static List<string> Check(
+        string key, TestCaseBody body, TestCaseLookups lookups, ConfigTestOptions options, Test.ConfigTestKinds? kinds = null)
     {
-        var rules = new TestCaseRules(key, lookups, options);
+        var rules = new TestCaseRules(key, lookups, options, kinds);
         rules.CheckKey();
         rules.CheckDescription(body.Description);
         rules.CheckGiven(body.Given);
@@ -280,10 +283,20 @@ internal sealed class TestCaseRules
             return;
         }
 
-        if (when.Event is null || !Events.Contains(when.Event, StringComparer.Ordinal))
+        var module = when.Event is { } named ? _kinds.Event(named) : null;
+        var known = when.Event is not null && Events.Contains(when.Event, StringComparer.Ordinal);
+        if (!known && module is null)
         {
-            Add("when.event", $"'{ScreenShape.Quote(when.Event)}' is not an event this server knows. Known events: {string.Join(", ", Events)}.");
+            Add("when.event", $"'{ScreenShape.Quote(when.Event)}' is not an event this server knows. Known events: {string.Join(", ", [.. Events, .. _kinds.EventNames])}.");
         }
+
+        if (module is not null)
+        {
+            CheckModuleEvent(when, module);
+            return;
+        }
+
+        CheckUnknownFields(when.Extra, "when");
 
         switch (when.Event)
         {
@@ -299,6 +312,34 @@ internal sealed class TestCaseRules
         }
 
         CheckData(when.Data, "when.data");
+    }
+
+    /// <summary>An event a module added takes its own fields beside <c>event</c> and none of core's, and its kind checks them.</summary>
+    private void CheckModuleEvent(TestCaseWhen when, barakoCMS.Modules.IConfigTestEvent kind)
+    {
+        const string Why = "an event a module added takes its own fields and none of core's";
+        LeaveOut(when.Entry, "when.entry", Why);
+        LeaveOut(when.Type, "when.type", Why);
+        LeaveOut(when.Transition, "when.transition", Why);
+        LeaveOut(when.Now, "when.now", Why);
+        if (when.Data is { Count: > 0 })
+        {
+            Add("when.data", Why + ".");
+        }
+
+        foreach (var problem in Test.ConfigTestModuleKinds.Problems(when.Event!, () => kind.Validate(Test.ConfigTestModuleKinds.FieldsOf(when))))
+        {
+            Add("when", problem);
+        }
+    }
+
+    /// <summary>A field no kind of this server reads is refused in the words the reader uses for any other.</summary>
+    private void CheckUnknownFields(Dictionary<string, System.Text.Json.JsonElement>? extra, string parent)
+    {
+        foreach (var name in (extra ?? []).Keys.Order(StringComparer.Ordinal))
+        {
+            Add($"{parent}.{ScreenShape.Quote(name, 120)}", TestCaseReader.NoSuchField);
+        }
     }
 
     private void CheckSaveEvent(TestCaseWhen when)
@@ -404,13 +445,39 @@ internal sealed class TestCaseRules
         CheckBuilds(expect.Builds);
         CheckNone(expect);
         CheckSkipped(expect.Skipped);
+        CheckModuleExpectations(expect.Extra);
+    }
+
+    /// <summary>Each key of <c>expect</c> core does not read has to be a kind a module added, and the kind checks its value.</summary>
+    private void CheckModuleExpectations(Dictionary<string, System.Text.Json.JsonElement>? extra)
+    {
+        var used = 0;
+        foreach (var (key, value) in (extra ?? []).OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (_kinds.Expectation(key) is not { } kind)
+            {
+                Add($"expect.{ScreenShape.Quote(key, 120)}", TestCaseReader.NoSuchField);
+                continue;
+            }
+
+            if (++used > Test.ConfigTestModuleKinds.MaxKeysPerCase)
+            {
+                Add("expect", $"a case uses at most {Test.ConfigTestModuleKinds.MaxKeysPerCase} kinds a module added.");
+                break;
+            }
+
+            foreach (var problem in Test.ConfigTestModuleKinds.Problems(key, () => kind.Validate(value)))
+            {
+                Add($"expect.{ScreenShape.Quote(key, 120)}", problem);
+            }
+        }
     }
 
     private static bool Expects(TestCaseExpect expect) =>
         expect.Emails is { Count: > 0 } || expect.Sms is { Count: > 0 } || expect.Requests is { Count: > 0 }
         || expect.Entries is { Count: > 0 } || expect.Runs is { Count: > 0 } || expect.None is { Count: > 0 }
         || expect.Queries is { Count: > 0 } || expect.Created is { Count: > 0 } || expect.Published is { Count: > 0 }
-        || expect.Builds is { Count: > 0 };
+        || expect.Builds is { Count: > 0 } || expect.Extra is { Count: > 0 };
 
     private void CheckEmails(List<ExpectedEmail?>? emails)
     {
