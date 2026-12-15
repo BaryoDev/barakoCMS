@@ -187,10 +187,11 @@ the log, and the log names the exception type only.
 A plan counts every step against the entries as they are before any step runs. A split, a convert or a step of
 a module's kind that names a field an earlier step of the same type names would find other entries than it
 counted, so the file is refused with both ids. Give the two steps to two versions of the package. A rename or a default
-may follow a step that names its field, since it can only find fewer entries than counted.
+may follow a convert or a module's step that names its field, since it can only find fewer entries than counted, but
+not a split of it, which moves the values away, so the file is refused with both ids.
 
 A convert and a module's step are counted by running what they do over the entries of the type, which is bounded.
-The steps of one upgrade read at most 5000 entries between them and 30 seconds, and the same limits hold at the install.
+The steps of one upgrade read at most 5000 entries between them and 30 seconds, counted and run on one clock that starts before the count at the install, and the same limits hold there.
 A step that would read more is listed with the reason, and an install of that plan is refused.
 
 ### What a plan lists
