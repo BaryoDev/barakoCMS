@@ -77,9 +77,9 @@ public class QueryConfigCostTests(IntegrationTestFixture fixture)
         var (_, exactlyPlan) = await PlanAsync(exactly.Admin, empty);
 
         QueryErrors(overPlan).Should().Equal(["The document changes 501 saved queries, and an apply takes at most 500."]);
-        ScreenConfigKit.Lines(overPlan, "changes", "queries").Should().BeEmpty("a refused section lists no changes");
+        Changes(overPlan).Should().BeEmpty("a refused section lists no changes");
         QueryErrors(exactlyPlan).Should().BeEmpty("the control: 500 removals are allowed");
-        ScreenConfigKit.Lines(exactlyPlan, "changes", "queries").Should().HaveCount(500);
+        Changes(exactlyPlan).Should().HaveCount(500).And.OnlyContain(c => c.EndsWith(" destructive", StringComparison.Ordinal));
     }
 
     private async Task SeedAsync(QueryConfigKit.World world, int count) =>
