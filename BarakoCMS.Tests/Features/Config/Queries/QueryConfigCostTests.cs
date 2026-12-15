@@ -4,7 +4,9 @@ using BarakoCMS.Tests.Features.Config.Screens;
 using BarakoCMS.Tests.Features.Screens;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Config;
+using barakoCMS.Infrastructure.Retention;
 using barakoCMS.Models;
+using Marten;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using static BarakoCMS.Tests.Features.Config.ConfigCallers;
@@ -63,22 +65,77 @@ public class QueryConfigCostTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task Two_applies_of_one_new_slug_at_once_store_one_query_and_the_one_that_lost_is_told_to_plan_again()
+    public async Task An_empty_section_against_501_stored_queries_is_refused_for_the_removals_it_would_take_and_500_are_not()
+    {
+        var over = await _kit.WorldAsync();
+        var exactly = await _kit.WorldAsync();
+        await SeedAsync(over, 501);
+        await SeedAsync(exactly, 500);
+        var empty = new { version = 1, queries = new Dictionary<string, object>() };
+
+        var (_, overPlan) = await PlanAsync(over.Admin, empty);
+        var (_, exactlyPlan) = await PlanAsync(exactly.Admin, empty);
+
+        QueryErrors(overPlan).Should().Equal(["The document changes 501 saved queries, and an apply takes at most 500."]);
+        ScreenConfigKit.Lines(overPlan, "changes", "queries").Should().BeEmpty("a refused section lists no changes");
+        QueryErrors(exactlyPlan).Should().BeEmpty("the control: 500 removals are allowed");
+        ScreenConfigKit.Lines(exactlyPlan, "changes", "queries").Should().HaveCount(500);
+    }
+
+    private async Task SeedAsync(QueryConfigKit.World world, int count) =>
+        await _kit.Config.Callers.StoreInTenantAsync(world.Tenant, [.. Enumerable.Range(0, count).Select(i => (object)new QueryDefinition
+        {
+            Id = Guid.NewGuid(), Slug = $"seed-{i:0000}", Name = "Seed", ContentType = world.Type.Name, Fields = ["Title"], Limit = 100,
+        })]);
+
+    [Fact]
+    public async Task An_apply_of_a_slug_another_save_holds_the_lock_on_waits_for_it_and_then_refuses_to_store_over_what_it_left()
     {
         var w = await _kit.WorldAsync();
         var slug = Slug("par");
-        var document = Document((slug, Rows(w.Type.Name)));
+        var document = Document((slug, Rows(w.Type.Name, "From the document")));
+        var key = DeletedObjectLock.QueryKey(w.Tenant, slug);
+        var store = fixture.Services.GetRequiredService<IDocumentStore>();
+        await using var holder = store.LightweightSession(w.Tenant);
+        await DeletedObjectLock.TakeAsync(holder, key, Ct);
+        holder.Store(new QueryDefinition { Id = Guid.NewGuid(), Slug = slug, Name = "From the other save", ContentType = w.Type.Name, Fields = ["Title"], Limit = 100 });
 
-        var both = await Task.WhenAll(ApplyAsync(w.Admin, document), ApplyAsync(w.Admin, document));
+        var apply = ApplyAsync(w.Admin, document);
+        var waiting = await WaitingOnAdvisoryLockAsync(store, key);
+        var doneWhileHeld = apply.IsCompleted;
+        await holder.SaveChangesAsync(Ct);
+        var (response, body) = await apply;
 
-        both.Select(r => (int)r.Response.StatusCode).Should().OnlyContain(c => c == 200 || c == 400, "a lost race is a refusal, never a fault");
-        both.Count(r => r.Response.StatusCode == HttpStatusCode.OK).Should().BeGreaterThanOrEqualTo(1);
-        foreach (var lost in both.Where(r => r.Response.StatusCode != HttpStatusCode.OK))
+        waiting.Should().BeTrue("the apply takes the slug's lock before it reads");
+        doneWhileHeld.Should().BeFalse("the apply waits behind the holder");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body.ToString());
+        body.ToString().Should().Contain("a query with this slug was saved since this was planned");
+        (await _kit.StoredAsync(w.Tenant)).Should().ContainSingle().Which.Name.Should().Be("From the other save");
+    }
+
+    /// <summary>Whether a session is waiting on this advisory key, polled for up to ten seconds.</summary>
+    private static async Task<bool> WaitingOnAdvisoryLockAsync(IDocumentStore store, string key)
+    {
+        for (var i = 0; i < 200; i++)
         {
-            lost.Body.ToString().Should().Contain("saved since this was planned");
+            await using var conn = store.Storage.Database.CreateConnection();
+            await conn.OpenAsync(Ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "select count(*) from pg_locks where locktype = 'advisory' and granted = false "
+                + "and ((classid::bigint << 32) | objid::bigint) = hashtextextended(@key::text, 0)";
+            var parameter = cmd.CreateParameter();
+            parameter.ParameterName = "key";
+            parameter.Value = key;
+            cmd.Parameters.Add(parameter);
+            if (Convert.ToInt32(await cmd.ExecuteScalarAsync(Ct)) > 0)
+            {
+                return true;
+            }
+
+            await Task.Delay(50, Ct);
         }
 
-        (await _kit.StoredAsync(w.Tenant)).Should().ContainSingle().Which.Slug.Should().Be(slug);
+        return false;
     }
 
     [Fact]

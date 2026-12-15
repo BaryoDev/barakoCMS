@@ -592,7 +592,7 @@ dashboard tile may name a query the same document creates.
   section deletes them all.
 - A key whose slug is a deleted query replaces it, and the plan notes that.
 - A slug property inside a body is allowed only when it equals the key.
-- An apply takes at most 500 queries, as it takes at most 500 content types, and the plan says so. A refusal of the
+- An apply creates, changes and removes at most 500 queries together, as it takes at most 500 content types, so a section that leaves out more than that many stored queries is refused too. The plan says so. A refusal of the
   save route is shown whole, in the plan, however long it is.
 - A server older than this section refuses an export that has `queries` and names the section.
 - Deleting a query stops a dashboard tile, a Query step and a request definition that name it, so a plan lists

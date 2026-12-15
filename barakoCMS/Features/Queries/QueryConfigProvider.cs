@@ -91,8 +91,8 @@ internal sealed class QueryConfigProvider(
     public const int MaxErrors = 100;
 
     /// <summary>
-    /// The most queries one apply takes. An apply locks every changed slug in one transaction, so the count is bounded as
-    /// the content types are, and by the same number.
+    /// The most queries one apply changes, whether it creates, changes or removes them, and the most a document holds. An apply
+    /// locks every changed slug in one transaction, so the count is bounded as the content types are, and by the same number.
     /// </summary>
     public const int MaxPerApply = barakoCMS.Features.ContentType.ContentTypeConfigProvider.MaxPerApply;
 
@@ -161,7 +161,15 @@ internal sealed class QueryConfigProvider(
             .Select(k => $"'{k}' is held by a deleted query. Applying this replaces it, as saving over a deleted slug does, and its old definition is gone for good.")
             .ToList();
 
-        return new ConfigSectionPlan { Section = Section, Changes = Changes(valid, desired, stored), Errors = errors, Notes = notes };
+        var changes = Changes(valid, desired, stored);
+        if (changes.Count > MaxPerApply)
+        {
+            // Creates, changes and removals each take a lock, so what a section leaves out counts as much as what it holds.
+            errors.Add($"The document changes {changes.Count} saved queries, and an apply takes at most {MaxPerApply}.");
+            return new ConfigSectionPlan { Section = Section, Errors = errors, Notes = notes };
+        }
+
+        return new ConfigSectionPlan { Section = Section, Changes = changes, Errors = errors, Notes = notes };
     }
 
     public async Task<IReadOnlyList<string>> ApplyAsync(ConfigSectionPlan plan, ConfigCaller caller, CancellationToken ct)
