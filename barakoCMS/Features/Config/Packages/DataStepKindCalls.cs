@@ -99,12 +99,35 @@ internal static class DataStepKindCalls
         return new ModuleRewrite(changed ? merged : null, null);
     }
 
+    private static bool HasLoneSurrogate(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(text[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The plain value to store for what a kind answered, or null when it is not a string, a number or a boolean the field accepts.</summary>
     private static object? ValueOf(FieldDefinition field, object? value)
     {
         if (value is null || string.IsNullOrWhiteSpace(field.Type) || field.Multiple || value is JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array })
         {
             return null;
+        }
+
+        // The serializer writes a half of a surrogate pair as the replacement character, which would store a value no one wrote, so it ends the step like an answer that cannot be serialized.
+        if (value is string text && HasLoneSurrogate(text))
+        {
+            throw new ArgumentException("The answer holds an unpaired surrogate.");
         }
 
         var element = JsonSerializer.SerializeToElement(value);

@@ -208,7 +208,7 @@ public class DataStepModuleRewriteTests
     [Fact]
     public void An_answer_that_cannot_be_serialized_is_the_fixed_sentence_and_the_log_holds_the_type_and_the_key_and_not_the_text()
     {
-        foreach (var (field, bad) in new (string, object)[] { ("Age", double.NaN), ("Age", double.PositiveInfinity), ("Phone", "\uD83D") })
+        foreach (var (field, bad) in new (string, object)[] { ("Age", double.NaN), ("Age", double.PositiveInfinity), ("Phone", "\uD83D"), ("Phone", "a\uDE00b"), ("Phone", Cycle()) })
         {
             var (result, lines) = Captured(() => Apply(Step(field), Answers(new() { [field] = bad }), (field, "1")));
 
@@ -226,6 +226,14 @@ public class DataStepModuleRewriteTests
         result.Data.Should().BeNull();
         result.Error.Should().Be("Data step 'tidy-phone': the module's code ended with an error, and its text is not shown. Nothing was applied.");
         lines.Should().ContainSingle().Which.Should().Contain("InvalidOperationException").And.Contain("Shop.tidy").And.NotContain("hunter2");
+    }
+
+    /// <summary>An answer the serializer refuses: an object that holds itself.</summary>
+    private static Dictionary<string, object> Cycle()
+    {
+        var self = new Dictionary<string, object>();
+        self["me"] = self;
+        return self;
     }
 
     private sealed class Throwing : Dictionary<string, object>, IReadOnlyDictionary<string, object>
