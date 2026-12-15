@@ -84,7 +84,10 @@ public class CredentialRedactionTests
         { "https%3A%2F%2Fu%3AZq7Xk9Lm2%40h", "https%3A%2F%2F[redacted]%40h" },
         { "connect https://u:pw;token=x@db.example.com/; refused", "connect https://[redacted]; refused" },
         { "connect https://otp:hunter2@db.example.com/, next", "connect https://[redacted], next" },
-        { "connect https://auth=1;pw:hunter2@db.example.com/ refused", "connect https://[redacted]@db.example.com/ refused" },
+        // pw is a credential key, and its value is read as bare text, which runs past the @. Cutting it at the end of
+        // the user info would trust the last-@ guess that lets a password hold / or @, and text after that @ could
+        // still be the secret (https://u:p@h/x;token=ab@cd), so the host goes too.
+        { "connect https://auth=1;pw:hunter2@db.example.com/ refused", "connect https://[redacted]" },
     };
 
     [Theory]
