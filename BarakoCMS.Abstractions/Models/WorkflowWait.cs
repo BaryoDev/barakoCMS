@@ -181,6 +181,9 @@ public enum WorkflowPollOutcome
 
     /// <summary>The poll failed in a way that is none of the above.</summary>
     Unknown = 7,
+
+    /// <summary>The thing waited for is final and failed, so the step failed.</summary>
+    Failed = 8,
 }
 
 /// <summary>Why a parked step was resumed.</summary>

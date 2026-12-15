@@ -73,7 +73,7 @@ internal static class WorkflowWaitLimits
     {
         if (every < MinPollInterval || every > MaxPollInterval)
         {
-            return $"The poll interval must be from {Describe(MinPollInterval)} to {Describe(MaxPollInterval)}.";
+            return $"The poll interval must be from {DescribePoll(MinPollInterval)} to {DescribePoll(MaxPollInterval)}.";
         }
 
         var polls = PollsIn(remaining, every);
@@ -130,6 +130,10 @@ internal static class WorkflowWaitLimits
         timeout = parsed;
         return true;
     }
+
+    // The owner's words are 1 minute to 24 hours, so a day is written as hours here.
+    private static string DescribePoll(TimeSpan span) =>
+        span.TotalHours >= 1 ? $"{span.TotalHours:0}h" : $"{span.TotalMinutes:0}m";
 
     private static string Describe(TimeSpan span) =>
         span.TotalDays >= 1 ? $"{span.TotalDays:0}d" : span.TotalHours >= 1 ? $"{span.TotalHours:0}h" : $"{span.TotalMinutes:0}m";

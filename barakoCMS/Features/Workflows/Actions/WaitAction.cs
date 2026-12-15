@@ -156,6 +156,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
                 trigger, stored, ct);
         }
 
+        WorkflowWait? ended = null;
         if (context.Wait is { Poll: not null } polling)
         {
             var last = await PollOnceAsync(context, trigger, polling, ct);
@@ -166,8 +167,11 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
             if (last.IsFailed)
             {
-                return Failed(last);
+                return Failed(last, Stamped(polling, last, polling.Poll!.Failures));
             }
+
+            // The poll at the deadline counts, so a wait that polled to the end shows every poll it made.
+            ended = Stamped(polling, last, last.IsBad ? polling.Poll!.Failures + 1 : 0);
         }
 
         var branch = context.Parameters.GetValueOrDefault(OnTimeoutParameter);
@@ -175,14 +179,15 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         {
             var waited = context.Wait?.Description;
             return WorkflowActionResult.PermanentFailure(
-                string.IsNullOrWhiteSpace(waited) ? "The wait timed out." : $"The wait timed out. It was waiting for {waited}.");
+                string.IsNullOrWhiteSpace(waited) ? "The wait timed out." : $"The wait timed out. It was waiting for {waited}.")
+                with { Ended = ended };
         }
 
         var conditional = new ConditionalAction(services, services.GetRequiredService<ILogger<ConditionalAction>>());
         var ran = await conditional.RunBranchAsync(
             context.Parameters, context.Content, ConditionalAction.TimeoutBranch, branch, context, ct);
 
-        return ran.Succeeded ? WorkflowActionResult.Success(Result(why)) with { Note = ran.Note } : ran;
+        return ran.Succeeded ? WorkflowActionResult.Success(Result(why)) with { Note = ran.Note, Ended = ended } : ran with { Ended = ended };
     }
 
     /// <summary>
@@ -201,12 +206,13 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
             : await PollOnceAsync(context, trigger, wait, ct);
 
         if (result.IsDone) return Finished(result, wait, null);
-        if (result.IsFailed) return Failed(result);
+        if (result.IsFailed) return Failed(result, Stamped(wait, result, poll.Failures));
 
         var failures = result.IsBad ? poll.Failures + 1 : 0;
         if (result.IsBad && (Refused(result) || failures >= WorkflowWaitLimits.MaxBadPollsInARow))
         {
-            return WorkflowActionResult.PermanentFailure(GaveUpOn(result, failures)) with { ResponseStatus = result.HttpStatus };
+            return WorkflowActionResult.PermanentFailure(GaveUpOn(result, failures))
+                with { ResponseStatus = result.HttpStatus, Ended = Stamped(wait, result, failures) };
         }
 
         var again = new WorkflowWait
@@ -324,9 +330,29 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         };
     }
 
-    private static WorkflowActionResult Failed(WorkflowPollResult failed) =>
+    private static WorkflowActionResult Failed(WorkflowPollResult failed, WorkflowWait ended) =>
         WorkflowActionResult.PermanentFailure(string.IsNullOrWhiteSpace(failed.Reason) ? "What the step waited for failed." : failed.Reason)
-            with { ResponseStatus = failed.HttpStatus };
+            with { ResponseStatus = failed.HttpStatus, Ended = ended };
+
+    /// <summary>
+    /// The wait as it stands once a poll that ended the step has been counted: the poll, how it went and no next one, so the
+    /// run does not show an open wait with a poll due in the past. Keeps the reason that claimed the step.
+    /// </summary>
+    private static WorkflowWait Stamped(WorkflowWait wait, WorkflowPollResult last, int failures)
+    {
+        var stamped = Copy(wait);
+        stamped.Poll = new WorkflowWaitPoll
+        {
+            EverySeconds = wait.Poll?.EverySeconds ?? 0,
+            Count = (wait.Poll?.Count ?? 0) + 1,
+            LastAt = DateTimeOffset.UtcNow,
+            LastOutcome = last.IsBad ? last.Outcome : last.IsFailed ? WorkflowPollOutcome.Failed : WorkflowPollOutcome.Waiting,
+            LastHttpStatus = last.HttpStatus,
+            Failures = failures,
+        };
+
+        return stamped;
+    }
 
     /// <summary>A refused credential does not mend itself between two polls, so one refusal is enough.</summary>
     private static bool Refused(WorkflowPollResult bad) =>

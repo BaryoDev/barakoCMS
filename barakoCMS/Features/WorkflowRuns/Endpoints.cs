@@ -219,7 +219,7 @@ internal sealed class AttemptResponse
         // two are held back the same way, and the counts of runs it staged are served.
         Outputs = a.ActionType == "Query" ? null : WithoutReadCounts(a.ActionType, a.Outputs),
         Compensation = a.Compensation is { } undo ? CompensationResponse.From(undo, a.Compensate?.Type) : null,
-        Wait = a.Wait is { } wait ? WaitResponse.From(wait) : null,
+        Wait = a.Wait is { } wait ? WaitResponse.From(wait, a.Status == AttemptStatus.Parked) : null,
     };
 }
 
@@ -263,7 +263,9 @@ internal sealed class WaitResponse
     /// </summary>
     public string? Answer { get; init; }
 
-    public static WaitResponse From(WorkflowWait w) => new()
+    /// <param name="w">The wait.</param>
+    /// <param name="parked">Whether the step is parked now. A poll is due only while it is.</param>
+    public static WaitResponse From(WorkflowWait w, bool parked = true) => new()
     {
         Kind = w.Kind,
         Description = w.Description,
@@ -272,7 +274,7 @@ internal sealed class WaitResponse
         ParkedAt = w.ParkedAt,
         ResumedBy = w.ResumedBy is WorkflowResume.Poll ? null : w.ResumedBy?.ToString(),
         ResumedAt = w.ResumedBy is WorkflowResume.Poll ? null : w.ResumedAt,
-        Poll = w.Poll is { } poll ? WaitPollResponse.From(poll, w) : null,
+        Poll = w.Poll is { } poll ? WaitPollResponse.From(poll, w, parked) : null,
         Answer = w.Kind == barakoCMS.Features.Workflows.Decisions.DecisionTasks.Kind && w.ResumedBy == WorkflowResume.ConditionMet
             ? w.Received?.GetValueOrDefault(barakoCMS.Features.Workflows.Decisions.DecisionTasks.OptionKey)
             : null,
@@ -288,10 +290,10 @@ internal sealed class WaitPollResponse
     /// <summary>The seconds between two polls.</summary>
     public int IntervalSeconds { get; init; }
 
-    /// <summary>How many polls were made, bad ones included.</summary>
+    /// <summary>How many polls were made, bad ones and the one that ended the wait included.</summary>
     public int Polls { get; init; }
 
-    /// <summary>The most polls the wait makes before its deadline, which makes one more. Null when it cannot be told.</summary>
+    /// <summary>The most polls the wait makes, the one at its deadline included. At most 500. Null when it cannot be told.</summary>
     public long? MaxPolls { get; init; }
 
     /// <summary>When the last poll ended. Null before the first.</summary>
@@ -307,19 +309,19 @@ internal sealed class WaitPollResponse
     /// <summary>When the next poll is due. Null when none is due before the deadline, which polls once more.</summary>
     public DateTimeOffset? NextPollAt { get; init; }
 
-    public static WaitPollResponse From(WorkflowWaitPoll poll, WorkflowWait wait) => new()
+    public static WaitPollResponse From(WorkflowWaitPoll poll, WorkflowWait wait, bool parked = true) => new()
     {
         IntervalSeconds = poll.EverySeconds,
         Polls = poll.Count,
-        MaxPolls = wait.ParkedAt is { } parked && poll.EverySeconds > 0
+        MaxPolls = wait.ParkedAt is { } parkedAt && poll.EverySeconds > 0
             ? Math.Min(barakoCMS.Features.Workflows.WorkflowWaitLimits.MaxPollsPerWait,
                 barakoCMS.Features.Workflows.WorkflowWaitLimits.PollsIn(
-                    TimeSpan.FromMinutes(Math.Round((wait.Deadline - parked).TotalMinutes)), TimeSpan.FromSeconds(poll.EverySeconds)))
+                    TimeSpan.FromMinutes(Math.Round((wait.Deadline - parkedAt).TotalMinutes)), TimeSpan.FromSeconds(poll.EverySeconds)))
             : null,
         LastPolledAt = poll.LastAt,
         LastOutcome = poll.LastOutcome?.ToString(),
         LastHttpStatus = poll.LastHttpStatus,
-        NextPollAt = wait.ResumedBy is WorkflowResume.ConditionMet ? null : poll.NextAt,
+        NextPollAt = parked && wait.ResumedBy is null ? poll.NextAt : null,
     };
 }
 

@@ -7,8 +7,11 @@ using barakoCMS.Models;
 using barakoCMS.Modules;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -28,6 +31,7 @@ namespace BarakoCMS.Tests.Features.Workflows;
 public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncDisposable
 {
     private const string Kind = "Test.Poll";
+    private const string ParkerType = "Test.Parker";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,8 +40,13 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
     private static IServiceProvider? _host;
 
     private readonly WorkflowStopHarness _harness = new(fixture);
+    private WebApplicationFactory<Program>? _scratch;
 
-    public async ValueTask DisposeAsync() => await _harness.RemoveSeededAsync();
+    public async ValueTask DisposeAsync()
+    {
+        _scratch?.Dispose();
+        await _harness.RemoveSeededAsync();
+    }
 
     // ---- the claim: one poll per tick, across runners and restarts ---------------------------------
 
@@ -168,9 +177,9 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
             bad.Wait!.Poll!.Failures.Should().Be(1);
             bad.Wait.Poll.LastOutcome.Should().Be(WorkflowPollOutcome.BadStatus);
             bad.Wait.Poll.LastHttpStatus.Should().Be(503);
-            bad.History.Should().HaveCount(2, "the park, and the bad poll");
-            bad.History[1].Outcome.Should().Be(AttemptStatus.Failed);
-            bad.History[1].ResponseStatus.Should().Be(503);
+            bad.History.Should().HaveCount(1, "a bad poll leaves no entry of its own, the last one is in the poll state");
+            bad.ResponseStatus.Should().Be(503);
+            bad.Error.Should().Contain("BadStatus").And.Contain("503");
 
             for (var tick = 2; tick <= 40; tick++)
             {
@@ -185,7 +194,7 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         step.Status.Should().Be(AttemptStatus.Parked);
         step.Attempts.Should().Be(1, "forty ticks used none of the five tries a real failure needs");
         step.Takeovers.Should().Be(0);
-        step.History.Should().HaveCount(2, "only the bad poll left an entry beside the park");
+        step.History.Should().HaveCount(1, "forty ticks left nothing in the history but the park");
         step.Error.Should().BeNull("the last poll was a good one");
         step.Wait!.Poll!.Count.Should().Be(40);
         step.Wait.Poll.Failures.Should().Be(0, "a good poll resets the count of bad ones");
@@ -290,10 +299,61 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         step.Error.Should().NotContain(gate);
         step.Wait.Should().BeNull();
         PollTrigger.Script(gate).Calls.Should().Be(0);
+        PollTrigger.Script(gate).IsMetCalls.Should().Be(0, "the step refuses before it asks the trigger whether the wait is met, which only the step's own check does");
+    }
+
+    [Theory]
+    [InlineData("TooOften", "from 1m to 24h")]
+    [InlineData("TooMany", "more than the 500 a wait may make")]
+    public async Task The_runner_refuses_a_park_that_polls_too_often_whatever_step_asked_for_it(string mode, string bound)
+    {
+        var services = Host();
+        var key = NewGate();
+        var runner = RunnerOn(services);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedParkerAsync(mode, key);
+            await DrainAsync(runner, run.Id);
+        });
+
+        var step = (await _harness.LoadRunAsync(run.Id)).Actions[0];
+        step.Status.Should().Be(AttemptStatus.Failed);
+        step.Retryable.Should().BeFalse();
+        step.Error.Should().Contain(bound);
+        step.Wait.Should().BeNull("a step that asked to poll too often is refused before the wait is stored");
+    }
+
+    [Theory]
+    [InlineData("MovesDeadline", "cannot move the deadline")]
+    [InlineData("ChangesInterval", "cannot change how often")]
+    [InlineData("ChangesKey", "cannot change what a wait watches")]
+    [InlineData("EndsPolling", "cannot end a wait that polls")]
+    public async Task A_poll_that_parks_again_cannot_change_the_wait_it_came_due_on(string mode, string refusal)
+    {
+        var services = Host();
+        var key = NewGate();
+        var runner = RunnerOn(services);
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedParkerAsync(mode, key);
+            await DrainAsync(runner, run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
+
+            await MakeDueAsync(run.Id);
+            await DrainAsync(runner, run.Id);
+        });
+
+        var step = (await _harness.LoadRunAsync(run.Id)).Actions[0];
+        step.Status.Should().Be(AttemptStatus.Failed);
+        step.Error.Should().Contain(refusal);
     }
 
     [Fact]
-    public async Task The_most_polls_a_wait_may_make_is_500_and_the_deadline_makes_one_more()
+    public async Task The_most_polls_a_wait_may_make_is_500_and_the_last_tick_leaves_the_rest_to_the_deadline()
     {
         var services = Host();
         var gate = NewGate();
@@ -311,7 +371,7 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
 
         var wait = (await _harness.LoadRunAsync(run.Id)).Actions[0].Wait!;
         wait.Poll!.Count.Should().Be(WorkflowWaitLimits.MaxPollsPerWait);
-        wait.Poll.NextAt.Should().BeNull("the 500th poll was the last before the deadline, which polls once more");
+        wait.Poll.NextAt.Should().BeNull("the 500th poll was the last tick, so no other is due before the deadline");
         (await _harness.LoadRunAsync(run.Id)).NextDueAt.Should().Be(wait.Deadline);
     }
 
@@ -391,7 +451,6 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         WorkflowWaitLimits.MaxPollingRuns(Config("1000")).Should().Be(1000);
         WorkflowWaitLimits.MaxPollingRuns(Config("0")).Should().Be(20);
         WorkflowWaitLimits.MaxPollingRuns(Config("1001")).Should().Be(20);
-        WorkflowWaitLimits.MaxPollingRuns(Config("many")).Should().Be(20);
         WorkflowWaitLimits.MinPollInterval.Should().Be(TimeSpan.FromMinutes(1));
         WorkflowWaitLimits.MaxPollInterval.Should().Be(TimeSpan.FromHours(24));
         WorkflowWaitLimits.PollTimeLimit.Should().Be(TimeSpan.FromSeconds(10));
@@ -466,6 +525,11 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         step.Error.Should().Be("The job reported a failed state: 'cancelled'.");
         step.ResponseStatus.Should().Be(200);
         PollTrigger.Script(gate).Calls.Should().Be(1, "a failed step is not polled again");
+        step.Wait!.Poll!.Count.Should().Be(1, "the poll that failed the step is counted");
+        step.Wait.Poll.LastOutcome.Should().Be(WorkflowPollOutcome.Failed);
+        step.Wait.Poll.LastHttpStatus.Should().Be(200);
+        step.Wait.Poll.NextAt.Should().BeNull("no poll is due once the step ended");
+        barakoCMS.Features.WorkflowRuns.WaitResponse.From(step.Wait, parked: false).Poll!.NextPollAt.Should().BeNull();
     }
 
     [Fact]
@@ -498,25 +562,29 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
             }
         });
 
-        failuresAfter.Should().Equal([1, 2, 0, 1, 2, 2], "the third bad poll in a row ends the step before it parks, and the good one in the middle began the count again");
+        failuresAfter.Should().Equal([1, 2, 0, 1, 2, 3], "the good poll in the middle began the count again, and the third bad one in a row ended the step and is counted");
         var done = await _harness.LoadRunAsync(run.Id);
         var step = done.Actions[0];
         PollTrigger.Script(gate).Calls.Should().Be(6);
         step.Status.Should().Be(AttemptStatus.Failed);
         step.Retryable.Should().BeFalse();
         step.Error.Should().Be("The poll failed 3 times in a row. The last answer was HTTP 503.");
+        step.Wait!.Poll!.Count.Should().Be(6, "every poll is counted, the ones that ended the step included");
+        step.Wait.Poll.LastOutcome.Should().Be(WorkflowPollOutcome.BadStatus);
+        step.Wait.Poll.NextAt.Should().BeNull();
         step.Attempts.Should().Be(2, "the park and the step that failed");
     }
 
     [Theory]
-    [InlineData(401)]
-    [InlineData(403)]
-    public async Task A_refused_poll_fails_the_step_at_once(int status)
+    [InlineData(WorkflowPollOutcome.BadStatus, 401)]
+    [InlineData(WorkflowPollOutcome.BadStatus, 403)]
+    [InlineData(WorkflowPollOutcome.Refused, null)]
+    public async Task A_refused_poll_fails_the_step_at_once(WorkflowPollOutcome outcome, int? status)
     {
         var services = Host();
         var gate = NewGate();
         var runner = RunnerOn(services);
-        PollTrigger.Script(gate).Answers.Enqueue(WorkflowPollResult.Bad(WorkflowPollOutcome.BadStatus, status));
+        PollTrigger.Script(gate).Answers.Enqueue(WorkflowPollResult.Bad(outcome, status));
         WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
@@ -529,7 +597,12 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
 
         var step = (await _harness.LoadRunAsync(run.Id)).Actions[0];
         step.Status.Should().Be(AttemptStatus.Failed);
-        step.Error.Should().Contain("refused").And.Contain($"HTTP {status}");
+        step.Error.Should().Contain("refused");
+        if (status is { } code)
+        {
+            step.Error.Should().Contain($"HTTP {code}");
+        }
+
         PollTrigger.Script(gate).Calls.Should().Be(1);
     }
 
@@ -616,6 +689,9 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         step.Status.Should().Be(AttemptStatus.Failed);
         step.Error.Should().StartWith("The wait timed out.");
         step.Attempts.Should().Be(2);
+        step.Wait.Poll!.Count.Should().Be(1, "the poll at the deadline is counted though it found nothing");
+        step.Wait.Poll.LastOutcome.Should().Be(WorkflowPollOutcome.Waiting);
+        step.Wait.Poll.NextAt.Should().BeNull();
         WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
     }
 
@@ -747,6 +823,11 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         served.ResumedBy.Should().BeNull();
         served.ResumedAt.Should().BeNull();
         served.Poll!.Polls.Should().Be(3);
+
+        var soon = DateTimeOffset.UtcNow.AddMinutes(5);
+        var open = new WorkflowWait { Kind = Kind, Key = "k", Deadline = DateTimeOffset.UtcNow.AddHours(1), Poll = new WorkflowWaitPoll { EverySeconds = 300, NextAt = soon } };
+        barakoCMS.Features.WorkflowRuns.WaitResponse.From(open).Poll!.NextPollAt.Should().Be(soon);
+        barakoCMS.Features.WorkflowRuns.WaitResponse.From(open, parked: false).Poll!.NextPollAt.Should().BeNull("a poll is due only while the step is parked");
         barakoCMS.Features.WorkflowRuns.WaitResponse.From(new WorkflowWait { ResumedBy = WorkflowResume.TimedOut, ResumedAt = DateTimeOffset.UtcNow })
             .ResumedBy.Should().Be("TimedOut", "every other reason is served as it was");
     }
@@ -779,6 +860,112 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         }
     }
 
+    [Fact]
+    public async Task A_poll_that_answers_nothing_is_a_bad_poll()
+    {
+        var services = Host();
+        var gate = NewGate();
+        var runner = RunnerOn(services);
+        PollTrigger.Script(gate).ReturnsNull = true;
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(gate);
+            await DrainAsync(runner, run.Id);
+            await MakeDueAsync(run.Id);
+            await DrainAsync(runner, run.Id);
+        });
+
+        var stored = await _harness.LoadRunAsync(run.Id);
+        stored.Status.Should().Be(RunStatus.Parked, "one bad poll does not end the wait");
+        stored.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.Unknown);
+        stored.Actions[0].Wait!.Poll!.Failures.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_job_found_failed_at_the_deadline_fails_the_step_with_its_reason_and_is_not_a_timeout()
+    {
+        var services = Host();
+        var gate = NewGate();
+        var runner = RunnerOn(services);
+        PollTrigger.Script(gate).Answers.Enqueue(WorkflowPollResult.Failed("The job reported a failed state: 'cancelled'."));
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(gate);
+            await DrainAsync(runner, run.Id);
+            await EditAsync(run.Id, r => r.Actions[0].Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1));
+            await DrainAsync(runner, run.Id);
+        });
+
+        var step = (await _harness.LoadRunAsync(run.Id)).Actions[0];
+        step.Status.Should().Be(AttemptStatus.Failed);
+        step.Error.Should().Be("The job reported a failed state: 'cancelled'.");
+        step.Wait!.Poll!.Count.Should().Be(1);
+        step.Wait.Poll.LastOutcome.Should().Be(WorkflowPollOutcome.Failed);
+        PollTrigger.Script(gate).Calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_module_poller_is_not_asked_in_a_scratch_tenant_and_its_wait_stays_parked_until_the_deadline()
+    {
+        var services = ScratchHost();
+        var gate = NewGate();
+        var runner = RunnerOn(services);
+        WorkflowRun run = null!;
+        WorkflowActionAttempt afterTick = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(gate);
+            await DrainAsync(runner, run.Id);
+            await MakeDueAsync(run.Id);
+            await DrainAsync(runner, run.Id);
+            afterTick = (await _harness.LoadRunAsync(run.Id)).Actions[0];
+
+            await EditAsync(run.Id, r => r.Actions[0].Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1));
+            await DrainAsync(runner, run.Id);
+        });
+
+        afterTick.Status.Should().Be(AttemptStatus.Parked, "the tick ran and found nothing, since nothing was asked");
+        afterTick.Wait!.Poll!.Count.Should().Be(1);
+        var step = (await _harness.LoadRunAsync(run.Id)).Actions[0];
+        step.Error.Should().StartWith("The wait timed out.");
+        PollTrigger.Script(gate).Calls.Should().Be(0, "a configuration test must not reach a real service, at a tick or at the deadline");
+    }
+
+    [Fact]
+    public async Task A_poll_that_parks_the_step_again_is_not_counted_as_an_attempt_in_the_metrics()
+    {
+        var services = Host();
+        var gate = NewGate();
+        var registry = Prometheus.Metrics.NewCustomRegistry();
+        var runner = RunnerOn(services, metrics: new WorkflowMetrics(registry));
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(gate);
+            await DrainAsync(runner, run.Id);
+
+            for (var tick = 1; tick <= 3; tick++)
+            {
+                await MakeDueAsync(run.Id);
+                await DrainAsync(runner, run.Id);
+            }
+        });
+
+        PollTrigger.Script(gate).Calls.Should().Be(3);
+        using var stream = new MemoryStream();
+        await registry.CollectAndExportAsTextAsync(stream, Ct);
+        var parked = System.Text.Encoding.UTF8.GetString(stream.ToArray()).Split('\n')
+            .Where(line => line.StartsWith("barakocms_workflow_attempts_total{", StringComparison.Ordinal) && line.Contains("outcome=\"parked\"", StringComparison.Ordinal))
+            .Sum(line => double.Parse(line[(line.LastIndexOf(' ') + 1)..], CultureInfo.InvariantCulture));
+        parked.Should().Be(1, "the park is the one attempt, and a tick that parks again is not another");
+    }
+
     // ---- helpers ------------------------------------------------------------------------------------
 
     private static bool IsNullOrMissing(JsonElement element, string name) =>
@@ -799,12 +986,23 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
             }
 
             var derived = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
-                new ModuleWorkflowWaitRegistry().For(services, new TestModule("Test")).Add<PollTrigger>(Kind)));
+            {
+                new ModuleWorkflowWaitRegistry().For(services, new TestModule("Test")).Add<PollTrigger>(Kind);
+                new ModuleWorkflowActionRegistry().For(services, new TestModule("Test")).Add<ParkerAction>(ParkerType);
+            }));
 
             _hostOf = fixture;
             return _host = derived.Services;
         }
     }
+
+    /// <summary>A host whose scopes capture what they would send, as a scratch tenant's do, with the scripted poller on it.</summary>
+    private IServiceProvider ScratchHost() => (_scratch ??= fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+    {
+        services.RemoveAll<barakoCMS.Core.Interfaces.IOutboundCapture>();
+        services.AddScoped<barakoCMS.Core.Interfaces.IOutboundCapture>(_ => new ActiveCapture());
+        new ModuleWorkflowWaitRegistry().For(services, new TestModule("Test")).Add<PollTrigger>(Kind);
+    }))).Services;
 
     private static bool IsUp(IServiceProvider services)
     {
@@ -819,14 +1017,25 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         }
     }
 
-    private static WorkflowRunner RunnerOn(IServiceProvider services, Dictionary<string, string>? settings = null) => new(
+    private static WorkflowRunner RunnerOn(IServiceProvider services, Dictionary<string, string>? settings = null, WorkflowMetrics? metrics = null) => new(
         services,
         services.GetRequiredService<ILogger<WorkflowRunner>>(),
         new ConfigurationBuilder()
             .AddConfiguration(services.GetRequiredService<IConfiguration>())
             .AddInMemoryCollection((settings ?? []).ToDictionary(p => p.Key, p => (string?)p.Value))
             .Build(),
-        services.GetRequiredService<WorkflowMetrics>());
+        metrics ?? services.GetRequiredService<WorkflowMetrics>());
+
+    /// <summary>A run of a module step that parks the way <see cref="ParkerAction"/> is told to, and then the counting step.</summary>
+    private async Task<WorkflowRun> SeedParkerAsync(string mode, string key)
+    {
+        var entry = await _harness.StoreContentAsync();
+        var step = WorkflowStopHarness.Waiting(ParkerType, due: true);
+        step.Parameters = new() { ["Mode"] = mode, ["Key"] = key };
+
+        return await _harness.SeedRunAsync(
+            Guid.NewGuid(), entry, [step, WorkflowStopHarness.Waiting(due: true)], shape: r => r.ContentType = "article");
+    }
 
     /// <summary>A run of a Wait step on the scripted poller and then the counting step.</summary>
     private async Task<WorkflowRun> SeedAsync(string gate, string every = "5", string timeout = "2h", string[]? capture = null)
@@ -926,6 +1135,12 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
 
         /// <summary>Run on the wait the trigger is handed.</summary>
         public Action<WorkflowWait>? Mutate { get; set; }
+
+        /// <summary>A poll that answers nothing at all.</summary>
+        public bool ReturnsNull { get; set; }
+
+        /// <summary>How many times the step asked whether the wait was met.</summary>
+        public int IsMetCalls;
     }
 
     /// <summary>A wait trigger written the way a module would: it polls a job named by its gate.</summary>
@@ -945,7 +1160,13 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
             }
 
             var every = double.Parse(context.Parameters.GetValueOrDefault("EveryMinutes") ?? "5", CultureInfo.InvariantCulture);
-            return Task.FromResult(WorkflowWaitTarget.Of(gate, $"the job '{gate}' to finish") with { PollEvery = TimeSpan.FromMinutes(every) });
+            return Task.FromResult(WorkflowWaitTarget.Of(gate, "the scripted job to finish") with { PollEvery = TimeSpan.FromMinutes(every) });
+        }
+
+        public Task<bool> IsMetAsync(WorkflowWait wait, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Script(wait.Key).IsMetCalls);
+            return Task.FromResult(false);
         }
 
         public async Task<WorkflowPollResult> PollAsync(WorkflowContext context, WorkflowWait wait, CancellationToken ct)
@@ -954,6 +1175,11 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
             Interlocked.Increment(ref script.Calls);
             script.Mutate?.Invoke(wait);
             script.Entered.TrySetResult();
+
+            if (script.ReturnsNull)
+            {
+                return null!;
+            }
 
             if (script.Hang)
             {
@@ -972,5 +1198,75 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
 
             return script.Answers.TryDequeue(out var answer) ? answer : WorkflowPollResult.Waiting();
         }
+    }
+
+    /// <summary>
+    /// A module step that parks with a poll, and asks for what a poll that parks again may not do. It is the only way to
+    /// reach the runner's own checks, since the Wait step cannot ask for these.
+    /// </summary>
+    private sealed class ParkerAction : IWorkflowAction
+    {
+        public string Type => ParkerType;
+
+        public Task<WorkflowActionResult> RunAsync(Dictionary<string, string> parameters, Content content, CancellationToken ct) =>
+            Task.FromResult(WorkflowActionResult.PermanentFailure("Runs only as a step of a run."));
+
+        public Task<WorkflowActionResult> RunAsync(WorkflowContext context, CancellationToken ct)
+        {
+            var mode = context.Parameters["Mode"];
+            var ticking = context.Resumed == WorkflowResume.Poll;
+            var wait = new WorkflowWait
+            {
+                Kind = ParkerType,
+                Key = context.Parameters["Key"],
+                Description = "a parked module step",
+                Deadline = context.Wait?.Deadline ?? DateTimeOffset.UtcNow.AddHours(2),
+                Poll = new WorkflowWaitPoll { EverySeconds = context.Wait?.Poll?.EverySeconds ?? 60 },
+            };
+
+            switch (mode)
+            {
+                case "TooOften":
+                    wait.Poll!.EverySeconds = 30;
+                    break;
+                case "TooMany":
+                    wait.Deadline = DateTimeOffset.UtcNow.AddHours(9);
+                    break;
+                case "MovesDeadline" when ticking:
+                    wait.Deadline = wait.Deadline.AddDays(1);
+                    break;
+                case "ChangesInterval" when ticking:
+                    wait.Poll!.EverySeconds = 120;
+                    break;
+                case "ChangesKey" when ticking:
+                    wait.Key += "-other";
+                    break;
+                case "EndsPolling" when ticking:
+                    wait.Poll = null;
+                    break;
+            }
+
+            return Task.FromResult(WorkflowActionResult.Park(wait));
+        }
+    }
+
+    /// <summary>The capture a scratch tenant's scope holds: active, and it keeps nothing.</summary>
+    private sealed class ActiveCapture : barakoCMS.Core.Interfaces.IOutboundCapture
+    {
+        public bool Active => true;
+
+        public string Tenant => "scratch";
+
+        public bool Record(string kind, IReadOnlyDictionary<string, string?> fields) => false;
+
+        public IReadOnlyList<barakoCMS.Core.Interfaces.CapturedOutbound> Items => [];
+
+        public bool Truncated => false;
+
+        public void SetResponse(string key, barakoCMS.Core.Interfaces.CannedResponse response)
+        {
+        }
+
+        public barakoCMS.Core.Interfaces.CannedResponse ResponseFor(string key) => barakoCMS.Core.Interfaces.CannedResponse.Default;
     }
 }

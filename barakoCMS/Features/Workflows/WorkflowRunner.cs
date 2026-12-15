@@ -917,6 +917,9 @@ internal sealed partial class WorkflowRunner(
             }
 
             outcome = await WithinWaitBoundAsync(session, attempt, outcome, ct);
+
+            // A poll that parks the step again is not an attempt, so it is not counted as one.
+            var polledAgain = outcome.Status == AttemptStatus.Parked && IsPollTick(attempt) && outcome.Wait?.Poll is not null;
             ApplyToRun(latest, attempt, outcome);
             session.Update(latest);
             await StoreOutboxAsync(session, outcome, ct);
@@ -930,7 +933,11 @@ internal sealed partial class WorkflowRunner(
                 return false;
             }
 
-            Metrics.Recorded(attempt.ActionType, outcome.Registered, attempt.Status, outcome.ElapsedMs, tenantId);
+            if (!polledAgain)
+            {
+                Metrics.Recorded(attempt.ActionType, outcome.Registered, attempt.Status, outcome.ElapsedMs, tenantId);
+            }
+
             Metrics.Finished(latest.Status, tenantId);
 
             if (WorkflowMetrics.HaltedTheRun(latest, attempt)) Metrics.Halted(tenantId);
@@ -1453,7 +1460,7 @@ internal sealed partial class WorkflowRunner(
             return staging is { Messages.Count: > 0 } ? succeeded with { Outbox = [.. staging.Messages] } : succeeded;
         }
 
-        return new Outcome(AttemptStatus.Failed, result.Error, elapsedMs, result.Retryable, ResponseStatus: result.ResponseStatus);
+        return new Outcome(AttemptStatus.Failed, result.Error, elapsedMs, result.Retryable, ResponseStatus: result.ResponseStatus, Ended: result.Ended);
     }
 
     private static WorkflowContext ContextOf(
@@ -1773,7 +1780,7 @@ internal sealed partial class WorkflowRunner(
         attempt.Outputs = outcome.Status == AttemptStatus.Succeeded ? outcome.Outputs : null;
         attempt.ProducedFiles = outcome.Status == AttemptStatus.Succeeded ? outcome.ProducedFiles : null;
         attempt.Created = outcome.Status == AttemptStatus.Succeeded ? outcome.Created : null;
-        attempt.Wait = outcome is { Status: AttemptStatus.Succeeded, Ended: { } ended } ? ended : attempt.Wait;
+        attempt.Wait = outcome is { Status: AttemptStatus.Succeeded or AttemptStatus.Failed, Ended: { } ended } ? ended : attempt.Wait;
         attempt.Retryable = outcome.Status == AttemptStatus.Failed ? outcome.Retryable : null;
         attempt.NextAttemptAt = null;
         attempt.CompletedAt = DateTimeOffset.UtcNow;
@@ -1781,7 +1788,8 @@ internal sealed partial class WorkflowRunner(
 
     /// <summary>
     /// A poll that came due and parked again. It is not an attempt: counted as one, five ticks would use up the tries a
-    /// real failure needs. Only a bad poll leaves an entry, with the number of the attempt it belongs to.
+    /// real failure needs. It leaves no entry in the history either, since a wait of 500 polls would push the park out of
+    /// it. How the last poll went is kept in the wait's poll state, and the attempt's error holds a bad one.
     /// </summary>
     private static void ApplyPollTick(WorkflowActionAttempt attempt, Outcome outcome, DateTimeOffset finishedAt)
     {
@@ -1790,21 +1798,6 @@ internal sealed partial class WorkflowRunner(
         attempt.DurationMs = outcome.ElapsedMs;
         attempt.ResponseStatus = outcome.ResponseStatus;
         attempt.Error = Clean(outcome.PollNote);
-
-        if (outcome.PollNote is not null)
-        {
-            attempt.RecordAttempt(new WorkflowAttemptEntry
-            {
-                Number = attempt.Attempts,
-                StartedAt = finishedAt.AddMilliseconds(-outcome.ElapsedMs),
-                FinishedAt = finishedAt,
-                Outcome = AttemptStatus.Failed,
-                ResponseStatus = outcome.ResponseStatus,
-                Error = attempt.Error,
-                Retryable = true,
-                DurationMs = outcome.ElapsedMs,
-            });
-        }
 
         outcome.Wait!.ParkedAt = attempt.Wait!.ParkedAt;
         attempt.Status = AttemptStatus.Parked;
