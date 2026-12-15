@@ -484,8 +484,8 @@ An entry whose content type has no definition on the target is written as it is 
 Background passes. A handle that is `Suspended` is listed by the passes that walk every tenant. None of them changes
 what the import wrote: the job queue, the outbox, the workflow runner, the build hook sweep, the CDN purge sender and the
 rewrap and credential migration passes find nothing of the import's to act on, the retention sweep is covered below, the
-redaction of workflow execution logs leaves a handle whose newest import did not complete alone, and the workflow
-projection skips the import header. The scheduled content, rollup and collection sync passes skip a handle that is not
+redaction pass of workflow execution logs finds none to rewrite because the writer redacts each log as it writes it
+(masked parameters, no raw error text, marked redacted), and the workflow projection skips the import header. The scheduled content, rollup and collection sync passes skip a handle that is not
 `Active`.
 
 Things to know:

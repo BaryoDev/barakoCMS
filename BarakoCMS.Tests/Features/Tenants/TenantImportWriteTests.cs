@@ -1089,6 +1089,33 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_workflow_execution_log_with_a_credential_is_stored_masked_and_marked_redacted_by_the_writer()
+    {
+        var id = Guid.NewGuid();
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(WorkflowExecutionLog), [Json(new WorkflowExecutionLog
+        {
+            Id = id, WorkflowId = Guid.NewGuid(), Redacted = false,
+            Actions = [new ActionExecutionLog
+            {
+                ActionType = "Webhook", ResolvedParameters = new() { ["Url"] = "https://example.invalid/hook?k=SECRETLOGURL", ["Status"] = "Published" },
+                ErrorMessage = "failed with SECRETLOGERROR",
+            }],
+        })])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        await using var session = Store.QuerySession(s.Handle);
+        var stored = (await session.LoadAsync<WorkflowExecutionLog>(id, Ct))!;
+        stored.Redacted.Should().BeTrue("the writer marks it, so no pass is left to do it");
+        var action = stored.Actions.Should().ContainSingle().Which;
+        action.ResolvedParameters["Url"].Should().Be("[redacted]");
+        action.ResolvedParameters["Status"].Should().Be("Published");
+        action.ErrorMessage.Should().NotContain("SECRETLOGERROR");
+        JsonSerializer.Serialize(stored).Should().NotContain("SECRETLOG");
+    }
+
+    [Fact]
     public async Task A_credential_header_in_a_request_definition_of_a_file_is_imported_blank_and_counted()
     {
         var s = await NewAsync(h => [ArchiveSource.Of(typeof(RequestDefinition), [Json(new RequestDefinition
@@ -1172,25 +1199,12 @@ public class TenantImportWriteTests : IAsyncLifetime
         return snapshot;
     }
 
-    private async Task<int> LogsRedactedAsync(string handle)
-    {
-        await using var session = Store.QuerySession(handle);
-        return await session.Query<WorkflowExecutionLog>().CountAsync(l => l.Redacted, Ct);
-    }
-
     [Fact]
     public async Task Background_passes_over_a_suspended_import_target_change_nothing_the_import_wrote()
     {
         var (handle, file, path) = await ExportAndEraseAsync("passes-mark");
         var s = await CreateJobAsync(handle, file, path, enableWorkflows: true);
-        // Killed once the execution logs are in, so the passes below meet a log, a definition and a run the import wrote and the rest still to come.
-        Runner.AfterChunk = async _ =>
-        {
-            if ((await JobAsync(s)).Sources.Single(p => p.Name == typeof(WorkflowExecutionLog).FullName).Done > 0)
-            {
-                throw new InvalidOperationException("the run is killed");
-            }
-        };
+        Runner.AfterChunk = n => n >= 6 ? throw new InvalidOperationException("the run is killed") : Task.CompletedTask;
         try
         {
             var killed = async () => await Runner.RunAsync(handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
@@ -1208,8 +1222,6 @@ public class TenantImportWriteTests : IAsyncLifetime
         var before = await SnapshotAsync(handle);
         before.Should().NotBeEmpty();
         before.Values.Should().Contain(v => !v.StartsWith("0:"));
-        before[typeof(WorkflowExecutionLog).FullName!].Should().NotStartWith("0:", "the pass that marks a log redacted has a log to change");
-        (await LogsRedactedAsync(handle)).Should().Be(0);
 
         // The fixture takes these services out of the host, so each is built from the host's own registrations.
         var now = DateTimeOffset.UtcNow;
@@ -1225,7 +1237,6 @@ public class TenantImportWriteTests : IAsyncLifetime
         await (Host.Services.GetService<CdnPurgeSender>() ?? Make<CdnPurgeSender>()).SweepAllTenantsAsync(now, Ct);
 
         (await SnapshotAsync(handle)).Should().Equal(before, "what an import wrote is the same after every pass that visits a suspended handle");
-        (await LogsRedactedAsync(handle)).Should().Be(0, "an imported log is not marked redacted while its import is not done");
         await using var session = Store.QuerySession(handle);
         (await session.Query<PendingCdnPurge>().CountAsync(Ct)).Should().Be(0);
         (await session.Query<OutboxMessage>().CountAsync(Ct)).Should().Be(0);

@@ -117,7 +117,9 @@ internal static class CoreTenantImportPolicies
                 run.RunAsContentTypes = null;
             },
         });
-        Add<WorkflowExecutionLog>(table);
+        // The stored redaction of a log (masked parameters, no raw error text, marked redacted) is applied as the log is written, so
+        // an imported log never holds what the source captured and the redaction pass has nothing left to rewrite.
+        Add<WorkflowExecutionLog>(table, TenantImportPolicy.Import((row, _) => barakoCMS.Infrastructure.Services.WorkflowDebugger.RedactStored((WorkflowExecutionLog)row)));
         Add<Connector>(table);
     }
 
