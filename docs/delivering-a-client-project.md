@@ -84,8 +84,9 @@ In a container, mount the file into it and set `Seed__File` on the API service:
 
 It is the document `GET /api/config/export` writes, plus a `tenants` section only the seeder reads.
 The top-level sections apply to the `default` tenant. Each tenant is keyed by its handle and carries
-its name, its domains, its first members, and under `config` the sections applied inside it:
-`roles`, `contentTypes`, `permissionRules`, `workflows`, `screens`, `connectors`, `tests` and, with the Forms module,
+its name, its domains, its first members, and under `config` the sections the file may carry. The seed
+skips some of them, named below the list of rules for a seed file:
+`roles`, `contentTypes`, `permissionRules`, `queries`, `workflows`, `screens`, `connectors`, `tests` and, with the Forms module,
 `forms`. A role is owned by the tenant whose `config` creates it, so a client's roles go under that
 client. Members are added the way step 5 describes: by email, with no password, holding the roles
 named, each found among that tenant's own roles and then the platform roles.
@@ -130,9 +131,10 @@ What the seeder does with it:
 - **No secrets.** A connector names its secrets and never carries a value, and a document carrying
   one is refused. Set them after the first start with `PUT /api/connectors/{slug}`.
 
-`siteSettings`, `screens`, and with the Portability module `contents`, are skipped with a warning in the log:
+`siteSettings`, `queries`, `screens`, and with the Portability module `contents`, are skipped with a warning in the log:
 `siteSettings` and `contents` are written as entries for a signed-in caller, the way the content routes
-write them, and a screen's roles are judged against a signed-in person. Apply them
+write them, and a screen's roles and a saved query's fields are judged against a signed-in person, so a file that
+carries them is still valid and the seed applies every other section of it. Apply them
 afterwards with `POST /api/config/apply`, described in step 4.
 
 Several replicas starting on an empty database each run the seeder. More than one can apply the file
@@ -459,8 +461,8 @@ afterwards. A server stores, checks and exports cases, and [`POST /api/config/te
 ### Console screens in the document
 
 The stored list, form and dashboard screens of the console are the `screens` section, keyed by slug, with
-their roles by name. A dashboard names saved queries, which no config document carries yet, so create them
-in the tenant first. It needs the `manage_screens` capability as well as `manage_config`, it is
+their roles by name. A dashboard names saved queries, which the `queries` section carries, so one document
+holds a dashboard and the queries behind it. A screen needs the `manage_screens` capability as well as `manage_config`, it is
 checked by the same code as `POST /api/screens`, and a screen the document leaves out is a
 destructive change. An export that has `screens` applied to a server older than this section is
 refused, with the section named. A stored screen that has gone stale, say one that names a field

@@ -28,7 +28,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
             }
 
             var query = context.Queries.GetValueOrDefault(tile.Query);
-            var problem = query is null ? $"no saved query '{tile.Query}' exists in this tenant." : ScreenTileFit.Problem(tile, query);
+            var problem = query is null ? MissingQuery(tile.Query, context) : ScreenTileFit.Problem(tile, query);
             if (problem is not null)
             {
                 ScreenRules.Add(result, "tiles", $"Tile '{tile.Name}': {problem}");
@@ -52,6 +52,19 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
             await JudgeRolesAsync(tile, (query, type), roles, carrier, result, context, ct);
         }
     }
+
+    /// <summary>
+    /// What is said of a tile whose query is not stored. The save route's sentence, and for a document that has its own
+    /// <c>queries</c> section, one that names the document and the tenant: a query the document holds is not stored only
+    /// when that section was not applied, and any other is in neither.
+    /// </summary>
+    private static string MissingQuery(string slug, ScreenCheckContext context) => context.DocumentQueries switch
+    {
+        null => $"no saved query '{slug}' exists in this tenant.",
+        { } held when held.Contains(slug) =>
+            $"the saved query '{slug}' is in the queries section of this document, which is not applied while this document has errors, so this tile cannot be checked against it.",
+        _ => $"neither the queries section of this document nor this tenant has a saved query '{slug}'.",
+    };
 
     /// <summary>Asks for the live queries a document's tiles name that no earlier check has asked about, once.</summary>
     private async Task LoadAsync(List<ScreenTile> tiles, ScreenCheckContext context, CancellationToken ct)
