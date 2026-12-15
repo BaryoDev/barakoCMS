@@ -52,9 +52,9 @@ public class QueryConfigSectionTests(IntegrationTestFixture fixture)
         var (rows, totals, text, viaRoute) = (Slug("rows"), Slug("tot"), Slug("txt"), Slug("rt"));
         var textBody = new Dictionary<string, object?> { ["name"] = "As text", ["text"] = $"from {w.Type.Name} select Title, Notes limit 5" };
         var document = Document((rows, Rows(w.Type.Name)), (totals, Totals(w.Type.Name)), (text, textBody));
-        await SaveOkAsync(w.Admin, viaRoute, textBody);
 
         var (applied, appliedBody) = await ApplyAsync(w.Admin, document);
+        await SaveOkAsync(w.Admin, viaRoute, textBody);
         var (_, first) = await ExportAsync(w.Admin, "queries");
         var back = new { version = 1, queries = first.GetProperty("queries") };
         var (_, plan) = await PlanAsync(w.Admin, back);
