@@ -159,7 +159,9 @@ counts it in `skipped` and notes the step, and an install of that plan is refuse
 value. Add the value to `map` or correct the entries, then plan again. An entry whose value is already what the
 convert would write, an entry with no value and an entry with a null are not written. The type change itself (the
 field is `string` in the installed file and `int` in the new one) is the file's own change, and the install needs
-`allowDestructive` for it as for any retype. The file is refused when `field` is not a field of the type, holds a
+`allowDestructive` for it as for any retype. The file is refused when `field` is not a field of the type, is not Public (the plan answers counts of what the step
+finds, which a reader who may not read a Hidden or sensitive value must not get, so the type in the file, the installed file
+and the type as the tenant holds it now must all say Public), holds a
 list, a token, a computed value or a rollup, is named by a rule, a header or a rollup, is not one of the types above,
 or has a map value that is not a value of its type. An upgrade also refuses a `field` that the installed file holds
 as a list or as a type a convert does not read.
@@ -168,7 +170,7 @@ as a list or as a type a convert does not read.
 
 A module on the server can add kinds of data step under its own name (see "Data step kinds" in `MODULES.md`). A step
 of one is `{ "id", "kind": "Module.kind", "type", "fields", "with" }`: `fields` is 1 to 10 names of single value
-fields of the type, and `with` is an optional object of at most 4000 characters as compact JSON, for the kind's own
+Public fields of the type, and `with` is an optional object of at most 4000 characters as compact JSON, for the kind's own
 values. Nothing else is a key. A file that names a kind no module on the server adds is refused with a 400 that
 names the step and the kind. The module checks the step when the file is planned, and its sentences come back with
 the step id, cleaned of credentials and at most 5 of them, each cut to 300 characters.

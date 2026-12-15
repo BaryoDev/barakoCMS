@@ -90,6 +90,7 @@ internal static partial class DataStepRules
         }
 
         var errors = KindErrors(step, field, where);
+        errors.AddRange(NotReadErrors(step, field, where));
         errors.AddRange(NamedErrors(step, field.Name, type, all));
         var target = FieldTypeRegistry.CanonicalName(field.Type);
         if (field.Multiple || target is null || !FieldConversion.Targets.Contains(target))
@@ -127,6 +128,7 @@ internal static partial class DataStepRules
             }
 
             errors.AddRange(KindErrors(step, field, where));
+            errors.AddRange(NotReadErrors(step, field, where));
             errors.AddRange(NamedErrors(step, field.Name, type, all));
             if (field.Multiple)
             {
@@ -136,6 +138,16 @@ internal static partial class DataStepRules
 
         return errors;
     }
+
+    /// <summary>
+    /// A convert and a module's step read the values of the fields they name and answer counts of what they found, so a field
+    /// a reader of the plan may not read (anything but Public) is refused, as a split and a rename refuse their source.
+    /// The sentence names the field and no value.
+    /// </summary>
+    internal static List<string> NotReadErrors(DataStep step, FieldDefinition field, string where) =>
+        field.Sensitivity == SensitivityLevel.Public
+            ? []
+            : [$"Data step '{step.Id}': '{field.Name}' is {field.Sensitivity} {where}, and a {(step.Kind == DataStepKinds.Convert ? "convert" : "module step")} would report counts of its values. Only a Public field is read by a step that counts what it finds."];
 
     private static List<string> ModuleKindErrors(DataStep step, ModuleDataStepKinds? kinds) =>
         kinds?.Find(step.Kind) is { } kind
@@ -155,6 +167,11 @@ internal static partial class DataStepRules
 
             const string installed = "in the installed file";
             errors.AddRange(KindErrors(step, field, installed));
+            if (step.Kind == DataStepKinds.Convert)
+            {
+                errors.AddRange(NotReadErrors(step, field, installed));
+            }
+
             if (step.Kind == DataStepKinds.SplitField)
             {
                 errors.AddRange(PublicErrors(step, field, installed));
@@ -164,6 +181,17 @@ internal static partial class DataStepRules
             {
                 errors.Add($"Data step '{step.Id}': '{field.Name}' is {(field.Multiple ? "a list" : $"a {field.Type} field")} {installed}, and a convert reads one plain value of one of {string.Join(", ", FieldConversion.Sources)}.");
             }
+        }
+
+        foreach (var step in listed.Where(s => s.Kind is not (DataStepKinds.RenameField or DataStepKinds.SetDefault or DataStepKinds.SplitField or DataStepKinds.Convert)))
+        {
+            if (types.GetValueOrDefault(ContentTypeName.Normalize(step.Type)) is not { } type)
+            {
+                continue;
+            }
+
+            errors.AddRange((step.Fields ?? []).Select(n => type.Fields.FieldNamed(n)).OfType<FieldDefinition>()
+                .SelectMany(f => NotReadErrors(step, f, "in the installed file")));
         }
 
         return errors;

@@ -48,6 +48,20 @@ internal static partial class DataStepCounts
     /// </summary>
     private static async Task<UpgradeDataStep> ScanAsync(IDocumentSession session, DataStep step, string type, int total, Scan scan, CancellationToken ct)
     {
+        var definition = scan.Definitions?.GetValueOrDefault(type)
+            ?? await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(step.Type, ct);
+        var live = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(step.Type, ct);
+        if (definition is null)
+        {
+            return Of(step, 0, 0, total, $"'{step.Type}' is not a content type this tenant holds.", $"Data step '{step.Id}': '{step.Type}' is not a content type this tenant holds.");
+        }
+
+        // Before any entry is read or counted: what the step would report is a count of values the caller may not read.
+        if (NotPublic(step, definition, live) is { } hidden)
+        {
+            return Of(step, 0, 0, total, $"An install of this step is refused: {Reason(hidden)}", hidden);
+        }
+
         var readable = total == 0 ? 0 : await Matching(session, step, type).CountAsync(ct);
         if (readable == 0)
         {
@@ -64,13 +78,6 @@ internal static partial class DataStepCounts
         }
 
         scan.Read += readable;
-        var definition = scan.Definitions?.GetValueOrDefault(type)
-            ?? await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(step.Type, ct);
-        if (definition is null)
-        {
-            return Of(step, readable, 0, total, $"'{step.Type}' is not a content type this tenant holds.", $"Data step '{step.Id}': '{step.Type}' is not a content type this tenant holds.");
-        }
-
         var (changed, lost, failure) = await ReadAsync(session, step, type, definition, scan, ct);
         var refusal = failure ?? (lost > 0
             ? $"Data step '{step.Id}': {lost} entries of '{step.Type}' hold a value of '{step.Field}' that does not become a value of the new type with this map. A convert never drops a value, so an install is refused. Add the value to the map, or correct the entries."
@@ -84,6 +91,28 @@ internal static partial class DataStepCounts
                     : $"Runs the step of the module on {changed} of {total} entries of '{step.Type}'.";
 
         return Of(step, changed, lost, total, summary, refusal);
+    }
+
+    /// <summary>
+    /// The refusal for a field the step names that is not Public in the file's type or in the type as the tenant holds it
+    /// now, or null. The live type is the one the caller's reads are masked by, so it decides as much as the file does. The
+    /// sentence names the field and holds no value.
+    /// </summary>
+    private static string? NotPublic(DataStep step, ContentTypeDefinition file, ContentTypeDefinition? live)
+    {
+        IEnumerable<string> names = step.Kind == DataStepKinds.Convert ? [step.Field!] : step.Fields ?? [];
+        foreach (var name in names)
+        {
+            foreach (var (definition, where) in new[] { (file, "in this file"), (live, "in the type as this tenant holds it now") })
+            {
+                if (definition?.Fields.FieldNamed(name) is { } field && DataStepRules.NotReadErrors(step, field, where) is { Count: > 0 } errors)
+                {
+                    return errors[0];
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string Reason(string refusal) => refusal[(refusal.IndexOf("': ", StringComparison.Ordinal) + 3)..];

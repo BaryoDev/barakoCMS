@@ -190,6 +190,90 @@ public class PackageDataStepKindsRunTests
         (await AuditTextAsync(_callers, tenant)).Should().NotContain("sentinel");
     }
 
+    /// <summary>The package of <see cref="Typed"/> with Age as a number the file gives <paramref name="sensitivity"/>.</summary>
+    private static Dictionary<string, object> AgeOf(string version, string type, string ageType, string sensitivity, params object[] steps)
+    {
+        var document = Pack(version, type, ["Title", "Age"], steps);
+        document["contentTypes"] = new Dictionary<string, object>
+        {
+            [type] = new
+            {
+                displayName = "Post",
+                fields = new object[]
+                {
+                    new { name = "Title", displayName = "Title", type = "string" },
+                    new { name = "Age", displayName = "Age", type = ageType, sensitivity },
+                },
+            },
+        };
+        return document;
+    }
+
+    [Fact]
+    public async Task A_convert_on_a_hidden_field_is_refused_at_the_plan_and_at_the_install_and_no_count_or_value_is_in_the_answer()
+    {
+        var tenant = await _callers.TenantAsync();
+        var client = await _callers.SuperAdminAsync(tenant);
+        var type = TestNames.Compact("post");
+        await InstallAsync(client, AgeOf("1.0.0", type, "string", "Hidden"));
+        await SeedAsync(_callers, tenant, type, Entry("a", ("Age", "guess-sentinel")), Entry("b", ("Age", "42")));
+        var inFile = AgeOf("1.1.0", type, "int", "Hidden", Convert("age-number", type, "Age", new() { ["guess-sentinel"] = "7" }));
+        var fromInstalled = AgeOf("1.2.0", type, "int", "Public", Convert("age-number", type, "Age", new() { ["guess-sentinel"] = "7" }));
+        var before = await SnapshotAsync(_callers, tenant, type, audit: false);
+
+        var (plannedFile, planFile) = await PlanResolvedAsync(client, inFile, null);
+        var (installedFile, bodyFile) = await UpgradeAsync(client, inFile, null, allowDestructive: true);
+        var (plannedOld, planOld) = await PlanResolvedAsync(client, fromInstalled, null);
+        var (installedOld, bodyOld) = await UpgradeAsync(client, fromInstalled, null, allowDestructive: true);
+
+        plannedFile.StatusCode.Should().Be(HttpStatusCode.BadRequest, planFile.ToString());
+        installedFile.StatusCode.Should().Be(HttpStatusCode.BadRequest, bodyFile.ToString());
+        plannedOld.StatusCode.Should().Be(HttpStatusCode.BadRequest, planOld.ToString());
+        installedOld.StatusCode.Should().Be(HttpStatusCode.BadRequest, bodyOld.ToString());
+        ErrorsOf(planFile).Should().ContainSingle().Which.Should().Contain("'age-number'").And.Contain("'Age' is Hidden in this file");
+        ErrorsOf(planOld).Should().ContainSingle().Which.Should().Contain("'Age' is Hidden in the installed file");
+        foreach (var answer in new[] { planFile, bodyFile, planOld, bodyOld })
+        {
+            answer.ToString().Should().NotContain("sentinel").And.NotContain("\"dataSteps\":[");
+        }
+
+        (await SnapshotAsync(_callers, tenant, type, audit: false)).Should().Be(before);
+        (await AuditTextAsync(_callers, tenant)).Should().NotContain("sentinel");
+    }
+
+    [Fact]
+    public async Task A_convert_or_a_module_step_on_a_field_the_tenant_holds_as_hidden_now_counts_nothing_and_is_refused_at_the_install()
+    {
+        var host = WithModule();
+        var tenant = await _callers.TenantAsync();
+        var client = await _callers.SuperAdminAsync(tenant, host);
+        var type = TestNames.Compact("post");
+        await InstallAsync(client, AgeOf("1.0.0", type, "string", "Public"));
+        await SeedAsync(_callers, tenant, type, Entry("a", ("Age", "guess-sentinel")), Entry("b", ("Age", "42")), Entry("c", ("Age", "43")));
+        var live = (await _callers.InTenantAsync(tenant, s => s.Query<ContentTypeDefinition>().ToListAsync(TestContext.Current.CancellationToken)))!.Single(t => t.Name == type);
+        live.Fields.Single(f => f.Name == "Age").Sensitivity = SensitivityLevel.Hidden;
+        await _callers.StoreInTenantAsync(tenant, live);
+        var convert = AgeOf("1.1.0", type, "int", "Public", Convert("age-number", type, "Age", new() { ["guess-sentinel"] = "7" }));
+        var module = AgeOf("1.2.0", type, "string", "Public", Digits("digits-age", type, ["Age"]));
+
+        foreach (var (file, id) in new[] { (convert, "age-number"), (module, "digits-age") })
+        {
+            var plan = await PlanTokenBodyAsync(client, file);
+            var (response, body) = await UpgradeAsync(client, file, TokenOf(plan), allowDestructive: true);
+
+            var planned = StepsOf(plan).Should().ContainSingle().Subject;
+            (planned.GetProperty("entries").GetInt32(), planned.GetProperty("skipped").GetInt32()).Should().Be((0, 0), "the counts never reflect a value of a hidden field");
+            planned.GetProperty("summary").GetString().Should().Contain("Hidden");
+            NotesOf(plan).Should().Contain(n => n.Contains($"'{id}'") && n.Contains("An install of this plan is refused."));
+            response.StatusCode.Should().BeOneOf(HttpStatusCode.Conflict, HttpStatusCode.BadRequest);
+            plan.ToString().Should().NotContain("sentinel");
+            body.ToString().Should().NotContain("sentinel");
+        }
+
+        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.0");
+        (await StreamVersionsAsync(_callers, tenant, type)).Should().OnlyContain(v => v == 0);
+    }
+
     [Fact]
     public async Task A_module_step_is_counted_in_the_plan_and_changes_entries_through_the_upgrade_one_event_each()
     {

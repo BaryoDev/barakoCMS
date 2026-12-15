@@ -1026,7 +1026,8 @@ A package then writes `{ "id": "phone-digits", "kind": "Shop.normalizePhone", "t
   no control character. It may not be one core has (`renameField`, `setDefault`, `splitField`, `convert`) or one a module
   added before. Any of these stops the host at startup with an error that names the module and the key. A package that
   names a kind no module on the server added is refused with a 400 that names the step and the kind.
-- **What a step has.** `fields` is 1 to 10 names of single value fields of the type, none a token, a computed field or a
+- **What a step has.** `fields` is 1 to 10 names of single value Public fields of the type (the plan counts what the step would change, so a
+  field that is Hidden or sensitive in the file, the installed file or the tenant's type is refused), none a token, a computed field or a
   rollup, none named by a rule, a header or a rollup, and `with` is an optional JSON object of at most 4000 characters.
   Core checks all of that itself, as it does for a rename.
 - **Validate.** Called when the file is planned or installed, with no tenant, no network and no clock. Return one sentence

@@ -258,7 +258,19 @@ public class PackageDataStepKindsManifestTests
     {
         Run(Steps(Convert())).Errors.Should().BeEmpty();
         Run(Steps(Convert(field: "Level", map: """{"hi":"high","lo":"low"}"""))).Errors.Should().BeEmpty();
-        Run(Steps(Convert(field: "Nick", map: "{}"))).Errors.Should().BeEmpty("a convert does not move a value to a name, so a Hidden field may keep its level");
+    }
+
+    [Fact]
+    public void A_convert_or_a_module_step_on_a_field_that_is_not_public_is_refused_and_the_error_holds_no_value()
+    {
+        var kinds = KindsWith(new Fake());
+
+        var convert = Run(Steps(Convert(field: "Nick", map: """{"secret-guess-sentinel":"10"}""")), kinds).Errors;
+        var module = Run(Steps(Module(fields: """["Nick"]""")), kinds).Errors;
+
+        convert.Should().ContainSingle().Which.Should().Contain("'convert-age'").And.Contain("'Nick' is Hidden in this file").And.Contain("would report counts of its values");
+        module.Should().ContainSingle().Which.Should().Contain("'tidy-phone'").And.Contain("'Nick' is Hidden in this file").And.Contain("module step");
+        string.Join(' ', convert.Concat(module)).Should().NotContain("sentinel");
     }
 
     [Theory]
@@ -333,6 +345,17 @@ public class PackageDataStepKindsManifestTests
         Installed(Steps(Split()), TextField.Replace("\"string\"", "\"token\""), NewFields).Should().Contain(e => e.Contains("holds a token in the installed file"));
         Installed(Steps(Split()), """{"name":"Other","displayName":"Other","type":"int"}""", NewFields)
             .Should().BeEmpty("a source the installed file does not hold has no entries to split");
+    }
+
+    [Fact]
+    public void A_convert_or_a_module_step_on_a_field_that_is_not_public_in_the_installed_file_is_refused()
+    {
+        const string hidden = """{"name":"Age","displayName":"Age","type":"string","sensitivity":"Hidden"}""";
+        const string now = """{"name":"Age","displayName":"Age","type":"int"}""";
+
+        Installed(Steps(Convert()), hidden, now).Should().ContainSingle().Which.Should().Contain("'Age' is Hidden in the installed file");
+        Installed(Steps(Module(fields: """["Age"]""")), hidden, now).Should().ContainSingle().Which.Should().Contain("'Age' is Hidden in the installed file");
+        Installed(Steps(Convert()), hidden.Replace(",\"sensitivity\":\"Hidden\"", string.Empty), now).Should().BeEmpty("the control: a Public field is read");
     }
 
     [Fact]
