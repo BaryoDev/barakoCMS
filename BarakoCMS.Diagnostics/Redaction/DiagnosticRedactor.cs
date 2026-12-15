@@ -18,10 +18,11 @@ namespace BarakoCMS.Diagnostics.Redaction;
 /// <item>Every query string value, and the user and password in a URL.</item>
 /// <item>The value after a key named like a credential (password, secret, token, api key, access
 /// key, private key, auth, session, cookie, signature, otp), or like a content field marked
-/// Sensitive or Hidden in the tenant. Quoted, the whole quoted value goes, escapes included;
-/// unquoted, everything up to the next comma, semicolon, ampersand, bracket or line end goes,
-/// so a value with spaces in it goes whole. Keys inside escaped JSON (<c>\"key\":\"value\"</c>)
-/// count too.</item>
+/// Sensitive or Hidden in the tenant. A quoted string or an array goes whole, escapes included,
+/// and to the end of the text when it is never closed; unquoted, everything up to the next
+/// comma, semicolon, ampersand, bracket or line end goes, so a value with spaces in it goes whole;
+/// a cookie header goes to the end of its line. Keys inside escaped JSON
+/// (<c>\"key\":\"value\"</c>) count too. <see cref="CredentialPairRule"/> has the rules.</item>
 /// <item>Email addresses, and any unbroken run of 32 or more letters, digits, <c>-</c> or <c>_</c>
 /// holding at least one letter and one digit, which is what an API key or a session id looks like
 /// and a long type name does not.</item>
@@ -42,12 +43,12 @@ internal sealed class DiagnosticRedactor
     private static readonly Regex AbsoluteUrl = new(
         @"([A-Za-z][A-Za-z0-9+.\-]*://[^/\s""'<>(){}?#]+)[^\s""'<>(){}]*", Options, Timeout);
 
-    private readonly Regex? _sensitivePair;
+    private readonly CredentialPairRule _pairs;
 
     /// <param name="sensitiveFields">Names of fields marked Sensitive or Hidden, whose values go too.</param>
     public DiagnosticRedactor(IReadOnlyCollection<string>? sensitiveFields = null)
     {
-        _sensitivePair = CredentialRedaction.PairFor(sensitiveFields ?? []);
+        _pairs = CredentialRedaction.PairRuleFor(sensitiveFields ?? []);
     }
 
     /// <summary>One-off redaction, for a caller with no redactor of its own.</summary>
@@ -64,12 +65,7 @@ internal sealed class DiagnosticRedactor
 
         try
         {
-            var s = CredentialRedaction.RedactCredentials(text);
-            if (_sensitivePair is not null && s is not null)
-            {
-                s = _sensitivePair.Replace(s, m => m.Groups[1].Value + Mask);
-            }
-            return CredentialRedaction.RedactIdentifiers(s);
+            return CredentialRedaction.RedactIdentifiers(CredentialRedaction.RedactCredentials(text, _pairs));
         }
         catch (RegexMatchTimeoutException)
         {
