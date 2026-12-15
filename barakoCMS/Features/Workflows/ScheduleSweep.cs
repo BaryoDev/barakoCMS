@@ -65,7 +65,7 @@ internal static class ScheduleSweep
     {
         var (grace, pageSize) = SettingsFrom(config);
         var workflows = (await session.Query<WorkflowDefinition>().ToListAsync(ct))
-            .Where(w => w.Enabled && w.DateSchedule is not null)
+            .Where(w => w.Enabled && !w.Imported && w.DateSchedule is not null)
             .OrderBy(w => w.Name, StringComparer.Ordinal)
             .ToList();
 

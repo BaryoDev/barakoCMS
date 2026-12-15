@@ -27,7 +27,7 @@ internal static class TenantImportFailures
                 return new TenantImportStopException(TenantImportMessages.Changed);
             }
 
-            if (current is Npgsql.PostgresException { SqlState: "23505" } || current.GetType().Name == "DocumentAlreadyExistsException")
+            if (current is Npgsql.PostgresException { SqlState: "23505" } || current.GetType().Name is "DocumentAlreadyExistsException" or "ExistingStreamIdCollisionException")
             {
                 return new TenantImportStopException(TenantImportMessages.DuplicateRow);
             }

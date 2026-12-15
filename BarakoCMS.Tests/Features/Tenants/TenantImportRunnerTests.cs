@@ -967,11 +967,11 @@ public class TenantImportRunnerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_run_with_the_production_writer_stops_before_a_row_is_written()
+    public async Task A_run_with_a_writer_that_is_not_available_stops_before_a_row_is_written()
     {
-        _fixture.Services.GetRequiredService<ITenantImportWriter>().Available.Should().BeFalse("a production host has no writer that can write");
+        _fixture.Services.GetRequiredService<ITenantImportWriter>().Available.Should().BeTrue("a production host has a writer that can write");
         var s = await NewAsync();
-        var runner = ActivatorUtilities.CreateInstance<TenantImportRunner>(Host.Services, (ITenantImportWriter)new TenantImportRowWriter(Store, TimeProvider.System));
+        var runner = ActivatorUtilities.CreateInstance<TenantImportRunner>(Host.Services, (ITenantImportWriter)new TenantImportRowWriter(Store, TimeProvider.System) { Available = false });
 
         var more = await runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
 

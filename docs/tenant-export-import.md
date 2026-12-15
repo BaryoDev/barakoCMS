@@ -275,7 +275,8 @@ What is not in it, each counted in `notExported` or `redactedFields` with its re
   outbox messages and delivery logs, queued jobs, failed projection events, share links and the replay
   guards of links. Platform roles, tenant accounts, users and host settings belong to no tenant's rows.
 - The event history (content versions). The documents hold the current state, and an import starts the
-  history fresh. The manifest counts the streams under `notExported`.
+  history fresh: each imported entry gets a stream of its own (see "Entries" under "Import an archive"). The
+  manifest counts the streams under `notExported`.
 - The AI module's `barako_ai_embedding_vectors_<N>` tables. Each row is an embedding computed from an entry's
   text, so the entry in the archive already holds what the vector came from, and indexing again on the
   target makes them. The manifest counts them under `notExported` as one source named
@@ -417,13 +418,12 @@ state:
 { "file": "acme.tenant-export.zip", "enableWorkflows": false }
 ```
 
-This build cannot write rows yet, so the start answers 409 "Writing a tenant import is not available in this
-build." before it claims anything. The route, the job and the cancel are in place, and a later release lifts the
-gate. Until then nothing in this section can be run against a real archive.
+The start answers 202 and the job runs. When `Tenants:Import:Directory` is not set the import is off and the start
+answers 409 before it claims anything.
 
 What a start does, in order, and stops at the first refusal with nothing claimed:
 
-- It is 409 when `Tenants:Import:Directory` is not set, when this build cannot write rows, or when another start
+- It is 409 when `Tenants:Import:Directory` is not set, or when another start
   holds the start lock ("Another import is being started. Try again in a moment.").
 - The file is a bare name, a regular file in the folder and not a link. A bad name or a link is a 400, a missing file a 404.
 - One import runs at a time on a deployment. When one is queued or running, the 409 names its handle and job id.
@@ -467,10 +467,49 @@ counts, `consistent`, `enableWorkflows`, the manifest hash and `requestedBy`. Th
 which can be another administrator than the one who started the job. They hold no name, text or row from inside the
 archive.
 
+Entries. Each imported entry is written in the chunk's own transaction with a stream of events, the smallest list whose
+fold is the stored row: a `ContentCreated`, and a `ContentScheduled`, `ContentSensitivityScheduled`, `ContentTransitioned`
+(named `imported`) and `ContentUpdated` only where the row needs one to hold its schedule, its lifecycle state, its updated
+time or its last modifier, and a `ContentFieldChanged` for a rollup recount time. So an imported entry can be edited and
+rolled back through the API, its history lists, and an event sourced type can be rebuilt from it. The history before the
+import is not in the archive. Every event carries the header `barako.import` with the job id. The workflow projection
+returns at once for such an event, so an import starts no workflow run per entry, whatever `enableWorkflows` says. On a
+host with a node id, each event also takes the next origin number of that node, and the counter of the series moves with it.
+A deployment with `EventSourcing:DocumentTypesAppend` off gets a stream only for an event sourced type, as the content
+writer appends, because a stream no later write appends to would stop at the import. An entry with no created or updated
+date ends the job. A chunk of entries is cut at a quarter of `Tenants:Export:PartMaxBytes` of lines, because the data of an
+entry is held in its row and in up to three events. A content type definition is taken as stored, except that a token
+field it leaves Public is raised to Hidden, as the type validator does.
+
+Tokens. The value of a field of the `token` type is new on import. The archive carries none, and a value that a file has
+under such a field is not kept: a new one of the length the field sets replaces it, and no two entries of a run share one.
+An entry whose content type has no definition on the target is written as it is stored and counted under the warning
+`entriesWithoutType`.
+
+Workflows. An imported workflow definition has no saver, and a definition with no saver acts as nobody, which judges no
+rights. So an imported definition is marked and starts no run, on an event, a clock, a manual start or a fan out step,
+until a person saves it once through the workflow routes (or applies it in a config document). That save is judged against
+the person's rights, records them as the saver and clears the mark. Switching a clock workflow on does the same. A run
+of a marked workflow that was queued anyway is refused by the runner with a fixed sentence. `enableWorkflows` still
+decides whether the definition is switched on, and the save is what lets it run.
+
+Background passes. A handle that is `Suspended` is listed by the passes that walk every tenant. None of them changes
+what the import wrote: the job queue, the outbox, the workflow runner, the build hook sweep, the CDN purge sender and the
+rewrap and credential migration passes find nothing of the import's to act on, the retention sweep is covered below, the
+redaction pass of workflow execution logs finds none to rewrite because the writer redacts each log as it writes it
+(masked parameters, no raw error text, marked redacted), and the workflow projection skips the import header. The scheduled content, rollup and collection sync passes skip a handle that is not
+`Active`.
+
 Things to know:
 
 - After a job completes, another node can answer 404 for the new handle for a few minutes. The tenant list and the
   permission decisions are cached for up to five minutes, and only the node that ran the job clears its cache at once.
+- A workflow execution log is written redacted: its parameters and error text are masked and it is marked `Redacted`. A
+  log that was not marked at the source is marked in a second export, and that is the one difference the round trip
+  allows in that source.
+- A workflow execution log is written redacted: its parameters and error text are masked and it is marked `Redacted`. A
+  log that was not marked at the source is marked in a second export, and that is the one difference the round trip
+  allows in that source.
 - Retention windows can delete old imported rows at once, as they would on the source: workflow runs, deleted rows and
   webhook delivery rows. Import into a handle you want kept with data inside the windows.
 - A module projection over content events sees what the import writes, once entries are imported. That is a matter
@@ -483,6 +522,6 @@ Things to know:
 
 ## Still to do under #897
 
-Checking an archive and the routes of an import are done. Still to do: writing the documents of an archive into its
-handle, members and the bytes of files, move, a transfer key for connector secrets, a chunked import for tenants
-over the entry limit, tenant-admin self-service, and event history in the archive.
+Checking an archive, the routes and the writing of the documents of an archive are done. Still to do: members and the
+bytes of files, move, a transfer key for connector secrets, a chunked import for tenants over the entry limit,
+tenant-admin self-service, and event history in the archive.

@@ -104,6 +104,14 @@ public class WorkflowDefinition
     /// </summary>
     public string? LastSavedInTenant { get; set; }
 
+    /// <summary>
+    /// True for a definition a tenant import wrote from an archive and nobody has saved since. It has no saver, and a
+    /// definition with no saver acts as nobody, which judges no rights, so it starts no run (on an event, a clock, a manual
+    /// start or a fan out) until a person saves it, which clears the mark. Stored additively: a definition written before this
+    /// existed reads false.
+    /// </summary>
+    public bool Imported { get; set; }
+
     /// <summary>The role told when a run of this workflow fails, or null for nobody.</summary>
     public string? NotifyRoleOnFailure { get; set; }
 

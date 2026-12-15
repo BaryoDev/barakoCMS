@@ -16,7 +16,8 @@ namespace barakoCMS.Features.Workflows;
 //
 // Every handler returns at once for an event of a scratch tenant. The daemon projects after the commit, so a
 // scratch tenant's events reach it after the run has been cleaned away, and a run or a missed trigger written
-// then would be a row nobody removes.
+// then would be a row nobody removes. It returns at once for an event a tenant import wrote too: an import brings in
+// the state a tenant had, so it starts no run per entry whatever the job's enableWorkflows says.
 internal partial class WorkflowProjection : EventProjection
 {
     private readonly IServiceProvider _serviceProvider;
@@ -26,9 +27,13 @@ internal partial class WorkflowProjection : EventProjection
         _serviceProvider = serviceProvider;
     }
 
+    /// <summary>An event of a scratch tenant, or one a tenant import wrote, starts nothing.</summary>
+    private static bool Skips(IEvent e) =>
+        ScratchTenants.IsScratch(e.TenantId) || barakoCMS.Infrastructure.Envelope.ImportedEvents.Is(e);
+
     public async Task Project(IEvent<barakoCMS.Events.ContentUpdated> e, IDocumentOperations ops, CancellationToken ct)
     {
-        if (ScratchTenants.IsScratch(e.TenantId))
+        if (Skips(e))
         {
             return;
         }
@@ -46,7 +51,7 @@ internal partial class WorkflowProjection : EventProjection
     /// </summary>
     public async Task Project(IEvent<barakoCMS.Events.ContentFieldChanged> e, IDocumentOperations ops, CancellationToken ct)
     {
-        if (ScratchTenants.IsScratch(e.TenantId))
+        if (Skips(e))
         {
             return;
         }
@@ -56,7 +61,7 @@ internal partial class WorkflowProjection : EventProjection
 
     public async Task Project(IEvent<barakoCMS.Events.ContentCreated> e, IDocumentOperations ops, CancellationToken ct)
     {
-        if (ScratchTenants.IsScratch(e.TenantId))
+        if (Skips(e))
         {
             return;
         }
@@ -100,7 +105,7 @@ internal partial class WorkflowProjection : EventProjection
 
     public async Task Project(IEvent<barakoCMS.Events.ContentStatusChanged> e, IDocumentOperations ops, CancellationToken ct)
     {
-        if (ScratchTenants.IsScratch(e.TenantId))
+        if (Skips(e))
         {
             return;
         }
@@ -207,7 +212,7 @@ internal partial class WorkflowProjection : EventProjection
     /// </remarks>
     public async Task Project(IEvent<barakoCMS.Events.ContentTransitioned> e, IDocumentOperations ops, CancellationToken ct)
     {
-        if (ScratchTenants.IsScratch(e.TenantId))
+        if (Skips(e))
         {
             return;
         }
