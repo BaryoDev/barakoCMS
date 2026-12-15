@@ -12,7 +12,7 @@ namespace barakoCMS.Modules;
 /// <para>
 /// Core calls <see cref="Validate"/> when the file is planned or installed, and <see cref="Rewrite"/> for each entry of the
 /// step's type, first to count what the step would change and then inside the upgrade's transaction to change it. Neither
-/// gets a service, a session or a tenant: a kind is handed the entry's data and the step's own values, and answers in plain
+/// gets a service, a session or a tenant: a kind is handed the entry's values of the fields the step names and the step's own values, and answers in plain
 /// data. Core writes what <see cref="Rewrite"/> answers, so a kind cannot write a field the step does not name, a value the
 /// field's type does not accept, or more than 1000 characters.
 /// </para>
@@ -43,7 +43,7 @@ public interface IDataStepKind
     /// The values the step sets on one entry, or <c>null</c> when the entry needs nothing. A key is one of
     /// <paramref name="fields"/> (matched ignoring case) and a value is a string, a number or a boolean.
     /// </summary>
-    /// <param name="entry">The data of the entry as it is stored, a copy the kind may read and not keep. A text may arrive as a string or as a <see cref="JsonElement"/>.</param>
+    /// <param name="entry">The data of the entry as it is stored, cut to the fields the step names (matched ignoring case): no other field of the entry is handed over. A copy the kind may read and not keep. A text may arrive as a string or as a <see cref="JsonElement"/>.</param>
     /// <param name="fields">The field names the step names, as the type spells them.</param>
     /// <param name="with">The step's <c>with</c> object, or an empty object when the step has none.</param>
     IReadOnlyDictionary<string, object>? Rewrite(IReadOnlyDictionary<string, object> entry, IReadOnlyList<string> fields, JsonElement with);

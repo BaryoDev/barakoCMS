@@ -235,6 +235,12 @@ internal static partial class DataStepRules
             ? []
             : [$"Data step '{step.Id}': '{field.Name}' is {field.Sensitivity} {where}. Its values would sit under a name the type does not declare, where reads do not mask them, so only a Public field is renamed."];
 
+    /// <summary>A split moves text between Public fields only: the one it leaves, whose values reads would no longer mask, and the two it fills.</summary>
+    internal static List<string> SplitPublicErrors(DataStep step, FieldDefinition field, string where, bool source) =>
+        field.Sensitivity == SensitivityLevel.Public
+            ? []
+            : [$"Data step '{step.Id}': '{field.Name}' is {field.Sensitivity} {where}. {(source ? "A split moves the text of its source into other fields, where reads do not mask it, so only a Public field is split." : "A split writes the text it moves into its targets, so only a Public field is a target.")}"];
+
     /// <summary>What the type's rules, the lines of a header and the rollups over the type say about a field name.</summary>
     private static List<string> NamedErrors(DataStep step, string field, ContentTypeDefinition type, List<Declared> all)
     {

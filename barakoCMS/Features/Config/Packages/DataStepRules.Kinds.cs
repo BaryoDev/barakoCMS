@@ -28,14 +28,13 @@ internal static partial class DataStepRules
         for (var i = 1; i < steps.Count; i++)
         {
             var step = steps[i];
-            if (step.Kind is DataStepKinds.RenameField or DataStepKinds.SetDefault)
-            {
-                continue;
-            }
-
+            // A rename or a default is counted by the presence of a value, which a convert or a module step leaves as it is, but a split moves its source
+            // away, so a rename or a default after one counts entries that no longer hold the value and says more than the step does.
+            var plain = step.Kind is DataStepKinds.RenameField or DataStepKinds.SetDefault;
             var mine = DataStepRun.FieldsOf(step);
             var earlier = steps.Take(i).FirstOrDefault(e =>
                 string.Equals(ContentTypeName.Normalize(e.Type), ContentTypeName.Normalize(step.Type), StringComparison.Ordinal)
+                && (!plain || e.Kind == DataStepKinds.SplitField)
                 && DataStepRun.FieldsOf(e).Any(mine.Contains));
             if (earlier is not null)
             {
@@ -68,7 +67,7 @@ internal static partial class DataStepRules
             }
 
             errors.AddRange(KindErrors(step, target, where));
-            errors.AddRange(PublicErrors(step, target, where));
+            errors.AddRange(SplitPublicErrors(step, target, where, source: false));
             errors.AddRange(TextErrors(step, target, where));
             errors.AddRange(NamedErrors(step, target.Name, type, all));
         }
@@ -179,7 +178,7 @@ internal static partial class DataStepRules
 
             if (step.Kind == DataStepKinds.SplitField)
             {
-                errors.AddRange(PublicErrors(step, field, installed));
+                errors.AddRange(SplitPublicErrors(step, field, installed, source: true));
                 errors.AddRange(TextErrors(step, field, installed));
             }
             else if (field.Multiple || !FieldConversion.Sources.Contains(field.Type.ToLowerInvariant()))

@@ -142,7 +142,7 @@ does not copy, so take it out of the type), when a name of `into` is not a field
 `into` is not a Public single value `string` or `text` field. The same limits as for a rename apply to all three
 names: none is a token, a computed field or a rollup, and none is named by a rule, a header or a rollup. In the
 plan, `entries` counts the entries that hold a non-empty text under `field`, and `skipped` counts those of them
-where a target already holds a value. In an upgrade the installed file must also hold `field` as Public text.
+where a target already holds a value. In an upgrade, if the installed file holds `field`, it must hold it as Public text, and so must the type as the tenant holds it now.
 
 ### convert
 
@@ -170,7 +170,7 @@ as a list or as a type a convert does not read.
 
 A module on the server can add kinds of data step under its own name (see "Data step kinds" in `MODULES.md`). A step
 of one is `{ "id", "kind": "Module.kind", "type", "fields", "with" }`: `fields` is 1 to 10 names of single value
-Public fields of the type, and `with` is an optional object of at most 4000 characters as compact JSON, for the kind's own
+Public fields of the type, and `with` is an optional object of at most 4000 characters once written as compact JSON, however the file spaces it, for the kind's own
 values. Nothing else is a key. A file that names a kind no module on the server adds is refused with a 400 that
 names the step and the kind. The module checks the step when the file is planned, and its sentences come back with
 the step id, cleaned of credentials and at most 5 of them, each cut to 300 characters.

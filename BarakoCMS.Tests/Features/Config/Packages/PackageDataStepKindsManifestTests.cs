@@ -206,6 +206,8 @@ public class PackageDataStepKindsManifestTests
         string With(int length) => $"{{\"a\":\"{new string('x', length - 8)}\"}}";
 
         Run(Steps(Module(with: With(4000))), KindsWith(new Fake())).Manifest.Should().NotBeNull("the limit itself");
+        Run(Steps(Module(with: With(4000).Replace("{", "{ ").Replace("}", " }").Replace(":", " : "))), KindsWith(new Fake())).Manifest
+            .Should().NotBeNull("the limit is on the compact text, so the spacing of the file does not move it");
         var (manifest, errors) = Run(Steps(Module(with: With(4001))), KindsWith(new Fake()));
         manifest.Should().BeNull();
         errors.Should().ContainSingle().Which.Should().Contain("'with' is at most 4000 characters");
@@ -314,6 +316,26 @@ public class PackageDataStepKindsManifestTests
         afterDefault.Should().Contain(e => e.Contains("'convert-phone'") && e.Contains("'default-phone'"));
         afterSplit.Should().Contain(e => e.Contains("'tidy-phone'") && e.Contains("'split-name'"));
         clean.Should().BeEmpty("steps on other fields are not ordered by anything");
+    }
+
+    [Fact]
+    public void A_rename_or_a_default_after_a_split_of_the_field_it_names_is_refused_since_the_split_moves_the_values_away()
+    {
+        var afterSplitRename = Run(Steps(Split(), Rename("rename-full", "FullName", "Phone"))).Errors;
+        var afterSplitDefault = Run(Steps(Split(), Default("default-first", "First"))).Errors;
+        var unrelated = Run(Steps(Split(), Rename("rename-cell", "Cell", "Phone"))).Errors;
+
+        afterSplitRename.Should().Contain(e => e.Contains("'rename-full'") && e.Contains("'split-name'") && e.Contains("two versions"));
+        afterSplitDefault.Should().Contain(e => e.Contains("'default-first'") && e.Contains("'split-name'") && e.Contains("two versions"));
+        unrelated.Should().NotContain(e => e.Contains("two versions"), "a step on other fields is not ordered by the split");
+    }
+
+    [Fact]
+    public void A_split_into_a_target_that_is_not_public_says_a_split_and_not_a_rename_is_why()
+    {
+        var (_, errors) = Run(Steps("""{"id":"split-name","kind":"splitField","type":"person","field":"FullName","into":["First","Nick"],"separator":" "}"""));
+
+        errors.Should().ContainSingle().Which.Should().Contain("'Nick' is Hidden in this file").And.Contain("only a Public field is a target").And.NotContain("renamed");
     }
 
     [Fact]

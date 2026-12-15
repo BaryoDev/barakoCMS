@@ -183,6 +183,72 @@ public class DataStepModuleRewriteTests
     }
 
     [Fact]
+    public void A_kind_is_handed_the_values_of_the_fields_the_step_names_and_no_other_field_of_the_entry()
+    {
+        IReadOnlyDictionary<string, object>? seen = null;
+        var kind = new Kind((entry, _, _) =>
+        {
+            seen = new Dictionary<string, object>(entry);
+            return null;
+        });
+
+        Apply(Step("phone"), kind, ("Title", "t"), ("PHONE", "x"), ("Nick", "n"), ("SecretNote", "s"));
+
+        seen.Should().Equal(new Dictionary<string, object> { ["PHONE"] = "x" }, "the kind reads what the step names, in the entry's own spelling, and the rest of the entry is not its to read");
+    }
+
+    [Fact]
+    public void A_field_the_kind_was_not_handed_is_kept_in_the_entry_when_the_kind_answers_another()
+    {
+        var result = Apply(Step(), Answers(new() { ["Phone"] = "5551234" }), ("Title", "t"), ("Nick", "n"), ("Phone", "555 1234"));
+
+        result.Data.Should().Equal(new Dictionary<string, object> { ["Title"] = "t", ["Nick"] = "n", ["Phone"] = "5551234" });
+    }
+
+    [Fact]
+    public void An_answer_that_cannot_be_serialized_is_the_fixed_sentence_and_the_log_holds_the_type_and_the_key_and_not_the_text()
+    {
+        foreach (var (field, bad) in new (string, object)[] { ("Age", double.NaN), ("Age", double.PositiveInfinity), ("Phone", "\uD83D") })
+        {
+            var (result, lines) = Captured(() => Apply(Step(field), Answers(new() { [field] = bad }), (field, "1")));
+
+            result.Data.Should().BeNull();
+            result.Error.Should().Be("Data step 'tidy-phone': the module's code ended with an error, and its text is not shown. Nothing was applied.");
+            lines.Should().ContainSingle().Which.Should().Contain("Shop.tidy").And.NotContain("hunter2");
+        }
+    }
+
+    [Fact]
+    public void An_answer_whose_count_throws_is_the_fixed_sentence_and_the_log_holds_the_type_and_the_key_and_not_the_text()
+    {
+        var (result, lines) = Captured(() => Apply(Step(), new Kind((_, _, _) => new Throwing()), ("Phone", "x")));
+
+        result.Data.Should().BeNull();
+        result.Error.Should().Be("Data step 'tidy-phone': the module's code ended with an error, and its text is not shown. Nothing was applied.");
+        lines.Should().ContainSingle().Which.Should().Contain("InvalidOperationException").And.Contain("Shop.tidy").And.NotContain("hunter2");
+    }
+
+    private sealed class Throwing : Dictionary<string, object>, IReadOnlyDictionary<string, object>
+    {
+        int IReadOnlyCollection<KeyValuePair<string, object>>.Count => throw new InvalidOperationException(Secret);
+    }
+
+    private static (StepRewrite Result, List<string> Lines) Captured(Func<StepRewrite> run)
+    {
+        var lines = new List<string>();
+        var previous = Serilog.Log.Logger;
+        Serilog.Log.Logger = new Serilog.LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try
+        {
+            return (run(), lines);
+        }
+        finally
+        {
+            Serilog.Log.Logger = previous;
+        }
+    }
+
+    [Fact]
     public void A_step_of_a_kind_no_module_adds_is_an_error_and_never_a_change()
     {
         var withoutKinds = DataStepRewriter.Apply(Step(), Person, new Dictionary<string, object> { ["Phone"] = "x" }, null);

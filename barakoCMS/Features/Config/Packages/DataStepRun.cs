@@ -85,9 +85,11 @@ internal static class DataStepRun
             return new DataStepOutcome(0, 0, [.. stale.Select(e => $"{e} Nothing was applied.")]);
         }
 
+        // One clock for the count and the run: both are inside the transaction that holds the types' locks.
+        var clock = Stopwatch.StartNew();
         var kinds = scope.GetService<ModuleDataStepKinds>();
         var logger = scope.GetService<ILoggerFactory>()?.CreateLogger("barakoCMS.Features.Config.Packages.DataStepRun");
-        var counted = await DataStepCounts.CountAsync(session, steps, ct, kinds, live.GroupBy(t => ContentTypeName.Normalize(t.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal), logger);
+        var counted = await DataStepCounts.CountAsync(session, steps, ct, kinds, live.GroupBy(t => ContentTypeName.Normalize(t.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal), logger, clock, budget);
         if (Moved(planned, counted) is { Count: > 0 } moved)
         {
             return new DataStepOutcome(0, 0, moved);
@@ -107,7 +109,6 @@ internal static class DataStepRun
         {
             WritesForFieldChange = true,
         };
-        var clock = Stopwatch.StartNew();
         var changed = 0;
         for (var i = 0; i < steps.Count; i++)
         {

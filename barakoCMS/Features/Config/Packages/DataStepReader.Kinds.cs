@@ -138,7 +138,7 @@ internal static partial class DataStepReader
             return default;
         }
 
-        if (with.GetRawText().Length > DataStep.MaxWithLength)
+        if (JsonSerializer.Serialize(with).Length > DataStep.MaxWithLength)
         {
             errors.Add($"'{label}': 'with' is at most {DataStep.MaxWithLength} characters.");
             return default;

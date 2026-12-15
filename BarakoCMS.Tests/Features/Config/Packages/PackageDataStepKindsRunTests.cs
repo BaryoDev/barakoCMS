@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using barakoCMS.Events;
 using barakoCMS.Features.Config.Packages;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Config.TestRoute;
 using FluentAssertions;
@@ -272,6 +275,79 @@ public class PackageDataStepKindsRunTests
 
         (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.0");
         (await StreamVersionsAsync(_callers, tenant, type)).Should().OnlyContain(v => v == 0);
+    }
+
+    [Fact]
+    public async Task A_split_of_a_field_the_tenant_holds_as_hidden_now_counts_nothing_and_is_not_installed()
+    {
+        var (tenant, client, type) = await RunningAsync(["Title", "FullName"]);
+        await SeedAsync(_callers, tenant, type, Entry("a", ("FullName", "Ada Lovelace")), Entry("b", ("FullName", "Madonna")), Entry("c"));
+        var live = (await _callers.InTenantAsync(tenant, s => s.Query<ContentTypeDefinition>().ToListAsync(TestContext.Current.CancellationToken)))!.Single(t => t.Name == type);
+        live.Fields.Single(f => f.Name == "FullName").Sensitivity = SensitivityLevel.Hidden;
+        await _callers.StoreInTenantAsync(tenant, live);
+        var next = Typed("1.1.0", type, ["Title", "First", "Last"], [], Split("split-name", type, "FullName", ["First", "Last"], " "));
+
+        var plan = await PlanTokenBodyAsync(client, next);
+        var (response, body) = await UpgradeAsync(client, next, TokenOf(plan), allowDestructive: true);
+
+        var planned = StepsOf(plan).Should().ContainSingle().Subject;
+        (planned.GetProperty("entries").GetInt32(), planned.GetProperty("skipped").GetInt32()).Should().Be((0, 0), "a count of the entries that hold a text is a count of values the caller may not read");
+        planned.GetProperty("summary").GetString().Should().Contain("'FullName' is Hidden in the type as this tenant holds it now");
+        NotesOf(plan).Should().Contain(n => n.Contains("'split-name'") && n.Contains("An install of this plan is refused."));
+        response.StatusCode.Should().NotBe(HttpStatusCode.OK, body.ToString());
+        (await RowAsync(_callers, tenant))!.Version.Should().Be("1.0.0");
+        (await StreamVersionsAsync(_callers, tenant, type)).Should().OnlyContain(v => v == 0);
+    }
+
+    [Fact]
+    public async Task The_count_of_a_step_runs_on_the_clock_and_the_budget_it_is_given_and_not_on_its_own()
+    {
+        var host = WithModule();
+        var (tenant, _, type) = await RunningAsync(["Title", "Phone"], host: host);
+        await SeedAsync(_callers, tenant, type, Entry("a", ("Phone", "(555) 123-4567")));
+        var step = new DataStep("digits-phone", DataStepKindsModule.Digits, type, null, null, null, default) { Fields = ["Phone"] };
+        var started = Stopwatch.StartNew();
+        await Task.Delay(120, TestContext.Current.CancellationToken);
+
+        var late = await CountedAsync(host, tenant, step, started, TimeSpan.FromMilliseconds(40));
+        var fresh = await CountedAsync(host, tenant, step, Stopwatch.StartNew(), TimeSpan.FromSeconds(30));
+
+        late.Refusal.Should().Contain("'digits-phone'").And.Contain("ran past 30 seconds while they were counted", "the clock the run started before the count is the one that ran out");
+        fresh.Refusal.Should().BeNull();
+        fresh.Entries.Should().Be(1);
+    }
+
+    private async Task<UpgradeDataStep> CountedAsync(WebApplicationFactory<Program> host, string tenant, DataStep step, Stopwatch clock, TimeSpan budget)
+    {
+        using var scope = host.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Slug = tenant;
+        return await scope.ServiceProvider.GetRequiredService<IContentBatchRunner>().RunAsync(async (sp, token) =>
+        {
+            var counted = await DataStepCounts.CountAsync(
+                sp.GetRequiredService<IDocumentSession>(), [step], token, sp.GetRequiredService<ModuleDataStepKinds>(), clock: clock, budget: budget);
+            return new ContentBatchOutcome<UpgradeDataStep>(counted.Single(), Commit: false);
+        }, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Two_module_steps_on_two_types_read_at_most_5000_entries_between_them_and_the_second_is_the_one_refused()
+    {
+        var host = WithModule();
+        var tenant = await _callers.TenantAsync();
+        var client = await _callers.SuperAdminAsync(tenant, host);
+        var (first, second) = (TestNames.Compact("alpha"), TestNames.Compact("beta"));
+        await InstallAsync(client, PackTwo("1.0.0", first, ["Title", "Phone"], second, ["Title", "Phone"]));
+        await SeedAsync(_callers, tenant, first, Entries(3000, () => Entry("t", ("Phone", "(555) 111-2222"))));
+        await SeedAsync(_callers, tenant, second, Entries(3000, () => Entry("t", ("Phone", "(555) 111-2222"))));
+        var next = PackTwo("1.1.0", first, ["Title", "Phone"], second, ["Title", "Phone"], Digits("digits-first", first, ["Phone"]), Digits("digits-second", second, ["Phone"]));
+
+        var plan = await PlanTokenBodyAsync(client, next);
+
+        var steps = StepsOf(plan).ToList();
+        steps[0].GetProperty("entries").GetInt32().Should().Be(3000);
+        steps[0].GetProperty("summary").GetString().Should().NotContain("refused");
+        steps[1].GetProperty("summary").GetString().Should().Contain("would read 3000 entries").And.Contain($"at most {DataStep.MaxEntriesPerUpgrade} between them");
+        NotesOf(plan).Should().Contain(n => n.Contains("'digits-second'") && n.Contains("An install of this plan is refused."));
     }
 
     [Fact]

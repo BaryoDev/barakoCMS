@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using barakoCMS.Core;
 using barakoCMS.Models;
 using Marten;
@@ -49,11 +50,11 @@ internal static partial class DataStepCounts
     public static async Task<List<UpgradeDataStep>> CountAsync(
         IDocumentSession session, IEnumerable<DataStep> steps, CancellationToken ct,
         ModuleDataStepKinds? kinds = null, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions = null,
-        Microsoft.Extensions.Logging.ILogger? logger = null)
+        Microsoft.Extensions.Logging.ILogger? logger = null, Stopwatch? clock = null, TimeSpan? budget = null)
     {
         var counted = new List<UpgradeDataStep>();
         var totals = new Dictionary<string, int>(StringComparer.Ordinal);
-        var scan = new Scan(kinds, definitions, logger);
+        var scan = new Scan(kinds, definitions, logger, clock, budget);
         foreach (var step in steps)
         {
             var type = ContentTypeName.Normalize(step.Type);

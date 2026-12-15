@@ -12,7 +12,8 @@ internal static partial class DataStepCounts
     private const int BatchSize = 200;
 
     /// <summary>What the steps of one count read so far, against what they may read between them.</summary>
-    private sealed class Scan(ModuleDataStepKinds? kinds, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions, Microsoft.Extensions.Logging.ILogger? logger)
+    private sealed class Scan(
+        ModuleDataStepKinds? kinds, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions, Microsoft.Extensions.Logging.ILogger? logger, Stopwatch? clock, TimeSpan? budget)
     {
         public Microsoft.Extensions.Logging.ILogger? Logger { get; } = logger;
 
@@ -22,11 +23,22 @@ internal static partial class DataStepCounts
 
         public int Read { get; set; }
 
-        public Stopwatch Clock { get; } = Stopwatch.StartNew();
+        public Stopwatch Clock { get; } = clock ?? Stopwatch.StartNew();
+
+        public TimeSpan Budget { get; } = budget ?? DataStepRun.Budget;
     }
 
     private static async Task<UpgradeDataStep> SplitAsync(IDocumentSession session, DataStep step, string type, int total, CancellationToken ct)
     {
+        // Before any entry is counted: the plan runs before the apply, so the tenant's type still holds the source, and a source that is not Public there is
+        // one whose values reads mask, which a count of the entries that hold one would show. At the install the apply has taken the source out, and nothing is left to read.
+        var live = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(step.Type, ct);
+        if (live?.Fields.FieldNamed(step.Field) is { } held
+            && DataStepRules.SplitPublicErrors(step, held, "in the type as this tenant holds it now", source: true) is [var hidden, ..])
+        {
+            return Of(step, 0, 0, total, $"An install of this step is refused: {Reason(hidden)}", hidden);
+        }
+
         var source = step.Field!.ToLowerInvariant();
         var entries = total == 0 ? 0 : await Matching(session, step, type).CountAsync(ct);
         var skipped = entries == 0 ? 0 : await session.Query<barakoCMS.Models.Content>()
@@ -135,7 +147,7 @@ internal static partial class DataStepCounts
 
             foreach (var content in batch)
             {
-                if (scan.Clock.Elapsed > DataStepRun.Budget)
+                if (scan.Clock.Elapsed > scan.Budget)
                 {
                     return (changed, lost, $"Data step '{step.Id}': the steps ran past {DataStep.MaxRunSeconds} seconds while they were counted.");
                 }

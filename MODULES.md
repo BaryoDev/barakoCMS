@@ -1028,13 +1028,13 @@ A package then writes `{ "id": "phone-digits", "kind": "Shop.normalizePhone", "t
   names a kind no module on the server added is refused with a 400 that names the step and the kind.
 - **What a step has.** `fields` is 1 to 10 names of single value Public fields of the type (the plan counts what the step would change, so a
   field that is Hidden or sensitive in the file, the installed file or the tenant's type is refused), none a token, a computed field or a
-  rollup, none named by a rule, a header or a rollup, and `with` is an optional JSON object of at most 4000 characters.
+  rollup, none named by a rule, a header or a rollup, and `with` is an optional JSON object of at most 4000 characters once written as compact JSON.
   Core checks all of that itself, as it does for a rename.
 - **Validate.** Called when the file is planned or installed, with no tenant, no network and no clock. Return one sentence
   for each problem (at most 5 are kept, each cut to 300 characters and cleaned of credentials). The sentence comes back with
   the step id in front of it.
 - **Rewrite.** Called for each entry of the step's type, first to count what the step would change and then inside the
-  upgrade's transaction to change it. It gets a copy of the entry's data (a text may be a `string` or a `JsonElement`),
+  upgrade's transaction to change it. It gets a copy of the entry's values of the fields the step names and no others (a text may be a `string` or a `JsonElement`),
   the names of the fields as the type spells them, and `with`. It answers the values to set, or `null` when the entry
   needs nothing. Core writes a value only for a field the step names, and only a string, a number or a boolean that the
   field's type accepts, in 1000 characters at most (a choice takes one of its options). Anything else fails the

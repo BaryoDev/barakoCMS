@@ -45,7 +45,7 @@ internal static class DataStepKindCalls
         step.With.ValueKind == JsonValueKind.Object ? step.With : JsonSerializer.SerializeToElement(new { });
 
     /// <summary>
-    /// What the kind says one entry becomes. The kind is handed a copy of the entry's data and the names the type
+    /// What the kind says one entry becomes. The kind is handed a copy of the entry's values of the fields the step names, and the names the type
     /// spells for the step's fields. What it answers is written only for those fields and only as a string, a number or
     /// a boolean that the field's type accepts, in 1000 characters at most. Anything else, or an exception, is an error
     /// that names the step and holds no text of the module's and no value. The log line goes through the host's logger
@@ -54,13 +54,16 @@ internal static class DataStepKindCalls
     public static ModuleRewrite Rewrite(DataStep step, IDataStepKind kind, ContentTypeDefinition definition, IReadOnlyDictionary<string, object> data, Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         var names = (step.Fields ?? []).Select(n => definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase))?.Name ?? n).ToList();
-        IReadOnlyDictionary<string, object>? answer;
         try
         {
-            answer = kind.Rewrite(new Dictionary<string, object>(data), names, WithOf(step));
+            // The kind reads what the step names and nothing else: the plan checked those fields are Public, and the rest of the entry is not its to read.
+            var named = data.Where(kv => names.Any(n => string.Equals(n, kv.Key, StringComparison.OrdinalIgnoreCase))).ToDictionary(kv => kv.Key, kv => kv.Value);
+            var answer = kind.Rewrite(named, names, WithOf(step));
+            return answer is null or { Count: 0 } ? new ModuleRewrite(null, null) : Merge(step, definition, names, data, answer);
         }
         catch (Exception ex)
         {
+            // What the kind answers is read inside this try too: a value that cannot be serialized ends the step with the same sentence.
             if (logger is not null)
             {
                 logger.LogWarning("A module's data step kind {Kind} threw {ExceptionType} while rewriting an entry", DataStepReader.Clip(step.Kind), ex.GetType().Name);
@@ -70,8 +73,6 @@ internal static class DataStepKindCalls
             Log.Warning("A module's data step kind {Kind} threw {ExceptionType} while rewriting an entry", DataStepReader.Clip(step.Kind), ex.GetType().Name);
             return new ModuleRewrite(null, Threw(step));
         }
-
-        return answer is null or { Count: 0 } ? new ModuleRewrite(null, null) : Merge(step, definition, names, data, answer);
     }
 
     public static string Threw(DataStep step) =>
