@@ -278,9 +278,11 @@ public static class ServiceCollectionExtensions
         var actionRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry();
         var waitRegistry = new barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry();
         var tileSourceRegistry = new barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry();
+        var configTestRegistry = new barakoCMS.Features.Config.Test.ModuleConfigTestRegistry();
+        services.AddSingleton(configTestRegistry.Kinds);
         foreach (var module in modules)
         {
-            RegisterModule(services, configuration, module, actionRegistry, waitRegistry, tileSourceRegistry);
+            RegisterModule(services, configuration, module, actionRegistry, waitRegistry, tileSourceRegistry, configTestRegistry);
         }
 
         return (seen, enabled, modules, moduleBuilder.Skipped, moduleBuilder.Unmarked);
@@ -293,7 +295,8 @@ public static class ServiceCollectionExtensions
         IBarakoModule module,
         barakoCMS.Features.Workflows.ModuleWorkflowActionRegistry actionRegistry,
         barakoCMS.Features.Workflows.ModuleWorkflowWaitRegistry waitRegistry,
-        barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry tileSourceRegistry)
+        barakoCMS.Features.Screens.ModuleScreenTileSourceRegistry tileSourceRegistry,
+        barakoCMS.Features.Config.Test.ModuleConfigTestRegistry configTestRegistry)
     {
         // Keep the instance discoverable at runtime (used by the seed runner).
         services.AddSingleton<IBarakoModule>(module);
@@ -303,6 +306,7 @@ public static class ServiceCollectionExtensions
         AddWorkflowActions(module, actionRegistry.For(services, module));
         AddWorkflowWaits(module, waitRegistry.For(services, module));
         AddScreenTileSources(module, tileSourceRegistry.For(services, module));
+        module.ConfigureConfigTests(configTestRegistry.For(module));
     }
 
     private static void AddScreenTileSources(IBarakoModule module, IModuleScreenTileSources sources)
@@ -2181,6 +2185,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddScoped<barakoCMS.Features.Config.ConfigEngine>();
         services.AddSingleton(sp => barakoCMS.Features.Config.Test.ConfigTestRouteOptions.From(sp.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<barakoCMS.Features.Config.Test.ConfigTestStrays>();
         services.AddSingleton<barakoCMS.Features.Config.Test.ConfigTestRunner>();
         services.AddSingleton<barakoCMS.Infrastructure.Security.ConfigTestQuota>();
         services.AddScoped<barakoCMS.Features.Config.Test.ConfigTestRun>();

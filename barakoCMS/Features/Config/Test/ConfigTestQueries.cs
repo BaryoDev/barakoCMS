@@ -37,7 +37,7 @@ internal static class ConfigTestQueries
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in overlay.GetProperty(TestCaseConfigProvider.SectionName).EnumerateObject().Where(p => keys.Contains(p.Name)))
         {
-            if (TestCaseReader.Read(property.Name, property.Value, []) is not { } body || body.Expect?.Queries?.Count > TestCaseRules.MaxQueriesPerCase)
+            if (TestCaseReader.Read(property.Name, property.Value, [], keepModuleKeys: true) is not { } body || body.Expect?.Queries?.Count > TestCaseRules.MaxQueriesPerCase)
             {
                 continue;
             }

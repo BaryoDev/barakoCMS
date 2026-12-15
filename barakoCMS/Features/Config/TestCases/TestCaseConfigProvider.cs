@@ -23,7 +23,7 @@ namespace barakoCMS.Features.Config.TestCases;
 /// does carry is removed, destructively, as for the other sections.
 /// </para>
 /// </remarks>
-internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfiguration configuration) : IConfigProvider
+internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfiguration configuration, Test.ConfigTestKinds? kinds = null) : IConfigProvider
 {
     public const string SectionName = "tests";
 
@@ -64,7 +64,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
         var read = new SortedDictionary<string, TestCaseBody>(StringComparer.Ordinal);
         foreach (var (key, document) in desired)
         {
-            if (TestCaseReader.Read(key, document, errors) is { } body)
+            if (TestCaseReader.Read(key, document, errors, keepModuleKeys: true) is { } body)
             {
                 read[key] = body;
             }
@@ -75,7 +75,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
         var notes = new PlanNotes(MaxNotes, left => $"{left} more missing requests or saved queries are not listed.");
         foreach (var (key, body) in read)
         {
-            var problems = TestCaseRules.Check(key, body, lookups, options);
+            var problems = TestCaseRules.Check(key, body, lookups, options, kinds);
             errors.AddRange(problems);
             if (problems.Count == 0)
             {
@@ -114,7 +114,7 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
                 continue;
             }
 
-            if (TestCaseReader.Read(change.Key, document, errors) is { } body)
+            if (TestCaseReader.Read(change.Key, document, errors, keepModuleKeys: true) is { } body)
             {
                 session.Store(new ConfigTestCase
                 {
@@ -189,5 +189,6 @@ internal sealed class TestCaseConfigProvider(IDocumentSession session, IConfigur
         Emails = expect.Emails, Sms = expect.Sms, Requests = expect.Requests, Entries = expect.Entries, Runs = expect.Runs,
         None = expect.None, Skipped = expect.Skipped?.Select(s => s?.Trim()).ToList(),
         Queries = expect.Queries, Created = expect.Created, Published = expect.Published, Builds = expect.Builds,
+        Extra = expect.Extra,
     };
 }

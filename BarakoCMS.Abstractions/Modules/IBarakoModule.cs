@@ -265,6 +265,17 @@ public interface IBarakoModule
     void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) { }
 
     /// <summary>
+    /// Add kinds of expected outcome and kinds of <c>when</c> event for the test cases of a configuration. Optional.
+    /// Each key starts with this module's <see cref="Name"/> and a dot, for example <c>Shop.invoiceSent</c>.
+    /// </summary>
+    /// <remarks>
+    /// Called once, when the host adds modules at startup. A key outside the prefix, one core owns or one already
+    /// added stops the host with an error naming this module and the key. A kind runs only in the scratch tenant of
+    /// a test run, and is handed no service. See <see cref="IConfigTestExpectation"/> and <see cref="IConfigTestEvent"/>.
+    /// </remarks>
+    void ConfigureConfigTests(IModuleConfigTests tests) { }
+
+    /// <summary>
     /// Add data sources for dashboard tiles. Optional. Each name starts with this module's
     /// <see cref="Name"/> and a dot, for example <c>Shop.revenue</c>.
     /// </summary>

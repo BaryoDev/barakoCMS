@@ -26,6 +26,7 @@
     "Features/Config/TestRoute/ConfigTestRouteEntriesTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestRouteEventsTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestRouteMessagesTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
+    "Features/Config/TestRoute/ConfigTestRouteModuleKindsTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestRouteOutcomesTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant",
     "Features/Config/TestRoute/ConfigTestRouteRulesTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant, and holds a run open with a gate",
     "Features/Config/TestRoute/ConfigTestRouteRunTests.cs": "derives a host whose workflow runner and scratch runs share the deployment's one place for a scratch tenant, and holds a run open with a gate",
