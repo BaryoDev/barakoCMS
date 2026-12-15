@@ -117,7 +117,7 @@ public class QueryConfigScreenTests(IntegrationTestFixture fixture)
         var (_, plan) = await PlanAsync(w.Admin, document);
 
         QueryErrors(plan).Should().ContainSingle().Which.Should().StartWith($"'{broken}': ");
-        ScreenErrors(plan).Should().Equal($"'{screen}': tiles: Tile 'visits': the saved query '{broken}' is in the queries section of this document, which is not applied while it has errors, so this tile cannot be checked against it.");
+        ScreenErrors(plan).Should().Equal($"'{screen}': tiles: Tile 'visits': the saved query '{broken}' is in the queries section of this document, which is not applied while this document has errors, so this tile cannot be checked against it.");
     }
 
     [Fact]

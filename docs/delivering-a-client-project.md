@@ -84,7 +84,8 @@ In a container, mount the file into it and set `Seed__File` on the API service:
 
 It is the document `GET /api/config/export` writes, plus a `tenants` section only the seeder reads.
 The top-level sections apply to the `default` tenant. Each tenant is keyed by its handle and carries
-its name, its domains, its first members, and under `config` the sections applied inside it:
+its name, its domains, its first members, and under `config` the sections the file may carry. The seed
+skips some of them, named below the list of rules for a seed file:
 `roles`, `contentTypes`, `permissionRules`, `queries`, `workflows`, `screens`, `connectors`, `tests` and, with the Forms module,
 `forms`. A role is owned by the tenant whose `config` creates it, so a client's roles go under that
 client. Members are added the way step 5 describes: by email, with no password, holding the roles
@@ -132,7 +133,8 @@ What the seeder does with it:
 
 `siteSettings`, `queries`, `screens`, and with the Portability module `contents`, are skipped with a warning in the log:
 `siteSettings` and `contents` are written as entries for a signed-in caller, the way the content routes
-write them, and a screen's roles and a saved query's fields are judged against a signed-in person. Apply them
+write them, and a screen's roles and a saved query's fields are judged against a signed-in person, so a file that
+carries them is still valid and the seed applies every other section of it. Apply them
 afterwards with `POST /api/config/apply`, described in step 4.
 
 Several replicas starting on an empty database each run the seeder. More than one can apply the file

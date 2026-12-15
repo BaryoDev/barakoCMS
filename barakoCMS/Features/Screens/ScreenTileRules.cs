@@ -62,7 +62,7 @@ internal sealed class ScreenTileRules(IDocumentSession session, ScreenRules rule
     {
         null => $"no saved query '{slug}' exists in this tenant.",
         { } held when held.Contains(slug) =>
-            $"the saved query '{slug}' is in the queries section of this document, which is not applied while it has errors, so this tile cannot be checked against it.",
+            $"the saved query '{slug}' is in the queries section of this document, which is not applied while this document has errors, so this tile cannot be checked against it.",
         _ => $"neither the queries section of this document nor this tenant has a saved query '{slug}'.",
     };
 

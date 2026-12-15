@@ -51,4 +51,25 @@ public class QueryConfigProviderShapeTests
         plan.Errors.Should().BeEmpty();
         plan.Changes.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task An_apply_with_changes_and_no_signed_in_person_stores_nothing_and_says_why_and_one_with_no_changes_is_quiet()
+    {
+        var change = new ConfigChange { Key = "a-query", Kind = ConfigChangeKind.Create, Summary = "create query 'a-query'" };
+        var withChange = new ConfigSectionPlan { Section = "queries", Changes = [change] };
+        var empty = new ConfigSectionPlan { Section = "queries" };
+
+        var refused = await Provider().ApplyAsync(withChange, ConfigCaller.System, TestContext.Current.CancellationToken);
+        var quiet = await Provider().ApplyAsync(empty, ConfigCaller.System, TestContext.Current.CancellationToken);
+
+        refused.Should().Equal([QueryConfigProvider.PersonOnlyMessage]);
+        quiet.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_apply_takes_at_most_as_many_queries_as_it_takes_content_types()
+    {
+        QueryConfigProvider.MaxPerApply.Should().Be(500);
+        QueryConfigProvider.MaxPerApply.Should().Be(barakoCMS.Features.ContentType.ContentTypeConfigProvider.MaxPerApply);
+    }
 }

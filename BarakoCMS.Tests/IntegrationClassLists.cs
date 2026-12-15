@@ -166,6 +166,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeSectionTests"] = "Features/Config/Packages/PackageUpgradeSectionTests.cs",
         ["BarakoCMS.Tests.Features.Config.Packages.PackageUpgradeTokenTests"] = "Features/Config/Packages/PackageUpgradeTokenTests.cs",
         ["BarakoCMS.Tests.Features.Config.PermissionRuleDuplicateSlugTests"] = "Features/Config/PermissionRuleDuplicateSlugTests.cs",
+        ["BarakoCMS.Tests.Features.Config.Queries.QueryConfigCostTests"] = "Features/Config/Queries/QueryConfigCostTests.cs",
         ["BarakoCMS.Tests.Features.Config.Queries.QueryConfigRouteParityTests"] = "Features/Config/Queries/QueryConfigRouteParityTests.cs",
         ["BarakoCMS.Tests.Features.Config.Queries.QueryConfigScreenTests"] = "Features/Config/Queries/QueryConfigScreenTests.cs",
         ["BarakoCMS.Tests.Features.Config.Queries.QueryConfigSectionTests"] = "Features/Config/Queries/QueryConfigSectionTests.cs",

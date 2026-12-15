@@ -90,6 +90,12 @@ internal sealed class QueryConfigProvider(
     /// <summary>Errors a plan lists. A query past them is counted, not checked.</summary>
     public const int MaxErrors = 100;
 
+    /// <summary>
+    /// The most queries one apply takes. An apply locks every changed slug in one transaction, so the count is bounded as
+    /// the content types are, and by the same number.
+    /// </summary>
+    public const int MaxPerApply = barakoCMS.Features.ContentType.ContentTypeConfigProvider.MaxPerApply;
+
     public const string PersonOnlyMessage =
         "A saved query is checked against what the person who saves it may read, so a document that holds one needs a signed-in caller.";
 
@@ -133,6 +139,15 @@ internal sealed class QueryConfigProvider(
     {
         planned.Clear();
         shared.Slugs = desired.Keys.ToHashSet(StringComparer.Ordinal);
+        if (desired.Count > MaxPerApply)
+        {
+            return new ConfigSectionPlan
+            {
+                Section = Section,
+                Errors = [$"The document holds {desired.Count} saved queries, and an apply takes at most {MaxPerApply}."],
+            };
+        }
+
         if (desired.Count > 0 && caller.Principal is null)
         {
             return new ConfigSectionPlan { Section = Section, Refusals = [PersonOnlyMessage] };
@@ -262,7 +277,7 @@ internal sealed class QueryConfigProvider(
                 }
             }
 
-            found.Add($"'{shown}': {Quote(refusal, 300)}");
+            found.Add($"'{shown}': {PlainText.Clean(refusal)}");
         }
 
         errors.AddRange(found);
@@ -381,7 +396,7 @@ internal sealed class QueryConfigProvider(
         {
             Key = k,
             Kind = ConfigChangeKind.Destructive,
-            Summary = $"delete query '{k}', which is marked deleted and can be restored. A dashboard tile that names it stops running",
+            Summary = $"delete query '{k}', which is marked deleted and can be restored. A dashboard tile, a Query step or a request definition that names it stops running",
         }));
 
         return changes;
