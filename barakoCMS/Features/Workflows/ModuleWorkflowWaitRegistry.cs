@@ -15,6 +15,8 @@ internal sealed class ModuleWorkflowWaitTrigger(IWorkflowWaitTrigger inner, stri
     public Task<bool> IsMetAsync(Models.WorkflowWait wait, CancellationToken ct) => inner.IsMetAsync(wait, ct);
 
     public bool ChecksCurrentState => inner.ChecksCurrentState;
+
+    public Task<WorkflowPollResult> PollAsync(WorkflowContext context, Models.WorkflowWait wait, CancellationToken ct) => inner.PollAsync(context, wait, ct);
 }
 
 /// <summary>Where a module adds wait triggers, with the same naming rules as its workflow actions.</summary>

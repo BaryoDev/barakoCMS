@@ -106,6 +106,81 @@ public sealed class WorkflowWait
     /// whatever the clock of the node that ended this step. Null for every other wait. Never served over the API.
     /// </summary>
     public DateTimeOffset? AnsweredAt { get; set; }
+
+    /// <summary>
+    /// For a wait that polls, when the next poll is due and how the last ones went. Null for every other wait,
+    /// and for a wait stored by a node that cannot poll, which is never polled. Numbers and an enum only, so
+    /// nothing a service answered is kept in it. Served only as a summary, never in full.
+    /// </summary>
+    public WorkflowWaitPoll? Poll { get; set; }
+
+    /// <summary>
+    /// When the runner next acts on this wait: the next poll when one is due before the deadline, else the
+    /// deadline. A poll that is due at the deadline is made by the deadline's own claim.
+    /// </summary>
+    internal DateTimeOffset DueAt() => Poll?.NextAt is { } next && next < Deadline ? next : Deadline;
+}
+
+/// <summary>Where a polling wait stands: when it is next polled, how often it has been, and how the last poll went.</summary>
+/// <remarks>
+/// Set by the runner for a trigger that names <see cref="barakoCMS.Features.Workflows.WorkflowWaitTarget.PollEvery"/>.
+/// Plain numbers and a name, since the wait is stored and served over the API. A trigger never writes
+/// <see cref="NextAt"/>, <see cref="Count"/> or <see cref="LastAt"/>: the runner does, at the end of each poll.
+/// </remarks>
+public sealed class WorkflowWaitPoll
+{
+    /// <summary>
+    /// When the next poll is due. Null when no poll is due before the deadline, which polls once more when it
+    /// comes: the wait made as many polls as one wait may, or the next interval would pass the deadline.
+    /// </summary>
+    public DateTimeOffset? NextAt { get; set; }
+
+    /// <summary>How many polls were made, bad ones included.</summary>
+    public int Count { get; set; }
+
+    /// <summary>When the last poll ended. Null before the first.</summary>
+    public DateTimeOffset? LastAt { get; set; }
+
+    /// <summary>How the last poll went. Null before the first.</summary>
+    public WorkflowPollOutcome? LastOutcome { get; set; }
+
+    /// <summary>The HTTP status of the last poll, when it had one.</summary>
+    public int? LastHttpStatus { get; set; }
+
+    /// <summary>How many polls in a row were bad. A good poll sets it to zero.</summary>
+    public int Failures { get; set; }
+
+    /// <summary>The seconds between one poll and the next, fixed when the wait opened.</summary>
+    public int EverySeconds { get; set; }
+}
+
+/// <summary>How a poll of a waiting step went.</summary>
+/// <remarks>Numbered explicitly. Marten stores an enum as its number, so a member goes on the end.</remarks>
+public enum WorkflowPollOutcome
+{
+    /// <summary>The answer was good and the thing waited for is not final yet.</summary>
+    Waiting = 0,
+
+    /// <summary>The service answered with a status that is not a success.</summary>
+    BadStatus = 1,
+
+    /// <summary>The answer could not be read.</summary>
+    NotJson = 2,
+
+    /// <summary>The answer held nothing where the state was looked for, or a value that cannot be one.</summary>
+    NoStatus = 3,
+
+    /// <summary>The answer was longer than may be read.</summary>
+    TooLarge = 4,
+
+    /// <summary>The service did not answer in time, or could not be reached.</summary>
+    TimedOut = 5,
+
+    /// <summary>The service refused the credential, or the poll was refused before it was sent.</summary>
+    Refused = 6,
+
+    /// <summary>The poll failed in a way that is none of the above.</summary>
+    Unknown = 7,
 }
 
 /// <summary>Why a parked step was resumed.</summary>
@@ -117,4 +192,10 @@ public enum WorkflowResume
 
     /// <summary>The deadline passed first.</summary>
     TimedOut = 1,
+
+    /// <summary>
+    /// A poll came due. The step is called again to make it and parks again unless the poll found the
+    /// thing final. Stored, never served: the run view reads such a wait as open.
+    /// </summary>
+    Poll = 2,
 }

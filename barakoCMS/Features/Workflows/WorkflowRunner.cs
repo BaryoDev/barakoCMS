@@ -587,12 +587,13 @@ internal sealed partial class WorkflowRunner(
             if (claimed.Status == AttemptStatus.Running
                 && await TakeOverAsync(session, run, claimed, tenantId, ct) is { } ended) return ended ? new Claim(run, null, Notify: true) : null;
 
-            // A parked step whose deadline has passed. Resuming it and claiming it are one write, so
-            // a condition that resumes the run at the same moment, or another node, is the second
-            // writer and is refused below, and the step runs once.
+            // A parked step whose deadline has passed, or whose next poll has come due. Resuming it and
+            // claiming it are one write, so a condition that resumes the run at the same moment, or
+            // another node, is the second writer and is refused below, and the step runs once.
             if (claimed.Status == AttemptStatus.Parked)
             {
-                run.Resume(claimed, WorkflowResume.TimedOut, DateTimeOffset.UtcNow);
+                var claimedAt = DateTimeOffset.UtcNow;
+                run.Resume(claimed, ClaimReason(claimed.Wait, claimedAt), claimedAt);
             }
 
             claimed.Status = AttemptStatus.Running;
@@ -615,6 +616,13 @@ internal sealed partial class WorkflowRunner(
             return new Claim(run, claimed);
         }
     }
+
+    /// <summary>
+    /// Why a claim takes a parked step: its deadline passed, which ends the wait, or a poll came due before it.
+    /// Only a wait that polls is ever claimed for a poll.
+    /// </summary>
+    internal static WorkflowResume ClaimReason(WorkflowWait? wait, DateTimeOffset now) =>
+        wait is { Poll: not null } && wait.Deadline > now ? WorkflowResume.Poll : WorkflowResume.TimedOut;
 
     /// <summary>
     /// A run a signal marked due before the deadline of its parked step (<c>WorkflowWaits</c> hands the
@@ -652,13 +660,14 @@ internal sealed partial class WorkflowRunner(
     }
 
     /// <summary>
-    /// Whether a signal marked this run due: its stored next due time has passed and the deadline of its
-    /// parked step has not. Nothing else gives a parked step a due time before its deadline.
+    /// Whether a signal marked this run due: its stored next due time has passed and neither the deadline of its
+    /// parked step nor its next poll has. Nothing else gives a parked step a due time before then, so a poll that
+    /// has come due is never read as a signal.
     /// </summary>
     internal static bool MarkedBySignal(WorkflowRun run, DateTimeOffset now) =>
         run.NextDueAt <= now
         && run.Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait is { ResumedBy: null } wait
-        && wait.Deadline > now;
+        && wait.DueAt() > now;
 
     /// <summary>Asks the wait's trigger whether it is met. False when there is no trigger or it fails, which is logged.</summary>
     private async Task<bool> IsMetAsync(WorkflowWait wait, Guid runId, string tenantId, CancellationToken ct)
@@ -751,7 +760,7 @@ internal sealed partial class WorkflowRunner(
             Error = "The node running this attempt stopped before it recorded an outcome.",
         });
 
-        if (lapsed.Attempts < WorkflowRetryPolicy.MaxAttempts && await HonoursKeyAsync(tenantId, lapsed.ActionType))
+        if (lapsed.Attempts < WorkflowRetryPolicy.MaxAttempts && (IsPollTick(lapsed) || await HonoursKeyAsync(tenantId, lapsed.ActionType)))
         {
             return null;
         }
@@ -779,6 +788,13 @@ internal sealed partial class WorkflowRunner(
         if (WorkflowMetrics.HaltedTheRun(run, lapsed)) Metrics.Halted(tenantId);
         return true;
     }
+
+    /// <summary>
+    /// Whether the attempt is the call a poll that came due makes. A poll only reads, so it is run again when its
+    /// node stopped, which costs one poll and not the wait.
+    /// </summary>
+    private static bool IsPollTick(WorkflowActionAttempt attempt) =>
+        attempt.Wait is { ResumedBy: WorkflowResume.Poll, Poll: not null };
 
     /// <summary>Tells the failure handlers of a run a takeover ended. Never throws: it is awaited at the end of the pass.</summary>
     private async Task NotifyEndedAsync(IDocumentStore store, WorkflowRun run, string tenantId, CancellationToken ct)
@@ -900,7 +916,7 @@ internal sealed partial class WorkflowRunner(
                 return true;
             }
 
-            outcome = await WithinWaitBoundAsync(session, outcome, ct);
+            outcome = await WithinWaitBoundAsync(session, attempt, outcome, ct);
             ApplyToRun(latest, attempt, outcome);
             session.Update(latest);
             await StoreOutboxAsync(session, outcome, ct);
@@ -935,19 +951,31 @@ internal sealed partial class WorkflowRunner(
     /// Counted when the park is stored. Runs parking at the same moment can each see one place left,
     /// so the bound can be passed by as many runs as the runners work on at once, and no further.
     /// </remarks>
-    private async Task<Outcome> WithinWaitBoundAsync(IQuerySession session, Outcome outcome, CancellationToken ct)
+    private async Task<Outcome> WithinWaitBoundAsync(IQuerySession session, WorkflowActionAttempt attempt, Outcome outcome, CancellationToken ct)
     {
         // A callback wait was counted before its request went out, which is when it could still be refused.
         if (outcome.Status != AttemptStatus.Parked || outcome.Wait?.Kind == WorkflowWait.CallbackKind) return outcome;
 
+        // A poll that parks again is a run already counted. Counting it again would fail a polling run at its
+        // next tick because another run took the place it freed while the tick ran.
+        if (IsPollTick(attempt) && outcome.Wait?.Poll is not null) return outcome;
+
         var limit = WorkflowWaitLimits.MaxWaitingRuns(config);
         var waiting = await session.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked, ct);
 
-        return waiting < limit
+        if (waiting >= limit)
+        {
+            return new Outcome(AttemptStatus.Failed, WorkflowWaitLimits.AtTheBound(limit), outcome.ElapsedMs, Retryable: true);
+        }
+
+        if (outcome.Wait?.Poll is null) return outcome;
+
+        var pollingLimit = WorkflowWaitLimits.MaxPollingRuns(config);
+        var polling = await session.Query<WorkflowRun>().CountAsync(r => r.Status == RunStatus.Parked && r.ParkedPolling, ct);
+
+        return polling < pollingLimit
             ? outcome
-            : new Outcome(AttemptStatus.Failed,
-                WorkflowWaitLimits.AtTheBound(limit),
-                outcome.ElapsedMs, Retryable: true);
+            : new Outcome(AttemptStatus.Failed, WorkflowWaitLimits.AtThePollingBound(pollingLimit), outcome.ElapsedMs, Retryable: true);
     }
 
     /// <summary>
@@ -1225,10 +1253,10 @@ internal sealed partial class WorkflowRunner(
             }
 
             // Parked holds no lease. Nothing after it is offered while it waits, and once its deadline
-            // has passed it is the attempt to claim, with the deadline as the reason.
+            // has passed, or the poll that comes before it, it is the attempt to claim, with that as the reason.
             if (attempt.Status == AttemptStatus.Parked)
             {
-                return attempt.Wait is { } wait && wait.Deadline > now ? null : attempt;
+                return attempt.Wait is { } wait && wait.DueAt() > now ? null : attempt;
             }
 
             if (attempt.Status != AttemptStatus.Pending) continue;
@@ -1409,6 +1437,11 @@ internal sealed partial class WorkflowRunner(
         {
             // A Publish step parks with its message, which is stored in the save that stores the wait.
             var parked = ParkedOutcome(result.Wait!, undo, attempt, elapsedMs);
+            if (parked is { Status: AttemptStatus.Parked, Wait.Poll: not null })
+            {
+                parked = parked with { ResponseStatus = result.ResponseStatus, PollNote = result.Note };
+            }
+
             return parked.Status == AttemptStatus.Parked && staging is { Messages.Count: > 0 }
                 ? parked with { Outbox = [.. staging.Messages] }
                 : parked;
@@ -1478,7 +1511,10 @@ internal sealed partial class WorkflowRunner(
         Outcome Refused(string reason) => new(AttemptStatus.Failed, reason, elapsedMs, Retryable: false);
 
         if (undo) return Refused("A step that undoes another cannot wait.");
-        if (attempt.Wait?.ResumedBy is not null) return Refused("A step that was resumed cannot wait again.");
+
+        // The one step that may wait again is a poll that came due and found nothing final.
+        var ticking = IsPollTick(attempt);
+        if (attempt.Wait?.ResumedBy is not null && !ticking) return Refused("A step that was resumed cannot wait again.");
 
         if (string.IsNullOrWhiteSpace(asked.Kind) || string.IsNullOrWhiteSpace(asked.Key)
             || asked.Kind.Length > WorkflowWait.MaxTextLength || asked.Key.Length > WorkflowWait.MaxTextLength
@@ -1493,10 +1529,20 @@ internal sealed partial class WorkflowRunner(
         }
 
         var now = DateTimeOffset.UtcNow;
-        if (asked.Deadline <= now || asked.Deadline > now + WorkflowWaitLimits.MaxTimeout + TimeSpan.FromMinutes(5))
+        if (ticking)
+        {
+            // A poll that ran past the deadline still parks: the deadline takes the step on its next claim.
+            var before = attempt.Wait!;
+            if (asked.Deadline != before.Deadline) return Refused("A poll cannot move the deadline of a wait.");
+            if (asked.Kind != before.Kind || asked.Key != before.Key) return Refused("A poll cannot change what a wait watches.");
+        }
+        else if (asked.Deadline <= now || asked.Deadline > now + WorkflowWaitLimits.MaxTimeout + TimeSpan.FromMinutes(5))
         {
             return Refused($"A wait ends after now and within {WorkflowWaitLimits.MaxTimeout.TotalDays:0} days.");
         }
+
+        var (poll, pollProblem) = PollOf(asked, ticking ? attempt.Wait : null, now);
+        if (pollProblem is not null) return Refused(pollProblem);
 
         var description = barakoCMS.Core.CredentialRedaction.Redact(asked.Description ?? string.Empty) ?? string.Empty;
         if (description.Length > WorkflowWait.MaxDescriptionLength) description = description[..WorkflowWait.MaxDescriptionLength] + "...";
@@ -1512,7 +1558,49 @@ internal sealed partial class WorkflowRunner(
             Nonce = asked.Nonce,
             Title = asked.Title,
             Baseline = asked.Baseline,
+            Poll = poll,
         });
+    }
+
+    /// <summary>
+    /// The poll state a park is stored with, or why it is refused. The runner keeps the count, the time of the last
+    /// poll and the time of the next, and the step only says how the last poll went, so no trigger can poll more
+    /// often than <see cref="WorkflowWaitLimits.MinPollInterval"/>, or more than <see cref="WorkflowWaitLimits.MaxPollsPerWait"/>
+    /// times before the deadline. The next poll is one interval after the end of this call, and none when that is
+    /// not before the deadline.
+    /// </summary>
+    /// <param name="asked">What the step asked to park on.</param>
+    /// <param name="before">The wait the poll that is parking again came due on, or null for a first park.</param>
+    private static (WorkflowWaitPoll? Poll, string? Problem) PollOf(WorkflowWait asked, WorkflowWait? before, DateTimeOffset now)
+    {
+        if (asked.Poll is not { } told)
+        {
+            return before is null ? (null, null) : (null, "A poll cannot end a wait that polls.");
+        }
+
+        var every = TimeSpan.FromSeconds(told.EverySeconds);
+        if (before?.Poll is { } last)
+        {
+            if (told.EverySeconds != last.EverySeconds) return (null, "A poll cannot change how often a wait polls.");
+        }
+        else if (WorkflowWaitLimits.PollProblem(every, asked.Deadline - now) is { } problem)
+        {
+            return (null, problem);
+        }
+
+        var count = before?.Poll is { } counted ? counted.Count + 1 : 0;
+        var next = now + every;
+
+        return (new WorkflowWaitPoll
+        {
+            EverySeconds = told.EverySeconds,
+            Count = count,
+            LastAt = before is null ? null : now,
+            LastOutcome = before is not null && Enum.IsDefined(told.LastOutcome ?? WorkflowPollOutcome.Waiting) ? told.LastOutcome : null,
+            LastHttpStatus = before is not null && told.LastHttpStatus is >= 100 and <= 599 ? told.LastHttpStatus : null,
+            Failures = before is null ? 0 : Math.Clamp(told.Failures, 0, WorkflowWaitLimits.MaxBadPollsInARow),
+            NextAt = count < WorkflowWaitLimits.MaxPollsPerWait && next < asked.Deadline ? next : null,
+        }, null);
     }
 
     /// <summary>The outcome of an action that threw.</summary>
@@ -1616,6 +1704,13 @@ internal sealed partial class WorkflowRunner(
     private void Apply(WorkflowActionAttempt attempt, Outcome outcome)
     {
         var finishedAt = DateTimeOffset.UtcNow;
+
+        if (outcome.Status == AttemptStatus.Parked && IsPollTick(attempt) && outcome.Wait?.Poll is not null)
+        {
+            ApplyPollTick(attempt, outcome, finishedAt);
+            return;
+        }
+
         attempt.Attempts++;
         attempt.LeasedBy = null;
         attempt.LeaseExpiresAt = null;
@@ -1684,6 +1779,41 @@ internal sealed partial class WorkflowRunner(
         attempt.CompletedAt = DateTimeOffset.UtcNow;
     }
 
+    /// <summary>
+    /// A poll that came due and parked again. It is not an attempt: counted as one, five ticks would use up the tries a
+    /// real failure needs. Only a bad poll leaves an entry, with the number of the attempt it belongs to.
+    /// </summary>
+    private static void ApplyPollTick(WorkflowActionAttempt attempt, Outcome outcome, DateTimeOffset finishedAt)
+    {
+        attempt.LeasedBy = null;
+        attempt.LeaseExpiresAt = null;
+        attempt.DurationMs = outcome.ElapsedMs;
+        attempt.ResponseStatus = outcome.ResponseStatus;
+        attempt.Error = Clean(outcome.PollNote);
+
+        if (outcome.PollNote is not null)
+        {
+            attempt.RecordAttempt(new WorkflowAttemptEntry
+            {
+                Number = attempt.Attempts,
+                StartedAt = finishedAt.AddMilliseconds(-outcome.ElapsedMs),
+                FinishedAt = finishedAt,
+                Outcome = AttemptStatus.Failed,
+                ResponseStatus = outcome.ResponseStatus,
+                Error = attempt.Error,
+                Retryable = true,
+                DurationMs = outcome.ElapsedMs,
+            });
+        }
+
+        outcome.Wait!.ParkedAt = attempt.Wait!.ParkedAt;
+        attempt.Status = AttemptStatus.Parked;
+        attempt.Wait = outcome.Wait;
+        attempt.Retryable = null;
+        attempt.NextAttemptAt = null;
+        attempt.CompletedAt = null;
+    }
+
     private static void ApplyUndo(CompensationState undo, Outcome outcome)
     {
         undo.Attempts++;
@@ -1747,9 +1877,10 @@ internal sealed partial class WorkflowRunner(
     /// <param name="Wait">For a Parked status, what the step waits for.</param>
     /// <param name="SkippedInTest">For a Skipped status, whether a configuration test did not run the step.</param>
     /// <param name="Ended">For a Succeeded status of a core Wait step, the wait the attempt keeps from then on.</param>
+    /// <param name="PollNote">For a poll that parked again, what was wrong with the poll, when it was a bad one.</param>
     private readonly record struct Outcome(
         AttemptStatus Status, string? Error, long ElapsedMs, bool Retryable = true, bool Registered = true,
         Dictionary<string, string>? Outputs = null, int? ResponseStatus = null, IReadOnlyList<OutboxMessage>? Outbox = null,
         List<Guid>? ProducedFiles = null, List<barakoCMS.Models.CreatedRef>? Created = null, WorkflowWait? Wait = null,
-        bool SkippedInTest = false, WorkflowWait? Ended = null);
+        bool SkippedInTest = false, WorkflowWait? Ended = null, string? PollNote = null);
 }

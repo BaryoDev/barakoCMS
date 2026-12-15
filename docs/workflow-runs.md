@@ -464,8 +464,9 @@ Two bounds, both with a reason in the answer:
 | --- | --- | --- |
 | Longest wait, 30 days | At save | The save is refused with a 400 that names `Timeout`. |
 | Most waiting runs per tenant, `Workflows:MaxWaitingRuns`, default 1000 (1 to 100000) | When the step would park | The step fails with a message that says the tenant already has that many runs waiting, and is tried again with the usual backoff, since a place frees up when a run stops waiting. Once its tries are used the run halts, as above. Runs that park at the same moment can pass the bound by as many as the runners work on at once, and no further. |
+| Most polling runs per tenant, `Workflows:MaxPollingRuns`, default 20 (1 to 1000) | When a step that polls would park the first time | The same, with a message that says the tenant already has that many runs polling. A polling run counts here and in the bound above. A poll that parks again is a run already counted and is never refused. |
 
-A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-runs/{id}` with the status `Parked`, and `status=Parked` filters to them. `statusCounts` has a `Parked` count. The run, and the action that is parked, carry `wait`: `kind`, a `description` of what it waits for, the `expect`ed value, the `deadline` and `parkedAt`, and once it ended `resumedBy` (`ConditionMet` or `TimedOut`) and `resumedAt`. The key a signal finds the wait by is not served. A parked run can be cancelled like any run. Deleting its workflow cancels it, and switching the workflow off cancels it when the runner next reaches it, which for a waiting run is its deadline. Its action cannot be retried while it waits.
+A run that is waiting shows in `GET /api/workflow-runs` and `GET /api/workflow-runs/{id}` with the status `Parked`, and `status=Parked` filters to them. `statusCounts` has a `Parked` count. The run, and the action that is parked, carry `wait`: `kind`, a `description` of what it waits for, the `expect`ed value, the `deadline` and `parkedAt`, and once it ended `resumedBy` (`ConditionMet` or `TimedOut`) and `resumedAt`. A wait that polls also carries `poll`: `intervalSeconds`, `polls` (how many were made, bad ones included), `maxPolls`, `lastPolledAt`, `lastOutcome` (`Waiting`, `BadStatus`, `NotJson`, `NoStatus`, `TooLarge`, `TimedOut`, `Refused` or `Unknown`), `lastHttpStatus` and `nextPollAt`, which is null when no poll comes before the deadline. A poll that came due does not end the wait, so `resumedBy` stays null until the step does. Nothing a service answered is in `poll`. The key a signal finds the wait by is not served. A parked run can be cancelled like any run. Deleting its workflow cancels it, and switching the workflow off cancels it when the runner next reaches it, which for a waiting run is its deadline. Its action cannot be retried while it waits.
 
 A `Wait` cannot be the undo of another step, and cannot be inside a `Conditional` branch, an `OnTimeout` or a `Decision` branch, since a branch runs inside one attempt and cannot park it. Both are refused at save. To wait for a person rather than an entry, see [Asking a person to decide](#asking-a-person-to-decide). Put the `Wait` among the workflow's own steps. A run copies its steps when it is queued, so editing the workflow does not change a run that is already waiting.
 
@@ -554,6 +555,47 @@ public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
 ```
 
 The kind has to start with the module's name and a dot, and a kind core owns, or another module already added, is refused when the host starts. The trigger says what to watch (`OpenAsync` returns a `WorkflowWaitTarget` with a key, an optional expected value and a description with no personal data, since it is served over the API), may check parameters at save (`Validate`), and may say whether the wait is already met (`IsMetAsync`, which is also used right after a park). The module wakes the runs by calling `IWorkflowWaits.SignalAsync(kind, key, value, occurredAt, ct)` from where it sees the change. `occurredAt` is when the change happened. A wait that began after it is not resumed. A trigger whose `ChecksCurrentState` is true is asked once per expected value and baseline for one signal, so the answer may depend on the wait's kind, key, `Expect` and `Baseline` and nothing else. `WorkflowWaitTarget.Baseline` is copied onto the wait, is never served, is at most 200 characters (a longer one fails the step), and is cleared when the step ends. A signal for such a trigger resumes at most 50 runs and hands the rest to the runner as above, so it is safe to call from a projection. A trigger trusted on the value cannot be asked later, so the call resumes every run that matches, a page at a time, in the caller's time.
+
+### Polling for an outside job
+
+A trigger can be polled, for a service that cannot call back. It names `WorkflowWaitTarget.PollEvery`, and the runner asks it how the thing stands every interval until it is final or the deadline comes. This is the plumbing: core's own triggers do not poll, and a module's can.
+
+```csharp
+public Task<WorkflowWaitTarget> OpenAsync(WorkflowContext context, CancellationToken ct) =>
+    Task.FromResult(WorkflowWaitTarget.Of(jobId, $"job '{jobId}' to finish") with { PollEvery = TimeSpan.FromMinutes(5) });
+
+public async Task<WorkflowPollResult> PollAsync(WorkflowContext context, WorkflowWait wait, CancellationToken ct)
+{
+    var state = await jobs.StateOfAsync(wait.Key, ct);
+    return state switch
+    {
+        "done" => WorkflowPollResult.Done(new Dictionary<string, string> { ["url"] = jobs.UrlOf(wait.Key) }),
+        "error" => WorkflowPollResult.Failed("The job reported a failed state."),
+        _ => WorkflowPollResult.Waiting(),
+    };
+}
+```
+
+How it runs:
+
+- The step parks as for any wait. The first poll is one interval after the park, and each next one is one interval after the end of the last, so a host that was down for an hour polls once when it comes back, not twelve times.
+- A poll that comes due is the same claim as a deadline: one write of the run, so two hosts never make the same poll, and the state is on the run, so a restart loses nothing. The step is called again with `Resumed` set to `Poll`, with its parameters resolved again, and asks `PollAsync`.
+- `Done` ends the step as `ConditionMet`, with the outputs the trigger gave plus `result`. `Failed` fails the step for good with the reason the trigger gave, and the step's `onFailure` policy decides what follows. `Waiting` parks the step again.
+- `Bad` is a poll that could not tell: a service that did not answer, an answer that could not be read. It parks the step again, counts in `Failures`, and leaves one entry in the step's history. Three bad polls in a row fail the step, with the number and the last HTTP status in the message and nothing a service said. A good poll sets the count to zero. A refusal (the outcome `Refused`, or a status of 401 or 403) fails the step at the first.
+- A poll is not an attempt. It adds none to the step's `attempts`, and only a bad poll adds a history entry, so a wait that polls for days does not use up the tries a real failure needs. A node that stops in the middle of a poll costs that poll and not the wait, and the lost try is counted: a poll only reads, so it is made again. A deadline that comes with a poll due is one claim, for the deadline.
+- At the deadline the trigger is asked once more before the step takes its timeout, so a job that finished after the last poll is not reported as timed out. `Done` and `Failed` win, anything else takes `OnTimeout`.
+- A tick cannot move the deadline, the key or the interval. The runner keeps the time of the next poll, the count and the time of the last, and the trigger only says how the poll went.
+
+Bounds, enforced for every trigger, a module's included, and refused with a sentence that names the bound:
+
+| Bound | Where | What happens |
+| --- | --- | --- |
+| Interval from 1 minute to 24 hours | When the step opens | The step fails for good. |
+| At most 500 polls in a wait | When the step opens | The step fails for good, with the count `Timeout` over the interval allows. The 500th poll is the last before the deadline, which polls once more. |
+| 10 seconds a poll | In the step | A poll that runs longer is a bad poll, and the runner stops waiting for it. A poll that ignores its token goes on in the background, so write it to honour the token. |
+| Most polling runs per tenant, `Workflows:MaxPollingRuns` | When the step parks | See above. Twenty polling runs at one poll a minute make at most 20 polls a minute for a tenant. |
+
+A module's poller is not asked in a configuration test: the wait stays parked, since a test must not reach a real service. A host older than this has no `PollAsync` and never polls, and a wait stored by it has no poll state. A trigger that polls has to be on every node before a workflow uses it.
 
 ## Asking a person to decide
 
