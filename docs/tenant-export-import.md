@@ -475,6 +475,11 @@ rolled back through the API, its history lists, and an event sourced type can be
 import is not in the archive. Every event carries the header `barako.import` with the job id. The workflow projection
 returns at once for such an event, so an import starts no workflow run per entry, whatever `enableWorkflows` says. On a
 host with a node id, each event also takes the next origin number of that node, and the counter of the series moves with it.
+A deployment with `EventSourcing:DocumentTypesAppend` off gets a stream only for an event sourced type, as the content
+writer appends, because a stream no later write appends to would stop at the import. An entry with no created or updated
+date ends the job. A chunk of entries is cut at a quarter of `Tenants:Export:PartMaxBytes` of lines, because the data of an
+entry is held in its row and in up to three events. A content type definition is taken as stored, except that a token
+field it leaves Public is raised to Hidden, as the type validator does.
 
 Tokens. The value of a field of the `token` type is new on import. The archive carries none, and a value that a file has
 under such a field is not kept: a new one of the length the field sets replaces it, and no two entries of a run share one.
@@ -492,6 +497,12 @@ Things to know:
 
 - After a job completes, another node can answer 404 for the new handle for a few minutes. The tenant list and the
   permission decisions are cached for up to five minutes, and only the node that ran the job clears its cache at once.
+- A workflow execution log is written redacted: its parameters and error text are masked and it is marked `Redacted`. A
+  log that was not marked at the source is marked in a second export, and that is the one difference the round trip
+  allows in that source.
+- A workflow execution log is written redacted: its parameters and error text are masked and it is marked `Redacted`. A
+  log that was not marked at the source is marked in a second export, and that is the one difference the round trip
+  allows in that source.
 - Retention windows can delete old imported rows at once, as they would on the source: workflow runs, deleted rows and
   webhook delivery rows. Import into a handle you want kept with data inside the windows.
 - A module projection over content events sees what the import writes, once entries are imported. That is a matter

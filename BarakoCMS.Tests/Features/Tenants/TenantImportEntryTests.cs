@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using barakoCMS.Core.Interfaces;
@@ -101,6 +104,15 @@ public class TenantImportEntryFoldTests
         folded.LifecycleState.Should().Be(row.LifecycleState);
         folded.RollupsAt.Should().Be(row.RollupsAt);
         folded.BranchId.Should().Be(row.BranchId);
+    }
+
+    [Fact]
+    public void A_chunk_of_entries_is_full_at_a_quarter_of_the_byte_bound_and_a_chunk_of_any_other_source_at_the_bound()
+    {
+        TenantImportEntryStreams.IsFull(entries: true, bytes: 249, limit: 1000).Should().BeFalse();
+        TenantImportEntryStreams.IsFull(entries: true, bytes: 250, limit: 1000).Should().BeTrue("the row and up to three events hold its data");
+        TenantImportEntryStreams.IsFull(entries: false, bytes: 999, limit: 1000).Should().BeFalse();
+        TenantImportEntryStreams.IsFull(entries: false, bytes: 1000, limit: 1000).Should().BeTrue();
     }
 
     [Fact]
@@ -234,6 +246,8 @@ public class TenantImportEntryFoldTests
 public class TenantImportEntryTests : IAsyncLifetime
 {
     private const string Type = "entry_t";
+    private const string Plain = "plain_t";
+    private const string Sourced = "es_t";
     private static readonly DateTime Created = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 
     private readonly IntegrationTestFixture _fixture;
@@ -241,6 +255,7 @@ public class TenantImportEntryTests : IAsyncLifetime
     private readonly List<Guid> _users = [];
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"barako-import-entry-{Guid.NewGuid():N}");
     private Guid? _node;
+    private bool _append = true;
     private WebApplicationFactory<Program>? _host;
 
     public TenantImportEntryTests(IntegrationTestFixture fixture) => _fixture = fixture;
@@ -274,6 +289,11 @@ public class TenantImportEntryTests : IAsyncLifetime
             ["Tenants:Import:Directory"] = ImportDir,
             ["Tenants:Export:BatchSize"] = "2",
         };
+        if (!_append)
+        {
+            settings[ContentWriter.DocumentTypesAppendKey] = "false";
+        }
+
         if (_node is { } node)
         {
             settings[EventEnvelopeContext.NodeIdKey] = node.ToString();
@@ -352,7 +372,7 @@ public class TenantImportEntryTests : IAsyncLifetime
 
     // ---------------------------------------------------------------- archives and jobs
 
-    private sealed record Scenario(string Handle, Guid JobId);
+    private sealed record Scenario(string Handle, Guid JobId, Guid UserId);
 
     private string Json(object document) => Store.Options.Serializer().ToJson(document);
 
@@ -366,14 +386,25 @@ public class TenantImportEntryTests : IAsyncLifetime
         ],
     };
 
-    private static ContentDoc Entry(string type = Type, Dictionary<string, object>? data = null) => new()
+    private static ContentTypeDefinition PlainType() => new()
     {
-        Id = Guid.NewGuid(), ContentType = type, Data = data ?? new() { ["v"] = "text" },
-        Status = ContentStatus.Draft, Sensitivity = SensitivityLevel.Public,
-        CreatedAt = Created, UpdatedAt = Created, CreatedBy = Guid.NewGuid(),
+        Id = Guid.NewGuid(), Name = Plain, Fields = [new FieldDefinition { Name = "v", Type = "text" }],
     };
 
-    private async Task<Scenario> NewAsync(IReadOnlyList<ContentDoc> entries, bool withType = true, bool enableWorkflows = false)
+    /// <summary>An entry nobody edited since it was created: its last modifier is its creator, so its stream is one event.</summary>
+    private static ContentDoc Entry(string type = Type, Dictionary<string, object>? data = null)
+    {
+        var by = Guid.NewGuid();
+        return new()
+        {
+            Id = Guid.NewGuid(), ContentType = type, Data = data ?? new() { ["v"] = "text" },
+            Status = ContentStatus.Draft, Sensitivity = SensitivityLevel.Public,
+            CreatedAt = Created, UpdatedAt = Created, CreatedBy = by, LastModifiedBy = by,
+        };
+    }
+
+    private async Task<Scenario> NewAsync(
+        IReadOnlyList<ContentDoc> entries, bool withType = true, bool enableWorkflows = false, IEnumerable<ArchiveSource>? more = null)
     {
         var handle = $"ie-{Guid.NewGuid():N}"[..16];
         _handles.Add(handle);
@@ -381,8 +412,10 @@ public class TenantImportEntryTests : IAsyncLifetime
         var sources = new List<ArchiveSource>();
         if (withType)
         {
-            sources.Add(ArchiveSource.Of(typeof(ContentTypeDefinition), [Json(TypeWithToken())]));
+            sources.Add(ArchiveSource.Of(typeof(ContentTypeDefinition), [Json(TypeWithToken()), Json(PlainType())]));
         }
+
+        sources.AddRange(more ?? []);
 
         sources.Add(ArchiveSource.Of(typeof(ContentDoc), [.. entries.Select(Json)]));
         sources.Add(ArchiveSource.Of(typeof(WorkflowDefinition), [
@@ -408,7 +441,7 @@ public class TenantImportEntryTests : IAsyncLifetime
         planned.Accepted.Should().BeTrue(string.Join("; ", planned.Plan.Refusals));
         var created = await Service.CreateAsync(handle, file, enableWorkflows, planned, user, "import-test", Ct);
         created.Kind.Should().Be(TenantImportCreateKind.Created);
-        return new Scenario(handle, created.Job!.Id);
+        return new Scenario(handle, created.Job!.Id, user);
     }
 
     private async Task<TenantImportJob> RunToEndAsync(Scenario s)
@@ -490,7 +523,7 @@ public class TenantImportEntryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task An_imported_entry_can_be_rebuilt_from_its_stream_to_the_stored_row()
+    public async Task The_stream_of_an_imported_entry_starts_at_version_one_so_a_later_write_appends_after_it()
     {
         var entry = Entry();
         entry.UpdatedAt = Created.AddDays(1);
@@ -501,8 +534,144 @@ public class TenantImportEntryTests : IAsyncLifetime
         var stored = (await StoredAsync(s.Handle)).Single();
         var stream = await StreamAsync(s.Handle, stored.Id);
 
-        stream.Select(e => e.Version).Should().Equal(Enumerable.Range(1, stream.Count).Select(i => (long)i), "a stream a later write appends to starts at version 1");
+        stream.Select(e => e.Version).Should().Equal(Enumerable.Range(1, stream.Count).Select(i => (long)i));
         stream.First().Data.Should().BeOfType<ContentCreated>();
+    }
+
+    [Fact]
+    public async Task An_entry_of_an_event_sourced_type_rebuilds_from_the_imported_streams_to_the_row_that_was_stored()
+    {
+        var plain = Entry(Plain);
+        var edited = Entry(Plain);
+        edited.UpdatedAt = Created.AddDays(2);
+        edited.LastModifiedBy = Guid.NewGuid();
+        edited.Status = ContentStatus.Published;
+        edited.LifecycleState = "live";
+        edited.ScheduledUnpublishAt = Created.AddDays(40);
+        edited.SearchText = "text";
+        var s = await NewAsync([plain, edited], more: [ArchiveSource.Of(typeof(ContentTypeSourcingPolicy), [Json(new ContentTypeSourcingPolicy { Name = Plain, EventSourced = true })])]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        var before = (await StoredAsync(s.Handle)).ToDictionary(r => r.Id);
+
+        await using (var session = Store.LightweightSession(s.Handle))
+        {
+            foreach (var id in before.Keys)
+            {
+                session.Delete<ContentDoc>(id);
+            }
+
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using (var session = Store.LightweightSession(s.Handle))
+        {
+            var result = await new ContentRebuilder(session, new ContentSourcingPolicyService(session)).RebuildAsync(Plain, Ct);
+            result.Rebuilt.Should().Be(2);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var after = (await StoredAsync(s.Handle)).ToDictionary(r => r.Id);
+        after.Keys.Should().BeEquivalentTo(before.Keys);
+        foreach (var (id, row) in before)
+        {
+            var back = after[id];
+            SameData(back, row).Should().BeTrue();
+            (back.ContentType, back.Status, back.Sensitivity, back.CreatedAt, back.UpdatedAt, back.CreatedBy, back.LastModifiedBy, back.SearchText, back.LifecycleState, back.ScheduledUnpublishAt)
+                .Should().Be((row.ContentType, row.Status, row.Sensitivity, row.CreatedAt, row.UpdatedAt, row.CreatedBy, row.LastModifiedBy, row.SearchText, row.LifecycleState, row.ScheduledUnpublishAt));
+        }
+    }
+
+    [Fact]
+    public async Task An_imported_entry_can_be_updated_and_rolled_back_through_the_api_and_history_lists_the_import()
+    {
+        var entry = Entry(Plain, new() { ["v"] = "orig" });
+        var s = await NewAsync([entry]);
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+        var client = Host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", _fixture.CreateToken(["SuperAdmin"], s.UserId.ToString(), new Dictionary<string, string> { ["tenant"] = s.Handle }));
+        client.DefaultRequestHeaders.Add("X-Tenant", s.Handle);
+
+        var update = await client.PutAsJsonAsync($"/api/contents/{entry.Id}", new { Id = entry.Id, Data = new Dictionary<string, object> { ["v"] = "changed" }, Version = 1 }, Ct);
+        update.StatusCode.Should().Be(HttpStatusCode.OK, await update.Content.ReadAsStringAsync(Ct));
+        (await StoredAsync(s.Handle)).Single().Data["v"].ToString().Should().Be("changed");
+
+        var history = await (await client.GetAsync($"/api/contents/{entry.Id}/history", Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var versions = history.GetProperty("items").EnumerateArray().ToList();
+        versions.Should().HaveCount(2, "the imported created event and the update");
+        var original = versions.Single(v => v.GetProperty("data").GetProperty("v").GetString() == "orig").GetProperty("versionId").GetGuid();
+
+        var rollback = await client.PostAsJsonAsync($"/api/contents/{entry.Id}/rollback/{original}", new { }, Ct);
+        rollback.StatusCode.Should().Be(HttpStatusCode.OK, await rollback.Content.ReadAsStringAsync(Ct));
+        (await StoredAsync(s.Handle)).Single().Data["v"].ToString().Should().Be("orig");
+    }
+
+    // ---------------------------------------------------------------- when no stream is written
+
+    [Fact]
+    public async Task With_appending_off_a_type_that_is_not_event_sourced_gets_no_stream_and_an_event_sourced_one_does()
+    {
+        _append = false;
+        var plain = Entry(Plain, new() { ["v"] = "p" });
+        var sourced = Entry(Sourced, new() { ["v"] = "s" });
+        var s = await NewAsync([plain, sourced], more: [ArchiveSource.Of(typeof(ContentTypeSourcingPolicy), [Json(new ContentTypeSourcingPolicy { Name = Sourced, EventSourced = true })])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        (await StoredAsync(s.Handle)).Should().HaveCount(2, "the rows are written either way");
+        (await StreamAsync(s.Handle, plain.Id)).Should().BeEmpty("the writer appends nothing for this type here, so a stream would stop at the import");
+        (await StreamAsync(s.Handle, sourced.Id)).Should().NotBeEmpty("the stream is the record of an event sourced type");
+    }
+
+    [Fact]
+    public async Task With_appending_on_every_type_gets_a_stream()
+    {
+        var plain = Entry(Plain, new() { ["v"] = "p" });
+        var s = await NewAsync([plain]);
+
+        (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
+
+        (await StreamAsync(s.Handle, plain.Id)).Should().NotBeEmpty();
+    }
+
+    // ---------------------------------------------------------------- rows that cannot have a stream
+
+    [Fact]
+    public async Task An_entry_with_no_created_or_updated_date_ends_the_job_with_a_fixed_sentence_and_nothing_is_committed()
+    {
+        var bad = Entry(Plain);
+        bad.CreatedAt = default;
+        bad.UpdatedAt = default;
+        var s = await NewAsync([bad]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(TenantImportMessages.Stopped(TenantImportMessages.BadRow));
+        (await StoredAsync(s.Handle)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_entry_id_repeated_in_one_chunk_ends_the_job_as_a_duplicate_and_nothing_is_committed()
+    {
+        var entry = Entry(Plain);
+        var s = await NewAsync([entry, entry]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(TenantImportMessages.Stopped(TenantImportMessages.DuplicateRow), "whether the stream or the row fails first, the repeat is not retried");
+        (await StoredAsync(s.Handle)).Should().BeEmpty();
+        (await StreamAsync(s.Handle, entry.Id)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Only_the_content_source_counts_its_lines_with_the_weight_of_the_events_against_the_chunk_bound()
+    {
+        var sources = Host.Services.GetRequiredService<TenantDocumentWalker>().Inventory().Sources;
+
+        sources.Where(TenantImportEntryStreams.IsEntries).Select(x => x.DocumentType).Should().Equal(typeof(ContentDoc));
     }
 
     // ---------------------------------------------------------------- tokens
@@ -580,6 +749,22 @@ public class TenantImportEntryTests : IAsyncLifetime
 
         await using var query = Store.QuerySession(s.Handle);
         (await query.Query<WorkflowRun>().CountAsync(Ct)).Should().Be(0, "an event the import wrote starts no run, with the definition enabled and the trigger matching");
+
+        // The control: the same event with the header taken off is the event of an ordinary write, and it starts a run.
+        var written = (await StreamAsync(s.Handle, entries[0].Id)).OfType<IEvent<ContentCreated>>().Single();
+        var ordinary = Substitute.For<IEvent<ContentCreated>>();
+        ordinary.TenantId.Returns(s.Handle);
+        ordinary.Sequence.Returns(written.Sequence);
+        ordinary.Timestamp.Returns(written.Timestamp);
+        ordinary.Data.Returns(written.Data);
+        await using (var session = Store.LightweightSession(s.Handle))
+        {
+            await new WorkflowProjection(Host.Services).Project(ordinary, session, Ct);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await using var after = Store.QuerySession(s.Handle);
+        (await after.Query<WorkflowRun>().CountAsync(Ct)).Should().BeGreaterThan(0, "so the zero above is the header and not a definition that matches nothing");
     }
 
     // ---------------------------------------------------------------- origin numbers

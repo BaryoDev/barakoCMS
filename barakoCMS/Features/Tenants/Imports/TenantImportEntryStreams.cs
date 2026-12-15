@@ -1,11 +1,13 @@
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Core.Validation;
 using barakoCMS.Events;
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Envelope;
 using barakoCMS.Infrastructure.Numbering;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using Marten;
+using Microsoft.Extensions.Configuration;
 using ContentDoc = barakoCMS.Models.Content;
 
 namespace barakoCMS.Features.Tenants.Imports;
@@ -17,6 +19,9 @@ internal sealed class TenantImportChunk
     public Dictionary<string, IReadOnlyList<FieldDefinition>?> TokenFields { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public HashSet<string> Issued { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether entries of a type get a stream, by type, asked once per chunk.</summary>
+    public Dictionary<string, bool> Streamed { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -28,8 +33,21 @@ internal sealed class TenantImportChunk
 /// is event sourced can be rebuilt from it. Every event carries <see cref="ImportedEvents.Header"/>, so no consumer of events
 /// takes it for a change, and the origin headers the writer gives its events, when this host numbers its events.
 /// </remarks>
-internal sealed class TenantImportEntryStreams(IDocumentStore store, TimeProvider clock)
+internal sealed class TenantImportEntryStreams(IDocumentStore store, TimeProvider clock, IConfiguration? configuration = null)
 {
+    /// <summary>
+    /// How many times the bytes of an entry's line count against the chunk's byte bound. An entry holds its data in the row and in
+    /// up to three events (created, updated, a recount), and each is serialized and sent, so a chunk of entries is held in memory
+    /// about this many times over what its lines weigh.
+    /// </summary>
+    public const int EventWeight = 4;
+
+    /// <summary>Is this source the one whose rows are entries, which get events? Its chunks are bounded by <see cref="IsFull"/>.</summary>
+    public static bool IsEntries(TenantRowSource source) => source.DocumentType == typeof(ContentDoc);
+
+    /// <summary>Is a chunk full at <paramref name="bytes"/> of lines read, against the byte bound <paramref name="limit"/>?</summary>
+    public static bool IsFull(bool entries, long bytes, long limit) => bytes * (entries ? EventWeight : 1) >= limit;
+
     /// <summary>The job warning that counts entries whose type has no definition on the target, which are written as stored.</summary>
     public const string WithoutType = "entriesWithoutType";
 
@@ -38,14 +56,31 @@ internal sealed class TenantImportEntryStreams(IDocumentStore store, TimeProvide
 
     private readonly OriginSequence _origin = new(new GaplessNumberAllocator(clock));
 
+    /// <summary>The setting the content writer reads to decide whether a type that is not event sourced writes a stream.</summary>
+    private readonly bool _documentTypesAppend = configuration?.GetValue(ContentWriter.DocumentTypesAppendKey, true) ?? true;
+
     /// <summary>
     /// Gives the entry new tokens and starts its stream on the chunk's session. The row itself is staged by the caller, after this,
     /// so it holds the new tokens.
     /// </summary>
     public async ValueTask StageAsync(TenantImportLine line, ContentDoc entry, CancellationToken ct)
     {
+        // A date that is not there reads as unstated to the fold, which takes the time of the write instead, so no list of events
+        // can fold to such a row.
+        if (entry.CreatedAt == default || entry.UpdatedAt == default)
+        {
+            throw new TenantImportStopException(TenantImportMessages.BadRow);
+        }
+
         entry.Data ??= [];
         await IssueTokensAsync(line, entry, ct);
+
+        // As the content writer decides it: an event sourced type always has a stream, any other type only when the deployment
+        // appends for every type. A stream no later write would append to would show a history that stops at the import.
+        if (!await StreamsAsync(line, entry.ContentType, ct))
+        {
+            return;
+        }
 
         var stream = line.Session.Events.StartStream<ContentDoc>(entry.Id, EventsFor(entry).ToArray());
         var node = EventEnvelopeContext.NodeOf(store);
@@ -62,6 +97,25 @@ internal sealed class TenantImportEntryStreams(IDocumentStore store, TimeProvide
                 await _origin.StampAsync(line.Session, node, @event, ct);
             }
         }
+    }
+
+    private async ValueTask<bool> StreamsAsync(TenantImportLine line, string? type, CancellationToken ct)
+    {
+        if (_documentTypesAppend)
+        {
+            return true;
+        }
+
+        var chunk = line.Chunk ?? new TenantImportChunk();
+        var key = type ?? string.Empty;
+        if (!chunk.Streamed.TryGetValue(key, out var streamed))
+        {
+            streamed = key.Length > 0
+                && await new ContentSourcingPolicyService(line.Session).IsEventSourcedAsync(key, ct);
+            chunk.Streamed[key] = streamed;
+        }
+
+        return streamed;
     }
 
     /// <summary>

@@ -22,10 +22,11 @@ namespace barakoCMS.Features.Tenants.Imports;
 /// <c>Store</c>, so a row whose id exists fails the chunk instead of overwriting. An entry also gets new token values and the
 /// event stream <see cref="TenantImportEntryStreams"/> builds, in the same transaction.
 /// </remarks>
-internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider clock, barakoCMS.Modules.ModuleCatalogue? catalogue = null) : ITenantImportWriter
+internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider clock, barakoCMS.Modules.ModuleCatalogue? catalogue = null,
+    Microsoft.Extensions.Configuration.IConfiguration? configuration = null) : ITenantImportWriter
 {
     private readonly ConcurrentDictionary<Type, Func<object, object?>> _idReaders = new();
-    private readonly TenantImportEntryStreams _streams = new(store, clock);
+    private readonly TenantImportEntryStreams _streams = new(store, clock, configuration);
 
     /// <summary>True, because the writer writes everything an import has to write. A test sets it false to show the gate the runner and the start route keep.</summary>
     public bool Available { get; init; } = true;

@@ -137,7 +137,8 @@ internal sealed partial class TenantImportRunner
         var (source, policy, part) = target;
         var (rows, skipped, startBytes, ended) = (0L, 0L, reader.Bytes, false);
         var chunk = new TenantImportChunk();
-        while (rows < run.Limits.BatchSize && reader.Bytes - startBytes < run.Limits.PartMaxBytes)
+        var entries = TenantImportEntryStreams.IsEntries(source);
+        while (rows < run.Limits.BatchSize && !TenantImportEntryStreams.IsFull(entries, reader.Bytes - startBytes, run.Limits.PartMaxBytes))
         {
             ct.ThrowIfCancellationRequested();
             if (!reader.TryRead(out var json))

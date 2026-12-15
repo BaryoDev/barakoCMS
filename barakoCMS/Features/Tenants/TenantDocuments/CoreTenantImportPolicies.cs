@@ -67,7 +67,10 @@ internal static class CoreTenantImportPolicies
     private static void AddContent(Dictionary<string, TenantImportPolicy> table)
     {
         Add<Models.Content>(table);
-        Add<ContentTypeDefinition>(table);
+        // A definition is taken as stored, but a token field a file left Public is the default the type validator raises to Hidden,
+        // so a token minted into it is never public.
+        Add<ContentTypeDefinition>(table, TenantImportPolicy.Import(
+            (row, _) => barakoCMS.Core.Validation.TokenFields.ApplyDefaults(((ContentTypeDefinition)row).Fields)));
         Add<ContentTypeSourcingPolicy>(table);
         Add<FieldChange>(table, TenantImportPolicy.OnlyWhenFinished(
             "a running change blocks entry writes to its type and has no queue record here to finish it", nameof(FieldChange.State), FieldChangeFinished));

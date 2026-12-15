@@ -395,8 +395,8 @@ public class TenantImportWriteTests : IAsyncLifetime
 
     /// <summary>
     /// The lines of a source as the round trip compares them. Named exceptions, each with its reason: the stamp of a workflow run, which
-    /// <c>WorkflowRunStampListener</c> sets on every save; the arming time of a workflow, which an import sets to the time of the write; and
-    /// the tenant row, of which an import takes the name and the branding only.
+    /// <c>WorkflowRunStampListener</c> sets on every save; the arming time of a workflow, which an import sets to the time of the write; the
+    /// <c>Redacted</c> mark of a workflow execution log, which the writer sets; and the tenant row, of which an import takes the name and the branding only.
     /// </summary>
     private static JsonNode Comparable(string sourceName, JsonNode line)
     {
@@ -415,6 +415,13 @@ public class TenantImportWriteTests : IAsyncLifetime
         if (sourceName == typeof(WorkflowDefinition).FullName)
         {
             o.Remove("ScheduleArmedAt");
+        }
+
+        // The export writes a log as it is stored, and the writer marks every log it writes redacted (it applies the stored
+        // redaction as the row goes in), so a log that was not marked in the source is marked in the second export.
+        if (sourceName == typeof(WorkflowExecutionLog).FullName)
+        {
+            o.Remove("Redacted");
         }
 
         if (sourceName == typeof(Tenant).FullName)
@@ -1089,30 +1096,48 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_workflow_execution_log_with_a_credential_is_stored_masked_and_marked_redacted_by_the_writer()
+    public async Task A_workflow_execution_log_is_marked_redacted_by_the_writer_and_holds_nothing_of_what_a_file_captured()
     {
-        var id = Guid.NewGuid();
-        var s = await NewAsync(h => [ArchiveSource.Of(typeof(WorkflowExecutionLog), [Json(new WorkflowExecutionLog
-        {
-            Id = id, WorkflowId = Guid.NewGuid(), Redacted = false,
-            Actions = [new ActionExecutionLog
+        var unredacted = Guid.NewGuid();
+        var marked = Guid.NewGuid();
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(WorkflowExecutionLog),
+        [
+            Json(new WorkflowExecutionLog
             {
-                ActionType = "Webhook", ResolvedParameters = new() { ["Url"] = "https://example.invalid/hook?k=SECRETLOGURL", ["Status"] = "Published" },
-                ErrorMessage = "failed with SECRETLOGERROR",
-            }],
-        })])]);
+                Id = unredacted, WorkflowId = Guid.NewGuid(), Redacted = false,
+                Actions = [new ActionExecutionLog
+                {
+                    ActionType = "Webhook", ResolvedParameters = new() { ["Url"] = "https://example.invalid/hook?k=SECRETLOGURL", ["Status"] = "Published" },
+                    ErrorMessage = "failed with SECRETLOGERROR",
+                }],
+            }),
+            Json(new WorkflowExecutionLog
+            {
+                Id = marked, WorkflowId = Guid.NewGuid(), Redacted = true,
+                Actions = [new ActionExecutionLog
+                {
+                    ActionType = "Webhook", ResolvedParameters = new() { ["Secret"] = "SECRETLOGKEY", ["Status"] = "Published" },
+                }],
+            }),
+        ])]);
 
         var job = await RunToEndAsync(s);
 
         job.State.Should().Be(TenantImportState.Completed, job.Message);
         await using var session = Store.QuerySession(s.Handle);
-        var stored = (await session.LoadAsync<WorkflowExecutionLog>(id, Ct))!;
-        stored.Redacted.Should().BeTrue("the writer marks it, so no pass is left to do it");
-        var action = stored.Actions.Should().ContainSingle().Which;
-        action.ResolvedParameters["Url"].Should().Be("[redacted]");
-        action.ResolvedParameters["Status"].Should().Be("Published");
-        action.ErrorMessage.Should().NotContain("SECRETLOGERROR");
-        JsonSerializer.Serialize(stored).Should().NotContain("SECRETLOG");
+
+        // The export redactor empties what a log not yet redacted captured, and the writer then marks it, so no pass is left to do it.
+        var first = (await session.LoadAsync<WorkflowExecutionLog>(unredacted, Ct))!;
+        first.Redacted.Should().BeTrue();
+        var action = first.Actions.Should().ContainSingle().Which;
+        action.ResolvedParameters.Should().BeEmpty();
+        action.ErrorMessage.Should().BeNull();
+
+        // A log already marked keeps its parameters, except a credential-named one, which the redactor blanks.
+        var second = (await session.LoadAsync<WorkflowExecutionLog>(marked, Ct))!;
+        second.Redacted.Should().BeTrue();
+        second.Actions.Single().ResolvedParameters["Status"].Should().Be("Published");
+        JsonSerializer.Serialize(new[] { first, second }).Should().NotContain("SECRETLOG");
     }
 
     [Fact]
