@@ -117,9 +117,9 @@ internal sealed class Endpoint(
             return;
         }
 
-        if (!workflow.Enabled)
+        if (!workflow.Enabled || workflow.Imported)
         {
-            ThrowError("That workflow is switched off. Switch it on first, then run it.", 409);
+            ThrowError(!workflow.Enabled ? "That workflow is switched off. Switch it on first, then run it." : barakoCMS.Features.Workflows.ScheduledRunIdentity.ImportedWorkflowRefusal, 409);
             return;
         }
 

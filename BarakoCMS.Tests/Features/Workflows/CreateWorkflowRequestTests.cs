@@ -47,8 +47,9 @@ public class CreateWorkflowRequestTests
     /// which checks it and stores the trigger event only it carries, and a create request would
     /// store a schedule with an event the validator does not know. The last saver and the tenant it saved in
     /// are recorded from the caller, so a request cannot name somebody else as the user a scheduled run acts as.
+    /// The imported mark is set by a tenant import and cleared by a save, so a request cannot clear it.
     /// </summary>
-    private static readonly string[] ServerOwned = ["Id", "ScheduleArmedAt", "OwnerModule", "DateSchedule", "LastSavedBy", "LastSavedInTenant"];
+    private static readonly string[] ServerOwned = ["Id", "ScheduleArmedAt", "OwnerModule", "DateSchedule", "LastSavedBy", "LastSavedInTenant", "Imported"];
 
     private readonly IntegrationTestFixture _factory;
     private readonly WorkflowStopHarness _harness;
@@ -95,7 +96,7 @@ public class CreateWorkflowRequestTests
         var stored = PropertiesOf(typeof(WorkflowDefinition));
         var request = PropertiesOf(CreateRequest);
 
-        stored.Should().HaveCount(19);
+        stored.Should().HaveCount(20);
         stored.Keys.Should().BeEquivalentTo(Accepted.Concat(ServerOwned));
         request.Keys.Should().BeEquivalentTo(stored.Keys.Except(ServerOwned));
 

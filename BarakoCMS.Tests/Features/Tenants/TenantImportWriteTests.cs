@@ -11,6 +11,7 @@ using barakoCMS.Features.Tenants.Imports;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Features.Users;
 using barakoCMS.Infrastructure.Caching.Purge;
+using barakoCMS.Infrastructure.Envelope;
 using barakoCMS.Infrastructure.Links;
 using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Infrastructure.Numbering;
@@ -32,7 +33,7 @@ namespace BarakoCMS.Tests.Features.Tenants;
 
 /// <summary>
 /// The row writer of a tenant import (#897). Each test makes a job from an archive and drives the runner with the real
-/// <see cref="TenantImportRowWriter"/>, opened through the seam the way 2c opens it for a build. The round trip uses the real
+/// <see cref="TenantImportRowWriter"/>, opened through the seam. The round trip uses the real
 /// export of a seeded tenant. The hostile rows are lines of a hand built archive, and each ends the job with a fixed sentence,
 /// with nothing of its chunk committed and no text of the line in the job, the audit or a log. Nothing waits on a clock.
 /// </summary>
@@ -394,8 +395,8 @@ public class TenantImportWriteTests : IAsyncLifetime
 
     /// <summary>
     /// The lines of a source as the round trip compares them. Named exceptions, each with its reason: the stamp of a workflow run, which
-    /// <c>WorkflowRunStampListener</c> sets on every save; the arming time of a workflow, which an import sets to the time of the write; and
-    /// the tenant row, of which an import takes the name and the branding only.
+    /// <c>WorkflowRunStampListener</c> sets on every save; the arming time and the imported mark of a workflow, which an import sets; the
+    /// <c>Redacted</c> mark of a workflow execution log, which the writer sets; and the tenant row, of which an import takes the name and the branding only.
     /// </summary>
     private static JsonNode Comparable(string sourceName, JsonNode line)
     {
@@ -414,6 +415,16 @@ public class TenantImportWriteTests : IAsyncLifetime
         if (sourceName == typeof(WorkflowDefinition).FullName)
         {
             o.Remove("ScheduleArmedAt");
+
+            // The import marks a definition nobody has saved here, and the source's is not marked.
+            o.Remove("Imported");
+        }
+
+        // The export writes a log as it is stored, and the writer marks every log it writes redacted (it applies the stored
+        // redaction as the row goes in), so a log that was not marked in the source is marked in the second export.
+        if (sourceName == typeof(WorkflowExecutionLog).FullName)
+        {
+            o.Remove("Redacted");
         }
 
         if (sourceName == typeof(Tenant).FullName)
@@ -458,6 +469,20 @@ public class TenantImportWriteTests : IAsyncLifetime
             typeof(EmailSettings).FullName!, typeof(CdnPurgeSettings).FullName!, typeof(WorkflowDefinition).FullName!,
             typeof(WorkflowRun).FullName!, typeof(Tenant).FullName!, NumberCounterTable.Name,
         ]);
+
+        // The history is there for the second export to meet: every entry has a stream whose fold is its row, started by the import.
+        await using var read = Store.QuerySession(handle);
+        var entries = await read.Query<Content>().ToListAsync(Ct);
+        entries.Should().NotBeEmpty();
+        foreach (var entry in entries)
+        {
+            var stream = await read.Events.FetchStreamAsync(entry.Id, token: Ct);
+            stream.Should().NotBeEmpty();
+            stream.Should().OnlyContain(e => e.GetHeader(ImportedEvents.Header) != null);
+            var folded = barakoCMS.Infrastructure.Services.ContentProjection.Fold(stream)!;
+            (folded.ContentType, folded.Status, folded.CreatedAt, folded.UpdatedAt, folded.CreatedBy, folded.LastModifiedBy)
+                .Should().Be((entry.ContentType, entry.Status, entry.CreatedAt, entry.UpdatedAt, entry.CreatedBy, entry.LastModifiedBy));
+        }
     }
 
     [Fact]
@@ -1074,6 +1099,51 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_workflow_execution_log_is_marked_redacted_by_the_writer_and_holds_nothing_of_what_a_file_captured()
+    {
+        var unredacted = Guid.NewGuid();
+        var marked = Guid.NewGuid();
+        var s = await NewAsync(h => [ArchiveSource.Of(typeof(WorkflowExecutionLog),
+        [
+            Json(new WorkflowExecutionLog
+            {
+                Id = unredacted, WorkflowId = Guid.NewGuid(), Redacted = false,
+                Actions = [new ActionExecutionLog
+                {
+                    ActionType = "Webhook", ResolvedParameters = new() { ["Url"] = "https://example.invalid/hook?k=SECRETLOGURL", ["Status"] = "Published" },
+                    ErrorMessage = "failed with SECRETLOGERROR",
+                }],
+            }),
+            Json(new WorkflowExecutionLog
+            {
+                Id = marked, WorkflowId = Guid.NewGuid(), Redacted = true,
+                Actions = [new ActionExecutionLog
+                {
+                    ActionType = "Webhook", ResolvedParameters = new() { ["Secret"] = "SECRETLOGKEY", ["Status"] = "Published" },
+                }],
+            }),
+        ])]);
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        await using var session = Store.QuerySession(s.Handle);
+
+        // The export redactor empties what a log not yet redacted captured, and the writer then marks it, so no pass is left to do it.
+        var first = (await session.LoadAsync<WorkflowExecutionLog>(unredacted, Ct))!;
+        first.Redacted.Should().BeTrue();
+        var action = first.Actions.Should().ContainSingle().Which;
+        action.ResolvedParameters.Should().BeEmpty();
+        action.ErrorMessage.Should().BeNull();
+
+        // A log already marked keeps its parameters, except a credential-named one, which the redactor blanks.
+        var second = (await session.LoadAsync<WorkflowExecutionLog>(marked, Ct))!;
+        second.Redacted.Should().BeTrue();
+        second.Actions.Single().ResolvedParameters["Status"].Should().Be("Published");
+        JsonSerializer.Serialize(new[] { first, second }).Should().NotContain("SECRETLOG");
+    }
+
+    [Fact]
     public async Task A_credential_header_in_a_request_definition_of_a_file_is_imported_blank_and_counted()
     {
         var s = await NewAsync(h => [ArchiveSource.Of(typeof(RequestDefinition), [Json(new RequestDefinition
@@ -1191,6 +1261,7 @@ public class TenantImportWriteTests : IAsyncLifetime
         await Make<barakoCMS.Features.Workflows.WorkflowCredentialMigrationService>().ProtectAllTenantsAsync(Ct);
         await Make<barakoCMS.Infrastructure.Security.SecretRewrapService>().RewrapAllAsync(Ct);
         await Make<barakoCMS.Features.Workflows.WorkflowRunner>().RunOnceAsync(Ct);
+        await Make<barakoCMS.Features.Workflows.WorkflowExecutionLogRedactionService>().RedactAllTenantsAsync(Ct);
         await (Host.Services.GetService<CdnPurgeSender>() ?? Make<CdnPurgeSender>()).SweepAllTenantsAsync(now, Ct);
 
         (await SnapshotAsync(handle)).Should().Equal(before, "what an import wrote is the same after every pass that visits a suspended handle");
@@ -1205,13 +1276,13 @@ public class TenantImportWriteTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_real_row_writer_is_registered_and_closed()
+    public async Task The_real_row_writer_is_registered_and_open()
     {
         var production = _fixture.Services.GetRequiredService<ITenantImportWriter>();
 
         production.Should().BeOfType<TenantImportRowWriter>("the row writer is what a host registers");
-        production.Available.Should().BeFalse("no build writes an import until the event streams and tokens of entries are written too");
-        new TenantImportRowWriter(Store, TimeProvider.System).Available.Should().BeFalse("closed unless a seam opens it");
+        production.Available.Should().BeTrue("the writer writes entries with their streams and tokens too");
+        new TenantImportRowWriter(Store, TimeProvider.System).Available.Should().BeTrue("open unless a seam closes it");
     }
 
     private sealed class CapturingSink(ConcurrentQueue<string> lines) : ILogEventSink

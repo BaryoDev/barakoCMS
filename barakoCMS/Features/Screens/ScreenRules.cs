@@ -53,6 +53,12 @@ internal sealed class ScreenCheckContext
     /// <summary>The live saved query of the tenant under each slug a dashboard names, or null when there is none.</summary>
     internal Dictionary<string, QueryDefinition?> Queries { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The slugs the document's own <c>queries</c> section holds, or null when the document has no such section or the
+    /// check is a save's. It changes what is said of a tile whose query is missing, and nothing else.
+    /// </summary>
+    internal IReadOnlySet<string>? DocumentQueries { get; init; }
+
     /// <summary>Why a role cannot run a saved query, or null, for each role and query slug.</summary>
     internal Dictionary<(Guid Role, string Query), string?> Plans { get; } = [];
 }

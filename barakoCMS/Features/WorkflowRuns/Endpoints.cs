@@ -820,9 +820,9 @@ internal sealed class RetryAttemptEndpoint(
             return;
         }
 
-        if (!workflow.Enabled)
+        if (!workflow.Enabled || workflow.Imported)
         {
-            ThrowError("That workflow is switched off. Switch it on first, then retry.", 409);
+            ThrowError(!workflow.Enabled ? "That workflow is switched off. Switch it on first, then retry." : barakoCMS.Features.Workflows.ScheduledRunIdentity.ImportedWorkflowRefusal, 409);
             return;
         }
 

@@ -1041,7 +1041,7 @@ says.
 | `Features/ContentType/*` | `manage_public_delivery` | `PUT /api/content-types/{name}/public-delivery`, `PUT /api/content-types/{name}/fields/{field}/sensitivity` | SuperAdmin, Admin |
 | `Features/Monitoring/*` | `view_monitoring` | `GET /api/monitoring/health`, `/metrics` (`/k8s` is the Kubernetes module's, below) | SuperAdmin, Admin |
 | `Features/Redirects/*` | `manage_redirects` | `/api/redirects`, `DELETE /api/redirects/{id}`, `POST /api/redirects/import` | SuperAdmin, Admin |
-| `Features/Queries/*` | `manage_queries` | `/api/queries`, `/api/queries/{slug}`, `POST /api/queries/{slug}/preview` (optional `parameters` body), `POST /api/queries/{slug}/run` | SuperAdmin, Admin |
+| `Features/Queries/*` | `manage_queries` | `/api/queries`, `/api/queries/{slug}`, `POST /api/queries/{slug}/preview` (optional `parameters` body), `POST /api/queries/{slug}/run`, and the `queries` section of `GET /api/config/export`, `POST /api/config/plan` and `POST /api/config/apply` | SuperAdmin, Admin |
 | `Features/Requests/*` | `manage_requests` | `/api/requests`, `/api/requests/{slug}`, `POST /api/requests/{slug}/dry-run/{contentId}`, `POST /api/requests/{slug}/restore`, `DELETE /api/requests/{slug}/erase`. `GET /api/requests?deleted=true` needs the same capability | SuperAdmin, Admin |
 | `Features/Connectors/*` | `view_connectors` | `GET /api/connectors`, `GET /api/connectors/{slug}`. `GET /api/connectors?deleted=true` also needs `manage_connectors` | SuperAdmin, Admin |
 | `Features/Connectors/*` | `manage_connectors` | `POST /api/connectors`, `PUT` and `DELETE /api/connectors/{slug}`, `POST /api/connectors/{slug}/test`, `POST /api/connectors/{slug}/restore`, `DELETE /api/connectors/{slug}/erase` | SuperAdmin, Admin |

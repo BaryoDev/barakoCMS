@@ -340,12 +340,16 @@ solution package.
   read. A plan lists 100 errors at most, then up to two more lines that count the errors and the screens
   left out. A plan answers 200 and carries a screen's errors in the `screens` section of its answer; an
   apply answers 400 for the same.
-- The section runs after `contentTypes`, `roles`, `permissionRules` and `workflows`, so a screen may
-  name a type, a role, a rule and a workflow the same document creates.
-- A dashboard writes `tiles` and `parameters`, and no `contentType`, in its document. A saved query is not in
-  any config document yet, so the queries a dashboard names must already exist in the tenant it is applied to:
-  a plan refuses a dashboard whose query is missing, in the save route's words, and so does a tenant bundle
-  import. A package that holds a dashboard installs only on a tenant that has those queries, so create them first.
+- The section runs after `contentTypes`, `roles`, `permissionRules`, `workflows` and `queries`, so a screen may
+  name a type, a role, a rule, a workflow and a saved query the same document creates.
+- A dashboard writes `tiles` and `parameters`, and no `contentType`, in its document. The saved queries it names
+  are the `queries` section of the same document ([connectors.md](connectors.md#in-a-config-document)), so a
+  tenant bundle or a package carries a dashboard with its queries. A tile that names a query the document holds
+  resolves. When the document has a `queries` section and a tile names a query that neither the section nor the
+  tenant has, the plan says so in the `screens` section: "neither the queries section of this document nor this
+  tenant has a saved query 'x'." A document with no `queries` section keeps the save route's sentence ("no saved
+  query 'x' exists in this tenant."). A tile that names a query of a `queries` section that has errors says the
+  section is not applied, so the tile cannot be checked against it.
   A document that holds a dashboard needs `manage_queries` as well as `manage_screens`, and a caller without it gets
   a refusal in the `screens` section of a plan and 403 from an apply.
 - An API key, a service principal's key included, gets 403 from export, plan and apply whatever the

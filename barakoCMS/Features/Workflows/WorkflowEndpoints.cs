@@ -254,6 +254,7 @@ internal sealed class SetWorkflowEnabledEndpoint(
                 }
 
                 ScheduledRunIdentity.Stamp(workflow, User, session);
+                ScheduledRunIdentity.KeepImportMark(workflow, workflow.Imported, User);
             }
 
             workflow.Enabled = enabled;
@@ -504,6 +505,7 @@ internal sealed class UpdateWorkflowEndpoint(
 
         workflow.Id = stored.Id;
         ScheduledRunIdentity.Stamp(workflow, User, session);
+        ScheduledRunIdentity.KeepImportMark(workflow, stored.Imported, User);
 
         var response = WorkflowResponse.Saved(workflow, validation.Warnings);
         await ArmScheduleAsync(workflow, stored, response, ct);

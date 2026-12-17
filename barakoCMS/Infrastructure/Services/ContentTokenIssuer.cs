@@ -171,19 +171,25 @@ internal sealed class ContentTokenIssuer(IDocumentSession session, ILogger? log 
         return owned;
     }
 
-    private string NewToken(FieldDefinition field)
+    private string NewToken(FieldDefinition field) => NewToken(field, _issued);
+
+    /// <summary>
+    /// A new token for <paramref name="field"/> that is not in <paramref name="issued"/>, which it joins. Here so a tenant
+    /// import gives its entries tokens by the same generator the writer uses.
+    /// </summary>
+    internal static string NewToken(FieldDefinition field, ISet<string> issued)
     {
         string token;
         do
         {
             token = TokenFields.Generate(TokenFields.LengthOf(field));
         }
-        while (!_issued.Add(token));
+        while (!issued.Add(token));
 
         return token;
     }
 
-    private static void RemoveKeys(Dictionary<string, object> data, string name)
+    internal static void RemoveKeys(Dictionary<string, object> data, string name)
     {
         foreach (var key in data.Keys.Where(k => Matches(k, name)).ToList())
             data.Remove(key);

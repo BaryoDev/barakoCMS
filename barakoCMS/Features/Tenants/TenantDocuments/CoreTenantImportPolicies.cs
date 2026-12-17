@@ -67,7 +67,10 @@ internal static class CoreTenantImportPolicies
     private static void AddContent(Dictionary<string, TenantImportPolicy> table)
     {
         Add<Models.Content>(table);
-        Add<ContentTypeDefinition>(table);
+        // A definition is taken as stored, but a token field a file left Public is the default the type validator raises to Hidden,
+        // so a token minted into it is never public.
+        Add<ContentTypeDefinition>(table, TenantImportPolicy.Import(
+            (row, _) => barakoCMS.Core.Validation.TokenFields.ApplyDefaults(((ContentTypeDefinition)row).Fields)));
         Add<ContentTypeSourcingPolicy>(table);
         Add<FieldChange>(table, TenantImportPolicy.OnlyWhenFinished(
             "a running change blocks entry writes to its type and has no queue record here to finish it", nameof(FieldChange.State), FieldChangeFinished));
@@ -103,6 +106,10 @@ internal static class CoreTenantImportPolicies
             // Who saved a definition is who its scheduled runs act as. An import is not a save by a person, so the runs act as nobody.
             definition.LastSavedBy = null;
             definition.LastSavedInTenant = null;
+
+            // And a definition with no saver acts as nobody, which judges no rights. So it is marked, and starts no run until a
+            // person saves it (see WorkflowDefinition.Imported).
+            definition.Imported = true;
         }));
         // A retry of a finished run builds its steps' identity from RunAsUserId. The archive's user is not kept, and a run with no
         // user reads as nobody, which judges no rights, so the run is marked Imported and the runner and the retry route refuse it.
@@ -117,7 +124,9 @@ internal static class CoreTenantImportPolicies
                 run.RunAsContentTypes = null;
             },
         });
-        Add<WorkflowExecutionLog>(table);
+        // The stored redaction of a log (masked parameters, no raw error text, marked redacted) is applied as the log is written, so
+        // an imported log never holds what the source captured and the redaction pass has nothing left to rewrite.
+        Add<WorkflowExecutionLog>(table, TenantImportPolicy.Import((row, _) => barakoCMS.Infrastructure.Services.WorkflowDebugger.RedactStored((WorkflowExecutionLog)row)));
         Add<Connector>(table);
     }
 
