@@ -16,6 +16,9 @@ internal sealed class TenantImportResponse
 
     public bool EnableWorkflows { get; init; }
 
+    /// <summary>Whether the members of the archive were asked for. False for a job that did not ask.</summary>
+    public bool ImportMembers { get; init; }
+
     /// <summary>False when the tenant was Active while it was exported, so rows may have changed during that run.</summary>
     public bool Consistent { get; init; }
 
@@ -46,6 +49,7 @@ internal sealed class TenantImportResponse
         Phase = job.Phase.ToString(),
         File = job.File,
         EnableWorkflows = job.EnableWorkflows,
+        ImportMembers = job.ImportMembers,
         Consistent = job.Consistent,
         CreatedAt = job.CreatedAt,
         UpdatedAt = job.UpdatedAt,

@@ -189,6 +189,20 @@ public class TenantImportRowRulesTests
     }
 
     [Fact]
+    public void Members_and_files_come_after_every_other_written_source_and_before_the_tenant_row_and_the_counters()
+    {
+        var others = TenantImportOrder.Sort(
+            [typeof(Role).FullName!, "BarakoCMS.Zed.Doc", typeof(CdnPurgeSettings).FullName!, typeof(Membership).FullName!, CoreTenantImportPolicies.StoredFileSource,
+             typeof(Tenant).FullName!, NumberCounterTable.Name]);
+
+        others.Should().Equal(
+            typeof(Role).FullName, "BarakoCMS.Zed.Doc", typeof(CdnPurgeSettings).FullName, typeof(Membership).FullName, CoreTenantImportPolicies.StoredFileSource,
+            typeof(Tenant).FullName, NumberCounterTable.Name);
+        TenantImportOrder.KeyOf(typeof(Membership).FullName!).Rank.Should().Be(1_400);
+        TenantImportOrder.KeyOf(CoreTenantImportPolicies.StoredFileSource).Rank.Should().Be(1_500);
+    }
+
+    [Fact]
     public void A_module_source_is_written_between_the_definitions_and_the_settings_by_name()
     {
         var order = TenantImportOrder.Sort(

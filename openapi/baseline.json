@@ -11196,7 +11196,7 @@
         "additionalProperties": false,
         "properties": {
           "imported": {
-            "description": "False in this version: members are listed and not imported.",
+            "description": "True when the request asks for the members and this host would import them. False when they are listed and skipped.",
             "type": "boolean"
           },
           "rows": {
@@ -11258,6 +11258,11 @@
             "minLength": 1,
             "nullable": false,
             "type": "string"
+          },
+          "importMembers": {
+            "description": "Plan the members of the archive as imported. Off by default, so they are listed and skipped.",
+            "nullable": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -11352,6 +11357,11 @@
             "minLength": 1,
             "nullable": false,
             "type": "string"
+          },
+          "importMembers": {
+            "description": "Import the members of the archive as accounts and memberships of the handle. Off by default, so they are listed and skipped.",
+            "nullable": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -11389,6 +11399,10 @@
           "id": {
             "format": "guid",
             "type": "string"
+          },
+          "importMembers": {
+            "description": "Whether the members of the archive were asked for. False for a job that did not ask.",
+            "type": "boolean"
           },
           "message": {
             "description": "A fixed sentence about a stop, a retry or a cancel. Never an exception's text.",

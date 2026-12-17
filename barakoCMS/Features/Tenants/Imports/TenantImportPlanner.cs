@@ -38,6 +38,7 @@ internal static class TenantImportSentences
     public const string RowsDiffer = "The rows of a source are not the sum of the rows of its parts.";
     public const string RowsTooLarge = "A source states more rows than this host reads.";
     public const string ModeDiffers = "The archive writes a source as another kind than this host stores it:";
+    public const string TooManyMembers = "The archive holds more member rows than this host imports in one job (100,000).";
 }
 
 /// <summary>The refusals of a plan: distinct fixed sentences, at most 50.</summary>
@@ -65,7 +66,9 @@ internal sealed class TenantImportRefusals
 /// <param name="State">The state of the handle.</param>
 /// <param name="Inventory">Where this host's data lives and what its export and import do with each.</param>
 /// <param name="MaxBytes">The export's cap on an archive, which an archive an import reads is held to as well.</param>
-internal sealed record TenantImportHost(string Handle, string Version, TenantImportHandleState State, TenantDocumentInventory Inventory, long MaxBytes);
+/// <param name="ImportMembers">Whether the request asks for the members of the archive. Off, the members are listed and skipped.</param>
+internal sealed record TenantImportHost(
+    string Handle, string Version, TenantImportHandleState State, TenantDocumentInventory Inventory, long MaxBytes, bool ImportMembers = false);
 
 /// <summary>
 /// Builds the plan from the manifest, the zip directory, this host's inventory and import decisions, and the state
@@ -209,7 +212,7 @@ internal static class TenantImportPlanner
             }
             else
             {
-                PlanSource(source, hostSource, host.Inventory, entries, response, refusals);
+                PlanSource(source, hostSource, host, entries, response, refusals);
             }
         }
 
@@ -223,16 +226,20 @@ internal static class TenantImportPlanner
     }
 
     private static void PlanSource(
-        TenantImportManifest.Source source, TenantRowSource hostSource, TenantDocumentInventory inventory,
+        TenantImportManifest.Source source, TenantRowSource hostSource, TenantImportHost host,
         Dictionary<string, TenantImportManifest.Entry> entries, Response response, TenantImportRefusals refusals)
     {
         var rows = ShownRows(source.Rows, refusals);
-        var export = inventory.ExportPolicyOf(hostSource);
-        var decision = CoreTenantImportPolicies.Decide(hostSource, export);
+        var export = host.Inventory.ExportPolicyOf(hostSource);
+        var decision = CoreTenantImportPolicies.Decide(hostSource, export, host.ImportMembers);
         CheckParts(source, hostSource, entries, refusals);
         if (hostSource.DocumentType == typeof(Membership))
         {
-            response.Members = new PlanMembers { Rows = rows, Imported = false };
+            response.Members = new PlanMembers { Rows = rows, Imported = decision.WritesRows };
+            if (decision.WritesRows && rows > TenantImportLimits.MaxMemberRows)
+            {
+                refusals.Add(TenantImportSentences.TooManyMembers);
+            }
         }
 
         // The kind the file writes the source as has to be the kind this host declares, also for a source this host skips.
@@ -316,9 +323,7 @@ internal static class TenantImportPlanner
         var text = new StringBuilder(Math.Min(value.Length, TenantImportLimits.MaxText + 1));
         foreach (var c in value)
         {
-            var category = char.GetUnicodeCategory(c);
-            if (category is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
-                or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse)
+            if (IsHidden(c))
             {
                 continue;
             }
@@ -337,4 +342,9 @@ internal static class TenantImportPlanner
 
         return text.ToString();
     }
+
+    /// <summary>True for a character <see cref="Clean"/> removes: control, format, separator, unassigned and private use.</summary>
+    public static bool IsHidden(char c) =>
+        char.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
+            or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse;
 }

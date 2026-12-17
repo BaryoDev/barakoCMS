@@ -22,6 +22,9 @@ internal sealed class TenantImportChunk
 
     /// <summary>Whether entries of a type get a stream, by type, asked once per chunk.</summary>
     public Dictionary<string, bool> Streamed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What the member lines of the chunk share.</summary>
+    public TenantImportMemberChunk Members { get; } = new();
 }
 
 /// <summary>

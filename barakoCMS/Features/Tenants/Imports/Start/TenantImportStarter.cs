@@ -51,7 +51,7 @@ internal sealed class TenantImportStarter(
         BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes("barakocms:tenant-import:start")));
 
     public async Task<TenantImportStartResult> StartAsync(
-        TenantImportAccess.Result access, string file, bool enableWorkflows, CancellationToken ct)
+        TenantImportAccess.Result access, string file, bool enableWorkflows, CancellationToken ct, bool importMembers = false)
     {
         var options = TenantImportOptions.From(configuration);
         if (!options.Configured)
@@ -96,12 +96,12 @@ internal sealed class TenantImportStarter(
             return TenantImportStartResult.Refuse(held.Message!);
         }
 
-        return await ClaimAsync(access, file, found.Path, enableWorkflows, ct);
+        return await ClaimAsync(access, file, found.Path, enableWorkflows, importMembers, ct);
     }
 
     /// <summary>The steps under both locks: the deployment's erase capability, the plan, and the claim.</summary>
     private async Task<TenantImportStartResult> ClaimAsync(
-        TenantImportAccess.Result access, string file, string path, bool enableWorkflows, CancellationToken ct)
+        TenantImportAccess.Result access, string file, string path, bool enableWorkflows, bool importMembers, CancellationToken ct)
     {
         // A failed import is recovered by an erase, so a deployment that could not erase the handle does not start one.
         if (eraser.DeploymentRefusal(access.Handle) is { } cannotErase)
@@ -111,13 +111,13 @@ internal sealed class TenantImportStarter(
 
         await using var registry = store.QuerySession();
         var state = await TenantImportAccess.StateOfAsync(registry, access.Handle, ct);
-        var planned = await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct);
+        var planned = await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct, importMembers);
         if (!planned.Accepted)
         {
             return new(TenantImportStartKind.Plan, null, planned.Plan, null);
         }
 
-        var created = await service.CreateAsync(access.Handle, file, enableWorkflows, planned, access.ActorId, access.ActorName, ct);
+        var created = await service.CreateAsync(access.Handle, file, enableWorkflows, planned, access.ActorId, access.ActorName, ct, importMembers);
         return created.Kind switch
         {
             TenantImportCreateKind.Created => new(TenantImportStartKind.Started, null, null, created.Job),

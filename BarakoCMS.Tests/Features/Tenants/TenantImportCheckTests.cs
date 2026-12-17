@@ -308,6 +308,8 @@ public class TenantImportCheckTests : IAsyncLifetime
         imported.Keys.Should().NotContain(typeof(ApiKey).FullName!).And.Contain(typeof(Content).FullName!).And.Contain(typeof(Tenant).FullName!);
         taken.GetProperty("members").GetProperty("rows").GetInt64().Should().Be(sources[typeof(Membership).FullName!]);
         taken.GetProperty("members").GetProperty("imported").GetBoolean().Should().BeFalse();
+        taken.GetProperty("willSkip").EnumerateArray().Single(s => s.GetProperty("source").GetString() == typeof(Membership).FullName)
+            .GetProperty("reason").GetString().Should().Contain("importMembers", "the members are listed and skipped unless the request asks");
         taken.GetProperty("files").GetProperty("count").GetInt64().Should().Be(manifest["files"]!["count"]!.GetValue<long>());
         taken.GetProperty("tenant").GetProperty("handle").GetString().Should().Be(t.Handle);
 

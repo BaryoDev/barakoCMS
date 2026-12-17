@@ -50,7 +50,7 @@ internal sealed class Endpoint(IQuerySession session, IConfiguration configurati
             return;
         }
 
-        var result = await starter.StartAsync(access, req.File, req.EnableWorkflows ?? false, ct);
+        var result = await starter.StartAsync(access, req.File, req.EnableWorkflows ?? false, ct, req.ImportMembers ?? false);
         switch (result.Kind)
         {
             case TenantImportStartKind.NoFile:
@@ -82,6 +82,9 @@ internal sealed class Request
 
     /// <summary>Keep the exported <c>Enabled</c> of workflow definitions and collection syncs. Off by default, so they arrive disabled.</summary>
     public bool? EnableWorkflows { get; set; }
+
+    /// <summary>Import the members of the archive as accounts and memberships of the handle. Off by default, so they are listed and skipped.</summary>
+    public bool? ImportMembers { get; set; }
 }
 
 internal sealed class Validator : Validator<Request>

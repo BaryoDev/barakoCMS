@@ -79,7 +79,7 @@ internal sealed class TenantImportService(
     /// </remarks>
     public async Task<TenantImportCreateResult> CreateAsync(
         string handle, string file, bool enableWorkflows, TenantImportPlanned planned, Guid requestedBy, string? requestedByName,
-        CancellationToken ct)
+        CancellationToken ct, bool importMembers = false)
     {
         if (planned is not { Accepted: true, Manifest: { } manifest, ManifestSha256: { } sha })
         {
@@ -106,7 +106,7 @@ internal sealed class TenantImportService(
             Name = name.Length == 0 ? handle : name,
             Status = TenantStatus.Suspended,
         };
-        var job = NewJob(file, enableWorkflows, planned, manifest, sha, tenant.Id, requestedBy, requestedByName);
+        var job = NewJob(file, (enableWorkflows, importMembers), planned, manifest, sha, tenant.Id, requestedBy, requestedByName);
 
         await using var session = store.LightweightSession(TenantScopes.TenantIdFor(handle));
         session.Store(tenant);
@@ -137,8 +137,8 @@ internal sealed class TenantImportService(
     }
 
     private TenantImportJob NewJob(
-        string file, bool enableWorkflows, TenantImportPlanned planned, TenantImportManifest manifest, string manifestSha256,
-        Guid tenantRowId, Guid requestedBy, string? requestedByName)
+        string file, (bool EnableWorkflows, bool ImportMembers) options, TenantImportPlanned planned, TenantImportManifest manifest,
+        string manifestSha256, Guid tenantRowId, Guid requestedBy, string? requestedByName)
     {
         var now = clock.GetUtcNow();
         var job = new TenantImportJob
@@ -150,7 +150,8 @@ internal sealed class TenantImportService(
             ManifestSha256 = manifestSha256,
             ArchiveBytes = planned.ArchiveBytes,
             TenantRowId = tenantRowId,
-            EnableWorkflows = enableWorkflows,
+            EnableWorkflows = options.EnableWorkflows,
+            ImportMembers = options.ImportMembers,
             Consistent = planned.Plan.Consistent,
             CreatedAt = now,
             UpdatedAt = now,

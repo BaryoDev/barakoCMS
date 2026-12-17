@@ -200,16 +200,32 @@ internal static class Members
         if (await SignUpPolicy.RefusesNewAccountAsync(session, slug, ct))
             return (null, true);
 
-        user = new User
+        user = await NewUserAsync(session, email, null, null, insert: false, ct);
+        return (user, true);
+    }
+
+    /// <summary>
+    /// A new account for an address, staged on the session: no password, no global roles and no groups, a username that is free,
+    /// and the id and display name the caller gives. An import gives the id of the archive and asks for <paramref name="insert"/>,
+    /// so an id that was taken by the time of the save fails the chunk and is never written over.
+    /// </summary>
+    public static async Task<User> NewUserAsync(
+        IDocumentSession session, string email, Guid? id, string? displayName, bool insert, CancellationToken ct)
+    {
+        var user = new User
         {
-            Id = Guid.NewGuid(),
+            Id = id ?? Guid.NewGuid(),
             Email = email,
+            DisplayName = displayName,
             Username = await AvailableUsernameAsync(session, email, ct),
             PasswordHash = string.Empty,
             RoleIds = new List<Guid>(),
         };
-        session.Store(user);
-        return (user, true);
+        if (insert)
+            session.Insert(user);
+        else
+            session.Store(user);
+        return user;
     }
 
     /// <summary>
@@ -248,7 +264,7 @@ internal static class Members
     public static async Task<Membership> AddAsync(
         IDocumentSession session, System.Security.Claims.ClaimsPrincipal actor, Guid userId, string slug,
         List<Guid> roleIds, Dictionary<string, string>? profile, Dictionary<string, object> details,
-        CancellationToken ct)
+        CancellationToken ct, MembershipStatus status = MembershipStatus.Active, DateTime? joinedAt = null)
     {
         var membership = new Membership
         {
@@ -256,8 +272,8 @@ internal static class Members
             UserId = userId,
             TenantSlug = slug,
             RoleIds = roleIds,
-            Status = MembershipStatus.Active,
-            JoinedAt = DateTime.UtcNow,
+            Status = status,
+            JoinedAt = joinedAt ?? DateTime.UtcNow,
             Profile = CopyOf(profile),
         };
 
@@ -281,6 +297,25 @@ internal static class Members
             return;
         }
 
+        await ChangeAsync(session, actor, "tenant.member.added", existing, roleIds, MembershipStatus.Active, null, details, ct);
+    }
+
+    /// <summary>
+    /// Makes a person hold <paramref name="roleId"/> in a tenant, active, on top of what they hold: adds the membership with that
+    /// role alone, or keeps the roles and the profile of the one they have and adds the role. Stages the audit entry beside the write.
+    /// </summary>
+    public static async Task GrantAlongsideAsync(
+        IDocumentSession session, System.Security.Claims.ClaimsPrincipal actor, Guid userId, string slug,
+        Guid roleId, Dictionary<string, object> details, CancellationToken ct)
+    {
+        var existing = await session.Query<Membership>().FirstOrDefaultAsync(m => m.UserId == userId && m.TenantSlug == slug, ct);
+        if (existing is null)
+        {
+            await AddAsync(session, actor, userId, slug, [roleId], null, details, ct);
+            return;
+        }
+
+        List<Guid> roleIds = [.. (existing.RoleIds ?? []).Append(roleId).Distinct()];
         await ChangeAsync(session, actor, "tenant.member.added", existing, roleIds, MembershipStatus.Active, null, details, ct);
     }
 

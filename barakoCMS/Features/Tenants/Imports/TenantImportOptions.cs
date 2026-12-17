@@ -78,4 +78,7 @@ internal static class TenantImportLimits
 
     /// <summary>The longest entry name an archive may use.</summary>
     public const int MaxEntryName = 200;
+
+    /// <summary>The most member rows an import takes in. A plan with more is refused before anything is claimed. A constant and not a setting.</summary>
+    public const long MaxMemberRows = 100_000;
 }

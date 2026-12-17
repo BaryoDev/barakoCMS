@@ -27,6 +27,7 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
 {
     private readonly ConcurrentDictionary<Type, Func<object, object?>> _idReaders = new();
     private readonly TenantImportEntryStreams _streams = new(store, clock, configuration);
+    private readonly TenantImportMembers _members = new(clock);
 
     /// <summary>True, because the writer writes everything an import has to write. A test sets it false to show the gate the runner and the start route keep.</summary>
     public bool Available { get; init; } = true;
@@ -42,6 +43,12 @@ internal sealed class TenantImportRowWriter(IDocumentStore store, TimeProvider c
         {
             TenantImportCounters.Stage(line, store.Options.DatabaseSchemaName);
             return TenantImportLineResult.Written;
+        }
+
+        // A member line is read by an allow list and never decoded: it has no user or membership to become.
+        if (type == typeof(Membership))
+        {
+            return await _members.WriteAsync(line, ct);
         }
 
         TenantImportRowShape.Check(line.Json.Span);

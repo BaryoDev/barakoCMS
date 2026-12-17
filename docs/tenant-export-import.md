@@ -23,7 +23,7 @@ The file holds:
 
 The default tenant cannot be exported, because `default` is a reserved handle.
 
-Not in the file: members and accounts (so no password hash), API keys, mail settings, stored files,
+Not in the file: accounts (so no password hash, MFA secret, passkey or session), API keys, mail settings, stored files,
 redirects, the audit log, domains, sign-up and sign-in rules. Connector secrets are named, never
 written. Generated token fields are left out of entries.
 
@@ -381,7 +381,7 @@ host projects it, or the reverse, is refused, skipped or not. A row count over 1
 - Applied in part: the tenant row (its name and branding).
 - Only when finished: workflow runs, field changes and import jobs, since a running one describes work that
   is not running on the target.
-- Members and the bytes of files are listed and not imported by this version.
+- Members are skipped unless the request sets `importMembers` (see Members below). The bytes of files are listed and not imported by this version.
 - Everything else the export writes, including each module's documents, is imported as stored.
 
 The writer refuses a row that reaches past the handle, whatever the plan says. A role is refused (the job fails with
@@ -415,8 +415,11 @@ body of the start names the file in `Tenants:Import:Directory` and says whether 
 state:
 
 ```json
-{ "file": "acme.tenant-export.zip", "enableWorkflows": false }
+{ "file": "acme.tenant-export.zip", "enableWorkflows": false, "importMembers": false }
 ```
+
+`importMembers` is optional and false by default. An import without it behaves as it did before the option existed,
+and the check route takes the same field so its plan says what a start with it would do.
 
 The start answers 202 and the job runs. When `Tenants:Import:Directory` is not set the import is off and the start
 answers 409 before it claims anything.
@@ -463,7 +466,7 @@ routes and the erase answer 409.
 
 Audit rows go to the platform's audit and not the handle's, so they survive the erase that follows a failure:
 `tenant.import.requested`, `.completed`, `.failed` and `.cancelled`, each once per job, with the job id, file name,
-counts, `consistent`, `enableWorkflows`, the manifest hash and `requestedBy`. The actor of `.cancelled` is the person who cancelled,
+counts, `consistent`, `enableWorkflows`, `importMembers`, the manifest hash and `requestedBy`. The actor of `.cancelled` is the person who cancelled,
 which can be another administrator than the one who started the job. They hold no name, text or row from inside the
 archive.
 
@@ -520,8 +523,61 @@ Things to know:
 
 `TenantImportRoutesTests` covers the routes.
 
+## Members
+
+With `importMembers` set, the Membership source (`members.ndjson`) is written. Without it the source stays in `willSkip`
+with the reason "members are imported only when the request sets importMembers", and the job writes no account and no
+membership. A job stored before the option existed has no such field and reads as not asking.
+
+What a line does, by the rules in `TenantImportMembers`:
+
+- Only the seven fields the export writes are read: `userId`, `email`, `displayName`, `roles`, `status`, `joinedAt` and
+  `profile`. Any other name on a line is skipped and counted under `membersExtraFields`, so a password hash, a role id or a
+  block date in a file reaches nothing. A field of the wrong type, a repeated field, a status that is not exactly `Active`,
+  `Suspended` or `Removed`, or a `joinedAt` that is not a time fails the job with the fixed sentence for a bad row, and the
+  chunk that held the line commits nothing.
+- The account is found by email only, compared as sign in compares it (trimmed, lower case). The `userId` of a line never
+  finds an account. A line with no email is skipped and counted under `membersNoEmail`, and an address that is not one
+  address (more or fewer than one `@`, a space, a control or hidden character, over 254 characters) under
+  `membersBadEmail`.
+- An account that matches is not changed in any field. It gets a membership of the handle, with the roles the line
+  names, and nothing else. A blocked account stays blocked.
+- An email with no account creates one: no password (the person signs in by emailed code or a reset), no global roles,
+  no groups. The account keeps the `userId` of the line when that id is free and takes a new one when it is not
+  (`membersIdChanged`). A handle whose sign up is `Closed` creates no account, and the line is counted under
+  `membersClosed`.
+- Password hashes, MFA secrets, passkeys, sessions, API keys and invitations are never imported.
+- A member whose status is `Removed` is skipped (`membersRemoved`). `Suspended` comes in suspended. A `joinedAt` in the
+  future is cut to now.
+- Roles are looked up by name. A name that is unknown, that is ambiguous (a handle role and a platform role share it),
+  that is `SuperAdmin` or any role that carries a platform capability, or that reaches past the handle, is dropped and
+  counted under `membersRolesDropped`, and the member is kept. A role named `Admin` is the platform Admin role and is
+  counted under `membersAdmin`: the archive's administrators stay administrators.
+- A profile that is not an object of text values, or that breaks the member profile rules (at most 32 attributes, valid
+  names and values), is dropped whole and counted under `membersProfileDropped`.
+- A line whose email is already a member of the handle (a repeat in the file, or a member the job wrote earlier) is
+  skipped and counted under `membersRepeated`.
+- Each member is written with the audit row `tenant.member.added`, `invited` false, `imported` true and the job id, in the
+  same save as the member. The row holds no email, name or profile value.
+
+At most 100,000 member rows are imported at once. The check refuses a larger archive when `importMembers` is set, the
+start answers 409 with that refusal, and nothing is claimed. The number is a constant and not a setting.
+
+The requester is always an administrator of the new handle. When `importMembers` is set and the archive has a row for the
+requester, the row keeps its roles, status and profile and gains `Admin`. When it is not set, the requester's membership
+holds `Admin` alone. Both use the same writer as the member routes.
+
+Each chunk commits its accounts, memberships, audit rows and the cursor in one save, so a killed run leaves no second
+account. An account or membership made at the same moment by a sign up or another route fails the save with a unique
+violation, and the job retries the chunk, which then matches that account.
+
+An erase of the handle removes its memberships and keeps the accounts, as before. The accounts an import created count
+under `peopleKept` when the handle was their only one.
+
+`TenantImportMemberTests` covers this.
+
 ## Still to do under #897
 
-Checking an archive, the routes and the writing of the documents of an archive are done. Still to do: members and the
+Checking an archive, the routes, the writing of the documents of an archive and members are done. Still to do: the
 bytes of files, move, a transfer key for connector secrets, a chunked import for tenants over the entry limit,
 tenant-admin self-service, and event history in the archive.

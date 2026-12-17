@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using barakoCMS.Features.Tenants.Exports;
 using barakoCMS.Features.Tenants.TenantDocuments;
+using barakoCMS.Models;
 
 namespace BarakoCMS.Tests.Features.Tenants;
 
@@ -34,7 +35,10 @@ internal static class TenantImportTestArchive
             for (var i = 0; i < spec.Parts.Count; i++)
             {
                 var original = Encoding.UTF8.GetBytes(string.Concat(spec.Parts[i].Select(l => l + "\n")));
-                var path = $"data/{TenantExportPaths.SourceFolder(source.Name)}/part-{i + 1:D4}.ndjson";
+                // The export writes the members as one file of their own, whose name the plan expects.
+                var path = spec.Type == typeof(Membership) && i == 0
+                    ? TenantExportPaths.MembersEntry
+                    : $"data/{TenantExportPaths.SourceFolder(source.Name)}/part-{i + 1:D4}.ndjson";
                 entries.Add((path, tamper?.Invoke(path, original) ?? original, original));
                 parts.Add(new JsonObject
                 {

@@ -1093,7 +1093,10 @@ file as it is now.
 `POST /api/tenants/{handle}/imports`, `GET /api/tenants/{handle}/imports/{id}` and
 `DELETE /api/tenants/{handle}/imports/{id}` start, read and cancel an import. They ask for the same as the
 check: `manage_tenants` from the caller's own global roles, or SuperAdmin. A SuperAdmin membership in a tenant and a
-tenant's own admin are a 403 and the default tenant is a 400. The start takes no idempotency replay. See
+tenant's own admin are a 403 and the default tenant is a 400. The start takes no idempotency replay. With
+`importMembers` set, the job also creates accounts (no password, no global roles) for emails with no account and gives
+memberships to those that have one, with the roles the archive names by name. It never gives a global role, never
+imports a platform capability role, and the requester always gets `Admin` in the new handle. See
 `docs/tenant-export-import.md`.
 
 API keys and the audit log are two capabilities for the opposite reason: their old gates were

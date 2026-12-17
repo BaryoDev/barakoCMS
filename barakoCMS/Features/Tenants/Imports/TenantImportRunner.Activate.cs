@@ -37,10 +37,7 @@ internal sealed partial class TenantImportRunner
             tenant.Status = TenantStatus.Active;
             session.Store(tenant);
 
-            // The only writer of a membership. The principal is built from the job and grants nothing.
-            await Members.Members.GrantAsync(
-                session, PrincipalOf(job), job.RequestedBy, run.Slug, [SystemRoles.AdminRoleId],
-                new Dictionary<string, object> { ["invited"] = false, ["tenantCreated"] = true, ["imported"] = true, ["importJobId"] = job.Id }, ct);
+            await GrantRequesterAsync(session, job, run.Slug, ct);
 
             var now = clock.GetUtcNow();
             job.State = TenantImportState.Completed;
@@ -71,5 +68,22 @@ internal sealed partial class TenantImportRunner
         // After the commit, so this node's map of handles sees the handle at once.
         domains.Invalidate();
         logger.LogInformation("Tenant import {JobId} completed and {Handle} is live", run.Job.Id, run.Slug);
+    }
+
+    /// <summary>
+    /// Makes the requester an administrator of the handle, through the only writer of a membership, with a principal built from the
+    /// job that grants nothing. Without the members they hold exactly Admin. With them, the archive may have named the requester:
+    /// that row keeps the roles and profile the archive gave and gains Admin, and is Active. No row, then Admin alone.
+    /// </summary>
+    private static async Task GrantRequesterAsync(IDocumentSession session, TenantImportJob job, string slug, CancellationToken ct)
+    {
+        var details = new Dictionary<string, object> { ["invited"] = false, ["tenantCreated"] = true, ["imported"] = true, ["importJobId"] = job.Id };
+        if (job.ImportMembers)
+        {
+            await Members.Members.GrantAlongsideAsync(session, PrincipalOf(job), job.RequestedBy, slug, SystemRoles.AdminRoleId, details, ct);
+            return;
+        }
+
+        await Members.Members.GrantAsync(session, PrincipalOf(job), job.RequestedBy, slug, [SystemRoles.AdminRoleId], details, ct);
     }
 }
