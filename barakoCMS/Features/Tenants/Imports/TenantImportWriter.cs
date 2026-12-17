@@ -23,9 +23,10 @@ internal enum TenantImportLineResult
 /// <param name="Warnings">The job's counts of things that did not stop it. The writer adds to them, and they commit with the chunk.</param>
 /// <param name="Export">What this host's export drops and redacts from the source's rows, which an import drops again, so a file that carries what an export never writes imports without it. Null for none.</param>
 /// <param name="Json">The line as the export wrote it, without its line break. Valid until the call returns.</param>
+/// <param name="Chunk">What the lines of this chunk share. Null for a caller that has no chunk, which then shares nothing.</param>
 internal sealed record TenantImportLine(
     IDocumentSession Session, string Handle, TenantRowSource Source, TenantImportPolicy Policy, bool EnableWorkflows, Guid JobId,
-    IDictionary<string, long> Warnings, TenantExportPolicy? Export, ReadOnlyMemory<byte> Json);
+    IDictionary<string, long> Warnings, TenantExportPolicy? Export, ReadOnlyMemory<byte> Json, TenantImportChunk? Chunk = null);
 
 /// <summary>
 /// Writes the rows of an archive into a claimed handle, one line at a time, inside the chunk's transaction. The runner owns
@@ -38,7 +39,7 @@ internal sealed record TenantImportLine(
 /// </remarks>
 internal interface ITenantImportWriter
 {
-    /// <summary>False until a build can write rows, which the start route reads as its gate. A run with a writer that is not available stops.</summary>
+    /// <summary>False for a writer that cannot write a whole import, which the start route reads as its gate. A run with a writer that is not available stops.</summary>
     bool Available { get; }
 
     ValueTask<TenantImportLineResult> WriteAsync(TenantImportLine line, CancellationToken ct);

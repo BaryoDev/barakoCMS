@@ -226,7 +226,27 @@ public class TenantImportRowRulesTests
         {
             typeof(WorkflowDefinition).FullName!, typeof(CollectionSync).FullName!, typeof(WorkflowRun).FullName!,
             typeof(Role).FullName!, typeof(UserGroup).FullName!, typeof(TenantSettings).FullName!,
+            typeof(WorkflowExecutionLog).FullName!, typeof(ContentTypeDefinition).FullName!,
         }.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_token_field_a_file_left_public_is_raised_to_hidden_and_the_other_fields_are_left_as_declared()
+    {
+        var definition = new ContentTypeDefinition
+        {
+            Name = "t",
+            Fields =
+            [
+                new FieldDefinition { Name = "claim", Type = "token", Sensitivity = SensitivityLevel.Public },
+                new FieldDefinition { Name = "open", Type = "text", Sensitivity = SensitivityLevel.Public },
+                new FieldDefinition { Name = "kept", Type = "token", Sensitivity = SensitivityLevel.Sensitive },
+            ],
+        };
+
+        CoreTenantImportPolicies.Decisions[typeof(ContentTypeDefinition).FullName!].Adjust!(definition, new TenantImportAdjust(DateTimeOffset.UtcNow, true));
+
+        definition.Fields.Select(f => f.Sensitivity).Should().Equal(SensitivityLevel.Hidden, SensitivityLevel.Public, SensitivityLevel.Sensitive);
     }
 
     [Fact]

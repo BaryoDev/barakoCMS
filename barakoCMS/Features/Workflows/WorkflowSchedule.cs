@@ -138,7 +138,7 @@ internal static class WorkflowSchedule
     {
         var workflows = (await session.Query<WorkflowDefinition>()
             .Where(w => w.Schedule != null)
-            .ToListAsync(ct)).Where(w => w.Enabled).ToList();
+            .ToListAsync(ct)).Where(w => w.Enabled && !w.Imported).ToList();
 
         var queued = 0;
 

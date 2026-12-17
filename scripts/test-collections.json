@@ -52,6 +52,7 @@
     "Features/Tenants/ScratchTenantJanitorTests.cs": "fills the scratch run ledger, which admission counts for the whole deployment and the janitor of a host starting in another collection would clean",
     "Features/Tenants/ScratchTenantRunTests.cs": "fills the scratch run ledger, which admission counts for the whole deployment and the janitor of a host starting in another collection would clean",
     "Features/Tenants/TenantExportTests.cs": "queues tenant export job commands through the process-wide JobQueues static, which every host start overwrites",
+    "Features/Tenants/TenantImportEntryTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, and sets the node of a store in a process-wide table",
     "Features/Tenants/TenantImportRoutesTests.cs": "forces the advisory lease pooler check, which is process-wide, and starts import jobs that hold the deployment's one import slot for every host in the run",
     "Features/Tenants/TenantImportRunnerTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, forces the advisory lease pooler check and sets a static hook on the tenant PUT",
     "Features/Tenants/TenantImportWriteTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, and runs the process-wide background passes against a suspended handle",

@@ -1496,6 +1496,14 @@ internal sealed partial class WorkflowRunner(
         // undo included, before the action is built.
         if (run.Imported) return new Outcome(AttemptStatus.Failed, ScheduledRunIdentity.ImportedRunRefusal, 0, Retryable: false);
 
+        // The definition of a run carries no saver while it is imported and not yet saved here, and no saver reads as nobody. A run
+        // queued before that could be read is refused too, so nothing runs as nobody on the strength of an archive.
+        if (services.GetService<IDocumentSession>() is { } read
+            && await read.LoadAsync<WorkflowDefinition>(run.WorkflowDefinitionId, ct) is { Imported: true })
+        {
+            return new Outcome(AttemptStatus.Failed, ScheduledRunIdentity.ImportedWorkflowRefusal, 0, Retryable: false);
+        }
+
         if (run.RunAsUserId is not { } user) return null;
 
         return await ScheduledRunIdentity.RefusalAsync(services, run, user, ct) is { } reason

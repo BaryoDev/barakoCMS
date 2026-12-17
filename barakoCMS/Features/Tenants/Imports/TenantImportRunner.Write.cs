@@ -136,7 +136,9 @@ internal sealed partial class TenantImportRunner
     {
         var (source, policy, part) = target;
         var (rows, skipped, startBytes, ended) = (0L, 0L, reader.Bytes, false);
-        while (rows < run.Limits.BatchSize && reader.Bytes - startBytes < run.Limits.PartMaxBytes)
+        var chunk = new TenantImportChunk();
+        var entries = TenantImportEntryStreams.IsEntries(source);
+        while (rows < run.Limits.BatchSize && !TenantImportEntryStreams.IsFull(entries, reader.Bytes - startBytes, run.Limits.PartMaxBytes))
         {
             ct.ThrowIfCancellationRequested();
             if (!reader.TryRead(out var json))
@@ -150,7 +152,7 @@ internal sealed partial class TenantImportRunner
                 throw new TenantImportStopException(TenantImportMessages.Changed);
             }
 
-            var line = new TenantImportLine(session, run.Slug, source, policy, job.EnableWorkflows, job.Id, job.Warnings, run.Inventory!.ExportPolicyOf(source), json);
+            var line = new TenantImportLine(session, run.Slug, source, policy, job.EnableWorkflows, job.Id, job.Warnings, run.Inventory!.ExportPolicyOf(source), json, chunk);
             skipped += await writer.WriteAsync(line, ct) == TenantImportLineResult.SkippedRunning ? 1 : 0;
             rows++;
         }
