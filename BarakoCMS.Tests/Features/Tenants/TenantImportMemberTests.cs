@@ -708,6 +708,42 @@ public class TenantImportMemberTests : IAsyncLifetime
         job.Warnings[TenantImportMembers.Closed].Should().Be(1);
     }
 
+    [Fact]
+    public async Task An_address_an_erase_leaves_on_a_person_is_skipped_and_counted_and_never_linked_or_made_again()
+    {
+        var tombstone = await AccountAsync($"erased-{Guid.NewGuid():N}@erased.invalid", u => u.Username = $"erased-{Guid.NewGuid():N}");
+        var before = Json((await UserAsync(tombstone.Email))!);
+        var absent = $"erased-{Guid.NewGuid():N}@erased.invalid";
+        var good = Email("alive");
+        var s = await NewAsync(_ => [Line(tombstone.Email), Line($" {absent.ToUpperInvariant()} "), Line(good)]);
+
+        var job = await CompletedAsync(s);
+
+        job.Warnings[TenantImportMembers.ErasedPerson].Should().Be(2);
+        (await MembershipAsync(s.Handle, tombstone.Id)).Should().BeNull("a person who was erased is not given a membership");
+        (await UserAsync(absent)).Should().BeNull("an erased person's row is not made again");
+        Json((await UserAsync(tombstone.Email))!).Should().Be(before);
+        (await UserAsync(good)).Should().NotBeNull();
+        (await MembershipsAsync(s.Handle)).Should().HaveCount(2, "the live person and the requester");
+    }
+
+    [Fact]
+    public async Task An_address_of_254_characters_is_taken_and_one_of_255_is_not()
+    {
+        string Of(int length) => new string('a', length - Domain.Length - 1) + "@" + Domain;
+        var (longest, over) = (Of(254), Of(255));
+        longest.Length.Should().Be(254, "the longest address the sign up route accepts");
+        over.Length.Should().Be(255);
+        var s = await NewAsync(_ => [Line(longest), Line(over)]);
+
+        var job = await CompletedAsync(s);
+
+        (await UserAsync(longest)).Should().NotBeNull();
+        (await UserAsync(over)).Should().BeNull();
+        job.Warnings[TenantImportMembers.BadEmail].Should().Be(1);
+        job.Warnings.Should().NotContainKey(TenantImportMembers.NoEmail);
+    }
+
     // ---------------------------------------------------------------- shape, chunks and races
 
     public static TheoryData<string> WrongShapes() => new()
@@ -940,6 +976,7 @@ public class TenantImportMemberTests : IAsyncLifetime
         var fresh = Email("sole");
         var s = await NewAsync(_ => [Line(fresh), Line(elsewhere.Email)]);
         await CompletedAsync(s);
+        (await MembershipAsync(s.Handle, elsewhere.Id)).Should().NotBeNull("the import gave the member of another tenant one here, which the erase has to take back");
         await using (var shared = Store.LightweightSession())
         {
             var tenant = await shared.Query<Tenant>().FirstAsync(t => t.Slug == s.Handle, Ct);
@@ -962,7 +999,8 @@ public class TenantImportMemberTests : IAsyncLifetime
         outcome.PeopleKept.Should().Be(2, "the new account and the requester belong to no other tenant, and the account that has another does not count");
         (await UserAsync(fresh)).Should().NotBeNull("an account is not a tenant's data and stays");
         (await UserAsync(elsewhere.Email)).Should().NotBeNull();
-        (await MembershipAsync(other, elsewhere.Id)).Should().NotBeNull("the membership in another tenant is not touched");
+        (await MembershipAsync(s.Handle, elsewhere.Id)).Should().BeNull("the erase took the membership of this handle");
+        (await MembershipsAsync(other)).Should().ContainSingle().Which.UserId.Should().Be(elsewhere.Id, "the membership in another tenant is not touched");
     }
 
     private static List<JsonNode> MembersOf(string zipPath)

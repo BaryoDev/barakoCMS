@@ -538,7 +538,7 @@ What a line does, by the rules in `TenantImportMembers`:
   chunk that held the line commits nothing.
 - The account is found by email only, compared as sign in compares it (trimmed, lower case). The `userId` of a line never
   finds an account. A line with no email is skipped and counted under `membersNoEmail`, and an address that is not one
-  address (more or fewer than one `@`, a space, a control or hidden character, over 254 characters) under
+  address (more or fewer than one `@`, a space, a control or hidden character, over 254 characters, the longest the sign up route takes) under
   `membersBadEmail`.
 - An account that matches is not changed in any field. It gets a membership of the handle, with the roles the line
   names, and nothing else. A blocked account stays blocked.
@@ -557,14 +557,16 @@ What a line does, by the rules in `TenantImportMembers`:
   names and values), is dropped whole and counted under `membersProfileDropped`.
 - A line whose email is already a member of the handle (a repeat in the file, or a member the job wrote earlier) is
   skipped and counted under `membersRepeated`.
-- Each member is written with the audit row `tenant.member.added`, `invited` false, `imported` true and the job id, in the
-  same save as the member. The row holds no email, name or profile value.
+- An address that ends in `@erased.invalid` is the one an erase leaves on a person's row. It is skipped and counted under
+  `membersErasedPerson`, so an import never links to or makes the row of an erased person.
+- Each member is written with the audit row `tenant.member.added`, `imported` true, the job id and `invited` true when the
+  job made the account and false when it matched one, in the same save as the member. The row holds no email, name or profile value.
 
 At most 100,000 member rows are imported at once. The check refuses a larger archive when `importMembers` is set, the
 start answers 409 with that refusal, and nothing is claimed. The number is a constant and not a setting.
 
 The requester is always an administrator of the new handle. When `importMembers` is set and the archive has a row for the
-requester, the row keeps its roles, status and profile and gains `Admin`. When it is not set, the requester's membership
+requester, the row keeps its roles and profile, gains `Admin` and is made `Active`, whatever status the archive gave it. When it is not set, the requester's membership
 holds `Admin` alone. Both use the same writer as the member routes.
 
 Each chunk commits its accounts, memberships, audit rows and the cursor in one save, so a killed run leaves no second

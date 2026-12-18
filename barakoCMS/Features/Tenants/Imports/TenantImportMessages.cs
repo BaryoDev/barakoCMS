@@ -29,7 +29,6 @@ internal static class TenantImportMessages
     public const string ReachRow = "A row of the archive is a role that reaches past its handle, or a group that grants one, and an import never writes it.";
     public const string SettingsValue = "A tenant setting in the archive is not a value this host accepts.";
     public const string Cancelled = "The import was cancelled.";
-    public const string BadMember = "A member line of the archive is not of the shape this host's export writes.";
 
     /// <summary>What the start and check routes answer with no folder set. One sentence, so the two cannot differ.</summary>
     public const string RouteNotConfigured = "Tenant import is not configured. Set Tenants:Import:Directory.";

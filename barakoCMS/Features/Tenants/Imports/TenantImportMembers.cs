@@ -44,6 +44,10 @@ internal sealed class TenantImportMembers(TimeProvider clock)
     public const string ExtraFields = "membersExtraFields";
     public const string Admin = "membersAdmin";
     public const string Closed = "membersClosed";
+    public const string ErasedPerson = "membersErasedPerson";
+
+    /// <summary>The end of the address an erase leaves on a person's row. The top level domain is reserved, so no one has it.</summary>
+    internal const string ErasedEmailSuffix = "@erased.invalid";
 
     /// <summary>The longest address an account may have, as the standard sets it.</summary>
     internal const int MaxEmail = 254;
@@ -67,6 +71,12 @@ internal sealed class TenantImportMembers(TimeProvider clock)
         if (EmailOf(member.Email) is not { } email)
         {
             Count(line, string.IsNullOrWhiteSpace(member.Email) ? NoEmail : BadEmail, 1);
+            return TenantImportLineResult.Written;
+        }
+
+        if (email.EndsWith(ErasedEmailSuffix, StringComparison.Ordinal))
+        {
+            Count(line, ErasedPerson, 1);
             return TenantImportLineResult.Written;
         }
 
