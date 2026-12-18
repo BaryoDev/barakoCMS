@@ -138,6 +138,18 @@ public class PackageUpgradeTokenTests
         PackageUpgradeToken.Compute([section ?? Section()], [item ?? Item()], from, to);
 
     [Fact]
+    public void The_fields_a_listed_step_names_are_in_the_token_and_a_step_without_any_is_as_it_was()
+    {
+        string Of(params string[]? fields) => PackageUpgradeToken.Compute(
+            [Section()], [Item()], "f", "t",
+            [new UpgradeDataStep { Id = "tidy", Kind = "Shop.tidy", Type = "person", Fields = fields?.ToList(), Entries = 2, Total = 3 }]);
+
+        Of("Phone").Should().NotBe(Of("Cell"), "the consent a token binds names the fields the step writes");
+        Of("Phone").Should().NotBe(Of());
+        Of("Phone").Should().Be(Of("Phone"));
+    }
+
+    [Fact]
     public void Each_input_of_the_token_changes_it_and_the_same_inputs_give_the_same_token()
     {
         var token = Token();

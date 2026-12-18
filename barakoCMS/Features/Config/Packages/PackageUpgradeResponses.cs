@@ -46,7 +46,7 @@ internal sealed class UpgradeDataStep
 {
     public string Id { get; set; } = string.Empty;
 
-    /// <summary><c>renameField</c> or <c>setDefault</c>.</summary>
+    /// <summary><c>renameField</c>, <c>setDefault</c>, <c>splitField</c>, <c>convert</c>, or a kind a module adds, written as <c>Module.kind</c>.</summary>
     public string Kind { get; set; } = string.Empty;
 
     public string Type { get; set; } = string.Empty;
@@ -59,20 +59,33 @@ internal sealed class UpgradeDataStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? To { get; set; }
 
-    /// <summary>The field a default is set on.</summary>
+    /// <summary>The field a default is set on, a split reads, or a convert converts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Field { get; set; }
+
+    /// <summary>The two fields a split writes, first then second, or the fields a step of a module's kind may write.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Fields { get; set; }
 
     /// <summary>How many entries the step would change.</summary>
     public int Entries { get; set; }
 
-    /// <summary>For a rename, how many of those already hold a value under the new name, which stays, and the old value is dropped. Always 0 for a default.</summary>
+    /// <summary>
+    /// For a rename, how many of those already hold a value under the new name, which stays, and the old value is dropped.
+    /// For a split, how many of those already hold a value in one of the two fields, which keeps it. For a convert, how many
+    /// entries hold a value that does not become a value of the new type, and an install is refused while there is one.
+    /// Always 0 for a default and for a step of a module's kind.
+    /// </summary>
     public int Skipped { get; set; }
 
     /// <summary>How many entries the type holds.</summary>
     public int Total { get; set; }
 
     public string Summary { get; set; } = string.Empty;
+
+    /// <summary>Why an install of this step is refused whatever the entries hold now: a module's code failed, the step reads too many entries, or a value cannot be converted. Not part of the answer.</summary>
+    [JsonIgnore]
+    public string? Refusal { get; set; }
 }
 
 /// <summary>One key of one section: how the new file differs from the installed one, and what that does here.</summary>

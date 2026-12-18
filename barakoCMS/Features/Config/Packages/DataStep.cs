@@ -10,6 +10,15 @@ internal static class DataStepKinds
 
     /// <summary>Sets one value on the entries that hold none under a field.</summary>
     public const string SetDefault = "setDefault";
+
+    /// <summary>Splits the text under one field into two fields on a literal separator and drops the old key.</summary>
+    public const string SplitField = "splitField";
+
+    /// <summary>Gives the values of one field the type the file declares for it, looking each up in a literal mapping first.</summary>
+    public const string Convert = "convert";
+
+    /// <summary>The kinds core runs. A module kind is never one of these: its key has a dot.</summary>
+    public static readonly IReadOnlyList<string> BuiltIn = [RenameField, SetDefault, SplitField, Convert];
 }
 
 /// <summary>
@@ -18,11 +27,40 @@ internal static class DataStepKinds
 /// </summary>
 /// <remarks>
 /// <paramref name="From"/> and <paramref name="To"/> are set for a rename, <paramref name="Field"/> and
-/// <paramref name="Value"/> for a default. The value is data the file supplies: it is never put in a
-/// query, a note, an error or an audit entry.
+/// <paramref name="Value"/> for a default. A split has its source in <see cref="Field"/>, its two targets in
+/// <see cref="Fields"/> and its <see cref="Separator"/>, a convert its field and its <see cref="Map"/>, and a step of a
+/// module kind the fields it may write and its <see cref="With"/>. The value, the separator, the map and
+/// <c>with</c> are data the file supplies: they are never put in a query, a note, an error or an audit entry.
 /// </remarks>
 internal sealed record DataStep(string Id, string Kind, string Type, string? From, string? To, string? Field, JsonElement Value)
 {
+    /// <summary>The fields a split writes, first then second, or the fields a module step may write.</summary>
+    public IReadOnlyList<string>? Fields { get; init; }
+
+    /// <summary>The literal text a split cuts at.</summary>
+    public string? Separator { get; init; }
+
+    /// <summary>For a convert, the value each stored text becomes before it is read as the field's type.</summary>
+    public IReadOnlyDictionary<string, string>? Map { get; init; }
+
+    /// <summary>The step's own object for a module kind, or nothing when the step has none.</summary>
+    public JsonElement With { get; init; }
+
+    /// <summary>The longest separator of a split, in characters.</summary>
+    public const int MaxSeparatorLength = 20;
+
+    /// <summary>The most pairs a convert maps.</summary>
+    public const int MaxMapEntries = 100;
+
+    /// <summary>The longest text a convert maps or maps to, in characters.</summary>
+    public const int MaxMapTextLength = 200;
+
+    /// <summary>The most fields a step of a module kind may write.</summary>
+    public const int MaxModuleFields = 10;
+
+    /// <summary>The longest <c>with</c> object of a module step, as compact JSON.</summary>
+    public const int MaxWithLength = 4000;
+
     /// <summary>The most steps a file declares, the number of modules a header requires.</summary>
     public const int MaxSteps = 50;
 
@@ -43,13 +81,18 @@ internal sealed record DataStep(string Id, string Kind, string Type, string? Fro
 }
 
 /// <summary>Reads the <c>package.dataSteps</c> array of a header, or says each thing wrong with it.</summary>
-internal static class DataStepReader
+internal static partial class DataStepReader
 {
     private static readonly Dictionary<string, string[]> Keys = new(StringComparer.Ordinal)
     {
         [DataStepKinds.RenameField] = ["id", "kind", "type", "from", "to"],
         [DataStepKinds.SetDefault] = ["id", "kind", "type", "field", "value"],
+        [DataStepKinds.SplitField] = ["id", "kind", "type", "field", "into", "separator"],
+        [DataStepKinds.Convert] = ["id", "kind", "type", "field", "map"],
     };
+
+    /// <summary>The keys of a step of a kind a module adds: the module's own values go in <c>with</c>.</summary>
+    private static readonly string[] ModuleKeys = ["id", "kind", "type", "fields", "with"];
 
     public static List<DataStep> Read(JsonElement list, List<string> errors)
     {
@@ -106,12 +149,12 @@ internal static class DataStepReader
         }
 
         var label = id is null ? at : $"{at} ('{id}')";
-        var kind = Text(item, "kind", label, errors, 40);
-        if (kind is null || !Keys.TryGetValue(kind, out var allowed))
+        var kind = Text(item, "kind", label, errors, DataStep.MaxNameLength);
+        if (kind is null || !AllowedKeys(kind, out var allowed))
         {
             if (kind is not null)
             {
-                errors.Add($"'{label}': '{kind}' is not a data step kind. The kinds are {string.Join(", ", Keys.Keys.Order(StringComparer.Ordinal))}.");
+                errors.Add($"'{label}': '{Clip(kind)}' is not a data step kind. The kinds are {string.Join(", ", Keys.Keys.Order(StringComparer.Ordinal))}, and a kind a module adds, written as Module.kind.");
             }
 
             return null;
@@ -123,14 +166,30 @@ internal static class DataStepReader
         }
 
         var type = Text(item, "type", label, errors, DataStep.MaxNameLength);
-        var step = kind == DataStepKinds.RenameField
-            ? new DataStep(id ?? string.Empty, kind, type ?? string.Empty,
-                FieldText(item, "from", label, errors), FieldText(item, "to", label, errors), null, default)
-            : new DataStep(id ?? string.Empty, kind, type ?? string.Empty,
-                null, null, FieldText(item, "field", label, errors), ValueOf(item, label, errors));
-
+        var step = Build(kind, item, label, id ?? string.Empty, type ?? string.Empty, errors);
         return errors.Count == before ? step : null;
     }
+
+    private static bool AllowedKeys(string kind, out string[] allowed)
+    {
+        if (Keys.TryGetValue(kind, out allowed!))
+        {
+            return true;
+        }
+
+        allowed = ModuleKeys;
+        return kind.Contains('.', StringComparison.Ordinal);
+    }
+
+    private static DataStep Build(string kind, JsonElement item, string label, string id, string type, List<string> errors) => kind switch
+    {
+        DataStepKinds.RenameField => new DataStep(id, kind, type,
+            FieldText(item, "from", label, errors), FieldText(item, "to", label, errors), null, default),
+        DataStepKinds.SetDefault => new DataStep(id, kind, type, null, null, FieldText(item, "field", label, errors), ValueOf(item, label, errors)),
+        DataStepKinds.SplitField => ReadSplit(item, label, id, type, errors),
+        DataStepKinds.Convert => ReadConvert(item, label, id, type, errors),
+        _ => ReadModuleStep(item, label, kind, id, type, errors),
+    };
 
     /// <summary>A field name as a type declares one: letters and digits, so it is never more than a name where it is used.</summary>
     private static string? FieldText(JsonElement item, string name, string label, List<string> errors)
@@ -179,6 +238,6 @@ internal static class DataStepReader
         && id.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
 
     /// <summary>A key name of a file as an error may echo it: cut short, with a control character shown as a question mark.</summary>
-    private static string Clip(string value) =>
+    internal static string Clip(string value) =>
         string.Concat(value.Take(40).Select(c => char.IsControl(c) ? '?' : c)) + (value.Length > 40 ? "..." : string.Empty);
 }

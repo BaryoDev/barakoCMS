@@ -109,6 +109,11 @@ internal static class PackageUpgradeToken
             writer.WriteString("from", step.From ?? string.Empty);
             writer.WriteString("to", step.To ?? string.Empty);
             writer.WriteString("field", step.Field ?? string.Empty);
+            if (step.Fields is { Count: > 0 })
+            {
+                WriteStrings(writer, "fields", step.Fields);
+            }
+
             writer.WriteNumber("entries", step.Entries);
             writer.WriteNumber("skipped", step.Skipped);
             writer.WriteNumber("total", step.Total);

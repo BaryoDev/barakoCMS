@@ -8,6 +8,7 @@ using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace barakoCMS.Features.Config.Packages;
 
@@ -84,10 +85,19 @@ internal static class DataStepRun
             return new DataStepOutcome(0, 0, [.. stale.Select(e => $"{e} Nothing was applied.")]);
         }
 
-        var counted = await DataStepCounts.CountAsync(session, steps, ct);
+        // One clock for the count and the run: both are inside the transaction that holds the types' locks.
+        var clock = Stopwatch.StartNew();
+        var kinds = scope.GetService<ModuleDataStepKinds>();
+        var logger = scope.GetService<ILoggerFactory>()?.CreateLogger("barakoCMS.Features.Config.Packages.DataStepRun");
+        var counted = await DataStepCounts.CountAsync(session, steps, ct, kinds, live.GroupBy(t => ContentTypeName.Normalize(t.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal), logger, clock, budget);
         if (Moved(planned, counted) is { Count: > 0 } moved)
         {
             return new DataStepOutcome(0, 0, moved);
+        }
+
+        if (Refusals(counted) is { Count: > 0 } refused)
+        {
+            return new DataStepOutcome(0, 0, [.. refused.Select(r => $"{r} Nothing was applied.")]);
         }
 
         if (OverCap(counted) is { } over)
@@ -99,12 +109,11 @@ internal static class DataStepRun
         {
             WritesForFieldChange = true,
         };
-        var clock = Stopwatch.StartNew();
         var changed = 0;
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
-            var (entries, error) = await RunStepAsync(session, writer, step, by, clock, budget, ct);
+            var (entries, error) = await RunStepAsync(session, writer, step, kinds, logger, by, clock, budget, ct);
             if (error is not null)
             {
                 return DataStepOutcome.Refused(error);
@@ -160,8 +169,12 @@ internal static class DataStepRun
             && FieldsOf(earlier).Any(f => mine.Contains(f)));
     }
 
-    private static HashSet<string> FieldsOf(DataStep step) =>
-        new(new[] { step.From, step.To, step.Field }.OfType<string>(), StringComparer.OrdinalIgnoreCase);
+    internal static HashSet<string> FieldsOf(DataStep step) =>
+        new(new[] { step.From, step.To, step.Field }.OfType<string>().Concat(step.Fields ?? []), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What a step could not count or would not do, one line per step, for a plan that must not be installed. Names a step and numbers, never a value.</summary>
+    public static List<string> Refusals(IEnumerable<UpgradeDataStep> counted) =>
+        [.. counted.Where(s => s.Refusal is not null).Select(s => s.Refusal!)];
 
     /// <summary>The counts the plan carried that the tenant no longer has, one line per step. Names a step and numbers, never a value.</summary>
     private static List<string> Moved(IReadOnlyList<UpgradeDataStep> planned, List<UpgradeDataStep> counted)
@@ -181,25 +194,25 @@ internal static class DataStepRun
         return moved;
     }
 
-    /// <summary>The type's definition and the name it declares for the field a step writes, or why the step cannot write.</summary>
-    private static async Task<(ContentTypeDefinition Definition, string Target, string? Refusal)> DefinitionAsync(
+    /// <summary>The type's definition, or why the step cannot write: the type is not there, or does not declare a field the step writes.</summary>
+    private static async Task<(ContentTypeDefinition Definition, string? Refusal)> DefinitionAsync(
         IDocumentSession session, DataStep step, CancellationToken ct)
     {
         var definition = await session.Query<ContentTypeDefinition>().FirstNamedOrNullAsync(step.Type, ct);
         if (definition is null)
         {
-            return (null!, "", $"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of. Nothing was applied.");
+            return (null!, $"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of. Nothing was applied.");
         }
 
-        return Declared(definition, step.To ?? step.Field!) is { } target
-            ? (definition, target, null)
-            : (definition, "", $"Data step '{step.Id}': '{step.To ?? step.Field}' is not a field of '{step.Type}' as this tenant holds it now. Nothing was applied.");
+        return DataStepRewriter.Written(step).FirstOrDefault(n => DataStepRewriter.Declared(definition, n) is null) is { } missing
+            ? (definition, $"Data step '{step.Id}': '{missing}' is not a field of '{step.Type}' as this tenant holds it now. Nothing was applied.")
+            : (definition, null);
     }
 
     private static async Task<(int Entries, string? Error)> RunStepAsync(
-        IDocumentSession session, ContentWriter writer, DataStep step, Guid by, Stopwatch clock, TimeSpan budget, CancellationToken ct)
+        IDocumentSession session, ContentWriter writer, DataStep step, ModuleDataStepKinds? kinds, ILogger? logger, Guid by, Stopwatch clock, TimeSpan budget, CancellationToken ct)
     {
-        var (definition, target, refusal) = await DefinitionAsync(session, step, ct);
+        var (definition, refusal) = await DefinitionAsync(session, step, ct);
         if (refusal is not null)
         {
             return (0, refusal);
@@ -230,7 +243,13 @@ internal static class DataStepRun
 
             foreach (var content in batch)
             {
-                if (Rewrite(step, definition, target, content, by) is not { } @event)
+                var (@event, failure) = Rewrite(step, definition, kinds, logger, content, by);
+                if (failure is not null)
+                {
+                    return (written, failure);
+                }
+
+                if (@event is null)
                 {
                     continue;
                 }
@@ -286,20 +305,25 @@ internal static class DataStepRun
         });
     }
 
-    /// <summary>The event that rewrites one entry for a step, or null when the entry needs nothing.</summary>
-    private static ContentFieldChanged? Rewrite(DataStep step, ContentTypeDefinition definition, string target, barakoCMS.Models.Content content, Guid by)
+    /// <summary>The event that rewrites one entry for a step, null when the entry needs nothing, or why the step cannot go on.</summary>
+    private static (ContentFieldChanged? Event, string? Failure) Rewrite(
+        DataStep step, ContentTypeDefinition definition, ModuleDataStepKinds? kinds, ILogger? logger, barakoCMS.Models.Content content, Guid by)
     {
-        var data = step.Kind == DataStepKinds.RenameField
-            ? DataStepRewrite.Rename(content.Data, step.From!, target)
-            : DataStepRewrite.SetDefault(content.Data, target, DataStepRewrite.ValueOf(step.Value));
-        return data is null
-            ? null
-            : new ContentFieldChanged(content.Id, step.From ?? step.Field!, data, FieldChanges.SearchText(content, definition, data), by, DateTime.UtcNow);
-    }
+        var result = DataStepRewriter.Apply(step, definition, content.Data, kinds, logger);
+        if (result.Error is not null)
+        {
+            return (null, result.Error);
+        }
 
-    /// <summary>The field's name as the type spells it, since a file may name it in another case and the field routes write the declared one. Null for a field the type does not declare.</summary>
-    private static string? Declared(ContentTypeDefinition definition, string name) =>
-        definition.Fields?.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))?.Name;
+        if (result.Lost)
+        {
+            return (null, $"Data step '{step.Id}': an entry of '{step.Type}' holds a value of '{step.Field}' that does not become a value of the new type. Nothing was applied.");
+        }
+
+        return (result.Data is null
+            ? null
+            : new ContentFieldChanged(content.Id, step.From ?? step.Field ?? step.Fields![0], result.Data, FieldChanges.SearchText(content, definition, result.Data), by, DateTime.UtcNow), null);
+    }
 
     private static string OutOfTime(DataStep step, int written) =>
         $"Data step '{step.Id}': the steps ran past {DataStep.MaxRunSeconds} seconds, after {written} entries of '{step.Type}'. Nothing was applied.";
