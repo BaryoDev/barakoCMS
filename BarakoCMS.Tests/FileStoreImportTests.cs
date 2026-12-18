@@ -738,6 +738,42 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
     }
 
     [Fact]
+    public async Task A_repeat_call_writes_the_bytes_where_the_record_says_they_are_and_not_where_new_files_go_now()
+    {
+        var bytes = PdfBytes();
+        var id = Guid.NewGuid();
+        var slug = $"fi-{Guid.NewGuid():N}"[..16];
+
+        using (var first = await RigAsync(s3: false, slug))
+        {
+            (await first.Store.ImportAsync(Import(bytes, id), Ct)).Outcome.Should().Be(FileImportOutcome.Stored);
+        }
+
+        var key = (await RecordAsync(slug, id))!.StorageKey;
+        await using (var lose = factory.Services.GetRequiredService<IDocumentStore>().LightweightSession(slug))
+        {
+            lose.Delete<FileBlob>(key);
+            await lose.SaveChangesAsync(Ct);
+        }
+
+        (await BlobsAsync(slug)).Should().BeEmpty("the bytes are gone, as after a crash");
+        var inBucket = await ObjectsAsync(s3: true, slug);
+
+        // The deployment's storage is the bucket now. The record still says Postgres.
+        using (var later = await RigAsync(s3: true, slug))
+        {
+            var again = await later.Store.ImportAsync(Import(bytes, id), Ct);
+
+            again.Outcome.Should().Be(FileImportOutcome.AlreadyStored);
+            later.Storage.Puts.Should().BeEmpty("the bucket is not where this file's bytes are");
+        }
+
+        (await BlobsAsync(slug)).Should().Equal(key);
+        (await ObjectsAsync(s3: true, slug)).Should().BeEquivalentTo(inBucket);
+        (await RecordAsync(slug, id))!.Provider.Should().Be("postgres");
+    }
+
+    [Fact]
     public async Task Name_alt_caption_and_dimensions_are_cleaned_cut_and_read_from_the_bytes()
     {
         using var rig = await RigAsync();
