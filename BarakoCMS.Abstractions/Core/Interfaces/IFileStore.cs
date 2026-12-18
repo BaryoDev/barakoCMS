@@ -157,6 +157,40 @@ public interface IFileStore
         throw new NotSupportedException($"{GetType().Name} does not erase a tenant's files.");
 
     /// <summary>
+    /// True when <see cref="ImportAsync"/> works on this store, so a tenant import can ask before it
+    /// reads a file. False unless a store says so.
+    /// </summary>
+    bool CanImport => false;
+
+    /// <summary>
+    /// Stores one file of a tenant archive in the scope's tenant under an id it already has, and
+    /// commits it. For importing a tenant, so it checks no caller.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Nothing about where the bytes live is taken from the caller. The store picks the key, the
+    /// storage, the public address and the size, and reads the image size from the bytes. The
+    /// declared type is kept only when the bytes are that type, and is otherwise reset to
+    /// <c>application/octet-stream</c>, which <see cref="FileImportResult.TypeReset"/> says.
+    /// </para>
+    /// <para>
+    /// The bytes are counted as they are read and are never read past one more than
+    /// <see cref="FileToImport.ExpectedBytes"/>. A file of 0 bytes or of more than the store's upload
+    /// limit is skipped without reading its stream. The same call with the same id and the same bytes
+    /// finishes whatever an earlier one left undone and stores no second record or object.
+    /// </para>
+    /// <para>
+    /// Like <see cref="SaveAsync"/> it commits through the scope's session and refuses to start while
+    /// that session holds work that is not saved yet.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="file"/> or its content is null.</exception>
+    /// <exception cref="ArgumentException">The file's id is empty.</exception>
+    /// <exception cref="InvalidOperationException">The scope's session holds unsaved changes.</exception>
+    Task<FileImportResult> ImportAsync(FileToImport file, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not import files.");
+
+    /// <summary>
     /// The public files among <paramref name="ids"/>, keyed by id: each one
     /// <see cref="FindPublicAsync"/> would answer, and no entry for any other id.
     /// </summary>
@@ -262,6 +296,80 @@ public sealed class FileToStore
     /// </summary>
     public Guid? SuppliedBy { get; init; }
 }
+
+/// <summary>A file of a tenant archive, to hand to <see cref="IFileStore.ImportAsync"/>.</summary>
+/// <remarks>
+/// It holds what the archive says about the file and nothing about where the bytes go: no storage,
+/// key, address, size, image size or parent. Those are not read from an archive, so they cannot be
+/// used.
+/// </remarks>
+public sealed class FileToImport
+{
+    /// <summary>The id the file keeps. A file with this id that is not this import's is a conflict.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>The bytes, read from the stream's current position. At most one more than <see cref="ExpectedBytes"/> are read. The caller disposes the stream.</summary>
+    public required Stream Content { get; init; }
+
+    /// <summary>The name the archive gave. Only the part after the last path separator is kept.</summary>
+    public required string FileName { get; init; }
+
+    /// <summary>The type the archive declared. It is kept only when the bytes are that type.</summary>
+    public string? ContentType { get; init; }
+
+    /// <summary>Whether anyone may download the file without signing in. Private unless set.</summary>
+    public bool IsPublic { get; init; }
+
+    public string? Alt { get; init; }
+
+    public string? Caption { get; init; }
+
+    /// <summary>The user the file belongs to, or empty for a file that belongs to nobody.</summary>
+    public Guid Owner { get; init; }
+
+    /// <summary>When the file was first stored, cut to now. Now when left out.</summary>
+    public DateTime? CreatedAt { get; init; }
+
+    /// <summary>The size the archive's manifest gives, in bytes.</summary>
+    public required long ExpectedBytes { get; init; }
+
+    /// <summary>The SHA-256 the archive's manifest gives, in hex.</summary>
+    public required string ExpectedSha256 { get; init; }
+}
+
+/// <summary>What <see cref="IFileStore.ImportAsync"/> did with one file.</summary>
+public enum FileImportOutcome
+{
+    /// <summary>The record and the bytes were stored.</summary>
+    Stored = 0,
+
+    /// <summary>A record of this import was already there. Its bytes were written again under the same key.</summary>
+    AlreadyStored = 1,
+
+    /// <summary>The bytes are not the size or the hash the manifest gives. Nothing was stored.</summary>
+    Changed = 2,
+
+    /// <summary>A file with this id exists and is not this import's. Nothing was changed.</summary>
+    Conflict = 3,
+
+    /// <summary>The manifest gives more than the store's upload limit. The stream was not read.</summary>
+    SkippedTooLarge = 4,
+
+    /// <summary>The manifest gives no bytes. The stream was not read.</summary>
+    SkippedEmpty = 5,
+
+    /// <summary>The virus scanner found something. Nothing was stored, and the refusal is in the audit log.</summary>
+    SkippedInfected = 6,
+
+    /// <summary>The virus scanner did not answer. Nothing was stored, and the same call can be made again.</summary>
+    ScannerUnavailable = 7,
+}
+
+/// <summary>What <see cref="IFileStore.ImportAsync"/> did.</summary>
+/// <param name="Outcome">What happened to the file.</param>
+/// <param name="TypeReset">True when the declared type was not kept and the file is stored as <c>application/octet-stream</c>. Only for a stored file.</param>
+/// <param name="File">The stored file, for <see cref="FileImportOutcome.Stored"/> and <see cref="FileImportOutcome.AlreadyStored"/>.</param>
+public sealed record FileImportResult(FileImportOutcome Outcome, bool TypeReset = false, StoredFileInfo? File = null);
 
 /// <summary>What <see cref="IFileStore.SaveAsync"/> did: the stored file, or the reason it was not stored.</summary>
 public sealed class FileSaveResult

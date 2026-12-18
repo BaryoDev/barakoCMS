@@ -570,6 +570,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.FileOwnershipCapabilityTests"] = "FileOwnershipCapabilityTests.cs",
         ["BarakoCMS.Tests.FileRemovalTests"] = "FileRemovalTests.cs",
         ["BarakoCMS.Tests.FileStoreEraseTests"] = "FileStoreEraseTests.cs",
+        ["BarakoCMS.Tests.FileStoreImportTests"] = "FileStoreImportTests.cs",
         ["BarakoCMS.Tests.FileStoreSeamTests"] = "FileStoreSeamTests.cs",
         ["BarakoCMS.Tests.FilesEndpointTests"] = "FilesEndpointTests.cs",
         ["BarakoCMS.Tests.FilesMediaLibraryTests"] = "FilesMediaLibraryTests.cs",
