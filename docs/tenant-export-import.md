@@ -381,7 +381,7 @@ host projects it, or the reverse, is refused, skipped or not. A row count over 1
 - Applied in part: the tenant row (its name and branding).
 - Only when finished: workflow runs, field changes and import jobs, since a running one describes work that
   is not running on the target.
-- Members are skipped unless the request sets `importMembers` (see Members below). The bytes of files are listed and not imported by this version.
+- Members are skipped unless the request sets `importMembers` (see Members below). Stored files are imported when this host's file store can import them (see Files below), and skipped with the reason "this host's file store cannot import files" when it cannot.
 - Everything else the export writes, including each module's documents, is imported as stored.
 
 The writer refuses a row that reaches past the handle, whatever the plan says. A role is refused (the job fails with
@@ -578,8 +578,61 @@ under `peopleKept` when the handle was their only one.
 
 `TenantImportMemberTests` covers this.
 
+## Files
+
+A file comes in when this host's file store reports `CanImport` (BarakoCMS.Files does). The check, the start and every run
+ask the same question, so a plan lists the `StoredFile` source under `willImport` or under `willSkip` the same way each time. A host
+whose file store cannot import lists the source under `willSkip` with the reason "this host's file store cannot import files", the
+job writes no record and no bytes for it, and the rest of the archive imports as usual. A job that listed the files and finds the
+store unable to import them when it runs stops with the fixed sentence that this host no longer accepts the archive.
+
+What a line does, by the rules in `TenantImportFiles`:
+
+- Only nine fields of the record are read: `Id`, `FileName`, `ContentType`, `IsPublic`, `Alt`, `Caption`, `UploadedBy`,
+  `CreatedAt` and `ParentFileId`. The record is never decoded into a stored file. `Provider`, `StorageKey`, `PublicUrl`,
+  `Size`, `Width` and `Height` are not read, so a line that names another tenant's key, a path with `../` or a public address of
+  another site reads and redirects to nothing. This host picks the storage, the key (`public/` or `private/` by the flag, and a
+  name made from the handle and the id, so a second run lands on the same key), the address and the size.
+  A field of the wrong type, a repeated field, or a missing or empty `Id` fails the job with the fixed sentence for a bad row.
+- The bytes are the entry `files/<id>`, looked up by the id the line parsed to and never by a name from the file. The entry is read
+  through a stream that never gives more than one byte past the size the manifest states, and the file store compares the length
+  and the SHA-256 with the manifest before it stores anything. A byte that differs fails the job with "The archive changed or is
+  damaged." and leaves no record and no object for that file.
+- A cached resize (a line with `ParentFileId`) is skipped and counted under `filesVariantsSkipped`. It has no bytes in the archive
+  and is made again on demand. A line with no entry is counted under `filesWithoutBytes` (the export names those files under
+  `files.missing`), and an entry that no line names under `filesUnreferenced`. Nothing is written for either.
+- A file over 10 MB (the upload limit) is skipped and counted under `filesTooLarge`, an empty one under `filesEmpty`, and a file
+  the virus scanner finds infected under `filesInfected` (with the `file.refused.infected` audit row an upload leaves). They are
+  not refused: the job goes on. A host that stored a file larger than the limit before drops it on import, so check
+  `filesTooLarge` after a move.
+- A declared type is kept only when it is one an upload accepts and the bytes carry its signature. Any other file is stored as
+  `application/octet-stream` and counted under `filesTypeReset`.
+- The owner of a file is the `UploadedBy` of the line only when the new handle holds a membership for that account, in any
+  status. Any other file belongs to nobody and is counted under `filesOwnerDropped`, so an archive cannot make an account that is
+  not a member the owner of a private file. Members are written before files, so with `importMembers` set the members who
+  uploaded keep their files. Without it every file arrives owned by nobody, and only someone with `manage_all_files` reads a
+  private one.
+- A scanner that does not answer is never a pass. The run fails the attempt and the queue tries it again from the last chunk it
+  committed, so the job does not fail for it until the queue gives up. A file store that throws for any other reason is a retry too.
+- An id that already exists in the handle and is not this import's stops the job with the sentence for a repeated id.
+
+The file store commits each file on a session of its own: the record first, then the bytes. A chunk of files ends at
+`BatchSize` lines or when the entries it has opened add up to `Tenants:Export:PartMaxBytes`, whichever is first, so a chunk is a
+few files of 10 MB or hundreds of small ones. The chunk's commit holds the job and its cursor. A run killed between a file's bytes and
+the cursor finds the record again, and the store answers that it was already stored, writes the bytes again under the same key and
+makes no second record or object.
+
+What a failed import leaves, and the erase: a file that stopped before its record was saved leaves nothing. A record whose bytes
+were not put (the put failed or the run died) leaves a record and no bytes. A failed or cancelled job leaves the records and
+objects written so far, and the handle stays suspended. The erase of the handle, which the start already requires this host to be able
+to do, removes the objects first (an object that is already gone is not an error) and then the record of each file, so no record and no
+object of the import is left. Bytes are never written without a committed record that names them, which is what lets the erase
+find every one.
+
+`TenantImportFileTests` covers this.
+
 ## Still to do under #897
 
-Checking an archive, the routes, the writing of the documents of an archive and members are done. Still to do: the
-bytes of files, move, a transfer key for connector secrets, a chunked import for tenants over the entry limit,
-tenant-admin self-service, and event history in the archive.
+Checking an archive, the routes, the writing of the documents of an archive, members and the bytes of files are done. Still to
+do: move, a transfer key for connector secrets, a chunked import for tenants over the entry limit, tenant-admin
+self-service, and event history in the archive.

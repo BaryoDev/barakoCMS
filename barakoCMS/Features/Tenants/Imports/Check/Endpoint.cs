@@ -33,6 +33,7 @@ internal sealed class Endpoint(
     IDocumentStore store,
     IConfiguration configuration,
     TenantDocumentWalker walker,
+    TenantImportFileHost fileHost,
     ILogger<Endpoint> logger) : Endpoint<Request, Response>
 {
     public const string CheckedAction = "tenant.import.checked";
@@ -75,7 +76,7 @@ internal sealed class Endpoint(
 
         var path = found.Path;
         var state = await TenantImportAccess.StateOfAsync(session, access.Handle, ct);
-        var response = (await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct, req.ImportMembers ?? false)).Plan;
+        var response = (await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct, req.ImportMembers ?? false, fileHost.CanImport(access.Handle))).Plan;
         await RecordAsync(access, req.File, response, ct);
         logger.LogInformation(
             "Tenant import check of {Handle} from {File}: {Refusals} refusals, can import {CanImport}.",

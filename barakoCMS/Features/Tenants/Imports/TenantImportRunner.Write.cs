@@ -139,7 +139,12 @@ internal sealed partial class TenantImportRunner
         var chunk = new TenantImportChunk();
         var actor = PrincipalOf(job);
         var entries = TenantImportEntryStreams.IsEntries(source);
-        while (rows < run.Limits.BatchSize && !TenantImportEntryStreams.IsFull(entries, reader.Bytes - startBytes, run.Limits.PartMaxBytes))
+
+        // The scope of the file store lives as long as the chunk. The store commits on its own session, so the chunk's commit holds the job only.
+        using var files = TenantImportFiles.IsFiles(source) ? new TenantImportFileChunk(fileHost, run.Slug, run.Zip, run.FileEntries) : null;
+        chunk.Files = files;
+        while (rows < run.Limits.BatchSize && !TenantImportEntryStreams.IsFull(entries, reader.Bytes - startBytes, run.Limits.PartMaxBytes)
+               && files?.Bytes < run.Limits.PartMaxBytes is not false)
         {
             ct.ThrowIfCancellationRequested();
             if (!reader.TryRead(out var json))
@@ -176,6 +181,10 @@ internal sealed partial class TenantImportRunner
         {
             ClosePart(reader, part, progress);
             run.DropPart();
+            if (files is not null && progress.Finished)
+            {
+                TenantImportFiles.CountUnreferenced(job.Warnings, run.FileEntries.Count, progress.Done);
+            }
         }
     }
 

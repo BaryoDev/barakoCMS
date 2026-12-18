@@ -311,6 +311,8 @@ public class TenantImportCheckTests : IAsyncLifetime
         taken.GetProperty("willSkip").EnumerateArray().Single(s => s.GetProperty("source").GetString() == typeof(Membership).FullName)
             .GetProperty("reason").GetString().Should().Contain("importMembers", "the members are listed and skipped unless the request asks");
         taken.GetProperty("files").GetProperty("count").GetInt64().Should().Be(manifest["files"]!["count"]!.GetValue<long>());
+        imported.Keys.Should().Contain(barakoCMS.Features.Tenants.TenantDocuments.CoreTenantImportPolicies.StoredFileSource, "this host's file store imports files, and the check plans them as the start does");
+        skipped.Keys.Should().NotContain(barakoCMS.Features.Tenants.TenantDocuments.CoreTenantImportPolicies.StoredFileSource);
         taken.GetProperty("tenant").GetProperty("handle").GetString().Should().Be(t.Handle);
 
         // The same archive for a free handle is one this host would import.
