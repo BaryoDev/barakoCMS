@@ -185,6 +185,7 @@ internal sealed class TenantImportFiles
     public const string Empty = "filesEmpty";
     public const string Infected = "filesInfected";
     public const string TypeReset = "filesTypeReset";
+    public const string CannotImport = "filesCannotImport";
 
     /// <summary>The prefix of the entries that hold a file's bytes.</summary>
     internal const string EntryPrefix = "files/";
@@ -236,7 +237,19 @@ internal sealed class TenantImportFiles
 
         var owner = await OwnerAsync(line, chunk, file, ct);
         chunk.Bytes += bytes;
-        Map(line, await ImportAsync(chunk, file, (path, bytes, sha), owner, ct));
+        FileImportResult result;
+        try
+        {
+            result = await ImportAsync(chunk, file, (path, bytes, sha), owner, ct);
+        }
+        catch (NotSupportedException)
+        {
+            // A store that says it imports and does not: the file is skipped and counted, and the job goes on.
+            Count(line, CannotImport, 1);
+            return TenantImportLineResult.Written;
+        }
+
+        Map(line, result);
         return TenantImportLineResult.Written;
     }
 

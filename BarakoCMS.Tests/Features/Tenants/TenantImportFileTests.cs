@@ -27,6 +27,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
+using ContentDoc = barakoCMS.Models.Content;
 
 namespace BarakoCMS.Tests.Features.Tenants;
 
@@ -213,7 +214,7 @@ public class TenantImportFileTests : IAsyncLifetime
     /// <summary>One file of a hand built archive: its bytes, the line that names it, and what is odd about it.</summary>
     private sealed record Spec(
         Guid Id, byte[] Bytes, string Name = "a.pdf", string Type = "application/pdf", bool IsPublic = false, Guid Owner = default,
-        bool NoEntry = false, Guid? Parent = null, Action<JsonObject>? Edit = null);
+        bool NoEntry = false, Guid? Parent = null, Action<JsonObject>? Edit = null, Func<string, string>? Raw = null);
 
     private string NewHandle()
     {
@@ -241,7 +242,7 @@ public class TenantImportFileTests : IAsyncLifetime
             CreatedAt = DateTime.UtcNow.AddDays(-2),
         }))!.AsObject();
         s.Edit?.Invoke(line);
-        return line.ToJsonString();
+        return s.Raw?.Invoke(line.ToJsonString()) ?? line.ToJsonString();
     }
 
     private static string MemberLine(string email, Guid id) => new JsonObject
@@ -269,7 +270,8 @@ public class TenantImportFileTests : IAsyncLifetime
     /// <summary>Builds the archive of a new handle with the files given, plans it and creates the job, the claim included. Nothing is run.</summary>
     private async Task<Scenario> NewAsync(
         IReadOnlyList<Spec> specs, IReadOnlyList<string>? members = null, bool importMembers = false, bool? importFiles = null,
-        Func<string, byte[], byte[]>? tamper = null, IEnumerable<(Guid Id, byte[] Data)>? extraEntries = null, ArchiveSource? other = null)
+        Func<string, byte[], byte[]>? tamper = null, IEnumerable<(Guid Id, byte[] Data)>? extraEntries = null, ArchiveSource? other = null, Action<string>? damage = null,
+        IEnumerable<ArchiveSource>? more = null)
     {
         var handle = NewHandle();
         var requester = await RequesterAsync();
@@ -284,11 +286,17 @@ public class TenantImportFileTests : IAsyncLifetime
             sources.Add(other);
         }
 
+        sources.AddRange(more ?? []);
         var lines = specs.Select(FileLine).ToList();
-        sources.Add(ArchiveSource.Of(typeof(StoredFile), lines));
+        if (lines.Count > 0)
+        {
+            sources.Add(ArchiveSource.Of(typeof(StoredFile), lines));
+        }
+
         var entries = specs.Where(s => !s.NoEntry && s.Parent is null).Select(s => (s.Id, s.Bytes)).DistinctBy(e => e.Id).Concat(extraEntries ?? []).ToList();
         var file = $"{handle}.tenant-export.zip";
         var path = TenantImportTestArchive.Write(Walker.Inventory(), ImportDir, handle, sources, file, tamper: tamper, files: entries);
+        damage?.Invoke(path);
         return await CreateJobAsync(handle, file, path, importMembers, importFiles, requester);
     }
 
@@ -643,6 +651,172 @@ public class TenantImportFileTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_line_with_a_repeated_field_a_bad_time_a_wrong_id_type_or_a_lone_surrogate_stops_the_job_with_the_bad_row_sentence()
+    {
+        var cases = new Dictionary<string, Spec>
+        {
+            ["repeated field"] = File() with { Raw = l => l[..^1] + ",\"Alt\":\"x\",\"Alt\":\"y\"}" },
+            ["time that is no time"] = File() with { Edit = o => o["CreatedAt"] = "not a time" },
+            ["uploader of the wrong type"] = File() with { Edit = o => o["UploadedBy"] = 5 },
+            ["parent of the wrong type"] = File() with { Edit = o => o["ParentFileId"] = true },
+            ["lone surrogate"] = File() with { Raw = l => l.Replace("\"FileName\":\"a.pdf\"", "\"FileName\":\"\\ud800\"") },
+        };
+        var scenarios = new Dictionary<string, Scenario>();
+        foreach (var (name, spec) in cases)
+        {
+            scenarios[name] = await NewAsync([spec]);
+        }
+
+        scenarios.Should().HaveCount(5);
+        foreach (var (name, s) in scenarios)
+        {
+            var job = await RunToEndAsync(s);
+
+            job.State.Should().Be(TenantImportState.Failed, name);
+            job.Message.Should().Be(Fixed(TenantImportMessages.BadRow), name);
+            (await RecordsAsync(s.Handle)).Should().BeEmpty(name);
+        }
+    }
+
+    [Fact]
+    public async Task An_entry_whose_compressed_stream_is_cut_fails_the_job_with_Changed_and_leaves_no_record_or_bytes()
+    {
+        var spec = File();
+        var s = await NewAsync([spec], damage: path => BreakDeflate(path, spec.Id));
+
+        var job = await RunToEndAsync(s);
+
+        job.State.Should().Be(TenantImportState.Failed);
+        job.Message.Should().Be(Fixed(TenantImportMessages.Changed), "a damaged stream is a damaged archive and not a retry");
+        (await RecordsAsync(s.Handle)).Should().BeEmpty();
+        (await BlobsAsync(s.Handle)).Should().BeEmpty();
+    }
+
+    /// <summary>Overwrites the first bytes of an entry's compressed data in place with a deflate block type that does not exist, so the sizes and the directory stay as they were.</summary>
+    private static void BreakDeflate(string path, Guid id)
+    {
+        var bytes = System.IO.File.ReadAllBytes(path);
+        var name = Encoding.ASCII.GetBytes($"files/{id:D}");
+        var at = bytes.AsSpan().IndexOf(name);
+        at.Should().BeGreaterThan(30);
+        var header = at - 30;
+        BitConverter.ToUInt16(bytes, header + 8).Should().Be(8, "the entry is deflated, so there is a stream to break");
+        var data = at + name.Length + BitConverter.ToUInt16(bytes, header + 28);
+        for (var i = 0; i < 4; i++)
+        {
+            bytes[data + i] = 0xFF;
+        }
+
+        System.IO.File.WriteAllBytes(path, bytes);
+    }
+
+    [Fact]
+    public async Task An_import_with_entries_members_and_other_rows_and_no_files_writes_all_of_them_and_ends()
+    {
+        var member = Guid.NewGuid();
+        _users.Add(member);
+        var by = Guid.NewGuid();
+        ContentDoc Entry() => new()
+        {
+            Id = Guid.NewGuid(), ContentType = $"t-{_tag}", Data = new() { ["v"] = "x" }, Status = ContentStatus.Draft, CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow, CreatedBy = by, LastModifiedBy = by,
+        };
+        var entries = new[] { Entry(), Entry() };
+        var redirects = new[] { new UrlRedirect { Id = Guid.NewGuid(), FromPath = $"/{_tag}/a", ToPath = "/b" }, new UrlRedirect { Id = Guid.NewGuid(), FromPath = $"/{_tag}/c", ToPath = "/d" } };
+        var s = await NewAsync(
+            [], [MemberLine(Email("m"), member)], importMembers: true,
+            more: [ArchiveSource.Of(typeof(ContentDoc), [.. entries.Select(Json)]), ArchiveSource.Of(typeof(UrlRedirect), [.. redirects.Select(Json)])]);
+
+        var job = await CompletedAsync(s);
+
+        job.Sources.Select(p => p.Name).Should().NotContain(CoreTenantImportPolicies.StoredFileSource);
+        job.Sources.Should().NotBeEmpty().And.OnlyContain(p => p.Finished);
+        await using var read = Store.QuerySession(s.Handle);
+        (await read.Query<ContentDoc>().CountAsync(Ct)).Should().Be(2);
+        (await read.Query<UrlRedirect>().CountAsync(Ct)).Should().Be(2);
+        await using var shared = Store.QuerySession();
+        (await shared.Query<Membership>().CountAsync(m => m.TenantSlug == s.Handle, Ct)).Should().Be(1);
+        job.Warnings.Keys.Where(k => k.StartsWith("files", StringComparison.Ordinal)).Should().BeEmpty("no files were listed, so no file is counted");
+    }
+
+    [Fact]
+    public async Task An_import_with_files_only_and_one_with_entries_that_no_source_names_count_what_no_row_names()
+    {
+        var spec = File();
+        var filesOnly = await NewAsync([spec]);
+        var stray = (Guid.NewGuid(), Pdf());
+        var strays = await NewAsync([], extraEntries: [stray, (Guid.NewGuid(), Pdf())], more: [ArchiveSource.Of(typeof(UrlRedirect), [Json(new UrlRedirect { Id = Guid.NewGuid(), FromPath = $"/{_tag}/z", ToPath = "/y" })])]);
+        var noPart = await NewAsync([], extraEntries: [stray], more: [ArchiveSource.Of(typeof(StoredFile))]);
+
+        var only = await CompletedAsync(filesOnly);
+        var none = await CompletedAsync(strays);
+        var empty = await CompletedAsync(noPart);
+
+        only.Warnings.Keys.Where(k => k.StartsWith("files", StringComparison.Ordinal)).Should().BeEmpty();
+        (await RecordsAsync(filesOnly.Handle)).Should().ContainSingle().Which.Id.Should().Be(spec.Id);
+        empty.Warnings[TenantImportFiles.Unreferenced].Should().Be(1, "a StoredFile source with no part has no chunk to count, so the verify pass does");
+        none.Warnings[TenantImportFiles.Unreferenced].Should().Be(2, "entries with no StoredFile source are named by no row");
+        (await RecordsAsync(strays.Handle)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_store_that_says_it_imports_and_throws_NotSupported_skips_and_counts_the_file_and_the_job_goes_on()
+    {
+        UseHost(services =>
+        {
+            services.RemoveAll<IFileStore>();
+            services.AddScoped<IFileStore, StoreThatRefusesTheCall>();
+        });
+        var s = await NewAsync([File(), File()], importFiles: true);
+
+        var job = await CompletedAsync(s);
+
+        job.Warnings[TenantImportFiles.CannotImport].Should().Be(2);
+        (await RecordsAsync(s.Handle)).Should().BeEmpty();
+    }
+
+    /// <summary>A store that reports it can import and does not override the call.</summary>
+    private sealed class StoreThatRefusesTheCall : IFileStore
+    {
+        public bool CanEraseAll => true;
+
+        public bool CanImport => true;
+
+        public Task<StoredFileInfo?> FindPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<StoredFileInfo?>(null);
+
+        public Task<Stream?> OpenPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
+
+        public Task<FileEraseResult> EraseAllAsync(int batchSize, IReadOnlyCollection<Guid> skip, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FileEraseResult(0, []));
+
+        public Task<FileImportResult> ImportAsync(FileToImport file, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task A_second_run_over_an_infected_file_writes_the_one_audit_row()
+    {
+        var scanner = new ContentScanner { Down = false };
+        UseHost(services =>
+        {
+            services.RemoveAll<IFileScanner>();
+            services.AddSingleton<IFileScanner>(scanner);
+        });
+        var infected = File([.. Encoding.ASCII.GetBytes(InfectedMarker), .. Pdf()]);
+        var s = await NewAsync([infected]);
+        var fired = 0;
+        Runner.BeforeChunkSave = () => fired++ == 0 ? throw new IOException("killed") : Task.CompletedTask;
+
+        var killed = () => Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+        await killed.Should().ThrowAsync<TenantImportRetryException>();
+        Runner.BeforeChunkSave = null;
+        var job = await CompletedAsync(s);
+
+        job.Warnings[TenantImportFiles.Infected].Should().Be(1);
+        await using var read = Store.QuerySession();
+        (await read.Query<AuditEvent>().CountAsync(e => e.Action == "file.refused.infected" && e.TenantSlug == s.Handle, Ct)).Should().Be(1, "the rerun judged the file again and wrote no second row");
+    }
+
+    [Fact]
     public async Task A_second_line_for_one_id_in_a_chunk_stops_the_job_with_the_repeated_id_sentence()
     {
         var one = File();
@@ -797,6 +971,23 @@ public class TenantImportFileTests : IAsyncLifetime
         (await BlobsAsync(s.Handle)).Should().HaveCount(6);
         job.Sources.Single(p => p.Name == CoreTenantImportPolicies.StoredFileSource).Done.Should().Be(6);
         TenantImportRunner.SliceBudget(Config).Should().BeGreaterThan(TimeSpan.Zero, "the slice that holds these chunks is the queue's half lease");
+    }
+
+    [Fact]
+    public async Task A_chunk_of_files_ends_after_a_file_once_the_slice_is_out_of_time()
+    {
+        var specs = Enumerable.Range(0, 3).Select(_ => File()).ToList();
+        var s = await NewAsync(specs);
+        var seen = new List<int>();
+        Runner.AfterChunk = async _ => seen.Add((await RecordsAsync(s.Handle)).Count);
+
+        // A budget of one tick is spent as soon as one file is done, so each slice writes one chunk of one file.
+        for (var slice = 0; slice < 60 && await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromTicks(1), Ct); slice++)
+        {
+        }
+
+        (await JobAsync(s)).State.Should().Be(TenantImportState.Completed);
+        seen.Should().Equal([1, 2, 3], "each chunk ended after its first file because the slice was out of time");
     }
 
     [Fact]

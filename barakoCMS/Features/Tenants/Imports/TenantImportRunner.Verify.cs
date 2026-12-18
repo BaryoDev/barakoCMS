@@ -40,6 +40,12 @@ internal sealed partial class TenantImportRunner
                 }
             }
 
+            // Entries of an archive that lists no StoredFile source are named by no row either.
+            if (run.FilesImportable && j.Sources.All(s => run.Resolved[s.Name].Source.Name != CoreTenantImportPolicies.StoredFileSource))
+            {
+                TenantImportFiles.CountUnreferenced(j.Warnings, run.FileEntries.Count, 0);
+            }
+
             return Task.CompletedTask;
         }, ct);
         return true;

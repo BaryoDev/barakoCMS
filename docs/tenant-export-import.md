@@ -614,11 +614,15 @@ What a line does, by the rules in `TenantImportFiles`:
   private one.
 - A scanner that does not answer is never a pass. The run fails the attempt and the queue tries it again from the last chunk it
   committed, so the job does not fail for it until the queue gives up. A file store that throws for any other reason is a retry too.
-- An id that already exists in the handle and is not this import's stops the job with the sentence for a repeated id.
+- A store that says it imports and then refuses the call (`NotSupportedException`) does not fail the job: the file is skipped and
+  counted under `filesCannotImport`.
+- An id that already exists in the handle and is not this import's stops the job with the sentence for a repeated id. A second
+  line for one id inside one chunk stops it the same way. A second line for an id that an earlier chunk wrote is not a stop: the file
+  store answers that it is already stored, the first line wins, and `filesUnreferenced` counts one entry too few for each repeat.
 
 The file store commits each file on a session of its own: the record first, then the bytes. A chunk of files ends at
-`BatchSize` lines or when the entries it has opened add up to `Tenants:Export:PartMaxBytes`, whichever is first, so a chunk is a
-few files of 10 MB or hundreds of small ones. The chunk's commit holds the job and its cursor. A run killed between a file's bytes and
+`BatchSize` lines, when the entries it has opened add up to `Tenants:Export:PartMaxBytes`, or when the run's slice is out of time
+(checked after each file), whichever is first, so a chunk is a few files of 10 MB or hundreds of small ones. The chunk's commit holds the job and its cursor. A run killed between a file's bytes and
 the cursor finds the record again, and the store answers that it was already stored, writes the bytes again under the same key and
 makes no second record or object.
 

@@ -339,7 +339,8 @@ public class TenantImportCheckTests : IAsyncLifetime
         var routed = JsonNode.Parse((await PlanAsync(free.Handle, free.File)).GetRawText())!;
 
         var planned = await TenantImportPlans.PlanAsync(
-            path, free.Handle, TenantImportHandleState.Free, TenantExportOptions.From(Config), Host.Services.GetRequiredService<TenantDocumentWalker>(), Ct);
+            path, free.Handle, TenantImportHandleState.Free, TenantExportOptions.From(Config), Host.Services.GetRequiredService<TenantDocumentWalker>(), Ct,
+            importFiles: Host.Services.GetRequiredService<TenantImportFileHost>().CanImport(free.Handle));
 
         routed["willImport"]!.AsArray().Should().NotBeEmpty("a plan with nothing in it would equal any other");
         JsonNode.DeepEquals(JsonSerializer.SerializeToNode(planned.Plan, new JsonSerializerOptions(JsonSerializerDefaults.Web)), routed)
