@@ -200,19 +200,25 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
 
     private async Task<StoredFile?> RecordAsync(string slug, Guid id)
     {
-        await using var query = factory.Services.GetRequiredService<IDocumentStore>().QuerySession(slug);
+        // The scope of the tenant, so the default tenant is read as the host reads it.
+        using var scope = factory.Services.CreateScopeForTenant(slug);
+        var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
         return await query.LoadAsync<StoredFile>(id, Ct);
     }
 
     private async Task<List<StoredFile>> RecordsAsync(string slug)
     {
-        await using var query = factory.Services.GetRequiredService<IDocumentStore>().QuerySession(slug);
+        // The scope of the tenant, so the default tenant is read as the host reads it.
+        using var scope = factory.Services.CreateScopeForTenant(slug);
+        var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
         return [.. await query.Query<StoredFile>().ToListAsync(Ct)];
     }
 
     private async Task<List<string>> BlobsAsync(string slug)
     {
-        await using var query = factory.Services.GetRequiredService<IDocumentStore>().QuerySession(slug);
+        // The scope of the tenant, so the default tenant is read as the host reads it.
+        using var scope = factory.Services.CreateScopeForTenant(slug);
+        var query = scope.ServiceProvider.GetRequiredService<IQuerySession>();
         return [.. (await query.Query<FileBlob>().ToListAsync(Ct)).Select(b => b.Id)];
     }
 
@@ -685,7 +691,7 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
             (await rig.Store.ImportAsync(Import(bytes, id), Ct)).Outcome.Should().Be(FileImportOutcome.Conflict, id.ToString());
         }
 
-        rig.Storage.Puts.Should().Equal(ownKey, "a conflict puts nothing");
+        rig.Storage.Puts.Should().ContainSingle("a conflict puts nothing").Which.Should().Be(ownKey);
         (await BlobsAsync(rig.Slug)).Should().Equal(ownKey);
         var record = (await RecordAsync(rig.Slug, taken))!;
         record.FileName.Should().Be("mine.pdf");
