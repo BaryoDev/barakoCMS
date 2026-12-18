@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog.Core;
 using Serilog.Events;
 using Xunit;
@@ -349,6 +350,62 @@ public class TenantImportCheckTests : IAsyncLifetime
         var manifest = ReadZip(path).Single(e => e.Name == "manifest.json").Data;
         planned.ManifestSha256.Should().Be(Convert.ToHexStringLower(SHA256.HashData(manifest)), "the hash is of the manifest's bytes as they are in the archive");
         planned.ArchiveBytes.Should().Be(new FileInfo(path).Length).And.BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task The_check_plans_the_files_by_what_the_file_store_can_import_and_gives_the_plan_the_start_builds()
+    {
+        const string files = barakoCMS.Features.Tenants.TenantDocuments.CoreTenantImportPolicies.StoredFileSource;
+        var t = await TemplateAsync();
+        var free = Variant(t);
+        var path = Path.Combine(ImportDir, free.File);
+        await using var noImport = _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Tenants:Export:Directory", ExportDir);
+            builder.UseSetting("Tenants:Import:Directory", ImportDir);
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<barakoCMS.Core.Interfaces.IFileStore>();
+                services.AddScoped<barakoCMS.Core.Interfaces.IFileStore, StoreThatCannotImport>();
+            });
+        });
+        var cannot = noImport.CreateClient();
+        cannot.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await _fixture.StoredUserTokenAsync("SuperAdmin"));
+
+        var imports = await PlanAsync(free.Handle, free.File);
+        var (status, skips, text) = await CheckAsync(cannot, free.Handle, free.File);
+
+        status.Should().Be(HttpStatusCode.OK, text);
+        Rows(imports.GetProperty("willImport")).Keys.Should().Contain(files, "a store that can import is planned as imported");
+        Rows(imports.GetProperty("willSkip")).Keys.Should().NotContain(files);
+        Rows(skips.GetProperty("willImport")).Keys.Should().NotContain(files, "a store that cannot import is planned as skipped");
+        skips.GetProperty("willSkip").EnumerateArray().Single(e => e.GetProperty("source").GetString() == files)
+            .GetProperty("reason").GetString().Should().Be(barakoCMS.Features.Tenants.TenantDocuments.CoreTenantImportPolicies.FilesCannotImport);
+
+        // What the start builds, with each host's own answer, is what each check answered.
+        foreach (var (host, routed) in new[] { (Host, imports), (noImport, skips) })
+        {
+            var canImport = host.Services.GetRequiredService<TenantImportFileHost>().CanImport(free.Handle);
+            var planned = await TenantImportPlans.PlanAsync(
+                path, free.Handle, TenantImportHandleState.Free, TenantExportOptions.From(host.Services.GetRequiredService<IConfiguration>()),
+                host.Services.GetRequiredService<TenantDocumentWalker>(), Ct, importFiles: canImport);
+            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(planned.Plan, new JsonSerializerOptions(JsonSerializerDefaults.Web)), JsonNode.Parse(routed.GetRawText()))
+                .Should().BeTrue($"the check and the start plan the files the same way (store can import: {canImport})");
+        }
+    }
+
+    /// <summary>A file store that erases and reports it cannot import.</summary>
+    private sealed class StoreThatCannotImport : barakoCMS.Core.Interfaces.IFileStore
+    {
+        public bool CanEraseAll => true;
+
+        public Task<barakoCMS.Core.Interfaces.StoredFileInfo?> FindPublicAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromResult<barakoCMS.Core.Interfaces.StoredFileInfo?>(null);
+
+        public Task<Stream?> OpenPublicAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
+
+        public Task<barakoCMS.Core.Interfaces.FileEraseResult> EraseAllAsync(int batchSize, IReadOnlyCollection<Guid> skip, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new barakoCMS.Core.Interfaces.FileEraseResult(0, []));
     }
 
     [Fact]

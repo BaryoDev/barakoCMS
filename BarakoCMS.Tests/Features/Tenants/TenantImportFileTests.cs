@@ -321,17 +321,48 @@ public class TenantImportFileTests : IAsyncLifetime
 
     private async Task<TenantImportJob> JobAsync(Scenario s) => (await Service.FindAsync(s.Handle, s.JobId, Ct))!;
 
+    /// <summary>The longest any wait in this class may take. A run that does not end in this time fails the test with a message and does not hang the class.</summary>
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
+
+    /// <summary>The work budget of one slice of a run. Short, so a run that spins instead of working is cut off and asked again.</summary>
+    private static readonly TimeSpan Slice = TimeSpan.FromSeconds(10);
+
+    /// <summary>Runs <paramref name="work"/> with a token that is cancelled after <see cref="Bound"/>, and fails with a clear message when it is.</summary>
+    private static async Task<T> WithinAsync<T>(string what, Func<CancellationToken, Task<T>> work)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        limit.CancelAfter(Bound);
+        try
+        {
+            return await work(limit.Token);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !Ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{what} did not finish in {Bound.TotalSeconds:0} s");
+        }
+    }
+
+    /// <summary>One slice of the run of a job, with the bound. Throws what the run throws.</summary>
+    private Task<bool> SliceAsync(Scenario s, TimeSpan? budget = null) =>
+        WithinAsync("a slice of the import run", limit => Runner.RunAsync(s.Handle, s.JobId, budget ?? Slice, limit));
+
+    /// <summary>Runs the job until a slice says it has nothing more to do, for at most <see cref="Bound"/> in all. A job that is still running then fails the test.</summary>
     private async Task<TenantImportJob> RunToEndAsync(Scenario s)
     {
-        for (var slice = 0; slice < 60; slice++)
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var ended = false;
+        while (!ended && clock.Elapsed < Bound)
         {
-            if (!await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct))
-            {
-                break;
-            }
+            ended = !await SliceAsync(s);
         }
 
-        return await JobAsync(s);
+        var job = await JobAsync(s);
+        if (!ended)
+        {
+            throw new TimeoutException($"the import job did not reach a final state in {Bound.TotalSeconds:0} s (state {job.State}, message {job.Message})");
+        }
+
+        return job;
     }
 
     private async Task<TenantImportJob> CompletedAsync(Scenario s)
@@ -384,12 +415,11 @@ public class TenantImportFileTests : IAsyncLifetime
     {
         var started = await Exports.StartAsync(handle, false, Guid.NewGuid(), "import-test", Ct);
         started.Kind.Should().Be(TenantExportKind.Ok, started.Message);
-        for (var slice = 0; slice < 60; slice++)
+        var runner = Host.Services.GetRequiredService<TenantExportRunner>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed < Bound
+               && await WithinAsync("a slice of the export run", limit => runner.RunAsync(handle, started.Job!.Id, Slice, limit)))
         {
-            if (!await Host.Services.GetRequiredService<TenantExportRunner>().RunAsync(handle, started.Job!.Id, TimeSpan.FromMinutes(5), Ct))
-            {
-                break;
-            }
         }
 
         var job = (await Exports.FindAsync(handle, started.Job!.Id, Ct))!;
@@ -807,7 +837,7 @@ public class TenantImportFileTests : IAsyncLifetime
         var fired = 0;
         Runner.BeforeChunkSave = () => fired++ == 0 ? throw new IOException("killed") : Task.CompletedTask;
 
-        var killed = () => Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+        var killed = () => SliceAsync(s);
         await killed.Should().ThrowAsync<TenantImportRetryException>();
         Runner.BeforeChunkSave = null;
         var job = await CompletedAsync(s);
@@ -993,7 +1023,7 @@ public class TenantImportFileTests : IAsyncLifetime
         Runner.AfterChunk = async _ => seen.Add((await RecordsAsync(s.Handle)).Count);
 
         // A budget of one tick is spent as soon as one file is done, so each slice writes one chunk of one file.
-        for (var slice = 0; slice < 60 && await Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromTicks(1), Ct); slice++)
+        for (var slice = 0; slice < 60 && await SliceAsync(s, TimeSpan.FromTicks(1)); slice++)
         {
         }
 
@@ -1009,7 +1039,7 @@ public class TenantImportFileTests : IAsyncLifetime
         var fired = 0;
         Runner.BeforeChunkSave = () => fired++ == 0 ? throw new IOException("killed") : Task.CompletedTask;
 
-        var killed = () => Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+        var killed = () => SliceAsync(s);
 
         await killed.Should().ThrowAsync<TenantImportRetryException>();
         (await RecordsAsync(s.Handle)).Should().HaveCount(3, "the files were stored before the chunk's commit");
@@ -1070,7 +1100,7 @@ public class TenantImportFileTests : IAsyncLifetime
         var down = File([.. Encoding.ASCII.GetBytes(DownMarker), .. Pdf()]);
         var s = await NewAsync([down]);
 
-        var first = () => Runner.RunAsync(s.Handle, s.JobId, TimeSpan.FromMinutes(5), Ct);
+        var first = () => SliceAsync(s);
 
         await first.Should().ThrowAsync<TenantImportRetryException>();
         var waiting = await JobAsync(s);
