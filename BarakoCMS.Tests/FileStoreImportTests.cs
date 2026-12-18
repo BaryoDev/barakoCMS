@@ -78,6 +78,9 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
 
         public int FailPuts { get; set; }
 
+        /// <summary>The public address the put answers with, when a test wants one other than the storage's own.</summary>
+        public Func<string, string?>? PutUrl { get; set; }
+
         public List<string> Puts { get; } = [];
 
         public async Task<StoredObjectRef> PutAsync(Stream content, string key, string contentType, bool isPublic, CancellationToken ct = default)
@@ -94,7 +97,8 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
                 throw new IOException("storage is down");
             }
 
-            return await inner.PutAsync(content, key, contentType, isPublic, ct);
+            var stored = await inner.PutAsync(content, key, contentType, isPublic, ct);
+            return PutUrl is null ? stored : stored with { PublicUrl = PutUrl(stored.Key) };
         }
 
         public Task<byte[]?> GetAsync(string key, CancellationToken ct = default) => inner.GetAsync(key, ct);
@@ -480,6 +484,8 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
             ["more bytes than the manifest gives"] = Import(longer, expectedBytes: bytes.Length, sha: HashOf(bytes)),
             ["a stream that never ends and says it is short"] = Import(bytes, content: endless, sha: HashOf(bytes)),
             ["a size below zero"] = Import(bytes, expectedBytes: -1),
+            ["a size that would overflow a buffer"] = Import(bytes, expectedBytes: -2),
+            ["the smallest size there is"] = Import(bytes, expectedBytes: long.MinValue),
         };
 
         foreach (var (what, file) in cases)
@@ -825,7 +831,8 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
     {
         using var rig = await RigAsync();
         var past = new DateTime(2024, 3, 1, 8, 30, 0, DateTimeKind.Utc);
-        var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        var local = new DateTime(2024, 3, 1, 8, 30, 0, DateTimeKind.Local);
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
         var started = DateTime.UtcNow;
 
         await rig.Store.ImportAsync(Import(PdfBytes(), ids[0], createdAt: past), Ct);
@@ -833,6 +840,8 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
         await rig.Store.ImportAsync(Import(PdfBytes(), ids[2], createdAt: null), Ct);
         await rig.Store.ImportAsync(Import(PdfBytes(), ids[3], createdAt: new DateTime(2024, 3, 1, 8, 30, 0, DateTimeKind.Unspecified)), Ct);
 
+        await rig.Store.ImportAsync(Import(PdfBytes(), ids[4], createdAt: local), Ct);
+        (await RecordAsync(rig.Slug, ids[4]))!.CreatedAt.Should().BeCloseTo(local.ToUniversalTime(), TimeSpan.FromSeconds(1), "a local time is turned to UTC");
         (await RecordAsync(rig.Slug, ids[0]))!.CreatedAt.Should().BeCloseTo(past, TimeSpan.FromSeconds(1));
         (await RecordAsync(rig.Slug, ids[1]))!.CreatedAt.Should().BeOnOrBefore(DateTime.UtcNow).And.BeOnOrAfter(started.AddSeconds(-1), "a time in the future is cut to now");
         (await RecordAsync(rig.Slug, ids[2]))!.CreatedAt.Should().BeOnOrAfter(started.AddSeconds(-1));
@@ -861,6 +870,76 @@ public class FileStoreImportTests(IntegrationTestFixture factory)
         open.IsPublic.Should().BeTrue();
         open.PublicUrl.Should().Be(s3 ? $"{PublicBase}/{open.StorageKey}" : null);
         (await ObjectsAsync(s3, rig.Slug)).Except(before).Should().BeEquivalentTo([closed.StorageKey, open.StorageKey]);
+    }
+
+    [Fact]
+    public async Task A_public_address_the_put_answers_with_is_written_to_the_record()
+    {
+        using var rig = await RigAsync();
+        rig.Storage.PutUrl = key => $"https://moved.example.com/{key}";
+        var id = Guid.NewGuid();
+
+        (await rig.Store.ImportAsync(Import(PdfBytes(), id, isPublic: true), Ct)).Outcome.Should().Be(FileImportOutcome.Stored);
+
+        var record = (await RecordAsync(rig.Slug, id))!;
+        record.PublicUrl.Should().Be($"https://moved.example.com/{record.StorageKey}");
+    }
+
+    [Fact]
+    public async Task Separators_private_use_and_unassigned_characters_are_dropped_from_a_name_and_a_lone_surrogate_from_any_text()
+    {
+        using var rig = await RigAsync();
+        var named = Guid.NewGuid();
+        var texts = Guid.NewGuid();
+
+        await rig.Store.ImportAsync(Import(PdfBytes(), named, "a\u2028b\u2029c\uE000d\u0378e.pdf"), Ct);
+        await rig.Store.ImportAsync(Import(PdfBytes(), texts, "n\uD800o\uDC00.pdf", alt: "a\uD800b\uDC00c", caption: "x\U0001F600y\uDBFF"), Ct);
+
+        (await RecordAsync(rig.Slug, named))!.FileName.Should().Be("abcde.pdf");
+        var record = (await RecordAsync(rig.Slug, texts))!;
+        record.FileName.Should().Be("no.pdf", "an unpaired surrogate cannot be stored as text");
+        record.Alt.Should().Be("abc");
+        record.Caption.Should().Be("x\U0001F600y", "a pair is one character and is kept");
+    }
+
+    [Fact]
+    public async Task A_scanner_that_is_not_configured_is_not_asked_and_one_that_is_is_given_every_byte_and_no_more()
+    {
+        var idle = new ScriptedScanner(ScanResult.Clean, configured: false);
+        using var rig = await RigAsync(scanner: idle);
+        (await rig.Store.ImportAsync(Import(PdfBytes()), Ct)).Outcome.Should().Be(FileImportOutcome.Stored);
+        idle.Scans.Should().Be(0);
+
+        var scanning = new ScriptedScanner(ScanResult.Clean);
+        using var configured = await RigAsync(scanner: scanning);
+        var bytes = PdfBytes(100);
+        (await configured.Store.ImportAsync(Import(bytes), Ct)).Outcome.Should().Be(FileImportOutcome.Stored);
+        scanning.Scans.Should().Be(1);
+        scanning.BytesRead.Should().Be(bytes.Length, "the bytes of the file and not the buffer's spare byte");
+    }
+
+    [Fact]
+    public async Task A_repeat_call_for_a_record_whose_storage_cannot_be_built_throws_and_writes_no_bytes_anywhere()
+    {
+        using var rig = await RigAsync();
+        var id = Guid.NewGuid();
+        var bytes = PdfBytes();
+        await using (var seed = factory.Services.GetRequiredService<IDocumentStore>().LightweightSession(rig.Slug))
+        {
+            seed.Store(new StoredFile
+            {
+                Id = id, FileName = "scan.pdf", ContentType = "application/pdf", Size = bytes.Length, Provider = "s3",
+                StorageKey = FileKeys.ForImport(false, ".pdf", rig.Slug, id),
+            });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        var repeat = () => rig.Store.ImportAsync(Import(bytes, id), Ct);
+
+        await repeat.Should().ThrowAsync<InvalidOperationException>("no storage can be built for an s3 record when the tenant has no usable bucket");
+        rig.Storage.Puts.Should().BeEmpty();
+        (await BlobsAsync(rig.Slug)).Should().BeEmpty("a blob under an s3 key is bytes no read or erase of that record would find");
+        (await RecordAsync(rig.Slug, id))!.Provider.Should().Be("s3");
     }
 
     [Fact]

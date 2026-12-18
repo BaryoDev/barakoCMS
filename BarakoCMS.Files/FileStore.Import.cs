@@ -56,10 +56,11 @@ internal sealed partial class FileStore
         }
 
         // A record already there is written to the storage it names, not to the one new files go to now,
-        // which can be another since the first call.
+        // which can be another since the first call. A storage that cannot be built throws and the run
+        // retries: the bytes are never written under another provider's record.
         var target = existing is null
             ? await storage.ForNewFilesAsync(cancellationToken)
-            : await storage.ForAsync(existing, cancellationToken);
+            : await storage.ForRemovalAsync(existing, cancellationToken);
         var record = existing ?? await SaveImportedRecordAsync(file, fileName, contentType, key, target, buffer, size, cancellationToken);
         await PutImportedAsync(target, record, buffer, size, cancellationToken);
 
@@ -206,7 +207,10 @@ internal sealed partial class FileStore
         return string.IsNullOrEmpty(cleaned) || cleaned is "." or ".." ? "file" : cleaned;
     }
 
-    /// <summary>Text from an archive, as the update route stores it: no control or format characters, trimmed, cut, null when empty.</summary>
+    /// <summary>
+    /// Text from an archive, cleaned as the tenant import cleans any text it stores: control, format, separator, unassigned
+    /// and private-use characters and unpaired surrogates are dropped, then it is trimmed and cut, and it is null when nothing is left.
+    /// </summary>
     private static string? ImportedText(string? value, int max)
     {
         if (string.IsNullOrEmpty(value))
@@ -215,9 +219,14 @@ internal sealed partial class FileStore
         }
 
         var text = new StringBuilder(Math.Min(value.Length, max + 1));
-        foreach (var c in value)
+        for (var i = 0; i < value.Length; i++)
         {
-            if (!IsHidden(c))
+            var c = value[i];
+            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                text.Append(c).Append(value[++i]);
+            }
+            else if (!char.IsSurrogate(c) && !IsHidden(c))
             {
                 text.Append(c);
             }

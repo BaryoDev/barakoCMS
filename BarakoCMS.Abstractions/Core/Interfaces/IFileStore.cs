@@ -184,6 +184,8 @@ public interface IFileStore
     /// that session holds work that is not saved yet.
     /// </para>
     /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="file"/> or its content is null.</exception>
+    /// <exception cref="ArgumentException">The file's id is empty.</exception>
     /// <exception cref="InvalidOperationException">The scope's session holds unsaved changes.</exception>
     Task<FileImportResult> ImportAsync(FileToImport file, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException($"{GetType().Name} does not import files.");
