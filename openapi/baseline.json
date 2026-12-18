@@ -13082,6 +13082,55 @@
         },
         "type": "object"
       },
+      "BarakoCMSFeaturesWorkflowRunsWaitPollResponse": {
+        "additionalProperties": false,
+        "description": "How the polls of a waiting step stand: when, how many, and how the last one went. Numbers and a name only, so\nnothing a service answered is in it.",
+        "properties": {
+          "intervalSeconds": {
+            "description": "The seconds between two polls.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "lastHttpStatus": {
+            "description": "The HTTP status of the last poll, when it had one.",
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "lastOutcome": {
+            "description": "The name of a WorkflowPollOutcome: how the last poll went. Null before the first.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSModelsWorkflowPollOutcome"
+              }
+            ]
+          },
+          "lastPolledAt": {
+            "description": "When the last poll ended. Null before the first.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "maxPolls": {
+            "description": "The most polls the wait makes, the one at its deadline included. At most 500. Null when it cannot be told.",
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "nextPollAt": {
+            "description": "When the next poll is due. Null when none is due before the deadline, which polls once more.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "polls": {
+            "description": "How many polls were made, bad ones and the one that ended the wait included.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BarakoCMSFeaturesWorkflowRunsWaitResponse": {
         "additionalProperties": false,
         "description": "What a step waits for. The key a signal finds it by is not served: it can be an entry id or another\nmodule's reference, and the description says what the wait is for.",
@@ -13115,6 +13164,15 @@
             "nullable": true,
             "type": "string"
           },
+          "poll": {
+            "description": "For a wait that polls, how its polls stand. Null for every other wait.",
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BarakoCMSFeaturesWorkflowRunsWaitPollResponse"
+              }
+            ]
+          },
           "resumedAt": {
             "description": "When the wait ended. Null while it is open.",
             "format": "date-time",
@@ -13122,7 +13180,7 @@
             "type": "string"
           },
           "resumedBy": {
-            "description": "The name of a WorkflowResume: what ended the wait. Null while it is open.",
+            "description": "The name of a WorkflowResume: what ended the wait. Null while it is open, and for a poll that came\ndue, which does not end it.",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BarakoCMSModelsWorkflowResume"
@@ -18213,16 +18271,44 @@
           "Halt"
         ]
       },
+      "BarakoCMSModelsWorkflowPollOutcome": {
+        "description": "How a poll of a waiting step went.",
+        "enum": [
+          "Waiting",
+          "BadStatus",
+          "NotJson",
+          "NoStatus",
+          "TooLarge",
+          "TimedOut",
+          "Refused",
+          "Unknown",
+          "Failed"
+        ],
+        "type": "string",
+        "x-enumNames": [
+          "Waiting",
+          "BadStatus",
+          "NotJson",
+          "NoStatus",
+          "TooLarge",
+          "TimedOut",
+          "Refused",
+          "Unknown",
+          "Failed"
+        ]
+      },
       "BarakoCMSModelsWorkflowResume": {
         "description": "Why a parked step was resumed.",
         "enum": [
           "ConditionMet",
-          "TimedOut"
+          "TimedOut",
+          "Poll"
         ],
         "type": "string",
         "x-enumNames": [
           "ConditionMet",
-          "TimedOut"
+          "TimedOut",
+          "Poll"
         ]
       },
       "BarakoCMSModelsWorkflowValidationResult": {

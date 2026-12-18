@@ -1409,7 +1409,7 @@ public class WorkflowLinkWaitTests : IAsyncDisposable
         served.GetProperty("expect").GetString().Should().Be(Approve);
         var names = served.EnumerateObject().Select(p => p.Name).ToList();
         names.Should().NotBeEmpty();
-        names.Should().BeSubsetOf(["kind", "description", "expect", "deadline", "parkedAt", "resumedBy", "resumedAt", "answer"], "a link wait serves what every wait serves");
+        names.Should().BeSubsetOf(["kind", "description", "expect", "deadline", "parkedAt", "resumedBy", "resumedAt", "answer", "poll"], "a link wait serves what every wait serves");
 
         // The baseline is the run's start, which the run view serves as createdAt, so its text can equal a served time
         // to the tick on a clock that has 100 ns ticks. It is asked of the values that are not times.

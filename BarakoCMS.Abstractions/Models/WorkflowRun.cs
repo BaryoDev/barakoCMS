@@ -169,6 +169,13 @@ public class WorkflowRun
     /// </remarks>
     public string? UsedCallbackKey { get; set; }
 
+    /// <summary>
+    /// True while an attempt of the run is parked on a wait that polls, so the polling runs of a tenant are
+    /// counted from the parked runs alone. Recomputed with the attempts. False for a run stored before this
+    /// was kept, which cannot hold a polling wait.
+    /// </summary>
+    public bool ParkedPolling { get; set; }
+
     /// <summary>What <see cref="NextDueAt"/> holds for a run with an attempt that has no wait.</summary>
     /// <remarks>
     /// A fixed moment in the past, not the writing node's clock. The reader compares with its own
@@ -215,7 +222,7 @@ public class WorkflowRun
     /// actions did, an Unknown one included. The attempts say which of them went out.
     ///
     /// A run with a parked step reads Parked and is not finished: it holds no lease, and its
-    /// <see cref="NextDueAt"/> is the step's deadline.
+    /// <see cref="NextDueAt"/> is the step's deadline, or its next poll when that comes first.
     /// </remarks>
     public void Recompute()
     {
@@ -223,6 +230,7 @@ public class WorkflowRun
         NextDueAt = EarliestClaim();
         ParkedKey = Actions.FirstOrDefault(a => a.Status == AttemptStatus.Parked)?.Wait?.Key ?? OpenCallbackKey();
         UsedCallbackKey = UsedCallbackKeyOf();
+        ParkedPolling = Actions.Any(a => a.Status == AttemptStatus.Parked && a.Wait?.Poll is not null);
 
         var undoing = Actions.Any(a => a.Compensation?.Status is CompensationStatus.Pending or CompensationStatus.Running);
         Compensation = CompensationStartedAt is null ? null
@@ -608,11 +616,11 @@ public class WorkflowRun
                 return Earlier(earliest, attempt.LeaseExpiresAt ?? DueAtOnce);
             }
 
-            // Nothing after a parked step is claimed until it is resumed, so its deadline is the
-            // last thing that can make the run due.
+            // Nothing after a parked step is claimed until it is resumed, so its deadline, or the poll
+            // that comes before it, is the last thing that can make the run due.
             if (attempt.Status == AttemptStatus.Parked)
             {
-                return Earlier(earliest, attempt.Wait?.Deadline ?? DueAtOnce);
+                return Earlier(earliest, attempt.Wait?.DueAt() ?? DueAtOnce);
             }
 
             if (attempt.Status != AttemptStatus.Pending) continue;
