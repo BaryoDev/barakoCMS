@@ -601,5 +601,165 @@
     "images": [
       "pgvector/pgvector"
     ]
+  },
+  {
+    "id": "CVE-2026-97044",
+    "package": "stdlib",
+    "reason": "Go stdlib (CVE-2026-97044) in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), the gosu helper of postgres@sha256:e7642ac3 (built 2026-12-16) and of pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Fixed in Go 1.26.12 and 1.27.5; no image of these lines ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy",
+      "postgres",
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-97047",
+    "package": "stdlib",
+    "reason": "Go stdlib (CVE-2026-97047) in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), the gosu helper of postgres@sha256:e7642ac3 (built 2026-12-16) and of pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Fixed in Go 1.26.12 and 1.27.5; no image of these lines ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy",
+      "postgres",
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-97048",
+    "package": "stdlib",
+    "reason": "Go stdlib (CVE-2026-97048) in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), the gosu helper of postgres@sha256:e7642ac3 (built 2026-12-16) and of pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Fixed in Go 1.26.12 and 1.27.5; no image of these lines ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy",
+      "postgres",
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-97049",
+    "package": "stdlib",
+    "reason": "Go stdlib (CVE-2026-97049) in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), the gosu helper of postgres@sha256:e7642ac3 (built 2026-12-16) and of pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Fixed in Go 1.26.12 and 1.27.5; no image of these lines ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy",
+      "postgres",
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-97053",
+    "package": "stdlib",
+    "reason": "Go stdlib (CVE-2026-97053) in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), the gosu helper of postgres@sha256:e7642ac3 (built 2026-12-16) and of pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Fixed in Go 1.26.12 and 1.27.5; no image of these lines ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy",
+      "postgres",
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-97050",
+    "package": "stdlib",
+    "reason": "Go stdlib (CVE-2026-97050) in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), the gosu helper of postgres@sha256:e7642ac3 (built 2026-12-16) and of pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Fixed in Go 1.26.12 and 1.27.5; no image of these lines ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-97044",
+    "package": "golang.org/x/net",
+    "reason": "golang.org/x/net v0.60.0 in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), scanned with trivy on 2026-12-18. Fixed in 0.64.0; no caddy image ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-97047",
+    "package": "golang.org/x/net",
+    "reason": "golang.org/x/net v0.60.0 in /usr/bin/caddy of caddy@sha256:003a9780 (built 2026-11-05), scanned with trivy on 2026-12-18. Fixed in 0.64.0; no caddy image ships it. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-38754",
+    "package": "busybox",
+    "reason": "busybox in caddy@sha256:003a9780 (built 2026-11-05), scanned with trivy on 2026-12-18. Alpine ships the fix (1.37.0-r33) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-38754",
+    "package": "busybox-binsh",
+    "reason": "busybox in caddy@sha256:003a9780 (built 2026-11-05), scanned with trivy on 2026-12-18. Alpine ships the fix (1.37.0-r33) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-38754",
+    "package": "ssl_client",
+    "reason": "busybox in caddy@sha256:003a9780 (built 2026-11-05), scanned with trivy on 2026-12-18. Alpine ships the fix (1.37.0-r33) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "caddy"
+    ]
+  },
+  {
+    "id": "CVE-2026-124747",
+    "package": "busybox",
+    "reason": "busybox in caddy@sha256:003a9780 (built 2026-11-05), postgres@sha256:e7642ac3 (built 2026-12-16) and axllent/mailpit@sha256:e8e223df (built 2026-12-11), scanned with trivy on 2026-12-18. Alpine ships the fix (1.37.0-r35 on Alpine 3.24, 1.38.0-r12 on 3.25) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "postgres",
+      "caddy",
+      "axllent/mailpit"
+    ]
+  },
+  {
+    "id": "CVE-2026-124747",
+    "package": "busybox-binsh",
+    "reason": "busybox in caddy@sha256:003a9780 (built 2026-11-05), postgres@sha256:e7642ac3 (built 2026-12-16) and axllent/mailpit@sha256:e8e223df (built 2026-12-11), scanned with trivy on 2026-12-18. Alpine ships the fix (1.37.0-r35 on Alpine 3.24, 1.38.0-r12 on 3.25) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "postgres",
+      "caddy",
+      "axllent/mailpit"
+    ]
+  },
+  {
+    "id": "CVE-2026-124747",
+    "package": "ssl_client",
+    "reason": "busybox in caddy@sha256:003a9780 (built 2026-11-05), postgres@sha256:e7642ac3 (built 2026-12-16) and axllent/mailpit@sha256:e8e223df (built 2026-12-11), scanned with trivy on 2026-12-18. Alpine ships the fix (1.37.0-r35 on Alpine 3.24, 1.38.0-r12 on 3.25) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "postgres",
+      "caddy",
+      "axllent/mailpit"
+    ]
+  },
+  {
+    "id": "CVE-2026-150246",
+    "package": "login",
+    "reason": "shadow (login) 1:4.17.4-2 in pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Debian ships the fix (1:4.17.5-0+deb13u1) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
+  },
+  {
+    "id": "CVE-2026-150246",
+    "package": "passwd",
+    "reason": "shadow (passwd) 1:4.17.4-2 in pgvector/pgvector@sha256:484e8380 (built 2026-11-12), scanned with trivy on 2026-12-18. Debian ships the fix (1:4.17.5-0+deb13u1) but the image is not rebuilt yet. Move the pin when it is rebuilt.",
+    "expires": "2027-01-15",
+    "images": [
+      "pgvector/pgvector"
+    ]
   }
 ]
