@@ -248,7 +248,7 @@ internal sealed partial class TenantImportRunner(
             throw new TenantImportStopException(TenantImportMessages.Changed);
         }
 
-        var planned = TenantImportPlans.PlanRead(read, stream.Length, run.Slug, TenantImportHandleState.Free, run.Limits, walker);
+        var planned = TenantImportPlans.PlanRead(read, stream.Length, run.Slug, TenantImportHandleState.Free, run.Limits, walker, run.Job.ImportMembers);
         if (!planned.Accepted || planned.Manifest is null)
         {
             throw new TenantImportStopException(TenantImportMessages.NotAccepted);
@@ -295,7 +295,7 @@ internal sealed partial class TenantImportRunner(
         foreach (var progress in run.Job.Sources)
         {
             var source = run.Inventory!.Sources.FirstOrDefault(s => s.Name == progress.Name);
-            var policy = source is null ? null : CoreTenantImportPolicies.Decide(source, run.Inventory.ExportPolicyOf(source));
+            var policy = source is null ? null : CoreTenantImportPolicies.Decide(source, run.Inventory.ExportPolicyOf(source), run.Job.ImportMembers);
             if (source is null || policy is not { WritesRows: true }
                 || !string.Equals(source.DocumentType?.FullName, progress.DocumentType, StringComparison.Ordinal))
             {
@@ -395,6 +395,7 @@ internal sealed partial class TenantImportRunner(
         ["manifestSha256"] = job.ManifestSha256,
         ["consistent"] = job.Consistent,
         ["enableWorkflows"] = job.EnableWorkflows,
+        ["importMembers"] = job.ImportMembers,
         ["rows"] = job.Sources.Sum(s => s.Done),
         ["sources"] = job.Sources.ToDictionary(s => s.Name, s => s.Done),
     };

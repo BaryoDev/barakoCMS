@@ -1,4 +1,5 @@
 using barakoCMS.Features.Config.Packages;
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Numbering;
 using barakoCMS.Models;
@@ -36,8 +37,11 @@ internal static class TenantImportOrder
 
     private static readonly string TenantRow = typeof(Tenant).FullName!;
 
-    /// <summary>Every name this table places, for a test that fails when one no longer names a source.</summary>
-    internal static IReadOnlyList<string> Named { get; } = [.. First, .. Late, TenantRow, NumberCounterTable.Name];
+    /// <summary>The members come after every other written source, so a failure in a cheaper source has made no account, and before the files, whose owners are members.</summary>
+    private static readonly string MemberRow = typeof(Membership).FullName!;
+
+    /// <summary>Every name this table places, for a test that fails when one no longer names a source. The stored file is the Files module's, which a host may not run.</summary>
+    internal static IReadOnlyList<string> Named { get; } = [.. First, .. Late, MemberRow, TenantRow, NumberCounterTable.Name];
 
     /// <summary>Where a source is written: a rank, then its name. A source nobody named is in the middle, by name.</summary>
     public static (int Rank, string Name) KeyOf(string sourceName)
@@ -52,6 +56,8 @@ internal static class TenantImportOrder
         return sourceName switch
         {
             _ when late >= 0 => (1_000 + late, string.Empty),
+            _ when string.Equals(sourceName, MemberRow, StringComparison.Ordinal) => (1_400, string.Empty),
+            _ when string.Equals(sourceName, CoreTenantImportPolicies.StoredFileSource, StringComparison.Ordinal) => (1_500, string.Empty),
             _ when string.Equals(sourceName, TenantRow, StringComparison.Ordinal) => (2_000, string.Empty),
             _ when string.Equals(sourceName, NumberCounterTable.Name, StringComparison.Ordinal) => (3_000, string.Empty),
             _ => (500, sourceName),

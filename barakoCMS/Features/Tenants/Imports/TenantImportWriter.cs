@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using Marten;
 
@@ -24,9 +25,11 @@ internal enum TenantImportLineResult
 /// <param name="Export">What this host's export drops and redacts from the source's rows, which an import drops again, so a file that carries what an export never writes imports without it. Null for none.</param>
 /// <param name="Json">The line as the export wrote it, without its line break. Valid until the call returns.</param>
 /// <param name="Chunk">What the lines of this chunk share. Null for a caller that has no chunk, which then shares nothing.</param>
+/// <param name="Actor">The principal the audit rows of a line name: the requester's id and name, which grants nothing. Null for a caller with no requester, which cannot write members.</param>
 internal sealed record TenantImportLine(
     IDocumentSession Session, string Handle, TenantRowSource Source, TenantImportPolicy Policy, bool EnableWorkflows, Guid JobId,
-    IDictionary<string, long> Warnings, TenantExportPolicy? Export, ReadOnlyMemory<byte> Json, TenantImportChunk? Chunk = null);
+    IDictionary<string, long> Warnings, TenantExportPolicy? Export, ReadOnlyMemory<byte> Json, TenantImportChunk? Chunk = null,
+    ClaimsPrincipal? Actor = null);
 
 /// <summary>
 /// Writes the rows of an archive into a claimed handle, one line at a time, inside the chunk's transaction. The runner owns

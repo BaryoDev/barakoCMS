@@ -28,6 +28,9 @@ internal static class CoreTenantImportPolicies
 {
     private const string NotYet = "not imported by this version";
 
+    /// <summary>Why the members are skipped when the request does not ask for them. Names the option.</summary>
+    internal const string MembersNotAsked = "members are imported only when the request sets importMembers";
+
     /// <summary>The name of the import module's job document, which the core cannot name as a type.</summary>
     internal const string ImportJobSource = "BarakoCMS.Import.ImportJob";
 
@@ -142,7 +145,7 @@ internal static class CoreTenantImportPolicies
         Add<ServicePrincipal>(table, TenantImportPolicy.Skip("the secret of a service principal is not in the archive and an import mints none"));
         Add<ApiKey>(table, TenantImportPolicy.Skip("the key hash is not in the archive and an import mints no key"));
         Add<Station>(table, TenantImportPolicy.Skip("the key hash is not in the archive and an import mints no key"));
-        Add<Membership>(table, TenantImportPolicy.Skip(NotYet));
+        Add<Membership>(table, TenantImportPolicy.Skip(MembersNotAsked));
     }
 
     private static void AddSettings(Dictionary<string, TenantImportPolicy> table)
@@ -173,15 +176,21 @@ internal static class CoreTenantImportPolicies
     /// What this host does with a source, from its own tables and never from the archive. A source the export leaves out
     /// is skipped with the export's reason, whatever else the table says.
     /// </summary>
-    public static TenantImportPolicy Decide(TenantRowSource source, TenantExportPolicy? export) =>
-        Decide(source, export, Decisions);
+    public static TenantImportPolicy Decide(TenantRowSource source, TenantExportPolicy? export, bool importMembers = false) =>
+        Decide(source, export, Decisions, importMembers);
 
     internal static TenantImportPolicy Decide(
-        TenantRowSource source, TenantExportPolicy? export, IReadOnlyDictionary<string, TenantImportPolicy> table)
+        TenantRowSource source, TenantExportPolicy? export, IReadOnlyDictionary<string, TenantImportPolicy> table, bool importMembers = false)
     {
         if (export is null || export.Mode == TenantExportMode.Exclude)
         {
             return TenantImportPolicy.Skip(export?.NotWrittenReason ?? "this host has no export policy for it");
+        }
+
+        // The one decision the job's own option changes: the members are written only when the request asked.
+        if (importMembers && source.DocumentType == typeof(Membership))
+        {
+            return TenantImportPolicy.Import();
         }
 
         if (table.TryGetValue(source.Name, out var decided))

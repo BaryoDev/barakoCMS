@@ -20,6 +20,13 @@ internal static class TenantImportFailures
     /// </summary>
     public static Exception Classify(Exception e)
     {
+        // An account or a membership taken by a sign up or an invite between the lookup and the commit is not the row's fault.
+        // The chunk starts again from the stored cursor, finds that account and matches it.
+        if (IsAccountRace(e))
+        {
+            return new TenantImportRetryException();
+        }
+
         for (var current = e; current is not null; current = current.InnerException)
         {
             if (current is TenantImportPartException)
@@ -47,5 +54,21 @@ internal static class TenantImportFailures
         }
 
         return new TenantImportRetryException();
+    }
+
+    /// <summary>The documents of the people tables, by name. The index names are not pinned, so the table decides.</summary>
+    private static readonly string[] PeopleTables = ["mt_doc_users", "mt_doc_memberships"];
+
+    private static bool IsAccountRace(Exception e)
+    {
+        for (var current = e; current is not null; current = current.InnerException)
+        {
+            if (current is Npgsql.PostgresException { SqlState: "23505", TableName: { } table } && PeopleTables.Contains(table, StringComparer.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

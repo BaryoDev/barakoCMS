@@ -83,7 +83,7 @@ public class TenantImportPolicyTests
         skips.Should().OnlyContain(d => !string.IsNullOrWhiteSpace(d.Value.Note), "a skip says why");
         skips.Select(d => d.Key).Should().Contain(SkippedForTheirSecrets)
             .And.Contain([typeof(TenantDomain).FullName!, typeof(AuditEvent).FullName!, typeof(Membership).FullName!]);
-        table[typeof(Membership).FullName!].Note.Should().Be("not imported by this version");
+        table[typeof(Membership).FullName!].Note.Should().Be(CoreTenantImportPolicies.MembersNotAsked).And.Contain("importMembers");
         table[typeof(Tenant).FullName!].Kind.Should().Be(TenantImportKind.Apply);
 
         foreach (var running in new[] { typeof(WorkflowRun).FullName!, typeof(FieldChange).FullName!, CoreTenantImportPolicies.ImportJobSource })
@@ -92,6 +92,24 @@ public class TenantImportPolicyTests
         }
 
         CoreTenantImportPolicies.ImportJobSource.Should().Be(typeof(BarakoCMS.Import.ImportJob).FullName, "the core names the import module's job without referencing it");
+    }
+
+    [Fact]
+    public void Members_are_skipped_unless_the_job_asks_and_the_job_decides_no_other_source()
+    {
+        var inventory = TenantDocumentInventoryTests.ScannedInventory();
+        var members = inventory.Sources.Single(s => s.DocumentType == typeof(Membership));
+        var export = inventory.ExportPolicyOf(members);
+
+        CoreTenantImportPolicies.Decide(members, export).Kind.Should().Be(TenantImportKind.Skip);
+        CoreTenantImportPolicies.Decide(members, export, importMembers: false).Note.Should().Contain("importMembers");
+        CoreTenantImportPolicies.Decide(members, export, importMembers: true).Kind.Should().Be(TenantImportKind.Import);
+
+        // The option reaches the members and nothing else: an API key is skipped whatever the job asks, and so is a source the export leaves out.
+        var keys = inventory.Sources.Single(s => s.DocumentType == typeof(ApiKey));
+        CoreTenantImportPolicies.Decide(keys, inventory.ExportPolicyOf(keys), importMembers: true).Kind.Should().Be(TenantImportKind.Skip);
+        var audit = inventory.Sources.Single(s => s.DocumentType == typeof(AuditEvent));
+        CoreTenantImportPolicies.Decide(audit, inventory.ExportPolicyOf(audit), importMembers: true).Kind.Should().Be(TenantImportKind.Skip);
     }
 
     [Fact]

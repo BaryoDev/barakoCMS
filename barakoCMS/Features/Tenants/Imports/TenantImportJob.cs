@@ -109,6 +109,9 @@ internal sealed class TenantImportJob
     /// <summary>Whether workflow definitions and collection syncs keep their exported <c>Enabled</c>.</summary>
     public bool EnableWorkflows { get; set; }
 
+    /// <summary>Whether the members of the archive are written as accounts and memberships. False for a job stored before the option existed.</summary>
+    public bool ImportMembers { get; set; }
+
     public TenantImportState State { get; set; } = TenantImportState.Queued;
 
     public TenantImportPhase Phase { get; set; } = TenantImportPhase.Verify;

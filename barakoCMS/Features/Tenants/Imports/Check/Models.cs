@@ -7,6 +7,9 @@ internal sealed class Request
 
     /// <summary>The bare name of an archive in <c>Tenants:Import:Directory</c>.</summary>
     public string File { get; set; } = string.Empty;
+
+    /// <summary>Plan the members of the archive as imported. Off by default, so they are listed and skipped.</summary>
+    public bool? ImportMembers { get; set; }
 }
 
 /// <summary>
@@ -75,6 +78,6 @@ internal sealed class PlanMembers
 {
     public long Rows { get; set; }
 
-    /// <summary>False in this version: members are listed and not imported.</summary>
+    /// <summary>True when the request asks for the members and this host would import them. False when they are listed and skipped.</summary>
     public bool Imported { get; set; }
 }

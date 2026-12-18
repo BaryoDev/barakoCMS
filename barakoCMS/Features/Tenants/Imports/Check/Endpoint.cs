@@ -75,7 +75,7 @@ internal sealed class Endpoint(
 
         var path = found.Path;
         var state = await TenantImportAccess.StateOfAsync(session, access.Handle, ct);
-        var response = (await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct)).Plan;
+        var response = (await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct, req.ImportMembers ?? false)).Plan;
         await RecordAsync(access, req.File, response, ct);
         logger.LogInformation(
             "Tenant import check of {Handle} from {File}: {Refusals} refusals, can import {CanImport}.",
