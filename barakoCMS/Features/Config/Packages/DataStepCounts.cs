@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using barakoCMS.Core;
+using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 
@@ -16,7 +18,7 @@ namespace barakoCMS.Features.Config.Packages;
 /// and never a value.
 /// </para>
 /// </remarks>
-internal static class DataStepCounts
+internal static partial class DataStepCounts
 {
     private const string HoldsValueSql =
         "exists (select 1 from jsonb_each(d.data -> 'Data') e where lower(e.key) = ? and e.value <> 'null'::jsonb)";
@@ -28,10 +30,31 @@ internal static class DataStepCounts
         "exists (select 1 from jsonb_each(d.data -> 'Data') e where lower(e.key) = ? and e.value <> 'null'::jsonb) "
         + "and exists (select 1 from jsonb_each(d.data -> 'Data') e where lower(e.key) = ? and e.value <> 'null'::jsonb)";
 
-    public static async Task<List<UpgradeDataStep>> CountAsync(IDocumentSession session, IEnumerable<DataStep> steps, CancellationToken ct)
+    private const string HoldsTextSql =
+        "exists (select 1 from jsonb_each(d.data -> 'Data') e where lower(e.key) = ? and jsonb_typeof(e.value) = 'string' and e.value <> '\"\"'::jsonb)";
+
+    private const string HoldsEitherSql =
+        "(exists (select 1 from jsonb_each(d.data -> 'Data') e where lower(e.key) = ? and e.value <> 'null'::jsonb) "
+        + "or exists (select 1 from jsonb_each(d.data -> 'Data') e where lower(e.key) = ? and e.value <> 'null'::jsonb))";
+
+    /// <summary>
+    /// Counts the entries each step would change. A rename, a default and a split are counted in SQL. A convert and a step of
+    /// a module's kind are counted by running what the step does over the entries it could change, which is bounded: the
+    /// steps of one upgrade read at most 5000 entries between them and 30 seconds, and a step past either is counted by the
+    /// entries it would have to read and carries the reason an install of it is refused.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="definitions"/> are the types as the tenant will hold them, by normalized name, for the steps that read
+    /// values by the field's type. A type left out is read from the session.
+    /// </remarks>
+    public static async Task<List<UpgradeDataStep>> CountAsync(
+        IDocumentSession session, IEnumerable<DataStep> steps, CancellationToken ct,
+        ModuleDataStepKinds? kinds = null, IReadOnlyDictionary<string, ContentTypeDefinition>? definitions = null,
+        Microsoft.Extensions.Logging.ILogger? logger = null, Stopwatch? clock = null, TimeSpan? budget = null)
     {
         var counted = new List<UpgradeDataStep>();
         var totals = new Dictionary<string, int>(StringComparer.Ordinal);
+        var scan = new Scan(kinds, definitions, logger, clock, budget);
         foreach (var step in steps)
         {
             var type = ContentTypeName.Normalize(step.Type);
@@ -41,9 +64,13 @@ internal static class DataStepCounts
                     .Where(c => c.ContentType.ToLower() == type).CountAsync(ct);
             }
 
-            counted.Add(step.Kind == DataStepKinds.RenameField
-                ? await RenameAsync(session, step, type, total, ct)
-                : await DefaultAsync(session, step, type, total, ct));
+            counted.Add(step.Kind switch
+            {
+                DataStepKinds.RenameField => await RenameAsync(session, step, type, total, ct),
+                DataStepKinds.SetDefault => await DefaultAsync(session, step, type, total, ct),
+                DataStepKinds.SplitField => await SplitAsync(session, step, type, total, ct),
+                _ => await ScanAsync(session, step, type, total, scan, ct),
+            });
         }
 
         return counted;
@@ -56,10 +83,18 @@ internal static class DataStepCounts
     public static IQueryable<barakoCMS.Models.Content> Matching(IQuerySession session, DataStep step, string type)
     {
         var inType = session.Query<barakoCMS.Models.Content>().Where(c => c.ContentType.ToLower() == type);
+        if (step.Kind is not (DataStepKinds.RenameField or DataStepKinds.SetDefault or DataStepKinds.SplitField or DataStepKinds.Convert))
+        {
+            return inType;
+        }
+
         var lowered = (step.Kind == DataStepKinds.RenameField ? step.From : step.Field)!.ToLowerInvariant();
-        return step.Kind == DataStepKinds.RenameField
-            ? inType.Where(c => c.MatchesSql(HoldsValueSql, lowered))
-            : inType.Where(c => c.MatchesSql(LacksValueSql, lowered));
+        return step.Kind switch
+        {
+            DataStepKinds.SetDefault => inType.Where(c => c.MatchesSql(LacksValueSql, lowered)),
+            DataStepKinds.SplitField => inType.Where(c => c.MatchesSql(HoldsTextSql, lowered)),
+            _ => inType.Where(c => c.MatchesSql(HoldsValueSql, lowered)),
+        };
     }
 
     private static async Task<UpgradeDataStep> RenameAsync(IDocumentSession session, DataStep step, string type, int total, CancellationToken ct)
@@ -93,7 +128,7 @@ internal static class DataStepCounts
         return Of(step, entries, 0, total, summary);
     }
 
-    private static UpgradeDataStep Of(DataStep step, int entries, int skipped, int total, string summary) => new()
+    private static UpgradeDataStep Of(DataStep step, int entries, int skipped, int total, string summary, string? refusal = null) => new()
     {
         Id = step.Id,
         Kind = step.Kind,
@@ -101,6 +136,8 @@ internal static class DataStepCounts
         From = step.From,
         To = step.To,
         Field = step.Field,
+        Fields = step.Fields is null ? null : [.. step.Fields],
+        Refusal = refusal,
         Entries = entries,
         Skipped = skipped,
         Total = total,

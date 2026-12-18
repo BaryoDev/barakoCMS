@@ -60,9 +60,9 @@ internal sealed partial class PackageUpgrade
             return await UpgradeAudit.RefusedAsync(session, tenantSlug, caller, undecided, context, ct);
         }
 
-        if (built.DataSteps is { } counted && DataStepRun.OverCap(counted) is { } over)
+        if (built.DataSteps is { } counted && DataStepPlan.Blockers(counted) is { Count: > 0 } blockers)
         {
-            var tooMany = Answer(to.Identity, 409, Errors($"{over} Nothing was applied."), BlockOf(to, loaded!.Source, built));
+            var tooMany = Answer(to.Identity, 409, Errors([.. blockers.Select(b => $"{b} Nothing was applied.")]), BlockOf(to, loaded!.Source, built));
             return await UpgradeAudit.RefusedAsync(session, tenantSlug, caller, tooMany, context, ct);
         }
 

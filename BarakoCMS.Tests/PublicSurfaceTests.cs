@@ -833,6 +833,80 @@ public class PublicSurfaceTests
             "a kind that holds a service provider can reach the tenant and the senders of the host");
     }
 
+    // Kinds a module adds to the data steps of a solution package (#1204). A module adds a kind through a default member of
+    // IBarakoModule, so a module built before it still compiles and the contract number does not move. A kind is handed the
+    // data of an entry and the step's own values and answers in plain data, which is how it is held to the fields a step names.
+    private static readonly Type[] DataStepSeam =
+    [
+        typeof(barakoCMS.Modules.IModuleDataSteps),
+        typeof(barakoCMS.Modules.IDataStepKind),
+    ];
+
+    [Fact]
+    public void The_data_step_kind_seam_is_two_public_types_of_the_contract_assembly()
+    {
+        DataStepSeam.Should().HaveCount(2);
+
+        foreach (var type in DataStepSeam)
+        {
+            type.Assembly.Should().BeSameAs(Contract, $"{type.Name} is what a module compiles against");
+            type.IsPublic.Should().BeTrue($"{type.Name} is package surface");
+            type.Namespace.Should().Be("barakoCMS.Modules");
+        }
+
+        var kinds = Contract.GetExportedTypes()
+            .Where(t => t.Name.Contains("DataStep", StringComparison.Ordinal))
+            .Select(t => t.FullName!)
+            .ToArray();
+
+        kinds.Should().HaveCount(2, "a third type is a widening of the contract, to be added here on purpose");
+        kinds.Should().BeEquivalentTo(DataStepSeam.Select(t => t.FullName!).ToArray());
+    }
+
+    [Fact]
+    public void The_data_step_kind_seam_has_exactly_the_shape_it_shipped_with()
+    {
+        var shape = DataStepSeam.SelectMany(Shape).ToArray();
+
+        shape.Should().Contain("interface IModuleDataSteps");
+        shape.Should().Contain("IModuleDataSteps.AddKind(String key, IDataStepKind kind): Void");
+        shape.Should().Contain("interface IDataStepKind");
+        shape.Should().Contain("IDataStepKind.Validate(IReadOnlyList<String> fields, JsonElement with): IReadOnlyList<String>");
+        shape.Should().Contain(
+            "IDataStepKind.Rewrite(IReadOnlyDictionary<String, Object> entry, IReadOnlyList<String> fields, JsonElement with): IReadOnlyDictionary<String, Object>");
+        shape.Where(l => l.StartsWith("IModuleDataSteps.", StringComparison.Ordinal)).Should().HaveCount(1, "the interface has the one method");
+        shape.Where(l => l.StartsWith("IDataStepKind.", StringComparison.Ordinal)).Should().HaveCount(2, "and this one two");
+    }
+
+    [Fact]
+    public void The_data_step_kind_member_of_IBarakoModule_has_a_default_implementation_and_the_contract_stays_at_2()
+    {
+        var method = typeof(barakoCMS.Modules.IBarakoModule).GetMethod("ConfigureDataSteps");
+
+        method.Should().NotBeNull("it is a member of the module contract");
+        method!.IsAbstract.Should().BeFalse("it has a default, so a module built before it still compiles");
+        method.GetParameters().Select(p => p.ParameterType).Should().Equal(typeof(barakoCMS.Modules.IModuleDataSteps));
+        barakoCMS.Modules.ModuleContract.Version.Should().Be(2, "adding a member with a default does not move the number");
+    }
+
+    [Fact]
+    public void The_data_step_kind_seam_names_no_type_of_the_host_and_no_system_type_that_reaches_out()
+    {
+        var named = DataStepSeam.SelectMany(Named).Distinct().ToArray();
+
+        named.Should().NotBeEmpty("the seam has parameters, so an empty scan is a broken scan");
+        named.Should().Contain(typeof(System.Text.Json.JsonElement), "the step's values are JSON, so the scan reached them");
+
+        var allowed = new[] { Contract, typeof(System.Text.Json.JsonElement).Assembly };
+        named.Where(t => !allowed.Contains(t.Assembly) && t.Assembly != typeof(object).Assembly).Select(t => t.FullName).Should().BeEmpty(
+            "a kind must not compile against Marten, ASP.NET or the dependency injection container through the seam");
+        named.Where(t => t.Assembly == typeof(object).Assembly).Select(t => t.Namespace).Distinct().Should().BeSubsetOf(
+            ["System", "System.Collections.Generic"],
+            "a type of System.IO, System.Net, System.Threading or System.Reflection is a way out of the upgrade's transaction");
+        named.Should().NotContain(t => t == typeof(IServiceProvider) || t == typeof(Type) || t == typeof(Delegate) || t == typeof(Environment),
+            "a kind that holds a service provider can reach the tenant");
+    }
+
     private static readonly string[] MessagingFrameworks =
     [
         "Wolverine", "MassTransit", "NServiceBus", "Rebus", "Brighter", "Hangfire", "Quartz", "Temporalio",

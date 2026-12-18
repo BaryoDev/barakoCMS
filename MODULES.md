@@ -979,6 +979,86 @@ A case then writes `"when": { "event": "Shop.closeDay", "day": "2026-12-01" }` a
 A host older than this never calls `ConfigureConfigTests`, and a module built before it compiles without it (a default
 member, so `ModuleContract.Version` stays 2). The new types are in `BarakoCMS.Abstractions`.
 
+#### Data step kinds
+
+A module adds a kind of data step to solution packages (see [docs/solution-packages.md](docs/solution-packages.md)), for a
+change to the entries of a tenant that core's own kinds (`renameField`, `setDefault`, `splitField`, `convert`) do not
+make. A package that names the kind in its `dataSteps` runs it when a tenant upgrades to that version.
+
+```csharp
+public void ConfigureDataSteps(IModuleDataSteps steps)
+{
+    steps.AddKind("Shop.normalizePhone", new NormalizePhone());
+}
+
+internal sealed class NormalizePhone : IDataStepKind
+{
+    public IReadOnlyList<string> Validate(IReadOnlyList<string> fields, JsonElement with) =>
+        with.TryGetProperty("digits", out var n) && n.TryGetInt32(out _) ? [] : ["digits is required, and is a number."];
+
+    public IReadOnlyDictionary<string, object>? Rewrite(IReadOnlyDictionary<string, object> entry, IReadOnlyList<string> fields, JsonElement with)
+    {
+        var digits = with.GetProperty("digits").GetInt32();
+        var answer = new Dictionary<string, object>();
+        foreach (var field in fields)
+        {
+            var text = entry.FirstOrDefault(e => string.Equals(e.Key, field, StringComparison.OrdinalIgnoreCase)).Value switch
+            {
+                string s => s,
+                JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(),
+                _ => null,
+            };
+            var kept = text is null ? null : new string([.. text.Where(char.IsAsciiDigit).Take(digits)]);
+            if (kept is not null && kept != text)
+            {
+                answer[field] = kept;
+            }
+        }
+
+        return answer.Count == 0 ? null : answer;
+    }
+}
+```
+
+A package then writes `{ "id": "phone-digits", "kind": "Shop.normalizePhone", "type": "customer", "fields": ["Phone"], "with": { "digits": 10 } }`.
+
+- **Names.** A key starts with the module's `Name` and a dot, has a name after the dot, and is at most 128 characters with
+  no control character. It may not be one core has (`renameField`, `setDefault`, `splitField`, `convert`) or one a module
+  added before. Any of these stops the host at startup with an error that names the module and the key. A package that
+  names a kind no module on the server added is refused with a 400 that names the step and the kind.
+- **What a step has.** `fields` is 1 to 10 names of single value Public fields of the type (the plan counts what the step would change, so a
+  field that is Hidden or sensitive in the file, the installed file or the tenant's type is refused), none a token, a computed field or a
+  rollup, none named by a rule, a header or a rollup, and `with` is an optional JSON object of at most 4000 characters once written as compact JSON.
+  Core checks all of that itself, as it does for a rename.
+- **Validate.** Called when the file is planned or installed, with no tenant, no network and no clock. Return one sentence
+  for each problem (at most 5 are kept, each cut to 300 characters and cleaned of credentials). The sentence comes back with
+  the step id in front of it.
+- **Rewrite.** Called for each entry of the step's type, first to count what the step would change and then inside the
+  upgrade's transaction to change it. It gets a copy of the entry's values of the fields the step names and no others (a text may be a `string` or a `JsonElement`),
+  the names of the fields as the type spells them, and `with`. It answers the values to set, or `null` when the entry
+  needs nothing. Core writes a value only for a field the step names, and only a string, a number or a boolean that the
+  field's type accepts, in 1000 characters at most (a choice takes one of its options). Anything else fails the
+  upgrade with a sentence that names the step and holds no value. The same instance serves every upgrade of every tenant,
+  possibly at once, so keep no state in it. `Rewrite` is called again for an entry it already rewrote (a plan counts, a
+  retry runs again), so answer `null` for data that is already in its final shape: running the step over what it wrote
+  finds nothing to change.
+- **Counts and bounds.** A step is counted in the plan by running `Rewrite` over the entries of the type, and counted
+  again in the install's transaction under the type's locks. Counts that are not the plan's answer 409 and say to plan
+  again, as for any step. The steps of one upgrade read at most 5000 entries between them and run for at most 30 seconds,
+  checked between entries, so a kind does no input or output and does not wait: core cannot stop a call that does not
+  return, and it holds the type's lock while it runs. A step that names a field an earlier step of the same type names is
+  refused.
+- **When a kind fails.** An exception from `Validate` or `Rewrite` fails the plan or the upgrade with a sentence core wrote
+  ("the module's code ended with an error, and its text is not shown"). The exception's text is not in the answer, the audit
+  entry or the log, and the log line names the exception type and the kind only. The upgrade is rolled back whole: the
+  configuration, the entries other steps wrote, the record and the audit entry.
+- **No services.** A kind is an instance the module makes. It is handed no session, store, tenant or service provider, so
+  it cannot read or write anything but the entry it is given.
+
+A host older than this never calls `ConfigureDataSteps`, and a module built before it compiles without it (a default
+member, so `ModuleContract.Version` stays 2). The new types, `IModuleDataSteps` and `IDataStepKind`, are in
+`BarakoCMS.Abstractions`.
+
 #### Sensitive actions
 
 Mark an endpoint that should need a fresh authenticator code, such as voiding a receipt:

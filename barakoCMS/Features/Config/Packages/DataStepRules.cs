@@ -24,7 +24,7 @@ namespace barakoCMS.Features.Config.Packages;
 /// caller's right to read the tenant's content types is checked after the file is.
 /// </para>
 /// </remarks>
-internal static class DataStepRules
+internal static partial class DataStepRules
 {
     private const string TypesSection = "contentTypes";
     private const string InFile = "in this file";
@@ -38,24 +38,25 @@ internal static class DataStepRules
 
     /// <summary>What is wrong with the steps, reading the tenant's other content types too, for a rollup that reads a field.</summary>
     public static async Task<List<string>> CheckAsync(
-        IReadOnlyList<DataStep> steps, ParsedConfig parsed, IDocumentSession session, CancellationToken ct)
+        IReadOnlyList<DataStep> steps, ParsedConfig parsed, IDocumentSession session, CancellationToken ct, ModuleDataStepKinds? kinds = null)
     {
         if (steps.Count == 0)
         {
             return [];
         }
 
-        return Check(steps, parsed, await session.Query<ContentTypeDefinition>().ToListAsync(ct));
+        return Check(steps, parsed, await session.Query<ContentTypeDefinition>().ToListAsync(ct), kinds);
     }
 
-    public static List<string> Check(IReadOnlyList<DataStep> steps, ParsedConfig parsed, IReadOnlyList<ContentTypeDefinition>? stored = null)
+    public static List<string> Check(
+        IReadOnlyList<DataStep> steps, ParsedConfig parsed, IReadOnlyList<ContentTypeDefinition>? stored = null, ModuleDataStepKinds? kinds = null)
     {
         if (steps.Count == 0)
         {
             return [];
         }
 
-        var errors = new List<string>();
+        var errors = new List<string>(OrderErrors(steps));
         var types = TypesOf(parsed);
         var all = types.Where(t => t.Value is not null).Select(t => new Declared(t.Key, t.Value!))
             .Concat((stored ?? []).Where(s => !types.ContainsKey(ContentTypeName.Normalize(s.Name))).Select(s => new Declared(null, s)))
@@ -73,7 +74,7 @@ internal static class DataStepRules
             }
             else
             {
-                errors.AddRange(Guarded(step, () => step.Kind == DataStepKinds.RenameField ? RenameErrors(step, type, all) : DefaultErrors(step, type, all)));
+                errors.AddRange(Guarded(step, () => ErrorsOf(step, type, all, InFile, kinds)));
             }
         }
 
@@ -95,7 +96,7 @@ internal static class DataStepRules
             var type = all.FirstOrDefault(d => ContentTypeName.Normalize(d.Type.Name) == ContentTypeName.Normalize(step.Type))?.Type;
             errors.AddRange(type is null
                 ? [$"Data step '{step.Id}': the content type '{step.Type}' is not there to write entries of."]
-                : Guarded(step, () => step.Kind == DataStepKinds.RenameField ? RenameErrors(step, type, all, Live) : DefaultErrors(step, type, all, Live)));
+                : Guarded(step, () => ErrorsOf(step, type, all, Live, null)));
         }
 
         return errors;
@@ -137,6 +138,7 @@ internal static class DataStepRules
             }
         }
 
+        errors.AddRange(KindsAgainstInstalled(listed, types, target));
         return errors;
     }
 
@@ -232,6 +234,12 @@ internal static class DataStepRules
         field.Sensitivity == SensitivityLevel.Public
             ? []
             : [$"Data step '{step.Id}': '{field.Name}' is {field.Sensitivity} {where}. Its values would sit under a name the type does not declare, where reads do not mask them, so only a Public field is renamed."];
+
+    /// <summary>A split moves text between Public fields only: the one it leaves, whose values reads would no longer mask, and the two it fills.</summary>
+    internal static List<string> SplitPublicErrors(DataStep step, FieldDefinition field, string where, bool source) =>
+        field.Sensitivity == SensitivityLevel.Public
+            ? []
+            : [$"Data step '{step.Id}': '{field.Name}' is {field.Sensitivity} {where}. {(source ? "A split moves the text of its source into other fields, where reads do not mask it, so only a Public field is split." : "A split writes the text it moves into its targets, so only a Public field is a target.")}"];
 
     /// <summary>What the type's rules, the lines of a header and the rollups over the type say about a field name.</summary>
     private static List<string> NamedErrors(DataStep step, string field, ContentTypeDefinition type, List<Declared> all)

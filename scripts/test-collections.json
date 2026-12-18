@@ -102,6 +102,13 @@
         "Features/Connectors/ConnectorOAuthTests.cs",
         "Features/Connectors/RequestOutputsActionTests.cs"
       ]
+    },
+    {
+      "reason": "set the data step run's static test hooks, which every upgrade on the process reads",
+      "files": [
+        "Features/Config/Packages/PackageDataStepKindsRunTests.cs",
+        "Features/Config/Packages/PackageDataStepRunTests.cs"
+      ]
     }
   ]
 }

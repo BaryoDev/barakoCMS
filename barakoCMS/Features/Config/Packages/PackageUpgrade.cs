@@ -34,7 +34,9 @@ internal sealed partial class PackageUpgrade(
     IContentBatchRunner runner,
     ICallerCapabilities capabilities,
     IDocumentSession session,
-    RequiredTests required)
+    RequiredTests required,
+    ModuleDataStepKinds? kinds = null,
+    Microsoft.Extensions.Logging.ILogger<PackageUpgrade>? logger = null)
 {
     /// <summary>The most notes an answer holds. Anything past it is counted in one last line.</summary>
     public const int MaxNotes = 50;
@@ -56,7 +58,7 @@ internal sealed partial class PackageUpgrade(
                 return Answer(to.Identity, 400, new ConfigPlanResponse { Errors = [NoBaselineForResolutions] }, null);
             }
 
-            if (DataStepPlan.ErrorsWithoutBaseline(to.Manifest, to.Parsed) is { Count: > 0 } stepErrors)
+            if (DataStepPlan.ErrorsWithoutBaseline(to.Manifest, to.Parsed, kinds) is { Count: > 0 } stepErrors)
             {
                 return Answer(to.Identity, 400, new ConfigPlanResponse { Errors = stepErrors }, null);
             }
@@ -155,7 +157,7 @@ internal sealed partial class PackageUpgrade(
         }
 
         notes.AddRange(Notes(to, installed, run.Response, described));
-        var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct);
+        var steps = to.Manifest.DataSteps.Count == 0 ? null : await DataStepCounts.CountAsync(session, listing.Listed, ct, kinds, await DataStepPlan.DefinitionsAsync(session, listing.Listed, effective, ct), logger);
         notes.AddRange(DataStepPlan.CapNotes(steps));
         notes.AddRange(await LiveStepNotesAsync(listing.Listed, effective, caller, ct));
         return new Built(null, effective, described, run.Response, notes, kept, steps, listing.Errors.Count == 0 ? listing.Listed : []);
@@ -268,7 +270,7 @@ internal sealed partial class PackageUpgrade(
     private async Task<DataStepListing> ListingAsync(
         UpgradeTarget to, PackageManifest installed, ParsedConfig installedParsed, bool upgrade, ConfigCaller caller, CancellationToken ct)
     {
-        var listing = DataStepPlan.Listing(to, installed, installedParsed, upgrade);
+        var listing = DataStepPlan.Listing(to, installed, installedParsed, upgrade, kinds);
         return listing.Errors.Count == 0 && listing.Listed.Count > 0
             ? listing with { Errors = await StepErrorsAsync(listing.Listed, to.Parsed, caller, ct) }
             : listing;
@@ -276,7 +278,7 @@ internal sealed partial class PackageUpgrade(
 
     /// <summary>What the tenant's own content types add to the errors of steps whose file checks passed. Nothing for a caller who may not read them.</summary>
     public async Task<List<string>> StepErrorsAsync(IReadOnlyList<DataStep> steps, ParsedConfig parsed, ConfigCaller caller, CancellationToken ct) =>
-        await MayReadTypesAsync(caller, ct) ? await DataStepRules.CheckAsync(steps, parsed, session, ct) : [];
+        await MayReadTypesAsync(caller, ct) ? await DataStepRules.CheckAsync(steps, parsed, session, ct, kinds) : [];
 
     private async Task<bool> MayReadTypesAsync(ConfigCaller caller, CancellationToken ct)
     {
