@@ -40,8 +40,9 @@ internal sealed partial class TenantImportRunner
                 }
             }
 
-            // Entries of an archive that lists no StoredFile source are named by no row either.
-            if (run.FilesImportable && j.Sources.All(s => run.Resolved[s.Name].Source.Name != CoreTenantImportPolicies.StoredFileSource))
+            // Entries of an archive whose manifest lists no StoredFile source are named by no row either. A job that was planned to skip
+            // the files (the manifest lists them) does not read the entries and counts nothing.
+            if (run.FilesImportable && run.Manifest!.Sources.All(s => s.Name != CoreTenantImportPolicies.StoredFileSource))
             {
                 TenantImportFiles.CountUnreferenced(j.Warnings, run.FileEntries.Count, 0);
             }

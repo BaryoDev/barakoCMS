@@ -735,7 +735,8 @@ public class TenantImportFileTests : IAsyncLifetime
         (await read.Query<ContentDoc>().CountAsync(Ct)).Should().Be(2);
         (await read.Query<UrlRedirect>().CountAsync(Ct)).Should().Be(2);
         await using var shared = Store.QuerySession();
-        (await shared.Query<Membership>().CountAsync(m => m.TenantSlug == s.Handle, Ct)).Should().Be(1);
+        (await shared.Query<Membership>().Where(m => m.TenantSlug == s.Handle).Select(m => m.UserId).ToListAsync(Ct))
+            .Should().BeEquivalentTo([member, s.UserId], "the member of the archive, and the requester the import makes an admin of the handle");
         job.Warnings.Keys.Where(k => k.StartsWith("files", StringComparison.Ordinal)).Should().BeEmpty("no files were listed, so no file is counted");
     }
 
@@ -826,7 +827,17 @@ public class TenantImportFileTests : IAsyncLifetime
 
         job.State.Should().Be(TenantImportState.Failed);
         job.Message.Should().Be(Fixed(TenantImportMessages.DuplicateRow));
-        (await RecordsAsync(s.Handle)).Should().BeEmpty("the chunk never committed a file");
+        (await RecordsAsync(s.Handle)).Should().ContainSingle().Which.Id.Should().Be(one.Id, "the store committed the first line's file on its own session before the second line stopped the job");
+        (await BlobsAsync(s.Handle)).Should().ContainSingle();
+        await using (var shared = Store.QuerySession())
+        {
+            (await shared.Query<Tenant>().FirstAsync(t => t.Slug == s.Handle, Ct)).Status.Should().Be(TenantStatus.Suspended);
+        }
+
+        var eraser = ActivatorUtilities.CreateInstance<TenantEraser>(Host.Services);
+        (await EraseAsync(eraser, s.Handle)).Kind.Should().Be(TenantEraseKind.Erased);
+        (await RecordsAsync(s.Handle)).Should().BeEmpty("the erase of the suspended handle removes it");
+        (await BlobsAsync(s.Handle)).Should().BeEmpty();
     }
 
     [Fact]

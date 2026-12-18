@@ -617,7 +617,8 @@ What a line does, by the rules in `TenantImportFiles`:
 - A store that says it imports and then refuses the call (`NotSupportedException`) does not fail the job: the file is skipped and
   counted under `filesCannotImport`.
 - An id that already exists in the handle and is not this import's stops the job with the sentence for a repeated id. A second
-  line for one id inside one chunk stops it the same way. A second line for an id that an earlier chunk wrote is not a stop: the file
+  line for one id inside one chunk stops it the same way, after the file of the first line is stored (the store commits each file on its own
+  session), and the erase of the suspended handle removes it. A second line for an id that an earlier chunk wrote is not a stop: the file
   store answers that it is already stored, the first line wins, and `filesUnreferenced` counts one entry too few for each repeat.
 
 The file store commits each file on a session of its own: the record first, then the bytes. A chunk of files ends at
