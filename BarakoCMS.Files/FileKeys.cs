@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace BarakoCMS.Files;
 
 /// <summary>
@@ -44,6 +47,18 @@ public static class FileKeys
     /// </summary>
     internal static string ForUpload(bool isPublic, string extension) =>
         $"{Prefix(isPublic)}{Guid.NewGuid():N}{extension}";
+
+    /// <summary>
+    /// The key for a file of a tenant archive. The name is a hash of the tenant's handle and the
+    /// file's id, so a rerun lands on the same key and no part of it comes from the archive but the
+    /// visibility flag. The handle is in the hash because the id is the archive's, and two tenants
+    /// on one bucket can import the same archive.
+    /// </summary>
+    internal static string ForImport(bool isPublic, string extension, string handle, Guid id)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{handle}\n{id:D}"));
+        return $"{Prefix(isPublic)}{Convert.ToHexStringLower(hash.AsSpan(0, 16))}{extension}";
+    }
 
     /// <summary>The key for a resize of <paramref name="original"/>.</summary>
     /// <remarks>

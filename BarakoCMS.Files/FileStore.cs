@@ -35,7 +35,7 @@ namespace BarakoCMS.Files;
 /// the scope's tenant, so an id of another tenant loads nothing. A cached resize is absent here for
 /// the reason both download routes refuse one: it has no access rules of its own.
 /// </remarks>
-internal sealed class FileStore(
+internal sealed partial class FileStore(
     IDocumentSession session,
     BarakoCMS.Files.Storage.FileStorageResolver storage,
     IFileScanner scanner,
@@ -273,7 +273,7 @@ internal sealed class FileStore(
             return null;
         }
 
-        await RecordRefusalAsync(fileName, contentType, size, file, scan, cancellationToken);
+        await RecordRefusalAsync(fileName, contentType, size, file.Owner, file.SuppliedBy, scan, cancellationToken);
 
         // An unreachable scanner is not evidence that a file is safe, so it is refused as an
         // infected one is. Only the scanner's silence can change on a later attempt.
@@ -431,7 +431,7 @@ internal sealed class FileStore(
     /// on its own: the session held nothing when the save started.
     /// </remarks>
     private async Task RecordRefusalAsync(
-        string fileName, string contentType, long size, FileToStore file, ScanResult scan, CancellationToken ct)
+        string fileName, string contentType, long size, Guid owner, Guid? suppliedBy, ScanResult scan, CancellationToken ct)
     {
         var metadata = new Dictionary<string, object>
         {
@@ -441,16 +441,16 @@ internal sealed class FileStore(
             ["reason"] = scan.Signature ?? scan.Error ?? "unknown",
         };
 
-        if (file.Owner != Guid.Empty)
+        if (owner != Guid.Empty)
         {
-            metadata["owner"] = file.Owner.ToString();
+            metadata["owner"] = owner.ToString();
         }
 
         await barakoCMS.Infrastructure.Audit.AuditLog.RecordAsync(
             session,
             tenant.Slug,
             scan.Verdict == ScanVerdict.Infected ? "file.refused.infected" : "file.refused.unscanned",
-            file.SuppliedBy,
+            suppliedBy,
             actorUsername: null,
             targetType: "file",
             targetId: fileName,
