@@ -30,9 +30,9 @@
       },
       "Marten": {
         "type": "Direct",
-        "requested": "[9.64.1, )",
-        "resolved": "9.64.1",
-        "contentHash": "zY+JK6QYFLkKaVeAghY6l6MlXEfMbRxtiildEZtvAysFYMeBvfXhoFVkP9yfdQf002QM1cj4tsZa0C901uLLVA==",
+        "requested": "[9.64.2, )",
+        "resolved": "9.64.2",
+        "contentHash": "J3GyNj16KpkaS75okGpgX0Bt9ZJ0mu58qoQUTMLXEwWKr2jtTa7UjLboqk0t3B+rHGXjavGpx0tTiqiDdimQLQ==",
         "dependencies": {
           "JasperFx": "2.102.0",
           "JasperFx.Events": "2.102.0",
