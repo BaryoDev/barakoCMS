@@ -80,7 +80,7 @@ internal static class HealthForm
         .. SectionRoll.Each("remarks", "Nothing was remarked for these learners."),
         new("summary", NoTables),
         new("trackStrand", "The track and strand are not kept here."),
-        new("assessedOn", days == 0 ? "Nobody in the section has been measured." : "The learners were measured on more than one day. Ask for one with 'asOf'."),
+        new("assessedOn", days == 0 ? "Nobody in the section has been measured." : "The learners were measured on more than one day. Choose the day the form is about."),
         new("assessedBy", "Who measured the learners is not kept here."),
         new("certifiedBy", "The blank does not say who certifies it."),
         new("reviewedBy", "The blank does not say who reviews it."),

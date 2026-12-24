@@ -14,7 +14,7 @@ We have settled none of these for you. Until each has a name and a date next to 
 - [ ] A lawyer of the school has read what the law says about keeping data of minors, and what the parents must be told or asked.
 - [ ] Everybody who will use it has one role, and the school head has agreed to the list.
 - [ ] The computer is in a locked room, its disk is encrypted, and it has a password of its own.
-- [ ] A backup was made, and it was opened again on another computer. The steps are at the end.
+- [ ] A backup was made, and it was put back on another computer. The steps are at the end.
 - [ ] The school knows where the backups are kept and who can open them. A backup holds everything about every child.
 - [ ] If more than one computer will use it, each of them opens it with HTTPS and without a warning. See the next lines.
 
@@ -26,7 +26,8 @@ computers do it, and try it with made-up learners first. Never open it to the in
 ## Have this ready
 
 - The computer, with the system started. The commands are in [the README](../README.md), under "Run it on one computer".
-  Set `SAMPLE_SCHOOLS` to `false` first, or the made-up schools are put in too.
+  Before you start it, make a file named `.env` in the `run` folder with the line `SAMPLE_SCHOOLS=false`, or the made-up
+  schools are put in too. In Notepad choose "All files" when you save it, or it becomes `.env.txt`.
 - The password of `admin`, from `docker compose run --rm passwords`. Write it down and lock it away.
 - One section, its adviser, and the subjects with their teachers.
 - The first and last day of the school year and of each term, and how many class days each term has.
@@ -106,7 +107,8 @@ The cashier charges the fees.
 
 6. Open **Charge fees**. Choose the grade level, the date and the payment plan.
 7. Press **Show what will be charged**. Nothing is charged yet.
-8. Look at the amounts, and press **Charge** below the list.
+8. Look at the amounts, and press **Charge** below the list. A large grade level takes a minute or two. Keep the page open until it says how many are charged.
+   If it was closed anyway, do steps 6 and 7 again. Whoever is not in the list is charged already, and nobody is charged twice for the same fee.
 
 The registrar enrols.
 
@@ -137,7 +139,7 @@ The cashier, for each payment:
 3. Type the scores below it. Leave a box empty when there is no score yet. An empty box is not a zero.
 4. Press **Save**.
 5. Open **Term grades** and read what stands there under **Please check** and at each learner.
-6. The cashier compares the day's total with the receipts.
+6. The cashier compares the day's total with the receipts, and looks at **Balances** for what families still have to pay.
 7. Somebody makes a backup, on the same day each week.
 8. Everybody writes down what was different. See "Compare it with your own records".
 
@@ -198,10 +200,10 @@ Nothing is erased. What was wrong stays on record, and the right entry stands ne
 Do this each week, and once more after the term is locked.
 
 - **Grades.** Take five learners: the highest, the lowest, one in the middle, one with a missing score and one who came late. Work out their grade the way you always do. Compare each step under **How it was worked out**, not only the grade.
-- **Balances.** Take the same five in **Payments**. Compare what the family owes, to the centavo, with your ledger on the same day. **Show it up to** gives an earlier day.
+- **Balances.** Take the same five in **Payments**. Compare what the family owes, to the centavo, with your ledger on the same day. **Show it up to** gives an earlier day. The total of the section is in **Balances**.
 - **Money of the day.** The payments posted must be the total of the receipts.
 - **Attendance.** Compare the days absent and late of each learner for one month.
-- **Forms.** Under **Official forms**, choose a form and the empty blank from DepEd, press **Check it**, and then **Fill and download**. Compare it box by box with the one you made yourself. SF5 and SF10 have no grades yet. The page also lists the forms it cannot fill.
+- **Forms.** Under **Official forms**, choose a form and the empty blank from DepEd, press **Check it**, and then **Fill and download**. Compare it box by box with the one you made yourself. SF5, SF6 and SF10 show grades only for locked terms. The sheets under **Our own sheets, not official forms** need no file from DepEd. Compare them too, and ask your division office before you hand one in.
 - **Vouchers.** When your school bills one, open **Vouchers** and **Check**. Compare what it finds with your billing list. Without billing lines it says **Nothing to check yet**, and that is no clean result.
 
 ### Write a difference down without a child in it
@@ -223,19 +225,32 @@ differ and nobody finds out why, or when the privacy officer says so.
 
 ## Back up, and try the backup
 
-Do this each week and before every update. The commands are in [the README](../README.md), under "Backing up and restoring".
+Do this each week and before every update. Type the commands in a terminal, in the `run` folder. People can go on working.
 
-1. Make the copy. It is one file, `school.dump`.
-2. Put it on an encrypted disk that is not kept next to the computer. It is not encrypted by itself.
-3. See whether it opens, with the seven commands in the README that count the records. The two numbers must be the same when nobody worked in between.
-4. Delete `school.dump` from the computer.
+1. Type `docker compose run --rm backup`. It says **Made backups/** and a name such as `school-2027-06-14-170000.tar`, and how many records are in it.
+2. Copy that file from `run/backups` to a disk that is encrypted, and lock the disk away from the computer.
+   The file is not encrypted by itself. It holds every record of every child and the passwords of the system.
+3. Delete older files from `run/backups` once they are on the disk.
 
-Before the first real learner goes in, and once each term, try it on another computer.
+Nobody gets a message when a week is forgotten, so give this to one person by name.
 
-1. Start the system there, with the same version and `SAMPLE_SCHOOLS` set to `false`.
-2. Put the copy back with the commands in the README.
-3. Sign in there as `admin`, with the password of the first computer. The new one that is shown there does not work after this.
-4. Compare the number of learners enrolled, and the balance of one learner, with the first computer.
-5. Remove it all from the second computer with `docker compose down --volumes`, and delete the file. Never type this on the first computer. It deletes the school.
+### On a new computer
+
+This is what to do when the first computer is broken or stolen. Try it before the first real learner goes in, and once each term.
+
+1. Install Docker on the new computer. Copy the whole project folder there, in the same version or a newer one.
+2. Make the `.env` file in the `run` folder again, with `SAMPLE_SCHOOLS=false`. It is not in the backup.
+3. Put the backup file in `run/backups` there.
+4. In the `run` folder type `docker compose run --rm restore` and, after a space, the name of your file.
+5. Read what it says. **Restored** and "every table has as many rows as when it was made" is good. "Nothing was changed" means that it stopped, and why.
+   Do not delete the backup then. Unless it says **damaged**, the file is good and something else is wrong, such as a full disk. After a power cut type the same again.
+6. Type `docker compose up --build --detach --wait`. The first time takes several minutes.
+7. Open the page and sign in as yourself. Everybody keeps their own password, and `admin` has the one of the old computer. `docker compose run --rm passwords` shows it, unless somebody changed it on the page.
+8. Compare the number of learners enrolled, and the balance of one learner, with what you know.
+
+If other computers use the system too, do "More than one computer" in the README again. They need the certificate of the new computer.
+
+After a try, remove it all from the second computer with `docker compose down --volumes`, and delete the backup file there. Never type
+this on the computer the school works on. It deletes the school.
 
 Write down the day you tried it and who did it. A backup that nobody opened is only a hope.

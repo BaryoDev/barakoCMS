@@ -20,6 +20,10 @@ https://{$SCHOOL_ADDRESS} {
 	@outside not remote_ip private_ranges
 	abort @outside
 
+	# The description of everything the server can do is for this computer only.
+	@description path /swagger /swagger/*
+	respond @description 404
+
 	# Caddy writes the address it saw into X-Forwarded-For and drops what the computer wrote there.
 	reverse_proxy school:8080
 

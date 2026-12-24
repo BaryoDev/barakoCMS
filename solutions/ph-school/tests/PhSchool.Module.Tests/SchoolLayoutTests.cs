@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,22 @@ namespace PhSchool.Module.Tests;
 public class SchoolLayoutTests(SchoolHost host)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_sheet_of_our_own_is_asked_for_without_a_file_and_without_saying_what_kind_of_file_it_would_be()
+    {
+        var school = await OpenAsync(host);
+        foreach (var action in new[] { "check", "fill" })
+        {
+            var at = $"/api/schools/forms/{{0}}/{action}?sectionId={school.Section}&month=2027-07";
+            await ShouldBeAsync(await school.Registrar.PostAsync(string.Format(null, at, "sf1-school"), null, Ct), HttpStatusCode.OK, action);
+            await ShouldBeAsync(await school.Registrar.PostAsync(string.Format(null, at, "sf1-school"), new ByteArrayContent([]), Ct), HttpStatusCode.OK, action);
+
+            // The official form still needs its blank, and a file of another kind is still refused.
+            (await ShouldBeAsync(await school.Registrar.PostAsync(string.Format(null, at, "sf5"), null, Ct), HttpStatusCode.UnprocessableEntity)).Should().Contain("not the original file from DepEd");
+            await ShouldBeAsync(await school.Registrar.PostAsJsonAsync(string.Format(null, at, "sf1-school"), new { sectionId = Guid.NewGuid() }, Ct), HttpStatusCode.UnsupportedMediaType);
+        }
+    }
 
     [Fact]
     public async Task SF1_lists_everybody_who_was_registered_with_what_is_on_record()

@@ -205,6 +205,8 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 #term-grades p+p,#term-grades ul+p{margin-top:4px}
 .steps{width:auto;min-width:min(100%,420px);margin-bottom:10px}
 .steps th,.steps td{padding:6px 10px 6px 0;font-size:15px}
+/* On a phone the table scrolls sideways before a word is broken in the middle. */
+.steps th,.stack .steps th[scope=row]{overflow-wrap:normal;word-break:normal;hyphens:none}
 .steps .part th{padding-inline-start:18px;color:var(--soft)}
 .steps .part td{color:var(--soft)}
 .sheet th.item{min-width:92px;color:var(--ink)}
@@ -300,4 +302,21 @@ td>.link{white-space:nowrap}
   .figures dd{font-size:15pt}
 
   .tag,.tag.Error,.tag.Warning,.tag.wait{background:none;color:inherit;border-color:currentColor}
+}
+.folded{display:none}
+.group-of{margin-top:18px}
+.group-of h4{margin:0 0 4px}
+.group-of h4:focus{outline:none}
+.tight th,.tight td{padding-inline:6px}
+.tight td.num{font-size:15px}
+.tight thead .num{min-width:74px}
+@media print{
+  .folded{display:block}
+  #overview{break-inside:avoid}
+  tfoot{display:table-row-group}
+  .tight{font-size:9pt}
+  .tight td,.tight th{padding-block:3pt}
+  .tight thead .num{min-width:0}
+  .tight td.num{font-size:9pt}
+  .tight td.num small{font-size:8pt}
 }

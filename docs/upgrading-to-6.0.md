@@ -8,7 +8,8 @@ start, then use the headings as a checklist.
 
 Upgrade to 6.0 from **5.9.0**, the start CI proves, with the released 5.9.0 image pinned by digest.
 The files under `migrations/6.0.0/` follow it, among them the rollup marks table, the rollup sweep
-state table, an index on `createdAt` for rollup windows, the workflow execution log table, the
+state table, an index on `createdAt` for rollup windows, a column and index for reading an entry by
+its slug, the table of stored totals of public lists, the workflow execution log table, the
 table of each tenant's installed solution package, the table of the file it installed
 ([solution-packages.md](solution-packages.md)) and the table of stored test cases (`tests` in
 [delivering-a-client-project.md](delivering-a-client-project.md)), which are core's, and the Import module's
@@ -464,6 +465,17 @@ none. A build that is interrupted leaves an invalid index and `db-migrate` exits
 when the schema is what 6.0 declares. [deploy-in-production.md](deploy-in-production.md#upgrading) has the
 same steps with the reasons, and [migrations.md](migrations.md) explains the ledger.
 
+`core/6.0.0/content-list-columns` adds the columns and indexes that an entry is read by its slug with
+and a plain public list is read and counted from. It rewrites the content table under an exclusive
+lock, so its time grows with the number of entries and it needs free disk for a second copy of that
+table. It adds the slug key too, so `core/6.0.0/content-slug-key` is recorded as already done, and
+`core/6.0.0/content-list-vacuum` vacuums the table afterwards.
+
+`core/6.0.0/content-list-counts` then counts every published Public and Members entry once into
+`barako_list_counts`, which a plain public list reads its total from, and adds the triggers on the
+content table that keep it. It does not rewrite the table. Run it as the owner of the content table,
+which the app role is. [migrations.md](migrations.md#rolling-back) has the rollbacks.
+
 A new migration does not need a superuser from 6.0. Run ad hoc SQL as the app role, never as the
 owner ([#1449](https://github.com/BaryoDev/barakoCMS/pull/1449)). The hand-run migrations that
 still need one run with `PGOPTIONS='-c search_path=pg_catalog,pg_temp'`; `scripts/upgrade-check.sh
@@ -490,8 +502,13 @@ With 6.0 stopped, run the 6.0.0 rollback files newest first, in the order `--lis
 them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
 where the owner is `core` for core's files and `Import` for the Import module's two files
 ([migrations.md](migrations.md#rolling-back)). The two rollup files, the workflow log file and the two solution package files (the record and the installed file) leave their tables in place,
-since 5.9 never reads them, the index file drops the `createdAt` index, and the Import files drop
-the table of kept sheets and the files in it, and the table of background import jobs. CI proves that 5.9.0
+since 5.9 never reads them, the index file drops the `createdAt` index, the slug key file drops its
+column and index, the list columns file drops
+its four columns and index, the list counts file drops its table and triggers, and the Import files drop
+the table of kept sheets and the files in it, and the table of background import jobs.
+Run `rollback-content-list-counts.sql`, then both `rollback-content-slug-key.sql` and `rollback-content-list-columns.sql`, in that order, before 5.9
+starts, since `content-list-columns.sql` adds the slug key too and one file alone leaves columns behind.
+`core/6.0.0/content-list-vacuum` has no rollback file, and its row is removed too. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
 used, connecting as the database owner on both sides. It does not prove the way back after the app role job has run,
 because the job changes object ownership and the check does not run it. After that job, the sure

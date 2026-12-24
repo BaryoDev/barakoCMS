@@ -52,6 +52,10 @@ public sealed class SpeedTests(SchoolHost host) : IClassFixture<SchoolHost>
         await TimeAsync("attendance screen, one day", () => school.Teacher.GetAsync(
             $"/api/contents?contentType=attendance-day&filter[Section][eq]={section}&filter[Day][eq]=2027-07-01&pageSize=100&sortOrder=asc", Ct));
         await TimeAsync("scores screen, one page", () => school.Teacher.GetAsync($"/api/contents?contentType=score&filter[Class][eq]={taught}&pageSize=100&sortOrder=asc", Ct));
+        await TimeAsync("attendance screen, July page by page", () => EveryPageAsync(school.Teacher, $"contentType=attendance-day&filter[Section][eq]={section}&filter[Day][gte]=2027-07-01&filter[Day][lte]=2027-07-31"));
+        await TimeAsync("attendance screen, July in one answer", () => school.Teacher.GetAsync($"/api/schools/sections/{section}/attendance?from=2027-07-01&to=2027-07-31", Ct));
+        await TimeAsync("class screen, page by page", () => ClassScreenAsync(school, taught));
+        await TimeAsync("class screen in one answer", () => school.Teacher.GetAsync($"/api/schools/classes/{taught}/records?termId={school.Term}", Ct));
         await TimeAsync("grades of a class", () => school.Teacher.GetAsync($"/api/schools/classes/{taught}/grades", Ct));
         await TimeAsync("attendance of a section for a month", () => MonthAsync(school, section));
         await TimeAsync("statement of a learner", () => school.Cashier.GetAsync($"/api/schools/learners/{learner}/statement?schoolYear=2027&asOf=2027-10-01", Ct));
@@ -63,6 +67,31 @@ public sealed class SpeedTests(SchoolHost host) : IClassFixture<SchoolHost>
         TestContext.Current.SendDiagnosticMessage(string.Join('\n', _times.Select(t => $"{t.Seconds.ToString("0.00", CultureInfo.InvariantCulture),7} s  {t.What}")));
         await ExplainAsync(school.Slug, enrolments[0]);
         _times.Single(t => t.What == "save 40 marks in one request").Seconds.Should().BeLessThan(2);
+    }
+
+    /// <summary>What the class screen did before one answer had it all: the items of the term, every score of the class, its excuses and its ratings.</summary>
+    private static async Task<HttpResponseMessage> ClassScreenAsync(TestSchool school, Guid taught)
+    {
+        await Task.WhenAll(new[] { $"score&filter[Class][eq]={taught}", $"score-excuse&filter[Class][eq]={taught}", $"learning-rating&filter[Class][eq]={taught}&filter[Term][eq]={school.Term}", $"year-end-rating&filter[Class][eq]={taught}" }
+            .Select(q => EveryPageAsync(school.Teacher, $"contentType={q}")));
+        return await EveryPageAsync(school.Teacher, $"contentType=class-record-item&filter[Class][eq]={taught}&filter[Term][eq]={school.Term}");
+    }
+
+    /// <summary>The first page, and then six at a time, as the browser asks.</summary>
+    private static async Task<HttpResponseMessage> EveryPageAsync(HttpClient by, string query)
+    {
+        Task<HttpResponseMessage> Page(int page) => by.GetAsync($"/api/contents?{query}&pageSize=100&sortOrder=asc&page={page}", Ct);
+        var first = await Page(1);
+        var pages = (System.Text.Json.JsonDocument.Parse(await ShouldBeAsync(first, HttpStatusCode.OK)).RootElement.GetProperty("totalItems").GetInt32() + 99) / 100;
+        foreach (var six in Enumerable.Range(2, Math.Max(0, pages - 1)).Chunk(6))
+        {
+            foreach (var answer in await Task.WhenAll(six.Select(Page)))
+            {
+                await ShouldBeAsync(answer, HttpStatusCode.OK);
+            }
+        }
+
+        return first;
     }
 
     private static Task<HttpResponseMessage> BatchAsync(HttpClient caller, string type, IEnumerable<object> entries) =>

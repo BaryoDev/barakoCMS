@@ -1,4 +1,5 @@
 using System.Globalization;
+using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
@@ -471,6 +472,26 @@ internal sealed class DeliveryQuery
     /// </remarks>
     public static (string Sql, object[] Parameters) FieldEqualsIgnoreCaseSql(string field, string value)
         => ($"lower({KeyLookup} #>> '{{}}') = lower(?)", [field, value]);
+
+    /// <summary>
+    /// The lookup of an entry by its slug: the case insensitive match above, narrowed by the indexed
+    /// slug key where this database has it. The match still decides what comes back.
+    /// </summary>
+    /// <remarks>
+    /// The key is computed from the field named slug, so a slug field of any other name keeps the
+    /// plain match. The query still has to filter on the content type itself.
+    /// </remarks>
+    public static (string Sql, object[] Parameters) EntryBySlugSql(
+        IQuerySession session, string contentType, string field, string value)
+    {
+        var (sql, parameters) = FieldEqualsIgnoreCaseSql(field, value);
+        if (!System.Text.Ascii.EqualsIgnoreCase(field, "slug") || !SlugKey.IsReady(session.DocumentStore))
+        {
+            return (sql, parameters);
+        }
+
+        return ($"{SlugKey.Condition(session.DocumentStore)} and {sql}", [contentType, value, .. parameters]);
+    }
 
     /// <summary>
     /// Entries whose value in one data field is any of <paramref name="values"/>, compared the way

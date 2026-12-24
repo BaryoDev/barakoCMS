@@ -129,6 +129,8 @@ public class OtherSchoolIdTests(SchoolHost host)
         yield return new(scores, school.Teacher, "enrolment", Scores(id => (school.Class, row, id)), HttpStatusCode.BadRequest);
         yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "class", (by, id) => by.GetAsync($"/api/schools/classes/{id}/grades", Ct));
         yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/classes/{school.Class}/grades?termId={id}", Ct));
+        yield return new("GET /api/schools/classes/{id}/records", school.Principal, "class", (by, id) => by.GetAsync($"/api/schools/classes/{id}/records", Ct));
+        yield return new("GET /api/schools/classes/{id}/records", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/classes/{school.Class}/records?termId={id}", Ct));
         yield return new("GET /api/schools/sections/{id}/grades", school.Principal, "section", (by, id) => by.GetAsync($"/api/schools/sections/{id}/grades", Ct));
         yield return new("GET /api/schools/sections/{id}/grades", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/sections/{school.Section}/grades?termId={id}", Ct));
         yield return new("GET /api/schools/enrolments/{id}/report-card", school.Teacher, "enrolment", (by, id) => by.GetAsync($"/api/schools/enrolments/{id}/report-card?throughTerm=1", Ct));
@@ -183,6 +185,7 @@ public class OtherSchoolIdTests(SchoolHost host)
         uses.Add(new("GET /api/schools/learners/names", school.Principal, "learner", Get("/api/schools/learners/names?ids={0}"), HttpStatusCode.OK));
         uses.Add(new("GET /api/schools/lis/check", school.Registrar, "section", Get("/api/schools/lis/check?sectionId={0}")));
         uses.Add(new("GET /api/schools/sections/{id}/learners", school.Principal, "section", Get("/api/schools/sections/{0}/learners")));
+        uses.Add(new("GET /api/schools/sections/{id}/attendance", school.Principal, "section", Get("/api/schools/sections/{0}/attendance?from=2027-07-01&to=2027-07-31")));
         uses.Add(new("GET /api/schools/learners/{id}/health", school.HealthOfficer, "learner", Get("/api/schools/learners/{0}/health")));
         foreach (var form in OfficialForms.All.Where(f => f.FilledFrom is FormSubject.Section or FormSubject.Learner))
         {

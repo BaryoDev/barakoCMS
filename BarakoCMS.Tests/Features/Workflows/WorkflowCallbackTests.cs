@@ -207,13 +207,18 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         {
             new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
         });
-        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
-        {
-            a.Parameters["OnTimeout"] = onTimeout;
-            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
-        });
+        WorkflowRun run = null!;
+        string id = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+            {
+                a.Parameters["OnTimeout"] = onTimeout;
+                a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+            });
+            await DriveAsync();
+        });
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
@@ -228,9 +233,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     public async Task A_deadline_with_no_onTimeout_fails_the_step_for_good()
     {
         var (type, entry) = await StoreTicketAsync();
-        var (run, _) = await SeedParkedAsync(entry, type, shape: a => a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1));
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            (run, _) = await SeedParkedAsync(entry, type, shape: a => a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1));
+            await DriveAsync();
+        });
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Actions[0].Status.Should().Be(AttemptStatus.Failed);
@@ -452,11 +461,12 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: true, ("plan", "$.plan"));
-        var run = await SeedRequestRunAsync(entry, type, slug, capture: ["plan"]);
+        WorkflowRun run = null!;
         string id = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedRequestRunAsync(entry, type, slug, capture: ["plan"]);
             await DriveAsync();
 
             var parked = await _harness.LoadRunAsync(run.Id);
@@ -494,10 +504,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var calls = 0;
         var (host, slug) = await StoreProviderAsync(
             echo: false, outputs: [], answer: () => ++calls == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedRequestRunAsync(entry, type, slug);
             await DriveAsync();
             await _harness.MakeDueAsync(run.Id);
             await DriveAsync();
@@ -526,10 +537,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: false, outputs: []);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedRequestRunAsync(entry, type, slug);
             var runner = _harness.NewRunnerWith(new() { ["App:BaseUrl"] = "" });
             while (await runner.RunOnceAsync(Ct) && await IsDueAsync(run.Id)) { }
         });
@@ -701,10 +713,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StoreReceiver(echo: false);
-        var run = await SeedWebhookRunAsync(entry, type, url);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedWebhookRunAsync(entry, type, url);
             await DriveAsync();
 
             var parked = await _harness.LoadRunAsync(run.Id);
@@ -740,14 +753,19 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         {
             new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
         });
-        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
-        {
-            a.ActionType = "Webhook";
-            a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback", ["OnTimeout"] = onTimeout };
-            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
-        });
+        WorkflowRun run = null!;
+        string id = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+            {
+                a.ActionType = "Webhook";
+                a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback", ["OnTimeout"] = onTimeout };
+                a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+            });
+            await DriveAsync();
+        });
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
@@ -762,14 +780,18 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     public async Task A_webhook_deadline_with_no_onTimeout_fails_the_step_for_good()
     {
         var (type, entry) = await StoreTicketAsync();
-        var (run, _) = await SeedParkedAsync(entry, type, shape: a =>
-        {
-            a.ActionType = "Webhook";
-            a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback" };
-            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
-        });
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            (run, _) = await SeedParkedAsync(entry, type, shape: a =>
+            {
+                a.ActionType = "Webhook";
+                a.Parameters = new() { ["Url"] = "https://unused.example/hook", ["ResumeOn"] = "callback" };
+                a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+            });
+            await DriveAsync();
+        });
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Actions[0].Status.Should().Be(AttemptStatus.Failed);
@@ -809,12 +831,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StoreReceiver(echo: true);
         var workflow = Guid.NewGuid();
-        var run = await SeedWebhookRunAsync(entry, type, url, workflowId: workflow);
+        WorkflowRun run = null!;
         string id = null!;
         string address = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedWebhookRunAsync(entry, type, url, workflowId: workflow);
             await DriveAsync();
 
             var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
@@ -858,9 +881,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StoreReceiver(echo: false);
-        var run = await SeedWebhookRunAsync(entry, type, url, resume: false);
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedWebhookRunAsync(entry, type, url, resume: false);
+            await DriveAsync();
+        });
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
@@ -894,10 +921,15 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StoreReceiver(echo: false);
-        var run = await SeedWebhookRunAsync(entry, type, url);
-        var erased = await SeedWebhookRunAsync(entry, type, url, shape: r => r.TriggerEvent = WorkflowEvents.Deleted);
+        WorkflowRun run = null!;
+        WorkflowRun erased = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedWebhookRunAsync(entry, type, url);
+            erased = await SeedWebhookRunAsync(entry, type, url, shape: r => r.TriggerEvent = WorkflowEvents.Deleted);
+            await DriveAsync();
+        });
 
         var calls = OAuthProviderStub.CallsTo(host);
         calls.Should().HaveCount(2);
@@ -924,10 +956,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (type, entry) = await StoreTicketAsync();
         var calls = 0;
         var (host, url) = StoreReceiver(echo: false, status: () => ++calls == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK);
-        var run = await SeedWebhookRunAsync(entry, type, url);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedWebhookRunAsync(entry, type, url);
             await DriveAsync();
             await _harness.MakeDueAsync(run.Id);
             await DriveAsync();
@@ -958,9 +991,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (host, url) = StoreReceiver(echo: false);
         var secret = "whsec_cb_" + Guid.NewGuid().ToString("N");
         var protectedSecret = fixture.Services.GetRequiredService<ISecretProtector>().Protect(secret);
-        var run = await SeedWebhookRunAsync(entry, type, url, protectedSecret: protectedSecret);
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedWebhookRunAsync(entry, type, url, protectedSecret: protectedSecret);
+            await DriveAsync();
+        });
 
         var call = OAuthProviderStub.CallsTo(host).Should().ContainSingle().Subject;
         call.Body.Should().Contain("\"callback\":{");
@@ -1160,10 +1197,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false);
-        var run = await SeedPublishRunAsync(entry, type, url);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, url);
             await DriveAsync();
 
             // One read, before any sender has run: the wait and the message were stored together.
@@ -1211,14 +1249,19 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         {
             new { Type = "Email", Parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" } },
         });
-        var (run, id) = await SeedParkedAsync(entry, type, shape: a =>
-        {
-            a.ActionType = "Publish";
-            a.Parameters = new() { ["Url"] = "https://unused.example/in", ["ResumeOn"] = "callback", ["OnTimeout"] = onTimeout };
-            a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
-        });
+        WorkflowRun run = null!;
+        string id = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            (run, id) = await SeedParkedAsync(entry, type, shape: a =>
+            {
+                a.ActionType = "Publish";
+                a.Parameters = new() { ["Url"] = "https://unused.example/in", ["ResumeOn"] = "callback", ["OnTimeout"] = onTimeout };
+                a.Wait!.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+            });
+            await DriveAsync();
+        });
 
         var done = await _harness.LoadRunAsync(run.Id);
         done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
@@ -1238,12 +1281,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false, status: () => answer);
-        var run = await SeedPublishRunAsync(entry, type, url);
+        WorkflowRun run = null!;
         string id = null!;
         string address = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, url);
             await DriveAsync();
 
             var pending = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
@@ -1275,10 +1319,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (type, entry) = await StoreTicketAsync();
         var calls = 0;
         var (host, url) = StorePublishReceiver(echo: false, status: () => ++calls == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK);
-        var run = await SeedPublishRunAsync(entry, type, url);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, url);
             await DriveAsync();
             (await SendDueAsync()).Should().Be(0, "the receiver answered 500");
             (await SendDueAsync(DateTimeOffset.UtcNow.AddMinutes(2))).Should().Be(1);
@@ -1302,10 +1347,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false);
-        var run = await SeedPublishRunAsync(entry, type, url);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, url);
             await DriveAsync();
             (await SendDueAsync()).Should().Be(1);
             (await MessagesOfAsync(run.Id)).Should().ContainSingle().Which.Status.Should().Be(OutboxStatus.Delivered);
@@ -1349,12 +1395,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: true, status: () => HttpStatusCode.BadRequest);
         var workflow = Guid.NewGuid();
-        var run = await SeedPublishRunAsync(entry, type, url, workflowId: workflow);
+        WorkflowRun run = null!;
         string id = null!;
         string address = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, url, workflowId: workflow);
             await DriveAsync();
             await SendDueAsync();
 
@@ -1400,10 +1447,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false);
-        var run = await SeedPublishRunAsync(entry, type, url, resume: false, payload: "{\"name\":\"{{data.Name}}\"}");
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, url, resume: false, payload: "{\"name\":\"{{data.Name}}\"}");
             await DriveAsync();
             await SendDueAsync();
         });
@@ -1430,11 +1478,12 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false);
         var secret = "whsec_cbp_" + Guid.NewGuid().ToString("N");
-        var run = await SeedPublishRunAsync(
-            entry, type, url, protectedSecret: fixture.Services.GetRequiredService<ISecretProtector>().Protect(secret));
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(
+                entry, type, url, protectedSecret: fixture.Services.GetRequiredService<ISecretProtector>().Protect(secret));
             await DriveAsync();
             await SendDueAsync();
         });
@@ -1500,12 +1549,16 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false);
-        var run = await SeedPublishRunAsync(entry, type, url);
+        WorkflowRun run = null!;
         var calls = 0;
         var elsewhere = new SecretProtector(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["Secrets:Key"] = "another-deployments-key-material-0123456789" }).Build());
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedPublishRunAsync(entry, type, url);
+            await DriveAsync();
+        });
         var pending = (await MessagesOfAsync(run.Id)).Should().ContainSingle().Subject;
         var id = ExpectedId(pending);
 
@@ -1676,10 +1729,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StorePublishReceiver(echo: false);
-        var run = await SeedPublishRunAsync(entry, type, Http(url));
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedPublishRunAsync(entry, type, Http(url));
             await DriveAsync();
             await SendDueAsync();
         });
@@ -1698,9 +1752,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, url) = StoreReceiver(echo: false);
-        var run = await SeedWebhookRunAsync(entry, type, Http(url));
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedWebhookRunAsync(entry, type, Http(url));
+            await DriveAsync();
+        });
 
         OAuthProviderStub.CallsTo(host).Should().BeEmpty("no request was made");
         var done = await _harness.LoadRunAsync(run.Id);
@@ -1714,9 +1772,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: false, [], null, plainHttp: true);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedRequestRunAsync(entry, type, slug);
+            await DriveAsync();
+        });
 
         OAuthProviderStub.CallsTo(host).Should().BeEmpty("no request was made");
         var done = await _harness.LoadRunAsync(run.Id);
@@ -2003,19 +2065,24 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: false, outputs: []);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
         string id = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            // Seeded here because the step is due, and the hosted runner claims anything due.
+            run = await SeedRequestRunAsync(entry, type, slug);
             await DriveAsync();
             (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
             id = IdSentTo(host, 0);
+        });
 
-            // A host started after the run was parked: same database, nothing in memory from before.
-            var restarted = fixture.WithWebHostBuilder(_ => { });
-            using var client = restarted.CreateClient();
+        // A host started after the run was parked: same database, nothing in memory from before.
+        var restarted = fixture.WithWebHostBuilder(_ => { });
+        using var client = restarted.CreateClient();
 
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
             using var first = await client.PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
             using var again = await client.PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
             first.StatusCode.Should().Be(HttpStatusCode.OK);
