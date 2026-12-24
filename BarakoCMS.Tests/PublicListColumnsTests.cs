@@ -59,7 +59,7 @@ public class PublicListColumnsTests
     [InlineData(true)]
     public async Task The_whole_answer_is_the_same_with_and_without_the_columns(bool walled)
     {
-        await using var host = await HostAsync(walled);
+        await using var host = await HostAsync(_factory, walled);
         await SeedMixedAsync(host.Store, Home);
         await SeedMixedAsync(host.Store, Other);
         var asks = Asks(host.App);
@@ -89,7 +89,7 @@ public class PublicListColumnsTests
     [Fact]
     public async Task An_entry_with_no_creation_time_keeps_its_place()
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         await SeedTypeAsync(host.Store, Home);
         var entries = Enumerable.Range(0, 5).Select(i => Entry(Type, Day.AddMinutes(i))).ToArray();
         await SaveAsync(host.Store, Home, entries);
@@ -116,7 +116,7 @@ public class PublicListColumnsTests
     [InlineData("?changedSince=2020-01-01T00:00:00Z", false)]
     public async Task Only_a_plain_list_reads_the_columns(string query, bool indexed)
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         await SeedTypeAsync(host.Store, Home);
         await SaveAsync(host.Store, Home, Entry(Type, Day), Entry(Type, Day.AddMinutes(1)));
 
@@ -129,7 +129,7 @@ public class PublicListColumnsTests
     [Fact]
     public async Task A_page_past_the_end_is_one_statement_with_the_columns()
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         await SeedTypeAsync(host.Store, Home);
         await SaveAsync(host.Store, Home, Entry(Type, Day));
 
@@ -141,7 +141,7 @@ public class PublicListColumnsTests
     [Fact]
     public async Task A_change_to_an_entry_shows_on_the_next_read()
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         var first = Entry(Type, Day);
         var second = Entry(Type, Day.AddMinutes(1), ContentStatus.Draft);
         await SaveAsync(host.Store, Home, first, second);
@@ -175,7 +175,7 @@ public class PublicListColumnsTests
     [InlineData(true)]
     public async Task The_list_is_read_through_the_index(bool walled)
     {
-        await using var host = await HostAsync(walled);
+        await using var host = await HostAsync(_factory, walled);
         await SeedTypeAsync(host.Store, Home);
         var filler = Enumerable.Range(0, 3000).Select(i => Entry($"filler{i % 30}", Day.AddSeconds(i)));
         var listed = Enumerable.Range(0, 50).Select(i => Entry(Type, Day.AddSeconds(i)));
@@ -221,7 +221,7 @@ public class PublicListColumnsTests
         }
 
         // The first start recorded every file as done. A database that has not met a file has no row for it.
-        var unmet = "'6.0.0/content-list-columns', '6.0.0/content-list-vacuum'"
+        var unmet = "'6.0.0/content-list-columns', '6.0.0/content-list-counts', '6.0.0/content-list-vacuum'"
             + (change.Contains("slug-key", StringComparison.Ordinal) ? ", '6.0.0/content-slug-key'" : "");
         await database.ExecuteAsync($"delete from public.barako_migrations where owner = 'core' and id in ({unmet})");
         await using (var before = await SlugLookupIndexTests.StartAsync(database.ConnectionString))
@@ -235,6 +235,7 @@ public class PublicListColumnsTests
         (await database.IsTrueAsync(Shape)).Should().BeTrue();
         var ledger = await database.LedgerAsync();
         ledger.Should().Contain("core/6.0.0/content-list-columns applied")
+            .And.Contain("core/6.0.0/content-list-counts applied")
             .And.Contain("core/6.0.0/content-list-vacuum applied");
         // Only here was the row removed, so only here can db-migrate have written it.
         if (change.Contains("slug-key", StringComparison.Ordinal))
@@ -244,6 +245,7 @@ public class PublicListColumnsTests
 
         await using var after = await SlugLookupIndexTests.StartAsync(database.ConnectionString);
         ListColumns.IsReady(after.Services.GetRequiredService<IDocumentStore>()).Should().BeTrue();
+        ListTotals.IsReady(after.Services.GetRequiredService<IDocumentStore>()).Should().BeTrue();
     }
 
     /// <summary>
@@ -253,7 +255,7 @@ public class PublicListColumnsTests
     [Fact]
     public async Task An_id_two_tenants_share_is_listed_once_by_each()
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         var id = Guid.NewGuid();
         foreach (var tenant in new[] { Home, Other })
         {
@@ -281,7 +283,7 @@ public class PublicListColumnsTests
     [Fact]
     public async Task The_page_keeps_its_order_when_the_join_does_not()
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         await SeedTypeAsync(host.Store, Home);
         var entries = Enumerable.Range(0, 2000).Select(i => Entry(Type, Day.AddMinutes(i))).ToArray();
         await SaveAsync(host.Store, Home, entries);
@@ -307,7 +309,7 @@ public class PublicListColumnsTests
     [InlineData("function")]
     public async Task The_start_check_refuses_a_shape_it_cannot_use(string broken)
     {
-        await using var host = await HostAsync(walled: false);
+        await using var host = await HostAsync(_factory, walled: false);
         await SaveAsync(host.Store, Home, Entry(Type, Day), Entry(Type, Day.AddMinutes(1)));
 
         await BreakAsync(host.Store, broken);
@@ -373,7 +375,7 @@ public class PublicListColumnsTests
     }
 
     /// <summary>Loads and saves, so the write carries the version the store checks.</summary>
-    private static async Task EditAsync(IDocumentStore store, Guid id, Action<Content> edit)
+    internal static async Task EditAsync(IDocumentStore store, Guid id, Action<Content> edit)
     {
         await using var session = store.LightweightSession();
         var entry = await session.LoadAsync<Content>(id, Ct);
@@ -397,11 +399,11 @@ public class PublicListColumnsTests
         }
     }
 
-    private sealed record Ask(string Url, string? Tenant = null, string? Viewer = null);
+    internal sealed record Ask(string Url, string? Tenant = null, string? Viewer = null);
 
-    private sealed record Answer(string Head, byte[] Body);
+    internal sealed record Answer(string Head, byte[] Body);
 
-    private sealed record Host(WebApplication App, HttpClient Client, CapturingMartenLogger Log) : IAsyncDisposable
+    internal sealed record Host(WebApplication App, HttpClient Client, CapturingMartenLogger Log) : IAsyncDisposable
     {
         public IDocumentStore Store => App.Services.GetRequiredService<IDocumentStore>();
 
@@ -413,11 +415,11 @@ public class PublicListColumnsTests
     }
 
     /// <summary>A started host on its own database, owned by a role the tenant wall binds when it is on.</summary>
-    private async Task<Host> HostAsync(bool walled)
+    internal static async Task<Host> HostAsync(IntegrationTestFixture factory, bool walled)
     {
         var log = new CapturingMartenLogger();
         var app = await EnforcedDatabaseHost.BuildAsync(
-            _factory.ConnectionString, Ct, modules => modules.Discover = false,
+            factory.ConnectionString, Ct, modules => modules.Discover = false,
             services => services.ConfigureMarten(options => options.Logger(log)),
             new Dictionary<string, string?>
             {
@@ -430,7 +432,7 @@ public class PublicListColumnsTests
         return new Host(app, app.GetTestClient(), log);
     }
 
-    private static List<Ask> Asks(WebApplication app)
+    internal static List<Ask> Asks(WebApplication app)
     {
         string Viewer(string tenant) => ViewerToken.Create(
             app.Services.GetRequiredService<IJwtMinter>(), app.Services.GetRequiredService<IConfiguration>(),
@@ -456,7 +458,7 @@ public class PublicListColumnsTests
         return asks;
     }
 
-    private static async Task<List<Answer>> AnswersAsync(Host host, IReadOnlyList<Ask> asks)
+    internal static async Task<List<Answer>> AnswersAsync(Host host, IReadOnlyList<Ask> asks)
     {
         var answers = new List<Answer>();
         foreach (var ask in asks)
@@ -485,7 +487,7 @@ public class PublicListColumnsTests
         return answers;
     }
 
-    private static int Total(Answer answer) =>
+    internal static int Total(Answer answer) =>
         JsonDocument.Parse(answer.Body).RootElement.GetProperty("totalItems").GetInt32();
 
     private static List<Guid> Ids(Answer answer) =>
@@ -494,7 +496,7 @@ public class PublicListColumnsTests
             .ToList();
 
     /// <summary>The statements one request sent for this type's entries.</summary>
-    private static async Task<List<string>> SentByAsync(Host host, string url)
+    internal static async Task<List<string>> SentByAsync(Host host, string url)
     {
         var before = host.Log.Commands.Count;
         using var response = await host.Client.GetAsync(url, Ct);
@@ -505,7 +507,7 @@ public class PublicListColumnsTests
             .ToList();
     }
 
-    private static Content Entry(
+    internal static Content Entry(
         string type, DateTime createdAt, ContentStatus status = ContentStatus.Published,
         SensitivityLevel sensitivity = SensitivityLevel.Public) => new()
     {
@@ -518,7 +520,7 @@ public class PublicListColumnsTests
         Data = new() { ["Title"] = "hello", ["Slug"] = $"s-{Guid.NewGuid():n}" },
     };
 
-    private static async Task SaveAsync(IDocumentStore store, string tenant, params Content[] entries)
+    internal static async Task SaveAsync(IDocumentStore store, string tenant, params Content[] entries)
     {
         await using var session = store.LightweightSession(tenant);
         session.Store(entries);
@@ -526,7 +528,7 @@ public class PublicListColumnsTests
     }
 
     /// <summary>The types a list is asked for, and the tenant itself when it is not the default.</summary>
-    private static async Task SeedTypeAsync(IDocumentStore store, string tenant)
+    internal static async Task SeedTypeAsync(IDocumentStore store, string tenant)
     {
         if (tenant != Home)
         {
@@ -557,7 +559,7 @@ public class PublicListColumnsTests
     /// Every status at every sensitivity, six entries on one creation time, six apart only in the
     /// seventh digit, three whose stored status or sensitivity is missing or null, and near-miss types.
     /// </summary>
-    private static async Task SeedMixedAsync(IDocumentStore store, string tenant)
+    internal static async Task SeedMixedAsync(IDocumentStore store, string tenant)
     {
         await SeedTypeAsync(store, tenant);
         var entries = Enum.GetValues<ContentStatus>()
@@ -578,7 +580,7 @@ public class PublicListColumnsTests
             + $"where id = '{odd[2].Id}'");
     }
 
-    private static async Task RawAsync(IDocumentStore store, string tenant, string sql)
+    internal static async Task RawAsync(IDocumentStore store, string tenant, string sql)
     {
         await using var connection = store.Storage.Database.CreateConnection();
         await connection.OpenAsync(Ct);

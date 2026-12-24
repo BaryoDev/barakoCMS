@@ -702,6 +702,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.PublicContentProjectorDeliveryTests"] = "PublicContentProjectorDeliveryTests.cs",
         ["BarakoCMS.Tests.PublicDeliveryTests"] = "PublicDeliveryTests.cs",
         ["BarakoCMS.Tests.PublicListColumnsTests"] = "PublicListColumnsTests.cs",
+        ["BarakoCMS.Tests.PublicListTotalsTests"] = "PublicListTotalsTests.cs",
         ["BarakoCMS.Tests.PublicSearchFilterTests"] = "PublicSearchFilterTests.cs",
         ["BarakoCMS.Tests.PublicSearchTests"] = "PublicSearchTests.cs",
         ["BarakoCMS.Tests.RateLimitCorsTests"] = "RateLimitCorsTests.cs",
