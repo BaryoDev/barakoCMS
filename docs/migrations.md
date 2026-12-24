@@ -304,17 +304,49 @@ records `content-slug-key` as already done. By hand, apply `content-list-columns
 is rewritten twice. `content-list-vacuum.sql` then runs `VACUUM (ANALYZE)` on the content table, outside a transaction, so
 the count of a list can be answered from the index.
 
+`migrations/6.0.0/content-list-counts.sql` adds `barako_list_counts`, the total of each plain public list: published
+Public and Members entries counted for each tenant, type and sensitivity. Triggers on the content table keep it in the
+transaction of each write, so a change is in the total on the next read. The file locks out writes of contents while it
+counts every entry once. With the tenant wall on it also lifts row security for that count and puts it back before it
+commits, which holds reads of contents until then. Run it after `content-list-columns.sql`, as the owner of the content
+table (`db-migrate` as the app role is). A role that cannot see every tenant's entries stops with an error and nothing
+changes. A new database gets the same objects with its content table. Without the file an upgraded database still
+answers, and each total is counted from the list index as before.
+
+The totals follow every write that fires triggers, `TRUNCATE` and `COPY` included. Only those triggers and the rebuild
+write them: a row that a statement sent to `barako_list_counts` itself inserts or updates is skipped, so a data-only
+restore of both tables adds up without `--disable-triggers`. The totals do not follow entries written with triggers off:
+`session_replication_role = replica`, logical replication into this database, a data-only restore of the content table
+alone with `--disable-triggers`, or a trigger someone disabled. Nor do they follow rows deleted from
+`barako_list_counts` by hand. After any of those, count again as the owner of the content table, then restart the API.
+Writes of entries wait while it runs, and with the tenant wall on reads wait too:
+
+```sql
+select public.barako_list_counts_rebuild();
+```
+
+The API checks the table, the four triggers on the content table and the guard on the totals table
+(`barako_list_counts_guard`) when `ApplyMartenSchemaAsync` runs, and counts as before when one is missing or disabled.
+It does not check again while it runs: a trigger disabled after the start leaves totals behind until the rebuild, a
+guard disabled after the start lets a restore or a write by hand change a total, and a table dropped after the start
+fails every plain public list until the API restarts. The role the API connects as needs `select`, `insert`, `update`,
+`delete` and `truncate` on `barako_list_counts`, or every write of an entry fails. A migration of your own that lifts
+`FORCE ROW LEVEL SECURITY` on the content table to change the type, status or sensitivity of entries across tenants has
+to lift it on `barako_list_counts` too, and force it again, or its write is refused by the policy of the totals table.
+
 Adding the columns rewrites the table and holds an exclusive lock until it is done, so stop the API first, leave free
 disk for a second copy of the table, and expect the time to grow with the number of entries. Without the files an
 upgraded database still answers, and each of those reads scans the type. The API decides which query to send when
 `ApplyMartenSchemaAsync` runs, so restart it after applying them. A host of your own whose `Program.cs` does not call
 `ApplyMartenSchemaAsync` keeps the old queries, with or without the files.
 
-`rollback-content-slug-key.sql` drops the slug index, its column and two functions, and
-`rollback-content-list-columns.sql` drops the list index, the four columns and their function. Run both, in that
-order, before starting an older image, which refuses to start while any of the columns is there. Then remove the
-rows from the 6.0 image with `db-migrate --forget` for `core/6.0.0/content-list-columns`,
-`core/6.0.0/content-list-vacuum` and `core/6.0.0/content-slug-key`.
+`rollback-content-list-counts.sql` drops the totals table, its triggers and functions; alone it turns a public list
+back to counting. `rollback-content-slug-key.sql` drops the slug index, its column and two functions, and
+`rollback-content-list-columns.sql` drops the list index, the four columns, their function and the totals triggers, which
+read those columns. Run all three, in that order, before starting an older image, which refuses to start while any of the
+columns is there. Then remove the rows from the 6.0 image with `db-migrate --forget` for
+`core/6.0.0/content-list-columns`, `core/6.0.0/content-list-counts`, `core/6.0.0/content-list-vacuum` and
+`core/6.0.0/content-slug-key`.
 
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
