@@ -75,7 +75,7 @@ async function office(browser, state, role, school = 'sample-one', who = { name:
   await page.fill('[data-field=username]', who.name);
   await page.fill('[data-field=password]', who.password);
   await page.keyboard.press('Enter');
-  await page.waitForSelector('#tabs a');
+  await page.waitForSelector(who.waitFor ?? '#tabs a');
   const it = {
     page, log, width, role, refusals: 0,
     tab: async name => { await page.click(`#tabs >> text="${name}"`); await quiet(page); },

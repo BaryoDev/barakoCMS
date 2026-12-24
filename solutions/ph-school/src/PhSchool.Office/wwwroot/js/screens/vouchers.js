@@ -31,7 +31,7 @@ async function check(office) {
     const answer = await get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
     const looked = await whatWasChecked(office, answer);
     box.classList.remove('busy');
-    const found = answer.findings.length || looked.billingLines ? ` ${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.` : '';
+    const found = answer.errors + answer.warnings || looked.billingLines ? ` ${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.` : '';
     fill(box, h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found),
       Object.entries(HEADINGS).map(([severity, [, heading]]) => {
         const found = answer.findings.filter(f => f.severity === severity);

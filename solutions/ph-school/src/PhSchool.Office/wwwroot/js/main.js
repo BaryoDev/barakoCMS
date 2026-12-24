@@ -1,4 +1,4 @@
-import { Refused, claimTab, get, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
+import { Refused, claimTab, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
 import { $, button, done, fill, h, message, select } from './dom.js';
 import { whoAmI } from './me.js';
 import { forgetEverything, kept, useYear } from './records.js';
@@ -12,6 +12,7 @@ import { classes } from './screens/classes.js';
 import { enrolment } from './screens/enrolment.js';
 import { forms } from './screens/forms.js';
 import { learners } from './screens/learners.js';
+import { isMissing, newSchoolPage, schoolName } from './screens/newschool.js';
 import { payments } from './screens/payments.js';
 import { setup } from './screens/setup.js';
 import { account, staff } from './screens/staff.js';
@@ -133,7 +134,9 @@ async function open() {
   const again = why => signInOver(office.me, signedInSchool() ?? office.me.tenant, why);
   onSignInNeeded(() => again('You were signed out.'));
   watchIdle(again);
-  office.school = (await get(`/api/tenants/${encodeURIComponent(office.me.tenant)}/public`))?.name ?? office.me.tenant;
+  const name = await schoolName(office.me.tenant);
+  office.school = name ?? office.me.tenant;
+  if (isMissing(office.me, name)) { fill($('view'), newSchoolPage(office.me.tenant, name)); return; }
   office.screens = screensOf(office.me);
   $('folder').classList.remove('quiet-folder');
   await chooseYears();

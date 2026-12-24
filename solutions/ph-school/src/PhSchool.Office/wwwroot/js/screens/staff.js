@@ -3,6 +3,7 @@ import { button, done, fill, h, linkButton, message, table, top } from '../dom.j
 import { panel } from '../editor.js';
 import { form } from '../form.js';
 import { leave } from '../signin.js';
+import { afterUpdate } from './newschool.js';
 
 const PASSWORD = 'At least 12 characters, with a capital, a small letter, a number and a sign such as a period.';
 const FIRST_PASSWORD = `${PASSWORD} Tell it to them yourself. They change it under My account.`;
@@ -32,7 +33,7 @@ async function draw(office) {
       ], [...list].sort((a, b) => a.username.localeCompare(b.username))));
   };
   show(list);
-  return [top('Staff', 'Who works here and what each may see. Everybody signs in with their own name.'), box];
+  return [top('Staff', 'Who works here and what each may see. Everybody signs in with their own name.'), box, office.me.can('set_up_school') && afterUpdate()];
 }
 
 const roleFields = (roles, held = []) => {
