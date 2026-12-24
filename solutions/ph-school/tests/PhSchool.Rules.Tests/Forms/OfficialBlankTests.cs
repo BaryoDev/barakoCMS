@@ -32,6 +32,7 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
         ["sf10-es"] = SampleBlankData.Sf10Elementary(),
         ["sf10-jhs"] = SampleBlankData.Sf10Jhs(),
         ["sf10-sshs-2026"] = SampleBlankData.Sf10StrengthenedShs(),
+        ["lis-private-2015"] = SampleSchoolData.LisRegistry(),
     };
 
     // The place of the sheet in the map, the cell and its text.
@@ -41,6 +42,11 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
         [
             "0|C7|Invented Academy of Halimbawa", "0|A13|999900000001", "0|B32|BATANG, SUBOK 20 KATHA", "0|A34|999900000501",
             "0|B59|DALAGANG, SUBOK 526 KATHA", "0|A33|20", "0|A61|46", "0|M17|101", "0|O32|307",
+        ],
+        ["lis-private-2015"] =
+        [
+            "0|B5|Region X", "0|B6|Halimbawa City", "0|B7|999999", "0|B8|Invented Academy", "0|A11|999900000001", "0|B50|HALIMBAWA 40", "0|F11|F", "0|G11|2014-01-02", "0|H50|Grade 7", "0|J11|2027-06-07",
+            "0|K11|Lalawigan", "0|L11|Sample Town", "0|M50|Halimbawa", "0|N11|LOLA B. SUBOK", "0|O50|RELATIVE", "0|P50|N",
         ],
         ["sf2-shs"] =
         [
@@ -162,7 +168,6 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
         BlankMap map = sample.Map;
         FilledBlank filled = sample.Filled;
 
-        filled.IsTheMappedBlank.Should().BeTrue();
         filled.Problems.Should().BeEmpty();
         filled.Copies.Should().ContainSingle();
         HashSet<(string, string)> expected = Mapped(map);
@@ -204,12 +209,27 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
         BlankMap map = BlankMapFiles.Map(name);
         byte[] blank = BlankMapFiles.Blank(map);
 
-        // A file with an unknown hash is only filled when the scan finds nothing beyond what the map lists.
-        FilledBlank filled = BlankFiller.Fill(map with { Blank = map.Blank with { Sha256 = "another" } }, blank, Samples[name]);
-
-        filled.IsTheMappedBlank.Should().BeFalse();
-        BlankScan.Read(filled.Copies[0]).Should().NotContain(finding =>
+        FillOptions options = new()
+        {
+            Clear = [.. map.Clear.Select(cells => new CellsToClear(cells.Sheet, CellRange.Parse(cells.Range)))],
+            StripPersonalProperties = true,
+        };
+        BlankScan.NotReviewed(map, TemplateFiller.Fill(blank, [], options).File).Should().BeEmpty();
+        BlankScan.Read(samples.Of(name).Copy).Should().NotContain(finding =>
             finding.Kind == FindingKind.PersonalProperty || finding.Kind == FindingKind.SavedPath || finding.Kind == FindingKind.SavedResultOnHiddenSheet);
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void The_official_file_saved_again_is_refused(string name)
+    {
+        BlankMap map = BlankMapFiles.Map(name);
+        byte[] savedAgain = WorkbookFiles.Zip(WorkbookFiles.Parts(BlankMapFiles.Blank(map)));
+
+        Action fill = () => BlankFiller.Fill(map, savedAgain, Samples[name]);
+
+        WorkbookContents.Read(savedAgain).Sheets.Should().NotBeEmpty("the file itself is whole");
+        fill.Should().Throw<WorkbookException>().WithMessage(BlankFile.NotTheOriginal + "*");
     }
 
     [Theory]
@@ -395,7 +415,7 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
     /// <summary>
     /// The sheet with every mapped or cleared cell emptied, without the cells the map merges, the links it clears
     /// and the stored results of formulas.
-    /// A mapped cell the blank does not have at all is taken out.
+    /// A mapped cell the blank does not have at all is taken out. The spans of a row say which columns it uses, and such a cell changes them.
     /// </summary>
     private static string WithoutValues(byte[] sheet, BlankMap map, byte[] blank)
     {
@@ -418,6 +438,7 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
             }
         }
 
+        document.Descendants().Where(element => element.Name.LocalName == "row").Attributes("spans").Remove();
         foreach (XElement formula in document.Descendants().Where(element => element.Name.LocalName == "f").ToList())
         {
             formula.Parent!.Elements().Where(element => element.Name.LocalName == "v").Remove();

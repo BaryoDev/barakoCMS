@@ -7,74 +7,68 @@ SF1!A11	a total	left:  | above: No. / The school's own layout, not the official 
 SF1!A12	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
 SF1!A13	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
 SF1!A14	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!A15	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!A16	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!A17	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!A18	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Total male
-SF1!A19	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Total male
+SF1!A15	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Total male
+SF1!A16	a total	left:  | above: No. / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Total male
+SF1!A18	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!A19	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!A20	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
 SF1!A21	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
 SF1!A22	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
 SF1!A23	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A24	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A25	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A26	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A27	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A28	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A29	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!A30	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
-SF1!A31	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
+SF1!A24	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
+SF1!A25	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
 SF1!G3	School ID: {school.id}	left:  | above: The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
 SF1!G4	Division: {school.division}	left:  | above: The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
 SF1!G5	Section: {section}	left:  | above: The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Mother tongue
-SF1!G9:G19	{boys.0.motherTongue} to {boys.10.motherTongue}	left:  | above: Mother tongue / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!G21:G31	{girls.0.motherTongue} to {girls.10.motherTongue}	left:  | above: Mother tongue / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!G9:G16	{boys.0.motherTongue} to {boys.7.motherTongue}	left:  | above: Mother tongue / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!G18:G25	{girls.0.motherTongue} to {girls.7.motherTongue}	left:  | above: Mother tongue / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
 SF1!L3	School year: {schoolYear}	left:  | above: The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
 SF1!L4	Region: {school.region}	left:  | above: The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!L9:L19	{boys.0.address.municipality} to {boys.10.address.municipality}	left:  | above: Municipality or city / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!L21:L31	{girls.0.address.municipality} to {girls.10.address.municipality}	left:  | above: Municipality or city / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!D9:D19	{boys.0.sex} to {boys.10.sex}	left:  | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!D20	{learnerCount.male}	left: Total male | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!D21:D31	{girls.0.sex} to {girls.10.sex}	left:  | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!D32	{learnerCount.female}	left: Total female | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!D33	{learnerCount.total}	left: Combined | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Codes for the remarks: T/O transferred out, T/I 
-SF1!O9:O19	{boys.0.mother} to {boys.10.mother}	left:  | above: Mother's maiden name (last name, first name, nam / Parents / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!O21:O31	{girls.0.mother} to {girls.10.mother}	left:  | above: Mother's maiden name (last name, first name, nam / Parents / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!O36	{registered.schoolYearBegins.male}	left: Male | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
-SF1!O37	{registered.schoolYearBegins.female}	left: Female | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
-SF1!O38	{registered.schoolYearBegins.total}	left: Total | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
-SF1!O39	{schoolYearBegins}	left: Date | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
-SF1!P9:P19	{boys.0.guardian.name} to {boys.10.guardian.name}	left:  | above: Name / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!P21:P31	{girls.0.guardian.name} to {girls.10.guardian.name}	left:  | above: Name / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!P36	{registered.schoolYearEnds.male}	left: Male | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
-SF1!P37	{registered.schoolYearEnds.female}	left: Female | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
-SF1!P38	{registered.schoolYearEnds.total}	left: Total | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
-SF1!P39	{schoolYearEnds}	left: Date | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
-SF1!R9:R19	{boys.0.contactNumber} to {boys.10.contactNumber}	left:  | above: Contact number of parent or guardian / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!R21:R31	{girls.0.contactNumber} to {girls.10.contactNumber}	left:  | above: Contact number of parent or guardian / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!R37	{adviser}	left: Female | above: Contact number of parent or guardian / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Signature of the adviser over printed name
-SF1!B9:B19	{boys.0.lrn} to {boys.10.lrn}	left:  | above: LRN / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!B21:B31	{girls.0.lrn} to {girls.10.lrn}	left:  | above: Total male / LRN / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!C9:C19	{boys.0.name} to {boys.10.name}	left:  | above: Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!C21:C31	{girls.0.name} to {girls.10.name}	left:  | above: Total male / Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!E9:E19	{boys.0.birthDate} to {boys.10.birthDate}	left:  | above: Birth date (mm/dd/yyyy) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!E21:E31	{girls.0.birthDate} to {girls.10.birthDate}	left:  | above: Birth date (mm/dd/yyyy) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!F9:F19	{boys.0.age} to {boys.10.age}	left:  | above: Age as of October 31 / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!F21:F31	{girls.0.age} to {girls.10.age}	left:  | above: Age as of October 31 / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!H9:H19	{boys.0.ethnicGroup} to {boys.10.ethnicGroup}	left:  | above: Ethnic group / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!H21:H31	{girls.0.ethnicGroup} to {girls.10.ethnicGroup}	left:  | above: Ethnic group / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!I9:I19	{boys.0.religion} to {boys.10.religion}	left:  | above: Religious affiliation / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!I21:I31	{girls.0.religion} to {girls.10.religion}	left:  | above: Religious affiliation / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!J9:J19	{boys.0.address.street} to {boys.10.address.street}	left:  | above: House No., street, sitio or purok / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!J21:J31	{girls.0.address.street} to {girls.10.address.street}	left:  | above: House No., street, sitio or purok / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!K9:K19	{boys.0.address.barangay} to {boys.10.address.barangay}	left:  | above: Barangay / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!K21:K31	{girls.0.address.barangay} to {girls.10.address.barangay}	left:  | above: Barangay / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!M9:M19	{boys.0.address.province} to {boys.10.address.province}	left:  | above: Province / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!M21:M31	{girls.0.address.province} to {girls.10.address.province}	left:  | above: Province / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!N9:N19	{boys.0.father} to {boys.10.father}	left:  | above: Father's name (last name, first name, name exten / Parents / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!N21:N31	{girls.0.father} to {girls.10.father}	left:  | above: Father's name (last name, first name, name exten / Parents / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!Q9:Q19	{boys.0.guardian.relationship} to {boys.10.guardian.relationship}	left:  | above: Relationship / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!Q21:Q31	{girls.0.guardian.relationship} to {girls.10.guardian.relationship}	left:  | above: Relationship / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
-SF1!S9:S19	{boys.0.learningModality} to {boys.10.learningModality}	left:  | above: Learning modality / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!S21:S31	{girls.0.learningModality} to {girls.10.learningModality}	left:  | above: Learning modality / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!T9:T19	{boys.0.remarks} to {boys.10.remarks}	left:  | above: Remarks (see the codes below) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
-SF1!T21:T31	{girls.0.remarks} to {girls.10.remarks}	left:  | above: Remarks (see the codes below) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!L9:L16	{boys.0.address.municipality} to {boys.7.address.municipality}	left:  | above: Municipality or city / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!L18:L25	{girls.0.address.municipality} to {girls.7.address.municipality}	left:  | above: Municipality or city / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!D9:D16	{boys.0.sex} to {boys.7.sex}	left:  | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!D17	{learnerCount.male}	left: Total male | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!D18:D25	{girls.0.sex} to {girls.7.sex}	left:  | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!D26	{learnerCount.female}	left: Total female | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!D27	{learnerCount.total}	left: Combined | above: Sex (M/F) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Codes for the remarks: T/O transferred out, T/I 
+SF1!O9:O16	{boys.0.mother} to {boys.7.mother}	left:  | above: Mother's maiden name (last name, first name, nam / Parents / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!O18:O25	{girls.0.mother} to {girls.7.mother}	left:  | above: Mother's maiden name (last name, first name, nam / Parents / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!O30	{registered.schoolYearBegins.male}	left: Male | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
+SF1!O31	{registered.schoolYearBegins.female}	left: Female | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
+SF1!O32	{registered.schoolYearBegins.total}	left: Total | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
+SF1!O33	{schoolYearBegins}	left: Date | above: Start of the school year / Mother's maiden name (last name, first name, nam / Parents | here:  | below: 
+SF1!P9:P16	{boys.0.guardian.name} to {boys.7.guardian.name}	left:  | above: Name / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!P18:P25	{girls.0.guardian.name} to {girls.7.guardian.name}	left:  | above: Name / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!P30	{registered.schoolYearEnds.male}	left: Male | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
+SF1!P31	{registered.schoolYearEnds.female}	left: Female | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
+SF1!P32	{registered.schoolYearEnds.total}	left: Total | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
+SF1!P33	{schoolYearEnds}	left: Date | above: End of the school year / Name / Guardian (if the learner does not live with a pa | here:  | below: 
+SF1!R9:R16	{boys.0.contactNumber} to {boys.7.contactNumber}	left:  | above: Contact number of parent or guardian / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!R18:R25	{girls.0.contactNumber} to {girls.7.contactNumber}	left:  | above: Contact number of parent or guardian / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!R31	{adviser}	left: Female | above: Contact number of parent or guardian / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: Signature of the adviser over printed name
+SF1!B9:B16	{boys.0.lrn} to {boys.7.lrn}	left:  | above: LRN / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!B18:B25	{girls.0.lrn} to {girls.7.lrn}	left:  | above: Total male / LRN / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!C9:C16	{boys.0.name} to {boys.7.name}	left:  | above: Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!C18:C25	{girls.0.name} to {girls.7.name}	left:  | above: Total male / Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!E9:E16	{boys.0.birthDate} to {boys.7.birthDate}	left:  | above: Birth date (mm/dd/yyyy) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!E18:E25	{girls.0.birthDate} to {girls.7.birthDate}	left:  | above: Birth date (mm/dd/yyyy) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!F9:F16	{boys.0.age} to {boys.7.age}	left:  | above: Age as of October 31 / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!F18:F25	{girls.0.age} to {girls.7.age}	left:  | above: Age as of October 31 / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!H9:H16	{boys.0.ethnicGroup} to {boys.7.ethnicGroup}	left:  | above: Ethnic group / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!H18:H25	{girls.0.ethnicGroup} to {girls.7.ethnicGroup}	left:  | above: Ethnic group / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!I9:I16	{boys.0.religion} to {boys.7.religion}	left:  | above: Religious affiliation / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!I18:I25	{girls.0.religion} to {girls.7.religion}	left:  | above: Religious affiliation / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!J9:J16	{boys.0.address.street} to {boys.7.address.street}	left:  | above: House No., street, sitio or purok / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!J18:J25	{girls.0.address.street} to {girls.7.address.street}	left:  | above: House No., street, sitio or purok / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!K9:K16	{boys.0.address.barangay} to {boys.7.address.barangay}	left:  | above: Barangay / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!K18:K25	{girls.0.address.barangay} to {girls.7.address.barangay}	left:  | above: Barangay / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!M9:M16	{boys.0.address.province} to {boys.7.address.province}	left:  | above: Province / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!M18:M25	{girls.0.address.province} to {girls.7.address.province}	left:  | above: Province / Complete address / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!N9:N16	{boys.0.father} to {boys.7.father}	left:  | above: Father's name (last name, first name, name exten / Parents / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!N18:N25	{girls.0.father} to {girls.7.father}	left:  | above: Father's name (last name, first name, name exten / Parents / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!Q9:Q16	{boys.0.guardian.relationship} to {boys.7.guardian.relationship}	left:  | above: Relationship / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!Q18:Q25	{girls.0.guardian.relationship} to {girls.7.guardian.relationship}	left:  | above: Relationship / Guardian (if the learner does not live with a pa / The school's own layout, not the official DepEd  | here:  | below: 
+SF1!S9:S16	{boys.0.learningModality} to {boys.7.learningModality}	left:  | above: Learning modality / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!S18:S25	{girls.0.learningModality} to {girls.7.learningModality}	left:  | above: Learning modality / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!T9:T16	{boys.0.remarks} to {boys.7.remarks}	left:  | above: Remarks (see the codes below) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 
+SF1!T18:T25	{girls.0.remarks} to {girls.7.remarks}	left:  | above: Remarks (see the codes below) / The school's own layout, not the official DepEd  / School register (the information of School Form  | here:  | below: 

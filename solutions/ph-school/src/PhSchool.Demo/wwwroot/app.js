@@ -295,9 +295,10 @@
       const months = [...new Set(state.days.map(d => d.date.slice(0, 7)))].reverse();
       const month = months.includes(ui.month) ? ui.month : months[0];
       return [
-        top('School forms', 'Four official blanks can be filled in from this class.'),
+        top('School forms', 'Four official blanks can be filled in from this class. Five more forms have a school layout.'),
         blankSection(askState('ClassSheet')),
-        drawnSheet(month, months),
+        schoolLayouts(month, months),
+        lisCheck(),
         h('table.stack.gap', { id: 'forms-table' }, h('caption', null, 'What each school form still needs'),
           h('thead', null, h('tr', null, ['Form', 'Ready', 'Still missing', 'Layout'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', null, forms.map(f => h('tr', null,
@@ -527,7 +528,7 @@
 
   /* An official blank, picked from the visitor's own computer and filled here. */
   function pickBlank(blanks) {
-    const refuse = problem => { filled = { problem, copies: [], notes: [] }; draw(); $('blank-problem').focus(); };
+    const refuse = problem => { filled = { problem, copies: [], notes: [], changed: [] }; draw(); $('blank-problem').focus(); };
     return async e => {
       const file = e.target.files[0];
       if (!file) return;
@@ -562,10 +563,11 @@
       h('p.hint', null, `From your file ${picked.name}.`),
       form.needsLearner && h('div', { style: 'max-width:320px;margin:10px 0' }, learnerPicker('blank-learner', sheet)),
       filled.copies.map((copy, i) => [
-        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out.${filled.hadLeftovers ? ' Things left over in DepEd’s file are cleared.' : ''} Nothing else was changed.`),
+        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out.${filled.hadLeftovers ? ' Things left over in DepEd’s file are cleared.' : ''}${filled.changed.length > 0 ? '' : ' Nothing else was changed.'}`),
         h('div.actions', { style: 'margin:12px 0' }, downloads
           ? h('button.main', { id: 'save-form-' + i, type: 'button', onclick: saver(copy.fileName, () => copy.data) }, 'Save the filled form')
           : h('p.hint', { style: 'margin:0' }, 'This view cannot save files. You can still see here what goes into the form.')),
+        filled.changed.length > 0 && h('div', { class: 'filled-changed' }, h('p', null, 'Changed, so that everything has room. Nothing else was changed.'), h('ul.plain', null, filled.changed.map(c => h('li', null, c)))),
         copy.sheets.map((s, n) => paper(s, `filled-${i}-${n}`, `${filled.code}, what was filled in`, '.tall')),
       ]),
       h('p.hint', null, 'This drawing leaves out the lines and logos of the form. Slide it up or sideways to see the rest.'),
@@ -577,7 +579,7 @@
     const shown = filled?.code ? blanks.forms.filter(f => f.code === filled.code) : blanks.forms;
     return h('section', { id: 'official' }, h('h3', null, 'Fill in an official blank'),
       h('p', null, 'Pick a blank SF5, SF6, SF8, or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
-      h('p.hint', { id: 'other-maps' }, 'The system can also place values on SF2 and SF10 for senior high, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
+      h('p.hint', { id: 'other-maps' }, 'The system can also fill SF1 to SF7 and SF10 for senior high, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
       h('div.address', null, h('span.label', null, 'Where DepEd keeps the blanks'),
         h('div.actions', null, h('code', { id: 'address' }, blanks.address), h('button', { id: 'copy-address', type: 'button', onclick: copier(() => blanks.address) }, 'Copy the address')),
         h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && (i === blanks.forms.length - 1 ? ' or ' : ', '), `“${f.nameOnTheSite}”`]), '.')),
@@ -585,22 +587,57 @@
         h('input', { id: 'blank', type: 'file', accept: '.xlsx', 'aria-describedby': 'stays', onchange: pickBlank(blanks) }),
         h('p.hint', { id: 'stays' }, 'The file stays in your browser. It is not sent anywhere.')),
       h('p', { id: 'blank-status', role: 'status' }),
-      filled?.problem && h('div.note.bad', { id: 'blank-problem', tabindex: -1, role: 'alert' }, h('p', null, h('b', null, filled.problem.what)), h('p', null, filled.problem.toDo)),
+      filled?.problem && h('div.note.bad', { id: 'blank-problem', tabindex: -1, role: 'alert' }, h('p', null, h('b', null, filled.problem.what)), h('p', null, filled.problem.toDo), h('p', null, 'DepEd’s page: ', h('code', null, blanks.address))),
       filled?.code && filledForm(blanks, sheet),
       h('div.gap.two.even', { id: 'stays-empty' }, shown.map(f => h('section', null, h('h4', null, h('b', null, `What stays empty in ${f.code}, and why`)),
         h('ul.plain', null, f.staysEmpty.map(p => h('li', null, h('b', null, p.what + '. '), p.why)))))));
   }
 
-  function drawnSheet(month, months) {
-    const sheet = askState('Sheet', month);
-    return h('section', null, h('h3', null, sheet.title),
-      h('div', { style: 'max-width:320px;margin-bottom:12px' }, h('label', { for: 'sheet-month' }, 'Month'),
-        select('sheet-month', months.map(m => [m, `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`]), month, v => { ui.month = v; draw(); })),
+  /* The forms nobody here has an official blank for, in the school's own layout. */
+  function schoolLayouts(month, months) {
+    const forms = ask('SchoolForms');
+    const chosen = forms.find(f => f.code === ui.schoolForm) ?? forms[0];
+    const view = askState('SchoolForm', chosen.code, month);
+    const source = view.sheets[0].source;
+    return h('section.gap', { id: 'school-layouts' }, h('h3', null, 'Forms in a school layout'),
+      h('p', { id: 'own-layout' }, 'This is the school’s own layout. It is not the official form, and DepEd has not checked it.'),
+      h('p', { style: 'margin-top:6px' }, 'Nobody here has found the official blank of these forms for Grade 7.'),
+      h('div.pickers', null,
+        h('div', null, h('label', { for: 'school-form' }, 'Form'), select('school-form', forms.map(f => [f.code, `${f.code}, ${f.name}`]), chosen.code, v => { ui.schoolForm = v; draw(); })),
+        chosen.isMonthly && h('div', null, h('label', { for: 'sheet-month' }, 'Month'),
+          select('sheet-month', months.map(m => [m, `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`]), month, v => { ui.month = v; draw(); }))),
       h('p.hint', { style: 'margin:0 0 10px' }, 'Slide the sheet sideways to see all of it.'),
-      paper(sheet, 'paper', sheet.title),
-      sheet.problems.map(p => h('p.error', null, p)),
-      h('div.actions', { style: 'margin-top:12px' }, downloads && h('button', { id: 'save-xlsx', type: 'button', onclick: saver(`monthly-attendance-${month}.xlsx`, () => rules.Workbook(JSON.stringify(state), month)) }, 'Save as an Excel file'),
-        h('p.hint', { style: 'margin:0' }, sheet.source, sheet.comparedWithOfficialBlank ? '' : ' It was never compared with an official blank.')));
+      view.sheets.flatMap((s, i) => [i > 0 && h('h4', { style: 'margin-top:14px' }, `Sheet ${i + 1}`), paper(s, i > 0 ? `paper-${i + 1}` : 'paper', i > 0 ? `${chosen.name}, sheet ${i + 1}` : chosen.name, '.tall')]),
+      view.sheets[0].problems.map(p => h('p.error', null, p)),
+      h('div.actions', { style: 'margin-top:12px' }, downloads
+        ? h('button.main', { id: 'save-xlsx', type: 'button', onclick: saver(view.fileName, () => rules.SchoolFormWorkbook(JSON.stringify(state), chosen.code, month)) }, 'Save as an Excel file')
+        : h('p.hint', { style: 'margin:0' }, 'This view cannot save files. You can still see the sheet here.')),
+      h('div.gap.two.even', { id: 'layout-notes' },
+        h('section', null, h('h4', null, h('b', null, `What stays empty in ${chosen.code}, and why`)),
+          h('ul.plain', null, view.staysEmpty.map(p => h('li', null, h('b', null, p.what + '. '), p.why)))),
+        view.notes.length > 0 && h('section', null, h('h4', null, h('b', null, 'Good to know')), h('ul.plain', null, view.notes.map(n => h('li', null, n))))),
+      h('details', null, h('summary', null, 'Where this layout comes from'), h('p.hint', null, source), h('ul.plain', null, view.open.map(o => h('li', null, o)))));
+  }
+
+  const LIS_TAGS = { Error: 'A DepEd guide asks for this', Warning: 'Look at it. LIS may take it' };
+  function lisCheck() {
+    const report = askState('CheckLis');
+    return h('section.gap', { id: 'lis' }, h('h3', null, 'Is the class ready for LIS?'),
+      h('p', null, 'LIS is DepEd’s list of learners. This check says what to put right before you type the class there.'),
+      h('ul.plain', { id: 'lis-upload' }, ['For school year 2015-2016, DepEd let private schools upload this list.', 'The newer guides show typing on screen.',
+        'Nobody has confirmed if upload still works.', 'Ask your division office.'].map(t => h('li', null, t))),
+      h('p.hint', null, 'This page never signs in to LIS and sends nothing.'),
+      h('p.hint', null, 'It does not ask for a mother or a guardian when a learner enrols, so the check finds them missing.'),
+      h('p', { id: 'lis-count', style: 'margin:12px 0' }, h('b', null, report.groups.length === 0
+        ? `Nothing found for ${count(report.learners, 'learner')}. LIS can still refuse a learner.`
+        : `${count(report.learners, 'learner')}: ${count(report.errors, 'error')} and ${count(report.warnings, 'warning')}, in ${count(report.groups.length, 'group')}.`)),
+      report.groups.map(g => h('article.finding.' + g.severity, { 'data-code': g.code },
+        h('p', null, h('span.tag.' + g.severity, null, g.severity), ' ', h('b', null, g.heading)),
+        h('dl', null,
+          h('dt', null, 'Who'), h('dd', null, g.everyone ? `All ${report.learners} learners.` : g.people.map(p => h('div', null, p))),
+          h('dt', null, 'What to do'), h('dd', null, g.action),
+          h('dt', null, 'Rests on'), h('dd', null, g.restsOn)))),
+      report.groups.length > 0 && h('ul.plain', null, Object.entries(LIS_TAGS).map(([tag, meaning]) => h('li', null, h('b', null, tag + '. '), meaning + '.'))));
   }
 
   const MARKS = { Present: ['', 'present'], Absent: ['x', 'absent'], Late: ['L', 'late'] };

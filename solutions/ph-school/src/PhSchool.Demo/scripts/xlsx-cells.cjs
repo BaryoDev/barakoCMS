@@ -24,7 +24,13 @@ const cells = xml => new Map([...xml.matchAll(CELL)].map(([, attributes, inner])
 const around = xml => xml.replace(CELL, '').replace(/^\uFEFF?<\?xml.*?\?>\s*/s, '').replace(/\s+\/>/g, '/>');
 // XML reads a line end of two characters as one.
 const tidy = xml => around(xml).replaceAll('\r\n', '\n').replace(/<([\w:]+)([^<>]*)><\/\1>/g, '<$1$2/>');
-const empty = (xml, ...tags) => tags.reduce((text, tag) => text.replace(new RegExp(`<${tag}>[^<]*</${tag}>`, 'g'), `<${tag}/>`), xml);
+// All that may stay in the properties of a file. A person can type in any other, so it has to be gone.
+const STAYS = ['dcterms:created', 'dcterms:modified', 'cp:lastPrinted', 'cp:revision', 'Application', 'AppVersion', 'DocSecurity', 'ScaleCrop', 'LinksUpToDate', 'SharedDoc', 'HyperlinksChanged', 'TotalTime'];
+const fields = xml => [...xml.replace(/<\?.*?\?>/s, '').trim().replace(/^<[^>]+>|<\/[^>]+>$/g, '').matchAll(/<([\w:]+)\b[^>]*?(?:\/>|>.*?<\/\1>)/gs)].map(([text, tag]) => [tag, text]);
+const onlyLostFields = (old, now) => {
+  const kept = fields(old).filter(([tag]) => STAYS.includes(tag));
+  return kept.length > 0 && kept.length < fields(old).length && JSON.stringify(kept) === JSON.stringify(fields(now));
+};
 const texts = xml => [...xml.matchAll(/<si>.*?<\/si>|<si\s*\/>/gs)].map(([text]) => plain(text).replaceAll('\r\n', '\n'));
 
 function onlyLostNames(name, old, now, used) {
@@ -32,9 +38,8 @@ function onlyLostNames(name, old, now, used) {
     const [was, is] = [texts(old), texts(now)];
     return was.length === is.length && was.every((text, i) => text === is[i] || (is[i] === '' && !used.has(i)));
   }
+  if (name.startsWith('docProps/')) return onlyLostFields(old, now);
   let expected = old;
-  if (name === 'docProps/core.xml') expected = empty(old, 'dc:creator', 'cp:lastModifiedBy');
-  if (name === 'docProps/app.xml') expected = empty(old, 'Company', 'Manager', 'HyperlinkBase');
   if (name === 'xl/workbook.xml') {
     expected = old.replace(/<mc:AlternateContent\b(?:(?!<\/mc:AlternateContent>).)*absPath.*?<\/mc:AlternateContent>/s, '');
     // A workbook with formulas asks Excel to work them out again.

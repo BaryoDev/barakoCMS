@@ -27,9 +27,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="layouts/*.json" LogicalName="%(Filename)%(Extension)" />
-    <!-- Only the maps. An official blank never goes into this build. -->
-    <EmbeddedResource Include="../../forms/maps/*.json" LogicalName="%(Filename)%(Extension)" Link="maps/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../forms/layouts/*.json" LogicalName="layout-%(Filename)%(Extension)" Link="layouts/%(Filename)%(Extension)" />
+    <!-- Only the maps of the forms this page offers. An official blank never goes into this build. -->
+    <EmbeddedResource Include="../../forms/maps/sf5.json;../../forms/maps/sf6.json;../../forms/maps/sf8.json;../../forms/maps/sf10-jhs.json" LogicalName="%(Filename)%(Extension)" Link="maps/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

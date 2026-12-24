@@ -10,148 +10,136 @@ SF3!A14	a total	left:  | above: No. / The school's own layout, not the official 
 SF3!A15	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!A16	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!A17	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A18	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A19	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A20	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A21	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A22	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A23	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!A24	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Total male
-SF3!A25	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Total male
+SF3!A18	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Total male
+SF3!A19	a total	left:  | above: No. / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Total male
+SF3!A21	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF3!A22	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF3!A23	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF3!A24	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF3!A25	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
+SF3!A26	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
 SF3!A27	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
 SF3!A28	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
 SF3!A29	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A30	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A31	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A32	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A33	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A34	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A35	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A36	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A37	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A38	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A39	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A40	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A41	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!A42	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
-SF3!A43	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
+SF3!A30	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
+SF3!A31	a total	left:  | above: Total male / No. / The school's own layout, not the official DepEd  | here:  | below: Total female
 SF3!I3	School ID: {school.id}	left:  | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!I4	Division: {school.division}	left:  | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!I5	Section: {section}	left:  | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!I7	{books.3.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!I9:I25	{boys.0.books.3.issued} to {boys.16.books.3.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!I26	{books.3.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!I27:I43	{girls.0.books.3.issued} to {girls.16.books.3.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!I44	{books.3.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!I45	{books.3.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!I9:I19	{boys.0.books.3.issued} to {boys.10.books.3.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!I20	{books.3.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!I21:I31	{girls.0.books.3.issued} to {girls.10.books.3.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!I32	{books.3.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!I33	{books.3.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!P3	School year: {schoolYear}	left:  | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!P4	Region: {school.region}	left:  | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!P9:P25	{boys.0.books.6.returned} to {boys.16.books.6.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!P26	{books.6.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!P27:P43	{girls.0.books.6.returned} to {girls.16.books.6.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!P44	{books.6.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!P45	{books.6.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!P9:P19	{boys.0.books.6.returned} to {boys.10.books.6.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!P20	{books.6.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!P21:P31	{girls.0.books.6.returned} to {girls.10.books.6.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!P32	{books.6.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!P33	{books.6.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!C7	{books.0.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!C9:C25	{boys.0.books.0.issued} to {boys.16.books.0.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!C26	{books.0.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!C27:C43	{girls.0.books.0.issued} to {girls.16.books.0.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!C44	{books.0.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!C45	{books.0.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!C9:C19	{boys.0.books.0.issued} to {boys.10.books.0.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!C20	{books.0.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!C21:C31	{girls.0.books.0.issued} to {girls.10.books.0.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!C32	{books.0.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!C33	{books.0.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!E7	{books.1.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!E9:E25	{boys.0.books.1.issued} to {boys.16.books.1.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!E26	{books.1.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!E27:E43	{girls.0.books.1.issued} to {girls.16.books.1.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!E44	{books.1.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!E45	{books.1.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!E9:E19	{boys.0.books.1.issued} to {boys.10.books.1.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!E20	{books.1.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!E21:E31	{girls.0.books.1.issued} to {girls.10.books.1.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!E32	{books.1.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!E33	{books.1.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!G7	{books.2.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!G9:G25	{boys.0.books.2.issued} to {boys.16.books.2.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!G26	{books.2.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!G27:G43	{girls.0.books.2.issued} to {girls.16.books.2.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!G44	{books.2.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!G45	{books.2.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!G9:G19	{boys.0.books.2.issued} to {boys.10.books.2.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!G20	{books.2.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!G21:G31	{girls.0.books.2.issued} to {girls.10.books.2.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!G32	{books.2.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!G33	{books.2.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!K7	{books.4.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!K9:K25	{boys.0.books.4.issued} to {boys.16.books.4.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!K26	{books.4.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!K27:K43	{girls.0.books.4.issued} to {girls.16.books.4.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!K44	{books.4.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!K45	{books.4.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!K9:K19	{boys.0.books.4.issued} to {boys.10.books.4.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!K20	{books.4.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!K21:K31	{girls.0.books.4.issued} to {girls.10.books.4.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!K32	{books.4.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!K33	{books.4.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!M7	{books.5.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!M9:M25	{boys.0.books.5.issued} to {boys.16.books.5.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!M26	{books.5.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!M27:M43	{girls.0.books.5.issued} to {girls.16.books.5.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!M44	{books.5.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!M45	{books.5.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!M9:M19	{boys.0.books.5.issued} to {boys.10.books.5.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!M20	{books.5.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!M21:M31	{girls.0.books.5.issued} to {girls.10.books.5.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!M32	{books.5.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!M33	{books.5.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!O7	{books.6.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!O9:O25	{boys.0.books.6.issued} to {boys.16.books.6.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!O26	{books.6.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!O27:O43	{girls.0.books.6.issued} to {girls.16.books.6.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!O44	{books.6.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!O45	{books.6.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!O9:O19	{boys.0.books.6.issued} to {boys.10.books.6.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!O20	{books.6.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!O21:O31	{girls.0.books.6.issued} to {girls.10.books.6.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!O32	{books.6.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!O33	{books.6.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
 SF3!Q7	{books.7.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!Q9:Q25	{boys.0.books.7.issued} to {boys.16.books.7.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!Q26	{books.7.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!Q27:Q43	{girls.0.books.7.issued} to {girls.16.books.7.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!Q44	{books.7.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!Q45	{books.7.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!Q47	{adviser}	left: Dates are written month/day/year. For a book tha | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Signature of the class adviser over printed name
+SF3!Q9:Q19	{boys.0.books.7.issued} to {boys.10.books.7.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!Q20	{books.7.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!Q21:Q31	{girls.0.books.7.issued} to {girls.10.books.7.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!Q32	{books.7.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!Q33	{books.7.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!Q35	{adviser}	left: Dates are written month/day/year. For a book tha | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Signature of the class adviser over printed name
 SF3!S7	{books.8.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!S9:S25	{boys.0.books.8.issued} to {boys.16.books.8.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!S26	{books.8.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!S27:S43	{girls.0.books.8.issued} to {girls.16.books.8.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!S44	{books.8.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!S45	{books.8.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!S9:S19	{boys.0.books.8.issued} to {boys.10.books.8.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!S20	{books.8.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!S21:S31	{girls.0.books.8.issued} to {girls.10.books.8.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!S32	{books.8.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!S33	{books.8.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
 SF3!U7	{books.9.title}	left: Name (last name, first name, name extension, mid | above: The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Issued
-SF3!U9:U25	{boys.0.books.9.issued} to {boys.16.books.9.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!U26	{books.9.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!U27:U43	{girls.0.books.9.issued} to {girls.16.books.9.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!U44	{books.9.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!U45	{books.9.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!D9:D25	{boys.0.books.0.returned} to {boys.16.books.0.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!D26	{books.0.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!D27:D43	{girls.0.books.0.returned} to {girls.16.books.0.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!D44	{books.0.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!D45	{books.0.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
-SF3!F9:F25	{boys.0.books.1.returned} to {boys.16.books.1.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!F26	{books.1.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!F27:F43	{girls.0.books.1.returned} to {girls.16.books.1.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!F44	{books.1.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!F45	{books.1.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
-SF3!H9:H25	{boys.0.books.2.returned} to {boys.16.books.2.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!H26	{books.2.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!H27:H43	{girls.0.books.2.returned} to {girls.16.books.2.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!H44	{books.2.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!H45	{books.2.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
-SF3!J9:J25	{boys.0.books.3.returned} to {boys.16.books.3.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!J26	{books.3.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!J27:J43	{girls.0.books.3.returned} to {girls.16.books.3.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!J44	{books.3.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!J45	{books.3.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
-SF3!L9:L25	{boys.0.books.4.returned} to {boys.16.books.4.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!L26	{books.4.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!L27:L43	{girls.0.books.4.returned} to {girls.16.books.4.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!L44	{books.4.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!L45	{books.4.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
-SF3!N9:N25	{boys.0.books.5.returned} to {boys.16.books.5.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!N26	{books.5.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!N27:N43	{girls.0.books.5.returned} to {girls.16.books.5.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!N44	{books.5.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!N45	{books.5.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
-SF3!R9:R25	{boys.0.books.7.returned} to {boys.16.books.7.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!R26	{books.7.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!R27:R43	{girls.0.books.7.returned} to {girls.16.books.7.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!R44	{books.7.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!R45	{books.7.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!T9:T25	{boys.0.books.8.returned} to {boys.16.books.8.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!T26	{books.8.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!T27:T43	{girls.0.books.8.returned} to {girls.16.books.8.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!T44	{books.8.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!T45	{books.8.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!V9:V25	{boys.0.books.9.returned} to {boys.16.books.9.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!V26	{books.9.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!V27:V43	{girls.0.books.9.returned} to {girls.16.books.9.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!V44	{books.9.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!V45	{books.9.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!B9:B25	{boys.0.name} to {boys.16.name}	left:  | above: Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!B27:B43	{girls.0.name} to {girls.16.name}	left:  | above: Total male / Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  | here:  | below: 
-SF3!W9:W25	{boys.0.remarks} to {boys.16.remarks}	left:  | above: Remarks or action taken (see the codes below) / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
-SF3!W27:W43	{girls.0.remarks} to {girls.16.remarks}	left:  | above: Remarks or action taken (see the codes below) / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!U9:U19	{boys.0.books.9.issued} to {boys.10.books.9.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!U20	{books.9.issued.male}	left: Total male | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!U21:U31	{girls.0.books.9.issued} to {girls.10.books.9.issued}	left:  | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!U32	{books.9.issued.female}	left: Total female | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!U33	{books.9.issued.total}	left: Combined | above: Issued / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!D9:D19	{boys.0.books.0.returned} to {boys.10.books.0.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!D20	{books.0.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!D21:D31	{girls.0.books.0.returned} to {girls.10.books.0.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!D32	{books.0.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!D33	{books.0.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!F9:F19	{boys.0.books.1.returned} to {boys.10.books.1.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!F20	{books.1.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!F21:F31	{girls.0.books.1.returned} to {girls.10.books.1.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!F32	{books.1.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!F33	{books.1.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!H9:H19	{boys.0.books.2.returned} to {boys.10.books.2.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!H20	{books.2.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!H21:H31	{girls.0.books.2.returned} to {girls.10.books.2.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!H32	{books.2.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!H33	{books.2.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!J9:J19	{boys.0.books.3.returned} to {boys.10.books.3.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!J20	{books.3.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!J21:J31	{girls.0.books.3.returned} to {girls.10.books.3.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!J32	{books.3.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!J33	{books.3.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!L9:L19	{boys.0.books.4.returned} to {boys.10.books.4.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!L20	{books.4.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!L21:L31	{girls.0.books.4.returned} to {girls.10.books.4.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!L32	{books.4.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!L33	{books.4.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!N9:N19	{boys.0.books.5.returned} to {boys.10.books.5.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!N20	{books.5.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!N21:N31	{girls.0.books.5.returned} to {girls.10.books.5.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!N32	{books.5.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!N33	{books.5.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: Dates are written month/day/year. For a book tha
+SF3!R9:R19	{boys.0.books.7.returned} to {boys.10.books.7.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!R20	{books.7.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!R21:R31	{girls.0.books.7.returned} to {girls.10.books.7.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!R32	{books.7.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!R33	{books.7.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!T9:T19	{boys.0.books.8.returned} to {boys.10.books.8.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!T20	{books.8.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!T21:T31	{girls.0.books.8.returned} to {girls.10.books.8.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!T32	{books.8.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!T33	{books.8.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!V9:V19	{boys.0.books.9.returned} to {boys.10.books.9.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!V20	{books.9.returned.male}	left: Total male | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!V21:V31	{girls.0.books.9.returned} to {girls.10.books.9.returned}	left:  | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!V32	{books.9.returned.female}	left: Total female | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!V33	{books.9.returned.total}	left: Combined | above: Returned / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!B9:B19	{boys.0.name} to {boys.10.name}	left:  | above: Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!B21:B31	{girls.0.name} to {girls.10.name}	left:  | above: Total male / Name (last name, first name, name extension, mid / The school's own layout, not the official DepEd  | here:  | below: 
+SF3!W9:W19	{boys.0.remarks} to {boys.10.remarks}	left:  | above: Remarks or action taken (see the codes below) / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 
+SF3!W21:W31	{girls.0.remarks} to {girls.10.remarks}	left:  | above: Remarks or action taken (see the codes below) / The school's own layout, not the official DepEd  / Books issued and returned (the information of Sc | here:  | below: 

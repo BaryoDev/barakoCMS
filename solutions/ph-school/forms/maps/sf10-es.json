@@ -666,8 +666,7 @@
     {
       "sheet": "Back",
       "range": "AF1:AI1",
-      "reason": "The number of pages, which depends on how the school prints it.",
-      "printed": { "AF1": "Page 2 of ________" }
+      "reason": "The number of pages, which depends on how the school prints it."
     }
   ],
   "clear": [

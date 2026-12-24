@@ -21,17 +21,9 @@ internal static class OfficialBlanks
         "This file could not be read as an Excel workbook.",
         "Download the blank again and pick the .xlsx file as it is.");
 
-    private static readonly FormProblem WrongForm = new(
-        "This is not one of the four blanks this page can fill.",
-        "Pick SF5, SF6, SF8, or SF10 for junior high school, as downloaded from the address on this page.");
-
-    private static readonly FormProblem AlreadyFilled = new(
-        "This form already has something typed in it, so it was left alone.",
-        "Pick a fresh blank. This page never writes over anybody's work.");
-
-    private static readonly FormProblem UnknownVersion = new(
-        "This is another version of the form, with something in it that nobody has checked yet.",
-        "Pick the blank from the address on this page.");
+    private static readonly FormProblem AnotherFile = new(
+        BlankFile.NotTheOriginal,
+        "This page knows four files: SF5, SF6, SF8, and SF10 for junior high school. Any other file is not opened.");
 
     private static readonly OfficialForm[] Forms =
     [
@@ -80,26 +72,14 @@ internal static class OfficialBlanks
             return FilledForm.Refused(TooBig);
         }
 
-        try
-        {
-            WorkbookContents contents = WorkbookContents.Read(file);
-            return Forms.FirstOrDefault(f => HasTheWordsOf(contents, f.Map)) is OfficialForm form
-                ? Fill(state, learnerId, file, contents, form)
-                : FilledForm.Refused(WrongForm);
-        }
-        catch (WorkbookException error)
-        {
-            return FilledForm.Refused(error.Message switch
-            {
-                string message when message.StartsWith("The blank is not blank", StringComparison.Ordinal) => AlreadyFilled,
-                string message when message.StartsWith("This version of the", StringComparison.Ordinal) => UnknownVersion,
-                _ => NotAWorkbook,
-            });
-        }
+        return Forms.FirstOrDefault(f => f.Map.Blank.Is(file)) is OfficialForm form
+            ? Fill(state, learnerId, file, form)
+            : FilledForm.Refused(AnotherFile);
     }
 
-    private static FilledForm Fill(DemoState state, string learnerId, byte[] file, WorkbookContents blank, OfficialForm form)
+    private static FilledForm Fill(DemoState state, string learnerId, byte[] file, OfficialForm form)
     {
+        WorkbookContents blank = WorkbookContents.Read(file);
         Learner[] listed = [.. ClassSheets.ClassList(state).Select(x => x.Learner)];
         Learner learner = listed.FirstOrDefault(l => l.Id == learnerId) ?? listed[0];
         FormValues values = form.Values(state, learner);
@@ -119,23 +99,23 @@ internal static class OfficialBlanks
             form.NeedsLearner ? learner.Id : null,
             form.Map.Clear.Count > 0,
             copies,
-            [.. values.Notes, .. Notes(filled, values.Data)]);
+            [.. values.Notes, .. Notes(filled, values.Data)],
+            [.. filled.Changed.Select(change => $"{change.Range} on sheet {change.Sheet}: {change.Reason}")]);
     }
 
     private static string[] Notes(FilledBlank filled, FormData data) =>
     [
-        .. filled.IsTheMappedBlank ? Array.Empty<string>() : ["This is another version of the form. Its printed words are where they should be, so it was filled. Check it with care."],
-        .. filled.Problems.Select(p => p.Kind switch
+        .. filled.Problems.Where(p => p.Kind == DrawProblemKind.NoBox).Select(p => $"This form has no box for the {PlainName(p.Path)}, so it is not on it."),
+        .. filled.Problems.Where(p => p.Kind != DrawProblemKind.NoBox).Select(p => p.Kind switch
         {
             DrawProblemKind.DoesNotFit => $"Box {p.At}: {(data.Find(p.Path) is FormText text ? $"\"{text.Value}\"" : "The text")} is there in full, but the box is narrow. Print may cut its end.",
             _ => $"Box {p.At} was left empty, because the page has nothing that fits it.",
         }),
     ];
 
-    private static bool HasTheWordsOf(WorkbookContents contents, BlankMap map) =>
-        map.Anchors.All(anchor => Words(contents.Sheet(anchor.Sheet)?[anchor.At]?.Text) == Words(anchor.Text));
-
-    private static string Words(string? text) => string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    /// <summary>"boys.*.nameExtension" as "name extension".</summary>
+    private static string PlainName(string path) =>
+        string.Concat(path[(path.LastIndexOf('.') + 1)..].Select(letter => char.IsAsciiLetterUpper(letter) ? $" {char.ToLowerInvariant(letter)}" : $"{letter}"));
 
     private sealed record OfficialForm(
         string Code, string NameOnTheSite, bool NeedsLearner, string MapFile, Func<DemoState, Learner, FormValues> Values, IReadOnlyList<EmptyPart> StaysEmpty)

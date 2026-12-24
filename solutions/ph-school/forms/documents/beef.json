@@ -6,7 +6,6 @@
   "drawnFor": "One learner who enrols, with the questions on distance learning that the form was enhanced with. Senior High School learners give one of two semesters.",
   "capitals": true,
   "printNote": "The words of this form are in Arial Narrow. Print it from Microsoft Word on a computer that has that font. Without the font, or in another program, its lines and boxes move.",
-  "printedSha256": "013a13addb69101e743c8e9f3134340cb45f43256cac715c0b172a3f5e6a816e",
   "fields": [
     { "kind": "Tick", "at": 22, "label": "□ Yes", "bind": "hasLrn", "is": "Yes", "nth": 1 },
     { "kind": "Tick", "at": 23, "label": "□ No 2. Returning (Balik-Aral) □ Yes □ No", "bind": "hasLrn", "is": "No", "nth": 1 },

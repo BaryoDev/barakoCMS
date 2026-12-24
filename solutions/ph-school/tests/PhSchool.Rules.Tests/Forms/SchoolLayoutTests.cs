@@ -1,7 +1,9 @@
 using FluentAssertions;
 using PhSchool.Rules.Forms;
+using PhSchool.Rules.Forms.Attendance;
 using PhSchool.Rules.Forms.Blanks;
 using PhSchool.Rules.Forms.Workbooks;
+using PhSchool.Rules.Model;
 using Xunit;
 
 namespace PhSchool.Rules.Tests.Forms;
@@ -83,6 +85,94 @@ public sealed class SchoolLayoutTests
             scale.Should().BeGreaterThan(0.7);
         }
     }
+
+    // Invented, and as long as names in a real class are: two surnames, three given names, an extension.
+    public static TheoryData<string> LongNames =>
+    [
+        "DELOS SANTOS, JOHN CARLO, MANGUBAT",
+        "DELA HALIMBAWA-KATHANG, MARIA CRISTINA ANGELICA, SUBOKAN",
+        "KATHANG-SUBOK, JUAN MIGUEL ANTONIO, III, DE LOS HALIMBAWA",
+        "PAGSUSUBOKAN, MA. IMMACULADA CONCEPCION, DELA CRUZ-SUBOK",
+    ];
+
+    [Theory]
+    [MemberData(nameof(LongNames))]
+    public void A_long_name_is_printed_whole_on_every_form_that_lists_people(string name)
+    {
+        List<string> cut = [];
+        int places = 0;
+        foreach ((string form, SheetLayout sheet, BlockLayout block) in Samples.Keys.SelectMany(form => Layout(form).Sheets.SelectMany(sheet => sheet.Blocks.Select(block => (form, sheet, block)))))
+        {
+            foreach (CellLayout cell in block.Cells.Where(cell => cell.Bind is "name" or "father" or "mother" or "guardian.name"))
+            {
+                places++;
+                CellAddress at = CellAddress.Parse(cell.At);
+                double wide = sheet.Columns.Single(column => At(column.Columns.Split(':')[0]) <= at.Column && at.Column <= At(column.Columns.Split(':')[^1])).Width;
+                CellRange whole = block.Merges.Select(CellRange.Parse).FirstOrDefault(merge => merge.Contains(at), new CellRange(at, at));
+                double high = (whole.To.Row - at.Row + 1) * sheet.Rows.Single(row => row.Row == block.FirstRow).Height!.Value;
+                double size = cell.Style!.EndsWith("fine") ? 7 : 8;
+
+                // Excel keeps five of the dots of a column free, and a dot is three quarters of a point.
+                int lines = Lines(name, ((wide * 7) - 5) * 0.75 / size);
+                if (lines * size * 1.15 > high || cell.Fits < name.Length)
+                {
+                    cut.Add($"{form} {cell.At} needs {lines} lines in {high} points");
+                }
+            }
+        }
+
+        places.Should().BeGreaterThan(6);
+        cut.Should().BeEmpty();
+    }
+
+    private static int At(string column) => CellAddress.Parse(column + "1").Column;
+
+    /// <summary>How many lines Arial takes for capitals, broken between words. The room is in widths of the font size.</summary>
+    private static int Lines(string text, double room)
+    {
+        static double Width(string word) => word.Sum(letter => letter switch
+        {
+            'I' or ' ' or ',' or '.' => 0.278, '-' => 0.333, 'J' => 0.5, 'L' => 0.556, 'F' or 'T' or 'Z' => 0.611, 'M' => 0.833, 'W' => 0.944,
+            'A' or 'B' or 'E' or 'K' or 'P' or 'S' or 'V' or 'X' or 'Y' => 0.667, _ => 0.778,
+        });
+        int lines = 1;
+        double used = 0;
+        foreach (string word in text.Split(' '))
+        {
+            if (used > 0 && used + Width(word) > room)
+            {
+                lines++;
+                used = 0;
+            }
+
+            used += Width(word + " ");
+        }
+
+        return lines;
+    }
+
+    [Fact]
+    public void Every_mark_on_the_attendance_report_is_in_its_key()
+    {
+        DateOnly monday = new(2027, 9, 6);
+        RegisteredLearner learner = new("subok", Sex.Male, monday.AddDays(1), monday.AddDays(3), [new(monday.AddDays(2), AttendanceMark.Absent), new(monday.AddDays(3), AttendanceMark.Tardy)]);
+
+        Enumerable.Range(0, 5).Select(day => AttendanceCodes.For(learner, monday.AddDays(day))).Should().Equal("N", null, "x", null, "N");
+        Layout("sf2").Sheets.Single().Cells.Should().ContainSingle(cell => cell.Text != null && cell.Text.StartsWith("Codes: ")).Which.Text.Should()
+            .Contain("blank is present").And.Contain($"{AttendanceCodes.Absent} is absent").And.Contain($"{AttendanceCodes.NotEnrolled} is not enrolled on that day");
+    }
+
+    [Theory]
+    [InlineData("sf2", "registered learners as of the end of the month / enrolment as of the first Friday of the school year x 100")]
+    [InlineData("sf2", "Average daily attendance = total daily attendance / number of school days")]
+    [InlineData("sf2", "average daily attendance / registered learners as of the end of the month x 100")]
+    [InlineData("sf2", "I certify that this report is true and correct:")]
+    [InlineData("sf2", "f.a death, f.b transferred to a school abroad, f.c transferred to an international school, f.d transferred to ALS")]
+    [InlineData("sf7", "the name of the school or office")]
+    [InlineData("sf7", "the ethnicity")]
+    [InlineData("sf7", "the teaching minutes in a week")]
+    public void The_layout_asks_for_what_the_official_senior_high_school_form_prints(string name, string words) =>
+        Layout(name).Sheets.SelectMany(sheet => sheet.Cells).Should().Contain(cell => cell.Text != null && cell.Text.Contains(words));
 
     [Fact]
     public void A_larger_class_goes_on_to_a_second_page_and_the_totals_come_once()

@@ -132,8 +132,7 @@
     {
       "sheet": "School Form 5 (SF5)",
       "range": "L61:O61",
-      "reason": "The page numbers are blanks inside printed text, so they are written by hand.",
-      "printed": { "L61": "School Form 5: Page ____ of ________" }
+      "reason": "The page numbers are blanks inside printed text, so they are written by hand."
     }
   ],
   "reviewed": [

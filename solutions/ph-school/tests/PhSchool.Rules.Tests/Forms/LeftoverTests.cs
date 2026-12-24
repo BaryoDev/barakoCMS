@@ -58,18 +58,17 @@ public sealed class LeftoverTests
     [Theory]
     [InlineData("</sheetData>", """<row r="8"><c r="H8"><v>4321</v></c></row></sheetData>""", "#2!H8")]
     [InlineData("<v>5</v></c>", """<v>5</v></c><c r="C1"><v>4321</v></c>""", "#2!B1:C1")]
-    public void Another_version_is_filled_only_when_everything_in_it_was_looked_at(string at, string added, string place)
+    public void Whatever_nobody_looked_at_is_found_before_a_file_is_accepted(string at, string added, string place)
     {
         const string clear = """{ "sheet": "#2", "range": "A2:B2", "reason": "left over" }""";
-        BlankMap map = Map([1, 2, 3], clear, AllReviewed);
-
-        BlankFiller.Fill(map, Blank, School("X")).IsTheMappedBlank.Should().BeFalse();
-
+        BlankMap map = Map(Blank, clear, AllReviewed);
+        FillOptions options = new() { Clear = [new CellsToClear("#2", CellRange.Parse("A2:B2"))], StripPersonalProperties = true };
         byte[] withMore = LeftoverBlank.Build(parts => parts["xl/worksheets/sheet2.xml"] = Encoding.UTF8.GetBytes(
             Encoding.UTF8.GetString(parts["xl/worksheets/sheet2.xml"]).Replace(at, added)));
-        Action fill = () => BlankFiller.Fill(map, withMore, School("X"));
-        string said = fill.Should().Throw<WorkbookException>().WithMessage($"*nobody has looked at*{place}*").Which.Message;
-        said.Should().NotContain("4321").And.NotContain("A2").And.NotContain("Nickname");
+
+        BlankScan.NotReviewed(map, TemplateFiller.Fill(Blank, [], options).File).Should().BeEmpty();
+
+        BlankScan.NotReviewed(map, TemplateFiller.Fill(withMore, [], options).File).Should().ContainSingle().Which.ToString().Should().EndWith(place);
     }
 
     [Fact]
@@ -132,7 +131,7 @@ public sealed class LeftoverTests
     private static string PageCell(string template, string printed = "Page ___ of _______") =>
         $$""", { "at": "A2", "template": "{{template}}", "printed": "{{printed}}" }""";
 
-    private static BlankMap Map(byte[] blank, string clear, string reviewed = "", string cell = "", string formulas = "Form B6|#2 C2") => BlankMap.Parse($$"""
+    private static BlankMap Map(byte[] blank, string clear, string reviewed = "", string cell = "") => BlankMap.Parse($$"""
         {
           "form": "X2", "title": "Invented form",
           "blank": { "name": "x2.xlsx", "sha256": "{{Convert.ToHexString(SHA256.HashData(blank))}}", "sourcePage": "none" },
@@ -141,7 +140,6 @@ public sealed class LeftoverTests
           "anchors": [ { "sheet": "Form", "at": "A1", "text": "School" } ],
           "sheets": [ { "name": "Form", "cells": [ { "at": "B1", "bind": "school" }{{cell}} ] } ],
           "clear": [ {{clear}} ],
-          "formulas": [ {{string.Join(", ", formulas.Split('|').Select(cells => cells.Split(' ')).Select(cells => $$"""{ "sheet": "{{cells[0]}}", "ranges": "{{cells[1]}}" }"""))}} ],
           "reviewed": [ {{reviewed}} ]
         }
         """);
