@@ -22,7 +22,9 @@ internal sealed class Endpoint(FormFilling filling) : FormEndpoint<Response>(fil
                     [.. done.Filled.Problems.Select(Problem.From)],
                     done.Notes,
                     done.LeftBlank,
-                    OpenPart.Of(done.Form.Map)),
+                    OpenPart.Of(done.Form),
+                    done.Filled.Changed,
+                    done.Filled.PrintNote),
                 ct);
         }
     }

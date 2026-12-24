@@ -22,26 +22,32 @@ internal sealed class FormRequest
     [QueryParam]
     public int? SchoolYear { get; set; }
 
-    /// <summary>The month of an attendance report, written yyyy-MM.</summary>
+    /// <summary>The month of a report on attendance or movement, written yyyy-MM.</summary>
     [QueryParam]
     public string? Month { get; set; }
+
+    /// <summary>For the summary of a whole school: any grade level of the copy wanted, 1 to 6 or 7 to 12. Left out, it is the copy of the school's lowest grade.</summary>
+    [QueryParam]
+    public int? GradeLevel { get; set; }
 
     /// <summary>For the health report: the last day whose measurings count. Left out, the latest of each learner do.</summary>
     [QueryParam]
     public DateOnly? AsOf { get; set; }
 }
 
-/// <summary>An endpoint whose request body is the blank itself, as an .xlsx file.</summary>
+/// <summary>An endpoint whose request body is the blank itself, as an .xlsx or .docx file, and is empty for a layout of our own.</summary>
 internal abstract class FormEndpoint<TResponse>(FormFilling filling) : Endpoint<FormRequest, TResponse>
     where TResponse : notnull
 {
     public const string Workbook = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+    public const string Document = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
     protected void Take(string route)
     {
         Post(route);
         Definition.RequireCapability(SchoolCapabilities.FillOfficialForms);
-        Description(b => b.Accepts<FormRequest>(Workbook, "application/octet-stream"));
+        Description(b => b.Accepts<FormRequest>(Workbook, Document, "application/octet-stream"));
     }
 
     /// <summary>The filled form, or null when the refusal has been sent.</summary>
@@ -50,7 +56,7 @@ internal abstract class FormEndpoint<TResponse>(FormFilling filling) : Endpoint<
         FormOutcome outcome;
         try
         {
-            outcome = await filling.FillAsync(req.Form, new FormAsk(req.SectionId, req.LearnerId, req.SchoolYear, req.Month, req.AsOf), HttpContext, ct);
+            outcome = await filling.FillAsync(req.Form, new FormAsk(req.SectionId, req.LearnerId, req.SchoolYear, req.Month, req.AsOf, req.GradeLevel), HttpContext, ct);
         }
         catch (UnreadableRecordException e)
         {

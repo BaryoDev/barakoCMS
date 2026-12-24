@@ -15,6 +15,11 @@ namespace PhSchool.Module.Grading;
 /// <param name="ForStaff">What somebody should look at before the card goes out. It is not printed and stops nothing.</param>
 internal sealed record MadeCard(Answer<ReportCard> Card, IReadOnlyList<string> ForStaff);
 
+/// <summary>What a whole school year came to for one learner.</summary>
+/// <param name="Card">What the card of the last term would print, or null when none can be made.</param>
+/// <param name="Outcome">Null while something is open.</param>
+internal sealed record EndOfYear(ReportCard? Card, PromotionOutcome? Outcome);
+
 /// <summary>Makes report cards from the records. It never looks at an account.</summary>
 internal sealed class CardMaker(IQuerySession session)
 {
@@ -65,6 +70,24 @@ internal sealed class CardMaker(IQuerySession session)
         Guid[] enrolments = [.. sheet.Members.Select(m => Guid.Parse(m.Enrolment.Id))];
         var recorded = await new CardRecords(_entries).OfAsync(sheet, enrolments, ct);
         return sheet.Members.Zip(enrolments).ToDictionary(m => m.Second, m => new CardDraft(sheet, NoCard(sheet), m.First.Learner, m.Second, recorded[m.Second]).Result());
+    }
+
+    /// <summary>The end of the year of everybody in a section, at any grade level, for the forms that ask for it.</summary>
+    public async Task<IReadOnlyDictionary<Guid, EndOfYear>> EndOfYearAsync(GradeSheet sheet, CancellationToken ct)
+    {
+        Guid[] enrolments = [.. sheet.Members.Select(m => Guid.Parse(m.Enrolment.Id))];
+        if (!sheet.Policy.IsGiven || sheet.Terms.Count == 0)
+        {
+            return enrolments.ToDictionary(e => e, _ => new EndOfYear(null, null));
+        }
+
+        var recorded = await new CardRecords(_entries).OfAsync(sheet, enrolments, ct);
+        return sheet.Members.Zip(enrolments).ToDictionary(m => m.Second, m =>
+        {
+            var draft = new CardDraft(sheet, NoCard(sheet), m.First.Learner, m.Second, recorded[m.Second]);
+            var card = draft.Make().Card;
+            return new EndOfYear(card.IsGiven ? card.Value : null, draft.Result().Outcome);
+        });
     }
 
     /// <summary>What a decision about to be saved would decide, or why it has no use.</summary>

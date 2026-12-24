@@ -24,7 +24,7 @@ internal static class ReceiptNumbers
 {
     public const string Used = "ledger.receipt.used";
     public const string Accept = "AcceptUsedReceipt";
-    public const string UsedMessage = $"Another payment of this school already has this receipt number. If one receipt covers both, send '{Accept}' as true.";
+    public const string UsedMessage = "Another payment of this school already has this receipt number. If one receipt covers both, say so on the payment and save it again.";
 
     /// <summary>How the numbers begin that this system gives a payment without a receipt number.</summary>
     public const string OwnSeries = "PAY-";

@@ -1,3 +1,4 @@
+using PhSchool.Module.Features;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Forms;
 using PhSchool.Rules.Model;
@@ -47,7 +48,7 @@ internal static class SectionRoll
         var left = members.Count(m => m.Enrolment.Status is EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped);
         return left == 0
             ? []
-            : [new FormNote("boys", $"{left} learner(s) who left are not listed. Whether the form should list them has not been checked against an official text.")];
+            : [new FormNote("boys", $"{left.Counted("learner")} who left {(left == 1 ? "is" : "are")} not listed. Whether the form should list them has not been checked against an official text.")];
     }
 
     public const string NoLrn = "These learners have no LRN yet.";

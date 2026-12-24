@@ -155,6 +155,9 @@ public class MovedLearnerTests(SchoolHost host)
         await ShouldBeAsync(await DecideAsync(two, school.Principal, "both-sections", old.Id), HttpStatusCode.OK);
 
         (await old.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
+        // Work of the first stay was theirs to do, so the grade waits for its score.
+        await GiveAsync(old, "written-work", 10m, "2027-07-06", null);
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -259,7 +262,7 @@ public class MovedLearnerTests(SchoolHost host)
         await ShouldBeAsync(await CreateAsync(two.New.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, Section = two.NewSection, Day = "2027-08-03", Mark = "present" }), HttpStatusCode.OK);
 
         (await ShouldBeAsync(await (await school.SuperAdminAsync()).PostAsync($"/api/contents/{enrolment}/rollback/{asItWas}", null, Ct), HttpStatusCode.BadRequest))
-            .Should().Contain("Make a new move").And.Contain("MovedOn");
+            .Should().Contain("Make a new move: give the section and the first day");
         (await school.StoredAsync(enrolment))!.Data["Section"].Should().Be(two.NewSection.ToString());
         (await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("Section", school.Section)), HttpStatusCode.BadRequest)).Should().Contain("Make a new move");
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("Section", school.Section), ("MovedOn", "2027-08-04")), HttpStatusCode.OK);

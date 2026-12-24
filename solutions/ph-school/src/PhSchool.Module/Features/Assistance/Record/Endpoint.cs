@@ -2,11 +2,13 @@ using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using FastEndpoints;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features.Learners;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Module.Vouchers;
 using PhSchool.Rules;
 using PhSchool.Rules.Ledger;
+using PhSchool.Rules.Model;
 using PhSchool.Rules.Vouchers;
 
 namespace PhSchool.Module.Features.Assistance.Record;
@@ -15,7 +17,7 @@ namespace PhSchool.Module.Features.Assistance.Record;
 /// GET /api/schools/assistance?schoolYear=2027. The separate record of government assistance that RA 12327
 /// Sec. 4 asks for. It is read from the learners' ledgers, so it cannot disagree with their statements.
 /// </summary>
-internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeProvider clock) : Endpoint<Request, Response>
+internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, LearnerNames learnerNames, TimeProvider clock) : Endpoint<Request, Response>
 {
     public override void Configure()
     {
@@ -62,24 +64,30 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
         var names = (await entries.PointingAtAsync(SchoolTypes.VoucherProgramme, "SchoolYear", year.Id, SchoolEntries.MostPerLearner, ct))
             .Select(p => new EntryReader(p, SchoolTypes.VoucherProgramme))
             .ToDictionary(p => VoucherMapper.ProgrammeId(p.RequiredText("Code")), p => p.RequiredText("Name"));
+        var called = await learnerNames.OfAsync(User, statements.Where(s => s.Lines.Any(l => l.Entry.SubsidyCode is not null)).Select(s => Guid.Parse(s.LearnerId)), ct);
         var programs = statements
             .SelectMany(s => s.Lines.Where(l => l.Entry.SubsidyCode is not null).Select(l => (Statement: s, Line: l)))
             .GroupBy(x => VoucherMapper.ProgrammeId(x.Line.Entry.SubsidyCode!))
             .OrderBy(g => g.Key, StringComparer.Ordinal)
-            .Select(program => ToProgram(program.Key, names.GetValueOrDefault(program.Key), program))
+            .Select(program => ToProgram(program.Key, names.GetValueOrDefault(program.Key), called, program))
             .ToList();
         return new Response(
             SchoolMapper.ToSchoolYear(year).ToString(), asOf, programs, Sum(statements.SelectMany(s => s.Subsidies)), RuleReference.From(Ra12327.PaymentPeriod)!);
     }
 
-    private static Program ToProgram(string code, string? name, IEnumerable<(StatementOfAccount Statement, StatementLine Line)> lines)
+    private static Program ToProgram(
+        string code, string? name, IReadOnlyDictionary<Guid, string> called, IEnumerable<(StatementOfAccount Statement, StatementLine Line)> lines)
     {
-        var learners = lines.GroupBy(l => l.Statement).OrderBy(g => g.Key.LearnerId, StringComparer.Ordinal).ToList();
+        var learners = lines.GroupBy(l => l.Statement)
+            .OrderBy(g => NameOf(g.Key), FilipinoNameOrder.Instance).ThenBy(g => g.Key.LearnerId, StringComparer.Ordinal)
+            .ToList();
         return new Program(
             code,
             name,
             Sum(learners.SelectMany(l => Accounts(l.Key, code))),
-            [.. learners.Select(l => new LearnerAssistance(Guid.Parse(l.Key.LearnerId), Sum(Accounts(l.Key, code)), [.. l.Select(x => Line.From(x.Line))]))]);
+            [.. learners.Select(l => new LearnerAssistance(Guid.Parse(l.Key.LearnerId), NameOf(l.Key), Sum(Accounts(l.Key, code)), [.. l.Select(x => Line.From(x.Line))]))]);
+
+        string? NameOf(StatementOfAccount statement) => called.GetValueOrDefault(Guid.Parse(statement.LearnerId));
     }
 
     private static IEnumerable<SubsidyAccount> Accounts(StatementOfAccount statement, string code) =>

@@ -29,7 +29,7 @@ internal sealed class HeadDecisionHook(IDocumentSession session, TimeProvider cl
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
         var errors = Moved(context, entry, "Enrolment", "About").ToList();
-        if (entry.YesNo("Cancelled") == true)
+        if (!Cancelling.Stands(context, entry))
         {
             return errors;
         }
@@ -85,7 +85,7 @@ internal sealed class RemedialMarkHook(IDocumentSession session, TimeProvider cl
         var errors = Moved(context, entry, "Enrolment", "Subject").ToList();
         var enrolment = await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct);
         var area = (await FollowAsync(context, entry, "Subject", SchoolTypes.Subject, ct)).RequiredText("Name");
-        if (entry.YesNo("Cancelled") == true)
+        if (!Cancelling.Stands(context, entry))
         {
             return errors;
         }

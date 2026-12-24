@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PhSchool.Module.Features;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Grading.ReportCard;
@@ -14,7 +15,7 @@ internal sealed record CardHeading(School School, string? SchoolHead, int Throug
 internal sealed record YearResult(PromotionOutcome? Outcome, IReadOnlyList<string> Reasons);
 
 /// <summary>Turns the records of one learner into a card. The rules work out everything that is printed.</summary>
-internal sealed class CardDraft(GradeSheet sheet, CardHeading heading, Learner learner, Guid enrolment, CardRecord recorded)
+internal sealed partial class CardDraft(GradeSheet sheet, CardHeading heading, Learner learner, Guid enrolment, CardRecord recorded)
 {
     private readonly GradingPolicy _policy = sheet.Policy.Value;
     private readonly List<(string Area, IReadOnlyList<SheetClass> Classes, bool HasParts)> _areas = [.. sheet.Areas(enrolment).Where(a => !sheet.IsLeftOut(a.Classes, enrolment))];
@@ -27,12 +28,21 @@ internal sealed class CardDraft(GradeSheet sheet, CardHeading heading, Learner l
         var card = _areas.Select(a => GradeSheet.PartsProblem(a.Area, a.Classes)).FirstOrDefault(p => p is not null) is { } problem ? Answer<ReportCard>.Refused(problem)
             : sheet.IsDescriptive ? Descriptive()
             : Settled().Card;
-        return new MadeCard(card, [.. AboutGrades(), .. recorded.AttendanceNotes, .. card.IsGiven ? card.Value.StaffNotes : []]);
+        return new MadeCard(card, 
+        [
+            .. AboutGrades(), .. recorded.AttendanceNotes.Where(n => n.Term <= heading.ThroughTerm).Select(n => n.Message),
+            .. card.IsGiven ? card.Value.StaffNotes.Select(WithoutRuleName) : [],
+        ]);
     }
 
     /// <summary>What the end of the year came to, for whoever asks without printing a card.</summary>
     public YearResult Result()
     {
+        if (sheet.IsDescriptive)
+        {
+            return DescriptiveResult();
+        }
+
         var (card, unsettled) = Settled();
         if (!card.IsGiven || unsettled.Count > 0)
         {
@@ -45,6 +55,15 @@ internal sealed class CardDraft(GradeSheet sheet, CardHeading heading, Learner l
             { IsFinal: true } promotion => new YearResult(promotion.Outcome, [promotion.Reason]),
             { } promotion => new YearResult(recorded.Decisions.OnPromotion?.Outcome, [recorded.Decisions.OnPromotion is null ? promotion.Reason : "The school head decided it."]),
         };
+    }
+
+    /// <summary>With ratings only the school head keeps a learner back, so without a word from the head nothing is said to have been decided.</summary>
+    private YearResult DescriptiveResult()
+    {
+        List<string> open = [.. _open.AboutAbsences(), .. _open.AboutRetention()];
+        return recorded.Decisions.OnRetention is { } decision && open.Count == 0
+            ? new YearResult(decision.Retain ? PromotionOutcome.Retained : PromotionOutcome.Promoted, ["The school head decided it."])
+            : new YearResult(null, open);
     }
 
     /// <summary>Why a decision about the promotion has nothing to decide, or null.</summary>
@@ -144,6 +163,12 @@ internal sealed class CardDraft(GradeSheet sheet, CardHeading heading, Learner l
             taught.Area, [.. ratings.Select(r => r?.Code)], sheet.TermOf(taught, enrolment, sheet.Terms[^1]).IsLocked ? sheet.YearEndRatingOf(taught, enrolment) : null,
             ratings.Take(heading.ThroughTerm).LastOrDefault(r => r?.Narrative is not null)?.Narrative);
     }
+
+    /// <summary>The rules end a sentence with the name of the open question, such as (reportCard.minimumGrade), which says nothing to a school.</summary>
+    private static string WithoutRuleName(string note) => RuleName().Replace(note, string.Empty);
+
+    [GeneratedRegex(@" \([a-zA-Z0-9]+(\.[a-zA-Z0-9]+)+\)")]
+    private static partial Regex RuleName();
 
     private IEnumerable<string> AboutGrades()
     {

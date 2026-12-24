@@ -32,7 +32,7 @@ header p{margin-top:4px}
 .quiet{font-size:14px}
 .whole{white-space:nowrap}
 nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;margin-top:16px;padding:4px max(16px,calc((100vw - 1180px)/2 + 3vw)) 0;margin-bottom:-2px}
-nav a{flex:none;display:flex;align-items:center;min-height:44px;padding:6px 15px 5px;border:2px solid var(--folder-edge);border-radius:10px 10px 0 0;background:color-mix(in srgb,var(--folder) 82%,var(--folder-edge));color:var(--folder-ink);text-decoration:none}
+nav a{flex:none;display:flex;align-items:center;min-height:44px;padding:6px 11px 5px;border:2px solid var(--folder-edge);border-radius:10px 10px 0 0;background:color-mix(in srgb,var(--folder) 82%,var(--folder-edge));color:var(--folder-ink);text-decoration:none}
 nav a[aria-current]{background:var(--paper);color:var(--ink);border-bottom-color:var(--paper);font-weight:700}
 
 main{padding-block:14px 56px}
@@ -210,4 +210,17 @@ h4{font-size:16px;font-weight:400;line-height:1.5;margin:22px 0 10px}
   .fit small{font-size:13px}
   .fit th:first-child,.fit td:first-child{padding-inline-start:0}
 }
+/* The pictures are light, so they lie on a grey that is right beside light and dark paper. */
+.pictures{list-style:none;margin:0;padding:0;display:grid;gap:40px}
+.pictures li{display:grid;gap:12px 28px;align-items:start}
+.pictures p{margin-top:4px;color:var(--soft)}
+.pictures picture{display:block;background:light-dark(#dfe3ea,#2a313d);border-radius:10px;padding:clamp(8px,1.4vw,16px)}
+.pictures img{display:block;width:100%;max-width:390px;height:auto;margin-inline:auto;border-radius:4px}
+@media(min-width:600px){.pictures li{grid-template-columns:minmax(0,220px) minmax(0,1fr)}}
+@media(min-width:900px){.pictures img{max-width:none}}
+#run>p{margin-top:8px}
+#run>.gap{margin-top:24px}
+.run{padding-inline-start:26px;margin:18px 0 0;display:grid;gap:18px}
+.run .address{margin-top:6px}
+#guide{overflow-wrap:anywhere}
 @media(prefers-reduced-motion:no-preference){button,.button{transition:background .12s}}

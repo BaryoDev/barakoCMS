@@ -49,4 +49,8 @@ internal sealed record EnrolmentNotDone(Guid EnrolmentId, Guid LearnerId, string
 /// <para><c>Instalments</c>: Due dates made now.</para>
 /// <para><c>Moved</c>: Whether the enrolment went from Applied to Assessed.</para>
 /// </remarks>
-internal sealed record AssessedEnrolment(Guid EnrolmentId, Guid LearnerId, decimal Charged, decimal Subsidised, int Instalments, bool Moved);
+internal sealed record AssessedEnrolment(Guid EnrolmentId, Guid LearnerId, decimal Charged, decimal Subsidised, int Instalments, bool Moved)
+{
+    /// <summary>Null when the caller may not read the learner.</summary>
+    public string? DisplayName { get; init; }
+}

@@ -15,7 +15,7 @@ const [site, shots] = process.argv.slice(2);
 const cors = process.argv.includes('--cors');
 const blanks = process.argv.includes('--blanks') ? process.argv[process.argv.indexOf('--blanks') + 1] : null;
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob: 'self'; connect-src 'self'; worker-src blob: 'self'";
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
 
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, 'http://local');
@@ -81,6 +81,31 @@ function assertOnlyLeftovers(emptied, code) {
   });
   assert.equal(emptied.length > 0, ranges.length > 0, code);
   for (const place of emptied) assert.ok(inside(place.split(' ')[1]), place + ' was emptied');
+}
+
+// The pictures of the staff screens. None is asked for before the part is opened, and each is the one for this width.
+async function realSystem(on, frame, shot, tab, width, asked) {
+  assert.deepEqual(asked, []);
+  await tab('real');
+  const pictures = on('.pictures img');
+  const names = fs.readdirSync(path.join(site, 'pictures')).filter(f => f.endsWith(width >= 900 ? '-wide.webp' : '-phone.webp'));
+  assert.equal(names.length, 9);
+  assert.equal(await pictures.count(), names.length);
+  for (let i = 0; i < names.length; i++) {
+    await pictures.nth(i).scrollIntoViewIfNeeded();
+    const [wide, tall] = await pictures.nth(i).evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; });
+    assert.deepEqual([wide, tall], [width >= 900 ? 2200 : 780, 1576]);
+    assert.match(await pictures.nth(i).getAttribute('alt'), /\w.*\. Made-up learners\.$/);
+  }
+  assert.deepEqual([...asked].sort(), names.sort());
+  await shot('real');
+  const commands = await on('.run code').allTextContents();
+  assert.equal(commands.length, 7);
+  for (const [i, command] of commands.entries()) {
+    await on('#copy-run-' + i).click();
+    await on('#copy-run-' + i, { hasText: /^Copied$/ }).waitFor();
+    assert.equal(await frame.evaluate(() => window.copied), command);
+  }
 }
 
 async function officialBlanks(page, on, frame, shot, tab, averages, own) {
@@ -329,11 +354,14 @@ async function story(browser, base, width, theme) {
   const page = await context.newPage();
   await page.addInitScript(() => {
     const save = async ({ data }) => { window.savedFile = btoa(Array.from(data, byte => String.fromCharCode(byte)).join('')); return { status: 'saved' }; };
+    addEventListener('copy', e => { window.copied = e.target.value; });
     window.claude = { use: async name => name === 'downloads' ? { save } : null };
   });
   const problems = [];
   page.setDefaultTimeout(20000);
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) { problems.push(`${m.type()}: ${m.text()}`); console.error(m.text()); } });
+  const pictures = [];
+  page.on('request', q => { if (/\/pictures\//.test(q.url())) pictures.push(path.basename(q.url())); });
   page.on('pageerror', e => { problems.push('pageerror: ' + e.message); console.error(e.stack); });
   await page.goto(base + '/frame');
   const frame = page.frames().find(f => f.url().includes('/site/')) ?? await (await page.waitForSelector('iframe')).contentFrame();
@@ -545,8 +573,14 @@ async function story(browser, base, width, theme) {
   await on('#undo').click();
   await clean();
 
+  await realSystem(on, frame, shot, tab, width, pictures);
   await tab('needs');
   assert.ok(await on('.list h3').count() > 0);
+  assert.ok(await on('#real-works li').count() > 5);
+  assert.ok(await on('#page-works li').count() > 5);
+  const open = await on('#open').textContent();
+  for (const words of [/107 hidden cases: 102 matched, 1 did not, 3 could not run and 1 was withdrawn/, /Nobody here has read the signed order/,
+    /No real school has used it yet/, /DepEd has not seen or approved/, /does not yet compare the money received with the bill/]) assert.match(open, words);
   await shot('needs');
   await tab('home');
   assert.equal(await on('.steps [aria-label="Done"]').count(), 6);

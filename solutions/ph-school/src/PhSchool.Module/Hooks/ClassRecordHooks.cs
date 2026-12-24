@@ -153,7 +153,7 @@ internal sealed class ScoreExcuseHook(IDocumentSession session) : GradeHook(sess
             errors.Add("The class record item belongs to another class.");
         }
 
-        var stands = entry.YesNo("Cancelled") != true;
+        var stands = Cancelling.Stands(context, entry);
         if (stands && (await OfLearnerAsync(SchoolTypes.Score, entry, ct)).Any(s => s.RequiredReference("Item") == item.EntryId))
         {
             errors.Add("This learner already has a score for it.");
@@ -185,7 +185,7 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
             .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term", "Enrolment"), .. await TermProblemsAsync(context, taught, entry, ct),
             .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
-        var stands = entry.YesNo("Cancelled") != true;
+        var stands = Cancelling.Stands(context, entry);
         errors.AddRange(stands ? [.. await TaughtProblemsAsync(context, taught, entry, ct), .. await ValueProblemsAsync(context, taught, entry, ct)] : []);
         if (stands && await _moved.BroughtProblemAsync(
             taught, await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct), entry.RequiredReference("Term"), ct) is { } brought)
@@ -218,11 +218,11 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
         var (grade, code) = (entry.Int("Grade"), entry.Text("Code"));
         if (policy.Value.Descriptive is not { } ratings)
         {
-            return grade is null || code is not null ? [$"{policy.Value.GradeLevel} is graded with numbers. Enter the grade in 'Grade' and leave 'Code' out."] : [];
+            return grade is null || code is not null ? [$"{policy.Value.GradeLevel} is graded with numbers. Enter a grade and no rating."] : [];
         }
 
         return code is null || grade is not null
-            ? [$"{policy.Value.GradeLevel} has ratings and no numbers. Enter the rating in 'Code', one of {string.Join(", ", ratings.Ratings.Value.Select(r => r.Code))}, and leave 'Grade' out."]
+            ? [$"{policy.Value.GradeLevel} has ratings and no numbers. Enter one of the ratings {string.Join(", ", ratings.Ratings.Value.Select(r => r.Code))} and no grade."]
             : RatingCodes.Check(context, policy.Value, c => new DescriptiveRecord("The learning area", [c]), code);
     }
 

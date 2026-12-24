@@ -88,7 +88,7 @@ public class UnreadableRecordTests(SchoolHost host)
         var told = health.GetProperty("notReadable").EnumerateArray().Should().ContainSingle().Subject;
         told.GetProperty("id").GetGuid().Should().Be(broken);
         told.GetProperty("type").GetString().Should().Be(SchoolTypes.HealthRecord);
-        told.GetProperty("message").GetString().Should().Contain("WeightKg").And.NotContain("30");
+        told.GetProperty("message").GetString()!.Replace($"{broken}", string.Empty).Should().Contain("WeightKg").And.NotContain("30");
     }
 
     [Fact]
