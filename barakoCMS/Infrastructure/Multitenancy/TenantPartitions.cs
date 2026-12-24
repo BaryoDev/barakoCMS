@@ -96,6 +96,20 @@ internal static class TenantPartitions
         }
     }
 
+    /// <summary>
+    /// <see cref="NarrowToDueAsync"/> for a job that lists its partitions its own way.
+    /// <paramref name="tenantId"/> is the tenant id the job's session for an entry reads.
+    /// </summary>
+    public static async Task<IReadOnlyList<T>> NarrowAsync<T>(
+        IDocumentStore store, IConfiguration configuration, IReadOnlyList<T> partitions, Func<T, string> tenantId,
+        string dueTenantIdsSql, NarrowingFailures failures, CancellationToken ct)
+    {
+        var listed = partitions.Select(tenantId).ToList();
+        var due = (await NarrowToDueAsync(store, configuration, listed, dueTenantIdsSql, DateTimeOffset.UtcNow, failures, ct))
+            .ToHashSet(StringComparer.Ordinal);
+        return partitions.Where(p => due.Contains(tenantId(p))).ToList();
+    }
+
     private static async Task<HashSet<string>> LeftAloneAsync(IDocumentStore store, CancellationToken ct)
     {
         await using var session = store.QuerySession();

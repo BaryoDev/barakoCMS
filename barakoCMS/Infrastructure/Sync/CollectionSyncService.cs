@@ -56,6 +56,12 @@ internal sealed class CollectionSyncService(
     /// <summary>How many sync definitions one tenant's query loads.</summary>
     private const int MaxSyncsPerTenant = 200;
 
+    // The tenants SweepTenantAsync can find a sync in. Which of those are due is left to it.
+    private const string TenantsWithEnabledSyncsSql =
+        "select distinct tenant_id from public.mt_doc_collection_syncs where data ->> 'Enabled' is distinct from 'false'";
+
+    private readonly NarrowingFailures _narrowing = new(logger);
+
     /// <summary>Whether the scheduled sweep runs at all.</summary>
     /// <remarks>
     /// True by default and by omission, so a deployment that upgrades and configures a sync gets the
@@ -154,9 +160,13 @@ internal sealed class CollectionSyncService(
             partitions.AddRange(tenants.Where(t => t.Status == TenantStatus.Active).Select(t => (string?)t.Slug));
         }
 
+        var due = await TenantPartitions.NarrowAsync(
+            store, configuration, partitions.Distinct().ToList(),
+            slug => TenantScopes.TenantIdFor(TenantScopes.SlugFor(slug)), TenantsWithEnabledSyncsSql, _narrowing, ct);
+
         var budget = MaxSyncsPerSweep;
 
-        foreach (var slug in partitions.Distinct())
+        foreach (var slug in due)
         {
             if (budget <= 0) break;
 

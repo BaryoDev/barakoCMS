@@ -139,6 +139,10 @@ or not, plus the default partition. Two consequences:
 - Rows in a partition with no `Tenant` document are not reached. Register the tenant to bring them
   back into scope.
 
+The collection sync sweep and the rollup sweep visit active tenants. With enforcement off each asks
+once which of them have work, an enabled sync for one, a rollup field or an unfinished sweep for the
+other, and visits only those.
+
 With `Tenancy:Mode` set to `Multi` the passes that list partitions (the workflow runner, the two
 retention sweeps and the credential pass) read the registry whether or not enforcement is on, and
 leave out the default partition as well. So in `Multi` the credential pass leaves a workflow in the

@@ -423,6 +423,8 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Site.SiteShareLinkTests"] = "Features/Site/SiteShareLinkTests.cs",
         ["BarakoCMS.Tests.Features.Site.SiteWriterTypeLockTests"] = "Features/Site/SiteWriterTypeLockTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.HostTenantRoutingTests"] = "Features/Tenants/HostTenantRoutingTests.cs",
+        ["BarakoCMS.Tests.Features.Tenants.IdleCollectionSyncTests"] = "Features/Tenants/IdleCollectionSyncTests.cs",
+        ["BarakoCMS.Tests.Features.Tenants.IdleRollupSweepTests"] = "Features/Tenants/IdleRollupSweepTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.LegacyTenantDocumentTests"] = "Features/Tenants/LegacyTenantDocumentTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.MemberProfileApiTests"] = "Features/Tenants/MemberProfileApiTests.cs",
         ["BarakoCMS.Tests.Features.Tenants.PartitionListingTests"] = "Features/Tenants/PartitionListingTests.cs",

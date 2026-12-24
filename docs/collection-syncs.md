@@ -313,7 +313,8 @@ floor applies to the named field and nothing else, so an edited description stil
 
 `intervalMinutes` is how long after a run the next one is due, at least 5. A background sweep looks
 for due syncs once a minute, takes a Postgres advisory lock so only one instance sweeps, and runs at
-most twenty syncs per tick. `maxEntries` caps how many items of one response are read, up to 500:
+most twenty syncs per tick. With `Tenancy:DatabaseEnforcement` off it visits only tenants that
+have an enabled sync. `maxEntries` caps how many items of one response are read, up to 500:
 nothing here follows a source's paging, and a source answering ten thousand items must not turn one
 tick into ten thousand writes. A response body larger than 2 MB fails the run. The sweep reads at
 most 200 enabled syncs per tenant, in slug order, so a tenant with more than that never runs the
