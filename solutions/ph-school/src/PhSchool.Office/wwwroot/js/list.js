@@ -8,7 +8,7 @@ import { kept } from './records.js';
  * names: then `redrawAll` draws the whole screen.
  */
 export async function recordList(office, {
-  type, title, note, where = {}, keep = () => true, sort, columns, one, editing = {}, empty, redrawAll, more, most = Infinity, id = type,
+  type, title, note, where = {}, prepare, keep = () => true, sort, columns, one, editing = {}, empty, redrawAll, more, most = Infinity, id = type,
 }) {
   const box = h('section', { id: `list-${id}` });
   const mayAdd = office.me.creates(type);
@@ -16,6 +16,7 @@ export async function recordList(office, {
 
   async function draw(open, news) {
     const rows = (await kept(type, where)).filter(keep);
+    await prepare?.(rows);
     if (sort) rows.sort(sort);
     const close = () => draw();
     const after = async () => {

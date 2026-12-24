@@ -11,7 +11,7 @@ async function principal(world, t) {
   const o = await t.office('principal');
   const { page } = o;
   const api = await t.signInToApi('sample-one', 'principal');
-  t.is('tabs of a principal', await page.locator('#tabs a').allInnerTexts(), ['Learners', 'Enrolment', 'Payments', 'Vouchers', 'Classes', 'Report cards', 'Attendance', 'School set-up']);
+  t.is('tabs of a principal', await page.locator('#tabs a').allInnerTexts(), ['Learners', 'Enrolment', 'Payments', 'Balances', 'Vouchers', 'Classes', 'Report cards', 'Attendance', 'School set-up']);
   t.is('a principal adds no learner', await page.locator('#add-learner').count(), 0);
   await page.fill('#search', 'HalimbawaA');
   await t.press(page, '#learners button');

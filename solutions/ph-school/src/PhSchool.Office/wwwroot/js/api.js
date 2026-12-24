@@ -190,6 +190,8 @@ const token = async () => {
   return access.token;
 };
 
+const typeOf = file => `application/vnd.openxmlformats-officedocument.${file.name?.toLowerCase().endsWith('.docx') ? 'wordprocessingml.document' : 'spreadsheetml.sheet'}`;
+
 /*
  * Signs in again over the page when the session has ended, and then does the same request once more.
  * `asks` says that a POST only asks something, so it may be sent again without a key.
@@ -201,7 +203,7 @@ export async function call(method, path, { body, key, file, headers, asks = meth
     return send(method, path, {
       school: kept?.school, token: bearer,
       body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
-      type: file ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : body === undefined ? undefined : 'application/json',
+      type: file ? typeOf(file) : body === undefined ? undefined : 'application/json',
       headers: { ...(key && { 'Idempotency-Key': key }), ...headers },
     });
   };

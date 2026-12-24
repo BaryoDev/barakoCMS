@@ -23,7 +23,7 @@ export async function learnerPage(office, id) {
   const past = h('div.stacked');
   const drawPast = async () => { if (me.can('read_learner_record')) fill(past, await history(id), await releaseAdvice(id)); };
   const [name, steps, told, people, moved, measured, outside] = await Promise.all([
-    calledOf(id, office.year, me.reads('learner')),
+    calledOf(id, office.year),
     office.year && me.reads('enrolment') && yearSteps(office, id, { ondone: () => Promise.all([drawPapers(office, id, papers), drawPast()]) }),
     details(office, id), me.reads('guardian') && family(office, id), me.reads('transfer-record') && transfers(id, office), me.can('read_health_records') && measurings(office, id),
     office.year && me.reads('outside-grade') && me.reads('class') && me.reads('enrolment') && outsideGrades(office, id),
@@ -48,7 +48,7 @@ async function details(office, id) {
     const data = await learner(id);
     const edit = async () => {
       const node = await editor({ type: 'learner', id, office, cancel: () => draw(), after: async () => {
-        fill(document.getElementById('learner-name'), await calledOf(id, office.year, office.me.reads('learner')));
+        fill(document.getElementById('learner-name'), await calledOf(id, office.year));
         await draw('The change is saved.');
       } });
       fill(box, panel('Change the details', node));
