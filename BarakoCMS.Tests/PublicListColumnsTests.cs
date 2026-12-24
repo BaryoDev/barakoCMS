@@ -463,8 +463,16 @@ public class PublicListColumnsTests
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, ask.Url);
             request.Headers.Add("X-Correlation-ID", "list-columns");
-            if (ask.Tenant is not null) request.Headers.Add(TenantResolutionMiddleware.TenantHeader, ask.Tenant);
-            if (ask.Viewer is not null) request.Headers.Add(ViewerToken.Header, ask.Viewer);
+            if (ask.Tenant is not null)
+            {
+                request.Headers.Add(TenantResolutionMiddleware.TenantHeader, ask.Tenant);
+            }
+
+            if (ask.Viewer is not null)
+            {
+                request.Headers.Add(ViewerToken.Header, ask.Viewer);
+            }
+
             using var response = await host.Client.SendAsync(request, Ct);
             var body = await response.Content.ReadAsByteArrayAsync(Ct);
             var headers = response.Headers.Concat(response.Content.Headers)

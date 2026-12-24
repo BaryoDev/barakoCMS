@@ -40,7 +40,9 @@ internal static class PublicListSql
             total = (int)reader.GetInt64(2);
             // A page with no entries is one row that carries only the total.
             if (!await reader.IsDBNullAsync(1, ct))
+            {
                 page.Add(await serializer.FromJsonAsync<ContentDoc>(reader, 1, ct));
+            }
         }
 
         return (page, total);
