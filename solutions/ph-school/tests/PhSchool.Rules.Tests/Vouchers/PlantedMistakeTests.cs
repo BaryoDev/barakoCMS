@@ -75,36 +75,33 @@ public class PlantedMistakeTests
     [Fact]
     public void The_order_of_the_input_does_not_change_the_answer()
     {
-        for (int seed = 0; seed < 5; seed++)
+        for (int seed = 0; seed < 25; seed++)
         {
             Random random = new(seed);
             TestSchool school = TestSchool.Clean();
-            foreach (PlantedMistake mistake in PlantedMistakes.All.OrderBy(_ => random.Next()).DistinctBy(m => m.Code).Take(10))
+            foreach (PlantedMistake mistake in PlantedMistakes.All.Concat(PlantedMistakes.All.Where(m => m.Name != "ghost added" && m.Name != "billed before the programme began" && m.Name != "credit out of nowhere")).OrderBy(_ => random.Next()).Take(30))
             {
                 mistake.Plant(school, random);
             }
 
-            VoucherRecords records = school.ToRecords();
-            List<string> expected = Lines(records);
-            VoucherRecords shuffled = records with
-            {
-                Programmes = Shuffle(records.Programmes, random),
-                Learners = Shuffle(records.Learners, random),
-                Enrolments = Shuffle(records.Enrolments, random),
-                Grants = Shuffle(records.Grants, random),
-                BillingLines = Shuffle(records.BillingLines, random),
-                Attendance = Shuffle(records.Attendance!, random),
-                Charges = Shuffle(records.Charges!, random),
-                SubsidyCredits = Shuffle(records.SubsidyCredits!, random),
-                Documents = Shuffle(records.Documents!, random),
-                BillingSummary = Shuffle(records.BillingSummary!, random),
-                Slots = Shuffle(records.Slots!, random),
-                TransferRecords = Shuffle(records.TransferRecords!, random),
-            };
+            List<string> expected = Lines(school.ToRecords());
 
-            expected.Should().HaveCountGreaterThan(9);
-            Lines(shuffled).Should().Equal(expected);
+            expected.Should().HaveCountGreaterThan(20);
+            Lines(Shuffled(school.ToRecords(), random)).Should().Equal(expected);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void The_order_of_the_input_does_not_change_one_finding(string name)
+    {
+        TestSchool school = TestSchool.Clean();
+        PlantedMistakes.All.Single(m => m.Name == name).Plant(school, new Random(5));
+        List<string> expected = Lines(school.ToRecords());
+
+        expected.Should().NotBeEmpty();
+        Lines(Shuffled(school.ToRecords(), new Random(6))).Should().Equal(expected);
+        Lines(Shuffled(school.ToRecords(), new Random(7))).Should().Equal(expected);
     }
 
     [Fact]
@@ -140,6 +137,23 @@ public class PlantedMistakeTests
             part.Should().EndWith(".").And.NotContain("  ").And.NotContainAny("\u2013", "\u2014");
         }
     }
+
+    private static VoucherRecords Shuffled(VoucherRecords records, Random random) =>
+        records with
+        {
+            Programmes = Shuffle(records.Programmes, random),
+            Learners = Shuffle(records.Learners, random),
+            Enrolments = Shuffle(records.Enrolments, random),
+            Grants = Shuffle(records.Grants, random),
+            BillingLines = Shuffle(records.BillingLines, random),
+            Attendance = Shuffle(records.Attendance!, random),
+            Charges = Shuffle(records.Charges!, random),
+            SubsidyCredits = Shuffle(records.SubsidyCredits!, random),
+            Documents = Shuffle(records.Documents!, random),
+            BillingSummary = Shuffle(records.BillingSummary!, random),
+            Slots = Shuffle(records.Slots!, random),
+            TransferRecords = Shuffle(records.TransferRecords!, random),
+        };
 
     private static List<T> Shuffle<T>(IEnumerable<T> items, Random random) => [.. items.OrderBy(_ => random.Next())];
 

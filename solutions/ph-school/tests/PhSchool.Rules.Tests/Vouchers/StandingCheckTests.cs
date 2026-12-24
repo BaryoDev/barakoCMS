@@ -137,6 +137,20 @@ public class StandingCheckTests
     }
 
     [Fact]
+    public void A_month_half_the_section_has_and_one_learner_lacks_counts_but_a_month_just_begun_does_not()
+    {
+        string section = _school.Enrolments.Single(e => e.LearnerId == _learner && e.SchoolYear == TestSchool.Year).SectionId!;
+        List<string> members = [.. _school.Enrolments.Where(e => e.SectionId == section && e.LearnerId != _learner).Select(e => e.LearnerId).Order(StringComparer.Ordinal)];
+        TestSchool.Remove(_school.Attendance, a => a.LearnerId == _learner && a.Month.Month >= 9);
+        Codes().Should().Equal(VoucherCodes.AttendanceStops);
+
+        HashSet<string> notFiled = [.. members.Skip(3)];
+        TestSchool.Remove(_school.Attendance, a => notFiled.Contains(a.LearnerId) && a.Month.Month >= 9);
+        notFiled.Should().HaveCountGreaterThan(10);
+        Codes().Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_section_with_no_attendance_at_all_is_one_thing_to_ask_for()
     {
         string section = _school.Enrolments.Single(e => e.LearnerId == _learner && e.SchoolYear == TestSchool.Year).SectionId!;
