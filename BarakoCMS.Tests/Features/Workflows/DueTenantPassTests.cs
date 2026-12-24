@@ -91,6 +91,7 @@ public class DueTenantPassTests
         {
             ["due-pending"] = Shaped(RunStatus.Pending, Past),
             ["due-unstamped"] = Shaped(RunStatus.Pending, null),
+            ["due-unstamped-running"] = Shaped(RunStatus.Running, null),
             ["due-lapsed"] = Shaped(RunStatus.Running, Past),
             ["due-parked"] = Shaped(RunStatus.Parked, Past),
             ["not-retry"] = Shaped(RunStatus.Pending, Future),
@@ -107,7 +108,7 @@ public class DueTenantPassTests
 
         var due = await NarrowAsync(jobs, [.. shapes.Keys], WorkflowRunner.PartitionsWithDueWorkSql);
 
-        due.Should().Equal("due-pending", "due-unstamped", "due-lapsed", "due-parked");
+        due.Should().Equal("due-pending", "due-unstamped", "due-unstamped-running", "due-lapsed", "due-parked");
     }
 
     [Fact]
