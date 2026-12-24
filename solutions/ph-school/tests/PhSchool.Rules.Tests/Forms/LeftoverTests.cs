@@ -55,8 +55,10 @@ public sealed class LeftoverTests
         fill.Should().Throw<WorkbookException>().WithMessage("*#2!B2:C2*no copy is made*");
     }
 
-    [Fact]
-    public void Another_version_is_filled_only_when_everything_in_it_was_looked_at()
+    [Theory]
+    [InlineData("</sheetData>", """<row r="8"><c r="H8"><v>4321</v></c></row></sheetData>""", "#2!H8")]
+    [InlineData("<v>5</v></c>", """<v>5</v></c><c r="C1"><v>4321</v></c>""", "#2!B1:C1")]
+    public void Another_version_is_filled_only_when_everything_in_it_was_looked_at(string at, string added, string place)
     {
         const string clear = """{ "sheet": "#2", "range": "A2:B2", "reason": "left over" }""";
         BlankMap map = Map([1, 2, 3], clear, AllReviewed);
@@ -64,9 +66,9 @@ public sealed class LeftoverTests
         BlankFiller.Fill(map, Blank, School("X")).IsTheMappedBlank.Should().BeFalse();
 
         byte[] withMore = LeftoverBlank.Build(parts => parts["xl/worksheets/sheet2.xml"] = Encoding.UTF8.GetBytes(
-            Encoding.UTF8.GetString(parts["xl/worksheets/sheet2.xml"]).Replace("</sheetData>", """<row r="8"><c r="H8"><v>4321</v></c></row></sheetData>""")));
+            Encoding.UTF8.GetString(parts["xl/worksheets/sheet2.xml"]).Replace(at, added)));
         Action fill = () => BlankFiller.Fill(map, withMore, School("X"));
-        string said = fill.Should().Throw<WorkbookException>().WithMessage("*nobody has looked at*#2!H8*").Which.Message;
+        string said = fill.Should().Throw<WorkbookException>().WithMessage($"*nobody has looked at*{place}*").Which.Message;
         said.Should().NotContain("4321").And.NotContain("A2").And.NotContain("Nickname");
     }
 
@@ -76,7 +78,8 @@ public sealed class LeftoverTests
         byte[] shown = LeftoverBlank.Build(parts => parts["xl/workbook.xml"] = Encoding.UTF8.GetBytes(
             Encoding.UTF8.GetString(parts["xl/workbook.xml"]).Replace(" state=\"veryHidden\"", "")));
 
-        Action fill = () => BlankFiller.Fill(Map(shown, """{ "sheet": "#2", "range": "A2:B2", "reason": "left over" }"""), shown, School("X"));
+        FillOptions options = new() { Clear = [new CellsToClear("#2", CellRange.Parse("A2:B2"))] };
+        Action fill = () => TemplateFiller.Fill(shown, [], options);
 
         fill.Should().Throw<WorkbookException>().WithMessage("*no sheet '#2'*");
     }

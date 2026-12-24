@@ -14,12 +14,14 @@ public sealed class OfficialBlankTests
 {
     private static readonly Dictionary<string, FormObject> Samples = new()
     {
+        ["sf2-shs"] = SampleBlankData.Sf2Shs(),
         ["sf5"] = SampleBlankData.Sf5(),
         ["sf5k"] = SampleBlankData.Sf5Kinder(),
         ["sf6"] = SampleBlankData.Sf6(),
         ["sf8"] = SampleBlankData.Sf8(),
         ["sf10-es"] = SampleBlankData.Sf10Elementary(),
         ["sf10-jhs"] = SampleBlankData.Sf10Jhs(),
+        ["sf10-sshs-2026"] = SampleBlankData.Sf10StrengthenedShs(),
     };
 
     // The place of the sheet in the map, the cell and its text.
@@ -29,6 +31,11 @@ public sealed class OfficialBlankTests
         [
             "0|C7|Invented Academy of Halimbawa", "0|A13|999900000001", "0|B32|BATANG, SUBOK 20 KATHA", "0|A34|999900000501",
             "0|B59|DALAGANG, SUBOK 526 KATHA", "0|A33|20", "0|A61|46", "0|M17|101", "0|O32|307",
+        ],
+        ["sf2-shs"] =
+        [
+            "0|F3|Invented Academy", "0|F10|1", "0|L10|6", "0|AQ10|30", "0|C12|BATANG, SUBOK 1 KATHA", "0|AQ28|x", "0|C30|DALAGANG, SUBOK 501 KATHA", "0|C56|DALAGANG, SUBOK 527 KATHA",
+            "0|F29|0", "0|AQ58|89", "0|AT57|1002", "0|AW62|10", "0|AY74|2021", "0|AU61|21",
         ],
         ["sf5k"] =
         [
@@ -50,6 +57,12 @@ public sealed class OfficialBlankTests
             "0|P30|75", "0|AT44|90", "0|P60|77", "0|AT74|92", "0|P45|80", "0|AT75|83", "0|G47|Conducted from: 04/05/2028 to 05/06/2028", "0|AA77|Conducted from: 04/05/2031 to 05/06/2031",
             "1|B3|School: Invented Academy 4", "1|S32|School: Invented Academy 7", "1|B4|District: Sample I Division: Halimbawa", "1|S34|Classified as Grade: 8 Section: Ilang",
             "1|L10|79", "1|AG53|96", "1|AG54|87", "1|W56|Date Conducted: 04/05/2035 to 05/06/2035", "1|AH62|1", "1|AH76|3",
+        ],
+        ["sf10-sshs-2026"] =
+        [
+            "0|C8|999900000003", "0|C22|Invented Academy 0", "0|C61|Invented Academy 1", "1|C3|Invented Academy 2", "1|C38|Invented Academy 3", "0|D41|Invented Elective 7",
+            "0|D74|Invented Elective 11", "1|D18|Invented Elective 30", "1|D53|Invented Elective 40", "0|S62|2027-2028", "1|S39|2028-2029", "0|R53|71", "1|S68|84",
+            "2|D31|Invented Academic Elective 15", "2|D34|Invented TechPro Elective 1", "2|H61|2", "1|W95|04/05/2029",
         ],
         ["sf10-jhs"] =
         [
@@ -195,6 +208,17 @@ public sealed class OfficialBlankTests
         changed.Should().NotBeEmpty();
         changed.Should().NotContain(difference => map.Open.Any(open =>
             open.Sheet == difference.Sheet && CellRange.Parse(open.Range).Contains(CellAddress.Parse(difference.At!))));
+    }
+
+    [Theory]
+    [InlineData("sf10-es", "Front!K30:O45 Front!AJ30:AS45 Front!K60:O75 Front!AJ60:AS75 Back!H10:K25 Back!AB10:AF25 Back!H39:K54 Back!AB39:AF54")]
+    [InlineData("sf10-jhs", "Front!U26:AI39 Front!U54:AI67 Back!U8:AI21 Back!U36:AI49")]
+    [InlineData("sf10-sshs-2026", "FRONT!R28:S41 FRONT!R67:S80 BACK!R9:S18 BACK!R44:S53")]
+    public void The_quarters_of_a_permanent_record_are_open_until_three_terms_have_a_place(string name, string quarters)
+    {
+        BlankMap map = BlankMapFiles.Map(name);
+
+        map.Open.Select(open => $"{open.Sheet}!{open.Range}").Should().Contain(quarters.Split(' '));
     }
 
     [Fact]

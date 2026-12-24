@@ -27,6 +27,12 @@ internal static class SampleBlankData
         "physicalEducation", "health", "edukasyonSaPagpapakatao", "arabicLanguage", "islamicValuesEducation",
     ];
 
+    private static readonly string[] MonthRows =
+    [
+        "enrolment", "lateEnrolment", "registered", "percentOfEnrolment", "averageDailyAttendance", "percentOfAttendance",
+        "absentFiveDays", "noLongerInSchool", "transferredOut", "transferredIn", "shiftedOut", "shiftedIn",
+    ];
+
     public static FormObject Sf5(int boys = 20, int girls = 26) => Object(
         ("school", Object(
             ("name", Text("Invented Academy of Halimbawa")), ("id", Text("999999")), ("district", Text("Sample I")),
@@ -94,6 +100,49 @@ internal static class SampleBlankData
         ("summary", Object([.. new[] { "male", "female", "total" }.Select((row, i) => (row, (FormData)Object([.. HealthColumns.Select((column, j) => (column, (FormData)Number((20 * i) + j)))])))])),
         ("assessedOn", Date(new DateOnly(2027, 8, 9))), ("assessedBy", Text("GURO A. HALIMBAWA")), ("certifiedBy", Text("PUNONG B. HALIMBAWA")),
         ("reviewedBy", Text("SURI C. HALIMBAWA")));
+
+    public static FormObject Sf10StrengthenedShs(int semesters = 4) => Object(
+        ("learner", Object(
+            ("lastName", Text("HALIMBAWA")), ("firstName", Text("ANA SUBOK")), ("nameExtension", Text("II")), ("middleName", Text("KATHA")), ("lrn", Text("999900000003")),
+            ("birthDate", Date(new DateOnly(2011, 4, 5))), ("sex", Text("FEMALE")), ("shsAdmissionDate", Date(new DateOnly(2027, 6, 7))))),
+        ("eligibility", Object(
+            ("highSchool", Object(("generalAverage", Number(88)))), ("juniorHighSchool", Object(("generalAverage", Number(89)))), ("completedOn", Date(new DateOnly(2027, 3, 4))),
+            ("school", Object(("name", Text("Invented Junior High School")), ("address", Text("Halimbawa")))), ("peptRating", Number(81)), ("alsRating", Number(82)),
+            ("other", Text("Sample")), ("assessedOn", Date(new DateOnly(2027, 2, 3))), ("learningCenter", Text("Invented Learning Center")))),
+        ("semesters", List(Enumerable.Range(0, semesters).Select(Semester))),
+        ("academicElectives", List(Enumerable.Range(1, 15).Select(i => Text($"Invented Academic Elective {i}")))),
+        ("techProElectives", List(Enumerable.Range(1, 15).Select(i => Text($"Invented TechPro Elective {i}")))),
+        ("otherSubjects", List(Enumerable.Range(1, 10).Select(i => (FormData)Object(("track", Text("ACADEMIC")), ("subject", Text($"Invented Subject {i}")), ("quarters", Number(2)))))),
+        ("trackAccomplished", Text("ACADEMIC")), ("awards", Text("Sample award")), ("graduatedOn", Date(new DateOnly(2029, 4, 5))), ("confirmedBy", Text("PUNONG B. HALIMBAWA")),
+        ("confirmedOn", Date(new DateOnly(2029, 4, 6))), ("remarks", Text("Sample purpose")), ("issuedOn", Date(new DateOnly(2029, 4, 7))));
+
+    public static FormObject Sf2Shs(int boys = 17, int girls = 27) => Object(
+        ("school", Object(
+            ("name", Text("Invented Academy")), ("id", Text("999999")), ("district", Text("Sample I")),
+            ("division", Text("Halimbawa")), ("region", Text("Region X")))),
+        ("semester", Text("First")), ("schoolYear", Text("2027-2028")), ("gradeLevel", Text("11")), ("trackStrand", Text("Sample track")), ("section", Text("Ilang")),
+        ("course", Text("Sample course")), ("month", Text("August")), ("schoolDays", Number(21)),
+        ("dates", List(Enumerable.Range(1, 30).Select(day => FormData.Number(day)))),
+        ("boys", List(Enumerable.Range(1, boys).Select(i => Attendance("BATANG", i)))),
+        ("girls", List(Enumerable.Range(1, girls).Select(i => Attendance("DALAGANG", 500 + i)))),
+        ("daily", List(Enumerable.Range(0, 30).Select(day => (FormData)Object(("male", Number(day)), ("female", Number(day + 30)), ("total", Number(day + 60)))))),
+        ("totals", Object(("absent", BySex(1)), ("tardy", BySex(2)))),
+        ("summary", Object([.. MonthRows.Select((row, i) => (row, BySex(10 + i)))])),
+        ("adviser", Text("GURO A. HALIMBAWA")), ("schoolHead", Text("PUNONG B. HALIMBAWA")));
+
+    private static FormData Semester(int item) => Object(
+        ("school", Object(("name", Text($"Invented Academy {item}")), ("id", Text("999999")))), ("section", Text("Ilang")), ("track", Text("ACADEMIC")),
+        ("schoolYear", Text($"{2027 + (item / 2)}-{2028 + (item / 2)}")),
+        ("electives", List(Enumerable.Range(1, item < 2 ? 7 : 10).Select(i => (FormData)Object(("track", Text("ACADEMIC")), ("subject", Text($"Invented Elective {(10 * item) + i}")))))),
+        ("remarks", Text("Sample remark")), ("adviser", Text("GURO A. HALIMBAWA")), ("authorizedPerson", Text("TALA D. HALIMBAWA")), ("checkedOn", Date(new DateOnly(2028, 5, 6))),
+        ("remediation", Object(
+            ("from", Date(new DateOnly(2028, 5, 7))), ("to", Date(new DateOnly(2028, 5, 28))), ("school", Object(("name", Text("Invented Academy")), ("id", Text("999999")))),
+            ("teacher", Text("GURO E. HALIMBAWA")),
+            ("subjects", List(Enumerable.Range(1, 4).Select(i => (FormData)Object(
+                ("track", Text("CORE")), ("subject", Text($"Invented Subject {i}")), ("failedFinal", Number(70 + i)), ("mark", Number(80 + i)), ("remark", Text("Sample")))))))));
+
+    private static FormObject Attendance(string name, int number) => Object(
+        ("name", Text($"{name}, SUBOK {number} KATHA")), ("days", List(Enumerable.Range(0, 30).Select(_ => Text("x")))), ("absent", Number(30)), ("tardy", Number(0)), ("remarks", Text("Sample")));
 
     private static FormData BySex(int first) => Object(("male", Number(first)), ("female", Number(first + 1000)), ("total", Number(first + 2000)));
 
