@@ -53,7 +53,8 @@ internal static class SearchSignatures
 
     /// <summary>
     /// Each object the command installs, and whether it is there: a trigger counts when it is enabled
-    /// and the index when it is valid.
+    /// ALWAYS and the index when it is valid. A restore with --disable-triggers leaves a trigger enabled
+    /// but not ALWAYS, after loading rows it did not see.
     /// </summary>
     public static async Task<List<(string Name, bool Present)>> InventoryAsync(
         NpgsqlConnection connection, string schema, CancellationToken ct)
@@ -65,7 +66,7 @@ internal static class SearchSignatures
             + "union all select 'function ' || f, to_regprocedure(@schema || '.' || f || '()') is not null "
             + "from unnest(@functions) as f "
             + "union all select 'trigger ' || g, exists (select 1 from pg_trigger "
-            + "where tgrelid = to_regclass(@content) and tgname = g and tgenabled in ('O', 'A')) "
+            + "where tgrelid = to_regclass(@content) and tgname = g and tgenabled = 'A') "
             + "from unnest(@triggers) as g",
             connection);
         command.Parameters.AddWithValue("schema", schema);
@@ -100,7 +101,9 @@ internal static class SearchSignatures
             return null;
         }
 
-        var problems = objects.Where(o => !o.Present).Select(o => $"{o.Name} is missing, disabled or invalid").ToList();
+        var problems = objects.Where(o => !o.Present).Select(o => o.Name.StartsWith("trigger ", StringComparison.Ordinal)
+            ? $"{o.Name} is missing or not enabled ALWAYS"
+            : $"{o.Name} is missing, disabled or invalid").ToList();
         if (!ListColumns.IsReady(store))
         {
             problems.Add("the list columns are not ready, run db-migrate");

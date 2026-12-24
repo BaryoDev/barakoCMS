@@ -161,6 +161,10 @@ public class SearchSignaturesSchemaTests
             "alter table public.mt_doc_contents enable always trigger barako_search_sigs_upd",
             "trigger barako_search_sigs_upd");
         await AssertRefusedAsync(host.Store, admin,
+            "alter table public.mt_doc_contents enable trigger barako_search_sigs_ins",
+            "alter table public.mt_doc_contents enable always trigger barako_search_sigs_ins",
+            "trigger barako_search_sigs_ins is missing or not enabled ALWAYS");
+        await AssertRefusedAsync(host.Store, admin,
             "delete from public.barako_search_state",
             "insert into public.barako_search_state values (1)",
             "has not finished");
@@ -230,14 +234,49 @@ public class SearchSignaturesSchemaTests
 
         (await ScalarAsync(admin,
             "select count(*)::text from pg_trigger where tgname like 'barako\\_search%'")).Should().Be("0");
+        (await ScalarAsync(admin, Objects)).Should().Be("0");
         if (file == "rollback-content-search.sql")
         {
             (await ScalarAsync(admin, Shape)).Should().Be(before);
-            (await ScalarAsync(admin, Objects)).Should().Be("0");
         }
 
         await SaveAsync(host.Store, Home, Entry("after the rollback"));
         await Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "after the rollback");
+    }
+
+    /// <summary>
+    /// Revert to see it red: take the state delete out of the install, or the orphan delete or the update of a
+    /// row that is there out of the rebuild.
+    /// </summary>
+    [Fact]
+    public async Task Installing_again_after_edits_with_no_triggers_finds_the_new_words()
+    {
+        await using var host = await Lists.HostAsync(_factory, walled: true);
+        var admin = AdminOf(_factory, host);
+        var entries = await SeedAsync(host.Store);
+        (await CommandAsync(host)).Code.Should().Be(0);
+        await ExecuteAsync(admin, string.Concat(
+            new[] { "ins", "upd", "del", "trunc" }.Select(
+                t => $"drop trigger barako_search_sigs_{t} on public.mt_doc_contents;")));
+        await Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "new words");
+        await using (var session = host.Store.LightweightSession(Home))
+        {
+            session.Delete<Content>(entries[1].Id);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await ExecuteAsync(admin, $"begin; {SearchSignatures.InstallSql("public")}; commit");
+
+        (await ScalarAsync(admin, "select count(*)::text from public.barako_search_state")).Should().Be("0");
+        (await ScalarAsync(admin, OutOfStep)).Should().Be("0");
+        (await ScalarAsync(admin,
+            "select string_agg(id::text, ',') from public.barako_search_sigs where sig_md5 is distinct from text_md5"))
+            .Should().Be(entries[0].Id.ToString(), "the edited entry's old signature reads as stale");
+
+        var (code, output) = await CommandAsync(host);
+
+        code.Should().Be(0, output);
+        output.Should().Contain("signed     1");
     }
 
     /// <summary>The refresh docs/migrations.md gives, on a database that has the signature rows.</summary>

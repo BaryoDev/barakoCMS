@@ -32,7 +32,8 @@ internal static class SearchSignatureFill
             return await TenantPartitions.FromRowsAsync(
                 store,
                 $"select distinct tenant_id from {store.Options.DatabaseSchemaName}.{SearchSignatures.Table} order by 1",
-                ct);
+                ct,
+                commandTimeout: 0);
         }
 
         await using var session = store.QuerySession();
@@ -82,7 +83,10 @@ internal static class SearchSignatureFill
             "select count(*), count(*) filter (where sig_version is null), count(*) filter (where "
             + "sig_version is not null and (sig_version <> @version or sig_md5 is distinct from text_md5)) "
             + $"from {store.Options.DatabaseSchemaName}.{SearchSignatures.Table} where tenant_id = @tenant",
-            connection);
+            connection)
+        {
+            CommandTimeout = 0,
+        };
         command.Parameters.AddWithValue("version", SearchSignature.Version);
         command.Parameters.AddWithValue("tenant", partition);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -118,7 +122,11 @@ internal static class SearchSignatureFill
             + "where s.tenant_id = @tenant and c.tenant_id = @tenant and (@after::uuid is null or s.id > @after) "
             + "and (s.sig_version is distinct from @version or s.sig_md5 is distinct from s.text_md5) "
             + "order by s.id limit @batch",
-            connection);
+            connection)
+        {
+            // Only the operator's command reads this, and on a large table it takes what it takes.
+            CommandTimeout = 0,
+        };
         command.Parameters.AddWithValue("tenant", partition);
         command.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.Uuid) { Value = (object?)after ?? DBNull.Value });
         command.Parameters.AddWithValue("version", SearchSignature.Version);

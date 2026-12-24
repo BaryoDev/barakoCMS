@@ -56,13 +56,12 @@ internal static class SearchSignaturesCommand
             return 1;
         }
 
-        var enforced = TenantPartitions.Enforced(configuration);
         try
         {
             await ListColumns.CheckAsync(store, ct);
             return mode == Mode.Status
-                ? await StatusAsync(store, enforced, output, ct)
-                : await FillAsync(store, enforced, mode == Mode.Repair, output, ct);
+                ? await StatusAsync(store, TenantPartitions.Enforced(configuration), output, ct)
+                : await FillAsync(store, configuration, mode == Mode.Repair, output, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -78,7 +77,7 @@ internal static class SearchSignaturesCommand
     }
 
     private static async Task<int> FillAsync(
-        IDocumentStore store, bool enforced, bool repair, TextWriter output, CancellationToken ct)
+        IDocumentStore store, IConfiguration configuration, bool repair, TextWriter output, CancellationToken ct)
     {
         if (!ListColumns.IsReady(store))
         {
@@ -93,8 +92,15 @@ internal static class SearchSignaturesCommand
             return 1;
         }
 
+        if (lease.PoolerSuspected && AdvisoryLease.RefuseBehindPooler(configuration))
+        {
+            output.WriteLine($"refused    {AdvisoryLease.PoolerMessage(LockKey)}");
+            return 1;
+        }
+
         await InstallAsync(store, repair, output, ct);
-        var partitions = await SearchSignatureFill.PartitionsAsync(store, enforced, ct);
+        var partitions = await SearchSignatureFill.PartitionsAsync(
+            store, TenantPartitions.Enforced(configuration), ct);
         long signed = 0;
         foreach (var partition in partitions)
         {
@@ -214,6 +220,9 @@ internal static class SearchSignaturesCommand
         if (problems.Count == 0)
         {
             output.WriteLine("ready      installed and filled");
+            output.WriteLine(
+                "note       rows are not compared with entries here. After a trigger was off, or a load by "
+                + "logical replication, run search-signatures --repair.");
         }
 
         return problems.Count == 0;

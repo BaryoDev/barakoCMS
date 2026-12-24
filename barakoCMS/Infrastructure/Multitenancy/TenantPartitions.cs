@@ -129,7 +129,8 @@ internal static class TenantPartitions
     }
 
     internal static async Task<IReadOnlyList<string>> FromRowsAsync(
-        IDocumentStore store, string distinctTenantIdsSql, CancellationToken ct, DateTimeOffset? now = null)
+        IDocumentStore store, string distinctTenantIdsSql, CancellationToken ct, DateTimeOffset? now = null,
+        int? commandTimeout = null)
     {
         var partitions = new List<string>();
 
@@ -138,6 +139,7 @@ internal static class TenantPartitions
 
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = distinctTenantIdsSql;
+        cmd.CommandTimeout = commandTimeout ?? cmd.CommandTimeout;
         if (now is { } at)
         {
             cmd.Parameters.Add(new Npgsql.NpgsqlParameter("now", at.ToUniversalTime()));

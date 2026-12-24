@@ -78,7 +78,7 @@ public class SearchSignaturesCommandTests
         var (code, output) = await Search.CommandAsync(host);
 
         code.Should().Be(0);
-        output.Should().Contain("signed     0").And.NotContain("installed");
+        output.Should().Contain("signed     0").And.NotContain("installed  tables");
         (await Search.ScalarAsync(admin, Versions)).Should().Be(before);
     }
 
@@ -153,6 +153,124 @@ public class SearchSignaturesCommandTests
         (await Search.ScalarAsync(admin, Versions)).Should().Be(before);
     }
 
+    /// <summary>
+    /// A data only restore with --disable-triggers ends in ENABLE TRIGGER ALL, which leaves a trigger on but not
+    /// ALWAYS. Revert to see it red: let <c>InventoryAsync</c> count a trigger whose state is 'O' again.
+    /// </summary>
+    [Theory]
+    [InlineData("enable")]
+    [InlineData("disable")]
+    public async Task Rows_loaded_while_the_triggers_did_not_fire_are_not_ready_until_the_command_runs(string left)
+    {
+        await using var host = await Lists.HostAsync(_factory, walled: true);
+        var admin = Search.AdminOf(_factory, host);
+        var entries = await Search.SeedAsync(host.Store);
+        (await Search.CommandAsync(host)).Code.Should().Be(0);
+        await Search.ExecuteAsync(admin, "alter table public.mt_doc_contents disable trigger all");
+        await Search.SaveAsync(host.Store, Home, Search.Entry("a row that is missing"));
+        await Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "a row that is stale");
+        await Search.ExecuteAsync(admin, $"alter table public.mt_doc_contents {left} trigger all");
+
+        var status = await Search.CommandAsync(host, "--status");
+
+        status.Output.Should().Contain("missing    trigger barako_search_sigs_ins").And.NotContain("ready      ");
+        (await SearchSignatures.ProblemsAsync(host.Store, Ct)).Should().NotBeEmpty();
+
+        var (code, output) = await Search.CommandAsync(host);
+
+        code.Should().Be(0, output);
+        output.Should().Contain("installed  tables").And.Contain("signed     2").And.Contain("ready      ");
+        (await Search.ScalarAsync(admin,
+            "select string_agg(tgenabled::text, ',') from pg_trigger where tgname like 'barako\\_search%'"))
+            .Should().Be("A,A,A,A");
+        var rows = await RowsAsync(admin);
+        rows.Should().HaveCount(5);
+        foreach (var row in rows)
+        {
+            row.Md5.Should().Be(row.Words is null ? null : SearchSignature.TextMd5(row.Words), row.Words);
+            row.Sig.Cast<bool>().Should().Equal(SearchSignature.Sign(row.Words).Cast<bool>(), row.Words);
+        }
+    }
+
+    /// <summary>Revert to see it red: take the SearchText md5 out of the fill's UPDATE.</summary>
+    [Fact]
+    public async Task A_save_between_the_fill_reading_and_writing_leaves_the_row_for_the_next_run()
+    {
+        await using var host = await Lists.HostAsync(_factory, walled: false);
+        var admin = Search.AdminOf(_factory, host);
+        await Lists.SeedTypeAsync(host.Store, Home);
+        var entry = Search.Entry("words read by the fill");
+        await Search.SaveAsync(host.Store, Home, entry);
+        await Search.ExecuteAsync(admin, $"begin; {SearchSignatures.InstallSql("public")}; commit");
+
+        // The trigger of this save holds the signature row, so the fill reads the old words and then waits.
+        await using var saver = new NpgsqlConnection(admin);
+        await saver.OpenAsync(Ct);
+        await using var save = await saver.BeginTransactionAsync(Ct);
+        await using (var edit = new NpgsqlCommand(
+            "update public.mt_doc_contents set data = jsonb_set(data, '{SearchText}', "
+            + $"to_jsonb('words saved in between'::text)) where id = '{entry.Id}'", saver))
+        {
+            await edit.ExecuteNonQueryAsync(Ct);
+        }
+
+        var run = Search.CommandAsync(host);
+        await WaitForBlockedAsync(admin);
+        await save.CommitAsync(Ct);
+        var first = await run;
+
+        first.Code.Should().Be(0, first.Output);
+        first.Output.Should().Contain("signed     0").And.Contain("1 unsigned");
+        (await Search.ScalarAsync(admin, Signed)).Should().Be("0");
+
+        var second = await Search.CommandAsync(host);
+
+        second.Output.Should().Contain("signed     1");
+        var row = (await RowsAsync(admin)).Single();
+        row.Md5.Should().Be(SearchSignature.TextMd5("words saved in between"));
+        row.Sig.Cast<bool>().Should().Equal(SearchSignature.Sign("words saved in between").Cast<bool>());
+    }
+
+    /// <summary>
+    /// The store gives a command one second and a lock holds the read for three. Revert to see it red: take
+    /// <c>CommandTimeout = 0</c> off the read named.
+    /// </summary>
+    [Theory]
+    [InlineData("partitions")]
+    [InlineData("count")]
+    [InlineData("fill")]
+    public async Task A_long_read_of_the_command_is_not_cut_off_by_the_driver(string read)
+    {
+        await using var host = await Lists.HostAsync(_factory, walled: false);
+        var admin = Search.AdminOf(_factory, host);
+        await Search.SeedAsync(host.Store);
+        (await Search.CommandAsync(host)).Code.Should().Be(0);
+        await Search.ExecuteAsync(admin, "update public.barako_search_sigs set sig_version = null");
+        using var impatient = DocumentStore.For(
+            new NpgsqlConnectionStringBuilder(admin) { CommandTimeout = 1 }.ConnectionString);
+
+        await using var holder = new NpgsqlConnection(admin);
+        await holder.OpenAsync(Ct);
+        await using var held = await holder.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand(
+            "lock table public.barako_search_sigs in access exclusive mode", holder))
+        {
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+
+        Task run = read switch
+        {
+            "partitions" => SearchSignatureFill.PartitionsAsync(impatient, enforced: false, Ct),
+            "count" => SearchSignatureFill.CountAsync(impatient, Home, Ct),
+            _ => SearchSignatureFill.FillAsync(impatient, Home, Ct),
+        };
+        await Task.Delay(TimeSpan.FromSeconds(3), Ct);
+        await held.RollbackAsync(Ct);
+
+        var finished = () => run;
+        await finished.Should().NotThrowAsync();
+    }
+
     [Fact]
     public async Task Repair_picks_up_entries_written_with_a_trigger_off()
     {
@@ -162,17 +280,22 @@ public class SearchSignaturesCommandTests
         (await Search.CommandAsync(host)).Code.Should().Be(0);
         await Search.ExecuteAsync(admin,
             "alter table public.mt_doc_contents disable trigger barako_search_sigs_upd");
-        await Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "written unseen");
         await Search.ExecuteAsync(admin,
-            "alter table public.mt_doc_contents enable always trigger barako_search_sigs_upd");
+            "alter table public.mt_doc_contents disable trigger barako_search_sigs_ins");
+        await Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "written unseen");
+        await Search.SaveAsync(host.Store, Home, Search.Entry("added unseen"));
+        await Search.ExecuteAsync(admin,
+            "alter table public.mt_doc_contents enable always trigger barako_search_sigs_upd; "
+            + "alter table public.mt_doc_contents enable always trigger barako_search_sigs_ins");
 
         var plain = await Search.CommandAsync(host);
-        plain.Output.Should().Contain("signed     0", "the row never heard of the new words");
+        plain.Output.Should().Contain("signed     0", "the rows never heard of either write")
+            .And.Contain("search-signatures --repair", "the plain run cannot find them and says what does");
 
         var repaired = await Search.CommandAsync(host, "--repair");
 
         repaired.Code.Should().Be(0, repaired.Output);
-        repaired.Output.Should().Contain("repaired").And.Contain("signed     1");
+        repaired.Output.Should().Contain("repaired").And.Contain("signed     2");
         var row = (await RowsAsync(admin)).Single(r => r.Id == entries[0].Id);
         row.Md5.Should().Be(SearchSignature.TextMd5("written unseen"));
     }

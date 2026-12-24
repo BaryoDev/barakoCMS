@@ -282,4 +282,33 @@ public class AdvisoryLeaseTests
         ran.Should().BeFalse("the apply must not run behind a pooler when refused");
         (await KeyIsFreeAsync(store, SchemaApplyLock.Key)).Should().BeTrue("the refused host released the schema lock");
     }
+
+    /// <summary>As db-migrate does. Revert to see it red: take the pooler check out of search-signatures.</summary>
+    [Fact]
+    public async Task Search_signatures_changes_nothing_behind_a_pooler_when_the_setting_refuses()
+    {
+        await using var host = await PublicListColumnsTests.HostAsync(_fixture, walled: false);
+        var admin = SearchSignaturesSchemaTests.AdminOf(_fixture, host);
+        var on = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [AdvisoryLease.RefuseBehindPoolerKey] = "true" })
+            .Build();
+        var output = new StringWriter();
+        int code;
+
+        AdvisoryLease.ForcePoolerSuspected = true;
+        try
+        {
+            code = await barakoCMS.Infrastructure.Search.SearchSignaturesCommand.RunAsync(
+                host.Store, on, [], output, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            AdvisoryLease.ForcePoolerSuspected = null;
+        }
+
+        code.Should().Be(1, output.ToString());
+        output.ToString().Should().Contain("transaction mode");
+        (await SearchSignaturesSchemaTests.ScalarAsync(
+            admin, "select (to_regclass('public.barako_search_sigs') is null)::text")).Should().Be("true");
+    }
 }
