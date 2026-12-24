@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { form } from './form.js';
-import { byTyping, calledOf, change, create, kept, open, shape, staff } from './records.js';
+import { byTyping, calledOf, change, create, kept, open, shape, staff, staffMember } from './records.js';
 import { byName, sectionName, spaced, yearName } from './words.js';
 
 const LABELS = {
@@ -65,7 +65,8 @@ async function toField(field, { office, year = office?.year?.id, labels = {}, hi
     }
     case 'uuid': {
       const people = (await staff())?.toSorted((a, b) => teaches(b) - teaches(a) || byName(a.displayName, b.displayName));
-      return people ? { ...base, type: 'choice', gone: 'Somebody who is no longer on the staff list', people, options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ') || 'no role'}`]) }
+      const left = people && value && !people.some(p => p.userId === value) ? await staffMember(value) : null;
+      return people ? { ...base, type: 'choice', gone: left ? `${left.displayName}, who does not work here any more` : 'Somebody who is no longer on the staff list', people, options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ') || 'no role'}`]) }
         : { ...base, type: 'choice', gone: 'Somebody your role cannot see by name', options: [], hint: 'Your role cannot see the list of staff, so nobody can be chosen here.' };
     }
     default: return { ...base, type: field.type };

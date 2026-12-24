@@ -2,7 +2,7 @@ import { post } from '../api.js';
 import { button, fill, h, linkButton, message, table } from '../dom.js';
 import { panel } from '../editor.js';
 import { form } from '../form.js';
-import { create, staff } from '../records.js';
+import { create, staffMember } from '../records.js';
 import { count, dayOf, shortDate, spaced, statusWords } from '../words.js';
 
 const isMissing = l => l.status !== 'Moved' && l.grade.state !== 'Given' && !l.grade.rating;
@@ -18,7 +18,7 @@ export async function gradesPart(page) {
   const rows = sheet.answer.learners.map(l => ({ ...l, grade: l.grades.find(g => g.term === state.term), earlier: l.earlier.filter(e => e.term === state.term) }))
     .filter(l => l.grade && !(l.status === 'Moved' && l.grade.state !== 'Given' && !l.grade.rating && !l.grade.steps));
   const working = h('div', { id: 'grade-work' });
-  const who = office.me.can('read_staff_list') && state.by ? (await staff())?.find(p => p.userId === state.by)?.displayName : null;
+  const who = office.me.can('read_staff_list') && state.by ? (await staffMember(state.by))?.displayName : null;
   return h('div', { id: 'grades' }, lockBar(page, state, rows, working, who), working, behind(sheet.answer, rows),
     table({ id: 'term-grades', caption: `Grades of the ${term.Name.toLowerCase()}`, empty: 'Nobody is enrolled in this section yet.' }, [
       { label: 'Learner', cell: l => [l.displayName, l.status !== 'Enrolled' && h('small', null, `${statusWords(l.status)}${l.leftOn ? `, ${shortDate(l.leftOn)}` : ''}`)] },
